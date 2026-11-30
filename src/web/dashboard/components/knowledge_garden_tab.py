@@ -273,9 +273,14 @@ def _subtab_source_keys() -> set[str]:
     """The configured sources that have a subtab.
 
     A source can stay in ``KNOWLEDGE_SOURCES_CONFIG`` for the API after its subtab left for another tab
-    (Podcasts, T-131): the global search and the health dots cover what the garden shows.
+    (Podcasts, T-131): the global search and the health dots cover what the garden shows. A subtab with period
+    buttons (Trendshift, T-224) reaches one more source per period.
     """
-    return {key for tab_def in KNOWLEDGE_TAB_DEFINITIONS for key in ([tab_def["keys"]] if isinstance(tab_def["keys"], str) else tab_def["keys"])}
+    keys: set[str] = set()
+    for tab_def in KNOWLEDGE_TAB_DEFINITIONS:
+        keys.update([tab_def["keys"]] if isinstance(tab_def["keys"], str) else tab_def["keys"])
+        keys.update(tab_def.get("periods", {}).values())
+    return keys
 
 
 def _save_button(article: dict, request_store: str = KG_SAVE_REQUEST_ID, tab: str = "knowledge_garden") -> html.Button:
