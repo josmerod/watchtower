@@ -19,6 +19,10 @@ When the index cannot be read the city is ``CITY_LISTINGS``, the group as the in
 2026-11-30, and the index comes back in the results as a listing that did not answer, so the tab
 names it.
 
+One more page is read, ``RELEASES``: the list of the films on release in Spain, where FilmAffinity
+prints the day each came out. It is the only page any source publishes that says when a film was
+released, and the ETL joins it to the sessions by movie id (``cinema_sessions_etl``).
+
 The cinema page is read for what it is, a second-hand listing:
 
 - ``data-sess-date`` is the session day. The day labels next to it ("Hoy", "Mañana", a bare weekday) are
@@ -33,13 +37,15 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
-from src.etl.cinema.common import Listing, ListingResult, SourceUnavailable, attr_of, clock_time, http_url, make_session, read_listings, split_title, text_of
+from src.etl.cinema.common import Listing, ListingResult, SourceUnavailable, attr_of, clock_time, http_url, make_session, read_listings, spanish_month, split_title, text_of
 
 logger = logging.getLogger(__name__)
 
@@ -81,9 +87,106 @@ RING_LISTINGS: tuple[Listing, ...] = (
     Listing(url=f"{_SHOWTIMES}519", key="519", name="ABC Gran Turia", city="Xirivella"),
 )
 
+# The films on release in Spain, each under the day it came out: the one page any source publishes
+# that says when a film was released. It is one of the pages of a run.
+RELEASES = Listing(url="https://www.filmaffinity.com/es/cat_new_th_es.html", key="releases", name="FilmAffinity · fechas de estreno")
+
 _YEAR = re.compile(r"\b(\d{4})\b")
 _MINUTES = re.compile(r"(\d{1,3})")
 _CUT_OFF = re.compile(r"\s*(?:\.\.\.|…)\s*$")
+_RELEASE_DAY = re.compile(r"(\d{1,2})\s+(\S+)")
+_FILM_ID = re.compile(r"/film(\d+)\.html")
+
+
+@dataclass(frozen=True)
+class Releases:
+    """The release dates of the films on release, by movie id and by title.
+
+    ``by_title`` has a title only while the films on release have one date under it: two films that
+    share a title and a date are one film spelled two ways, and two that share a title and nothing
+    else name neither.
+    """
+
+    by_id: dict[str, str] = field(default_factory=dict)
+    by_title: dict[str, str] = field(default_factory=dict)
+
+
+def _release_day(text: str, reference: date) -> str:
+    """Read a release date printed without its year, "27 nov.", against the day the page is read.
+
+    A film on release came out on or before the day the page is read, so of the three years that
+    print the same day and month the latest one that is not in the future is the one: "25 dic." read
+    in January is last December, not the one eleven months ahead.
+    """
+    match = _RELEASE_DAY.search(text)
+    if not match:
+        return ""
+    month = spanish_month(match.group(2))
+    if not month:
+        return ""
+    candidates: list[date] = []
+    for year in (reference.year - 1, reference.year, reference.year + 1):
+        with suppress(ValueError):
+            candidates.append(date(year, month, int(match.group(1))))
+    if not candidates:
+        return ""
+    released = [candidate for candidate in candidates if candidate <= reference]
+    return (max(released) if released else min(candidates)).isoformat()
+
+
+def parse_releases(html: str | bytes, reference: date) -> Releases:
+    """Read the list of the films on release into their Spanish release dates.
+
+    Args:
+        html: The list page.
+        reference: The day the page is read; the dates carry no year.
+
+    Returns:
+        The release dates by movie id and by title.
+
+    Raises:
+        SourceUnavailable: When the page is not the list of the films on release (bot check, error
+            page, redesign), or when it gives no date at all: a list that lost its dates is not believed.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    entries = soup.select("div.col[data-movie-id]")
+    if not entries or "filmaffinity" not in text_of(soup.title).lower():
+        raise SourceUnavailable(f"{RELEASES.url}: not the list of the films on release")
+    by_id: dict[str, str] = {}
+    dates_under_title: dict[str, set[str]] = {}
+    for entry in entries:
+        title = " ".join(text_of(entry.select_one("a.movie-title")).split())
+        day = _release_day(text_of(entry.select_one("div.release-corner small.release-text")), reference)
+        if title and day:
+            by_id[attr_of(entry, "data-movie-id")] = day
+            dates_under_title.setdefault(title.casefold(), set()).add(day)
+    if not by_id:
+        raise SourceUnavailable(f"{RELEASES.url}: no release date on the list")
+    return Releases(by_id, {title: next(iter(days)) for title, days in dates_under_title.items() if len(days) == 1})
+
+
+def read_releases(fetcher: Any, reference: date) -> tuple[Releases, ListingResult]:
+    """Read the list of the films on release, once.
+
+    Returns:
+        The release dates, empty when the page could not be read, and the result of the page: its
+        ``error`` says why it could not.
+    """
+    result = ListingResult(listing=RELEASES, cinema=RELEASES.name)
+    try:
+        return parse_releases(fetcher.get(RELEASES.url), reference), result
+    except SourceUnavailable as exc:
+        result.error = str(exc).removeprefix(RELEASES.url).strip(": ")
+    except Exception as exc:  # broad by design: reported like any page that is not the one expected, and the run goes on
+        logger.warning("filmaffinity: the list of the films on release could not be parsed: %s: %s", type(exc).__name__, exc)
+        result.error = f"parse error ({type(exc).__name__})"
+    return Releases(), result
+
+
+def movie_id_of(film_url: str) -> str:
+    """The movie id in the address of a film page, "…/film766877.html" giving "766877"; "" for any other address."""
+    match = _FILM_ID.search(film_url or "")
+    return match.group(1) if match else ""
 
 
 def parse_index(html: str | bytes, city: str = CITY) -> list[Listing]:

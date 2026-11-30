@@ -29,6 +29,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 REFERENCE_DAY = date(2026, 11, 28)  # a Saturday: the day the fixture pages were saved
 TIVOLI_PAGE = "cinema_exhicine_tivoli.html"
 INDEX_PAGE = "cinema_filmaffinity_theaters.html"
+RELEASES_PAGE = "cinema_filmaffinity_releases.html"
 
 # Two pages a source must not take for a listing: a bot check, and a cartelera with nothing on.
 BLOCKED_PAGE = b"<!doctype html><html><head><title>Just a moment...</title></head><body>Checking your browser before accessing the site.</body></html>"
@@ -102,12 +103,13 @@ KINEPOLIS, YELMO, ABC_PARK, ABC_EL_SALER = (listing_of(key) for key in ("295", "
 # first hand, then the ring.
 CITY_KEYS, RING_KEYS = ["516", "543", "500", "507", "294", "450", "503"], ["295", "291", "536", "519"]
 FILMAFFINITY_URLS = [filmaffinity.INDEX.url, *(listing_of(key).url for key in CITY_KEYS + RING_KEYS)]
-EVERY_URL = [exhicine.LISTINGS[0].url, babel.LISTINGS[0].url, filmoteca.LISTINGS[0].url, *FILMAFFINITY_URLS]
-# One page per URL of the pipeline: the four trimmed listings and the index, and an empty cartelera for the other cinemas.
+EVERY_URL = [filmaffinity.RELEASES.url, exhicine.LISTINGS[0].url, babel.LISTINGS[0].url, filmoteca.LISTINGS[0].url, *FILMAFFINITY_URLS]
+# One page per URL of the pipeline: the four trimmed listings, the index and the list of the films on release, and an empty cartelera for the other cinemas.
 PAGES = {
     exhicine.LISTINGS[0].url: fixture(TIVOLI_PAGE),
     babel.LISTINGS[0].url: fixture("cinema_babel_cartelera.html"),
     filmoteca.LISTINGS[0].url: fixture("cinema_filmoteca_programacion.html"),
+    filmaffinity.RELEASES.url: fixture(RELEASES_PAGE),
     filmaffinity.INDEX.url: fixture(INDEX_PAGE),
     KINEPOLIS.url: fixture("cinema_filmaffinity_kinepolis.html"),
     YELMO.url: fixture("cinema_filmaffinity_yelmo.html"),
@@ -167,14 +169,21 @@ class TestCinemaSession:
         record = CinemaSession(**session("X", "17:00"))
         assert record.price is None
         assert record.original_title == ""
+        assert record.release_date == ""
         with pytest.raises(ValidationError):
             CinemaSession(**session("X", "17:00", price=-1))
         assert CinemaSession(**session("X", "17:00", price=7.5)).price == 7.5
 
+    def test_a_release_date_is_a_real_day_or_nothing(self):
+        assert CinemaSession(**session("X", "17:00", release_date="2026-11-27")).release_date == "2026-11-27"
+        for wrong in ("27/11/2026", "2026-02-30", "2026-11", "20261127", "27 nov."):
+            with pytest.raises(ValidationError, match="YYYY-MM-DD or empty"):
+                CinemaSession(**session("X", "17:00", release_date=wrong))
+
     def test_the_stored_fields_come_back_as_json_and_validate_again(self):
-        record = CinemaSession(**session("Oro sin ley", "16:00", version="VOSE", format="IMAX", first_detected_at=datetime(2026, 11, 28, 6, tzinfo=timezone.utc)))
+        record = CinemaSession(**session("Oro sin ley", "16:00", version="VOSE", format="IMAX", release_date="2026-09-25", first_detected_at=datetime(2026, 11, 28, 6, tzinfo=timezone.utc)))
         stored = record.model_dump(mode="json")
-        assert (stored["date"], stored["time"], stored["price"], stored["original_title"]) == ("2026-11-28", "16:00", None, "")
+        assert (stored["date"], stored["time"], stored["price"], stored["original_title"], stored["release_date"]) == ("2026-11-28", "16:00", None, "", "2026-09-25")
         assert datetime.fromisoformat(stored["first_detected_at"]) == datetime(2026, 11, 28, 6, tzinfo=timezone.utc)
         assert CinemaSession(**stored) == record
 
@@ -607,6 +616,92 @@ class TestFilmAffinityIndex:
         assert results[1].cinema == "Cine Nuevo" and "Cine Nuevo" not in [listing.name for listing in filmaffinity.CITY_LISTINGS]
 
 
+def release_card(movie_id: str, title: str, day: bytes) -> bytes:
+    """One film of the list of the films on release, as the page prints it."""
+    return b'<div class="col" data-movie-id="' + movie_id.encode() + b'"><div class="release-corner new"><small class="release-text">' + day + b'</small></div><a class="fs-6 movie-title" href="https://www.filmaffinity.com/es/film' + movie_id.encode() + b'.html" title="' + title.encode() + b' ">' + title.encode() + b"</a></div>"
+
+
+def releases_page(*cards: bytes) -> bytes:
+    """A list of the films on release with the given cards."""
+    return b'<!doctype html><html><head><title>Cartelera cines Espa\xc3\xb1a - Filmaffinity</title></head><body><div class="row movies-row">' + b"".join(cards) + b"</div></body></html>"
+
+
+RELEASE_DATES = {"580952": "2026-11-27", "875260": "2026-11-27", "316736": "2026-11-27", "161937": "2026-11-20", "105520": "2026-10-09", "161036": "2026-09-25"}
+
+
+class TestFilmAffinityReleases:
+    """The list of the films on release: the one page any source publishes that says when a film came out."""
+
+    def test_every_film_on_release_is_read_with_the_day_it_came_out(self):
+        releases = filmaffinity.parse_releases(fixture(RELEASES_PAGE), REFERENCE_DAY)
+
+        assert releases.by_id == RELEASE_DATES  # "25 sept." and "9 oct." are last September and October: not the year ahead
+        assert releases.by_title == {"ahora los suegros son ellos": "2026-11-27", "hermanas": "2026-11-27", "puella magi madoka magica. la película: la noche de walpurgis - el ascenso": "2026-11-27", "los juegos del hambre: amanecer en la cosecha": "2026-11-20", "naza": "2026-10-09", "la bola negra": "2026-09-25"}
+
+    @pytest.mark.parametrize(
+        ("day", "reference", "expected"),
+        [
+            (b"27<br/>nov.", date(2026, 11, 28), "2026-11-27"),  # the day before the page is read
+            (b"1<br/>ene.", date(2027, 1, 1), "2027-01-01"),  # the day the page is read
+            (b"25<br/>dic.", date(2027, 1, 2), "2026-12-25"),  # last December, not the one eleven months ahead
+            (b"29<br/>feb.", date(2028, 3, 1), "2028-02-29"),  # a day that exists in one of the three years
+        ],
+    )
+    def test_a_day_printed_without_its_year_is_the_latest_one_not_ahead_of_the_day_read(self, day, reference, expected):
+        releases = filmaffinity.parse_releases(releases_page(release_card("1", "Una peli", day)), reference)
+        assert releases.by_id == {"1": expected}
+
+    def test_a_title_two_films_share_names_a_film_only_while_they_share_the_date(self):
+        page = releases_page(release_card("1", "Hermanas", b"27<br/>nov."), release_card("2", "HERMANAS", b"27<br/>nov."), release_card("3", "Naza", b"9<br/>oct."), release_card("4", "NAZA", b"16<br/>oct."), release_card("5", "Sin d\xc3\xada", b"pr\xc3\xb3ximamente"))
+        releases = filmaffinity.parse_releases(page, REFERENCE_DAY)
+        assert releases.by_id == {"1": "2026-11-27", "2": "2026-11-27", "3": "2026-10-09", "4": "2026-10-16"}  # a card without a day gives no date
+        assert releases.by_title == {"hermanas": "2026-11-27"}  # the same title under two dates names neither
+        with pytest.raises(SourceUnavailable, match="no release date on the list"):
+            filmaffinity.parse_releases(releases_page(release_card("5", "Sin d\xc3\xada", b"pr\xc3\xb3ximamente")), REFERENCE_DAY)  # a list where not one film has a date is not believed
+
+    def test_a_page_that_is_not_the_list_or_a_list_without_dates_is_refused(self):
+        with pytest.raises(SourceUnavailable, match="not the list of the films on release"):
+            filmaffinity.parse_releases(BLOCKED_PAGE, REFERENCE_DAY)
+        without_dates = fixture(RELEASES_PAGE).replace(b"release-text", b"other-text")
+        assert without_dates != fixture(RELEASES_PAGE)
+        with pytest.raises(SourceUnavailable, match="no release date on the list"):
+            filmaffinity.parse_releases(without_dates, REFERENCE_DAY)  # a list that lost its dates is not believed
+
+    def test_the_page_is_read_once_and_a_page_that_cannot_be_read_is_reported_not_raised(self):
+        fetcher = FakeFetcher({filmaffinity.RELEASES.url: fixture(RELEASES_PAGE)})
+
+        releases, result = filmaffinity.read_releases(fetcher, REFERENCE_DAY)
+
+        assert (releases.by_id, result.ok, result.error, result.cinema, result.listing.url, result.sessions) == (RELEASE_DATES, True, "", "FilmAffinity · fechas de estreno", filmaffinity.RELEASES.url, [])
+        assert fetcher.urls_requested == [filmaffinity.RELEASES.url]
+        for failed in (FakeFetcher(failing=lambda url: True), FakeFetcher()):
+            releases, result = filmaffinity.read_releases(failed, REFERENCE_DAY)
+            assert (releases.by_id, releases.by_title, result.ok, result.sessions) == ({}, {}, False, [])
+            assert result.error  # "HTTP 403, the site refuses automated reads", then "not a cinema cartelera page"
+            assert failed.urls_requested == [filmaffinity.RELEASES.url]
+
+    def test_the_movie_id_is_read_off_the_address_of_a_film_page(self):
+        assert filmaffinity.movie_id_of("https://www.filmaffinity.com/es/film766877.html") == "766877"
+        assert [filmaffinity.movie_id_of(url) for url in ("https://exhicine.es/movie/cine-tivoli-el-gato-con-sombrero/", "https://www.filmaffinity.com/es/films.html", "")] == ["", "", ""]
+
+
+def test_a_session_takes_the_release_date_of_its_film_by_movie_id_then_by_title():
+    releases = filmaffinity.Releases(by_id={"316736": "2026-11-27", "161036": "2026-09-25"}, by_title={"la bola negra": "2026-09-25"})
+    records = [
+        session("Madoka Magica", "18:00", source="filmaffinity.com", film_url="https://www.filmaffinity.com/es/film316736.html"),  # the cinema spells the title short: the id says which film it is
+        session("Dune: Parte Tres", "19:40", source="filmaffinity.com", film_url="https://www.filmaffinity.com/es/film766877.html"),  # on sale, not on the list: no date
+        session("LA BOLA NEGRA", "20:00", source="cinesbabel.com"),  # a source that publishes no date: the same title, one date under it
+        session("LA BOLA NEGRA", "21:00", source="cinesbabel.com", film_url="https://www.filmaffinity.com/es/film316736.html"),  # the id is read for FilmAffinity only: the title says
+        session("La bola negra (VO)", "22:00", source="cinesbabel.com"),  # not the same title
+    ]
+
+    cinema_sessions_etl.stamp_release_dates(records, releases)
+
+    assert [record["release_date"] for record in records] == ["2026-11-27", "", "2026-09-25", "2026-09-25", ""]
+    cinema_sessions_etl.stamp_release_dates(records, filmaffinity.Releases())  # the page could not be read: nobody gets a date
+    assert not any(record["release_date"] for record in records)
+
+
 def test_each_source_reads_its_pages_once_and_reports_the_one_that_failed(monkeypatch):
     monkeypatch.setattr(filmaffinity, "RING_LISTINGS", (KINEPOLIS, listing_of("291")))
     monkeypatch.setattr(filmaffinity, "CITY_LISTINGS", (YELMO,))
@@ -642,12 +737,18 @@ class TestCinemaSessionsETL:
 
         records = etl.extract()
 
-        assert fetcher.urls_requested == EVERY_URL and len(EVERY_URL) == 15
+        assert fetcher.urls_requested == EVERY_URL and len(EVERY_URL) == 16
         assert min(record["date"] for record in records) >= "2026-11-28"
         assert len(records) == 5 + 50 + 10 + (24 - 4) + (7 - 1)  # the yesterday rows of the feeds are gone
-        assert [result.cinema for _, _, result in etl.listing_results][:5] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Abc El Saler"]
+        assert [result.cinema for _, _, result in etl.listing_results][:6] == ["FilmAffinity · fechas de estreno", "Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Abc El Saler"]
         assert all(result.ok for _, _, result in etl.listing_results)
-        assert [source for source, _, _ in etl.listing_results] == ["exhicine", "babel", "filmoteca"] + ["filmaffinity"] * 12  # the index, seven cinemas of the city, four of the ring
+        assert [source for source, _, _ in etl.listing_results] == ["filmaffinity", "exhicine", "babel", "filmoteca"] + ["filmaffinity"] * 12  # the release dates first, then the index, seven cinemas of the city, four of the ring
+        dated = {(record["title"], record["cinema"]): record["release_date"] for record in records}
+        assert {record["title"] for record in records if record["release_date"]} == {"La bola negra", "Madoka Magica", "LOS JUEGOS DEL HAMBRE: AMANECER EN LA COSECHA"}
+        assert dated[("La bola negra", "Kinépolis Valencia")] == "2026-09-25"  # by the movie id of its film page
+        assert dated[("Madoka Magica", "Yelmo Cines Mercado de Campanar")] == "2026-11-27"  # the cinema spells the title short: the id still says which film it is
+        assert dated[("LOS JUEGOS DEL HAMBRE: AMANECER EN LA COSECHA", "Cine Tívoli")] == "2026-11-20"  # a source without dates: the same title, one date under it
+        assert dated[("Dune: Parte Tres", "Kinépolis Valencia")] == "" and dated[("El director", "Cines Babel")] == ""  # on sale but not on the list; not on the list at all
 
     def test_a_source_that_refuses_every_page_does_not_sink_the_others(self, etl, monkeypatch):
         fetcher = stub_pages(monkeypatch, failing=lambda url: "filmaffinity" in url)
@@ -656,12 +757,13 @@ class TestCinemaSessionsETL:
 
         assert {record["source"] for record in records} == {"exhicine.es", "cinesbabel.com", "ivc.gva.es"}
         failed = [result for _, _, result in etl.listing_results if not result.ok]
-        assert len(failed) == 12 and all(result.error == "HTTP 403, the site refuses automated reads" for result in failed)
-        assert len(fetcher.urls_requested) == 15  # a refused page is not asked for twice
+        assert len(failed) == 13 and all(result.error == "HTTP 403, the site refuses automated reads" for result in failed)
+        assert not any(record["release_date"] for record in records)  # no release dates without the page that publishes them
+        assert len(fetcher.urls_requested) == 16  # a refused page is not asked for twice
 
     def test_the_run_fails_when_not_one_listing_could_be_read(self, etl, monkeypatch):
         stub_pages(monkeypatch, failing=lambda url: True)
-        with pytest.raises(RuntimeError, match="none of the 15 cinema listing pages could be read"):
+        with pytest.raises(RuntimeError, match="none of the 16 cinema listing pages could be read"):
             etl.extract()
 
     def test_the_run_fails_when_pages_are_read_but_nothing_is_parsed(self, etl, monkeypatch):
@@ -750,19 +852,20 @@ class TestCinemaSessionsETL:
 
         stored = json.loads(etl.output_file.read_text(encoding="utf-8"))
         assert isinstance(stored, list) and len(stored) == metrics.records_loaded == 91
-        required = {"id", "title", "cinema", "city", "date", "time", "version", "format", "price", "ticket_url", "film_url", "source", "first_detected_at", "created_at", "updated_at", "original_title", "address", "room", "duration_min", "year", "director", "language"}
+        required = {"id", "title", "cinema", "city", "date", "time", "version", "format", "price", "ticket_url", "film_url", "source", "first_detected_at", "created_at", "updated_at", "original_title", "address", "room", "duration_min", "year", "director", "language", "release_date"}
         assert required <= set(stored[0])
         assert all(record["price"] is None and record["original_title"] == "" for record in stored)
+        assert all(record["release_date"] in ("", "2026-09-25", "2026-11-27", "2026-11-20") for record in stored)
         assert all(datetime.fromisoformat(record["first_detected_at"]).tzinfo is not None for record in stored)
         assert all(record["created_at"] and record["updated_at"] for record in stored)
         assert CinemaSession(**stored[0]).date == "2026-11-28"
 
         status = json.loads(etl.status_file.read_text(encoding="utf-8"))
         assert (status["sessions"], status["reference_day"]) == (91, "2026-11-28")
-        assert [entry["cinema"] for entry in status["listings"]] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Abc El Saler", "Abc Park", "Autocine Star", "Cines Lys", "Cinestudio D´or", "Ocine Aqua", "Yelmo Cines Mercado de Campanar", "Kinépolis Valencia", "Cinesa Bonaire", "Cines Mn4", "ABC Gran Turia"]
-        assert [(entry["source"], entry["sessions"], entry["error"]) for entry in status["listings"]] == [("exhicine", 5, ""), ("babel", 50, ""), ("filmoteca", 10, "")] + [("filmaffinity", 0, "")] * 7 + [("filmaffinity", 7, ""), ("filmaffinity", 24, "")] + [("filmaffinity", 0, "")] * 3
+        assert [entry["cinema"] for entry in status["listings"]] == ["FilmAffinity · fechas de estreno", "Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Abc El Saler", "Abc Park", "Autocine Star", "Cines Lys", "Cinestudio D´or", "Ocine Aqua", "Yelmo Cines Mercado de Campanar", "Kinépolis Valencia", "Cinesa Bonaire", "Cines Mn4", "ABC Gran Turia"]
+        assert [(entry["source"], entry["sessions"], entry["error"]) for entry in status["listings"]] == [("filmaffinity", 0, "")] + [("exhicine", 5, ""), ("babel", 50, ""), ("filmoteca", 10, "")] + [("filmaffinity", 0, "")] * 7 + [("filmaffinity", 7, ""), ("filmaffinity", 24, "")] + [("filmaffinity", 0, "")] * 3
+        assert (status["listings"][0]["url"], status["listings"][1]["url"], status["listings"][1]["host"]) == (filmaffinity.RELEASES.url, exhicine.LISTINGS[0].url, "exhicine.es")
         assert all(entry["url"].startswith("https://") for entry in status["listings"])
-        assert status["listings"][0]["url"] == exhicine.LISTINGS[0].url and status["listings"][0]["host"] == "exhicine.es"
 
         assert (etl.output_file.name, etl.status_file.name, etl.data_dir.name) == (OUTPUT_FILE, STATUS_FILE, "cinema")
         assert not etl.output_file.with_name(OUTPUT_FILE + ".tmp").exists() and not etl.status_file.with_name(STATUS_FILE + ".tmp").exists()
