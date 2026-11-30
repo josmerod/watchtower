@@ -175,6 +175,10 @@ class ETLCheckpoint(BaseModel):
 class BaseETL(ABC, Generic[InputType, OutputType]):
     """Base class for all ETL processes with comprehensive error handling and monitoring."""
 
+    # T-214: runs in a row that may end without records before one fails. A single empty run can be a
+    # slow source; three cycles, about eight hours in production, is a source that stopped answering.
+    EMPTY_RUNS_BEFORE_FAILURE = 3
+
     def __init__(
         self,
         name: str,
@@ -579,7 +583,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             ETLMetrics: An object containing metrics about the ETL run.
 
         Raises:
-            ETLError: If the ETL process encounters an unrecoverable error.
+            ETLError: If the ETL process encounters an unrecoverable error, or when it ends without
+                records for ``EMPTY_RUNS_BEFORE_FAILURE`` runs in a row (T-214).
         """
         self.logger.info(f"Starting ETL process: {self.name}")
         self.perf_logger.start(f"ETL_{self.name}")
@@ -609,55 +614,51 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             self.logger.info(f"Extracted {self.metrics.records_extracted} records")
 
             if not extracted:
-                self.logger.info("No data extracted. ETL run considered complete.")
-                return self.metrics
+                self.logger.info("No data extracted.")
+            else:
+                transformed = self._retry_operation("transform", lambda: self.transform(extracted))
+                self.metrics.records_transformed = len(transformed)
+                self.logger.info(f"Transformed {self.metrics.records_transformed} records")
 
-            transformed = self._retry_operation("transform", lambda: self.transform(extracted))
-            self.metrics.records_transformed = len(transformed)
-            self.logger.info(f"Transformed {self.metrics.records_transformed} records")
+                if not transformed:
+                    self.logger.info("No data after transformation. Skipping load.")
+                else:
+                    # Story 4.1: Apply deduplication after transformation
+                    deduplicated = self._apply_deduplication(transformed)
 
-            if not transformed:
-                self.logger.info("No data after transformation. Skipping load.")
-                return self.metrics
+                    # Story 8.x: Apply AI Enrichment (if enabled)
+                    enriched = deduplicated
+                    if self.enable_enrichment:
+                        try:
+                            from src.intelligence.enrichment import ContentEnricher
 
-            # Story 4.1: Apply deduplication after transformation
-            deduplicated = self._apply_deduplication(transformed)
+                            enricher = ContentEnricher()
+                            # Enrichment is only enabled for ETLs whose OutputType is a BaseModel;
+                            # the unbounded OutputType TypeVar cannot express that bound, hence the casts.
+                            enriched = cast("list[OutputType]", enricher.enrich_batch(cast("list[BaseModel]", deduplicated)))
+                        except Exception as e:
+                            self.logger.warning(f"AI Enrichment failed: {e}")
+                            enriched = deduplicated  # Fallback to unenriched
 
-            # Story 8.x: Apply AI Enrichment (if enabled)
-            enriched = deduplicated
-            if self.enable_enrichment:
-                try:
-                    from src.intelligence.enrichment import ContentEnricher
+                    self._retry_operation("load", lambda: self.load(enriched))
+                    self.metrics.records_loaded = len(enriched)
+                    self.logger.info(f"Loaded {self.metrics.records_loaded} records")
 
-                    enricher = ContentEnricher()
-                    # Enrichment is only enabled for ETLs whose OutputType is a BaseModel;
-                    # the unbounded OutputType TypeVar cannot express that bound, hence the casts.
-                    enriched = cast("list[OutputType]", enricher.enrich_batch(cast("list[BaseModel]", deduplicated)))
-                except Exception as e:
-                    self.logger.warning(f"AI Enrichment failed: {e}")
-                    enriched = deduplicated  # Fallback to unenriched
+                    if self.enable_checkpointing and self.metrics.is_successful:
+                        (self.checkpoint_dir / "latest.json").unlink(missing_ok=True)
 
-            self._retry_operation("load", lambda: self.load(enriched))
-            self.metrics.records_loaded = len(enriched)
-            self.logger.info(f"Loaded {self.metrics.records_loaded} records")
+                    # Retention: purge old timestamped artifacts
+                    try:
+                        self._purge_old_artifacts()
+                    except Exception as e:
+                        self.logger.warning(f"Retention step failed: {e}")
 
-            if self.enable_checkpointing and self.metrics.is_successful:
-                (self.checkpoint_dir / "latest.json").unlink(missing_ok=True)
-
-            # Retention: purge old timestamped artifacts
-            try:
-                self._purge_old_artifacts()
-            except Exception as e:
-                self.logger.warning(f"Retention step failed: {e}")
-
+            # Every run ends here, with records or without (T-214): _note_empty_run() says which in
+            # the summary. One without records leaves the circuit breaker as it is: nothing to count.
             if self.metrics.is_successful:
                 self.logger.info(f"ETL process completed successfully. Success rate: {self.metrics.success_rate:.1f}%")
                 # Story 7.1: Record success
                 self.circuit_breaker.record_success()
-            elif self.metrics.error_count == 0:
-                self.logger.info("ETL completed. No records loaded.")
-                self.circuit_breaker.record_success()  # Treat no-data as success for stability
-            # else: errors occurred and were handled by _retry_operation, ETLError will be raised
 
         except Exception as e:
             run_threw_exception = True
@@ -687,6 +688,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             raise ETLError(final_msg, context=err_ctx, cause=e) from e
         finally:
             self.metrics.finish()
+            # T-214: how the run ended goes into its summary; a streak of empty runs fails this one (raised below)
+            empty_failure = self._note_empty_run(run_threw_exception)
             self.perf_logger.end(success=not run_threw_exception and self.metrics.error_count == 0)
 
             # Persist per-run summary (always attempt; best-effort)
@@ -706,6 +709,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     "errors_detail": self.metrics.errors_detail,
                     "checkpoint_status": self.metrics.checkpoint_status,
                     "success": self.metrics.is_successful and self.metrics.error_count == 0,
+                    **self.run_verdict,  # status, empty_streak, last_records_at (T-214)
                     "output_dir": str(self.output_dir),
                 }
                 # Write timestamped and latest summaries in ETL output dir
@@ -762,6 +766,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     # Enhanced tracking from Story 1.1
                     "errors_detail": self.metrics.errors_detail,
                     "checkpoint_status": self.metrics.checkpoint_status,
+                    **self.run_verdict,  # status, empty_streak, last_records_at (T-214)
                     "output_dir": str(self.output_dir),
                     "story_1_1_enhanced": True,
                 }
@@ -782,7 +787,58 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             except Exception as e:
                 self.logger.warning(f"Failed to write ETL run summary: {e}")
 
+        if empty_failure:
+            # Raised outside the try above on purpose: a quiet source is not a failing dependency, so
+            # the circuit breaker keeps no record of it and the ETL is asked again next cycle.
+            raise ETLError(empty_failure, context={**self.run_verdict, "etl_name": self.name})
+
         return self.metrics
+
+    def _previous_run_summary(self) -> dict[str, Any]:
+        """The summary of the last run, or an empty dict when there is none or it cannot be read."""
+        try:
+            summary = json.loads((self.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return summary if isinstance(summary, dict) else {}
+
+    def _note_empty_run(self, run_failed: bool) -> str | None:
+        """Say how this run ended in its summary, and why it fails when a streak of empty runs says so (T-214).
+
+        A run that raises fails on its own, and the orchestrator counts it. One that ends without a
+        record and without an error used to exit 0, which is how a source stayed silent for seven
+        months while every cycle read ``Successful``. Each summary now carries the streak of
+        consecutive empty runs, and the ``EMPTY_RUNS_BEFORE_FAILURE``-th in a row fails. A source
+        that never loaded records counts the same way: every ETL of a cycle is expected to bring
+        records, and one that never did is a defect no one has seen.
+
+        Args:
+            run_failed: Whether the pipeline raised.
+
+        Returns:
+            The reason this run fails, or None when it does not.
+        """
+        previous = self._previous_run_summary()
+        streak_before = previous.get("empty_streak")
+        last_records_at = previous.get("last_records_at") or (previous.get("end_time") if previous.get("records_loaded") else None)
+        if run_failed:
+            # A failed run is a failure of its own: the streak counts consecutive empty runs, and starts over
+            self.run_verdict = {"status": "failed", "empty_streak": 0, "last_records_at": last_records_at}
+            return None
+        if self.metrics.records_loaded > 0:
+            self.run_verdict = {"status": "ok", "empty_streak": 0, "last_records_at": self.metrics.end_time.isoformat() if self.metrics.end_time else None}
+            return None
+
+        streak = (streak_before if isinstance(streak_before, int) else 0) + 1
+        self.run_verdict = {"status": "empty", "empty_streak": streak, "last_records_at": last_records_at}
+        if streak < self.EMPTY_RUNS_BEFORE_FAILURE:
+            self.logger.warning(f"ETL '{self.name}' loaded no records ({streak} of {self.EMPTY_RUNS_BEFORE_FAILURE} runs in a row before it fails)")
+            return None
+
+        reason = f"ETL '{self.name}' loaded no records for {streak} runs in a row; " + (f"the last run with records ended at {last_records_at}" if last_records_at else "it has never loaded records")
+        self.logger.error(reason)
+        self.metrics.add_error_detail(error_message=reason, error_type="EmptyStreak", context={**self.run_verdict, "etl_name": self.name})
+        return reason
 
 
 class SimpleETL(BaseETL[dict, dict]):

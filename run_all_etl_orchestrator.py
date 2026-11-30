@@ -228,6 +228,32 @@ def _is_excluded(script_path: str, exclude: list[str]) -> bool:
     return any(exc and (exc in script_path or exc == os.path.basename(script_path)) for exc in exclude)
 
 
+def report_empty_runs(cycle_start: datetime) -> list[tuple[str, int]]:
+    """Name in the cycle log the runs that ended after ``cycle_start`` without records and did not fail (T-214).
+
+    Every ``BaseETL`` script leaves the summary of its last run under ``data/<name>/output/``. A
+    run that ends with no record and no error exits 0 until the third in a row, so the first two
+    would leave no trace in this log. Read-only. A summary from an earlier cycle is not reported:
+    a script that the circuit breaker skipped writes none.
+
+    Returns:
+        The sources and their streak, by name.
+    """
+    empty: list[tuple[str, int]] = []
+    for summary_path in sorted(Path("data").glob("*/output/run_summary_latest.json")):
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            ended = datetime.fromisoformat(summary["end_time"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if summary.get("status") == "empty" and ended >= cycle_start:
+            streak = summary.get("empty_streak")
+            empty.append((str(summary.get("etl_name") or summary_path.parts[-3]), streak if isinstance(streak, int) else 0))
+    if empty:
+        print(f"[{datetime.now()}] No records this cycle (a third empty run in a row counts as failed): " + ", ".join(f"{name} ({streak})" for name, streak in empty))
+    return empty
+
+
 def run_freshness_watcher(exclude: list[str]) -> bool | None:
     """Run the data-freshness watcher once the pool is done; ``None`` when it did not run.
 
@@ -332,6 +358,7 @@ def main():
     print(f"Found {len(ETL_SCRIPTS)} ETL scripts to run, plus the data-freshness watcher after the pool.")
 
     start_time = time.time()
+    cycle_started = datetime.utcnow()  # the run summaries stamp their end in UTC
     success_count = 0
     fail_count = 0
 
@@ -356,6 +383,10 @@ def main():
                 success_count += 1
             else:
                 fail_count += 1
+
+    # T-214: the runs without records that have not reached the streak that fails them are said
+    # here, so a source going quiet is read in this log from its first cycle and not from the third.
+    report_empty_runs(cycle_started)
 
     # The watcher counts in the summary: "Successful: N" is every script of the
     # cycle, not only the ones that ran in the pool.
