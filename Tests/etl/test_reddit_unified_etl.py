@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -162,3 +164,77 @@ def test_a_stopped_run_leaves_the_previous_files_alone(monkeypatch: pytest.Monke
 
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"title": "from the last good run"}]
     assert sorted(path.name for path in previous.parent.iterdir()) == ["reddit_news_latest.json"]
+
+
+# --- The date of a record is the date of its entry ---
+
+# r/hypeurls as Reddit served it on 2026-10-31 (Atom): the moderator's account
+# posts its links in bursts, and the feed ends with the newest burst. Three
+# entries of the production file, with their links and their seconds.
+HYPEURLS_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>/r/hypeurls</title>
+  <link rel="self" href="https://www.reddit.com/r/hypeurls/.rss"/>
+  <link rel="alternate" href="https://www.reddit.com/r/hypeurls/"/>
+  <entry>
+    <author>
+      <name>/u/TheStartupChime</name>
+      <uri>https://www.reddit.com/user/TheStartupChime</uri>
+    </author>
+    <category term="hypeurls" label="r/hypeurls"/>
+    <content type="html">&lt;!-- SC_OFF --&gt;&lt;div class="md"&gt;&lt;table&gt;&lt;tr&gt;&lt;td&gt;&lt;a href="https://www.reddit.com/r/hypeurls/comments/1xk0isc/flock_camera_searches_fell_95_after_a/"&gt;&lt;img alt="Flock camera searches fell 95%" src="https://external-preview.redd.it/example.png"/&gt;&lt;/a&gt;&lt;/td&gt;&lt;td&gt; &amp;#32; submitted by &amp;#32; &lt;a href="https://www.reddit.com/user/TheStartupChime"&gt; /u/TheStartupChime &lt;/a&gt; &lt;br /&gt; &lt;span&gt;&lt;a href="https://www.theverge.com/news/example-flock"&gt;[link]&lt;/a&gt;&lt;/span&gt; &amp;#32; &lt;span&gt;&lt;a href="https://www.reddit.com/r/hypeurls/comments/1xk0isc/flock_camera_searches_fell_95_after_a/"&gt;[comments]&lt;/a&gt;&lt;/span&gt; &lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;&lt;/div&gt;&lt;!-- SC_ON --&gt;</content>
+    <id>t3_1xk0isc</id>
+    <link href="https://www.reddit.com/r/hypeurls/comments/1xk0isc/flock_camera_searches_fell_95_after_a/"/>
+    <published>2026-10-31T04:06:45+00:00</published>
+    <title>Flock camera searches fell 95% after a dispatcher's misconduct was caught on video</title>
+    <updated>2026-10-31T04:06:45+00:00</updated>
+  </entry>
+  <entry>
+    <author>
+      <name>/u/TheStartupChime</name>
+      <uri>https://www.reddit.com/user/TheStartupChime</uri>
+    </author>
+    <category term="hypeurls" label="r/hypeurls"/>
+    <content type="html">&lt;!-- SC_OFF --&gt;&lt;div class="md"&gt;&lt;table&gt;&lt;tr&gt;&lt;td&gt;&lt;a href="https://www.reddit.com/r/hypeurls/comments/1xk0is6/linode_security_incident/"&gt;&lt;img alt="Linode Security Incident" src="https://external-preview.redd.it/example.png"/&gt;&lt;/a&gt;&lt;/td&gt;&lt;td&gt; &amp;#32; submitted by &amp;#32; &lt;a href="https://www.reddit.com/user/TheStartupChime"&gt; /u/TheStartupChime &lt;/a&gt; &lt;br /&gt; &lt;span&gt;&lt;a href="https://status.linode.com/incidents/nt58zhx3pmgm"&gt;[link]&lt;/a&gt;&lt;/span&gt; &amp;#32; &lt;span&gt;&lt;a href="https://www.reddit.com/r/hypeurls/comments/1xk0is6/linode_security_incident/"&gt;[comments]&lt;/a&gt;&lt;/span&gt; &lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;&lt;/div&gt;&lt;!-- SC_ON --&gt;</content>
+    <id>t3_1xk0is6</id>
+    <link href="https://www.reddit.com/r/hypeurls/comments/1xk0is6/linode_security_incident/"/>
+    <published>2026-10-31T04:06:44+00:00</published>
+    <title>Linode Security Incident</title>
+    <updated>2026-10-31T04:06:44+00:00</updated>
+  </entry>
+  <entry>
+    <author>
+      <name>/u/TheStartupChime</name>
+      <uri>https://www.reddit.com/user/TheStartupChime</uri>
+    </author>
+    <category term="hypeurls" label="r/hypeurls"/>
+    <content type="html">&lt;!-- SC_OFF --&gt;&lt;div class="md"&gt;&lt;table&gt;&lt;tr&gt;&lt;td&gt;&lt;a href="https://www.reddit.com/r/hypeurls/comments/1xjzoce/googles_satellite_ai_server_transmits_its_first/"&gt;&lt;img alt="Google's satellite AI server" src="https://external-preview.redd.it/example.png"/&gt;&lt;/a&gt;&lt;/td&gt;&lt;td&gt; &amp;#32; submitted by &amp;#32; &lt;a href="https://www.reddit.com/user/TheStartupChime"&gt; /u/TheStartupChime &lt;/a&gt; &lt;br /&gt; &lt;span&gt;&lt;a href="https://www.theverge.com/tech/1023528/google-project-suncatcher-ai-satellite-transmission"&gt;[link]&lt;/a&gt;&lt;/span&gt; &amp;#32; &lt;span&gt;&lt;a href="https://www.reddit.com/r/hypeurls/comments/1xjzoce/googles_satellite_ai_server_transmits_its_first/"&gt;[comments]&lt;/a&gt;&lt;/span&gt; &lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;&lt;/div&gt;&lt;!-- SC_ON --&gt;</content>
+    <id>t3_1xjzoce</id>
+    <link href="https://www.reddit.com/r/hypeurls/comments/1xjzoce/googles_satellite_ai_server_transmits_its_first/"/>
+    <published>2026-10-31T03:22:24+00:00</published>
+    <title>Google&#8217;s satellite AI server transmits its first response to Earth</title>
+    <updated>2026-10-31T03:22:24+00:00</updated>
+  </entry>
+</feed>"""
+
+HYPEURLS_DATES = ["2026-10-31T04:06:45+00:00", "2026-10-31T04:06:44+00:00", "2026-10-31T03:22:24+00:00"]
+
+
+def test_each_record_keeps_the_date_of_its_own_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record is dated by its entry, never by the time of the fetch.
+
+    The 25 records of reddit_news_latest.json carry dates of 2026-10-31 only,
+    and the freshness watch is about to call the source critical. Those are the
+    dates of r/hypeurls: one account posts its links in bursts, and the last
+    burst was that day. Nothing in the ETL stamps a record with "now"; this
+    pins it, so a change to the fetcher cannot bring the clock in.
+    """
+    monkeypatch.setattr(reddit.requests, "get", lambda *args, **kwargs: SimpleNamespace(content=HYPEURLS_FEED, raise_for_status=lambda: None))
+
+    posts = reddit.fetch_subreddit_rss("hypeurls")
+
+    assert [post["published"] for post in posts] == HYPEURLS_DATES  # one date per entry, seconds apart, in the order of the feed
+    newest = max(datetime.fromisoformat(post["published"]) for post in posts)
+    assert newest < datetime.now(timezone.utc) - timedelta(days=1)
+    assert all(post["author"] == "/u/TheStartupChime" and post["subreddit"] == "hypeurls" for post in posts)
+    assert posts[1]["url"] == "https://www.reddit.com/r/hypeurls/comments/1xk0is6/linode_security_incident/"
