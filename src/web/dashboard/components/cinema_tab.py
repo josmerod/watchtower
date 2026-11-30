@@ -612,7 +612,7 @@ def _bar(sessions: list[dict[str, Any]], cinema: str, version: str, window: str,
     return html.Div(
         [html.Div(selector, className="flex-md-grow-1", style={"flex": "0 1 auto", "minWidth": "9rem"}) for selector in selectors]
         + [html.Div(window_selector, className="d-grid d-md-flex flex-wrap align-items-center gap-2", style={"flex": "0 1 auto", "minWidth": "9rem"})]
-        + [html.Div([html.P(note, className="text-muted small mb-0") for note in notes], style={"flex": "3 1 14rem", "minWidth": "9rem"})],
+        + [html.Div([html.P(note, className="text-muted small mb-0") for note in notes], style={"flex": "6 1 16rem", "minWidth": "14rem"})],
         className="d-grid d-md-flex flex-wrap align-items-center gap-2 mb-2",
     )
 
