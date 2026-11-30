@@ -59,8 +59,10 @@ class TestNewsSearchIds:
 
     def test_definitions_exist(self):
         # 16 tras quitar freeCodeCamp, Kagi USA y Kagi World (T-126) y mudar Lobsters a
-        # Knowledge Garden (T-130), ambos el 2026-11-26
-        assert len(NEWS_TAB_DEFINITIONS) >= 16
+        # Knowledge Garden (T-130), ambos el 2026-11-26; 15 al juntar FutureTools y Ben's
+        # Bites en «AI News» (T-129) y 11 al mudar los feeds a la pestaña Feeds (T-131),
+        # ambos el 2026-11-30
+        assert len(NEWS_TAB_DEFINITIONS) >= 11
 
     def test_search_id_for_single_source(self):
         tab = {"label": "Lobsters", "keys": "lobsters", "id": "lobsters"}
