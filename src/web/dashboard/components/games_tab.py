@@ -66,18 +66,47 @@ ALL_GAMES_DATA = {
 }
 DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 
-# --- Price trackers (T-139 and T-140) ---
-# Three subtabs that read nothing when the tab opens: each is a shell with two filters, and its controller
+# --- Price trackers (T-139, T-140 and T-225) ---
+# Three subtabs that read nothing when the tab opens: each is a shell with its filters, and its controller
 # (register_games_callbacks) builds its table when the subtab is opened or a filter changes. Their state is not
 # in ALL_GAMES_DATA: that holds the subtabs the tab renders eagerly.
 TRACKER_ROWS = 100  # the best discounts first
+_RATE_PUBLISHERS = {"ecb": "ECB"}
+
+
+def _spanish_number(amount: float, decimals: int = 2) -> str:
+    """A number the Spanish way: "1.234,57", a dot every three digits and a comma before the decimals."""
+    return f"{amount:,.{decimals}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+def _frame_value(frame: pd.DataFrame, column: str) -> Any:
+    """The first value of a column; None when the frame has no such column or nothing in its first row."""
+    if column not in frame.columns or frame.empty:
+        return None
+    value = frame[column].iloc[0]
+    return None if pd.isna(value) else value
+
+
+def _eshop_note(frame: pd.DataFrame) -> str:
+    """The note of the eShop JP subtab: the yen as the store lists them, and the rate the euros beside them come from.
+
+    A file written before a rate was ever read, or while the rate API was down with none kept, holds yen only.
+    """
+    text = "Prices in yen (¥) as the Japanese store lists them"
+    rate, day = _frame_value(frame, "fx_rate"), _frame_value(frame, "fx_rate_date")
+    if rate and day:
+        publisher = _RATE_PUBLISHERS.get(_frame_value(frame, "fx_rate_source"), "reference")
+        text += f", and in euros at the {publisher} reference rate of {day} (1 € = {_spanish_number(1 / float(rate))} ¥, Frankfurter)"
+    return text + ". A sale ends at midnight in Japan."
+
+
 GAME_TRACKERS: dict[str, dict[str, Any]] = {
     "eshop_jp": {
         "file": "eshop_jp_deals.json",
         "name": "eShop JP",
         "what": "titles on sale",
         "empty": "No title is on sale at the Japanese eShop right now.",
-        "note": "Prices in yen (¥) as the Japanese store lists them, not converted. A sale ends at midnight in Japan.",
+        "note": _eshop_note,  # a function of the frame: the rate and its day are in the records
         "columns": (("title", "Title"), ("platform", "Platform"), ("base_price", "Base price"), ("sale_price", "Sale price"), ("discount_pct", "Discount"), ("sale_end", "Ends")),
     },
     "key_shops": {
@@ -939,6 +968,14 @@ def _filter_tracker(frame: pd.DataFrame, min_discount: Any, platform: Any) -> pd
     return frame
 
 
+def _yen_with_euros(row: dict[str, Any], column: str, amount: Any) -> str | None:
+    """A yen price with its euros beside it ("23,45 € (4.100 ¥)"); None when the record carries no euros."""
+    euros = row.get(f"{column}_eur")
+    if euros is None or pd.isna(euros):
+        return None
+    return f"{_spanish_number(float(euros))} € ({_spanish_number(float(amount), 0)} ¥)"
+
+
 def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
     """One cell of a tracker table: a link for the title, a price with its currency, the day for a date.
 
@@ -950,7 +987,8 @@ def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
         title = "N/A" if missing else str(value)
         return html.Td(html.A(title, href=row.get("url"), target="_blank") if row.get("url") else title)
     if column in ("base_price", "sale_price"):
-        return html.Td(_tracker_money(value, row.get("currency")), className="fw-bold text-nowrap" if column == "sale_price" else "text-nowrap")
+        text = None if missing else _yen_with_euros(row, column, value) or _tracker_money(value, row.get("currency"))
+        return html.Td(text or "N/A", className="fw-bold text-nowrap" if column == "sale_price" else "text-nowrap")
     if column == "discount_pct":
         text = "N/A" if missing else f"{int(value)}%"
     elif column == "sale_end":
@@ -963,9 +1001,10 @@ def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
 def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0, platform: Any = None) -> list:
     """What a tracker subtab shows once its file was read: a line of context, the table or the reason there is none."""
     tracker = GAME_TRACKERS[key]
-    note = html.P(tracker["note"], className="text-muted small mt-2 mb-0")
+    note = tracker["note"](frame) if callable(tracker["note"]) else tracker["note"]  # a note may state what is in the records
+    note_paragraph = html.P(note, className="text-muted small mt-2 mb-0")
     if frame.empty:
-        return [dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note]
+        return [dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note_paragraph]
     rows = _filter_tracker(frame, min_discount, platform)
     context = [f"{len(rows)} of {len(frame)} {tracker['what']}" if len(rows) != len(frame) else f"{len(frame)} {tracker['what']}"]
     if min_discount:
@@ -975,7 +1014,7 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
     context.append("best discount first" + (f", showing {TRACKER_ROWS}" if len(rows) > TRACKER_ROWS else ""))
     line = html.P(" · ".join(context), className="text-muted small mt-3 mb-0")
     if rows.empty:
-        return [line, dbc.Alert("No row matches these filters.", color="info", className="mt-3 alert-info"), note]
+        return [line, dbc.Alert("No row matches these filters.", color="info", className="mt-3 alert-info"), note_paragraph]
     columns = tracker["columns"]
     table = dbc.Table(
         [
@@ -990,7 +1029,7 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
         color="dark",
         className="table-responsive mt-3",
     )
-    return [line, table, note]
+    return [line, table, note_paragraph]
 
 
 def _tracker_controller(key: str):

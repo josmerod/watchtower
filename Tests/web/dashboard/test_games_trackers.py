@@ -1,10 +1,10 @@
-"""The Games tab's three price trackers (T-139 and T-140): lazy subtabs with a minimum-discount filter.
+"""The Games tab's three price trackers (T-139, T-140 and T-225): lazy subtabs with a minimum-discount filter.
 
 ``Nintendo eShop JP``, ``Key Shops`` and ``Gift Cards`` are shells until they are opened: nothing of their files is
 read when the tab renders, and their controllers run for the request that opens a subtab or changes one of its
 filters. The callbacks are called the way the browser calls them, POST /_dash-update-component through Flask's
 test client, so ``dash.ctx`` is Dash's own. Every table shows the base price beside the sale price and a discount
-the ETL computed from the two.
+the ETL computed from the two; the eShop JP one shows the euros next to the yen.
 
 The records are the ones the ETLs build from the real pages saved under Tests/etl/fixtures, so the tab reads the
 shape the ETLs write. Fixtures only: every file lives under tmp_path, never data/.
@@ -18,6 +18,7 @@ import dash
 import dash_bootstrap_components as dbc
 import pytest
 
+from src.etl.games import exchange_rates as rates
 from src.etl.games import games_get_eshop_jp as eshop
 from src.etl.games import games_get_gift_cards as gift_cards
 from src.etl.games import games_get_key_shops as key_shops
@@ -39,10 +40,16 @@ def _fixture(name: str) -> str:
 
 
 # --- The records, as the three ETLs build them from the saved pages ---
-def _eshop_records() -> list[dict]:
+def _rate():
+    """The ECB rate of 2026-11-27, as the eShop JP ETL reads it from the saved answer."""
+    return rates.parse_rate(json.loads(_fixture("frankfurter_ecb_jpy_eur.json")), NOW)
+
+
+def _eshop_records(euros: bool = True) -> list[dict]:
     tiles = eshop.parse_listing_page(_fixture("eshop_jp_sale_listing.html"))
     prices = eshop.parse_prices(json.loads(_fixture("eshop_jp_price_api.json")))
-    return trackers.stamp_records(eshop.build_records(tiles, prices), "nsuid", [], NOW)
+    records = trackers.stamp_records(eshop.build_records(tiles, prices), "nsuid", [], NOW)
+    return eshop.add_euros(records, _rate() if euros else None)
 
 
 def _key_shop_records() -> list[dict]:
@@ -237,26 +244,41 @@ def test_with_only_a_tracker_file_the_tab_shows_its_subtabs(tmp_path, monkeypatc
 
 
 # --- Opening a tracker subtab ---
-def test_opening_the_eshop_subtab_builds_its_table_in_whole_yen(root) -> None:
+def test_opening_the_eshop_subtab_shows_the_euros_next_to_the_yen(root) -> None:
     response = _open(_app(), "eshop_jp")
 
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
     assert _shown(content[0]) == ["3 titles on sale · best discount first"]
     table = _of_type(content[1], "Table")[0]
     assert _shown(table["props"]["children"][0]) == ["Title", "Platform", "Base price", "Sale price", "Discount", "Ends"]
+    # At the ECB rate of 2026-11-27 (0.0057205 euro a yen): 4,100 yen is 23.45 euro, 1,230 is 7.04
     assert _rows(table) == [
-        [OVERCOOKED, "Nintendo Switch", "¥4,100", "¥1,230", "70%", "2026-12-02"],
-        ["モンスターハンターワイルズ", "Nintendo Switch 2", "¥4,990", "¥3,742", "25%", "2027-01-07"],
-        [BOMBERMAN, "Nintendo Switch 2 Edition", "¥3,300", "¥2,640", "20%", "2026-12-06"],
+        [OVERCOOKED, "Nintendo Switch", "23,45 € (4.100 ¥)", "7,04 € (1.230 ¥)", "70%", "2026-12-02"],
+        ["モンスターハンターワイルズ", "Nintendo Switch 2", "28,55 € (4.990 ¥)", "21,41 € (3.742 ¥)", "25%", "2027-01-07"],
+        [BOMBERMAN, "Nintendo Switch 2 Edition", "18,88 € (3.300 ¥)", "15,10 € (2.640 ¥)", "20%", "2026-12-06"],
     ]
     assert _links(table) == [
         "https://store-jp.nintendo.com/item/software/D70010000038868",
         "https://store-jp.nintendo.com/item/software/D70010000102604",
         "https://store-jp.nintendo.com/item/software/D70010000113450",
     ]
-    assert "Prices in yen (¥)" in _shown(content[2])[0]  # the currency is the store's own: nothing converts it
+    # The note states the rate and its day, as every record carries them
+    assert _shown(content[2]) == [
+        "Prices in yen (¥) as the Japanese store lists them, and in euros at the ECB reference rate of 2026-11-27 (1 € = 174,81 ¥, Frankfurter). A sale ends at midnight in Japan."
+    ]
     assert {option["value"] for option in response[f"{_ident('eshop_jp')}-platform"]["options"]} == {"Nintendo Switch", "Nintendo Switch 2", "Nintendo Switch 2 Edition"}
     assert response[f"{_ident('eshop_jp')}-rendered"]["data"] is True
+
+
+def test_eshop_records_without_euros_show_the_yen_alone(root) -> None:
+    """A file written before a rate was ever read, or while the rate API was down with none kept."""
+    (root / "eshop_jp_deals.json").write_text(json.dumps(_eshop_records(euros=False), ensure_ascii=False), encoding="utf-8")
+
+    content = _open(_app(), "eshop_jp")[f"{_ident('eshop_jp')}-content"]["children"]
+
+    table = _of_type(content[1], "Table")[0]
+    assert _rows(table)[0] == [OVERCOOKED, "Nintendo Switch", "¥4,100", "¥1,230", "70%", "2026-12-02"]
+    assert _shown(content[2]) == ["Prices in yen (¥) as the Japanese store lists them. A sale ends at midnight in Japan."]
 
 
 def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
@@ -321,7 +343,7 @@ def test_the_platform_filter_narrows_the_table(root) -> None:
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
 
     assert _shown(content[0]) == ["1 of 3 titles on sale · on Nintendo Switch 2 · best discount first"]
-    assert _rows(_of_type(content[1], "Table")[0]) == [["モンスターハンターワイルズ", "Nintendo Switch 2", "¥4,990", "¥3,742", "25%", "2027-01-07"]]
+    assert _rows(_of_type(content[1], "Table")[0]) == [["モンスターハンターワイルズ", "Nintendo Switch 2", "28,55 € (4.990 ¥)", "21,41 € (3.742 ¥)", "25%", "2027-01-07"]]
 
 
 def test_both_filters_together_and_nothing_left(root) -> None:
