@@ -1,16 +1,31 @@
+"""YouTube videos by theme: yt-dlp over the channels of ``channels.json``, one file per theme.
+
+For every key of ``channels.json`` the ETL reads the channel tabs of its channels with yt-dlp (no credentials), fetches
+the details of the videos published in the last ``DEFAULT_DAYS_LOOKBACK`` days, and writes
+``data/youtube/<theme>/youtube_videos.json`` (and ``.csv``), newest first. The Videos tab and the search read those files.
+
+How often a theme is fetched (T-138, T-174): the main themes, the keys under ``aa-``, on every run; every other theme
+once per UTC day. ``data/youtube/etl_state.json`` holds, per theme, when its last complete fetch ended. A theme whose
+fetch failed in part, or that the run's time budget cut short, is left out of it and fetched again in the next cycle.
+"""
+
 import concurrent.futures
 import json
 import logging
 import os
 import time
-from datetime import datetime, timedelta
-from typing import Any, cast
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, NamedTuple, cast
 
 import pandas as pd
 import yt_dlp
 
 # Add project root to Python path
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+# channel_topics holds the rule that separates the themes fetched on every run from the rest (T-138), next to
+# channels.json, because the Videos tab reads it too.
+from src.etl.goldigging import channel_topics
 from src.etl.goldigging.channel_topics import load_channel_topics
 from src.utils.file_system import ensure_directories, get_project_root
 
@@ -29,6 +44,13 @@ DEFAULT_DAYS_LOOKBACK = 42  # 6 weeks
 # goldigging processes held >20GB RSS and pushed the host to load 573).
 RUN_DEADLINE_SECONDS = 45 * 60
 _RUN_START = time.monotonic()
+
+# Fetch cadence. The state file sits next to the theme directories the ETL
+# writes and dates, per theme, the end of its last complete fetch. Its name is
+# one that snapshot retention never prunes (``_PROTECTED_NAMES`` in
+# ``src/utils/snapshot_retention.py``) and that neither the Videos tab nor the
+# search reads as a channel.
+STATE_FILE_NAME = "etl_state.json"
 
 MAX_WORKERS_PER_CHANNEL = 2  # Max concurrent video fetches per channel (reduced from 8 to save memory)
 RATE_LIMIT_DELAY = 0.1  # Delay between API calls in seconds
@@ -152,9 +174,16 @@ def rate_limited_fetch(url: str, ydl: yt_dlp.YoutubeDL, delay: float = RATE_LIMI
         return None
 
 
-def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> list[dict]:
-    """Process a batch of videos concurrently."""
+def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[list[dict], list[str], bool]:
+    """Process a batch of videos concurrently.
+
+    Returns:
+        The videos whose details were fetched, the ids of the videos whose details could not be fetched, and whether the
+        run's deadline ended the batch before every video was done.
+    """
     video_data_list = []
+    failed_video_ids = []
+    cut = False
 
     def fetch_video_details(video_id: str) -> dict | None:
         """Fetch detailed information for a single video."""
@@ -211,6 +240,7 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> list[dic
                 logger.warning("Run deadline exceeded, cancelling pending video fetches")
                 for f in future_to_video_id:
                     f.cancel()
+                cut = True
                 break
             video_id = future_to_video_id[future]
             try:
@@ -219,17 +249,36 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> list[dic
                     video_data_list.append(video_data)
                     logger.debug(f"Processed video: {video_data['title']}")
                 else:
+                    failed_video_ids.append(video_id)
                     logger.debug(f"Failed to process video: {video_id}")
             except Exception as e:  # broad by design: future wraps yt-dlp fetches
+                failed_video_ids.append(video_id)
                 logger.error(f"Error processing video {video_id}: {e!s}")
 
-    return video_data_list
+    return video_data_list, failed_video_ids, cut
+
+
+class ChannelFetch(NamedTuple):
+    """What one channel gave to a run.
+
+    Attributes:
+        videos: The videos published inside the lookback window, details fetched.
+        resolved: Whether YouTube answered with the channel's listing. False means nothing could be read from the channel:
+            its videos are missing this run, not absent.
+        missing: The ids of the listed videos whose details could not be fetched.
+        cut: Whether the run's deadline ended the fetch before the channel was done.
+    """
+
+    videos: list[dict]
+    resolved: bool = True
+    missing: tuple[str, ...] = ()
+    cut: bool = False
 
 
 def get_channel_videos_by_id(
     channel_handle: str,
     published_after: str = (datetime.now() - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat(),
-) -> list[dict]:
+) -> ChannelFetch:
     """Fetch videos from a channel using yt-dlp with optimized parallel processing."""
     try:
         ydl_opts = {
@@ -247,7 +296,7 @@ def get_channel_videos_by_id(
 
             if not channel_info:
                 logger.error(f"No se pudo encontrar el canal: {channel_handle}")
-                return []
+                return ChannelFetch([], resolved=False)
 
             # Extract video IDs and filter by date
             video_ids = []
@@ -275,12 +324,12 @@ def get_channel_videos_by_id(
 
             if not video_ids:
                 logger.info(f"No recent videos found for {channel_handle}")
-                return []
+                return ChannelFetch([])
 
             logger.info(f"Processing {len(video_ids)} videos from {channel_handle}")
 
             # Process videos in parallel batches
-            video_data_list = process_video_batch(video_ids, ydl)
+            video_data_list, missing, cut = process_video_batch(video_ids, ydl)
 
             # Filter out videos that are too old (double-check after fetching details)
             filtered_videos = []
@@ -289,51 +338,84 @@ def get_channel_videos_by_id(
                     filtered_videos.append(video_data)
 
             logger.info(f"Successfully processed {len(filtered_videos)} recent videos from {channel_handle}")
-            return filtered_videos
+            return ChannelFetch(filtered_videos, missing=tuple(missing), cut=cut)
 
     except Exception as e:  # broad by design: whole channel processing incl. yt-dlp fetches
         logger.error(f"Error al obtener videos para {channel_handle}: {e!s}")
-        return []
+        # Nothing is known of the channel: the theme it belongs to must not count it as fetched.
+        return ChannelFetch([], resolved=False)
 
 
-def process_youtube_channels(channel_handles: list[str], published_after: str = None) -> list[dict]:
-    """Process multiple YouTube channels concurrently and combine their videos."""
-    all_videos = []
-    # Reduce memory usage by limiting max_workers to 3
-    max_workers = min(3, os.cpu_count() or 1)
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-        # Create a future for each channel processing task
-        # (published_after is only None via the unused default path; the callee's
-        # broad except turns the eventual TypeError into an empty result)
-        future_to_channel = {executor.submit(get_channel_videos_by_id, handle, cast("str", published_after)): handle for handle in channel_handles}
-
-        for future in concurrent.futures.as_completed(future_to_channel):
-            # Stop launching new channel work past the deadline
-            if time.monotonic() - _RUN_START > RUN_DEADLINE_SECONDS:
-                logger.warning("Run deadline exceeded, cancelling pending channel fetches")
-                for f in future_to_channel:
-                    f.cancel()
-                break
-            handle = future_to_channel[future]
-            try:
-                channel_videos = future.result()
-                if channel_videos:
-                    all_videos.extend(channel_videos)
-                    logger.info(f"Processed successfully {len(channel_videos)} videos from {handle}")
-                else:
-                    logger.info(f"No new videos found for {handle}")
-            except Exception as e:  # broad by design: future wraps channel processing incl. yt-dlp
-                logger.error(f"Error processing channel {handle}: {e!s}")
-                continue  # Continue with other channels even if one fails
-
-    logger.info(f"Finished processing all channels. Total videos collected: {len(all_videos)}")
-    return all_videos
+# What each channel gave to this run, by handle. A handle listed under more
+# than one theme is downloaded once and its videos filed under each of them.
+_FETCHED: dict[str, ChannelFetch] = {}
 
 
-def process_topic(topic: str, channels: list[str], published_after: str = None):
-    """Process a specific topic and save its results to separate files."""
+def fetch_channels(channel_handles: list[str], published_after: str | None = None) -> list[ChannelFetch]:
+    """Fetch every channel of a theme, each once per run, three at a time.
+
+    A handle that another theme of this run already fetched is not downloaded again: its result is filed under this
+    theme too. A handle listed twice in one theme is read as one channel.
+
+    Args:
+        channel_handles: The handles as ``channels.json`` lists them for the theme.
+        published_after: Videos older than this are left out (the default of ``get_channel_videos_by_id`` when None).
+
+    Returns:
+        One result per distinct handle, in the order of the theme. A channel the deadline kept from being fetched has
+        an empty result marked ``cut``.
+    """
+    handles = list(dict.fromkeys(channel_handles))
+    pending = [handle for handle in handles if handle not in _FETCHED]
+
+    if pending:
+        # Reduce memory usage by limiting max_workers to 3
+        max_workers = min(3, os.cpu_count() or 1)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+            # Create a future for each channel processing task
+            # (published_after is only None via the unused default path; the callee's
+            # broad except turns the eventual TypeError into an empty result)
+            future_to_channel = {executor.submit(get_channel_videos_by_id, handle, cast("str", published_after)): handle for handle in pending}
+
+            for future in concurrent.futures.as_completed(future_to_channel):
+                # Stop launching new channel work past the deadline
+                if time.monotonic() - _RUN_START > RUN_DEADLINE_SECONDS:
+                    logger.warning("Run deadline exceeded, cancelling pending channel fetches")
+                    for f in future_to_channel:
+                        f.cancel()
+                    break
+                handle = future_to_channel[future]
+                try:
+                    _FETCHED[handle] = future.result()
+                except Exception as e:  # broad by design: future wraps channel processing incl. yt-dlp
+                    logger.error(f"Error processing channel {handle}: {e!s}")
+                    _FETCHED[handle] = ChannelFetch([], resolved=False)
+                    continue  # Continue with other channels even if one fails
+
+    results = []
+    for handle in handles:
+        result = _FETCHED.get(handle)
+        if result is None:
+            # Its turn never came: the deadline cancelled it before it started.
+            result = ChannelFetch([], cut=True)
+            _FETCHED[handle] = result
+        elif result.videos:
+            logger.info(f"Processed successfully {len(result.videos)} videos from {handle}")
+        results.append(result)
+    return results
+
+
+def process_topic(topic: str, channels: list[str], published_after: str | None = None) -> bool:
+    """Process a specific topic and save its results to separate files.
+
+    Returns:
+        Whether the fetch is complete: every channel answered and every listed video gave its details. Only then may
+        the theme count as fetched for the day. A run whose deadline cut the theme short writes nothing, so the file of
+        the previous fetch stays on disk whole; a channel or video that failed on its own leaves the file as complete
+        as this run could make it, as it always did, and the theme is fetched again next cycle.
+    """
     logger.info(f"Procesando tema: {topic}")
+    started = time.monotonic()
 
     # Create topic-specific output directory
     project_root = get_project_root()
@@ -341,11 +423,23 @@ def process_topic(topic: str, channels: list[str], published_after: str = None):
     ensure_directories([os.path.join(BASE_OUTPUT_DIR, topic)])
 
     # Process channels for this topic
-    processed_videos = process_youtube_channels(channels, published_after)
+    handles = list(dict.fromkeys(channels))
+    results = fetch_channels(channels, published_after)
+
+    if any(result.cut for result in results):
+        logger.warning(f"El presupuesto de tiempo cortó el tema {topic}: se conserva el fichero de la descarga anterior y el tema se repite en el próximo ciclo")
+        return False
+
+    unresolved = [handle for handle, result in zip(handles, results, strict=True) if not result.resolved]
+    missing = {handle: result.missing for handle, result in zip(handles, results, strict=True) if result.missing}
+    if unresolved or missing:
+        logger.warning(f"Tema {topic}, descarga incompleta: sin respuesta de {len(unresolved)} canal(es) {unresolved}; sin detalles de {sum(len(ids) for ids in missing.values())} vídeo(s) {missing}")
+
+    processed_videos = [video for result in results for video in result.videos]
 
     if not processed_videos:
         logger.warning(f"No se recuperaron videos para el tema {topic}, el proceso ETL no puede continuar")
-        return
+        return not unresolved and not missing
 
     # Order by published_at descending (newest first)
     processed_videos = sorted(processed_videos, key=lambda x: x["published_at"], reverse=True)
@@ -361,14 +455,117 @@ def process_topic(topic: str, channels: list[str], published_after: str = None):
     pd.DataFrame(processed_videos).drop(columns=["description"]).to_csv(csv_file, index=False)
     logger.debug(f"Datos CSV guardados en {csv_file}")
 
-    logger.info(f"Guardados {len(processed_videos)} videos del tema {topic} en {json_file} y {csv_file}")
+    logger.info(f"Guardados {len(processed_videos)} videos del tema {topic} en {json_file} y {csv_file} ({time.monotonic() - started:.0f} s)")
+    return not unresolved and not missing
 
 
-def main(topics: list[str] = None):
-    """Main function to fetch and process YouTube channel videos by topic."""
+# --- Which themes a run fetches ---
+#
+# The state is {"themes": {"<theme>": "<ISO 8601, UTC>"}}: when the last complete fetch of each theme ended. Everything
+# below takes the clock and the file as arguments, so it runs in a test without a network or a real ``data/``.
+
+
+def fetch_state_path() -> Path:
+    """``data/youtube/etl_state.json`` under the project root: the state lives with the output it dates."""
+    return Path(get_project_root()) / BASE_OUTPUT_DIR / STATE_FILE_NAME
+
+
+def read_fetch_state(path: Path) -> dict[str, str]:
+    """The themes the state file dates, and when each was last fetched completely.
+
+    A file that is missing, cannot be read or is not shaped as expected dates nothing, so every theme is due: that is
+    the first run after a deploy, and the safe reading of a damaged file (one more fetch, never one fewer).
+
+    Args:
+        path: The state file.
+
+    Returns:
+        Theme key -> the stamp it holds, for every theme with a stamp. Empty when there is none.
+    """
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        logger.warning(f"No se pudo leer el estado de descargas {path} ({exc!s}): se descargan todos los temas")
+        return {}
+    themes = raw.get("themes") if isinstance(raw, dict) else None
+    if not isinstance(themes, dict):
+        return {}
+    return {str(theme): when for theme, when in themes.items() if isinstance(when, str)}
+
+
+def write_fetch_state(path: Path, state: dict[str, str]) -> None:
+    """Write the state file whole, themes in key order.
+
+    The text goes to a temporary file next to it that then replaces it, so a run that dies mid-write leaves the previous
+    state in place rather than half a file.
+
+    Raises:
+        OSError: The file or its directory cannot be written.
+    """
+    payload = json.dumps({"themes": dict(sorted(state.items()))}, indent=2, ensure_ascii=False) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(payload, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _utc_moment(stamp: str | None) -> datetime | None:
+    """The moment an ISO 8601 stamp names, in UTC; one without a zone is read as UTC. None when it cannot be read."""
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def _as_utc(now: datetime) -> datetime:
+    """A clock reading in UTC; a naive one is taken as UTC, the clock the state is kept on."""
+    return (now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def theme_is_due(theme: str, state: dict[str, str], now: datetime) -> bool:
+    """Whether a run that starts at ``now`` fetches ``theme``.
+
+    A main theme (a key under ``aa-``) on every run. Any other theme once per UTC day: it is due when the state does
+    not date it, does not date it to a readable moment, or dates it to an earlier UTC day than ``now``'s.
+
+    Args:
+        theme: A key of ``channels.json``.
+        state: What ``read_fetch_state`` returned.
+        now: The start of the run. Naive means UTC.
+
+    Returns:
+        True when the theme is to be fetched, False when it may be skipped.
+    """
+    if channel_topics.is_main_theme(theme):
+        return True
+    last = _utc_moment(state.get(theme))
+    return last is None or last.date() < _as_utc(now).date()
+
+
+def record_fetch(state: dict[str, str], theme: str, now: datetime) -> dict[str, str]:
+    """A copy of ``state`` with ``theme`` dated at ``now``: the state of a run is rebuilt, never edited in place."""
+    return {**state, theme: _as_utc(now).isoformat(timespec="seconds")}
+
+
+def main(topics: list[str] | None = None) -> None:
+    """Main function to fetch and process YouTube channel videos by topic.
+
+    Without ``topics`` every theme of ``channels.json`` is considered and each decides by its last complete fetch: the
+    main themes are fetched, a theme fetched earlier the same UTC day is skipped and keeps the file it has. Themes
+    named in ``topics`` are fetched whatever the state says: naming one is asking for it.
+    """
     logger.info("Iniciando proceso ETL de canales de YouTube")
 
     try:
+        # Each run starts with no channel fetched: what a previous call left in this process belongs to that run.
+        _FETCHED.clear()
         # Ensure base output directory exists
         ensure_directories([BASE_OUTPUT_DIR])
 
@@ -376,21 +573,44 @@ def main(topics: list[str] = None):
         published_after = (datetime.now() - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat()
 
         # If topics is None or empty, process all topics
-        if not topics:
-            topics = list(CHANNEL_TOPICS)
+        explicit = bool(topics)
+        requested = list(dict.fromkeys(topics or [])) if explicit else list(CHANNEL_TOPICS)
+
+        state_path = fetch_state_path()
+        # A theme the file no longer lists is dropped from the state as soon as the file is written again.
+        state = {theme: when for theme, when in read_fetch_state(state_path).items() if theme in CHANNEL_TOPICS}
+        fetched, complete_count, skipped = 0, 0, 0
 
         # Process each specified topic
-        for topic in topics:
+        for topic in requested:
+            if topic not in CHANNEL_TOPICS:
+                logger.warning(f"Tema no reconocido: {topic}")
+                continue
+            if not explicit and not theme_is_due(topic, state, datetime.now(timezone.utc)):
+                skipped += 1
+                logger.info(f"Tema {topic}: descargado por última vez el {state[topic]} UTC, al día, se omite")
+                continue
             if time.monotonic() - _RUN_START > RUN_DEADLINE_SECONDS:
                 logger.warning("Run deadline exceeded before topic %s, aborting", topic)
                 break
-            if topic in CHANNEL_TOPICS:
-                process_topic(topic, CHANNEL_TOPICS[topic]["channels"], published_after)
-                # Caches are per-run only; free memory between topics (channels
-                # never repeat across topics so nothing is lost).
-                clear_caches()
-            else:
-                logger.warning(f"Tema no reconocido: {topic}")
+
+            complete = process_topic(topic, CHANNEL_TOPICS[topic]["channels"], published_after)
+            fetched += 1
+            # Caches are per-run only; free memory between topics.
+            clear_caches()
+            if not complete:
+                logger.warning(f"Tema {topic}: la descarga no está completa, no se anota y el tema se repite en el próximo ciclo")
+                continue
+            state = record_fetch(state, topic, datetime.now(timezone.utc))
+            complete_count += 1
+            # Written after each theme, not at the end: a theme fetched is a theme kept for the day even if the
+            # budget or a crash ends the run before the next one.
+            try:
+                write_fetch_state(state_path, state)
+            except OSError as exc:
+                logger.error(f"No se pudo escribir el estado de descargas {state_path} ({exc!s}): el próximo ciclo repetirá los temas que no consten")
+
+        logger.info(f"Temas descargados: {fetched} ({complete_count} completos, {fetched - complete_count} incompletos); omitidos por estar al día: {skipped}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.error(f"Error en el proceso ETL de YouTube: {e!s}", exc_info=True)
@@ -403,7 +623,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Process YouTube channels by topic")
-    parser.add_argument("--topics", nargs="+", help="Topics to process (default: all)")
+    parser.add_argument("--topics", nargs="+", help="Themes to fetch in this run whatever the state says (default: every theme, and each decides by its last complete fetch)")
     args = parser.parse_args()
 
     main(args.topics)
