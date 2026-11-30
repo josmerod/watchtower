@@ -45,6 +45,9 @@ SESSIONS = [
 ]
 STATUS = {"generated_at": "2026-11-28T06:12:00+00:00", "reference_day": TODAY_ISO, "sessions": len(SESSIONS), "listings": [{"source": "exhicine", "host": "exhicine.es", "cinema": "Cine Tívoli", "city": "Burjassot", "url": "https://exhicine.es/cine/cine-tivoli/", "sessions": 2, "error": ""}]}
 NO_MATCH = "No hay sesiones que coincidan con este día y estos filtros."
+NO_DATA = "Aún sin datos: el primer ciclo tarda unos minutos."
+NOTHING_PUBLISHED = "No hay sesiones publicadas a partir de hoy."
+CINEMA_LOGGERS = {"CinemaSessionsRepository", "CinemaStatusRepository", "src.web.dashboard.components.cinema_tab"}
 
 
 # --- reading a layout ---
@@ -254,25 +257,50 @@ class TestLayout:
 
 
 class TestEmptyState:
-    def test_before_the_first_run_the_tab_says_so_and_offers_no_controls(self, bare_dir):
-        layout = cinema_tab.render_cinema_tab()
+    """Nothing to list: quietly, and without the log saying a failure where there is none (T-222)."""
+
+    def test_before_the_first_cycle_the_tab_says_so_in_one_line_offers_no_controls_and_logs_no_failure(self, bare_dir, caplog):
+        with caplog.at_level(logging.INFO):
+            layout = cinema_tab.render_cinema_tab()
 
         assert "🎬 Cine" in texts(layout)
-        assert "Todavía no hay sesiones de cine" in texts(by_id(layout, "cinema-results"))
+        assert texts(by_id(layout, "cinema-results")) == NO_DATA
+        assert not [node for node in walk(layout) if isinstance(node, dbc.Alert)]  # expected after a deploy, so no banner
         for ident in ("cinema-day", "cinema-cinema-filter", "cinema-version-filter"):
             with pytest.raises(StopIteration):
                 by_id(layout, ident)
+        # Two files not written yet: two INFO lines, and not the two ERROR and two WARNING lines there used to be.
+        logged = [record for record in caplog.records if record.name in CINEMA_LOGGERS]
+        assert [(record.levelname, record.getMessage()) for record in logged] == [
+            ("INFO", "cinema_sessions_latest.json is not written yet: the first cycle after a deploy writes it"),
+            ("INFO", "cinema_sources_latest.json is not written yet: the first cycle after a deploy writes it"),
+        ]
 
-    def test_a_file_of_past_sessions_only_reads_as_not_loaded_yet(self, data_dir):
+    def test_the_sessions_show_as_soon_as_the_first_cycle_writes_them(self, bare_dir):
+        assert NO_DATA in texts(cinema_tab.render_cinema_tab())
+
+        _write(bare_dir / SESSIONS_FILE, SESSIONS)  # the first cycle is over
+        _write(bare_dir / STATUS_FILE, STATUS)
+
+        shown = texts(cinema_tab.render_cinema_tab())  # the same repositories, well within the hour their cache lasts
+        assert "Hoy, sábado 28 de noviembre · 5 películas · 6 sesiones · 3 cines" in shown
+        assert "Actualizado: 28 nov 2026 · 07:12" in shown and NO_DATA not in shown
+
+    def test_a_file_with_nothing_from_today_on_says_that_and_not_that_it_is_missing(self, data_dir):
         _write(data_dir / SESSIONS_FILE, [record("Lo de ayer", "Cines Babel", YESTERDAY, "16:00")])
 
-        assert "Todavía no hay sesiones de cine" in texts(cinema_tab.render_cinema_tab())
+        assert texts(by_id(cinema_tab.render_cinema_tab(), "cinema-results")) == NOTHING_PUBLISHED
 
     @pytest.mark.parametrize("payload", ["{not json", '{"sessions": []}', [{"title": "sin cine ni día"}], [1, "dos", None]], ids=["broken json", "not a list", "record without the essentials", "not records"])
-    def test_an_unreadable_file_reads_as_not_loaded_yet(self, bare_dir, payload):
+    def test_an_unreadable_file_reads_as_nothing_published_and_only_a_failure_to_read_it_is_logged(self, bare_dir, caplog, payload):
         _write(bare_dir / SESSIONS_FILE, payload)
+        with caplog.at_level(logging.INFO):
+            shown = texts(cinema_tab.render_cinema_tab())
 
-        assert "Todavía no hay sesiones de cine" in texts(cinema_tab.render_cinema_tab())
+        assert NOTHING_PUBLISHED in shown
+        # A file that is there and cannot be read is a failure, unlike one not written yet.
+        loud = [record.levelname for record in caplog.records if record.name in CINEMA_LOGGERS and record.levelname in {"ERROR", "WARNING"}]
+        assert loud == (["ERROR", "WARNING"] if payload == "{not json" else [])
 
 
 # --- what the last run could not read ---

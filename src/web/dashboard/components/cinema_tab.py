@@ -4,6 +4,10 @@ The cinema ETL writes one record per screening; the tab reads them through a
 repository, together with the status of the last run (which listing pages
 answered and which did not). The layout is drawn from the files when the tab
 is opened, and one callback redraws the list when the day or a filter changes.
+
+Until the first cycle after a deploy has written the files, the tab says so in
+one muted line, and the repositories say it at INFO: a file that is not there
+yet is the expected state of a fresh deploy, not a failure (T-222).
 """
 
 import logging
@@ -43,7 +47,27 @@ _MONTHS_FULL = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", 
 # --- Data Loading ---
 
 
-class CinemaSessionsRepository(BaseRepository[list[dict[str, Any]]]):
+class CinemaFileRepository(BaseRepository[Any]):
+    """A repository over one file of the cinema ETL, which the first cycle after a deploy has not written yet.
+
+    ``BaseRepository.get`` logs a file it cannot read at ERROR and raises. A file that is not there yet
+    is the expected state of a fresh deploy, not a failure: it is said once at INFO and reads as no
+    data. Nothing is cached for it, so the sessions show as soon as the first cycle writes them.
+    """
+
+    def get(self, force_refresh: bool = False) -> Any:
+        """The data, or the empty data while the file is not written; a file that is there and cannot be read is an error."""
+        if not force_refresh and self._is_cached():
+            self._logger.debug(f"Cache hit for {self.data_path.name}")
+            return self._cache.data  # type: ignore
+        if not self.data_path.exists():
+            self._logger.info(f"{self.data_path.name} is not written yet: the first cycle after a deploy writes it")
+            self._cache = None
+            return self.transform_data(None)
+        return super().get(force_refresh=True)
+
+
+class CinemaSessionsRepository(CinemaFileRepository):
     """Repository for the cinema sessions: one record per screening."""
 
     def __init__(self, data_path: Path | None = None):
@@ -51,13 +75,13 @@ class CinemaSessionsRepository(BaseRepository[list[dict[str, Any]]]):
         super().__init__(data_path=data_path if data_path is not None else Path(get_data_path(*SESSIONS_FILE)), cache_ttl_seconds=3600, enable_cache=True)
 
     def transform_data(self, raw_data: Any) -> list[dict[str, Any]]:
-        """Keep the records that say what, where and when; a file that is not a list of them gives nothing."""
+        """Keep the records that say what, where and when; a file that is not a list of them, or no file yet, gives nothing."""
         if not isinstance(raw_data, list):
             return []
         return [record for record in raw_data if isinstance(record, dict) and all(isinstance(record.get(field), str) and record[field] for field in ("title", "cinema", "date", "time"))]
 
 
-class CinemaStatusRepository(BaseRepository[dict[str, Any]]):
+class CinemaStatusRepository(CinemaFileRepository):
     """Repository for what the last run read: one line per listing page, with the reason when it failed."""
 
     def __init__(self, data_path: Path | None = None):
@@ -65,7 +89,7 @@ class CinemaStatusRepository(BaseRepository[dict[str, Any]]):
         super().__init__(data_path=data_path if data_path is not None else Path(get_data_path(*STATUS_FILE)), cache_ttl_seconds=3600, enable_cache=True)
 
     def transform_data(self, raw_data: Any) -> dict[str, Any]:
-        """The status as the ETL wrote it; anything else gives an empty status."""
+        """The status as the ETL wrote it; anything else, or no file yet, gives an empty status."""
         return raw_data if isinstance(raw_data, dict) else {}
 
 
@@ -306,18 +330,16 @@ def results_view(sessions: list[dict[str, Any]], day: str, reference: date, cine
     )
 
 
-def _empty_state() -> dbc.Alert:
-    """What the tab says before the first run has written any session."""
-    return dbc.Alert(
-        [
-            html.H4("Todavía no hay sesiones de cine", className="h5 alert-heading"),
-            html.P(
-                "El ETL de cine recoge en cada ciclo las carteleras de Cine Tívoli, Cines Babel, la Filmoteca y el resto de cines del área. La primera lista tarda unos minutos en llegar tras una instalación o un despliegue."
-            ),
-        ],
-        color="info",
-        className="mt-2",
-    )
+def _empty_state(written: bool) -> html.P:
+    """What the tab says with no session to list, quietly.
+
+    Args:
+        written: Whether the sessions file is there. Until the first cycle writes it, what the user sees
+            is a deploy still warming up, not a fault, so it is one muted line and nothing more.
+    """
+    if not written:
+        return html.P("Aún sin datos: el primer ciclo tarda unos minutos.", className="text-muted small mt-3 mb-0")
+    return html.P("No hay sesiones publicadas a partir de hoy.", className="text-muted small mt-3 mb-0")
 
 
 def unread_note(status: dict[str, Any]) -> dbc.Alert | None:
@@ -359,7 +381,7 @@ def render_cinema_tab() -> dbc.Container:
     reference = cinema_today()
     days = published_days(sessions, reference)
     if not days:
-        return dbc.Container([*_heading(), html.Div(_empty_state(), id="cinema-results")], fluid=True)
+        return dbc.Container([*_heading(), html.Div(_empty_state(sessions_repo.is_available()), id="cinema-results")], fluid=True)
 
     return dbc.Container(
         [
