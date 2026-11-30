@@ -1,4 +1,4 @@
-"""The "Trendshift" subtab of Knowledge Garden (T-134).
+"""The "Trendshift" subtab of Knowledge Garden (T-134, T-224).
 
 The subtab follows the pattern of the other twelve (lazy table, one controller,
 ``prevent_initial_call=True``) and its rows show what a ranked repository
@@ -7,8 +7,11 @@ description. The callbacks are driven through Dash's real endpoint, as the
 browser would. Fixture-based: the data loader and the saved-items file are
 replaced, so nothing reads ``data/`` and nothing touches the network.
 
-The records here have the shape ``src/etl/github/trendshift_etl.py`` stores. The last
-section covers the rows of opensourceprojects.dev, which share the builder (T-204).
+The records here have the shape ``src/etl/github/trendshift_etl.py`` stores.
+Since T-224 the subtab has three period buttons in front of its search box,
+one per ranking (daily, weekly, monthly), each with its own source; that
+section is below the rows. The last section covers the rows of
+opensourceprojects.dev, which share the builder (T-204).
 """
 
 from pathlib import Path
@@ -55,6 +58,16 @@ ARTICLES = [
     {"title": "A newsletter", "url": "http://example.com/02", "source": "Substack", "published": "2026-08-02T00:00:00", "summary": "Summary text", "stars": "1,0k"},
 ]
 
+# The three rankings (T-224): the period store, the button of each period, and what the other two hold.
+PERIOD = f"{SEARCH}-period"
+PERIOD_KEYS = {"daily": "trendshift", "weekly": "trendshift_weekly", "monthly": "trendshift_monthly"}
+BUTTONS = {period: f"{SEARCH}-period-{period}" for period in PERIOD_KEYS}
+WEEKLY_REPOS = [
+    ("pingdotgg/t3code", 1, "TypeScript", 84448, 5200, 587, "T3 Code: a coding agent in the terminal.", "2026-11-24T06:00:00Z"),
+    ("storytold/craft-anything", 2, "Rust", 45994, 3100, 45523, "", "2026-11-24T06:00:00Z"),
+]
+MONTHLY_REPOS = [("obra/superpowers", 24, "Shell", 330248, 4100, 20226, "Agentic skills framework, from the monthly ranking.", "2026-11-26T06:00:00Z")]
+
 
 def _record(full_name, rank, language, stars, forks, stars_gained, description, first_seen) -> dict:
     """One stored record, with every field the ETL writes."""
@@ -85,6 +98,12 @@ def _record(full_name, rank, language, stars, forks, stars_gained, description, 
     }
 
 
+def _period_records(period: str, repos) -> list[dict]:
+    """The records of another ranking of the same shape: the period and its first day are the only changes."""
+    starts = {"weekly": "2026-11-30T00:00:00Z", "monthly": "2026-11-01T00:00:00Z"}
+    return [{**_record(*repo), "trend_period": period, "period_starts_at": starts[period]} for repo in repos]
+
+
 @pytest.fixture
 def saved_file(tmp_path, monkeypatch):
     """A temp file as the saved-items store: the stars never touch the real one."""
@@ -102,10 +121,15 @@ def records() -> list[dict]:
 
 
 @pytest.fixture
-def app(saved_file, monkeypatch, records):
-    """The Knowledge Garden app over fixture data: Trendshift and two other sources."""
-    data = {"trendshift": [dict(record) for record in records], "lesswrong": [dict(ARTICLES[0])], "substack": [dict(ARTICLES[1])]}
-    monkeypatch.setattr(tab, "get_all_knowledge_data", lambda force_refresh=False: data)
+def knowledge_data(records) -> dict:
+    """What every configured source holds: the three rankings and two sources that are not rankings."""
+    return {"trendshift": [dict(record) for record in records], "trendshift_weekly": _period_records("weekly", WEEKLY_REPOS), "trendshift_monthly": _period_records("monthly", MONTHLY_REPOS), "lesswrong": [dict(ARTICLES[0])], "substack": [dict(ARTICLES[1])]}
+
+
+@pytest.fixture
+def app(saved_file, monkeypatch, knowledge_data):
+    """The Knowledge Garden app over fixture data."""
+    monkeypatch.setattr(tab, "get_all_knowledge_data", lambda force_refresh=False: knowledge_data)
     application = dash.Dash("test-kg-trendshift")
     tab.register_knowledge_garden_callbacks(application)
     application.layout = tab.render_knowledge_garden_tab()
@@ -207,13 +231,20 @@ def _post(app, entry, values: dict, changed, states: dict | None = None) -> dict
     return response.get_json()["response"]
 
 
-def _actuate(app, *, activate=None, search=None, clicks: str | None = None, view="list", page=None, changed: str) -> dict:
+def _actuate(app, *, activate=None, search=None, clicks: str | None = None, view="list", page=None, period="daily", changed: str) -> dict:
     """Send one request to the subtab's controller. ``page`` is what the page store holds: empty until the table exists."""
     controller = _callback(app, f"{SEARCH}-results.children")
     values = {f"{SEARCH}.value": search, f"{SEARCH}-activate.data": activate}
     if clicks:
         values[f"{SEARCH}-{clicks}.n_clicks"] = 1
-    return _post(app, controller, values, [changed], {f"{SEARCH}-page.data": page, f"{SEARCH}-view.data": view})
+    return _post(app, controller, values, [changed], {f"{SEARCH}-page.data": page, f"{SEARCH}-view.data": view, f"{PERIOD}.data": period})
+
+
+def _pick(app, period: str, *, on_screen="daily", view="list", page=1, search=None, clicks=1) -> dict:
+    """Click a period button as the browser would while ``on_screen`` is the period shown; returns what changed."""
+    controller = _callback(app, f"{SEARCH}-results.children")
+
+    return _post(app, controller, {f"{SEARCH}.value": search, f"{BUTTONS[period]}.n_clicks": clicks}, [f"{BUTTONS[period]}.n_clicks"], {f"{SEARCH}-page.data": page, f"{SEARCH}-view.data": view, f"{PERIOD}.data": on_screen})
 
 
 def _open(app, search: str | None = None) -> dict:
@@ -243,13 +274,19 @@ def test_the_subtab_sits_between_substack_and_rss_feeds(app):
 
 
 def test_the_subtab_reads_the_file_the_etl_writes():
-    source = KNOWLEDGE_SOURCES_CONFIG["trendshift"]
-    path = Path(source["path"])
+    (definition,) = [definition for definition in tab.KNOWLEDGE_TAB_DEFINITIONS if definition["id"] == "trendshift"]
 
-    assert source["name"] == "Trendshift"
-    assert path.parts[-3:] == ("data", "github", "trendshift_daily_latest.json")
-    assert etl.latest_path(path.parent, "daily") == path
-    assert etl.FETCH_PERIODS == ("daily", "weekly", "monthly")
+    # The daily ranking is the subtab's own source; each period button leads to the file of its ranking.
+    assert definition["keys"] == "trendshift" and definition["periods"] == PERIOD_KEYS
+    assert etl.FETCH_PERIODS == tuple(PERIOD_KEYS)
+    for period, key in PERIOD_KEYS.items():
+        source = KNOWLEDGE_SOURCES_CONFIG[key]
+        path = Path(source["path"])
+        assert source["name"].startswith("Trendshift")
+        assert path.parts[-3:] == ("data", "github", f"trendshift_{period}_latest.json")
+        assert etl.latest_path(path.parent, period) == path
+    # The subtab is the only way to those two files: one controller, three sources.
+    assert [definition["id"] for definition in tab.KNOWLEDGE_TAB_DEFINITIONS if "periods" in definition] == ["trendshift"]
 
 
 def test_the_table_is_not_built_until_the_subtab_is_opened(app):
@@ -268,11 +305,16 @@ def test_one_controller_is_wired_and_idle_on_insertion(app):
     assert len(listening) == 1
     (controller,) = listening
     assert controller["prevent_initial_call"] is True
-    assert [spec["id"] for spec in controller["inputs"]] == [SEARCH, f"{SEARCH}-prev", f"{SEARCH}-next", f"{SEARCH}-refresh", f"{SEARCH}-view-toggle", f"{SEARCH}-activate"]
-    assert [spec["id"] for spec in controller["state"]] == [f"{SEARCH}-page", f"{SEARCH}-view"]
+    assert [spec["id"] for spec in controller["inputs"]] == [SEARCH, f"{SEARCH}-prev", f"{SEARCH}-next", f"{SEARCH}-refresh", f"{SEARCH}-view-toggle", f"{SEARCH}-activate", *BUTTONS.values()]
+    assert [spec["id"] for spec in controller["state"]] == [f"{SEARCH}-page", f"{SEARCH}-view", PERIOD]
     assert {spec["id"] for spec in controller["inputs"] + controller["state"]} <= _ids(_json(app.layout))
+    # One callback writes every output of the subtab, the period store and the fill of each button included.
+    for output in (f"{SEARCH}-page.data", f"{SEARCH}-view.data", f"{SEARCH}-view-toggle.children", f"{SEARCH}-page-info.children", f"{SEARCH}-prev.disabled", f"{SEARCH}-next.disabled", f"{PERIOD}.data", *(f"{button}.color" for button in BUTTONS.values())):
+        assert sum(1 for entry in app._callback_list if output in entry["output"]) == 1
     (dispatcher,) = [entry for entry in app._callback_list if f"{SEARCH}-activate.data" in entry["output"]]
     assert [spec["id"] for spec in dispatcher["inputs"]] == [tab.KG_TABS_ID]
+    (clear,) = [entry for entry in app._callback_list if any(spec["id"] == f"{SEARCH}-clear" and spec["property"] == "n_clicks" for spec in entry["inputs"])]
+    assert f"{SEARCH}.value" in clear["output"] and clear["prevent_initial_call"] is True
 
 
 def test_another_subtab_does_not_reach_the_trendshift_controller(app):
@@ -411,6 +453,178 @@ def test_starring_a_repository_saves_its_name_and_github_page(app):
         assert candidate["title"] in NEWEST_FIRST
         assert candidate["url"] == f"https://github.com/{candidate['title']}"
         assert candidate["tab"] == "knowledge_garden"
+
+
+# --- Periods (T-224): one source per ranking, three buttons in front of the search box ---
+
+
+def _names(component) -> list[str]:
+    """The full name of every row or card, in order: the first link of each."""
+    return [_text(_links(item)[0]) for item in (_rows(component) or _cards(component))]
+
+
+def _subtab(app) -> dict:
+    """The Trendshift subtab as Dash serializes it."""
+    (subtab,) = [item for item in _components(_json(app.layout), "Tab") if item["props"].get("tab_id") == SUBTAB]
+    return subtab
+
+
+def test_the_toolbar_opens_with_three_period_buttons_the_daily_one_filled(app):
+    layout = _json(app.layout)
+    subtab = _subtab(app)
+    (group,) = _components(subtab, "ButtonGroup")
+    buttons = _components(group, "Button")
+
+    assert [button["props"]["id"] for button in buttons] == list(BUTTONS.values())
+    assert ["".join(_visible(button)) for button in buttons] == ["Daily", "Weekly", "Monthly"]
+    assert [button["props"]["color"] for button in buttons] == ["primary", "secondary", "secondary"]
+    assert all(button["props"]["n_clicks"] == 0 for button in buttons)
+    # The group opens the row of the search box…
+    (toolbar,) = _components(subtab, "Row")
+    assert _components(toolbar["props"]["children"][0], "ButtonGroup") == [group]
+    assert SEARCH in _ids(toolbar["props"]["children"][1])
+    # …and the period on screen starts as the daily ranking, which a store holds.
+    (store,) = [item for item in _components(subtab, "Store") if item["props"].get("id") == PERIOD]
+    assert store["props"]["data"] == "daily"
+    # No other subtab got a period control.
+    assert _components(layout, "ButtonGroup") == [group]
+    assert [item["props"]["id"] for item in _components(layout, "Store") if str(item["props"].get("id", "")).endswith("-period")] == [PERIOD]
+
+
+def _squeeze(text: str) -> str:
+    """``text`` without whitespace: a highlighted title comes as one string per fragment of it."""
+    return "".join(text.split())
+
+
+def _fills(on_screen: str) -> dict:
+    """What the controller writes to the three buttons when ``on_screen`` is the period shown."""
+    return {button: {"color": "primary" if period == on_screen else "secondary"} for period, button in BUTTONS.items()}
+
+
+def test_clicking_another_period_rebuilds_the_rows_from_that_ranking(app):
+    _open(app)
+
+    answer = _pick(app, "weekly")
+
+    assert answer[PERIOD] == {"data": "weekly"}
+    assert answer[f"{SEARCH}-page"] == {"data": 1}
+    assert answer[f"{SEARCH}-view"] == {"data": "list"}
+    rows = _rows(answer[f"{SEARCH}-results"]["children"])
+    assert _names(answer[f"{SEARCH}-results"]["children"]) == ["pingdotgg/t3code", "storytold/craft-anything"]
+    assert "#1 · 84,448 stars · +587 this week · 5,200 forks · TypeScript" in _text(rows[0])
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Showing 2 of 2 · Page 1 of 1"
+    assert answer[f"{SEARCH}-prev"] == {"disabled": True} and answer[f"{SEARCH}-next"] == {"disabled": True}
+    assert {button: answer[button] for button in BUTTONS.values()} == _fills("weekly")
+
+    answer = _pick(app, "monthly", on_screen="weekly")
+
+    assert answer[PERIOD] == {"data": "monthly"}
+    (row,) = _rows(answer[f"{SEARCH}-results"]["children"])
+    assert _names(answer[f"{SEARCH}-results"]["children"]) == ["obra/superpowers"]
+    assert "#24 · 330,248 stars · +20,226 this month · 4,100 forks · Shell" in _text(row)
+    assert {button: answer[button] for button in BUTTONS.values()} == _fills("monthly")
+
+
+def test_clicking_the_period_on_screen_changes_nothing(app):
+    """The rows on screen are the right ones already: not one output moves."""
+    _open(app)
+    _pick(app, "weekly")
+
+    assert _pick(app, "weekly", on_screen="weekly", clicks=2) == {}
+    _pick(app, "monthly")
+    assert _pick(app, "monthly", on_screen="monthly", clicks=2) == {}
+
+
+def test_a_period_button_nobody_clicked_changes_nothing(app):
+    """Dash showing the callback a button it just rendered is not a click; neither is an id that is not one of its buttons."""
+    _open(app)
+    controller = _callback(app, f"{SEARCH}-results.children")
+    states = {f"{SEARCH}-page.data": 1, f"{SEARCH}-view.data": "list", f"{PERIOD}.data": "daily"}
+
+    for inserted in (None, 0):
+        assert _post(app, controller, {f"{BUTTONS['weekly']}.n_clicks": inserted}, [f"{BUTTONS['weekly']}.n_clicks"], states) == {}
+    assert _post(app, controller, {f"{SEARCH}-period-yearly.n_clicks": 1}, [f"{SEARCH}-period-yearly.n_clicks"], states) == {}
+
+
+def test_coming_back_to_the_subtab_keeps_its_table_whatever_the_period(app):
+    _open(app)
+    _pick(app, "weekly")
+    dispatch = _callback(app, f"{SEARCH}-activate.data")
+
+    _post(app, dispatch, {f"{tab.KG_TABS_ID}.active_tab": "knowledge-tab-lesswrong"}, [f"{tab.KG_TABS_ID}.active_tab"])
+
+    # The dispatcher marks the subtab again with the value its store already holds, which sets nothing in motion…
+    assert _post(app, dispatch, {f"{tab.KG_TABS_ID}.active_tab": SUBTAB}, [f"{tab.KG_TABS_ID}.active_tab"]) == {f"{SEARCH}-activate": {"data": 1}}
+    # …and were the controller asked, there is nothing for it to do: the table is built and the weekly rows stay.
+    assert _actuate(app, activate=1, page=1, period="weekly", changed=f"{SEARCH}-activate.data") == {}
+
+
+def test_every_other_control_keeps_the_period(app):
+    _open(app)
+    _pick(app, "weekly")
+
+    found = _actuate(app, search="craft", page=1, period="weekly", changed=f"{SEARCH}.value")
+
+    (name,) = _names(found[f"{SEARCH}-results"]["children"])
+    assert _squeeze(name) == "storytold/craft-anything"
+    assert "Found 1 items matching 'craft'" in _text(found[f"{SEARCH}-results"]["children"])
+    assert found[PERIOD] == {"data": "weekly"}
+    assert found[BUTTONS["weekly"]] == {"color": "primary"}
+    # A term of a repository that is only on the daily ranking finds nothing on the weekly one.
+    empty = _actuate(app, search="whisperx", page=1, period="weekly", changed=f"{SEARCH}.value")
+    assert _rows(empty[f"{SEARCH}-results"]["children"]) == []
+    assert "No knowledge items matching 'whisperx'." in _text(empty[f"{SEARCH}-results"]["children"])
+    refreshed = _actuate(app, clicks="refresh", page=1, period="weekly", search=None, changed=f"{SEARCH}-refresh.n_clicks")
+    assert _names(refreshed[f"{SEARCH}-results"]["children"]) == ["pingdotgg/t3code", "storytold/craft-anything"]
+    assert refreshed[PERIOD] == {"data": "weekly"}
+
+
+def test_another_period_comes_in_the_view_on_screen_from_its_first_page(app):
+    _open(app)
+    _actuate(app, clicks="view-toggle", view="list", page=1, changed=f"{SEARCH}-view-toggle.n_clicks")
+
+    answer = _pick(app, "monthly", view="cards")
+
+    cards = _cards(answer[f"{SEARCH}-results"]["children"])
+    assert len(cards) == 1
+    assert "obra/superpowers" in _text(cards[0]) and "+20,226 this month" in _text(cards[0])
+    assert answer[f"{SEARCH}-view"] == {"data": "cards"}
+    assert answer[f"{SEARCH}-view-toggle"]["children"] == tab.KG_VIEW_TOGGLE_LABELS["cards"]
+
+
+def test_a_ranking_whose_file_is_not_there_yet_says_which_one(app, knowledge_data):
+    knowledge_data["trendshift_weekly"] = []
+    _open(app)
+
+    answer = _pick(app, "weekly")
+
+    assert answer[PERIOD] == {"data": "weekly"}
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Sin elementos."
+    assert "No knowledge items available for Trendshift (weekly)." in _text(answer[f"{SEARCH}-results"]["children"])
+
+
+def test_the_clear_button_still_empties_the_search(app):
+    (clear,) = [entry for entry in app._callback_list if any(spec["id"] == f"{SEARCH}-clear" for spec in entry["inputs"])]
+
+    assert _post(app, clear, {f"{SEARCH}-clear.n_clicks": 1}, [f"{SEARCH}-clear.n_clicks"]) == {SEARCH: {"value": ""}}
+
+
+def test_the_plan_treats_a_period_button_as_a_restart():
+    assert tab._kg_controller_plan(BUTTONS["monthly"], 1, 3, "cards", SEARCH) == (1, "cards", False)
+    assert tab._kg_controller_plan(BUTTONS["monthly"], 0, None, None, SEARCH) is None  # never opened: nothing to restart
+    assert tab._kg_controller_plan(None, 1, 3, "list", SEARCH) is None
+
+
+def test_the_health_dots_and_the_garden_search_know_the_three_rankings(app):
+    health = [item["props"]["title"].split(":")[0] for item in _components(_json(app.layout), "Span") if str(item["props"].get("title", "")).startswith("Trendshift")]
+
+    assert sorted(health) == ["Trendshift", "Trendshift (monthly)", "Trendshift (weekly)"]
+    search = _callback(app, "kg-global-results.children")
+    answer = _post(app, search, {"kg-global-search-input.value": "craft-anything"}, ["kg-global-search-input.value"])
+    headings = ["".join(_visible(item)).strip() for item in _components(answer["kg-global-results"]["children"], "H6")]
+
+    assert headings == ["Trendshift (weekly)"]  # the repository is only on the weekly ranking
+    assert _squeeze(_text(answer["kg-global-results"]["children"])).count("storytold/craft-anything") == 1
 
 
 # --- Other sources: rows as before ---

@@ -25,6 +25,8 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 PERIODS = ("daily", "weekly", "monthly", "yearly")
 FETCHED = ("daily", "weekly", "monthly")
 URLS = {"daily": "https://trendshift.io/", "weekly": "https://trendshift.io/weekly", "monthly": "https://trendshift.io/monthly", "yearly": "https://trendshift.io/yearly"}
+# The source key of each ranking in ``KNOWLEDGE_SOURCES_CONFIG`` and ``SOURCE_FILES``.
+PERIOD_KEYS = {"daily": "trendshift", "weekly": "trendshift_weekly", "monthly": "trendshift_monthly"}
 SNAPSHOT = datetime(2026, 11, 28, 6, 0, tzinfo=timezone.utc)
 SNAPSHOT_TEXT = "2026-11-28T06:00:00Z"
 
@@ -817,26 +819,30 @@ class TestWiring:
     def test_the_dashboard_reads_the_file_the_etl_writes(self):
         from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG
 
-        source = KNOWLEDGE_SOURCES_CONFIG["trendshift"]
+        assert etl.FETCH_PERIODS == tuple(PERIOD_KEYS)
+        for period, key in PERIOD_KEYS.items():
+            source = KNOWLEDGE_SOURCES_CONFIG[key]
+            assert source["name"].startswith("Trendshift")
+            assert etl.latest_path(Path(source["path"]).parent, period) == Path(source["path"])
 
-        assert source["name"] == "Trendshift"
-        assert etl.latest_path(Path(source["path"]).parent, "daily") == Path(source["path"])
-        assert etl.FETCH_PERIODS == ("daily", "weekly", "monthly")
-
-    def test_the_freshness_watcher_dates_the_file_by_its_snapshot(self, tmp_path: Path):
+    def test_the_freshness_watcher_dates_each_file_by_its_snapshot(self, tmp_path: Path):
         from src.watchers.data_freshness_watcher import SOURCE_FILES, newest_item_epoch
 
-        (entry,) = [source for source in SOURCE_FILES if source["key"] == "trendshift"]
+        entries = {source["key"]: source for source in SOURCE_FILES if source["key"].startswith("trendshift")}
 
-        assert entry["path"] == "github/trendshift_daily_latest.json"
-        assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)
-        assert entry["content_date"] in TrendshiftRepoModel.model_fields
-        # A stored file answers the question with the time of its snapshot.
-        stored = tmp_path / entry["path"]
-        stored.parent.mkdir(parents=True)
-        stored.write_text(json.dumps(_records("daily")), encoding="utf-8")
+        assert set(entries) == set(PERIOD_KEYS.values())
+        for period, key in PERIOD_KEYS.items():
+            entry = entries[key]
+            assert entry["path"] == f"github/trendshift_{period}_latest.json"
+            # The daily rule for every ranking: the ETL rewrites each file on a cycle, so a day without a snapshot is news.
+            assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)
+            assert entry["content_date"] in TrendshiftRepoModel.model_fields
+            # A stored file answers the question with the time of its snapshot.
+            stored = tmp_path / entry["path"]
+            stored.parent.mkdir(parents=True, exist_ok=True)
+            stored.write_text(json.dumps(_records(period)), encoding="utf-8")
 
-        assert newest_item_epoch(stored, entry["content_date"]) == SNAPSHOT.timestamp()
+            assert newest_item_epoch(stored, entry["content_date"]) == SNAPSHOT.timestamp()
 
     def test_the_api_lists_the_source(self):
         from fastapi.testclient import TestClient

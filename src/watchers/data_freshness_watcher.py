@@ -85,6 +85,11 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Knowledge Garden. The ETL keeps the last good file when trendshift.io answers nothing, so a
     # blocked site shows up here as an aging snapshot.
     {"key": "trendshift", "label": "Trendshift (GitHub trending)", "path": "github/trendshift_daily_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    # T-224: the weekly and monthly rankings, on the daily rule. The ETL rewrites every ranking's file on each
+    # cycle whatever the cadence the site republishes it at, so a day without a new snapshot means the page was
+    # not answered; the ranking's own age would only say that the site is quiet, which is not for this watcher.
+    {"key": "trendshift_weekly", "label": "Trendshift weekly (GitHub trending)", "path": "github/trendshift_weekly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "trendshift_monthly", "label": "Trendshift monthly (GitHub trending)", "path": "github/trendshift_monthly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     # Benchmarks (BridgeBench is known-flaky: site mid-V3 migration)
     {"key": "llm_leaderboard", "label": "LLM leaderboard", "path": "benchmarks/llm_leaderboard.json", "warn_hours": 72, "critical_hours": 336},
     {"key": "bridgebench", "label": "BridgeBench Elo", "path": "benchmarks/bridgebench_overall.json", "warn_hours": 336, "critical_hours": 1440},
