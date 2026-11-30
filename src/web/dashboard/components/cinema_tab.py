@@ -12,12 +12,20 @@ shows the whole day; any other day is shown whole. The sessions that have
 already started are dimmed and come last, so the first row is the film that
 can still be seen soonest.
 
-Over the list sits one line with the three selectors and the counts. The
-callback draws it with the list: the two filters with the value they were
-given, the window with the value that goes with the day, the next three hours
-for today and the whole day for any other day. The selectors hold their value
-from one draw to the next, so a change of day is told apart from a change of
-window, and today always opens on the next three hours.
+Over the list sits one line with the three selectors, the checkbox and the
+counts. The callback draws it with the list: the two filters and the checkbox
+with the value they were given, the window with the value that goes with the
+day, the next three hours for today and the whole day for any other day. The
+controls hold their value from one draw to the next, so a change of day is
+told apart from a change of window, and today always opens on the next three
+hours.
+
+A checkbox keeps only the films released this week, Monday to Sunday in the
+calendar of the cinemas; the week is the one of the day being looked at. The
+release date is the one FilmAffinity publishes, which the ETL stores with each
+session. A film no source dates, or one dated in another week, is not a
+release of the week and never comes under the checkbox; a film that is one
+says so on its row, whether the checkbox is ticked or not.
 
 Until the first cycle after a deploy has written the files, the tab says so in
 one muted line, and the repositories say it at INFO: a file that is not there
@@ -57,8 +65,23 @@ SOON = "soon"
 DAY = "day"
 SOON_HOURS = 3
 WINDOW_OPTIONS = [{"label": "Próximas 3 horas", "value": SOON}, {"label": "Todo el día", "value": DAY}]
+# The width of the window selector's longest label: it keeps it with the shorter one, so the line does not move.
+WINDOW_MIN_WIDTH = "10.6rem"
 # The start times a film's row prints; the rest are counted at the end of the row and wait in the fold.
 ROW_CHIPS = 6
+# The checkbox that keeps only the films released this week: what it is called, and the tag a row
+# carries when its film is one of them.
+RELEASES_LABEL = "Estrenos de la semana"
+RELEASE_TAG = {
+    "border": "1px solid var(--wt-accent)",
+    "borderRadius": "999px",
+    "color": "var(--wt-accent)",
+    "backgroundColor": "rgba(196, 181, 253, 0.12)",
+    "fontSize": "0.8rem",
+    "lineHeight": "1.5",
+    "padding": "0 8px",
+    "whiteSpace": "nowrap",
+}
 # The prop a change of day arrives through; the selectors of the bar are redrawn with the list.
 DAY_INPUT = "cinema-day.active_tab"
 
@@ -177,9 +200,14 @@ def _is_tomorrow(day: date, reference: date) -> bool:
     return (day - reference).days == 1
 
 
+def _short_day(day: date) -> str:
+    """A day as the bar and a week print it: "sáb 28 nov"."""
+    return f"{_WEEKDAYS[day.weekday()]} {day.day} {_MONTHS[day.month - 1]}"
+
+
 def _bar_label(day: date, reference: date, with_month: bool) -> str:
     """A day as the bar prints it: "Hoy · sáb 28 nov", "Mañana · dom 29 nov", then "lun 30" or "mar 1 dic"."""
-    printed = f"{_WEEKDAYS[day.weekday()]} {day.day}" + (f" {_MONTHS[day.month - 1]}" if with_month else "")
+    printed = _short_day(day) if with_month else f"{_WEEKDAYS[day.weekday()]} {day.day}"
     if _is_today(day, reference):
         return f"Hoy · {printed}"
     if _is_tomorrow(day, reference):
@@ -311,17 +339,49 @@ def window_label(now: datetime) -> str:
     return f"{now:%H:%M} a {now + timedelta(hours=SOON_HOURS):%H:%M}"
 
 
+def week_of(day: date) -> tuple[date, date]:
+    """The week ``day`` belongs to as the tab counts releases: Monday to Sunday."""
+    monday = day - timedelta(days=day.weekday())
+    return monday, monday + timedelta(days=6)
+
+
+def week_label(week: tuple[date, date]) -> str:
+    """A week as the tab prints it: "lun 30 nov a dom 6 dic"."""
+    return f"{_short_day(week[0])} a {_short_day(week[1])}"
+
+
+def releases_of_week(sessions: Iterable[dict[str, Any]], week: tuple[date, date]) -> dict[str, date]:
+    """The films released in ``week``, by the key the tab groups them under, with the day each was released.
+
+    A film is a release of the week when a source publishes a release date for it and every date
+    published for it falls in the week. A film without a date, or with dates in and out of the week, is
+    not one: new in a listing is not just released, and a date is never guessed from the sessions.
+
+    Args:
+        sessions: The session records of every day: a film is dated by all the sessions under its title.
+        week: The Monday and the Sunday of the week.
+    """
+    dates: dict[str, set[date]] = {}
+    for record in sessions:
+        released = _day(record.get("release_date"))
+        if released is not None:
+            dates.setdefault(record["title"].casefold(), set()).add(released)
+    start, end = week
+    return {key: min(days) for key, days in dates.items() if all(start <= released <= end for released in days)}
+
+
 @dataclass
 class Film:
-    """One film of a selection: the sessions its row and its fold print, and when it can next be seen."""
+    """One film of a selection: the sessions its row and its fold print, when it can next be seen, and its release day when it is one of the week."""
 
     title: str
     records: list[dict[str, Any]]
     cinemas: list[tuple[str, list[dict[str, Any]]]]
     next_start: datetime | None
+    release: date | None = None
 
 
-def group_by_film(sessions: list[dict[str, Any]], day: date, now: datetime) -> list[Film]:
+def group_by_film(sessions: list[dict[str, Any]], day: date, now: datetime, releases: dict[str, date] | None = None) -> list[Film]:
     """The sessions of one day by film, whatever case each listing spells the title in: one folded row each.
 
     Films go by the next start that has not passed, so the first row is the film that can still be seen
@@ -335,6 +395,7 @@ def group_by_film(sessions: list[dict[str, Any]], day: date, now: datetime) -> l
         sessions: The sessions of one day, already filtered.
         day: That day.
         now: Now, in the calendar of the cinemas.
+        releases: What ``releases_of_week`` gives: each film of the week with its release day.
 
     Returns:
         One ``Film`` per film, in the order the list prints them.
@@ -366,7 +427,15 @@ def group_by_film(sessions: list[dict[str, Any]], day: date, now: datetime) -> l
             cinemas.append((next_of(start for start, _ in shown), cinema_order[cinema], cinema, [record for _, record in shown]))
         cinemas.sort(key=lambda line: (line[0] is None, line[0] or _NEVER, line[1]))
         title = Counter(record["title"] for record in sessions if record["title"].casefold() == key).most_common(1)[0][0]
-        groups.append(Film(title=title, records=[record for _, record in items], cinemas=[(cinema, shown) for _, _, cinema, shown in cinemas], next_start=next_of(start for start, _ in items)))
+        groups.append(
+            Film(
+                title=title,
+                records=[record for _, record in items],
+                cinemas=[(cinema, shown) for _, _, cinema, shown in cinemas],
+                next_start=next_of(start for start, _ in items),
+                release=(releases or {}).get(key),
+            )
+        )
     groups.sort(key=lambda film: (film.next_start or _NEVER, film.title.casefold()))
     return groups
 
@@ -441,6 +510,11 @@ def _showtime_chip(records: list[dict[str, Any]], day: date, now: datetime) -> d
     return _chip(_chip_label(records[0]), str(records[0].get("ticket_url") or ""), " · ".join(cinemas), _start(records[0], day) < now)
 
 
+def _release_tag(released: date) -> html.Span:
+    """What a row says of a film released this week: a small tag with the day, "Estreno · vie 27 nov"."""
+    return html.Span(f"Estreno · {_short_day(released)}", className="cinema-release me-1 mb-1", style=RELEASE_TAG, title="Se estrena esta semana: fecha de estreno que publica FilmAffinity")
+
+
 def film_row(film: Film, day: date, now: datetime, first: bool = False) -> html.Details:
     """One film, folded: its row has the title, its next start times and where it is on; its fold has one line per cinema.
 
@@ -450,6 +524,9 @@ def film_row(film: Film, day: date, now: datetime, first: bool = False) -> html.
     1.2 em narrower than the summary, the room the triangle takes on that line. The row's top is set on
     that line's top and its padding is what centres the title on the triangle. The title is plain text,
     so a click anywhere on the row but its chips opens the fold; the film's page is a link in the fold.
+    A long title is cut with an ellipsis, so the tooltip gives it whole and then what the listing says of
+    the film. A film released this week carries a tag in front of its start times, whether the checkbox is
+    ticked or not.
 
     On a phone the title takes the first line and the start times the next ones, with "where" at their
     end; from 768 px on they share a line, "where" at its right end. The start times ask for all the room
@@ -464,11 +541,12 @@ def film_row(film: Film, day: date, now: datetime, first: bool = False) -> html.
             html.Span(
                 film.title,
                 className="cinema-name cinema-film-title fw-bold",
-                title=_facts(film.records[0]) or None,
+                title=" · ".join(part for part in (film.title, _facts(film.records[0])) if part),
                 style={"minWidth": 0, "overflow": "hidden", "textOverflow": "ellipsis", "whiteSpace": "nowrap"},
             ),
             html.Div(
-                [_showtime_chip(records, day, now) for _, records in shown]
+                ([_release_tag(film.release)] if film.release else [])
+                + [_showtime_chip(records, day, now) for _, records in shown]
                 + ([html.Span(f"+{len(rest)}", className="text-muted small ms-1", title=f"Otros {len(rest)} horarios: despliega la película")] if rest else [])
                 + [html.Span(where, className="text-muted small", style={"marginLeft": "auto", "whiteSpace": "nowrap", "paddingLeft": "0.5rem"})],
                 className="cinema-sessions d-flex flex-wrap align-items-center",
@@ -514,21 +592,26 @@ def film_list(films: list[Film], day: date, now: datetime) -> html.Div:
     )
 
 
-def _bar(sessions: list[dict[str, Any]], cinema: str, version: str, window: str, today: bool, notes: list[str]) -> html.Div:
-    """One line over the list: the three selectors, then the day in full with what the list holds.
+def _bar(sessions: list[dict[str, Any]], cinema: str, version: str, window: str, today: bool, releases: bool, notes: list[str]) -> html.Div:
+    """One line over the list: the three selectors and the checkbox, then the day in full with what the list holds.
 
-    The selectors are drawn by the callback that draws the list: the two filters with the value they were
-    given, the window with the value that goes with the day. On a phone the bar is a grid of single lines,
-    so each selector takes one, wide enough for its label, and the counts go under them; from 768 px on
-    it is a line.
+    The controls are drawn by the callback that draws the list: the two filters and the checkbox with the
+    value they were given, the window with the value that goes with the day. On a phone the bar is a grid
+    of single lines, so each control takes one, wide enough for its label, and the counts go under them;
+    from 768 px on it is a line, the checkbox next to the window. The window keeps one width whichever of
+    its two labels it shows, so nothing in the line moves when it changes.
     """
     selectors = (
         dcc.Dropdown(id="cinema-cinema-filter", options=cinema_options(sessions), value=cinema, clearable=False),
         dcc.Dropdown(id="cinema-version-filter", options=version_options(sessions), value=version, clearable=False),
-        dcc.Dropdown(id="cinema-window", options=WINDOW_OPTIONS, value=window, clearable=False, disabled=not today),
+    )
+    window_selector = (
+        dcc.Dropdown(id="cinema-window", options=WINDOW_OPTIONS, value=window, clearable=False, disabled=not today, className="flex-grow-1", style={"minWidth": WINDOW_MIN_WIDTH}),
+        dbc.Checkbox(id="cinema-releases", label=RELEASES_LABEL, value=releases, className="mb-0", labelClassName="text-muted"),
     )
     return html.Div(
         [html.Div(selector, className="flex-md-grow-1", style={"flex": "0 1 auto", "minWidth": "9rem"}) for selector in selectors]
+        + [html.Div(window_selector, className="d-grid d-md-flex flex-wrap align-items-center gap-2", style={"flex": "0 1 auto", "minWidth": "9rem"})]
         + [html.Div([html.P(note, className="text-muted small mb-0") for note in notes], style={"flex": "3 1 14rem", "minWidth": "9rem"})],
         className="d-grid d-md-flex flex-wrap align-items-center gap-2 mb-2",
     )
@@ -537,6 +620,23 @@ def _bar(sessions: list[dict[str, Any]], cinema: str, version: str, window: str,
 def _no_match() -> dbc.Alert:
     """What the list says when not one session of the day passes the filters."""
     return dbc.Alert(["No hay sesiones que coincidan con este día y estos filtros.", html.Br(), html.Small('Prueba con otro día, otro cine o "Todos" en los filtros.')], color="info", className="my-2")
+
+
+def _no_releases(day_sessions: list[dict[str, Any]]) -> html.Div:
+    """What the list says when the checkbox is ticked and no film of the list is a release of the week.
+
+    Args:
+        day_sessions: The sessions of the day that pass the filters, with the checkbox left out: what
+            unticking it shows.
+    """
+    everything = f"desmarca «Estrenos de la semana» para verlas: {counts_line(day_sessions)}."
+    if not any(_day(record.get("release_date")) for record in day_sessions):
+        lead = "Ninguna fuente publica la fecha de estreno de las películas de esta lista."
+        hint = f"Sin fecha de estreno no hay estreno que mostrar · {everything}"
+    else:
+        lead = "Ninguna película de esta lista se estrena esta semana."
+        hint = f"Casi todos los estrenos llegan el viernes · {everything}"
+    return html.Div([html.P(lead, className="mb-1"), html.P(hint, className="text-muted small mb-0")], className="my-3")
 
 
 def _nothing_soon(selected: list[dict[str, Any]], day: date, now: datetime) -> html.Div:
@@ -551,8 +651,8 @@ def _nothing_soon(selected: list[dict[str, Any]], day: date, now: datetime) -> h
     return html.Div([html.P(lead, className="mb-1"), html.P(hint, className="text-muted small mb-0")], className="my-3")
 
 
-def results_view(sessions: list[dict[str, Any]], day: str, now: datetime, cinema: str = ALL, version: str = ALL, window: str = SOON, day_changed: bool = False) -> html.Div:
-    """The list for one day: a line of selectors with the counts, then one folded row per film.
+def results_view(sessions: list[dict[str, Any]], day: str, now: datetime, cinema: str = ALL, version: str = ALL, window: str = SOON, releases: bool = False, day_changed: bool = False) -> html.Div:
+    """The list for one day: a line of controls with the counts, then one folded row per film.
 
     Args:
         sessions: The session records of every day.
@@ -561,22 +661,33 @@ def results_view(sessions: list[dict[str, Any]], day: str, now: datetime, cinema
         cinema: A cinema name, or ``ALL``.
         version: A version label, or ``ALL``.
         window: ``SOON`` or ``DAY``; kept only for today, see ``window_of``.
+        releases: Whether only the films released this week are listed; see ``releases_of_week``. The week
+            is the one the selected day belongs to.
         day_changed: Whether the day, and nothing else, is what set the callback off.
     """
-    selected = select_sessions(sessions, day, cinema, version)
+    day_sessions = select_sessions(sessions, day, cinema, version)
     chosen = _day(day)
     window = window_of(day, now, window, day_changed)
     today = chosen is not None and _is_today(chosen, now.date())
-    shown = select_window(selected, chosen, now, window) if chosen is not None else []
-    notes = [f"{day_heading(chosen, now.date()) if chosen else day}{f' · {counts_line(shown)}' if shown else ''}"]
+    if chosen is None or not day_sessions:
+        return html.Div([_bar(sessions, cinema, version, window, today, releases, [day_heading(chosen, now.date()) if chosen else day]), _no_match()])
+    week = week_of(chosen)
+    dated = releases_of_week(sessions, week)
+    selected = [record for record in day_sessions if record["title"].casefold() in dated] if releases else day_sessions
+    shown = select_window(selected, chosen, now, window)
+    notes = [f"{day_heading(chosen, now.date())}{f' · {counts_line(shown)}' if shown else ''}"]
+    if releases:
+        notes.append(f"Estrenos de la semana: del {week_label(week)}")
     if window == SOON and len(shown) != len(selected):
         films = len({record["title"].casefold() for record in selected})
         notes.append(f"De {window_label(now)} · en todo el día: {_count(films, 'película')} y {_count(len(selected), 'sesión', 'sesiones')}")
-    if not shown:
-        body: Any = _no_match() if not selected else _nothing_soon(selected, chosen, now)
+    if releases and not selected:
+        body: Any = _no_releases(day_sessions)
+    elif not shown:
+        body = _nothing_soon(selected, chosen, now)
     else:
-        body = film_list(group_by_film(shown, chosen, now), chosen, now)
-    return html.Div([_bar(sessions, cinema, version, window, today, notes), body])
+        body = film_list(group_by_film(shown, chosen, now, dated), chosen, now)
+    return html.Div([_bar(sessions, cinema, version, window, today, releases, notes), body])
 
 
 def _empty_state(written: bool) -> html.P:
@@ -656,12 +767,13 @@ def register_cinema_callbacks(app: Dash) -> None:
         Input("cinema-cinema-filter", "value"),
         Input("cinema-version-filter", "value"),
         Input("cinema-window", "value"),
+        Input("cinema-releases", "value"),
         prevent_initial_call=True,
     )
-    def update_results(day: str | None, cinema: str | None, version: str | None, window: str | None) -> Any:
-        """Redraw the list for the selected day, the filters and the window; a change of day starts from the day's own window."""
+    def update_results(day: str | None, cinema: str | None, version: str | None, window: str | None, releases: bool | None) -> Any:
+        """Redraw the list for the selected day, the filters, the checkbox and the window; a change of day starts from the day's own window."""
         try:
-            return results_view(load_sessions(), day or "", cinema_now(), cinema or ALL, version or ALL, window or SOON, day_changed=day_changed(callback_context.triggered_prop_ids))
+            return results_view(load_sessions(), day or "", cinema_now(), cinema or ALL, version or ALL, window or SOON, bool(releases), day_changed=day_changed(callback_context.triggered_prop_ids))
         except Exception as exc:  # show the failure in the tab instead of breaking the app
             logger.exception("Cine: could not update the list")
             return dbc.Alert(f"No se pudo actualizar la lista: {exc}", color="danger")

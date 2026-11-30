@@ -52,6 +52,19 @@ NO_DATA = "Aún sin datos: el primer ciclo tarda unos minutos."
 NOTHING_PUBLISHED = "No hay sesiones publicadas a partir de hoy."
 CINEMA_LOGGERS = {"CinemaSessionsRepository", "CinemaStatusRepository", "src.web.dashboard.components.cinema_tab"}
 DAY_CHANGED, WINDOW_CHANGED = ["cinema-day.active_tab"], ["cinema-window.value"]
+RELEASES_CHANGED = ["cinema-releases.value"]
+FRIDAY, LAST_FRIDAY = "2026-11-27", "2026-11-20"  # the day films open: yesterday, and the Friday before
+# Sessions with the release date the ETL stores: one film released this week under two spellings and in two
+# cinemas over two days, one released last week, one no source dates, and one dated once in each week.
+RELEASE_SESSIONS = [
+    record("Nueva", "Cine Tívoli", TODAY_ISO, "19:30", release_date=FRIDAY),
+    record("NUEVA", "Cines Babel", TODAY_ISO, "20:00", release_date=FRIDAY),
+    record("Nueva", "Kinépolis Valencia", TOMORROW, "19:30", release_date=FRIDAY),
+    record("Vieja", "Cine Tívoli", TODAY_ISO, "19:00", release_date=LAST_FRIDAY),
+    record("Sin fecha", "Cines Babel", TODAY_ISO, "20:00"),
+    record("A medias", "Cines Babel", TODAY_ISO, "21:00", release_date=FRIDAY),
+    record("A medias", "Cine Tívoli", TOMORROW, "21:00", release_date=LAST_FRIDAY),
+]
 
 
 # --- reading a layout ---
@@ -172,6 +185,12 @@ def about_of(row: html.Details) -> Any:
     return None if last.children[0].children else last.children[1]
 
 
+def tag_of(row: html.Details) -> str:
+    """What a row says of its film's release, "Estreno · vie 27 nov"; "" when the film is not a release of the week."""
+    tags = [component.children for component in walk(_line_of(row)) if _class_of(component, "cinema-release")]
+    return tags[0] if tags else ""
+
+
 def _write(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -200,6 +219,15 @@ def bare_dir(tmp_path, monkeypatch) -> Path:
     return tmp_path
 
 
+@pytest.fixture()
+def release_dir(tmp_path, monkeypatch) -> Path:
+    """A root holding sessions that carry release dates."""
+    _write(tmp_path / SESSIONS_FILE, RELEASE_SESSIONS)
+    _write(tmp_path / STATUS_FILE, STATUS)
+    _point_at(monkeypatch, tmp_path)
+    return tmp_path
+
+
 def _app() -> dash.Dash:
     """A Dash app holding the tab's layout and its callback."""
     app = dash.Dash("test-cinema-tab", external_stylesheets=[dbc.themes.BOOTSTRAP])
@@ -208,19 +236,19 @@ def _app() -> dash.Dash:
     return app
 
 
-def redraw(app: dash.Dash, day: str = TODAY_ISO, cinema: str = "all", version: str = "all", window: str = "soon", changed: list[str] | None = None) -> Any:
-    """Change the day or a selector the way the browser does; the list that comes back, as the renderer receives it."""
+def redraw(app: dash.Dash, day: str = TODAY_ISO, cinema: str = "all", version: str = "all", window: str = "soon", changed: list[str] | None = None, releases: bool = False) -> Any:
+    """Change the day or a control the way the browser does; the list that comes back, as the renderer receives it."""
     callback = next(cb for cb in app._callback_list if cb["output"] == "cinema-results.children")
-    inputs = [{"id": "cinema-day", "property": "active_tab", "value": day}, {"id": "cinema-cinema-filter", "property": "value", "value": cinema}, {"id": "cinema-version-filter", "property": "value", "value": version}, {"id": "cinema-window", "property": "value", "value": window}]
+    inputs = [{"id": "cinema-day", "property": "active_tab", "value": day}, {"id": "cinema-cinema-filter", "property": "value", "value": cinema}, {"id": "cinema-version-filter", "property": "value", "value": version}, {"id": "cinema-window", "property": "value", "value": window}, {"id": "cinema-releases", "property": "value", "value": releases}]
     body = {"output": callback["output"], "outputs": {"id": "cinema-results", "property": "children"}, "inputs": inputs, "changedPropIds": changed if changed is not None else DAY_CHANGED, "state": []}
     response = app.server.test_client().post("/_dash-update-component", json=body)
     assert response.status_code == 200, response.get_data(as_text=True)[-800:]
     return response.get_json()["response"]["cinema-results"]["children"]  # Dash groups the outputs by component
 
 
-def call(app: dash.Dash, *, day: str = TODAY_ISO, cinema: str = "all", version: str = "all", window: str = "soon", changed: list[str] | None = None) -> str:
+def call(app: dash.Dash, *, day: str = TODAY_ISO, cinema: str = "all", version: str = "all", window: str = "soon", changed: list[str] | None = None, releases: bool = False) -> str:
     """The text of the list that comes back."""
-    return _oneline(response_texts(redraw(app, day, cinema, version, window, changed)))
+    return _oneline(response_texts(redraw(app, day, cinema, version, window, changed, releases)))
 
 
 # --- the layout, as drawn when the tab is opened ---
@@ -239,7 +267,7 @@ class TestLayout:
 
         # The selectors are drawn with the list, inside it, each with the value that goes with the day.
         results = by_id(layout, "cinema-results")
-        assert all(component in walk(results) for component in (by_id(layout, "cinema-cinema-filter"), by_id(layout, "cinema-version-filter"), by_id(layout, "cinema-window")))
+        assert all(component in walk(results) for component in (by_id(layout, "cinema-cinema-filter"), by_id(layout, "cinema-version-filter"), by_id(layout, "cinema-window"), by_id(layout, "cinema-releases")))
         cinema_filter = by_id(layout, "cinema-cinema-filter")
         assert isinstance(cinema_filter, dcc.Dropdown)
         assert cinema_filter.options == [{"label": "Todos los cines", "value": "all"}, {"label": "Cine Tívoli · Burjassot", "value": "Cine Tívoli"}, {"label": "Cines Babel · València", "value": "Cines Babel"}, {"label": "Kinépolis Valencia · Paterna", "value": "Kinépolis Valencia"}, {"label": "Filmoteca València · València", "value": "Filmoteca València"}]
@@ -316,6 +344,10 @@ class TestLayout:
         dune = rows_of(cinema_tab.results_view(SESSIONS, TODAY_ISO, NOW))[0]
 
         assert not [node for node in walk(dune.children[0]) if isinstance(node, html.A)], "a click anywhere on the row but its chips opens the fold"
+        title = next(node for node in walk(dune.children[0]) if _class_of(node, "cinema-film-title"))
+        assert title.title == "Dune: Parte Tres · 2026 · 152 min · Denis Villeneuve"  # the whole title, which the row may cut, then the facts
+        bare = rows_of(cinema_tab.results_view(SESSIONS, TODAY_ISO, NOW))[1]
+        assert next(node for node in walk(bare.children[0]) if _class_of(node, "cinema-film-title")).title == "ARRIBA TUTTO"
         about = about_of(dune)
         assert texts(about) == "2026 · 152 min · Denis Villeneuve Ficha de la película"
         (link,) = [node for node in walk(about) if isinstance(node, html.A)]
@@ -363,6 +395,22 @@ class TestLayout:
         assert [(link.children, link.href) for link in links[-4:]] == [("exhicine.es", "https://exhicine.es"), ("cinesbabel.com", "https://cinesbabel.com"), ("ivc.gva.es", "https://ivc.gva.es"), ("filmaffinity.com", "https://www.filmaffinity.com")]
         assert all(link.target == "_blank" and link.rel == "noopener noreferrer" for link in links)  # the dashboard's address does not travel to the sites
         assert "Sin actualizar" not in texts(layout)
+
+    def test_the_checkbox_sits_in_the_bar_unticked_and_the_rows_of_the_releases_say_what_they_are(self, release_dir):
+        layout = cinema_tab.render_cinema_tab()
+        results = by_id(layout, "cinema-results")
+
+        checkbox = by_id(layout, "cinema-releases")
+        assert isinstance(checkbox, dbc.Checkbox) and (checkbox.label, checkbox.value, getattr(checkbox, "disabled", None)) == ("Estrenos de la semana", False, None)
+        bar = results.children.children[0]  # the line of controls, drawn with the list
+        assert checkbox in walk(bar) and by_id(layout, "cinema-window") in walk(bar)
+        assert _class_of(bar, "d-grid") and _class_of(bar, "d-md-flex")  # one control per line on a phone, one line from 768 px on
+
+        shown = texts(results)
+        assert "Hoy, sábado 28 de noviembre · 4 películas · 5 sesiones · 2 cines" in shown  # unticked, the list is the whole window
+        assert "semana" not in shown  # and nothing is said of releases
+        assert titles_of(results) == ["Vieja", "Nueva", "Sin fecha", "A medias"]  # by what can be seen soonest: 19:00, 19:30, 20:00, 21:00
+        assert [tag_of(row) for row in rows_of(results)] == ["", "Estreno · vie 27 nov", "", ""]  # the film released this week says so, ticked or not
 
 
 # --- nothing to show ---
@@ -450,7 +498,7 @@ class TestCallback:
     def test_one_callback_redraws_the_list_and_only_runs_on_a_change(self, data_dir):
         callback = next(cb for cb in _app()._callback_list if cb["output"] == "cinema-results.children")
 
-        assert [(spec["id"], spec["property"]) for spec in callback["inputs"]] == [("cinema-day", "active_tab"), ("cinema-cinema-filter", "value"), ("cinema-version-filter", "value"), ("cinema-window", "value")]
+        assert [(spec["id"], spec["property"]) for spec in callback["inputs"]] == [("cinema-day", "active_tab"), ("cinema-cinema-filter", "value"), ("cinema-version-filter", "value"), ("cinema-window", "value"), ("cinema-releases", "value")]
         assert callback["state"] == [] and callback["prevent_initial_call"] is True
 
     def test_another_day_is_shown_whole_with_its_window_fixed(self, data_dir):
@@ -528,6 +576,99 @@ class TestCallback:
 
         assert "No se pudo actualizar la lista: file locked" in shown
         assert "Cine: could not update the list" in caplog.text
+
+
+# --- the releases of the week ---
+
+
+class TestReleases:
+    """The checkbox that keeps only the films released this week, and the tag that says which films they are."""
+
+    def test_the_week_is_monday_to_sunday_and_reads_so(self):
+        assert cinema_tab.week_of(TODAY) == (date(2026, 11, 23), date(2026, 11, 29))  # a Saturday
+        assert cinema_tab.week_of(date(2026, 11, 29)) == (date(2026, 11, 23), date(2026, 11, 29))  # Sunday closes it
+        assert cinema_tab.week_of(date(2026, 11, 30)) == (date(2026, 11, 30), date(2026, 12, 6))  # Monday opens the next one
+        assert cinema_tab.week_of(date(2027, 1, 1)) == (date(2026, 12, 28), date(2027, 1, 3))  # over the end of the year
+        assert cinema_tab.week_label((date(2026, 11, 23), date(2026, 11, 29))) == "lun 23 nov a dom 29 nov"
+        assert cinema_tab.week_label((date(2026, 12, 28), date(2027, 1, 3))) == "lun 28 dic a dom 3 ene"
+
+    def test_a_film_is_a_release_of_the_week_only_when_a_source_dates_it_and_every_date_is_in_the_week(self):
+        week = cinema_tab.week_of(TODAY)
+
+        assert cinema_tab.releases_of_week(RELEASE_SESSIONS, week) == {"nueva": date(2026, 11, 27)}  # whatever case, cinema or day its sessions come in
+        assert cinema_tab.releases_of_week([], week) == {}
+        unreadable = [record("A", "Cine Tívoli", TODAY_ISO, "19:00", release_date=value) for value in ("2026-13-45", "27/11/2026", "no es una fecha", None)]
+        assert cinema_tab.releases_of_week(unreadable, week) == {}
+        twice = [*RELEASE_SESSIONS[:1], record("NUEVA", "Cine Tívoli", TODAY_ISO, "21:00", release_date="2026-11-26")]
+        assert cinema_tab.releases_of_week(twice, week) == {"nueva": date(2026, 11, 26)}  # dated twice in the week: the first day
+        assert cinema_tab.releases_of_week(RELEASE_SESSIONS, cinema_tab.week_of(date(2026, 12, 1))) == {}  # the week after: nothing here came out then
+
+    def test_with_the_box_ticked_only_the_releases_are_listed_whatever_the_day_the_filters_or_the_window(self):
+        for day in (TODAY_ISO, TOMORROW):
+            for cinema in ("all", "Cine Tívoli", "Cines Babel", "Kinépolis Valencia"):
+                for window in (cinema_tab.SOON, cinema_tab.DAY):
+                    view = cinema_tab.results_view(RELEASE_SESSIONS, day, NOW, cinema=cinema, window=window, releases=True)
+                    listed = {title.casefold() for title in titles_of(view)}
+                    assert listed <= cinema_tab.releases_of_week(RELEASE_SESSIONS, cinema_tab.week_of(date.fromisoformat(day))).keys()
+
+        assert titles_of(cinema_tab.results_view(RELEASE_SESSIONS, TODAY_ISO, NOW, releases=True)) == ["Nueva"]  # 19:30 and 20:00, both in the window
+        assert titles_of(cinema_tab.results_view(RELEASE_SESSIONS, TOMORROW, NOW, releases=True)) == ["Nueva"]
+        assert titles_of(cinema_tab.results_view(RELEASE_SESSIONS, TODAY_ISO, NOW, cinema="Cine Tívoli", window=cinema_tab.DAY, releases=True)) == ["Nueva"]  # not Vieja: last week's
+        assert rows_of(cinema_tab.results_view(RELEASE_SESSIONS, TODAY_ISO, NOW, cinema="Cines Babel", version="VOSE", releases=True)) == []  # and the filters still apply first
+
+        # The week is the one of the day being looked at.
+        next_week = [record("Próxima", "Cine Tívoli", "2026-12-01", "19:00", release_date="2026-11-30"), record("Nueva", "Cine Tívoli", "2026-12-01", "20:00", release_date=FRIDAY)]
+        view = cinema_tab.results_view(next_week, "2026-12-01", NOW, releases=True)
+        assert titles_of(view) == ["Próxima"] and [tag_of(row) for row in rows_of(view)] == ["Estreno · lun 30 nov"]
+        assert "Estrenos de la semana: del lun 30 nov a dom 6 dic" in texts(view)
+
+    def test_ticked_the_counts_tell_of_the_releases_alone_and_the_notes_name_the_week(self):
+        view = cinema_tab.results_view(RELEASE_SESSIONS, TODAY_ISO, NOW, releases=True)
+
+        shown = texts(view)
+        assert "Hoy, sábado 28 de noviembre · 1 película · 2 sesiones · 2 cines" in shown
+        assert "Estrenos de la semana: del lun 23 nov a dom 29 nov" in shown
+        assert "en todo el día" not in shown  # the whole day holds nothing else that is a release
+        assert [tag_of(row) for row in rows_of(view)] == ["Estreno · vie 27 nov"]
+
+        late = [*RELEASE_SESSIONS, record("Nueva", "Filmoteca València", TODAY_ISO, "23:30", release_date=FRIDAY)]
+        shown = texts(cinema_tab.results_view(late, TODAY_ISO, NOW, releases=True))
+        assert "Hoy, sábado 28 de noviembre · 1 película · 2 sesiones · 2 cines" in shown
+        assert "De 18:40 a 21:40 · en todo el día: 1 película y 3 sesiones" in shown  # counted among the releases, not among the films of the day
+
+    def test_when_nothing_in_the_list_is_a_release_of_the_week_the_list_says_why_and_what_unticking_shows(self):
+        undated = texts(cinema_tab.results_view(SESSIONS, TODAY_ISO, NOW, window=cinema_tab.DAY, releases=True))
+        assert "Ninguna fuente publica la fecha de estreno de las películas de esta lista." in undated
+        assert "Sin fecha de estreno no hay estreno que mostrar · desmarca «Estrenos de la semana» para verlas: 5 películas · 6 sesiones · 3 cines." in undated
+
+        last_weeks = [record("Vieja", "Cine Tívoli", TODAY_ISO, "19:00", release_date=LAST_FRIDAY), record("Sin fecha", "Cines Babel", TODAY_ISO, "20:00")]
+        old = texts(cinema_tab.results_view(last_weeks, TODAY_ISO, NOW, releases=True))
+        assert "Estrenos de la semana: del lun 23 nov a dom 29 nov" in old  # the week is said once, over the list
+        assert "Ninguna película de esta lista se estrena esta semana." in old
+        assert "Casi todos los estrenos llegan el viernes · desmarca «Estrenos de la semana» para verlas: 2 películas · 2 sesiones · 2 cines." in old
+        assert "Vieja" not in old and NO_MATCH not in old  # the day has sessions: they are there, only not under the box
+
+        one_cinema = texts(cinema_tab.results_view(last_weeks, TODAY_ISO, NOW, cinema="Cines Babel", releases=True))
+        assert "para verlas: 1 película · 1 sesión · 1 cine." in one_cinema  # what the filters leave, not the whole day
+
+    def test_through_the_callback_the_box_lists_the_releases_and_holds_its_value_from_day_to_day(self, release_dir):
+        app = _app()
+
+        shown = call(app, changed=RELEASES_CHANGED, releases=True)
+        assert "Hoy, sábado 28 de noviembre · 1 película · 2 sesiones · 2 cines" in shown and "Estrenos de la semana: del lun 23 nov a dom 29 nov" in shown
+        assert "Estreno · vie 27 nov" in shown and "Vieja" not in shown and "Sin fecha" not in shown and "A medias" not in shown
+        drawn = redraw(app, changed=RELEASES_CHANGED, releases=True)
+        assert (props_of(drawn, "cinema-releases")["value"], props_of(drawn, "cinema-releases")["label"]) == (True, "Estrenos de la semana")
+        assert props_of(drawn, "cinema-window")["value"] == "soon"  # the box is not the day: the window stays what it was
+
+        shown = call(app, day=TOMORROW, releases=True)
+        assert "Mañana, domingo 29 de noviembre · 1 película · 1 sesión · 1 cine" in shown and "Nueva" in shown
+        assert props_of(redraw(app, day=TOMORROW, releases=True), "cinema-releases")["value"] is True  # a filter holds from one day to the next
+        assert cinema_tab.day_changed(RELEASES_CHANGED) is False
+
+        shown = call(app, changed=RELEASES_CHANGED, releases=False)
+        assert "Hoy, sábado 28 de noviembre · 4 películas · 5 sesiones · 2 cines" in shown and "Estreno · vie 27 nov" in shown and "semana" not in shown
+        assert NO_MATCH in call(app, day="2027-01-01", releases=True)
 
 
 # --- the view of the sessions, without a browser ---
