@@ -32,7 +32,6 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_ycombinator.py",
     "src/etl/news/news_get_hackernews_ask.py",
     "src/etl/news/news_get_uneed.py",
-    "src/etl/news/news_get_producthunt.py",  # Was orphan — not in ETL_SCRIPTS, causing stale Product Hunt data
     "src/etl/news/news_get_devto.py",  # Dev.to public API — feeds Knowledge Garden "Dev.to" subtab
     "src/etl/news/news_get_tldr.py",  # tldr.tech newsletters (Tech/AI/Data) — feeds News tab
     "src/etl/news/news_get_infoq.py",  # InfoQ feed — feeds Tech Radar tab

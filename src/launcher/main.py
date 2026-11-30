@@ -101,7 +101,6 @@ class ETLScheduler:
                 "src/etl/news/news_get_gooddevs.py",
                 "src/etl/news/news_get_podcasts.py",
                 "src/etl/news/news_get_newsapi.py",
-                "src/etl/news/news_get_producthunt.py",
                 "src/etl/news/news_get_indiehackers.py",
                 "src/etl/news/news_get_hackernews_ask.py",
                 "src/etl/news/news_get_meneame.py",

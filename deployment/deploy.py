@@ -87,7 +87,6 @@ HEALTH_QUERY = f"docker inspect {DOCKER_IMAGE} --format '{{{{if .State.Health}}}
 CONTAINER_ENV_KEYS = (
     "GITHUB_TOKEN",
     "GH_TOKEN",
-    "PRODUCTHUNT_API_TOKEN",
     "NVD_API_KEY",
     "ARTIFICIAL_ANALYSIS_API_KEY",
     "REPLICATE_API_TOKEN",

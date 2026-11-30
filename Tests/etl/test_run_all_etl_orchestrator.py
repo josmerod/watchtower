@@ -59,6 +59,16 @@ def test_rapidapi_mock_is_gone() -> None:
     assert not (REPO_ROOT / "src/models/rapidapi.py").exists()
 
 
+def test_dead_product_hunt_etl_is_gone() -> None:
+    """The GraphQL-with-token ETL answered "No products fetched" every cycle (no token) and its RSS fallback read an Atom feed as RSS (T-132).
+
+    Its file stayed mock data from May. The keyless ``news_get_producthunt_radar.py`` feeds the radar and Shopping + Scavenging.
+    """
+    assert not any(s.endswith("news/news_get_producthunt.py") for s in orch.ETL_SCRIPTS)
+    assert not (REPO_ROOT / "src/etl/news/news_get_producthunt.py").exists()
+    assert "src/etl/news/news_get_producthunt_radar.py" in orch.ETL_SCRIPTS
+
+
 def test_scripts_that_produce_nothing_are_not_registered() -> None:
     """NewsAPI answers nothing without a key and Hashnode's GraphQL API needs a paid plan since 2026-05-13; nothing reads either output (T-204).
 
