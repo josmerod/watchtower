@@ -1,8 +1,10 @@
 """Tests for the fetch cadence of the goldigging YouTube ETL (T-138, T-174).
 
 The main themes, the keys of ``channels.json`` under ``aa-``, are fetched on every run and every other theme once per UTC day.
-``data/youtube/etl_state.json`` dates, per theme, the end of its last complete fetch; a theme whose fetch failed in part, or
-that the run's budget cut short, is not dated and is fetched again next cycle.
+``data/youtube/etl_state.json`` dates, per theme, the end of its last fetch that counts; one that failed (YouTube gave
+nothing for most of the theme) or that the run's budget cut short is not dated and is fetched again next cycle. A fetch YouTube
+served counts even where a video is a premiere, members-only or private, or a channel is gone: those answers come back on
+every run, and are told apart from a failure by what yt-dlp reports.
 
 yt-dlp never runs here: ``get_channel_videos_by_id`` is replaced by a function that answers from a table and counts its
 calls, and the tests of the levels under it hand in a fake ``YoutubeDL``. Everything is written under ``tmp_path``, which
@@ -100,11 +102,16 @@ class FakeYouTube:
 
 
 class FakeYoutubeDL:
-    """``yt_dlp.YoutubeDL`` as the ETL uses it: a context manager whose ``extract_info`` answers by URL."""
+    """``yt_dlp.YoutubeDL`` as the ETL uses it: a context manager whose ``extract_info`` answers by URL.
 
-    def __init__(self, listings: dict, details: dict):
+    ``errors`` maps a video id to the reason yt-dlp raises for it, as the ETL reads it when it asks for details without
+    ``ignoreerrors``.
+    """
+
+    def __init__(self, listings: dict, details: dict, errors: dict | None = None):
         self.listings = listings
         self.details = details
+        self.errors = errors or {}
         self.calls = []
 
     def __enter__(self):
@@ -116,17 +123,30 @@ class FakeYoutubeDL:
     def extract_info(self, url, download=False):
         self.calls.append(url)
         if url.endswith("/videos"):
-            handle = url.split("/")[-2]
+            handle = url.split("/")[-2].removeprefix("@")  # the three forms the ETL tries: @handle, c/handle, channel/id
             if handle in self.listings:
                 return self.listings[handle]
             raise LookupError("no such channel")  # what every URL form of an unknown channel raises
         video_id = url.split("v=")[1]
+        if video_id in self.errors:
+            raise etl.yt_dlp.utils.DownloadError(self.errors[video_id])
         return self.details.get(video_id)
 
 
-def _listing(*entries: tuple) -> dict:
-    """A channel tab: ``(id, days ago)`` per video, or ``(id, None)`` for one whose date the listing does not give."""
-    return {"entries": [{"id": video_id, "timestamp": (NOW - timedelta(days=days)).timestamp() if days is not None else None} for video_id, days in entries]}
+MEMBERS_ONLY = "[youtube] bbbbbbbbbbb: Join this channel to get access to members-only content like this video, and other exclusive perks."
+BOT_CHECK = "[youtube] ccccccccccc: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication."
+
+
+def _listing(*entries: tuple, channel_id: str | None = None) -> dict:
+    """A channel tab: ``(id, days ago)`` per video, or ``(id, None)`` for one whose date the listing does not give.
+
+    ``channel_id`` is the id YouTube answers with, which the ETL reads to know two entries name one channel. A listing
+    without one is a channel of its own.
+    """
+    listing = {"entries": [{"id": video_id, "timestamp": (NOW - timedelta(days=days)).timestamp() if days is not None else None} for video_id, days in entries]}
+    if channel_id:
+        listing["channel_id"] = channel_id
+    return listing
 
 
 def _details(video_id: str, title: str, days: int) -> dict:
@@ -143,11 +163,13 @@ def project(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(etl, "datetime", _FrozenDatetime)
     channel_topics._read_topics.cache_clear()
     etl._FETCHED.clear()
+    etl._CLAIMED.clear()
     etl.CHANNEL_CACHE.clear()
     etl.VIDEO_CACHE.clear()
     yield tmp_path
     channel_topics._read_topics.cache_clear()
     etl._FETCHED.clear()
+    etl._CLAIMED.clear()
     etl.CHANNEL_CACHE.clear()
     etl.VIDEO_CACHE.clear()
 
@@ -262,6 +284,23 @@ def test_recording_a_fetch_writes_the_moment_in_utc():
     assert etl.record_fetch({}, "zz-anime", one_am_cet) == {"zz-anime": "2026-11-30T00:00:00+00:00"}
 
 
+def test_the_main_themes_go_first_and_the_others_longest_waiting_first():
+    """The budget is a ceiling and cuts the tail of a run: the tail is the themes fetched most recently, never always the same ones."""
+    themes = ["zz-chill", "aa-economics", "zz-anime", "aa-dev", "zz-cooking"]
+    state = {"zz-chill": "2026-11-29T10:00:00+00:00", "zz-anime": "2026-11-29T22:00:00+00:00", "aa-economics": STAMP_NOW, "aa-dev": STAMP_NOW}
+
+    assert etl.run_order(themes, state) == ["aa-economics", "aa-dev", "zz-cooking", "zz-chill", "zz-anime"]  # zz-cooking was never fetched: it waits longest
+
+
+def test_without_a_state_the_run_follows_the_file():
+    assert etl.run_order(list(THEMES), {}) == list(THEMES) == ["aa-dev", "aa-economics", "zz-chill", "zz-anime"]
+
+
+def test_a_theme_the_state_dates_with_something_unreadable_waits_like_one_never_fetched():
+    assert etl.run_order(["zz-chill", "zz-anime"], {"zz-chill": "later", "zz-anime": "yesterday"}) == ["zz-chill", "zz-anime"]  # both unreadable: file order
+    assert etl.run_order(["zz-chill", "zz-anime"], {"zz-chill": "not a date", "zz-anime": STAMP_NOW}) == ["zz-chill", "zz-anime"]
+
+
 # ---------------------------------------------------------------------------
 # The state file
 # ---------------------------------------------------------------------------
@@ -373,25 +412,95 @@ def test_a_handle_listed_twice_in_one_theme_is_one_channel(project, monkeypatch)
     assert fake.downloads == {"dup": 1} and _titles(project, "aa-dev") == ["dup one"]
 
 
+def test_a_theme_file_holds_once_a_channel_listed_by_handle_and_by_raw_id(project, monkeypatch):
+    """Two spellings of one channel in a theme used to put every video of the channel in its file twice."""
+    listing = _listing(("aaaaaaaaaaa", 1), ("bbbbbbbbbbb", 2), channel_id=RAW_ID)
+    ydl = FakeYoutubeDL(listings={"mugiwave": listing, RAW_ID: listing}, details={"aaaaaaaaaaa": _details("aaaaaaaaaaa", "first", 1), "bbbbbbbbbbb": _details("bbbbbbbbbbb", "second", 2)})
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", lambda opts: ydl)
+
+    assert etl.process_topic("aa-dev", ["mugiwave", RAW_ID]) is True
+
+    assert _titles(project, "aa-dev") == ["first", "second"]  # newest first, each once
+    assert len([url for url in ydl.calls if "watch?v=" in url]) == 2
+
+
 # ---------------------------------------------------------------------------
-# Complete or not: only a complete fetch dates a theme
+# Complete or not: only a fetch YouTube served most of dates a theme
 # ---------------------------------------------------------------------------
 
 
-def test_a_channel_that_gives_no_answer_keeps_the_theme_from_counting_as_fetched(project, monkeypatch):
-    """Its videos are missing this run, not gone: the theme is written as far as it could be, and fetched again next cycle."""
+def test_a_channel_that_is_gone_does_not_keep_the_theme_from_counting_as_fetched(project, monkeypatch, caplog):
+    """One channel of two without a listing is a handle that no longer exists, not an outage: the theme counts, and what the other channels gave is written."""
     monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({"shared": etl.ChannelFetch([], resolved=False), "dev-only": etl.ChannelFetch([_video("dev one")])}))
-
-    assert etl.process_topic("aa-dev", THEMES["aa-dev"]["channels"]) is False
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        assert etl.process_topic("aa-dev", THEMES["aa-dev"]["channels"]) is True
     assert _titles(project, "aa-dev") == ["dev one"]
+    assert "sin respuesta de 1 canal(es) ['shared']" in caplog.text  # said all the same
 
 
-def test_a_video_without_details_keeps_the_theme_from_counting_as_fetched(project, monkeypatch, caplog):
-    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({"shared": etl.ChannelFetch([_video("shared one")], missing=("bbbbbbbbbbb",)), "dev-only": etl.ChannelFetch([_video("dev one")])}))
+def test_a_video_youtube_will_not_serve_does_not_keep_the_theme_from_counting_as_fetched(project, monkeypatch, caplog):
+    """A premiere that is not live yet, a members-only video: no details today and none in two hours either. The theme counts."""
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({"shared": etl.ChannelFetch([_video("shared one")], unavailable=("bbbbbbbbbbb",)), "dev-only": etl.ChannelFetch([_video("dev one")])}))
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        assert etl.process_topic("aa-dev", THEMES["aa-dev"]["channels"]) is True
+    assert _titles(project, "aa-dev") == ["shared one", "dev one"]
+    assert "1 vídeo(s) que YouTube no sirve a todos (solo miembros, estreno, privado): {'shared': ('bbbbbbbbbbb',)}" in caplog.text
+    assert "no cuenta como descargado" not in caplog.text  # said at INFO: nothing went wrong
+
+
+def test_a_theme_with_more_members_only_videos_than_a_quarter_still_counts(project, monkeypatch):
+    """Measured on 2026-11-30: aa-economics, 70 of its videos members-only out of 239. Counted as missing, the theme would never be fetched for the day."""
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({"eco-only": etl.ChannelFetch([_video("eco one")], unavailable=("a" * 11, "b" * 11, "c" * 11, "d" * 11), fetched=1)}))
+
+    assert etl.process_topic("aa-economics", THEMES["aa-economics"]["channels"]) is True
+    assert _titles(project, "aa-economics") == ["eco one"]
+
+
+def test_videos_whose_fetch_failed_count_against_the_theme(project, monkeypatch, caplog):
+    """A bot check, a rate limit, a timeout: YouTube answered nothing. More than a quarter of the videos lost is a fetch that does not count and writes nothing."""
+    _previous_fetch(project, "aa-dev", _video("whole one", days=3))
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({"shared": etl.ChannelFetch([_video("shared one")], missing=("bbbbbbbbbbb",), fetched=1), "dev-only": etl.ChannelFetch([_video("dev one")], fetched=1)}))
     with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         assert etl.process_topic("aa-dev", THEMES["aa-dev"]["channels"]) is False
-    assert _titles(project, "aa-dev") == ["shared one", "dev one"]
-    assert "descarga incompleta" in caplog.text and "bbbbbbbbbbb" in caplog.text and "shared" in caplog.text
+    assert _titles(project, "aa-dev") == ["whole one"]  # the previous file stays
+    assert "sin detalles de 1 vídeo(s) {'shared': ('bbbbbbbbbbb',)}" in caplog.text
+    assert "vídeos sin detalles 1 de 3), no cuenta como descargado" in caplog.text
+
+
+def test_a_fetch_that_failed_writes_nothing_where_there_was_no_file(project, monkeypatch):
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({handle: etl.ChannelFetch([], resolved=False) for handle in ("shared", "dev-only")}))
+
+    assert etl.process_topic("aa-dev", THEMES["aa-dev"]["channels"]) is False
+    assert not (project / "data" / "youtube" / "aa-dev" / "youtube_videos.json").exists()
+
+
+@pytest.mark.parametrize(
+    "channels,unanswered,fetched,missing",
+    [(2, 1, 4, 0), (2, 0, 3, 1), (10, 5, 100, 25), (1, 0, 0, 0), (0, 0, 0, 0)],
+    ids=["half-the-channels", "a-quarter-of-the-videos", "both-at-the-line", "nothing-listed", "no-channel"],
+)
+def test_what_a_fetch_may_miss_and_still_count(channels, unanswered, fetched, missing):
+    assert etl.fetch_failed(channels, unanswered, fetched, missing) is False
+
+
+@pytest.mark.parametrize(
+    "channels,unanswered,fetched,missing",
+    [(2, 2, 0, 0), (3, 2, 0, 0), (1, 1, 0, 0), (2, 0, 3, 2), (1, 0, 0, 1), (10, 1, 0, 50)],
+    ids=["every-channel", "two-of-three-channels", "the-only-channel", "two-fifths-of-the-videos", "the-only-video", "a-channel-whose-every-video-failed"],
+)
+def test_what_makes_a_fetch_count_as_failed(channels, unanswered, fetched, missing):
+    assert etl.fetch_failed(channels, unanswered, fetched, missing) is True
+
+
+def test_a_theme_youtube_mostly_ignored_keeps_the_previous_file_and_is_fetched_again(project, monkeypatch, caplog):
+    """Two channels of three silent: a file with a third of the videos is worse than the previous one, which stays until the theme is fetched whole."""
+    _previous_fetch(project, "zz-anime", _video("whole one", days=3), _video("whole two", days=4), _video("whole three", days=5))
+    answers = {"anime-one": etl.ChannelFetch([_video("anime one")], fetched=1), "anime-two": etl.ChannelFetch([], resolved=False), "anime-three": etl.ChannelFetch([], resolved=False)}
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube(answers))
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        assert etl.process_topic("zz-anime", list(answers)) is False
+    assert _titles(project, "zz-anime") == ["whole one", "whole two", "whole three"]
+    assert "Tema zz-anime: YouTube no respondió por la mayor parte del tema (canales sin respuesta 2 de 3; vídeos sin detalles 0 de 1), no cuenta como descargado y se conserva el fichero anterior" in caplog.text
 
 
 def test_a_theme_whose_channels_answered_with_nothing_new_is_complete_and_keeps_its_file(project, monkeypatch):
@@ -462,8 +571,43 @@ def test_a_video_youtube_gives_no_details_for_is_reported_and_left_out(monkeypat
     result = etl.get_channel_videos_by_id("chan", published_after="2000-01-01T00:00:00")
 
     assert result.resolved and not result.cut
+    assert result.fetched == 2  # both videos whose details came, counted before the window filter
     assert sorted(video["title"] for video in result.videos) == ["first", "third"]  # two workers: order is whatever finished first
-    assert sorted(result.missing) == ["bbbbbbbbbbb"]
+    assert sorted(result.missing) == ["bbbbbbbbbbb"] and result.unavailable == ()  # nothing came and nothing was said: a failure
+
+
+def test_what_youtube_will_not_serve_is_told_apart_from_what_failed_to_come(monkeypatch):
+    """The ETL asks for the details without ``ignoreerrors``, so that yt-dlp raises with the reason; the reason says which kind it is."""
+    ydl = FakeYoutubeDL(
+        listings={"chan": _listing(("aaaaaaaaaaa", 1), ("bbbbbbbbbbb", 2), ("ccccccccccc", 3))},
+        details={"aaaaaaaaaaa": _details("aaaaaaaaaaa", "first", 1)},
+        errors={"bbbbbbbbbbb": MEMBERS_ONLY, "ccccccccccc": BOT_CHECK},
+    )
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", lambda opts: ydl)
+
+    result = etl.get_channel_videos_by_id("chan", published_after="2000-01-01T00:00:00")
+
+    assert [video["title"] for video in result.videos] == ["first"] and result.fetched == 1
+    assert result.unavailable == ("bbbbbbbbbbb",) and result.missing == ("ccccccccccc",)
+
+
+@pytest.mark.parametrize(
+    "error,unavailable",
+    [
+        (MEMBERS_ONLY, True),
+        ("[youtube] bbbbbbbbbbb: This video is available to this channel's members on level: Premium Member (or any higher level). Join this channel to get access to members-only content and other exclusive perks.", True),
+        ("[youtube] bbbbbbbbbbb: Premieres in 5 hours", True),
+        ("[youtube] bbbbbbbbbbb: Private video. Sign in if you've been granted access to this video", True),
+        (BOT_CHECK, False),
+        ("[youtube] bbbbbbbbbbb: HTTP Error 429: Too Many Requests", False),
+        ("ERROR: Unable to download webpage: The read operation timed out", False),
+        ("", False),
+        ("[youtube] bbbbbbbbbbb: Video unavailable", False),  # not in the list: nothing is assumed of a message the ETL does not know
+    ],
+    ids=["members-only", "member-level", "premiere", "private", "bot-check", "rate-limit", "timeout", "empty", "unknown"],
+)
+def test_what_yt_dlp_reports_for_a_video_it_gives_no_details_of(error, unavailable):
+    assert etl.youtube_wont_serve(error) is unavailable
 
 
 def test_videos_outside_the_window_are_left_out(monkeypatch):
@@ -485,18 +629,112 @@ def test_a_video_batch_the_deadline_ends_is_reported_as_cut(monkeypatch):
     monkeypatch.setattr(etl, "get_cached_video_info", lambda video_id, ydl: _details(video_id, video_id, 1))
     monkeypatch.setattr(etl, "_RUN_START", time.monotonic() - etl.RUN_DEADLINE_SECONDS - 1)
 
-    videos, missing, cut = etl.process_video_batch(["aaaaaaaaaaa", "bbbbbbbbbbb"], FakeYoutubeDL({}, {}))
+    videos, missing, unavailable, cut = etl.process_video_batch(["aaaaaaaaaaa", "bbbbbbbbbbb"], FakeYoutubeDL({}, {}))
 
-    assert videos == [] and missing == [] and cut is True  # whatever was fetched is dropped: the run is over
+    assert videos == [] and missing == [] and unavailable == [] and cut is True  # whatever was fetched is dropped: the run is over
 
 
 def test_a_video_batch_that_runs_to_the_end_is_not_cut(monkeypatch):
     monkeypatch.setattr(etl, "get_cached_video_info", lambda video_id, ydl: _details(video_id, video_id, 1))
     monkeypatch.setattr(etl, "_RUN_START", time.monotonic())
 
-    videos, missing, cut = etl.process_video_batch(["aaaaaaaaaaa", "bbbbbbbbbbb"], FakeYoutubeDL({}, {}))
+    videos, missing, unavailable, cut = etl.process_video_batch(["aaaaaaaaaaa", "bbbbbbbbbbb"], FakeYoutubeDL({}, {}))
 
-    assert sorted(video["title"] for video in videos) == ["aaaaaaaaaaa", "bbbbbbbbbbb"] and missing == [] and cut is False
+    assert sorted(video["title"] for video in videos) == ["aaaaaaaaaaa", "bbbbbbbbbbb"] and missing == [] and unavailable == [] and cut is False
+
+
+def test_the_details_are_asked_for_without_ignoreerrors_and_the_listing_with_it(monkeypatch):
+    """A listing that fails must stay a silent ``None`` (the channel is unanswered); a detail that fails must raise, so that the reason is read."""
+    seen = []
+
+    class OptsYoutubeDL(FakeYoutubeDL):
+        def __enter__(self):
+            seen.append(self.opts)
+            return self
+
+    def make(opts):
+        ydl = OptsYoutubeDL(listings={"chan": _listing(("aaaaaaaaaaa", 1))}, details={"aaaaaaaaaaa": _details("aaaaaaaaaaa", "first", 1)})
+        ydl.opts = opts
+        return ydl
+
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", make)
+    etl.get_channel_videos_by_id("chan", published_after="2000-01-01T00:00:00")
+
+    assert [opts["ignoreerrors"] for opts in seen] == [True, False]
+    assert all(opts["quiet"] and opts["no_warnings"] and opts["socket_timeout"] == 30 for opts in seen)  # the rest of the client is the same
+
+
+def test_a_detail_fetch_that_raises_something_else_is_a_failure(monkeypatch):
+    """Only yt-dlp's own error carries a reason; anything else is a fetch that gave nothing."""
+
+    def blow_up(video_id, ydl):
+        raise ConnectionError("the socket closed")
+
+    monkeypatch.setattr(etl, "get_cached_video_info", blow_up)
+    videos, missing, unavailable, cut = etl.process_video_batch(["aaaaaaaaaaa"], FakeYoutubeDL({}, {}))
+
+    assert (videos, unavailable, cut) == ([], [], False) and missing == ["aaaaaaaaaaa"]
+
+
+def test_a_listing_without_a_channel_id_claims_nothing(monkeypatch):
+    ydl = FakeYoutubeDL(listings={"one": _listing(("aaaaaaaaaaa", 1)), "two": _listing(("bbbbbbbbbbb", 1))}, details={"aaaaaaaaaaa": _details("aaaaaaaaaaa", "one's", 1), "bbbbbbbbbbb": _details("bbbbbbbbbbb", "two's", 1)})
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", lambda opts: ydl)
+
+    results = etl.fetch_channels(["one", "two"])
+
+    assert [result.alias_of for result in results] == [None, None]
+    assert [[video["title"] for video in result.videos] for result in results] == [["one's"], ["two's"]]
+
+
+RAW_ID = "UCiC2wfbkgr8DU5uOQFz9OrQ"
+
+
+def test_a_channel_listed_by_handle_and_by_raw_id_is_downloaded_once_and_filed_twice(monkeypatch):
+    """channels.json lists mugiwave and its raw channel id in one theme. YouTube answers both with the same channel id: one download, both entries hold its videos."""
+    listing = _listing(("aaaaaaaaaaa", 1), ("bbbbbbbbbbb", 2), channel_id=RAW_ID)
+    ydl = FakeYoutubeDL(listings={"mugiwave": listing, RAW_ID: listing}, details={"aaaaaaaaaaa": _details("aaaaaaaaaaa", "first", 1), "bbbbbbbbbbb": _details("bbbbbbbbbbb", "second", 2)})
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", lambda opts: ydl)
+
+    results = etl.fetch_channels(["mugiwave", RAW_ID])
+
+    # Both entries are fetched at once: whichever resolves first is the one this run downloads under (three workers, no order).
+    owner, alias = sorted(results, key=lambda result: result.alias_of is None, reverse=True)
+    assert owner.alias_of is None and alias.alias_of in ("mugiwave", RAW_ID)
+    assert alias.videos == owner.videos and len(owner.videos) == 2
+    detail_calls = [url for url in ydl.calls if "watch?v=" in url]
+    assert sorted(detail_calls) == ["https://www.youtube.com/watch?v=aaaaaaaaaaa", "https://www.youtube.com/watch?v=bbbbbbbbbbb"]  # each video once
+    assert len([url for url in ydl.calls if url.endswith("/videos")]) == 2  # both entries resolve their listing: that is how the id is known
+    assert etl._CLAIMED == {RAW_ID: alias.alias_of}  # the channel is claimed under the entry that fetched it, once
+
+
+def test_the_entry_that_resolved_earlier_in_the_run_keeps_the_channel(monkeypatch):
+    """The claim lasts the whole run: in a later theme, the entry listed first takes the result of the one that already fetched."""
+    listing = _listing(("aaaaaaaaaaa", 1), channel_id=RAW_ID)
+    ydl = FakeYoutubeDL(listings={RAW_ID: listing, "mugiwave": listing}, details={"aaaaaaaaaaa": _details("aaaaaaaaaaa", "first", 1)})
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", lambda opts: ydl)
+
+    first = etl.fetch_channels([RAW_ID])
+    second = etl.fetch_channels(["mugiwave"])
+
+    assert first[0].alias_of is None and second[0].alias_of == RAW_ID
+    assert second[0].videos == first[0].videos and len([url for url in ydl.calls if "watch?v=" in url]) == 1
+
+
+def test_an_alias_of_a_channel_the_deadline_took_is_cut_like_it(monkeypatch):
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", lambda handle, published_after=None: etl.ChannelFetch([], alias_of="mugiwave"))
+    etl._FETCHED["mugiwave"] = etl.ChannelFetch([], cut=True)
+
+    assert etl.fetch_channels([RAW_ID]) == [etl.ChannelFetch([], cut=True, alias_of="mugiwave")]
+
+
+def test_a_raw_channel_id_tries_the_form_that_can_answer_it_first(monkeypatch):
+    ydl = FakeYoutubeDL(listings={RAW_ID: _listing(("aaaaaaaaaaa", 1))}, details={"aaaaaaaaaaa": _details("aaaaaaaaaaa", "first", 1)})
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", lambda opts: ydl)
+
+    result = etl.get_channel_videos_by_id(RAW_ID, published_after="2000-01-01T00:00:00")
+
+    assert ydl.calls[0] == f"https://www.youtube.com/channel/{RAW_ID}/videos" and [video["title"] for video in result.videos] == ["first"]
+    assert len([url for url in ydl.calls if url.endswith("/videos")]) == 1
 
 
 def test_channels_the_deadline_kept_from_finishing_are_cut(monkeypatch):
@@ -548,26 +786,31 @@ def test_a_day_later_the_daily_themes_are_fetched_again(project, youtube):
     assert _state(project) == {theme: STAMP_NOW for theme in THEMES}
 
 
-def test_an_incomplete_theme_is_not_dated_and_the_next_cycle_fetches_it_again(project, monkeypatch):
+def test_a_theme_youtube_stays_silent_for_is_not_dated_and_the_next_cycle_fetches_it_again(project, monkeypatch, caplog):
+    """Every channel without a listing, as when YouTube blocks the run: the theme does not count, and the next cycle tries again."""
     monkeypatch.setattr(etl, "CHANNEL_TOPICS", {**THEMES, "zz-anime": {"description": "anime", "channels": ["anime-only", "anime-two"]}})
     _seed(project, {**{theme: EARLIER_TODAY for theme in THEMES}, "zz-anime": YESTERDAY})
     answers = {handle: etl.ChannelFetch([_video(f"{handle} one")]) for handle in MAIN_CHANNELS | DAILY_CHANNELS | {"anime-two"}}
-    answers["anime-only"] = etl.ChannelFetch([], resolved=False)  # YouTube gives no answer this time
+    answers["anime-only"] = etl.ChannelFetch([], resolved=False)
+    answers["anime-two"] = etl.ChannelFetch([], resolved=False)
     fake = FakeYouTube(answers)
     monkeypatch.setattr(etl, "get_channel_videos_by_id", fake)
 
-    etl.main()
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        etl.main()
 
-    # The theme is written as far as this run could make it, as it always was, and dated only when nothing is missing.
-    assert _titles(project, "zz-anime") == ["anime-two one"]
-    assert _state(project) == {theme: STAMP_NOW for theme in ("aa-dev", "aa-economics")} | {"zz-chill": EARLIER_TODAY, "zz-anime": YESTERDAY}
+    assert _state(project) == {theme: STAMP_NOW for theme in ("aa-dev", "aa-economics")} | {"zz-chill": EARLIER_TODAY, "zz-anime": YESTERDAY}  # not dated: still yesterday's
+    assert not (project / "data" / "youtube" / "zz-anime" / "youtube_videos.json").exists()  # nothing to write (the directory is made before the fetch)
+    assert "no cuenta como descargado" in caplog.text and "la descarga no está completa" in caplog.text
 
     fake.downloads.clear()
-    answers["anime-only"] = etl.ChannelFetch([_video("anime-only one")])
+    answers["anime-only"] = etl.ChannelFetch([_video("anime-only one")], fetched=1)
+    # Three served, one YouTube will not serve (a premiere, members-only): an answer, the theme counts
+    answers["anime-two"] = etl.ChannelFetch([_video(f"anime-two {n}", days=n) for n in (1, 2, 3)], unavailable=("bbbbbbbbbbb",), fetched=3)
     etl.main()
 
     assert fake.downloads == Counter({handle: 1 for handle in MAIN_CHANNELS | {"anime-only", "anime-two"}})
-    assert _titles(project, "zz-anime") == ["anime-only one", "anime-two one"]
+    assert _titles(project, "zz-anime") == ["anime-only one", "anime-two 1", "anime-two 2", "anime-two 3"]  # newest first; a tie keeps the channel order
     assert _state(project)["zz-anime"] == STAMP_NOW
 
 

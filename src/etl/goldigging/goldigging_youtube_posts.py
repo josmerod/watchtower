@@ -5,18 +5,24 @@ the details of the videos published in the last ``DEFAULT_DAYS_LOOKBACK`` days, 
 ``data/youtube/<theme>/youtube_videos.json`` (and ``.csv``), newest first. The Videos tab and the search read those files.
 
 How often a theme is fetched (T-138, T-174): the main themes, the keys under ``aa-``, on every run; every other theme
-once per UTC day. ``data/youtube/etl_state.json`` holds, per theme, when its last complete fetch ended. A theme whose
-fetch failed in part, or that the run's time budget cut short, is left out of it and fetched again in the next cycle.
+once per UTC day. ``data/youtube/etl_state.json`` holds, per theme, when its last fetch that counts ended. A fetch that
+failed (YouTube gave nothing for most of the theme) or that the run's time budget cut short is left out of it and fetched
+again in the next cycle, and the theme's file stays as the previous fetch wrote it. A video YouTube will not serve to
+everyone (a premiere not yet live, members-only, private) and a channel that is gone are answers, not failures: they come
+back on every run. A channel is downloaded once per run, whether it sits under two themes or is listed twice under two
+spellings, and filed under each of its themes.
 """
 
 import concurrent.futures
 import json
 import logging
 import os
+import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple
 
 import pandas as pd
 import yt_dlp
@@ -51,6 +57,21 @@ _RUN_START = time.monotonic()
 # ``src/utils/snapshot_retention.py``) and that neither the Videos tab nor the
 # search reads as a channel.
 STATE_FILE_NAME = "etl_state.json"
+
+# What a theme's fetch may miss and still count as fetched for the day. A handle that is gone (404, no videos tab) gives
+# no listing on every run, so a share of the channels may be silent. Videos are another matter: YouTube's answer that it
+# will not serve one (``UNAVAILABLE_VIDEO_MARKERS``) is read apart from a fetch that failed, and it is the failures that
+# are counted here. An outage, a block or throttling, fails most of a theme.
+MAX_UNANSWERED_CHANNEL_SHARE = 0.5
+MAX_MISSING_VIDEO_SHARE = 0.25
+
+# What yt-dlp reports for a video YouTube will not serve to everyone: members-only, a premiere that is not live yet,
+# private. The video exists and is not for anonymous viewers, today or in two hours. Anything else a detail fetch raises
+# (a bot check, a rate limit, a timeout) is a failure, and counted as one.
+UNAVAILABLE_VIDEO_MARKERS = ("members-only", "this channel's members", "premieres in", "private video", "this video is private")
+
+# A channel listed by its raw id, as channels.json may list one. yt-dlp resolves it like a handle.
+RAW_CHANNEL_ID = re.compile(r"UC[\w-]{22}")
 
 MAX_WORKERS_PER_CHANNEL = 2  # Max concurrent video fetches per channel (reduced from 8 to save memory)
 RATE_LIMIT_DELAY = 0.1  # Delay between API calls in seconds
@@ -118,6 +139,9 @@ def get_cached_channel_info(channel_handle: str, ydl: yt_dlp.YoutubeDL) -> dict 
         f"https://www.youtube.com/c/{channel_handle}/videos",
         f"https://www.youtube.com/channel/{channel_handle}/videos",
     ]
+    # A raw channel id is resolved by the last form alone: try it first and skip two requests that cannot answer.
+    if RAW_CHANNEL_ID.fullmatch(channel_handle):
+        channel_urls.reverse()
 
     for url in channel_urls:
         try:
@@ -154,10 +178,27 @@ def get_cached_video_info(video_id: str, ydl: yt_dlp.YoutubeDL) -> dict | None:
             _cache_put(VIDEO_CACHE, video_id, video_info)
             logger.debug(f"Fetched and cached video info for {video_id}")
             return video_info
+    except yt_dlp.utils.DownloadError:
+        # The details are fetched without ``ignoreerrors`` so that the caller reads why YouTube gave nothing (T-138).
+        raise
     except Exception as e:  # broad by design: yt-dlp extract_info on external site
         logger.debug(f"Failed to fetch video info for {video_id}: {e!s}")
 
     return None
+
+
+def youtube_wont_serve(error: str) -> bool:
+    """Whether a detail fetch yt-dlp raised for says that YouTube will not serve the video to everyone.
+
+    Args:
+        error: The message of the ``DownloadError``.
+
+    Returns:
+        True for a members-only video, a premiere that is not live yet or a private one; False for any other failure,
+        which counts against the theme as a fetch that failed.
+    """
+    lowered = error.lower()
+    return any(marker in lowered for marker in UNAVAILABLE_VIDEO_MARKERS)
 
 
 def rate_limited_fetch(url: str, ydl: yt_dlp.YoutubeDL, delay: float = RATE_LIMIT_DELAY) -> dict | None:
@@ -174,22 +215,33 @@ def rate_limited_fetch(url: str, ydl: yt_dlp.YoutubeDL, delay: float = RATE_LIMI
         return None
 
 
-def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[list[dict], list[str], bool]:
+_SERVED, _UNAVAILABLE, _FAILED = "served", "unavailable", "failed"
+
+
+def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[list[dict], list[str], list[str], bool]:
     """Process a batch of videos concurrently.
 
+    Args:
+        video_ids: The videos whose details are fetched.
+        ydl: The client of the detail fetches, built without ``ignoreerrors`` so that a failure raises with its reason.
+
     Returns:
-        The videos whose details were fetched, the ids of the videos whose details could not be fetched, and whether the
-        run's deadline ended the batch before every video was done.
+        The videos whose details were fetched, the ids of the videos whose fetch failed, the ids of the videos YouTube
+        will not serve to everyone, and whether the run's deadline ended the batch before every video was done.
     """
     video_data_list = []
     failed_video_ids = []
+    unavailable_video_ids = []
     cut = False
 
-    def fetch_video_details(video_id: str) -> dict | None:
-        """Fetch detailed information for a single video."""
-        video_info = get_cached_video_info(video_id, ydl)
+    def fetch_video_details(video_id: str) -> tuple[str, dict | None]:
+        """Fetch detailed information for a single video: (what became of it, its details when they came)."""
+        try:
+            video_info = get_cached_video_info(video_id, ydl)
+        except yt_dlp.utils.DownloadError as exc:
+            return (_UNAVAILABLE if youtube_wont_serve(str(exc)) else _FAILED), None
         if not video_info:
-            return None
+            return _FAILED, None
 
         # Convert timestamp to ISO format
         timestamp = video_info.get("timestamp")
@@ -206,7 +258,7 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[li
             else:
                 published_at = datetime.fromtimestamp(0).isoformat() + "Z"
 
-        return {
+        return _SERVED, {
             "title": video_info.get("title", ""),
             "url": video_info.get("webpage_url", ""),
             "channel": video_info.get("channel", ""),
@@ -244,10 +296,12 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[li
                 break
             video_id = future_to_video_id[future]
             try:
-                video_data = future.result()
-                if video_data:
+                outcome, video_data = future.result()
+                if outcome == _SERVED and video_data:
                     video_data_list.append(video_data)
                     logger.debug(f"Processed video: {video_data['title']}")
+                elif outcome == _UNAVAILABLE:
+                    unavailable_video_ids.append(video_id)
                 else:
                     failed_video_ids.append(video_id)
                     logger.debug(f"Failed to process video: {video_id}")
@@ -255,7 +309,7 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[li
                 failed_video_ids.append(video_id)
                 logger.error(f"Error processing video {video_id}: {e!s}")
 
-    return video_data_list, failed_video_ids, cut
+    return video_data_list, failed_video_ids, unavailable_video_ids, cut
 
 
 class ChannelFetch(NamedTuple):
@@ -265,21 +319,64 @@ class ChannelFetch(NamedTuple):
         videos: The videos published inside the lookback window, details fetched.
         resolved: Whether YouTube answered with the channel's listing. False means nothing could be read from the channel:
             its videos are missing this run, not absent.
-        missing: The ids of the listed videos whose details could not be fetched.
+        missing: The ids of the listed videos whose details failed to be fetched.
+        unavailable: The ids of the listed videos YouTube will not serve to everyone (members-only, a premiere, private).
+        fetched: How many videos gave their details, before the window filter.
         cut: Whether the run's deadline ended the fetch before the channel was done.
+        alias_of: The handle this run fetches the channel under, when another entry of ``channels.json`` names the same
+            channel (its raw id next to its handle) and claimed it first.
     """
 
     videos: list[dict]
     resolved: bool = True
     missing: tuple[str, ...] = ()
+    unavailable: tuple[str, ...] = ()
+    fetched: int = 0
     cut: bool = False
+    alias_of: str | None = None
+
+
+# The channel id YouTube answered for each entry of this run, and under which entry it is being fetched.
+_CLAIMED: dict[str, str] = {}
+_CLAIMED_LOCK = threading.Lock()
+
+
+def claim_channel(entry: str, channel_id) -> str | None:
+    """Record that ``entry`` fetches the channel ``channel_id`` names, and say whether another entry already does.
+
+    A channel listed under two spellings, a handle next to its raw channel id, is one channel: the entry that resolved
+    first fetches it and the other takes its result.
+
+    Args:
+        entry: The handle or raw id as ``channels.json`` lists it.
+        channel_id: The channel id the listing answered with.
+
+    Returns:
+        The entry that claimed the channel when another did, None when ``entry`` did.
+    """
+    if not isinstance(channel_id, str) or not channel_id:
+        return None
+    with _CLAIMED_LOCK:
+        owner = _CLAIMED.setdefault(channel_id, entry)
+    return None if owner == entry else owner
+
+
+def default_window() -> str:
+    """Where the publish window opens: ``DEFAULT_DAYS_LOOKBACK`` days ago. Videos older than this are left out."""
+    return (datetime.now() - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat()
 
 
 def get_channel_videos_by_id(
     channel_handle: str,
-    published_after: str = (datetime.now() - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat(),
+    published_after: str | None = None,
 ) -> ChannelFetch:
-    """Fetch videos from a channel using yt-dlp with optimized parallel processing."""
+    """Fetch videos from a channel using yt-dlp with optimized parallel processing.
+
+    Args:
+        channel_handle: The channel's handle or raw id, as ``channels.json`` lists it.
+        published_after: Videos older than this ISO date are left out; ``default_window()`` when None.
+    """
+    published_after = published_after or default_window()
     try:
         ydl_opts = {
             "extract_flat": True,  # Do not download videos
@@ -297,6 +394,12 @@ def get_channel_videos_by_id(
             if not channel_info:
                 logger.error(f"No se pudo encontrar el canal: {channel_handle}")
                 return ChannelFetch([], resolved=False)
+
+            # The same channel as an entry that resolved before this one: that entry fetches it for both.
+            alias_of = claim_channel(channel_handle, channel_info.get("channel_id") or channel_info.get("id"))
+            if alias_of:
+                logger.info(f"{channel_handle} es el canal que ya se descarga como {alias_of}: no se repite")
+                return ChannelFetch([], alias_of=alias_of)
 
             # Extract video IDs and filter by date
             video_ids = []
@@ -328,8 +431,10 @@ def get_channel_videos_by_id(
 
             logger.info(f"Processing {len(video_ids)} videos from {channel_handle}")
 
-            # Process videos in parallel batches
-            video_data_list, missing, cut = process_video_batch(video_ids, ydl)
+            # Process videos in parallel batches. The details are asked for without ``ignoreerrors``: a failure raises,
+            # and whether YouTube will not serve the video or the fetch failed is read from the reason.
+            with yt_dlp.YoutubeDL({**ydl_opts, "ignoreerrors": False}) as details:
+                video_data_list, missing, unavailable, cut = process_video_batch(video_ids, details)
 
             # Filter out videos that are too old (double-check after fetching details)
             filtered_videos = []
@@ -338,7 +443,7 @@ def get_channel_videos_by_id(
                     filtered_videos.append(video_data)
 
             logger.info(f"Successfully processed {len(filtered_videos)} recent videos from {channel_handle}")
-            return ChannelFetch(filtered_videos, missing=tuple(missing), cut=cut)
+            return ChannelFetch(filtered_videos, missing=tuple(missing), unavailable=tuple(unavailable), fetched=len(video_data_list), cut=cut)
 
     except Exception as e:  # broad by design: whole channel processing incl. yt-dlp fetches
         logger.error(f"Error al obtener videos para {channel_handle}: {e!s}")
@@ -359,23 +464,24 @@ def fetch_channels(channel_handles: list[str], published_after: str | None = Non
 
     Args:
         channel_handles: The handles as ``channels.json`` lists them for the theme.
-        published_after: Videos older than this are left out (the default of ``get_channel_videos_by_id`` when None).
+        published_after: Videos older than this ISO date are left out; ``default_window()`` when None.
 
     Returns:
         One result per distinct handle, in the order of the theme. A channel the deadline kept from being fetched has
-        an empty result marked ``cut``.
+        an empty result marked ``cut``. A channel that another entry of this run already fetches (its raw id next to its
+        handle) holds that entry's result, marked with the entry in ``alias_of``.
     """
     handles = list(dict.fromkeys(channel_handles))
     pending = [handle for handle in handles if handle not in _FETCHED]
 
     if pending:
+        # One window for the whole theme, whatever the clock does while the channels are fetched
+        window = published_after or default_window()
         # Reduce memory usage by limiting max_workers to 3
         max_workers = min(3, os.cpu_count() or 1)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
             # Create a future for each channel processing task
-            # (published_after is only None via the unused default path; the callee's
-            # broad except turns the eventual TypeError into an empty result)
-            future_to_channel = {executor.submit(get_channel_videos_by_id, handle, cast("str", published_after)): handle for handle in pending}
+            future_to_channel = {executor.submit(get_channel_videos_by_id, handle, window): handle for handle in pending}
 
             for future in concurrent.futures.as_completed(future_to_channel):
                 # Stop launching new channel work past the deadline
@@ -399,20 +505,46 @@ def fetch_channels(channel_handles: list[str], published_after: str | None = Non
             # Its turn never came: the deadline cancelled it before it started.
             result = ChannelFetch([], cut=True)
             _FETCHED[handle] = result
+        elif result.alias_of:
+            # The same channel under another spelling: what this run fetched for it, and nothing less. The theme files
+            # the channel once under the entry that fetched it, and knows this entry for an alias.
+            owner = _FETCHED.get(result.alias_of)
+            result = owner._replace(alias_of=result.alias_of) if owner is not None else ChannelFetch([], cut=True, alias_of=result.alias_of)
+            _FETCHED[handle] = result
         elif result.videos:
             logger.info(f"Processed successfully {len(result.videos)} videos from {handle}")
         results.append(result)
     return results
 
 
+def fetch_failed(channels: int, unanswered: int, fetched: int, missing: int) -> bool:
+    """Whether a theme's fetch failed too much to count for the day.
+
+    A handle that no longer exists gives no listing on every run, so a share of the channels may be silent. What says
+    the fetch failed is an outage: more than ``MAX_UNANSWERED_CHANNEL_SHARE`` of the channels without a listing, or more
+    than ``MAX_MISSING_VIDEO_SHARE`` of the listed videos whose details failed to come. Videos YouTube will not serve to
+    everyone are not among them (``ChannelFetch.unavailable``).
+
+    Args:
+        channels: How many channels the theme lists.
+        unanswered: How many of them gave no listing.
+        fetched: How many videos gave their details.
+        missing: How many listed videos gave none because the fetch failed.
+
+    Returns:
+        True when the fetch does not count and the theme is to be fetched again next cycle.
+    """
+    return unanswered > channels * MAX_UNANSWERED_CHANNEL_SHARE or missing > (fetched + missing) * MAX_MISSING_VIDEO_SHARE
+
+
 def process_topic(topic: str, channels: list[str], published_after: str | None = None) -> bool:
     """Process a specific topic and save its results to separate files.
 
     Returns:
-        Whether the fetch is complete: every channel answered and every listed video gave its details. Only then may
-        the theme count as fetched for the day. A run whose deadline cut the theme short writes nothing, so the file of
-        the previous fetch stays on disk whole; a channel or video that failed on its own leaves the file as complete
-        as this run could make it, as it always did, and the theme is fetched again next cycle.
+        Whether the fetch counts for the day (``fetch_failed`` says when it does not). A theme whose fetch failed, or that
+        the run's deadline cut short, writes nothing: the file of the previous fetch stays on disk whole until the theme is
+        fetched again, and a half-fetched file never replaces it. A channel that is gone, or a video YouTube will not
+        serve, leaves the file as complete as this run could make it, as it always did.
     """
     logger.info(f"Procesando tema: {topic}")
     started = time.monotonic()
@@ -425,21 +557,41 @@ def process_topic(topic: str, channels: list[str], published_after: str | None =
     # Process channels for this topic
     handles = list(dict.fromkeys(channels))
     results = fetch_channels(channels, published_after)
+    # One entry per channel the theme names: a channel listed twice, by its handle and by its raw id, is counted and
+    # filed once, under the entry this run fetched it.
+    filed: dict[str, ChannelFetch] = {}
+    for handle, result in zip(handles, results, strict=True):
+        filed.setdefault(result.alias_of or handle, result)
+    entries = list(filed.items())
 
-    if any(result.cut for result in results):
+    if any(result.cut for _, result in entries):
         logger.warning(f"El presupuesto de tiempo cortó el tema {topic}: se conserva el fichero de la descarga anterior y el tema se repite en el próximo ciclo")
         return False
 
-    unresolved = [handle for handle, result in zip(handles, results, strict=True) if not result.resolved]
-    missing = {handle: result.missing for handle, result in zip(handles, results, strict=True) if result.missing}
-    if unresolved or missing:
-        logger.warning(f"Tema {topic}, descarga incompleta: sin respuesta de {len(unresolved)} canal(es) {unresolved}; sin detalles de {sum(len(ids) for ids in missing.values())} vídeo(s) {missing}")
+    unanswered = [handle for handle, result in entries if not result.resolved]
+    missing = {handle: result.missing for handle, result in entries if result.missing}
+    unavailable = {handle: result.unavailable for handle, result in entries if result.unavailable}
+    missing_count = sum(len(ids) for ids in missing.values())
+    unavailable_count = sum(len(ids) for ids in unavailable.values())
+    fetched = sum(result.fetched for _, result in entries)
+    if unanswered:
+        logger.warning(f"Tema {topic}: sin respuesta de {len(unanswered)} canal(es) {unanswered}")
+    if unavailable_count:
+        logger.info(f"Tema {topic}: {unavailable_count} vídeo(s) que YouTube no sirve a todos (solo miembros, estreno, privado): {unavailable}")
+    if missing_count:
+        logger.warning(f"Tema {topic}: sin detalles de {missing_count} vídeo(s) {missing}")
 
-    processed_videos = [video for result in results for video in result.videos]
+    if fetch_failed(len(entries), len(unanswered), fetched, missing_count):
+        logger.warning(
+            f"Tema {topic}: YouTube no respondió por la mayor parte del tema (canales sin respuesta {len(unanswered)} de {len(entries)}; vídeos sin detalles {missing_count} de {fetched + missing_count}), no cuenta como descargado y se conserva el fichero anterior"
+        )
+        return False
+
+    processed_videos = [video for _, result in entries for video in result.videos]
 
     if not processed_videos:
         logger.warning(f"No se recuperaron videos para el tema {topic}, el proceso ETL no puede continuar")
-        return not unresolved and not missing
+        return True
 
     # Order by published_at descending (newest first)
     processed_videos = sorted(processed_videos, key=lambda x: x["published_at"], reverse=True)
@@ -456,7 +608,7 @@ def process_topic(topic: str, channels: list[str], published_after: str | None =
     logger.debug(f"Datos CSV guardados en {csv_file}")
 
     logger.info(f"Guardados {len(processed_videos)} videos del tema {topic} en {json_file} y {csv_file} ({time.monotonic() - started:.0f} s)")
-    return not unresolved and not missing
+    return True
 
 
 # --- Which themes a run fetches ---
@@ -554,18 +706,39 @@ def record_fetch(state: dict[str, str], theme: str, now: datetime) -> dict[str, 
     return {**state, theme: _as_utc(now).isoformat(timespec="seconds")}
 
 
+def run_order(themes: list[str], state: dict[str, str]) -> list[str]:
+    """The themes of a run in the order it takes them: the main themes as the file lists them, then the rest, longest-waiting first.
+
+    The budget is a ceiling and the main themes are what the Videos tab opens on, so they go first. Among the others, the
+    one whose last fetch is oldest goes first: a run the budget cuts short then leaves the most recently fetched themes for
+    the next one, instead of always the same last ones.
+
+    Args:
+        themes: The themes the run may fetch.
+        state: What ``read_fetch_state`` returned.
+
+    Returns:
+        ``themes`` in the order to fetch them.
+    """
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    waiting = sorted((theme for theme in themes if not channel_topics.is_main_theme(theme)), key=lambda theme: _utc_moment(state.get(theme)) or never)
+    return [theme for theme in themes if channel_topics.is_main_theme(theme)] + waiting
+
+
 def main(topics: list[str] | None = None) -> None:
     """Main function to fetch and process YouTube channel videos by topic.
 
     Without ``topics`` every theme of ``channels.json`` is considered and each decides by its last complete fetch: the
     main themes are fetched, a theme fetched earlier the same UTC day is skipped and keeps the file it has. Themes
-    named in ``topics`` are fetched whatever the state says: naming one is asking for it.
+    named in ``topics`` are fetched whatever the state says, in the order given: naming one is asking for it.
     """
     logger.info("Iniciando proceso ETL de canales de YouTube")
+    started = time.monotonic()
 
     try:
-        # Each run starts with no channel fetched: what a previous call left in this process belongs to that run.
+        # Each run starts with no channel fetched or claimed: what a previous call left in this process belongs to that run.
         _FETCHED.clear()
+        _CLAIMED.clear()
         # Ensure base output directory exists
         ensure_directories([BASE_OUTPUT_DIR])
 
@@ -579,10 +752,11 @@ def main(topics: list[str] | None = None) -> None:
         state_path = fetch_state_path()
         # A theme the file no longer lists is dropped from the state as soon as the file is written again.
         state = {theme: when for theme, when in read_fetch_state(state_path).items() if theme in CHANNEL_TOPICS}
+        order = requested if explicit else run_order(requested, state)
         fetched, complete_count, skipped = 0, 0, 0
 
-        # Process each specified topic
-        for topic in requested:
+        # Process each theme in turn
+        for topic in order:
             if topic not in CHANNEL_TOPICS:
                 logger.warning(f"Tema no reconocido: {topic}")
                 continue
@@ -610,7 +784,7 @@ def main(topics: list[str] | None = None) -> None:
             except OSError as exc:
                 logger.error(f"No se pudo escribir el estado de descargas {state_path} ({exc!s}): el próximo ciclo repetirá los temas que no consten")
 
-        logger.info(f"Temas descargados: {fetched} ({complete_count} completos, {fetched - complete_count} incompletos); omitidos por estar al día: {skipped}")
+        logger.info(f"Temas descargados: {fetched} ({complete_count} completos, {fetched - complete_count} incompletos); omitidos por estar al día: {skipped}; {time.monotonic() - started:.0f} s")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.error(f"Error en el proceso ETL de YouTube: {e!s}", exc_info=True)
