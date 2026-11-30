@@ -2,6 +2,8 @@
 
 > Fecha: 2026-08-17 · Estado: borrador para revisión · Ámbito: `src/web/dashboard/components/*` no conectados a `_TAB_RENDERERS` (app.py:526)
 
+> **Actualización 2026-11-30 (T-196, T-225):** Metacritic y GOG salen del ciclo y sus ETL se borran: el RSS de Metacritic responde 410 Gone y el de novedades de GOG, 404, así que la subtab «Reviews (Metacritic)» siempre estaba vacía. `games_get_fanatical.py` entra en el ciclo junto a las tiendas de claves que alimenta (sin `FANATICAL_API_KEY` se salta a sí mismo con una línea de log), e IsThereAnyDeal sigue listado y pide `/deals/v2` con la clave del usuario (`API_ITAD_KEY`). Lo demás describe el estado de agosto.
+
 ## 1. Contexto
 
 El navbar conecta 13 tabs, pero `components/` contiene **~15 componentes más** con imports válidos y, en muchos casos, **ETLs vivos y registrados en el orquestador** que producen datos que nadie ve. Este documento los inventaría, decide (revival / eliminar) y especifica el revival de los elegidos. Además cubre dos "funcionalidades" transversales dormidas: el motor de recomendaciones (solo consumido como librería) y el sistema de alertas (UI desconectada).

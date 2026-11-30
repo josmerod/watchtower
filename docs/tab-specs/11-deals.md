@@ -2,6 +2,8 @@
 
 > Fecha: 2026-08-17 · Estado: borrador para revisión · Ámbito: `src/web/dashboard/components/deals_tab.py` + `src/etl/deals/lifetimo_etl.py`
 
+> **Actualización 2026-11-30 (T-148, T-132):** la pestaña «Deals» ya no está en la barra. Sus ofertas de Lifetimo son un subtab de «Shopping + Scavenging» (`scavenging_tab.py`), junto al feed sin clave de Product Hunt (`news_get_producthunt_radar.py`), que hasta ahora solo leían el Tech Radar y la API. El ETL de Product Hunt que describe este documento (`news_get_producthunt.py`, con token) se borra: como no había token, su fallback RSS escribía datos de prueba desde mayo. Lo demás describe el estado de agosto.
+
 ## 1. Diagnóstico actual
 
 ### 1.1 Propósito y arquitectura

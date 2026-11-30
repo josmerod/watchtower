@@ -2,6 +2,8 @@
 
 > Fecha: 2026-08-17 · Estado: borrador para revisión · Ámbito: componentes compartidos de `src/web/dashboard/components/`, `src/services/data_loader.py`, `src/repositories/`, `src/alerts/`, `src/recommendations/`, API `src/api/`
 
+> **Actualización 2026-11-30 (oleada 6):** seis cambios en lo compartido; lo demás describe el estado de agosto. (1) Tras un despliegue, una pestaña que quedó abierta pedía callbacks que ya no existían y no respondía hasta que alguien la recargaba (T-191): ahora la página lleva su build en una etiqueta `meta` `wt-layout-build`, `/layout-build` sirve el del proceso y `changelog_state.js` recarga sola una página que no está delante, lleva un minuto sin interacción y no tiene peticiones en curso; una página que está delante no pide nada ni se recarga nunca sola, y como máximo se recarga una vez cada diez minutos. (2) Las barras de subtabs se parten en filas desde la tableta, como la principal; en el móvil siguen en una fila desplazable (T-206). (3) `assets/js/tab_ids.js` copia en cada enlace de barra el id de su panel, que dbc 2.0.4 dejaba en `…-tab-null` (T-209). (4) `Tests/conftest.py` comprueba después de cada test que no ha dejado nada bajo `data/` ni `logs/` del checkout (T-218). (5) El resumen de cada `BaseETL` lleva `status`, `empty_streak` y `last_records_at`: la tercera ejecución seguida sin registros falla a propósito y el orquestador anota en el log del ciclo cada fuente que termina sin registros (T-214). (6) El watcher de frescura tiene una entrada por cada fichero de Knowledge Garden y de Feeds, y un test lo exige (T-213).
+
 ## 1. Diagnóstico
 
 ### 1.1 Componentes compartidos: construidos y NO adoptados

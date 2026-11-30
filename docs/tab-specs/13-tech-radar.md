@@ -2,6 +2,8 @@
 
 > Fecha: 2026-08-17 · Estado: borrador para revisión · Ámbito: `src/web/dashboard/components/tech_radar_tab.py` + ETLs de noticias asociados
 
+> **Actualización 2026-11-30 (T-202):** en el gráfico por cuadrantes, el nombre de cada tecnología empieza donde lo pone su fila (alternando por debajo y por encima de su burbuja) y cambia de lado mientras toque otro nombre o una burbuja que no sea la suya: `_name_sides` mide las cajas en píxeles sobre un gráfico de 200 px de ancho por columna, con 7 px de holgura entre nombres y 2 px entre un nombre y una burbuja. Antes «unraid» quedaba encima de «home assistant»; con los datos del 30 de noviembre, ningún par de nombres queda a menos de 6 px a 1366, 1280, 1100 y 1000 px de ancho. Límite conocido: una celda con quince nombres encoge el eje más de lo que cualquier lado arregla (T-237). Lo demás describe el estado de agosto.
+
 ## 1. Diagnóstico actual
 
 ### 1.1 Propósito y arquitectura
