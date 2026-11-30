@@ -5,9 +5,11 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from src.watchers import base_watcher
 from src.watchers.data_freshness_watcher import SOURCE_FILES, _date_epoch, assess_freshness
 
 # Fixed epoch so staleness math and alert messages are deterministic.
@@ -31,10 +33,14 @@ def _hermetic_watcher(tmp_path: Path, statuses: dict[str, str] | None = None):
     ``get_project_root()`` resolves from the module location (not the cwd), so
     chdir-based isolation does not work — paths are injected explicitly and the
     in-memory previous state is reset so no real ``data/`` file is read or written.
+    The constructor itself anchors to the project root and creates its folders
+    there, so it runs with that root pointed at tmp_path and its folder creation
+    left to this helper (T-218).
     """
     from src.watchers.data_freshness_watcher import DataFreshnessWatcher
 
-    watcher = DataFreshnessWatcher()
+    with patch.object(base_watcher, "get_project_root", return_value=tmp_path), patch.object(base_watcher, "ensure_directories"):
+        watcher = DataFreshnessWatcher()
     watcher.data_dir = tmp_path / "watchers" / "data_freshness"
     watcher.events_dir = watcher.data_dir / "events"
     watcher.state_file = watcher.data_dir / "state.json"

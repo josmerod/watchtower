@@ -142,6 +142,7 @@ name = "test-project"
         # Verify find_project_root was called (by __init__ because project_root was None)
         self.mock_find_root.assert_called()
 
+    @patch.dict("os.environ", {}, clear=True)  # conftest.py sends the logs of the session elsewhere (T-218): these are the defaults
     def test_settings_path_resolution(self):
         """Test path resolution for data and logs directories."""
         settings = Settings(_env_file=None)
