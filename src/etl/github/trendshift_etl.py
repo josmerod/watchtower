@@ -28,10 +28,13 @@ What it does not give:
 
 The site sits behind Cloudflare. A blocked, empty or changed answer leaves the
 last good file in place: the run logs a warning and exits 0, and the freshness
-watcher reports the file as stale after a day without a rewrite.
+watcher reports the file as stale after a day without a rewrite. Every ranking's
+file is rewritten on each run whatever the cadence the site republishes it at,
+so the same day-old rule tells a period that stopped being fetched.
 
-Only the daily ranking is fetched (``FETCH_PERIODS``); the parser reads the
-four periods. Feeds the "Trendshift" subtab of Knowledge Garden (T-134).
+The daily, weekly and monthly rankings are fetched (``FETCH_PERIODS``), one
+request each; the parser reads the four periods. Feeds the "Trendshift" subtab
+of Knowledge Garden (T-134, T-224).
 
 Usage:
     uv run python -m src.etl.github.trendshift_etl
@@ -66,8 +69,10 @@ GITHUB_BASE_URL = "https://github.com"
 # Path of each period's ranking on the site.
 TRENDSHIFT_PERIOD_PATHS: dict[TrendshiftPeriod, str] = {"daily": "/", "weekly": "/weekly", "monthly": "/monthly", "yearly": "/yearly"}
 
-# Periods fetched in production: one request per period and per cycle.
-FETCH_PERIODS: tuple[TrendshiftPeriod, ...] = ("daily",)
+# Periods fetched in production: one request per period and per cycle, so a run
+# costs three requests and the two pauses between them. A page lists one
+# ranking of 25 repositories, never more.
+FETCH_PERIODS: tuple[TrendshiftPeriod, ...] = ("daily", "weekly", "monthly")
 
 REQUEST_TIMEOUT_SECONDS = 30
 # Between two period pages, so a cycle with several periods stays polite.
@@ -322,8 +327,10 @@ def latest_path(output_dir: str | Path, period: TrendshiftPeriod) -> Path:
 def load_first_seen(paths: list[Path]) -> dict[str, datetime]:
     """``full name -> first_seen`` read from previous files.
 
-    A missing file contributes nothing. A broken one contributes nothing
-    either, with a warning: its repositories are then dated as detected now.
+    A repository on several files keeps its oldest sighting: it is one list
+    of first detections per repository, not one per ranking. A missing file
+    contributes nothing. A broken one contributes nothing either, with a
+    warning: its repositories are then dated as detected now.
     """
     stamps: dict[str, datetime] = {}
     for path in paths:
@@ -342,7 +349,7 @@ def load_first_seen(paths: list[Path]) -> dict[str, datetime]:
                 continue
             full_name, stamp = record.get("full_name"), _datetime_or_none(record.get("first_seen"))
             if isinstance(full_name, str) and full_name and stamp:
-                stamps.setdefault(full_name, stamp)
+                stamps[full_name] = min(stamps.get(full_name, stamp), stamp)
     return stamps
 
 
@@ -389,6 +396,9 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
     """
     folder = Path(output_dir) if output_dir is not None else Path(get_project_root()) / "data" / "github"
     snapshot_at = now or datetime.now(timezone.utc)
+    # Every previous file is read before the first one is rewritten: a repository that leaves one
+    # ranking for another in this run keeps the sighting of the file that is about to go.
+    stamps = load_first_seen([latest_path(folder, name) for name in periods])
     written: dict[str, int] = {}
     for index, period in enumerate(periods):
         if index:
@@ -399,7 +409,7 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
             logger.warning(f"No usable {period} ranking from trendshift.io: {latest.name} is left as it was")
             written[period] = 0
             continue
-        records = build_records(entries, period, snapshot_at=snapshot_at, first_seen=load_first_seen([latest_path(folder, name) for name in periods]))
+        records = build_records(entries, period, snapshot_at=snapshot_at, first_seen=stamps)
         save_trendshift(records, period, folder, now=snapshot_at)
         written[period] = len(records)
         empty = empty_field_counts(records)

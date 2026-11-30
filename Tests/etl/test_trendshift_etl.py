@@ -1,4 +1,4 @@
-"""Tests for the Trendshift ETL (T-134).
+"""Tests for the Trendshift ETL (T-134, T-224).
 
 All tests are fixture-based: nothing here touches the network (a real
 ``requests.get`` fails the test). The pages under ``Tests/etl/fixtures/`` are
@@ -23,6 +23,8 @@ from src.models.github import TrendshiftRepoModel
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 PERIODS = ("daily", "weekly", "monthly", "yearly")
+FETCHED = ("daily", "weekly", "monthly")
+URLS = {"daily": "https://trendshift.io/", "weekly": "https://trendshift.io/weekly", "monthly": "https://trendshift.io/monthly", "yearly": "https://trendshift.io/yearly"}
 SNAPSHOT = datetime(2026, 11, 28, 6, 0, tzinfo=timezone.utc)
 SNAPSHOT_TEXT = "2026-11-28T06:00:00Z"
 
@@ -98,6 +100,11 @@ def _serve(monkeypatch: pytest.MonkeyPatch, *answers: Mock | Exception) -> list[
     return calls
 
 
+def _serve_pages(monkeypatch: pytest.MonkeyPatch, *periods: str) -> list[dict[str, Any]]:
+    """Serve the fixture pages of ``periods`` in order, then repeat the last one."""
+    return _serve(monkeypatch, *(_response(_page(period)) for period in periods))
+
+
 def _records(period: str) -> list[dict[str, Any]]:
     return etl.build_records(_entries(period), period, snapshot_at=SNAPSHOT)
 
@@ -113,6 +120,14 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _retry_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(etl._get.retry, "sleep", lambda seconds: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_polite_wait(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the pauses between two period pages instead of waiting them out."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(etl.time, "sleep", sleeps.append)
+    return sleeps
 
 
 class TestFlightChunks:
@@ -365,7 +380,18 @@ class TestLoadFirstDetected:
 
         stamps = etl.load_first_seen([latest, older])
 
-        assert stamps == {"a/first": datetime(2026, 11, 27, 8, 30, tzinfo=timezone.utc), "a/second": datetime(2026, 11, 21, 8, 30, tzinfo=timezone.utc)}
+        # Seen on both rankings: the oldest sighting is the first one, whatever file comes first.
+        assert stamps == {"a/first": datetime(2026, 11, 20, 8, 30, tzinfo=timezone.utc), "a/second": datetime(2026, 11, 21, 8, 30, tzinfo=timezone.utc)}
+
+    def test_the_order_of_the_files_does_not_decide(self, tmp_path: Path):
+        files = [tmp_path / f"trendshift_{period}_latest.json" for period in FETCHED]
+        for path, day in zip(files, (26, 20, 23), strict=True):
+            path.write_text(json.dumps([{"full_name": "a/first", "first_seen": f"2026-11-{day:02d}T08:30:00Z"}]), encoding="utf-8")
+
+        stamps = etl.load_first_seen(files)
+
+        assert stamps == {"a/first": datetime(2026, 11, 20, 8, 30, tzinfo=timezone.utc)}
+        assert etl.load_first_seen(files[::-1]) == stamps
 
     def test_a_missing_file_contributes_nothing(self, tmp_path: Path):
         assert etl.load_first_seen([tmp_path / "trendshift_daily_latest.json"]) == {}
@@ -494,26 +520,37 @@ class TestFetchTrendshiftPeriod:
 class TestRun:
     """A whole run against the saved pages."""
 
-    def test_writes_one_snapshot_and_the_latest_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        _serve(monkeypatch, _response(_page("daily")))
+    def test_writes_a_snapshot_and_the_latest_file_for_each_period(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _no_polite_wait: list[float]):
+        calls = _serve_pages(monkeypatch, *FETCHED)
 
-        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"daily": 5}
-        latest = tmp_path / "trendshift_daily_latest.json"
-        assert sorted(path.name for path in tmp_path.iterdir()) == ["trendshift_daily_20261128_060000.json", latest.name]
-        records = json.loads(latest.read_text(encoding="utf-8"))
-        assert [(record["rank"], record["full_name"]) for record in records] == RANKINGS["daily"]
-        assert {record["snapshot_at"] for record in records} == {SNAPSHOT_TEXT}
+        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"daily": 5, "weekly": 5, "monthly": 5}
+        # One request per period, in this order, with a pause between two pages and none around them.
+        assert etl.FETCH_PERIODS == ("daily", "weekly", "monthly")
+        assert [call["url"] for call in calls] == [URLS[period] for period in FETCHED]
+        assert _no_polite_wait == [etl.REQUEST_DELAY_SECONDS] * 2
+        assert sorted(path.name for path in tmp_path.iterdir()) == sorted(f"trendshift_{period}_{stamp}.json" for period in FETCHED for stamp in ("20261128_060000", "latest"))
+        for period in FETCHED:
+            records = json.loads((tmp_path / f"trendshift_{period}_latest.json").read_text(encoding="utf-8"))
+            assert [(record["rank"], record["full_name"]) for record in records] == RANKINGS[period]
+            assert {record["trend_period"] for record in records} == {period}
+            assert {record["snapshot_at"] for record in records} == {SNAPSHOT_TEXT}
 
-    def test_only_the_daily_ranking_is_fetched_by_default(self):
-        assert etl.FETCH_PERIODS == ("daily",)
+    def test_the_yearly_ranking_is_not_fetched(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        calls = _serve_pages(monkeypatch, *FETCHED)
+
+        etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert "yearly" not in etl.FETCH_PERIODS
+        assert not (tmp_path / "trendshift_yearly_latest.json").exists()
+        assert len(calls) == 3
 
     def test_first_seen_survives_the_next_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         newcomer = {**_entry("daily", "m-bain/whisperX"), "rank": 18, "full_name": "owner/newcomer"}
         second = SNAPSHOT.replace(hour=8)
         _serve(monkeypatch, _response(_page("daily")), _response(_page_with(_entries("daily")[:-1] + [newcomer])))
 
-        etl.run(now=SNAPSHOT, output_dir=tmp_path)
-        etl.run(now=second, output_dir=tmp_path)
+        etl.run(now=SNAPSHOT, periods=("daily",), output_dir=tmp_path)
+        etl.run(now=second, periods=("daily",), output_dir=tmp_path)
 
         latest = tmp_path / "trendshift_daily_latest.json"
         records = {record["full_name"]: record for record in json.loads(latest.read_text(encoding="utf-8"))}
@@ -531,7 +568,7 @@ class TestRun:
         _serve(monkeypatch, _response(_page("daily")), _response(_page_with(_entries("daily")[:-1])), _response(_page("daily")))
 
         for now in (SNAPSHOT, later, again):
-            etl.run(now=now, output_dir=tmp_path)
+            etl.run(now=now, periods=("daily",), output_dir=tmp_path)
 
         records = {record["full_name"]: record for record in json.loads((tmp_path / "trendshift_daily_latest.json").read_text(encoding="utf-8"))}
 
@@ -540,18 +577,19 @@ class TestRun:
 
     def test_nothing_usable_keeps_the_last_good_file_and_exits_cleanly(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-        challenge = _response("<html><head><title>Just a moment...</title></head></html>", status=403, headers={"cf-mitigated": "challenge"})
+        challenge = _response("<html><head><title>Just a moment</title></head></html>", status=403, headers={"cf-mitigated": "challenge"})
         _serve(monkeypatch, _response(_page("daily")), challenge)
-        etl.run(now=SNAPSHOT, output_dir=tmp_path / "data" / "github")
+        etl.run(now=SNAPSHOT, periods=("daily",), output_dir=tmp_path / "data" / "github")
         latest = tmp_path / "data" / "github" / "trendshift_daily_latest.json"
         good, good_mtime = latest.read_bytes(), latest.stat().st_mtime_ns
 
-        assert etl.run() == {"daily": 0}
+        assert etl.run() == {"daily": 0, "weekly": 0, "monthly": 0}
         etl.main()
         etl.main()
 
         assert latest.read_bytes() == good
         assert latest.stat().st_mtime_ns == good_mtime
+        # The rankings that were never answered get no file either.
         assert sorted(path.name for path in latest.parent.iterdir()) == ["trendshift_daily_20261128_060000.json", latest.name]
 
     def test_a_blocked_run_warns(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
@@ -561,19 +599,51 @@ class TestRun:
             etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
         assert "HTTP 429, rate limited" in caplog.text
-        assert "trendshift_daily_latest.json is left as it was" in caplog.text
+        for period in FETCHED:
+            assert f"trendshift_{period}_latest.json is left as it was" in caplog.text
         assert list(tmp_path.iterdir()) == []
 
-    def test_each_period_is_fetched_and_saved_apart(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        sleeps: list[float] = []
-        monkeypatch.setattr(etl.time, "sleep", sleeps.append)
-        calls = _serve(monkeypatch, _response(_page("daily")), _response(_page("yearly")))
+    def test_a_ranking_that_is_not_answered_leaves_the_others_alone(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        challenge = _response("<html><head><title>Just a moment</title></head></html>", status=403, headers={"cf-mitigated": "challenge"})
+        _serve(monkeypatch, _response(_page("daily")), challenge, _response(_page("monthly")))
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            written = etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert written == {"daily": 5, "weekly": 0, "monthly": 5}
+        assert "trendshift.io did not answer the weekly ranking (HTTP 403, Cloudflare challenge); not retrying this run" in caplog.text
+        assert "trendshift_weekly_latest.json is left as it was" in caplog.text
+        assert not (tmp_path / "trendshift_weekly_latest.json").exists()
+        assert (tmp_path / "trendshift_monthly_latest.json").exists()
+
+    def test_a_repository_that_moves_to_another_ranking_is_not_new_there(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        later = SNAPSHOT.replace(hour=8)
+        _serve(
+            monkeypatch,
+            _response(_page("daily")),
+            _response(_page("weekly")),
+            _response(_page("monthly")),
+            _response(_page_with(_entries("daily")[:-1])),
+            _response(_page_with(_entries("weekly") + [_entry("daily", "m-bain/whisperX")])),
+            _response(_page("monthly")),
+        )
+
+        etl.run(now=SNAPSHOT, output_dir=tmp_path)
+        etl.run(now=later, output_dir=tmp_path)
+
+        weekly = {record["full_name"]: record for record in json.loads((tmp_path / "trendshift_weekly_latest.json").read_text(encoding="utf-8"))}
+        # Seen on the daily ranking two hours earlier: that is its first sighting on the weekly one too.
+        assert weekly["m-bain/whisperX"]["first_seen"] == SNAPSHOT_TEXT
+        assert weekly["m-bain/whisperX"]["snapshot_at"] == "2026-11-28T08:00:00Z"
+
+    def test_each_period_is_fetched_and_saved_apart(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _no_polite_wait: list[float]):
+        calls = _serve_pages(monkeypatch, "daily", "yearly")
 
         written = etl.run(now=SNAPSHOT, periods=("daily", "yearly"), output_dir=tmp_path)
 
         assert written == {"daily": 5, "yearly": 5}
         assert [call["url"] for call in calls] == ["https://trendshift.io/", "https://trendshift.io/yearly"]
-        assert sleeps == [etl.REQUEST_DELAY_SECONDS]
+        assert _no_polite_wait == [etl.REQUEST_DELAY_SECONDS]
         assert sorted(path.name for path in tmp_path.iterdir()) == [
             "trendshift_daily_20261128_060000.json",
             "trendshift_daily_latest.json",
@@ -582,7 +652,7 @@ class TestRun:
         ]
 
     def test_the_run_logs_how_full_each_field_is(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
-        _serve(monkeypatch, _response(_page("daily")))
+        _serve_pages(monkeypatch, *FETCHED)
 
         with caplog.at_level(logging.INFO, logger=etl.logger.name):
             etl.run(now=SNAPSHOT, output_dir=tmp_path)
@@ -591,6 +661,11 @@ class TestRun:
             "trendshift.io daily: 5 repositories. Filled per field: description 4/5, language 4/5, stars 5/5, forks 5/5, stars_gained 5/5, forks_gained 5/5, rank 5/5, score 5/5, period_starts_at 5/5, tags 4/5, social_mention_platforms 4/5, repo_created_at 5/5, trendshift_id 5/5, trendshift_url 5/5"
             in caplog.text
         )
+        for period in ("weekly", "monthly"):
+            records = _records(period)
+            counts = etl.empty_field_counts(records)
+            line = f"trendshift.io {period}: 5 repositories. Filled per field: " + ", ".join(f"{field} {len(records) - count}/{len(records)}" for field, count in counts.items())
+            assert line in caplog.text
 
 
 class TestMain:
@@ -625,7 +700,7 @@ class TestWiring:
 
         assert source["name"] == "Trendshift"
         assert etl.latest_path(Path(source["path"]).parent, "daily") == Path(source["path"])
-        assert etl.FETCH_PERIODS == ("daily",)
+        assert etl.FETCH_PERIODS == ("daily", "weekly", "monthly")
 
     def test_the_freshness_watcher_dates_the_file_by_its_snapshot(self, tmp_path: Path):
         from src.watchers.data_freshness_watcher import SOURCE_FILES, newest_item_epoch

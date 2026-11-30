@@ -249,7 +249,7 @@ def test_the_subtab_reads_the_file_the_etl_writes():
     assert source["name"] == "Trendshift"
     assert path.parts[-3:] == ("data", "github", "trendshift_daily_latest.json")
     assert etl.latest_path(path.parent, "daily") == path
-    assert etl.FETCH_PERIODS == ("daily",)
+    assert etl.FETCH_PERIODS == ("daily", "weekly", "monthly")
 
 
 def test_the_table_is_not_built_until_the_subtab_is_opened(app):
