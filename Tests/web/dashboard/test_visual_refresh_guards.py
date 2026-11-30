@@ -130,6 +130,25 @@ def test_main_bar_wraps_instead_of_scrolling():
     assert one_line, "the rule for a phone (one scrollable row) is gone"  # it comes later in the sheet, so it wins there
 
 
+def test_subtab_bars_wrap_instead_of_scrolling():
+    """The tablist rule forces one non-wrapping, scrollable line.
+
+    News holds 12 subtabs, the garden 14 and the days of Cine 31: on one line each bar scrolled, and what did not fit was not there for the
+    eye (T-206). The override has to outrank `[role="tablist"]`, `.nav-tabs` and `#dashboard-tabs` of the tablist rule, which is why it carries
+    the class, the role and the id it leaves out; and it comes later in the sheet, so the rule for a phone wins there.
+    """
+    subtab = '.nav-tabs[role="tablist"]:not(#dashboard-tabs)'
+    wrapping = [(s, d) for s, d in rules_matching(FINAL_SHEET, subtab) if d.get("flex-wrap") == "wrap !important" and d.get("overflow-x") == "hidden !important"]
+
+    assert wrapping, "no rule makes the bars of subtabs wrap instead of scrolling"
+    one_line = [(s, d) for s, d in rules_matching(FINAL_SHEET, subtab) if d.get("flex-wrap") == "nowrap !important"]
+    assert one_line and one_line[0][1].get("scrollbar-width") == "none !important", "the rule for a phone (one scrollable row, no scrollbar) is gone"
+    assert any(s.startswith(subtab) and s.endswith("::-webkit-scrollbar") and d.get("display") == "none" for s, d in rules_matching(FINAL_SHEET, subtab)), "Chromium needs the pseudo-element gone too"
+
+    tablist = next(d for selectors, d in rules_of(FINAL_SHEET) if ".nav-tabs" in selectors)
+    assert tablist["scrollbar-color"].startswith("var(--wt-accent)"), "a bar that still scrolls, the main one from a tablet to 1199 px, shows a thumb one can read"
+
+
 def test_checkboxes_and_radios_keep_their_mark():
     """The input rule paints every input one flat colour with one corner radius.
 
