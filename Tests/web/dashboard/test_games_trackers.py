@@ -6,6 +6,9 @@ filters. The callbacks are called the way the browser calls them, POST /_dash-up
 test client, so ``dash.ctx`` is Dash's own. Every table shows the base price beside the sale price and a discount
 the ETL computed from the two; the eShop JP one shows the euros next to the yen.
 
+Each subtab opens at its own minimum discount, and the gift cards on Spain; the filters stay adjustable, and the
+counts line of the gift cards says what the region filter hides.
+
 The records are the ones the ETLs build from the real pages saved under Tests/etl/fixtures, so the tab reads the
 shape the ETLs write. Fixtures only: every file lives under tmp_path, never data/.
 """
@@ -199,6 +202,11 @@ def _any_discount(key: str) -> dict[str, int]:
     return {f"{_ident(key)}-min-discount": 0}
 
 
+def _every_region(key: str) -> dict[str, str]:
+    """The region filter of ``key`` set to "Todas las regiones"; nothing for a subtab without one."""
+    return {f"{_ident(key)}-region": "all"} if "regions" in games_tab.GAME_TRACKERS[key] else {}
+
+
 def _open(app: dash.Dash, key: str, **values: Any) -> dict:
     """The browser telling the bar that the subtab of ``key`` is now the one in view; ``values`` override filters."""
     return _call(app, key, {BAR: TRACKER_TABS[key], **values}, [f"{BAR}.active_tab"])
@@ -221,6 +229,11 @@ def test_the_bar_opens_on_deals_and_ends_with_three_shells(root, monkeypatch) ->
         assert [option["value"] for option in discount_filter.options] == [0, 10, 25, 50, 70, 75, 90]
         assert discount_filter.value == DEFAULT_DISCOUNTS[key]  # where the filter starts
         assert discount_filter.value in [option["value"] for option in discount_filter.options]  # a value outside the options would show nothing
+        region_filter = _by_id(layout, f"{_ident(key)}-region")
+        assert len(region_filter) == (1 if key == "gift_cards" else 0)  # only the gift cards are filtered by region
+        if region_filter:
+            assert [(option["label"], option["value"]) for option in region_filter[0].options] == [("España", "spain"), ("Europa", "europe"), ("Todas las regiones", "all")]
+            assert region_filter[0].value == "spain"  # where the filter starts
 
 
 def test_every_id_each_controller_uses_is_in_the_layout(root) -> None:
@@ -235,7 +248,8 @@ def test_every_id_each_controller_uses_is_in_the_layout(root) -> None:
         cb = _controller(app, key)
         ident = _ident(key)
         assert cb["prevent_initial_call"] is True
-        assert [spec["id"] for spec in cb["inputs"]] == [BAR, f"{ident}-min-discount", f"{ident}-platform"]
+        filters = [f"{ident}-min-discount", f"{ident}-platform"] + [f"{ident}-region"] * (key == "gift_cards")
+        assert [spec["id"] for spec in cb["inputs"]] == [BAR] + filters  # the inputs come in the order the controller takes them
         assert [spec["id"] for spec in cb["state"]] == [f"{ident}-rendered"]
         assert [part.rsplit(".", 1)[0] for part in cb["output"][2:-2].split("...")] == [f"{ident}-content", f"{ident}-platform", f"{ident}-rendered"]
         for spec in cb["inputs"] + cb["state"]:
@@ -316,7 +330,7 @@ def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
 
 
 def test_the_gift_card_table_shows_the_face_value_beside_the_price(root) -> None:
-    content = _open(_app(), "gift_cards", **_any_discount("gift_cards"))[f"{_ident('gift_cards')}-content"]["children"]
+    content = _open(_app(), "gift_cards", **_any_discount("gift_cards"), **_every_region("gift_cards"))[f"{_ident('gift_cards')}-content"]["children"]
     table = _of_type(content[1], "Table")[0]
 
     assert _shown(content[0]) == ["8 gift cards under their face value · best discount first"]
@@ -352,7 +366,7 @@ def test_a_hundred_rows_fit_and_the_line_says_so(root) -> None:
     [
         ("eshop_jp", "1 of 3 titles on sale · at 50% off or more · best discount first", ["70%"]),  # only Overcooked! is at 50% or more
         ("key_shops", "2 of 3 deals of the day · at 70% off or more · best discount first", ["92%", "84%"]),
-        ("gift_cards", "5 of 8 gift cards under their face value · at 10% off or more · best discount first", ["15%", "15%", "15%", "13%", "10%"]),
+        ("gift_cards", "4 of 8 gift cards under their face value · at 10% off or more · 3 de Europa ocultas · best discount first", ["15%", "15%", "15%", "13%"]),  # the cards of Spain at 10% or more
     ],
 )
 def test_each_subtab_opens_at_its_own_minimum_discount(root, key, line, shown) -> None:
@@ -374,7 +388,7 @@ def test_the_filter_can_be_lowered_to_any_discount_and_a_reload_starts_over(root
     for key, count in (("eshop_jp", "3 titles on sale"), ("key_shops", "3 deals of the day"), ("gift_cards", "8 gift cards under their face value")):
         ident = _ident(key)
 
-        response = _call(app, key, {BAR: TRACKER_TABS[key], **_any_discount(key)}, [f"{ident}-min-discount.value"], rendered=True)
+        response = _call(app, key, {BAR: TRACKER_TABS[key], **_any_discount(key), **_every_region(key)}, [f"{ident}-min-discount.value"], rendered=True)
 
         content = response[f"{ident}-content"]["children"]
         assert _shown(content[0]) == [f"{count} · best discount first"]  # no "at N% off or more": the user asked for every row
@@ -401,7 +415,7 @@ def test_the_platform_filter_narrows_the_table(root) -> None:
 
 def test_both_filters_together_and_nothing_left(root) -> None:
     ident = _ident("gift_cards")
-    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Nintendo eShop", f"{ident}-min-discount": 10}, [f"{ident}-min-discount.value"], rendered=True)
+    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Nintendo eShop", f"{ident}-min-discount": 10, **_every_region("gift_cards")}, [f"{ident}-min-discount.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
 
     assert _shown(content[0]) == ["2 of 8 gift cards under their face value · at 10% off or more · on Nintendo eShop · best discount first"]
@@ -410,11 +424,58 @@ def test_both_filters_together_and_nothing_left(root) -> None:
         ["Tarjeta Nintendo eShop 15 EUR Key EUROPE", "Eneba", "Nintendo eShop", "Europe", "€15.00", "€13.49", "10%"],
     ]
 
-    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Xbox Live"}, [f"{ident}-platform.value"], rendered=True)
+    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Xbox Live", **_every_region("gift_cards")}, [f"{ident}-platform.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
     assert _shown(content[0]) == ["0 of 8 gift cards under their face value · at 10% off or more · on Xbox Live · best discount first"]  # the discount it starts at
     assert _shown(content[1]) == ["No row matches these filters."]  # the alert, not a table
     assert _of_type(content[1], "Table") == []
+
+
+# --- The region filter of the gift cards: España unless the user picks otherwise ---
+def _gift_card_rows(content: list) -> tuple[list[str], list[list[list[str]]]]:
+    table = _of_type(content[1], "Table")[0]
+    return _shown(content[0]), _rows(table)
+
+
+def test_the_gift_cards_open_on_spain_and_the_line_says_what_is_hidden(root) -> None:
+    ident = _ident("gift_cards")
+
+    response = _open(_app(), "gift_cards")
+
+    line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
+    assert line == ["4 of 8 gift cards under their face value · at 10% off or more · 3 de Europa ocultas · best discount first"]
+    assert {row[3] for row in rows} == {"Spain"}  # the Region column: no card of Europe on screen
+    assert f"{ident}-region" not in response  # the controller never writes a filter: the default is not pushed back
+
+
+def test_europe_stays_one_pick_away_and_says_what_it_hides(root) -> None:
+    app = _app()
+    ident = _ident("gift_cards")
+    region = f"{ident}-region"
+
+    response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "europe", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
+    line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
+    assert line == ["3 of 8 gift cards under their face value · 5 de España ocultas · best discount first"]
+    assert {row[3] for row in rows} == {"Europe"}
+
+    response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "all", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
+    line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
+    assert line == ["8 gift cards under their face value · best discount first"]  # every region: nothing hidden, nothing said
+    assert {row[3] for row in rows} == {"Spain", "Europe"}
+
+
+def test_one_hidden_card_and_a_card_of_another_region_are_counted_alike(root) -> None:
+    """A single hidden card reads "oculta", and a card that is neither España nor Europa is not passed over in silence."""
+    records = _gift_card_records()
+    europe = next(record for record in records if record["region_scope"] == "europe")
+    other = dict(records[0], card_id="eneba:global", title="Tarjeta Playstation Network 50 EUR Key GLOBAL", region="Global", region_scope="global", discount_pct=20)
+    (root / "gift_card_deals.json").write_text(json.dumps([europe, other] + [record for record in records if record["region_scope"] == "spain"], ensure_ascii=False), encoding="utf-8")
+    ident = _ident("gift_cards")
+
+    line, rows = _gift_card_rows(_open(_app(), "gift_cards")[f"{ident}-content"]["children"])
+
+    assert line == ["4 of 7 gift cards under their face value · at 10% off or more · 1 de Europa oculta y 1 de otras regiones oculta · best discount first"]
+    assert {row[3] for row in rows} == {"Spain"}  # the global card, at 20% off, is hidden as well and counted
 
 
 # --- Requests a controller does not answer with a table ---

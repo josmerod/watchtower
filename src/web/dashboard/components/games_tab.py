@@ -71,9 +71,10 @@ DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 # (register_games_callbacks) builds its table when the subtab is opened or a filter changes. Their state is not
 # in ALL_GAMES_DATA: that holds the subtabs the tab renders eagerly.
 #
-# ``default_discount`` is where the minimum-discount filter of a subtab starts ("very much reduced"). It lives in
-# the layout alone: no callback writes the value of a filter, so a filter keeps whatever the user, or a saved
-# preset, last put in it, and a reload starts again at the default. It is one of ``_TRACKER_DISCOUNTS``.
+# ``default_discount`` is where the minimum-discount filter of a subtab starts ("very much reduced"), and
+# ``default_region`` where the region filter of a subtab that has one starts. They live in the layout alone: no
+# callback writes the value of a filter, so a filter keeps whatever the user, or a saved preset, last put in it,
+# and a reload starts again at the default. A default discount is one of ``_TRACKER_DISCOUNTS``.
 TRACKER_ROWS = 100  # the best discounts first
 _RATE_PUBLISHERS = {"ecb": "ECB"}
 
@@ -138,6 +139,8 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
         "what": "gift cards under their face value",
         "empty": "No gift card is under its face value right now.",
         "default_discount": 10,
+        "regions": (("España", "spain"), ("Europa", "europe")),  # its region filter offers these two and every region
+        "default_region": "spain",
         "note": "The base price of a gift card is what it is worth. Check that the region of a card matches your account before buying it.",
         "columns": (("title", "Card"), ("shop", "Shop"), ("platform", "Platform"), ("region", "Region"), ("base_price", "Face value"), ("sale_price", "Price"), ("discount_pct", "Discount")),
     },
@@ -613,6 +616,7 @@ def load_all_games_data():
 # --- Layout Rendering Functions ---
 _SYMBOLS = {"EUR": "€", "USD": "$", "GBP": "£", "JPY": "¥"}
 _TRACKER_DISCOUNTS = (10, 25, 50, 70, 75, 90)  # the steps of the minimum-discount filter; every default is one of them
+_ALL_REGIONS = "all"  # the value of "Todas las regiones" in a region filter
 
 
 def _symbol(currency) -> str:
@@ -919,25 +923,37 @@ def _tracker_id(key: str) -> str:
 
 
 def render_tracker_sub_tab(key: str) -> list:
-    """The shell of a tracker subtab: its two filters and an empty container its controller fills."""
+    """The shell of a tracker subtab: its filters and an empty container its controller fills."""
+    tracker = GAME_TRACKERS[key]
     ident = _tracker_id(key)
-    return [
-        dbc.Row(
-            [
-                dbc.Col(
-                    dcc.Dropdown(
-                        id=f"{ident}-min-discount",
-                        options=[{"label": "Any discount", "value": 0}] + [{"label": f"{percent}% off or more", "value": percent} for percent in _TRACKER_DISCOUNTS],
-                        value=GAME_TRACKERS[key]["default_discount"],  # where the filter starts; nothing writes this value afterwards
-                        clearable=False,
-                    ),
-                    md=3,
-                    className="mb-2",
-                ),
-                dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Every platform", clearable=True), md=3, className="mb-2"),
-            ],
-            className="mt-3 mb-3",
+    filters = [
+        dbc.Col(
+            dcc.Dropdown(
+                id=f"{ident}-min-discount",
+                options=[{"label": "Any discount", "value": 0}] + [{"label": f"{percent}% off or more", "value": percent} for percent in _TRACKER_DISCOUNTS],
+                value=tracker["default_discount"],  # where the filter starts; nothing writes this value afterwards
+                clearable=False,
+            ),
+            md=3,
+            className="mb-2",
         ),
+        dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Every platform", clearable=True), md=3, className="mb-2"),
+    ]
+    if "regions" in tracker:  # only the gift cards: a card is worth something to an account of its own region
+        filters.append(
+            dbc.Col(
+                dcc.Dropdown(
+                    id=f"{ident}-region",
+                    options=[{"label": label, "value": value} for label, value in tracker["regions"]] + [{"label": "Todas las regiones", "value": _ALL_REGIONS}],
+                    value=tracker["default_region"],  # where the filter starts; nothing writes this value afterwards
+                    clearable=False,
+                ),
+                md=3,
+                className="mb-2",
+            )
+        )
+    return [
+        dbc.Row(filters, className="mt-3 mb-3"),
         html.Div(id=f"{ident}-content", children=html.P("Loading…", className="text-muted mt-3 mb-0")),
         # Set by the controller: it tells a later visit that the table on screen is the one the filters ask for
         dcc.Store(id=f"{ident}-rendered", data=False),
@@ -964,15 +980,37 @@ def _tracker_frame(key: str) -> pd.DataFrame | None:
     return frame.sort_values(order, ascending=[False] + [True] * (len(order) - 1), na_position="last", kind="stable").reset_index(drop=True)
 
 
-def _filter_tracker(frame: pd.DataFrame, min_discount: Any, platform: Any) -> pd.DataFrame:
-    """The rows at ``min_discount`` percent off or more, on ``platform`` when one is chosen."""
+def _filter_tracker(frame: pd.DataFrame, min_discount: Any, platform: Any, region: Any = None) -> pd.DataFrame:
+    """The rows at ``min_discount`` percent off or more, on ``platform`` when one is chosen, of ``region`` when one is chosen."""
     if frame.empty:
         return frame
     if min_discount:
         frame = frame[frame["discount_pct"] >= int(min_discount)]
     if platform:
         frame = frame[frame["platform"].astype(str) == platform]
+    if region and region != _ALL_REGIONS and "region_scope" in frame.columns:
+        frame = frame[frame["region_scope"].astype(str) == region]
     return frame
+
+
+def _hidden_by_region(frame: pd.DataFrame, regions: tuple[tuple[str, str], ...], region: Any) -> list[str]:
+    """What the region filter leaves out, for the counts line: ["3 de Europa ocultas"], in Spanish as the filter is.
+
+    A card of a region the filter does not name counts in a second clause, so that nothing hidden goes unsaid.
+    """
+    if not region or region == _ALL_REGIONS or "region_scope" not in frame.columns:
+        return []
+    scopes = frame["region_scope"].fillna("").astype(str)
+    named = [value for _label, value in regions]
+    clauses = []
+    for label, value in regions:
+        count = 0 if value == region else int((scopes == value).sum())
+        if count:
+            clauses.append(f"{count} de {label} {'oculta' if count == 1 else 'ocultas'}")
+    others = int((~scopes.isin(named)).sum())  # a global card, one without a region: neither España nor Europa
+    if others:
+        clauses.append(f"{others} de otras regiones {'oculta' if others == 1 else 'ocultas'}")
+    return [" y ".join(clauses)]
 
 
 def _yen_with_euros(row: dict[str, Any], column: str, amount: Any) -> str | None:
@@ -1005,19 +1043,21 @@ def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
     return html.Td(text, className="text-nowrap")
 
 
-def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0, platform: Any = None) -> list:
+def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0, platform: Any = None, region: Any = None) -> list:
     """What a tracker subtab shows once its file was read: a line of context, the table or the reason there is none."""
     tracker = GAME_TRACKERS[key]
     note = tracker["note"](frame) if callable(tracker["note"]) else tracker["note"]  # a note may state what is in the records
     note_paragraph = html.P(note, className="text-muted small mt-2 mb-0")
     if frame.empty:
         return [dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note_paragraph]
-    rows = _filter_tracker(frame, min_discount, platform)
+    rows = _filter_tracker(frame, min_discount, platform, region)
     context = [f"{len(rows)} of {len(frame)} {tracker['what']}" if len(rows) != len(frame) else f"{len(frame)} {tracker['what']}"]
     if min_discount:
         context.append(f"at {int(min_discount)}% off or more")
     if platform:
         context.append(f"on {platform}")
+    if "regions" in tracker:
+        context += _hidden_by_region(frame, tracker["regions"], region)  # the line says what the region filter hides
     context.append("best discount first" + (f", showing {TRACKER_ROWS}" if len(rows) > TRACKER_ROWS else ""))
     line = html.P(" · ".join(context), className="text-muted small mt-3 mb-0")
     if rows.empty:
@@ -1041,10 +1081,10 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
 
 def _tracker_controller(key: str):
     """The callback of one tracker subtab; built per subtab so that it closes over its own key."""
+    tracker = GAME_TRACKERS[key]
 
-    def update_tracker(active_tab: str, min_discount: Any, platform: Any, rendered: bool) -> tuple[Any, Any, Any]:
-        """The table of the subtab, for the request that opened it or changed one of its filters."""
-        tracker = GAME_TRACKERS[key]
+    def table(active_tab: str, min_discount: Any, platform: Any, region: Any, rendered: bool) -> tuple[Any, Any, Any]:
+        """The table of the subtab for the request at hand: ``region`` is None for a subtab without a region filter."""
         idle = (dash.no_update, dash.no_update, dash.no_update)
         if active_tab != tracker["tab_id"]:
             return idle  # another subtab was opened
@@ -1056,7 +1096,19 @@ def _tracker_controller(key: str):
             return dbc.Alert(f"No {tracker['name']} data currently available or failed to load.", color="info", className="mt-3 alert-info"), dash.no_update, False
         platforms = frame["platform"].value_counts().index.tolist() if "platform" in frame.columns else []
         options = [{"label": str(name), "value": str(name)} for name in platforms]  # the most frequent first
-        return render_tracker_content(key, frame, min_discount, platform), options, True
+        return render_tracker_content(key, frame, min_discount, platform, region), options, True
+
+    if "regions" in tracker:  # its region filter is an Input of its own, before the state (see register_games_callbacks)
+
+        def update_tracker(active_tab, min_discount, platform, region, rendered):
+            """The table of the subtab, for the request that opened it or changed one of its filters."""
+            return table(active_tab, min_discount, platform, region, rendered)
+
+    else:
+
+        def update_tracker(active_tab, min_discount, platform, rendered):
+            """The table of the subtab, for the request that opened it or changed one of its filters."""
+            return table(active_tab, min_discount, platform, None, rendered)
 
     return update_tracker
 
@@ -1065,6 +1117,7 @@ def register_games_callbacks(app: dash.Dash) -> None:
     """Wire the three tracker subtabs: nothing of them is read before one is opened or one of its filters changes."""
     for key in GAME_TRACKERS:
         ident = _tracker_id(key)
+        region_filter = [Input(f"{ident}-region", "value")] if "regions" in GAME_TRACKERS[key] else []
         app.callback(
             Output(f"{ident}-content", "children"),
             Output(f"{ident}-platform", "options"),
@@ -1072,6 +1125,7 @@ def register_games_callbacks(app: dash.Dash) -> None:
             Input("games-sub-tabs", "active_tab"),
             Input(f"{ident}-min-discount", "value"),
             Input(f"{ident}-platform", "value"),
+            *region_filter,
             State(f"{ident}-rendered", "data"),
             prevent_initial_call=True,
         )(_tracker_controller(key))
