@@ -102,3 +102,107 @@
     start();
   }
 })();
+
+/* Idle reload after a deploy (T-191).
+ *
+ * A page keeps the layout and the callbacks it was loaded with. After a deploy it asks for callbacks that
+ * no longer exist, and the tab answers nothing until someone reloads it. The server renders the build it
+ * runs on into <meta name="wt-layout-build"> and serves the same token at /layout-build. A page that is
+ * not in front asks for it every fifteen seconds and each time it goes to the background; when the two
+ * differ and the page is idle (no pointer, key, wheel or scroll for a minute, no Dash request on its way,
+ * no component loading) it reloads. A page in front asks nothing and never reloads on its own: it waits
+ * until it is hidden. At most one reload every ten minutes, so a server that keeps answering another
+ * build cannot turn a tab into a loop. WT_RELOAD_POLL_MS and WT_IDLE_MS are for the tests.
+ */
+(function () {
+  var POLL_MS = window.WT_RELOAD_POLL_MS || 15000;
+  var IDLE_MS = window.WT_IDLE_MS || 60000;
+  var AGAIN_MS = 10 * 60 * 1000;
+  var LAST_KEY = "wt_idle_reload_at";
+  var lastInteraction = Date.now();
+  var inFlight = 0;
+  var stale = false;
+
+  function pageBuild() {
+    var meta = document.querySelector('meta[name="wt-layout-build"]');
+    return meta ? meta.content : "";
+  }
+
+  // Dash talks to the server through window.fetch, looked up at each call: count what is on its way.
+  var send = window.fetch;
+  if (send) {
+    window.fetch = function (input) {
+      var url = typeof input === "string" ? input : (input && input.url) || "";
+      var dash = url.indexOf("_dash-") !== -1;
+      if (dash) inFlight += 1;
+      return send.apply(this, arguments).then(
+        function (response) {
+          if (dash) inFlight -= 1;
+          return response;
+        },
+        function (error) {
+          if (dash) inFlight -= 1;
+          throw error;
+        }
+      );
+    };
+  }
+
+  ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll", "input"].forEach(function (type) {
+    document.addEventListener(type, function () {
+      lastInteraction = Date.now();
+    }, true);
+  });
+
+  function idle() {
+    return (
+      document.visibilityState === "hidden" &&
+      Date.now() - lastInteraction >= IDLE_MS &&
+      inFlight === 0 &&
+      !document.querySelector("._dash-loading")
+    );
+  }
+
+  function reload() {
+    var now = Date.now();
+    var last = Number(sessionStorage.getItem(LAST_KEY) || 0);
+    if (now - last < AGAIN_MS) return;
+    try {
+      sessionStorage.setItem(LAST_KEY, String(now));
+    } catch (e) {
+      /* storage full or forbidden: the reload goes ahead all the same */
+    }
+    window.location.reload();
+  }
+
+  function check() {
+    if (!pageBuild()) return;
+    fetch("/layout-build", { credentials: "same-origin", cache: "no-store" })
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .then(function (data) {
+        if (data && data.build && data.build !== pageBuild()) {
+          stale = true;
+          if (idle()) reload();
+        }
+      })
+      .catch(function () {
+        /* the server is being swapped: the next round asks again */
+      });
+  }
+
+  function tick() {
+    if (document.visibilityState !== "hidden") return;
+    if (stale) {
+      if (idle()) reload();
+    } else {
+      check();
+    }
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") tick();
+  });
+  setInterval(tick, POLL_MS);
+})();

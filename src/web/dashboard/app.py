@@ -127,12 +127,33 @@ def _asset_version(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
 
 
+def _code_fingerprint() -> str:
+    """Token that follows the code the dashboard runs on (T-191).
+
+    A page keeps the layout and the callbacks it was loaded with: after a deploy, a tab left open asks for callbacks that no longer exist and answers
+    nothing until someone reloads it. The page carries this token in a meta tag and ``/layout-build`` serves the one of the process, so a hidden,
+    idle page that sees them differ reloads itself (``changelog_state.js``). It is cut from every module, script and stylesheet under ``src/``: from
+    the content and not from the modification time, so that two processes of one deploy agree.
+    """
+    root = Path(__file__).resolve().parents[2]
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file() and path.suffix in {".py", ".js", ".css"}:
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+_LAYOUT_BUILD = _code_fingerprint()
+
+
 # Add meta tags for better branding
 app.index_string = """
 <!DOCTYPE html>
 <html>
     <head>
         {%metas%}
+        <meta name="wt-layout-build" content="{layout_build}">
         <title>Watchtower Dashboard</title>
         <meta name="description" content="Watchtower - Real-time Intelligence & Monitoring Platform">
         <link rel="icon" type="image/svg+xml" href="/assets/watchtower_icon.svg">
@@ -153,6 +174,9 @@ app.index_string = """
 """.replace(
     "{visual_refresh_version}",
     _asset_version(Path(app.config.assets_folder, "zz_visual_refresh.css")),
+).replace(
+    "{layout_build}",
+    _LAYOUT_BUILD,
 )
 
 # Main layout with Tabs
@@ -591,6 +615,12 @@ def health():
             ),
             500,
         )
+
+
+@server.route("/layout-build")
+def layout_build():
+    """The build the process runs on: a page drawn from another one reloads itself once it is hidden and idle (T-191)."""
+    return jsonify({"build": _LAYOUT_BUILD})
 
 
 @server.route("/metrics")
