@@ -90,7 +90,7 @@ def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null():
     dbc 2.0.4 itself: the id of a bar lands on its ``ul`` and nothing the layout sets reaches its links, which all
     get that one id and an ``aria-controls`` that points to ``…-tabpane-null``. So this pins what the layout does
     control (every bar is named) and would catch an id of that shape written by hand; the DOM is asserted where a
-    browser renders it, in ``Tests/e2e/test_dashboard_shell_e2e.py``, as the known failure it is.
+    browser renders it, in ``Tests/e2e/test_dashboard_shell_e2e.py``, after ``assets/js/tab_ids.js`` has run.
     """
     import dash_bootstrap_components as dbc
 
@@ -98,3 +98,20 @@ def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null():
         named = [node for node in _walk(_render(module_name, function_name)) if getattr(node, "id", None) is not None]
         assert all(bar.id for bar in named if isinstance(bar, dbc.Tabs)), f"{module_name}: a dbc.Tabs without id"
         assert not [node.id for node in named if str(node.id).endswith("-tab-null")], module_name
+
+
+def test_the_script_that_names_the_tab_links_is_served_and_watches_every_render():
+    """T-209: the ``…-tab-null`` ids are made in the browser, so what mends them is a script among the assets."""
+    import re
+    from pathlib import Path
+
+    from src.web.dashboard import app as dashboard_app
+
+    script = Path(dashboard_app.__file__).parent / "assets" / "js" / "tab_ids.js"
+    js = script.read_text(encoding="utf-8")
+
+    assert script.is_file() and not re.search(dashboard_app.app.config.assets_ignore, "js/tab_ids.js")  # Dash serves it
+    assert 'document.getElementById("react-entry-point")' in js  # the main bar is outside #tab-content
+    assert "new MutationObserver(apply).observe(target, { childList: true, subtree: true })" in js
+    assert "if (named && link.id !== named) link.id = named;" in js
+    assert 'link.setAttribute("aria-controls", panel.id)' in js

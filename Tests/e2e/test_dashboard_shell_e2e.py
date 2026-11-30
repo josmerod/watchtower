@@ -65,14 +65,28 @@ def test_switching_to_metrics_renders_summary(dashboard_page):
     dashboard_page.wait_for_selector("#metrics-table-container", timeout=15_000)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="dbc 2.0.4 gives every tab link of a dbc.Tabs the id react-aria<useId>-tab-null: the id of the bar lands on its ul and nothing the layout sets reaches the links (T-209)")
 def test_no_tab_link_id_ends_in_tab_null(dashboard_page):
-    """No element of the page carries an id that ends in ``-tab-null`` (T-209).
+    """Every link of a tab bar is named as its panel says, and nothing carries an id ending in ``-tab-null`` (T-209).
 
-    Today every link of a tab bar comes out as ``react-aria…-tab-null``, one id for all of them, with an
-    ``aria-controls`` that names ``…-tabpane-null``, which does not exist. Every ``dbc.Tabs`` of the app has an id
-    already (Tests/unit/test_tab_render.py): the ids are made by dbc itself, so this fails until dbc changes or the
-    bars stop being ``dbc.Tabs``. It is strict on purpose: the day it passes, drop the marker and keep the assertion.
+    dbc 2.0.4 gives every link of a bar the id ``react-aria…-tab-null`` and an ``aria-controls`` that names
+    ``…-tabpane-null``: the key of a tab reaches its panel, never its link. ``assets/js/tab_ids.js`` copies over
+    what the panel already carries, after every render: here on the main bar, and again once a tab with a bar of
+    its own has been opened. The links of the mobile menu are left out of it: it copies its keys from the bar.
     """
+
+    def assert_links_are_named():
+        assert dashboard_page.locator('[id$="-tab-null"]').count() == 0
+        stray = dashboard_page.evaluate(
+            """() => Array.from(document.querySelectorAll('[role="tablist"] [role="tab"]')).filter((link) => {
+                const panel = document.getElementById(link.getAttribute("aria-controls") || "");
+                return !link.id || !panel || panel.getAttribute("aria-labelledby") !== link.id;
+            }).length"""
+        )
+        assert stray == 0
+
     dashboard_page.wait_for_selector("#dashboard-tabs [role=tab]", timeout=15_000)
-    assert dashboard_page.locator('[id$="-tab-null"]').count() == 0
+    assert_links_are_named()
+
+    dashboard_page.get_by_role("tab", name="Learning").first.click()  # its bar of subtabs is mounted on opening
+    dashboard_page.wait_for_selector("#courses-main-tabs [role=tab]", timeout=15_000)
+    assert_links_are_named()
