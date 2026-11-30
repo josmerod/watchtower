@@ -1,9 +1,10 @@
-"""The records of the game price trackers: the exchange rate the eShop JP prices are converted with.
+"""The records of the game price trackers: a key-shop deal, and the exchange rate the eShop JP prices use.
 
 The trackers under ``src/etl/games/`` write plain dictionaries, one per deal, and the dashboard reads them
-without a model. ``ExchangeRate`` is the one fact a tracker keeps on its own and reads back on the next run,
-so it has a model: what the rate API answers and what the last run left on disk come out as the same
-validated thing.
+without a model. Two things have one anyway. ``ExchangeRate`` is kept by a tracker and read back on the next
+run, so what the rate API answers and what the last run left on disk come out as the same validated thing.
+``KeyShopDeal`` is the shape every key-shop source writes (Instant Gaming, Fanatical, IsThereAnyDeal): a
+record is validated against it as it is built, so the Key Shops subtab reads any of their files as one table.
 """
 
 from __future__ import annotations
@@ -58,4 +59,44 @@ class ExchangeRate(BaseModel):
             raise ValueError("a rate converts between two different currencies")
         if self.date > self.fetched_at[:10]:
             raise ValueError(f"the rate is dated {self.date}, after it was read ({self.fetched_at})")
+        return self
+
+
+class KeyShopDeal(BaseModel):
+    """One discount at a shop that sells keys: the shape every key-shop source writes.
+
+    Nothing in it tells what the lowest price of a game has ever been. This repository keeps no price history,
+    so no tracker records a "historic low" label and the dashboard shows none.
+    """
+
+    deal_id: str = Field(description="The shop and the id it gives the deal, as ``<shop>:<id>``")
+    title: str = Field(min_length=1, description="The game, DLC or bundle, as the shop names it")
+    shop: str = Field(description="The shop as a reader knows it: Instant Gaming, Fanatical, Steam...")
+    deal_type: str = Field(description="What kind of deal: daily_deal, trending_deal, best_price")
+    platform: str = Field(description="What it runs on: PC, Nintendo eShop, Unknown...")
+    store: str | None = Field(default=None, description="Where the key redeems: Steam, EA App...")
+    region: str | None = Field(default=None, description="The region the key is sold for; None when the source does not say")
+    region_scope: str = Field(description="spain, europe, global, other or unknown: a Spanish account redeems the first three")
+    base_price: float = Field(gt=0, description="The regular price, the price the discount is computed from")
+    sale_price: float = Field(gt=0, description="The price of the deal")
+    currency: str = Field(description="ISO 4217 code of both prices")
+    discount_pct: int = Field(ge=0, le=100, description="Percent off, computed from the two prices and rounded half up")
+    source_discount_label: str | None = Field(default=None, description="The discount as the source labels it, kept beside the computed one")
+    sale_end: str | None = Field(default=None, description="When the source stops honouring the price, as the source states it")
+    in_stock: bool = Field(description="Whether the source offers it for sale")
+    url: str = Field(min_length=1, description="The page of the deal, the source's own link")
+
+    @field_validator("currency")
+    @classmethod
+    def _is_a_currency_code(cls, value: str) -> str:
+        """Three capital letters: what an ISO 4217 code looks like."""
+        if not re.fullmatch(r"[A-Z]{3}", value):
+            raise ValueError(f"not an ISO 4217 currency code: {value}")
+        return value
+
+    @model_validator(mode="after")
+    def _sold_below_its_base_price(self) -> KeyShopDeal:
+        """A deal is sold below its base price, whatever the source rounds its own discount to."""
+        if self.sale_price >= self.base_price:
+            raise ValueError(f"not a deal: {self.sale_price} is not below the base price {self.base_price}")
         return self

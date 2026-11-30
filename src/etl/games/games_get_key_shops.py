@@ -6,8 +6,14 @@ price; the page of each game states it (``window.productModel``), so every tile 
 the run stops at ``MAX_PRODUCTS``. robots.txt allows these pages; it closes the search pages, which list
 every discount, and this module does not read them.
 
+This is the key shop read without a credential. Fanatical and IsThereAnyDeal come in through their own
+modules, when the user opts into their keys; G2A, Kinguin and Driffle are left out because what they publish
+wants either an API key or a browser to be read.
+
 The discount is computed from the two prices and the shop's label is kept beside it. The date until which
-the shop honours the price is recorded when the page states it. Prices stay in euros.
+the shop honours the price is recorded when the page states it. Prices stay in euros. A record says nothing
+about the lowest price a game has ever had: this repository keeps no price history, so no "historic low" or
+"lowest price seen" label is recorded or shown.
 """
 
 import sys
@@ -18,6 +24,7 @@ from src.etl.games.games_tracker_common import (
     discount_pct,
     fetch_page,
     finish,
+    key_shop_record,
     logger,
     parse_ig_product,
     parse_ig_tiles,
@@ -55,24 +62,24 @@ def build_record(tile: dict[str, Any], product: dict[str, Any]) -> dict[str, Any
         logger.warning(f"{tile['title']}: computed {discount}% off, the shop labels it {label}% off")
     title, region = split_ig_title(product.get("name") or tile.get("title"))
     device = split_tile_title(tile["title"])[1]
-    return {
-        "deal_id": f"instant-gaming:{product.get('id')}",
-        "title": title,
-        "shop": "Instant Gaming",
-        "deal_type": "daily_deal",
-        "platform": device or "Unknown",
-        "store": product.get("store"),
-        "region": region,
-        "region_scope": region_scope(region),
-        "base_price": product["regular_price"],
-        "sale_price": product["price"],
-        "currency": product.get("currency") or "EUR",
-        "discount_pct": discount,
-        "source_discount_label": f"-{label}%" if label is not None else None,
-        "sale_end": product.get("price_valid_until"),
-        "in_stock": True,
-        "url": tile.get("url"),
-    }
+    return key_shop_record(
+        deal_id=f"instant-gaming:{product.get('id')}",
+        title=title,
+        shop="Instant Gaming",
+        deal_type="daily_deal",
+        platform=device or "Unknown",
+        store=product.get("store"),
+        region=region,
+        region_scope=region_scope(region),
+        base_price=product["regular_price"],
+        sale_price=product["price"],
+        currency=product.get("currency") or "EUR",
+        discount_pct=discount,
+        source_discount_label=f"-{label}%" if label is not None else None,
+        sale_end=product.get("price_valid_until"),
+        in_stock=True,
+        url=tile["url"],
+    )
 
 
 def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:

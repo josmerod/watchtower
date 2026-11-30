@@ -105,6 +105,27 @@ def _eshop_note(frame: pd.DataFrame) -> str:
     return text + ". A sale ends at midnight in Japan."
 
 
+# How the note of the Key Shops subtab names the sources whose records are on screen, by the deal type each
+# source writes. A source that needs a key the user has not set writes no file, so it is absent from the records.
+_KEY_SHOP_SOURCES = {"daily_deal": "Instant Gaming (the selection of the day)", "trending_deal": "Fanatical (the deals on trend)", "best_price": "the stores IsThereAnyDeal compares"}
+_ITAD_URL = "https://isthereanydeal.com"
+
+
+def _key_shops_note(frame: pd.DataFrame) -> list[Any]:
+    """The note of the Key Shops subtab: which sources are on screen, and which ones appear only with a key.
+
+    The sentence names the sources found in the records, so it never promises a shop whose file is not there.
+    """
+    kinds = set(frame["deal_type"].dropna().astype(str)) if "deal_type" in frame.columns else set()
+    on_screen = [text for kind, text in _KEY_SHOP_SOURCES.items() if kind in kinds]
+    children: list[Any] = [f"On screen: {', '.join(on_screen)}. "] if on_screen else []
+    children.append("The discount is computed from the regular price and the sale price. ")
+    children.append("Instant Gaming needs no key; Fanatical and IsThereAnyDeal appear once their keys are set.")
+    if "best_price" in kinds:
+        children += [" Prices compared by ", html.A("IsThereAnyDeal", href=_ITAD_URL, target="_blank"), "."]  # its terms ask for the credit
+    return children
+
+
 GAME_TRACKERS: dict[str, dict[str, Any]] = {
     "eshop_jp": {
         "file": "eshop_jp_deals.json",
@@ -117,13 +138,15 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
     },
     "key_shops": {
         "file": "key_shop_deals.json",
+        "more_files": ("fanatical_deals.json", "isthereanydeal_deals.json"),  # one file per source that needs a key: there only once the user opts in
         "name": "key shop",
-        "what": "deals of the day",
-        "empty": "No game of the daily selection is at a discount right now.",
+        "what": "deals",
+        "empty": "No key shop has a deal right now.",
         "default_discount": 70,
-        "note": "Instant Gaming, the selection of the day. The discount is computed from the regular price and the price of the day.",
+        "note": _key_shops_note,  # a function of the frame: which sources are in the records
         "columns": (
             ("title", "Title"),
+            ("shop", "Shop"),
             ("platform", "Platform"),
             ("store", "Store"),
             ("region", "Region"),
@@ -146,7 +169,10 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
     },
 }
 for _key, _tracker in GAME_TRACKERS.items():
-    _tracker["repo"] = GamesRepository(get_data_path("games", _tracker["file"]))  # a repository on the file its ETL writes
+    # A repository on each file the tracker reads: the first is the one its ETL writes, the others are there only
+    # when the user opts into the key of their source. The table merges them all.
+    _tracker["repos"] = {name: GamesRepository(get_data_path("games", name)) for name in (_tracker["file"], *_tracker.get("more_files", ()))}
+    _tracker["repo"] = _tracker["repos"][_tracker["file"]]  # the file its own ETL writes
     _tracker["tab_id"] = f"subtab-{_key.replace('_', '-')}"
 
 
@@ -961,20 +987,34 @@ def render_tracker_sub_tab(key: str) -> list:
 
 
 def _tracker_frame(key: str) -> pd.DataFrame | None:
-    """The records of a tracker as a frame, the best discount first; None when its file could not be read."""
+    """The records of a tracker as one frame, the best discount first; None when none of its files could be read.
+
+    The key shops read one file per source. A file that is not there is a source whose key the user has not set,
+    not an error; a file that cannot be read says so and is left out while the others are shown.
+    """
     tracker = GAME_TRACKERS[key]
-    try:
-        data = tracker["repo"].get()
-    except Exception as e:  # broad by design: a file the dashboard cannot read is shown as missing
-        print(f"Error ({tracker['name']} tracker): {e}")
+    frames = []
+    for file_name, repo in tracker["repos"].items():
+        if not repo.is_available():
+            continue
+        try:
+            data = repo.get()
+        except Exception as e:  # broad by design: a file the dashboard cannot read is left out of the table
+            print(f"Error ({tracker['name']} tracker, {file_name}): {e}")
+            continue
+        results = data.get("results") if isinstance(data, dict) else None
+        if isinstance(results, list):
+            frames.append(pd.json_normalize([row for row in results if isinstance(row, dict)]))
+    if not frames:
         return None
-    results = data.get("results") if isinstance(data, dict) else None
-    frame = pd.json_normalize([row for row in results if isinstance(row, dict)]) if isinstance(results, list) else pd.DataFrame()
+    frame = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     if frame.empty or "discount_pct" not in frame.columns:
         return frame
     frame["discount_pct"] = pd.to_numeric(frame["discount_pct"], errors="coerce")
     if "sale_end" in frame.columns:
-        frame["sale_end"] = pd.to_datetime(frame["sale_end"], errors="coerce", utc=True)
+        # Each source writes the day its own way (a date, or the moment the sale ends): parsed one by one, since
+        # a column read as of one format turns every other date into none
+        frame["sale_end"] = pd.to_datetime(frame["sale_end"], errors="coerce", utc=True, format="mixed")
     # The best discount first; among equals, the sale that ends first. A row without a date or a discount goes last.
     order = ["discount_pct"] + (["sale_end"] if "sale_end" in frame.columns else [])
     return frame.sort_values(order, ascending=[False] + [True] * (len(order) - 1), na_position="last", kind="stable").reset_index(drop=True)
@@ -1098,19 +1138,17 @@ def _tracker_controller(key: str):
         options = [{"label": str(name), "value": str(name)} for name in platforms]  # the most frequent first
         return render_tracker_content(key, frame, min_discount, platform, region), options, True
 
-    if "regions" in tracker:  # its region filter is an Input of its own, before the state (see register_games_callbacks)
+    def update_with_region(active_tab, min_discount, platform, region, rendered):
+        """The table of the subtab, for the request that opened it or changed one of its filters."""
+        return table(active_tab, min_discount, platform, region, rendered)
 
-        def update_tracker(active_tab, min_discount, platform, region, rendered):
-            """The table of the subtab, for the request that opened it or changed one of its filters."""
-            return table(active_tab, min_discount, platform, region, rendered)
+    def update_without_region(active_tab, min_discount, platform, rendered):
+        """The same, for a subtab whose region filter is not one of the inputs of its controller."""
+        return table(active_tab, min_discount, platform, None, rendered)
 
-    else:
-
-        def update_tracker(active_tab, min_discount, platform, rendered):
-            """The table of the subtab, for the request that opened it or changed one of its filters."""
-            return table(active_tab, min_discount, platform, None, rendered)
-
-    return update_tracker
+    # The region filter of the gift cards is an Input of its own, before the state (see register_games_callbacks):
+    # its controller takes one argument more
+    return update_with_region if "regions" in tracker else update_without_region
 
 
 def register_games_callbacks(app: dash.Dash) -> None:
@@ -1156,7 +1194,7 @@ def render_games_tab():
                 break
         # The trackers load on their own (register_games_callbacks): with a file of theirs present the tab shows
         # its subtabs, and each says for itself what it could load.
-        tracker_files = [get_data_path("games", GAME_TRACKERS[name]["file"]) for name in GAME_TRACKERS]
+        tracker_files = [repo.data_path for _tracker in GAME_TRACKERS.values() for repo in _tracker["repos"].values()]
         if not any(file_exists(path) for path in tracker_files):
             if all_files_missing:
                 return html.Div(
