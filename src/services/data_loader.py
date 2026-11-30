@@ -47,6 +47,10 @@ NEWS_SOURCES_CONFIG = {
         "path": get_data_path("medium_genai", "medium_genai.json"),
         "name": "Medium GenAI",
     },
+    "medium_general": {
+        "path": get_data_path("medium_general", "medium_general.json"),
+        "name": "Medium",
+    },
     "kdnuggets": {
         "path": get_data_path("kdnuggets", "kdnuggets.json"),
         "name": "KDnuggets",
@@ -210,6 +214,7 @@ KNOWLEDGE_SOURCES_CONFIG = {
 # the API serves them as news and the trends ETL scans them there.
 FEEDS_SOURCES_CONFIG = {
     "hackernews": NEWS_SOURCES_CONFIG["hackernews"],
+    "medium_general": NEWS_SOURCES_CONFIG["medium_general"],
     "indiehackers": NEWS_SOURCES_CONFIG["indiehackers"],
     "medium_genai": NEWS_SOURCES_CONFIG["medium_genai"],
     "kagi_science": NEWS_SOURCES_CONFIG["kagi_science"],

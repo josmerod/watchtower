@@ -272,10 +272,13 @@ def test_the_cache_is_shared_for_a_minute_and_refreshed_on_demand(feeds, monkeyp
     assert len(calls) == 2
 
 
-def test_hacker_news_rows_show_points_and_comments():
+def test_hacker_news_and_indie_hackers_rows_show_votes_and_comments():
     row = {"title": "T", "url": "https://example.com/t", "metadata": {"points": 340, "comments_count": 186, "hn_id": "1"}}
 
     assert _texts(tab._meta_line(row)) == "▲ 340 · 💬 186"
+    # The Indie Hackers site names its counts differently (score / num_comments) and leaves out the ones a post has none of
+    indie = {"title": "T", "url": "https://example.com/i", "metadata": {"api_source": "indiehackers_site", "score": 12, "num_comments": None}}
+    assert _texts(tab._meta_line(indie)) == "▲ 12"
     assert tab._meta_line({"title": "T", "metadata": {"api_source": "rss"}}) is None
     assert tab._meta_line({"title": "T"}) is None
 
@@ -669,11 +672,12 @@ def test_the_feeds_left_news_and_the_garden():
     news_labels = [tab_def["label"] for tab_def in news_tab.NEWS_TAB_DEFINITIONS]
     garden_keys = [tab_def["keys"] for tab_def in garden.KNOWLEDGE_TAB_DEFINITIONS]
 
-    assert not {"Hacker News", "Indie Hackers", "Medium GenAI", "Kagi Science", "Kagi Gaming"} & set(news_labels)
+    assert not {"Hacker News", "Indie Hackers", "Medium", "Medium GenAI", "Kagi Science", "Kagi Gaming"} & set(news_labels)
     assert "AI News" in news_labels and "FutureTools & Ben's Bites" not in news_labels  # T-129
     assert next(tab_def for tab_def in news_tab.NEWS_TAB_DEFINITIONS if tab_def["label"] == "AI News")["keys"] == ["futuretools", "bensbites"]
     assert "podcasts" not in garden_keys and "product_hunt" not in garden_keys
-    assert [tab_def["label"] for tab_def in tab.FEEDS_TAB_DEFINITIONS] == ["Hacker News", "Indie Hackers", "Medium GenAI", "Kagi Science", "Kagi Gaming", "Podcasts"]
+    # The order is the one the user listed (T-131); "Medium" is the general source and "Medium GenAI" the tag feed it sits next to.
+    assert [tab_def["label"] for tab_def in tab.FEEDS_TAB_DEFINITIONS] == ["Hacker News", "Medium", "Indie Hackers", "Medium GenAI", "Kagi Science", "Kagi Gaming", "Podcasts"]
     # The API keeps serving every feed where it served it before the tab existed.
     assert set(data_loader.FEEDS_SOURCES_CONFIG) - {"podcasts"} <= set(data_loader.NEWS_SOURCES_CONFIG)
     assert "podcasts" in data_loader.KNOWLEDGE_SOURCES_CONFIG

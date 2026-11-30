@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 # Single source of truth for the subtab list; every id of the tab is derived from the source key.
 FEEDS_TAB_DEFINITIONS: list[dict[str, str]] = [
     {"label": "Hacker News", "keys": "hackernews"},
+    {"label": "Medium", "keys": "medium_general"},
     {"label": "Indie Hackers", "keys": "indiehackers"},
     {"label": "Medium GenAI", "keys": "medium_genai"},
     {"label": "Kagi Science", "keys": "kagi_science"},
@@ -124,11 +125,14 @@ def _star(article: dict[str, Any]) -> html.Button:
 
 
 def _meta_line(article: dict[str, Any]) -> html.Div | None:
-    """Under a title, what the record says of itself: the points and the comments of a Hacker News post."""
+    """Under a title, what the record says of itself: the votes and the comments of a Hacker News or Indie Hackers post."""
     meta = article.get("metadata")
     if not isinstance(meta, dict):
         return None
-    parts = [f"▲ {meta['points']}" if isinstance(meta.get("points"), int) else "", f"💬 {meta['comments_count']}" if isinstance(meta.get("comments_count"), int) else ""]
+    # Hacker News writes points / comments_count; the Indie Hackers site, score / num_comments.
+    votes = next((meta[key] for key in ("points", "score") if isinstance(meta.get(key), int)), None)
+    comments = next((meta[key] for key in ("comments_count", "num_comments") if isinstance(meta.get(key), int)), None)
+    parts = [f"▲ {votes}" if votes is not None else "", f"💬 {comments}" if comments is not None else ""]
     text = " · ".join(part for part in parts if part)
     return html.Div(text, className="small text-muted") if text else None
 

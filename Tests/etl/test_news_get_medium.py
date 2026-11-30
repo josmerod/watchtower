@@ -446,13 +446,14 @@ def test_the_dashboard_reads_the_file_the_etl_writes(monkeypatch: pytest.MonkeyP
     assert format_article_date(medium.process_medium_articles(medium.parse_tag_feed(_technology().encode(), TECHNOLOGY_FEED))[0]) == "2026-11-30 11:20 UTC"
 
 
-def test_the_news_tab_lists_the_source():
-    from src.web.dashboard.components.news_tab import NEWS_TAB_DEFINITIONS
+def test_the_feeds_tab_lists_the_source_and_news_does_not():
+    from src.web.dashboard.components import feeds_tab, news_tab
 
-    definition = _require_wiring(NEWS_TAB_DEFINITIONS, "medium_general", "NEWS_TAB_DEFINITIONS")
+    definition = _require_wiring(feeds_tab.FEEDS_TAB_DEFINITIONS, "medium_general", "FEEDS_TAB_DEFINITIONS")
 
     assert definition["label"] == "Medium" and definition["keys"] == "medium_general"
-    assert not [other for other in NEWS_TAB_DEFINITIONS if other is not definition and "medium_general" in str(other.get("keys"))]  # one subtab reads the file
+    assert not [other for other in feeds_tab.FEEDS_TAB_DEFINITIONS if other is not definition and "medium_general" in str(other.get("keys"))]  # one subtab reads the file
+    assert "medium_general" not in str([tab_def["keys"] for tab_def in news_tab.NEWS_TAB_DEFINITIONS])  # the user reads Medium in Feeds, not twice
 
 
 def test_the_orchestrator_runs_the_etl_once():

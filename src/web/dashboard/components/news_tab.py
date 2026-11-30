@@ -136,8 +136,8 @@ NEWS_TAB_DEFINITIONS: list[_NewsTabDef] = [
     # Google AI Blog, KDnuggets y Cloud Updates viven SOLO en Tech Radar (spec 13 M3):
     # su contenido sigue encontrable vía "🔎 Global" y el radar los muestra con más contexto.
     # Lobsters se mudó a Knowledge Garden (T-130, 2026-11-26).
-    # Hacker News, Indie Hackers, Medium GenAI, Kagi Science y Kagi Gaming se
-    # mudaron a la pestaña Feeds (T-131, 2026-11-30): siguen en
+    # Hacker News, Indie Hackers, Medium, Medium GenAI, Kagi Science y Kagi Gaming
+    # viven en la pestaña Feeds (T-131, 2026-11-30) y siguen en
     # NEWS_SOURCES_CONFIG, que la API sirve como noticias.
     {
         # Two sources under a name of their own since T-129 (2026-11-30); each row shows its source.

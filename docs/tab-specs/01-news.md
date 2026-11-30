@@ -2,6 +2,8 @@
 
 > Fecha: 2026-08-17 · Estado: borrador para revisión · Ámbito: `src/web/dashboard/components/news_tab.py` + ETLs de `src/etl/news/`
 
+> **Actualización 2026-11-30 (T-129, T-131):** FutureTools y Ben's Bites se leen de sus propias webs (subtab «AI News»), Indie Hackers se lee de `indiehackers.com/newest` (ya no de Reddit) y hay una fuente Medium general (`news_get_medium.py`, tags *technology* y *programming*). Hacker News, Indie Hackers, Medium, Medium GenAI, Kagi Science y Kagi Gaming tienen pestaña propia, **Feeds**, y dejan de ser subtabs de News; siguen en `NEWS_SOURCES_CONFIG`, así que la API los sirve igual.
+
 > **Actualización 2026-11-26 (T-126):** freeCodeCamp, Kagi USA y Kagi World se retiraron de News por baja calidad: el ETL de freeCodeCamp se elimina y el de Kagi deja de bajar esos dos feeds. Lobsters se muda a Knowledge Garden (T-130). Este documento describe el estado de agosto.
 
 ## 1. Diagnóstico actual
@@ -27,7 +29,8 @@ Tab por defecto del dashboard (`active_tab="tab-news"`). Renderiza un `dbc.Tabs`
 | Medium GenAI | `news_get_genai_medium.py` | ~12 tag feeds de Medium |
 | KDnuggets | `news_get_kdnuggets.py` | `kdnuggets.com/feed` |
 | Meneame (×2) | `news_get_meneame.py` | `meneame.net/rss`, `/m/tecnologia/rss` |
-| Indie Hackers | `news_get_indiehackers.py` | ⚠️ en realidad Reddit JSON (`r/entrepreneur`, `r/startup`), **no** indiehackers.com |
+| Indie Hackers | `news_get_indiehackers.py` | desde 2026-11-30, `indiehackers.com/newest` (antes Reddit JSON de `r/entrepreneur` y `r/startup`) |
+| Medium | `news_get_medium.py` | desde 2026-11-30, `medium.com/feed/tag/technology` y `/programming` |
 | Kagi Kite (×7) | `news_get_kagi.py` | `kite.kagi.com/{world,usa,business,science,gaming,europe,spain,ai}.xml` |
 | Microsiervos | `microsiervos_etl.py` | `microsiervos.com/index.xml` |
 | 🇪🇸 Spanish Tech | `news_get_spanish_tech.py` | Xataka, Hipertextual, Genbeta, WWWhatsNew |

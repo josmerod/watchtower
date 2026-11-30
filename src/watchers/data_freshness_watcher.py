@@ -57,7 +57,7 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "mit_techreview", "label": "MIT Tech Review", "path": "news/mit_techreview_latest.json", "warn_hours": 26, "critical_hours": 168},
     # News + research
     {"key": "techcrunch", "label": "TechCrunch", "path": "news/techcrunch_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
-    # News tab (T-176). Its 21 files are rewritten every cycle, so their age only
+    # News and Feeds tabs (T-176). Their files are rewritten every cycle, so their age only
     # tells that the ETL ran; "content_date" names the field that dates each item.
     {"key": "venturebeat", "label": "VentureBeat", "path": "news/venturebeat_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "arstechnica", "label": "Ars Technica", "path": "news/arstechnica_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
@@ -65,6 +65,7 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "bensbites", "label": "Ben's Bites", "path": "bensbites/bensbites_news.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "hackernews", "label": "Hacker News", "path": "hackernews/hackernews.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "medium_genai", "label": "Medium GenAI", "path": "medium_genai/medium_genai.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
+    {"key": "medium_general", "label": "Medium", "path": "medium_general/medium_general.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "meneame_general", "label": "Meneame General", "path": "meneame/meneame_general_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "meneame_tecnologia", "label": "Meneame Tech", "path": "meneame/meneame_tecnologia_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "indiehackers", "label": "Indie Hackers", "path": "indie_hackers/posts.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},

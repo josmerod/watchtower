@@ -17,6 +17,7 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_bensbites.py",
     "src/etl/news/news_get_futuretools.py",
     "src/etl/news/news_get_genai_medium.py",
+    "src/etl/news/news_get_medium.py",  # Medium, technology + programming tags — feeds the "Medium" subtab of Feeds
     "src/etl/news/news_get_gooddevs.py",
     "src/etl/news/news_get_selfhosted.py",
     "src/etl/news/news_get_verge_ai.py",  # The Verge AI feed — feeds Tech Radar tab
