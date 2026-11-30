@@ -77,6 +77,17 @@ def test_scripts_that_produce_nothing_are_not_registered() -> None:
     assert not {"src/etl/expanded/newsapi_etl.py", "src/etl/expanded/hashnode_etl.py"} & set(orch.ETL_SCRIPTS)
 
 
+def test_the_dead_game_feeds_are_gone_and_the_keyed_trackers_are_listed() -> None:
+    """Metacritic's RSS answers 410 Gone and GOG's new-releases feed 404: both ran every cycle for nothing, and Metacritic kept an always-empty subtab (T-196).
+
+    Fanatical stays listed although it skips itself without ``FANATICAL_API_KEY`` (T-225), as IsThereAnyDeal does: the key the user opted into activates them.
+    """
+    dead = ("src/etl/games/games_get_metacritic_rss.py", "src/etl/games/games_get_gog_rss.py")
+    assert not set(dead) & set(orch.ETL_SCRIPTS)
+    assert not any((REPO_ROOT / script).exists() for script in dead)
+    assert {"src/etl/games/games_get_fanatical.py", "src/etl/games/games_get_isthereanydeal_api.py"} <= set(orch.ETL_SCRIPTS)
+
+
 def test_freshness_watcher_not_in_pool() -> None:
     """The MUST BE LAST watcher must not compete inside the pool (T-111)."""
     assert "src/watchers/data_freshness_watcher.py" not in orch.ETL_SCRIPTS

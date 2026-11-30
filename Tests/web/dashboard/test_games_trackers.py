@@ -35,7 +35,7 @@ from src.web.dashboard.components import games_tab
 FIXTURES = Path(__file__).parents[2] / "etl" / "fixtures"
 NOW = "2026-11-28T06:00:00+00:00"
 BAR = "games-sub-tabs"
-EXISTING_TABS = ["subtab-deals", "subtab-giveaways", "subtab-bundles", "subtab-trending", "subtab-metacritic"]
+EXISTING_TABS = ["subtab-deals", "subtab-giveaways", "subtab-bundles", "subtab-trending"]  # Metacritic left with T-196: its feed answers 410 Gone
 TRACKER_TABS = {"eshop_jp": "subtab-eshop-jp", "key_shops": "subtab-key-shops", "gift_cards": "subtab-gift-cards"}
 DEFAULT_DISCOUNTS = {"eshop_jp": 50, "key_shops": 70, "gift_cards": 10}  # where each minimum-discount filter starts
 OVERCOOKED = "Overcooked!® - オーバークック 王国のフルコース"

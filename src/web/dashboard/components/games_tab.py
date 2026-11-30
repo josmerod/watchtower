@@ -62,7 +62,6 @@ ALL_GAMES_DATA = {
     "giveaways": pd.DataFrame(),
     "bundles": pd.DataFrame(),
     "new_releases": pd.DataFrame(),
-    "metacritic": pd.DataFrame(),
 }
 DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 
@@ -611,29 +610,6 @@ def load_all_games_data():
     load_bundles_data()
     load_trending_data()
     # load_new_releases_data() # Removed
-    # Optional: Metacritic reviews from RSS
-    try:
-        file_path = get_data_path("games", "metacritic_latest.json")
-        if file_exists(file_path):
-            df = pd.read_json(file_path)
-            # Standardize minimal columns
-            df.rename(
-                columns={
-                    "link": "url",
-                    "published": "published_date_str",
-                },
-                inplace=True,
-            )
-            if "published_date_str" not in df.columns:
-                df["published_date_str"] = None
-            df["published_date"] = df["published_date_str"].apply(lambda x: parse_date_universal(x, "Games"))
-            ALL_GAMES_DATA["metacritic"] = df
-            DATA_LOADED_SUCCESSFULLY["metacritic"] = True
-        else:
-            DATA_LOADED_SUCCESSFULLY["metacritic"] = False
-    except Exception as e:
-        print(f"Error (Metacritic): {e}")
-        DATA_LOADED_SUCCESSFULLY["metacritic"] = False
     # GiantBomb games/reviews removed
     print("Attempted to load all games data.")
 
@@ -899,52 +875,6 @@ def render_trending_sub_tab(df):
     )
 
 
-def render_metacritic_sub_tab(df):
-    if not DATA_LOADED_SUCCESSFULLY.get("metacritic", False) or df.empty:
-        return dbc.Alert(
-            "No Metacritic reviews available or failed to load.",
-            color="info",
-            className="mt-3 alert-info",
-        )
-
-    table_header = [
-        html.Thead(
-            html.Tr(
-                [
-                    html.Th("Title"),
-                    html.Th("Score"),
-                    html.Th("Published"),
-                ]
-            )
-        )
-    ]
-    rows = []
-    for row in df.head(50).to_dict("records"):
-        title = row.get("title", "N/A")
-        url = row.get("url") or row.get("link")
-        score = row.get("metacritic_score", "N/A")
-        published = row.get("published_date") or row.get("published")
-        rows.append(
-            html.Tr(
-                [
-                    html.Td(html.A(title, href=url, target="_blank") if url else title),
-                    html.Td(str(int(score)) if pd.notna(score) else "N/A"),
-                    html.Td(format_display_date(published)),
-                ]
-            )
-        )
-    return dbc.Table(
-        [table_header[0], html.Tbody(rows)],
-        bordered=True,
-        hover=True,
-        responsive=True,
-        striped=True,
-        size="sm",
-        color="dark",
-        className="table-responsive mt-3",
-    )
-
-
 # --- Price trackers: a shell per subtab, filled by its controller ---
 def _tracker_id(key: str) -> str:
     """The id prefix of the components of a tracker subtab ("games-eshop-jp")."""
@@ -1189,8 +1119,6 @@ def render_games_tab():
                 file_path = get_data_path("games", "itchio_trending.json")
             if key == "new_releases":
                 file_path = get_data_path("games", "new_releases.json")
-            if key == "metacritic":
-                file_path = get_data_path("games", "metacritic_latest.json")
 
             if file_exists(file_path):  # A bit simplified, assumes direct mapping for check
                 all_files_missing = False
@@ -1249,11 +1177,6 @@ def render_games_tab():
                         tab_id="subtab-trending",
                         children=render_trending_sub_tab(ALL_GAMES_DATA["trending"]),
                     ),
-                    dbc.Tab(
-                        label="Reviews (Metacritic)",
-                        tab_id="subtab-metacritic",
-                        children=render_metacritic_sub_tab(ALL_GAMES_DATA["metacritic"]),
-                    ),
                     # The trackers are shells here; register_games_callbacks fills them when they are opened
                     dbc.Tab(label="Nintendo eShop JP", tab_id="subtab-eshop-jp", children=render_tracker_sub_tab("eshop_jp")),
                     dbc.Tab(label="Key Shops", tab_id="subtab-key-shops", children=render_tracker_sub_tab("key_shops")),
@@ -1277,7 +1200,6 @@ def build_test_app() -> dash.Dash:
         "giveaways": "giveaways.json",
         "bundles": "bundles.json and humblebundles.json",
         "trending": "itchio_trending.json",
-        "metacritic": "metacritic_latest.json",
     }
     for key, df in ALL_GAMES_DATA.items():
         status = "loaded" if DATA_LOADED_SUCCESSFULLY[key] else "not loaded or empty"
