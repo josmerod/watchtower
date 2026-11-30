@@ -28,7 +28,12 @@ STATE_FILE = os.path.join(get_project_root(), "data/reddit_unified/etl_state.jso
 EMPTY_FEEDS_BEFORE_STOPPING = 3
 
 
-# Extended list of relevant subreddits for tech/AI/ML/programming content.
+# Only the subreddits something reads (T-154): until 2026-11-30 there were 39,
+# about 38 minutes per run when Reddit answers. Each one ends in a file a
+# consumer opens by exact path: Knowledge Garden reads the category file of the
+# groups below (reddit_<category>_latest.json) and the Tech Radar and the
+# public API read SelfHosted_latest.json and homelab_latest.json. Add a group
+# together with its reader, or it is only wait time.
 # All RSS since 2026-08-27: reddit's non-OAuth JSON API (hot.json) started
 # returning 403 from both the home and Unraid server IPs; the RSS feeds worked
 # from both until 2026-11-17, when they started being refused from the server
@@ -47,49 +52,20 @@ class _SubredditConfig(TypedDict, total=False):
 
 
 SUBREDDITS_CONFIG: dict[str, _SubredditConfig] = {
-    # AI/ML Focus
-    "MachineLearning": {"type": "rss", "category": "ai_ml"},
-    "artificial": {"type": "rss", "category": "ai_ml"},
-    "deeplearning": {"type": "rss", "category": "ai_ml"},
-    "MLQuestions": {"type": "rss", "category": "ai_ml"},
-    "datascience": {"type": "rss", "category": "ai_ml"},
-    "statistics": {"type": "rss", "category": "ai_ml"},
-    "LearnMachineLearning": {"type": "rss", "category": "ai_ml"},
-    "LocalLLaMA": {"type": "rss", "category": "ai_ml"},
-    "ChatGPT": {"type": "rss", "category": "ai_ml"},
-    "OpenAI": {"type": "rss", "category": "ai_ml"},
-    # Programming/Development
-    "programming": {"type": "rss", "category": "programming"},
-    "coding": {"type": "rss", "category": "programming"},
-    "webdev": {"type": "rss", "category": "programming"},
-    "Python": {"type": "rss", "category": "programming"},
-    "javascript": {"type": "rss", "category": "programming"},
-    "reactjs": {"type": "rss", "category": "programming"},
-    "node": {"type": "rss", "category": "programming"},
-    "golang": {"type": "rss", "category": "programming"},
-    "rust": {"type": "rss", "category": "programming"},
-    "cpp": {"type": "rss", "category": "programming"},
-    "java": {"type": "rss", "category": "programming"},
-    "learnpython": {"type": "rss", "category": "programming"},
-    # Tech/Business
+    # Tech/Business: Knowledge Garden, "Reddit Tech" subtab (reddit_tech_latest.json)
     "technology": {"type": "rss", "category": "tech"},
     "tech": {"type": "rss", "category": "tech"},
     "startups": {"type": "rss", "category": "tech"},
     "entrepreneur": {"type": "rss", "category": "tech"},
     "SideProject": {"type": "rss", "category": "tech"},
     "Futurology": {"type": "rss", "category": "tech"},
-    # DevOps/Infrastructure
-    "devops": {"type": "rss", "category": "devops"},
-    "docker": {"type": "rss", "category": "devops"},
-    "kubernetes": {"type": "rss", "category": "devops"},
-    "aws": {"type": "rss", "category": "devops"},
-    "sysadmin": {"type": "rss", "category": "devops"},
+    # DevOps/Infrastructure: the Tech Radar's community pulse reads homelab_latest.json
     "homelab": {"type": "rss", "category": "devops"},
     # Self-Hosting (spec 13: community pulse for the Tech Radar tab).
     # RSS type: reddit's JSON API 403-blocks some client IPs; the RSS feed
     # works from the same networks.
     "SelfHosted": {"type": "rss", "category": "selfhosting"},
-    # News Aggregators
+    # News Aggregators: Knowledge Garden, "HypeURLs" subtab (reddit_news_latest.json)
     "hypeurls": {"type": "rss", "category": "news", "pagination": True},
     # Open Source (Mapped to Knowledge Garden Open Source Tab)
     "coolgithubprojects": {"type": "rss", "category": "opensource"},
