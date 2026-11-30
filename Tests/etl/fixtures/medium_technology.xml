@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?><rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0" xmlns:cc="http://cyber.law.harvard.edu/rss/creativeCommonsRssModule.html">
+    <channel>
+        <title><![CDATA[Technology on Medium]]></title>
+        <description><![CDATA[Latest stories tagged with Technology on Medium]]></description>
+        <link>https://medium.com/tag/technology/latest?source=rss------technology-5</link>
+        <generator>Medium</generator>
+        <lastBuildDate>Mon, 30 Nov 2026 11:20:35 GMT</lastBuildDate>
+        <atom:link href="https://medium.com/feed/tag/technology" rel="self" type="application/rss+xml"/>
+
+        <item>
+            <title><![CDATA[Your Password Isn’t the Only Key to Your Account]]></title>
+            <description><![CDATA[<div class="medium-feed-item"><p class="medium-feed-image"><a href="https://medium.com/@alvinkatabarwa/your-password-isnt-the-only-key-to-your-account-c7fb2f7bd103?source=rss------technology-5"></a></p><p class="medium-feed-snippet">Passwords, API tokens, and login sessions can all provide access to your digital accounts. Understanding how they differ is essential to&#x2026;</p><p class="medium-feed-link"><a href="https://medium.com/@alvinkatabarwa/your-password-isnt-the-only-key-to-your-account-c7fb2f7bd103?source=rss------technology-5">Continue reading on Medium »</a></p></div>]]></description>
+            <link>https://medium.com/@alvinkatabarwa/your-password-isnt-the-only-key-to-your-account-c7fb2f7bd103?source=rss------technology-5</link>
+            <guid isPermaLink="false">https://medium.com/p/c7fb2f7bd103</guid>
+            <category><![CDATA[information-security]]></category>
+            <category><![CDATA[technology]]></category>
+            <category><![CDATA[cybersecurity]]></category>
+            <category><![CDATA[online-security]]></category>
+            <category><![CDATA[digital-privacy]]></category>
+            <dc:creator><![CDATA[Alvinkatabarwa]]></dc:creator>
+            <pubDate>Mon, 30 Nov 2026 11:20:08 GMT</pubDate>
+            <atom:updated>2026-11-30T11:20:08.516Z</atom:updated>
+        </item>
+        <item>
+            <title><![CDATA[When AI Becomes a Hacker: The New Wave of Cyberattacks]]></title>
+            <description><![CDATA[<div class="medium-feed-item"><p class="medium-feed-image"><a href="https://medium.com/technology-hits/when-ai-becomes-a-hacker-the-new-wave-of-cyberattacks-6fe080f274b0?source=rss------technology-5"></a></p><p class="medium-feed-snippet">AI-powered cyberattacks are changing global security. Discover how autonomous AI agents and ARTEX are reshaping cybersecurity.</p><p class="medium-feed-link"><a href="https://medium.com/technology-hits/when-ai-becomes-a-hacker-the-new-wave-of-cyberattacks-6fe080f274b0?source=rss------technology-5">Continue reading on Technology Hits »</a></p></div>]]></description>
+            <link>https://medium.com/technology-hits/when-ai-becomes-a-hacker-the-new-wave-of-cyberattacks-6fe080f274b0?source=rss------technology-5</link>
+            <guid isPermaLink="false">https://medium.com/p/6fe080f274b0</guid>
+            <category><![CDATA[technology]]></category>
+            <category><![CDATA[ai]]></category>
+            <category><![CDATA[cybercrime]]></category>
+            <category><![CDATA[cybersecurity]]></category>
+            <category><![CDATA[artificial-intelligence]]></category>
+            <dc:creator><![CDATA[Pen & Page]]></dc:creator>
+            <pubDate>Mon, 30 Nov 2026 11:18:30 GMT</pubDate>
+            <atom:updated>2026-11-30T11:18:30.721Z</atom:updated>
+        </item>
+        <item>
+            <title><![CDATA[Balance Explainability, Auditability and Human Oversight as Autonomous AI Models Challenge…]]></title>
+            <description><![CDATA[<div class="medium-feed-item"><p class="medium-feed-image"><a href="https://marcusevans-onlineevents.medium.com/balance-explainability-auditability-and-human-oversight-as-autonomous-ai-models-challenge-763f6da6d9f3?source=rss------technology-5"></a></p><p class="medium-feed-snippet">Registration is open</p><p class="medium-feed-link"><a href="https://marcusevans-onlineevents.medium.com/balance-explainability-auditability-and-human-oversight-as-autonomous-ai-models-challenge-763f6da6d9f3?source=rss------technology-5">Continue reading on Medium »</a></p></div>]]></description>
+            <link>https://marcusevans-onlineevents.medium.com/balance-explainability-auditability-and-human-oversight-as-autonomous-ai-models-challenge-763f6da6d9f3?source=rss------technology-5</link>
+            <guid isPermaLink="false">https://medium.com/p/763f6da6d9f3</guid>
+            <category><![CDATA[model-risk]]></category>
+            <category><![CDATA[technology]]></category>
+            <category><![CDATA[model-risk-management]]></category>
+            <category><![CDATA[finance]]></category>
+            <category><![CDATA[autonomous-ai]]></category>
+            <dc:creator><![CDATA[marcus evans online events]]></dc:creator>
+            <pubDate>Mon, 30 Nov 2026 11:17:16 GMT</pubDate>
+            <atom:updated>2026-11-30T11:17:16.555Z</atom:updated>
+        </item>
+
+    </channel>
+</rss>
