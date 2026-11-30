@@ -554,6 +554,14 @@ def test_the_read_state_script_binds_the_toolbars_by_class(feeds):
     assert _classed(tab.render_feeds_tab(), *TOOLBAR_CLASSES) == {"feeds-mark-all-read", "feeds-toggle-hide-read", "feeds-read-count"}
 
 
+def test_the_read_state_script_says_so_when_every_row_of_a_table_is_hidden():
+    js = (JS / "read_state.js").read_text(encoding="utf-8")
+
+    assert 'var NOTE_CLASS = "wt-all-read-note";' in js  # a bare header reads as an empty feed: the note tells "all read" apart
+    assert "holder.after(note);" in js and "note.remove();" in js
+    assert "updateNotes(hide);" in js  # on every pass, so the note leaves with the toggle or with a new page
+
+
 # ---------------------------------------------------------------------------
 # Export and the global search
 # ---------------------------------------------------------------------------

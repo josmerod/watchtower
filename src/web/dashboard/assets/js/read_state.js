@@ -37,6 +37,35 @@
     return hide ? "Ocultar leidos: ON" : "Ocultar leidos: OFF";
   }
 
+  // One note per table, shown when the toggle hides every row of it: a bare header reads as a broken page (T-131).
+  var NOTE_CLASS = "wt-all-read-note";
+
+  function updateNotes(hide) {
+    var tables = new Set();
+    document.querySelectorAll("tr[data-item-hash]").forEach(function (row) {
+      var table = row.closest("table");
+      if (table) tables.add(table);
+    });
+    tables.forEach(function (table) {
+      var rows = table.querySelectorAll("tr[data-item-hash]");
+      var allHidden = hide && rows.length > 0 && Array.prototype.every.call(rows, function (row) {
+        return row.style.display === "none";
+      });
+      // The table sits in its scroll wrapper (or straight in the results container): the note goes after that.
+      var holder = table.parentElement;
+      var next = holder.nextElementSibling;
+      var note = next && next.classList.contains(NOTE_CLASS) ? next : null;
+      if (allHidden && !note) {
+        note = document.createElement("div");
+        note.className = NOTE_CLASS + " text-center text-muted small py-4";
+        note.textContent = "Todo lo mostrado en esta página está leído.";
+        holder.after(note);
+      } else if (!allHidden && note) {
+        note.remove();
+      }
+    });
+  }
+
   function apply() {
     var hide = hideIsOn();
     var set = readSet();
@@ -46,6 +75,7 @@
       row.classList.toggle("wt-item-read", isRead);
       row.style.display = hide && isRead ? "none" : "";
     });
+    updateNotes(hide);
     var text = set.size ? set.size + " leidos" : "";
     document.querySelectorAll("." + COUNT_CLASS).forEach(function (badge) {
       if (badge.textContent !== text) {
