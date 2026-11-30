@@ -1,27 +1,38 @@
-"""FilmAffinity cartelera: the cinemas of València whose own sites cannot be read with plain HTTP.
+"""FilmAffinity cartelera: every cinema FilmAffinity lists for the city of València, and the ring it adds.
 
-Kinépolis answers 403 to every client but a browser, Cinesa parks requests in
-a waiting room, and the ABC, Yelmo and Ocine sites are single-page apps whose
-sessions only arrive through scripts. FilmAffinity republishes all of them on
-one server-rendered page per cinema, with the version and the format of the
-cinemas' own feeds, so it is the one plain-HTTP route to those cinemas.
+Kinépolis answers 403 to every client but a browser, Cinesa parks requests in a waiting room, and the
+ABC, Yelmo and Ocine sites are single-page apps whose sessions only arrive through scripts.
+FilmAffinity republishes all of them on one server-rendered page per cinema, with the version and the
+format of the cinemas' own feeds, so it is the one plain-HTTP route to those cinemas.
 
-The page is read for what it is, a second-hand listing:
+Which cinemas are read is FilmAffinity's say, not a list kept by hand. The index of the province
+(``theaters.php?state=ES-V``) groups every cinema under its city; the group of ``CITY`` is read whole,
+and nothing of the other groups:
 
-- ``data-sess-date`` is the session day. The day labels next to it ("Hoy",
-  "Mañana", a bare weekday) are printed for the first rows of the feed and are
-  wrong whenever the feed still starts on yesterday: they are not read.
-- A start-time link may go through an affiliate redirect; the ticketing
-  address it wraps is what gets stored.
+- a cinema the index badges as closed is left out;
+- a cinema whose own site is read first hand (``babel``, ``filmoteca``) is left out too: that listing
+  wins, and a session read twice would be listed twice;
+- the four multiplexes around the city that the first version read (Paterna, Aldaia, Alfafar,
+  Xirivella) are kept after the city. Nothing else of the comarca is added.
 
-Cinemas with a readable site of their own (Cine Tívoli, Babel, Filmoteca) are
-not read here: the first-party listing wins.
+When the index cannot be read the city is ``CITY_LISTINGS``, the group as the index listed it on
+2026-11-30, and the index comes back in the results as a listing that did not answer, so the tab
+names it.
+
+The cinema page is read for what it is, a second-hand listing:
+
+- ``data-sess-date`` is the session day. The day labels next to it ("Hoy", "Mañana", a bare weekday) are
+  printed for the first rows of the feed and are wrong whenever the feed still starts on yesterday: they
+  are not read.
+- A start-time link may go through an affiliate redirect; the ticketing address it wraps is what gets
+  stored.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -36,19 +47,36 @@ SOURCE = "filmaffinity.com"
 
 _SHOWTIMES = "https://www.filmaffinity.com/es/theater-showtimes.php?id="
 
-# One line per cinema, by its FilmAffinity theatre id: the cinemas of València
-# and its ring that have no readable site of their own. ``name`` and ``city``
-# stand in for a page that stops printing its heading or its address. Others in
-# the province are one line away (Yelmo Cines VidaNova Parc 1223, Alucine
-# Sagunto 204, Kinépolis Alzira 371, Cines Axion Xàtiva 471, Abc Gandía 518...).
-LISTINGS: tuple[Listing, ...] = (
+# The index of the province, which lists every cinema under its city. It is one of the pages of a run.
+INDEX = Listing(url="https://www.filmaffinity.com/es/theaters.php?state=ES-V", key="theaters", name="FilmAffinity · cines de València")
+
+# The city whose cinemas are read, as the index spells it in the heading of their group.
+CITY = "Valencia"
+
+# The cinemas of the city whose own site is read first hand, by theatre id: Cines Babel and the
+# Filmoteca, which the index lists as Teatro Rialto.
+FIRST_PARTY_IDS = frozenset({"296", "825"})
+
+# The city group as the index listed it on 2026-11-30, without the cinema it badges as closed: what is
+# read when the index cannot be. The address is the one the index prints.
+CITY_LISTINGS: tuple[Listing, ...] = (
+    Listing(url=f"{_SHOWTIMES}516", key="516", name="Abc El Saler", city="València", address="Centro Comercial El Saler-av.autopista Del Saler,16"),
+    Listing(url=f"{_SHOWTIMES}543", key="543", name="Abc Park", city="València", address="Roger De Lauria,21"),
+    Listing(url=f"{_SHOWTIMES}500", key="500", name="Autocine Star", city="València", address="Carretera Del Riu, 407"),
+    Listing(url=f"{_SHOWTIMES}296", key="296", name="Cines Babel", city="València", address="Calle Vicente Sancho Tello, 10"),
+    Listing(url=f"{_SHOWTIMES}507", key="507", name="Cines Lys", city="València", address="Paseo Ruzafa, 3"),
+    Listing(url=f"{_SHOWTIMES}294", key="294", name="Cinestudio D´or", city="València", address="Calle Almirante Cadarso, 31"),
+    Listing(url=f"{_SHOWTIMES}450", key="450", name="Ocine Aqua", city="València", address="C. C. Aqua, C/ Menorca Esq. Luis Bolinches, s/n"),
+    Listing(url=f"{_SHOWTIMES}825", key="825", name="Teatro Rialto (Filmoteca IVAC)", city="València", address="Plaça de l'Ajuntament, 17"),
+    Listing(url=f"{_SHOWTIMES}503", key="503", name="Yelmo Cines Mercado de Campanar", city="València", address="C.c. Mercado Del Campanar Avda. Tirso Molina,16"),
+)
+
+# The multiplexes around the city, by theatre id: in no city group of the index that is read. ``name``
+# and ``city`` stand in for a page that stops printing its heading or its address. Read since the first
+# version and kept; the rest of the comarca is one line each and is not wanted.
+RING_LISTINGS: tuple[Listing, ...] = (
     Listing(url=f"{_SHOWTIMES}295", key="295", name="Kinépolis Valencia", city="Paterna"),
     Listing(url=f"{_SHOWTIMES}291", key="291", name="Cinesa Bonaire", city="Aldaia"),
-    Listing(url=f"{_SHOWTIMES}543", key="543", name="Abc Park", city="València"),
-    Listing(url=f"{_SHOWTIMES}516", key="516", name="Abc El Saler", city="València"),
-    Listing(url=f"{_SHOWTIMES}507", key="507", name="Cines Lys", city="València"),
-    Listing(url=f"{_SHOWTIMES}503", key="503", name="Yelmo Cines Mercado de Campanar", city="València"),
-    Listing(url=f"{_SHOWTIMES}450", key="450", name="Ocine Aqua", city="València"),
     Listing(url=f"{_SHOWTIMES}536", key="536", name="Cines Mn4", city="Alfafar"),
     Listing(url=f"{_SHOWTIMES}519", key="519", name="ABC Gran Turia", city="Xirivella"),
 )
@@ -56,6 +84,51 @@ LISTINGS: tuple[Listing, ...] = (
 _YEAR = re.compile(r"\b(\d{4})\b")
 _MINUTES = re.compile(r"(\d{1,3})")
 _CUT_OFF = re.compile(r"\s*(?:\.\.\.|…)\s*$")
+
+
+def parse_index(html: str | bytes, city: str = CITY) -> list[Listing]:
+    """Read the index of the province into the cinemas of one city, in the order the index prints them.
+
+    Args:
+        html: The index page.
+        city: The city as the index spells it in the heading of its group.
+
+    Returns:
+        One listing per cinema of the city that is open, with the name and the address the index prints.
+
+    Raises:
+        SourceUnavailable: When the page is not the index of the cinemas (bot check, error page,
+            redesign), or when it lists no cinema for ``city``: an index that lost the city is not
+            believed, and the caller reads the city it already knows.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    if not soup.select("div.city-group div.row[data-theater-id]") or "filmaffinity" not in text_of(soup.title).lower():
+        raise SourceUnavailable(f"{INDEX.url}: not the index of the cinemas")
+    listings: list[Listing] = []
+    for group in soup.select("div.city-group"):
+        heading = group.select_one(".card-header")
+        if heading is None or text_of(heading).casefold() != city.strip().casefold():
+            continue
+        for row in group.select("div.row[data-theater-id]"):
+            link = row.select_one("a.theater-name[href]")
+            url = http_url(attr_of(link, "href"))
+            if not url or row.select_one(".badge.closed") is not None:
+                continue
+            listings.append(Listing(url=url, key=attr_of(row, "data-theater-id"), name=text_of(link) or attr_of(link, "title"), city=city.strip(), address=text_of(row.select_one("em"))))
+    if not listings:
+        raise SourceUnavailable(f"{INDEX.url}: no cinema listed for {city}")
+    return listings
+
+
+def cinema_listings(city: Sequence[Listing]) -> list[Listing]:
+    """The cinema pages to read for a city as the index lists it: its cinemas less the ones read first hand, then the ring.
+
+    A cinema of the ring that the index moves into the city is read once, as a cinema of the city.
+    """
+    pages = [listing for listing in city if listing.key not in FIRST_PARTY_IDS]
+    listed = {listing.key for listing in pages}
+    pages.extend(listing for listing in RING_LISTINGS if listing.key not in listed)
+    return pages
 
 
 def _where_of(soup: BeautifulSoup, listing: Listing) -> tuple[str, str]:
@@ -166,5 +239,21 @@ def _sessions_of_block(block: Tag, cinema: str, city: str, street: str, films: d
 
 
 def fetch(fetcher: Any, reference: date) -> list[ListingResult]:
-    """Read every cinema page of the aggregator, one request each."""
-    return read_listings(fetcher, LISTINGS, parse, reference)
+    """Read the index of the province, then every cinema page, one request each.
+
+    Returns:
+        The index as a result of its own, then one result per cinema page in the order they were read.
+        When the index could not be read its ``error`` says why and the city is ``CITY_LISTINGS``.
+    """
+    index = ListingResult(listing=INDEX, cinema=INDEX.name)
+    try:
+        city = parse_index(fetcher.get(INDEX.url))
+    except SourceUnavailable as exc:
+        index.error = str(exc).removeprefix(INDEX.url).strip(": ")
+    except Exception as exc:  # broad by design: reported like any page that is not the one expected, and the run goes on
+        logger.warning("filmaffinity: the index of the cinemas could not be parsed: %s: %s", type(exc).__name__, exc)
+        index.error = f"parse error ({type(exc).__name__})"
+    if index.error:
+        logger.warning("filmaffinity: the index of the cinemas could not be read (%s); the cinemas of %s are the ones it listed on 2026-11-30", index.error, CITY)
+        city = list(CITY_LISTINGS)
+    return [index, *read_listings(fetcher, cinema_listings(city), parse, reference)]

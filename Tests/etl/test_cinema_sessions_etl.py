@@ -28,6 +28,7 @@ from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness
 FIXTURES = Path(__file__).parent / "fixtures"
 REFERENCE_DAY = date(2026, 11, 28)  # a Saturday: the day the fixture pages were saved
 TIVOLI_PAGE = "cinema_exhicine_tivoli.html"
+INDEX_PAGE = "cinema_filmaffinity_theaters.html"
 
 # Two pages a source must not take for a listing: a bot check, and a cartelera with nothing on.
 BLOCKED_PAGE = b"<!doctype html><html><head><title>Just a moment...</title></head><body>Checking your browser before accessing the site.</body></html>"
@@ -91,15 +92,25 @@ class FakeFetcher:
         return self.default
 
 
-ALL_LISTINGS = {"exhicine": exhicine.LISTINGS, "babel": babel.LISTINGS, "filmoteca": filmoteca.LISTINGS, "filmaffinity": filmaffinity.LISTINGS}
-EVERY_URL = [listing.url for listings in ALL_LISTINGS.values() for listing in listings]
-# One page per URL of the pipeline: the four trimmed listings, and an empty cartelera for the other cinemas.
+def listing_of(key: str) -> Listing:
+    """A FilmAffinity listing by its theatre id."""
+    return next(listing for listing in (*filmaffinity.CITY_LISTINGS, *filmaffinity.RING_LISTINGS) if listing.key == key)
+
+
+KINEPOLIS, YELMO, ABC_PARK, ABC_EL_SALER = (listing_of(key) for key in ("295", "503", "543", "516"))
+# The FilmAffinity pages a run asks for: the index of the province, the city's cinemas less the two read
+# first hand, then the ring.
+CITY_KEYS, RING_KEYS = ["516", "543", "500", "507", "294", "450", "503"], ["295", "291", "536", "519"]
+FILMAFFINITY_URLS = [filmaffinity.INDEX.url, *(listing_of(key).url for key in CITY_KEYS + RING_KEYS)]
+EVERY_URL = [exhicine.LISTINGS[0].url, babel.LISTINGS[0].url, filmoteca.LISTINGS[0].url, *FILMAFFINITY_URLS]
+# One page per URL of the pipeline: the four trimmed listings and the index, and an empty cartelera for the other cinemas.
 PAGES = {
-    exhicine.LISTINGS[0].url: fixture("cinema_exhicine_tivoli.html"),
+    exhicine.LISTINGS[0].url: fixture(TIVOLI_PAGE),
     babel.LISTINGS[0].url: fixture("cinema_babel_cartelera.html"),
     filmoteca.LISTINGS[0].url: fixture("cinema_filmoteca_programacion.html"),
-    filmaffinity.LISTINGS[0].url: fixture("cinema_filmaffinity_kinepolis.html"),
-    filmaffinity.LISTINGS[5].url: fixture("cinema_filmaffinity_yelmo.html"),
+    filmaffinity.INDEX.url: fixture(INDEX_PAGE),
+    KINEPOLIS.url: fixture("cinema_filmaffinity_kinepolis.html"),
+    YELMO.url: fixture("cinema_filmaffinity_yelmo.html"),
 }
 
 
@@ -488,17 +499,17 @@ class TestFilmAffinity:
         <div class="col-9"><div class="sess-times"><a class="btn btn-sm" title="Sala 3" href="https://cine.example/s/1">17:30</a></div></div></div>
         <div class="row g-0 mb-2"><div class="col-3"><span class="wday">Ma\xc3\xb1ana</span></div><div class="col-9 sess-times"></div></div>
         </div></div></body></html>"""
-        sessions = filmaffinity.parse(page, filmaffinity.LISTINGS[0], REFERENCE_DAY)
+        sessions = filmaffinity.parse(page, KINEPOLIS, REFERENCE_DAY)
         # The feed still starts on yesterday's row and labels it "Hoy": only data-sess-date is believed.
         assert [(s["date"], s["time"], s["room"], s["cinema"], s["city"]) for s in sessions] == [("2026-11-27", "17:30", "Sala 3", "Cine X", "Paterna")]
 
     def test_version_and_format_come_from_the_block_title(self):
-        sessions = filmaffinity.parse(fixture("cinema_filmaffinity_kinepolis.html"), filmaffinity.LISTINGS[0], REFERENCE_DAY)
+        sessions = filmaffinity.parse(fixture("cinema_filmaffinity_kinepolis.html"), KINEPOLIS, REFERENCE_DAY)
         kinds = Counter((record["title"], record.get("version", ""), record.get("format", "")) for record in sessions)
         assert dict(kinds) == {("Dune: Parte Tres", "", ""): 1, ("Dune: Parte Tres", "", "IMAX"): 10, ("Dune: Parte Tres", "VOSE", ""): 1, ("La bola negra", "VO", ""): 12}
 
     def test_cinema_address_room_film_page_year_and_running_time_are_read(self):
-        sessions = filmaffinity.parse(fixture("cinema_filmaffinity_kinepolis.html"), filmaffinity.LISTINGS[0], REFERENCE_DAY)
+        sessions = filmaffinity.parse(fixture("cinema_filmaffinity_kinepolis.html"), KINEPOLIS, REFERENCE_DAY)
         first = sessions[0]
         assert (first["cinema"], first["city"], first["address"], first["source"]) == ("Kinépolis Valencia", "Paterna", "C/ Francisco Tomás y Valiente, s/n", "filmaffinity.com")
         assert (first["date"], first["time"], first["room"]) == ("2026-12-15", "19:40", "Sala 9")
@@ -509,7 +520,7 @@ class TestFilmAffinity:
         assert black_ball["director"] == "Los Javis"  # the feed prints "Los Javis ...": the dots are not a name
 
     def test_an_affiliate_redirect_is_unwrapped_to_the_ticketing_address(self):
-        sessions = filmaffinity.parse(fixture("cinema_filmaffinity_yelmo.html"), filmaffinity.LISTINGS[5], REFERENCE_DAY)
+        sessions = filmaffinity.parse(fixture("cinema_filmaffinity_yelmo.html"), YELMO, REFERENCE_DAY)
         assert len(sessions) == 7
         assert sessions[0]["ticket_url"] == "https://cine.entradas.com/cine/valencia/yelmo-cines-valencia/evento/50236/dune-parte-tres?mode=widget&change=0&language=VOSE"
         assert not any("awin1.com" in record["ticket_url"] for record in sessions)
@@ -521,36 +532,101 @@ class TestFilmAffinity:
         assert {record["film_url"] for record in madoka} == {"https://www.filmaffinity.com/es/film316736.html"} and {record["director"] for record in madoka} == {"Akiyuki Shinbo"}
 
     def test_a_cinema_with_nothing_on_gives_no_sessions(self):
-        assert filmaffinity.parse(EMPTY_FILMAFFINITY_PAGE, filmaffinity.LISTINGS[3], REFERENCE_DAY) == []
+        assert filmaffinity.parse(EMPTY_FILMAFFINITY_PAGE, ABC_EL_SALER, REFERENCE_DAY) == []
 
     def test_a_page_without_the_cinema_heading_is_refused(self):
         with pytest.raises(SourceUnavailable, match="not a cinema cartelera page"):
-            filmaffinity.parse(BLOCKED_PAGE, filmaffinity.LISTINGS[0], REFERENCE_DAY)
+            filmaffinity.parse(BLOCKED_PAGE, KINEPOLIS, REFERENCE_DAY)
 
-    def test_the_cinemas_without_a_readable_site_are_the_ones_read(self):
-        assert [listing.key for listing in filmaffinity.LISTINGS] == ["295", "291", "543", "516", "507", "503", "450", "536", "519"]
-        assert all(listing.url == f"https://www.filmaffinity.com/es/theater-showtimes.php?id={listing.key}" for listing in filmaffinity.LISTINGS)
+
+class TestFilmAffinityIndex:
+    """The list of cinemas is the index's: the city group whole, and nothing else."""
+
+    def test_the_cinemas_of_the_city_come_whole_and_in_the_order_the_index_prints_them(self):
+        listings = filmaffinity.parse_index(fixture(INDEX_PAGE))
+
+        # Ten cinemas under "Valencia": the one badged as closed is left out, and so are Burjassot and Paterna.
+        assert [listing.key for listing in listings] == ["516", "543", "500", "296", "507", "294", "450", "825", "503"]
+        assert listings[0] == Listing(url="https://www.filmaffinity.com/es/theater-showtimes.php?id=516", key="516", name="Abc El Saler", city="Valencia", address="Centro Comercial El Saler-av.autopista Del Saler,16")
+        assert [(listing.name, listing.address) for listing in listings[2:4]] == [("Autocine Star", "Carretera Del Riu, 407"), ("Cines Babel", "Calle Vicente Sancho Tello, 10")]
+
+    def test_another_city_is_read_only_when_asked_for(self):
+        assert [listing.key for listing in filmaffinity.parse_index(fixture(INDEX_PAGE), "Paterna")] == ["295"]
+
+    def test_a_page_that_is_not_the_index_is_refused(self):
+        with pytest.raises(SourceUnavailable, match="not the index of the cinemas"):
+            filmaffinity.parse_index(BLOCKED_PAGE)
+        without_the_city = fixture(INDEX_PAGE).replace(b'<div class="card-header">Valencia</div>', b'<div class="card-header">Sagunto</div>')
+        with pytest.raises(SourceUnavailable, match="no cinema listed for Valencia"):
+            filmaffinity.parse_index(without_the_city)  # an index that lost the city is not believed
+
+    def test_the_snapshot_is_the_index_as_it_stood_on_2026_11_30(self):
+        read = lambda listing: (listing.key, listing.name, listing.url, listing.address)  # noqa: E731
+        assert [read(listing) for listing in filmaffinity.CITY_LISTINGS] == [read(listing) for listing in filmaffinity.parse_index(fixture(INDEX_PAGE))]
+        assert {listing.city for listing in filmaffinity.CITY_LISTINGS} == {"València"}  # the snapshot spells the city the way the tab does
+
+    def test_the_pages_read_are_the_city_less_the_first_party_ones_then_the_ring(self):
+        pages = filmaffinity.cinema_listings(filmaffinity.parse_index(fixture(INDEX_PAGE)))
+
+        assert [listing.key for listing in pages] == ["516", "543", "500", "507", "294", "450", "503", "295", "291", "536", "519"]
+        assert not {"296", "825"} & {listing.key for listing in pages}  # Cines Babel and the Filmoteca are read on their own sites
+        # A cinema of the ring that the index moves into the city is read once.
+        moved = [*filmaffinity.parse_index(fixture(INDEX_PAGE)), listing_of("291")]
+        assert [listing.key for listing in filmaffinity.cinema_listings(moved)].count("291") == 1
+
+    def test_a_run_reads_the_index_first_then_every_cinema_page_once(self):
+        fetcher = FakeFetcher({filmaffinity.INDEX.url: fixture(INDEX_PAGE), KINEPOLIS.url: fixture("cinema_filmaffinity_kinepolis.html")})
+
+        results = filmaffinity.fetch(fetcher, REFERENCE_DAY)
+
+        assert fetcher.urls_requested == FILMAFFINITY_URLS
+        assert (results[0].listing.url, results[0].cinema, results[0].ok) == (filmaffinity.INDEX.url, "FilmAffinity · cines de València", True)
+        # A page with nothing on keeps its listing's name.
+        assert [result.cinema for result in results[1:]] == ["Abc El Saler", "Abc Park", "Autocine Star", "Cines Lys", "Cinestudio D´or", "Ocine Aqua", "Yelmo Cines Mercado de Campanar", "Kinépolis Valencia", "Cinesa Bonaire", "Cines Mn4", "ABC Gran Turia"]
+
+    def test_when_the_index_cannot_be_read_the_city_is_the_snapshot_and_the_index_is_reported(self, caplog):
+        fetcher = FakeFetcher({filmaffinity.INDEX.url: BLOCKED_PAGE, KINEPOLIS.url: fixture("cinema_filmaffinity_kinepolis.html")})
+
+        results = filmaffinity.fetch(fetcher, REFERENCE_DAY)
+
+        assert (results[0].ok, results[0].error) == (False, "not the index of the cinemas")
+        assert fetcher.urls_requested == FILMAFFINITY_URLS  # the same pages as with the index: it listed this city on 2026-11-30
+        assert "the index of the cinemas could not be read (not the index of the cinemas)" in caplog.text
+        refused = filmaffinity.fetch(FakeFetcher(failing=lambda url: url == filmaffinity.INDEX.url), REFERENCE_DAY)[0]
+        assert refused.error == "HTTP 403, the site refuses automated reads"
+
+    def test_a_cinema_the_index_lists_and_the_snapshot_does_not_is_read(self):
+        new_cinema = b'<ul class="fa-list-group"><li><div class="row" data-theater-id="9999"><div class="col theater-data"><a class="theater-name fs-6" href="https://www.filmaffinity.com/es/theater-showtimes.php?id=9999" title="Cine Nuevo">Cine Nuevo</a></div></div></li></ul>'
+        page = fixture(INDEX_PAGE).replace(b'<div class="card-header">Valencia</div>', b'<div class="card-header">Valencia</div>' + new_cinema)
+        assert page != fixture(INDEX_PAGE)
+        fetcher = FakeFetcher({filmaffinity.INDEX.url: page})
+
+        results = filmaffinity.fetch(fetcher, REFERENCE_DAY)
+
+        assert fetcher.urls_requested[1:3] == ["https://www.filmaffinity.com/es/theater-showtimes.php?id=9999", ABC_EL_SALER.url]
+        assert results[1].cinema == "Cine Nuevo" and "Cine Nuevo" not in [listing.name for listing in filmaffinity.CITY_LISTINGS]
 
 
 def test_each_source_reads_its_pages_once_and_reports_the_one_that_failed(monkeypatch):
-    monkeypatch.setattr(filmaffinity, "LISTINGS", (filmaffinity.LISTINGS[0], filmaffinity.LISTINGS[1], filmaffinity.LISTINGS[5]))
+    monkeypatch.setattr(filmaffinity, "RING_LISTINGS", (KINEPOLIS, listing_of("291")))
+    monkeypatch.setattr(filmaffinity, "CITY_LISTINGS", (YELMO,))
     pages = {
         exhicine.LISTINGS[0].url: fixture(TIVOLI_PAGE),
         babel.LISTINGS[0].url: fixture("cinema_babel_cartelera.html"),
         filmoteca.LISTINGS[0].url: BLOCKED_PAGE,
-        filmaffinity.LISTINGS[0].url: fixture("cinema_filmaffinity_kinepolis.html"),
-        filmaffinity.LISTINGS[2].url: fixture("cinema_filmaffinity_yelmo.html"),
-    }
+        KINEPOLIS.url: fixture("cinema_filmaffinity_kinepolis.html"),
+        YELMO.url: fixture("cinema_filmaffinity_yelmo.html"),
+    }  # no index: the city is then the snapshot, and the index comes back like a page that failed
     fetcher = FakeFetcher(pages, default=b"<html></html>")
 
     results = exhicine.fetch(fetcher, REFERENCE_DAY) + babel.fetch(fetcher, REFERENCE_DAY) + filmoteca.fetch(fetcher, REFERENCE_DAY) + filmaffinity.fetch(fetcher, REFERENCE_DAY)
 
-    assert [len(result.sessions) for result in results] == [5, 50, 0, 24, 0, 7]
-    assert [result.ok for result in results] == [True, True, False, True, False, True]
-    assert (results[2].error, results[4].error) == ("not the programme page", "not a cinema cartelera page")
-    assert [result.cinema for result in results] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "Kinépolis Valencia", "Cinesa Bonaire", "Yelmo Cines Mercado de Campanar"]  # a page that failed keeps its listing's name
+    assert [len(result.sessions) for result in results] == [5, 50, 0, 0, 7, 24, 0]
+    assert [result.ok for result in results] == [True, True, False, False, True, True, False]
+    assert (results[2].error, results[3].error, results[6].error) == ("not the programme page", "not the index of the cinemas", "not a cinema cartelera page")
+    assert [result.cinema for result in results] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Yelmo Cines Mercado de Campanar", "Kinépolis Valencia", "Cinesa Bonaire"]  # a page that failed keeps its listing's name
     # One request per listing page, each page asked for exactly once.
-    assert fetcher.urls_requested == [exhicine.LISTINGS[0].url, babel.LISTINGS[0].url, filmoteca.LISTINGS[0].url, filmaffinity.LISTINGS[0].url, filmaffinity.LISTINGS[1].url, filmaffinity.LISTINGS[2].url]
+    assert fetcher.urls_requested == [exhicine.LISTINGS[0].url, babel.LISTINGS[0].url, filmoteca.LISTINGS[0].url, filmaffinity.INDEX.url, YELMO.url, KINEPOLIS.url, listing_of("291").url]
 
 
 # --- the pipeline ------------------------------------------------------------------------------------
@@ -566,12 +642,12 @@ class TestCinemaSessionsETL:
 
         records = etl.extract()
 
-        assert fetcher.urls_requested == EVERY_URL and len(EVERY_URL) == 12
+        assert fetcher.urls_requested == EVERY_URL and len(EVERY_URL) == 15
         assert min(record["date"] for record in records) >= "2026-11-28"
         assert len(records) == 5 + 50 + 10 + (24 - 4) + (7 - 1)  # the yesterday rows of the feeds are gone
-        assert [result.cinema for _, _, result in etl.listing_results][:5] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "Kinépolis Valencia", "Cinesa Bonaire"]
+        assert [result.cinema for _, _, result in etl.listing_results][:5] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Abc El Saler"]
         assert all(result.ok for _, _, result in etl.listing_results)
-        assert [source for source, _, _ in etl.listing_results] == ["exhicine", "babel", "filmoteca"] + ["filmaffinity"] * 9
+        assert [source for source, _, _ in etl.listing_results] == ["exhicine", "babel", "filmoteca"] + ["filmaffinity"] * 12  # the index, seven cinemas of the city, four of the ring
 
     def test_a_source_that_refuses_every_page_does_not_sink_the_others(self, etl, monkeypatch):
         fetcher = stub_pages(monkeypatch, failing=lambda url: "filmaffinity" in url)
@@ -580,17 +656,17 @@ class TestCinemaSessionsETL:
 
         assert {record["source"] for record in records} == {"exhicine.es", "cinesbabel.com", "ivc.gva.es"}
         failed = [result for _, _, result in etl.listing_results if not result.ok]
-        assert len(failed) == 9 and all(result.error == "HTTP 403, the site refuses automated reads" for result in failed)
-        assert len(fetcher.urls_requested) == 12  # a refused page is not asked for twice
+        assert len(failed) == 12 and all(result.error == "HTTP 403, the site refuses automated reads" for result in failed)
+        assert len(fetcher.urls_requested) == 15  # a refused page is not asked for twice
 
     def test_the_run_fails_when_not_one_listing_could_be_read(self, etl, monkeypatch):
         stub_pages(monkeypatch, failing=lambda url: True)
-        with pytest.raises(RuntimeError, match="none of the 12 cinema listing pages could be read"):
+        with pytest.raises(RuntimeError, match="none of the 15 cinema listing pages could be read"):
             etl.extract()
 
     def test_the_run_fails_when_pages_are_read_but_nothing_is_parsed(self, etl, monkeypatch):
-        stub_pages(monkeypatch, pages={})  # the aggregator answers an empty cartelera nine times; the first-party pages are not found
-        with pytest.raises(RuntimeError, match="9 cinema listing pages read and not one session parsed"):
+        stub_pages(monkeypatch, pages={})  # the aggregator answers eleven empty carteleras and no index; the first-party pages are not found
+        with pytest.raises(RuntimeError, match="11 cinema listing pages read and not one session parsed"):
             etl.extract()
 
     def test_sessions_are_deduplicated_on_cinema_film_day_time_version_and_format(self, etl):
@@ -683,8 +759,8 @@ class TestCinemaSessionsETL:
 
         status = json.loads(etl.status_file.read_text(encoding="utf-8"))
         assert (status["sessions"], status["reference_day"]) == (91, "2026-11-28")
-        assert [entry["cinema"] for entry in status["listings"]] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "Kinépolis Valencia", "Cinesa Bonaire", "Abc Park", "Abc El Saler", "Cines Lys", "Yelmo Cines Mercado de Campanar", "Ocine Aqua", "Cines Mn4", "ABC Gran Turia"]
-        assert [(entry["source"], entry["sessions"], entry["error"]) for entry in status["listings"]] == [("exhicine", 5, ""), ("babel", 50, ""), ("filmoteca", 10, ""), ("filmaffinity", 24, "")] + [("filmaffinity", 0, "")] * 4 + [("filmaffinity", 7, "")] + [("filmaffinity", 0, "")] * 3
+        assert [entry["cinema"] for entry in status["listings"]] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Abc El Saler", "Abc Park", "Autocine Star", "Cines Lys", "Cinestudio D´or", "Ocine Aqua", "Yelmo Cines Mercado de Campanar", "Kinépolis Valencia", "Cinesa Bonaire", "Cines Mn4", "ABC Gran Turia"]
+        assert [(entry["source"], entry["sessions"], entry["error"]) for entry in status["listings"]] == [("exhicine", 5, ""), ("babel", 50, ""), ("filmoteca", 10, "")] + [("filmaffinity", 0, "")] * 7 + [("filmaffinity", 7, ""), ("filmaffinity", 24, "")] + [("filmaffinity", 0, "")] * 3
         assert all(entry["url"].startswith("https://") for entry in status["listings"])
         assert status["listings"][0]["url"] == exhicine.LISTINGS[0].url and status["listings"][0]["host"] == "exhicine.es"
 
