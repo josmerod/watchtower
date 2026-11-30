@@ -20,8 +20,10 @@ class SimpleTestModel(BaseModel):
 
 
 # Concrete ETL Implementation for Testing (inherits from generic BaseETL)
+# ``retry_delay`` is 0: a stage that fails on purpose is still retried three times, which is what the tests
+# count, but with the 5 s of production eleven of them waited 35 to 70 s each for the pauses (T-235).
 class SimpleTestETL(BaseETL[dict, SimpleTestModel]):
-    def __init__(self, name="test_etl", description=None, batch_size=None, enable_checkpointing=True, max_retries=3, retry_delay=5):
+    def __init__(self, name="test_etl", description=None, batch_size=None, enable_checkpointing=True, max_retries=3, retry_delay=0):
         super().__init__(name=name, description=description, batch_size=batch_size, enable_checkpointing=enable_checkpointing, max_retries=max_retries, retry_delay=retry_delay)
 
         self.extract_called = False
@@ -343,7 +345,7 @@ def test_simpleetl_load_json_io_error(mock_get_logger, mock_write_text):
     mock_etl_logger = MagicMock()
     mock_get_logger.return_value = mock_etl_logger
 
-    etl_instance = ActualSimpleETL(name="json_io_error_etl")
+    etl_instance = ActualSimpleETL(name="json_io_error_etl", retry_delay=0)  # the load fails on purpose: no pause between its retries
     # Provide data so load() is reached and tries to write.
     etl_instance.extract = MagicMock(return_value=[{"key": "value"}])
 
