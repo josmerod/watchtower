@@ -27,10 +27,6 @@ from src.web.dashboard.components.courses_tab import (
     register_courses_callbacks,
     render_courses_tab,
 )
-from src.web.dashboard.components.deals_tab import (
-    register_deals_callbacks,
-    render_deals_tab,
-)
 from src.web.dashboard.components.digest_tab import (
     register_digest_callbacks,
     render_digest_tab,
@@ -261,8 +257,9 @@ app.layout = dbc.Container(
                             label="4chan Generals",
                             tab_id="tab-4chan",
                         ),
+                        # T-148 (2026-11-30): Product Hunt and what was the Deals tab are subtabs of it now
                         dbc.Tab(
-                            label="Scavenging",
+                            label="Shopping + Scavenging",
                             tab_id="tab-scavenging",
                         ),
                         dbc.Tab(
@@ -280,10 +277,6 @@ app.layout = dbc.Container(
                         dbc.Tab(
                             label="📄 ArXiv Research",
                             tab_id="tab-arxiv-research",
-                        ),
-                        dbc.Tab(
-                            label="🏷️ Deals",
-                            tab_id="tab-deals",
                         ),
                         dbc.Tab(
                             label="🏆 Benchmarks",
@@ -684,7 +677,6 @@ _TAB_RENDERERS = {
     "tab-cinema": render_cinema_tab,
     "tab-spanish-aid": render_spanish_public_aid_tab,
     "tab-arxiv-research": render_arxiv_research_tab,
-    "tab-deals": render_deals_tab,
     "tab-benchmarks": render_benchmarks_tab,
     "tab-markets": render_markets_tab,
     "tab-security": render_security_tab,
@@ -774,7 +766,6 @@ register_scavenging_callbacks(app)
 register_valencia_events_callbacks(app)
 register_cinema_callbacks(app)
 register_shortcuts_callbacks(app)
-register_deals_callbacks(app)
 register_benchmarks_callbacks(app)
 register_tech_radar_callbacks(app)
 register_markets_callbacks(app)

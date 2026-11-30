@@ -18,12 +18,12 @@ RENDERERS = [
     ("videos_tab", "render_videos_tab", ["videos-sort-by", "videos-container"]),
     ("courses_tab", "render_courses_tab", ["courses-global-search", "courses-main-tabs"]),
     ("fourchan_tab", "render_fourchan_tab", ["4chan-global-search"]),
-    ("scavenging_tab", "render_scavenging_tab", []),
+    # T-148: Deals dissolved into it (Lifetimo), plus the keyless Product Hunt feed (T-132)
+    ("scavenging_tab", "render_scavenging_tab", ["🛒 Shopping + Scavenging"]),  # the title is there with data and without
     ("valencia_events_new_tab", "render_valencia_events_tab", []),
     ("cinema_tab", "render_cinema_tab", ["cinema-results", "🎬 Cine"]),
     ("spanish_public_aid_tab", "render_spanish_public_aid_tab", []),
     ("arxiv_research_tab", "render_arxiv_research_tab", []),
-    ("deals_tab", "render_deals_tab", []),
     ("benchmarks_tab", "render_benchmarks_tab", []),
     ("tech_radar_tab", "render_tech_radar_tab", ["tech-radar-plot"]),
     ("markets_tab", "render_markets_tab", ["markets-portfolio-toggle", "markets-portfolio-table"]),

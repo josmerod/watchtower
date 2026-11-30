@@ -160,7 +160,6 @@ KNOWLEDGE_TAB_DEFINITIONS: list[dict[str, Any]] = [
     {"label": "Podcasts", "keys": "podcasts", "id": "pod"},
     {"label": "Reddit Tech", "keys": "reddit_tech", "id": "reddit_tech"},
     {"label": "HN Ask", "keys": "hackernews_ask", "id": "hn_ask"},
-    {"label": "Product Hunt", "keys": "product_hunt", "id": "ph"},
     # Developer community tab
     {"label": "Dev.to", "keys": "devto", "id": "devto"},
     {"label": "HypeURLs", "keys": "hypeurls", "id": "hypeurls"},

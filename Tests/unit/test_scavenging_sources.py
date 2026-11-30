@@ -210,10 +210,10 @@ def test_a_paused_source_keeps_its_subtab_and_is_not_read(tmp_path, monkeypatch)
 
 
 def test_tab_empty_state_preserved(tmp_path, monkeypatch):
-    """No resolvable files at all -> the historical warning alert."""
+    """No resolvable files at all -> the tab keeps its title above the historical warning alert (T-148)."""
     _patch_sources(monkeypatch, [{"key": "anime", "label": "Anime", "category": "anime", "paths": [str(tmp_path / "nope" / "anime_rss_entries.json")]}])
     rendered = str(render_scavenging_tab())
-    assert "No scavenging data found" in rendered
+    assert "No scavenging data found" in rendered and "🛒 Shopping + Scavenging" in rendered
 
 
 def test_get_scavenging_data_unknown_key_returns_empty(tmp_path, monkeypatch, two_source_config):
@@ -227,3 +227,106 @@ def test_category_injected_for_sparse_records(tmp_path, monkeypatch):
     _patch_sources(monkeypatch, [{"key": "epic_free", "label": "Epic free", "category": "epic_free", "paths": [sparse]}])
     data = get_scavenging_data("epic_free")
     assert data[0]["category"] == "epic_free"
+
+
+# --- Shopping: Lifetimo and Product Hunt (T-148, T-132) ------------------------
+
+# Lifetimo deal as data/deals/lifetimo_deals.json holds it (the file of the old Deals tab).
+LIFETIMO_DUMP = {
+    "deal_id": "lt_1",
+    "title": "Recipe box — lifetime plan",
+    "description": "A recipe manager",
+    "url": "https://example.com/deals/1",
+    "categories": ["Software", "Productivity", "AI", "Fourth one"],
+    "published_at": "2026-11-20T08:00:00",
+    "last_checked_at": "2026-11-28T08:00:00",
+    "source": "lifetimo",
+}
+
+# A launch of the keyless Product Hunt feed (data/news/producthunt_radar_latest.json).
+PRODUCT_HUNT_LAUNCH = {
+    "title": "Launchy",
+    "link": "https://example.com/products/launchy",
+    "published": "2026-11-29T10:00:00+00:00",
+    "summary": "A launcher",
+    "categories": ["Productivity", "Developer Tools", "AI", "Extra"],
+    "platform": "product_hunt",
+}
+
+
+def _source(key: str, label: str, path: str, adapter) -> dict:
+    return {"key": key, "label": label, "category": key, "adapter": adapter, "paths": [path]}
+
+
+def test_lifetimo_adapter_maps_a_deal():
+    adapted = scavenging_tab._adapt_lifetimo_deal(dict(LIFETIMO_DUMP))
+    assert adapted["title"] == "Recipe box — lifetime plan"
+    assert adapted["link"] == "https://example.com/deals/1"
+    assert adapted["published"] == "2026-11-20T08:00:00"
+    assert adapted["summary"] == "A recipe manager"
+    assert adapted["category"] == "Software, Productivity, AI…"  # three tags, and that there are more
+    assert adapted["source"] == "lifetimo"
+    assert adapted["deal_type"] == "Lifetime deal"
+    assert "last_checked_at" not in adapted and "deal_id" not in adapted
+
+
+def test_lifetimo_adapter_passes_other_shapes_through():
+    legacy = {"title": "T", "link": "l", "published": "p", "summary": "s", "category": "lifetimo", "source": "lifetimo"}
+    assert scavenging_tab._adapt_lifetimo_deal(dict(legacy)) == legacy
+
+
+def test_lifetimo_adapter_tolerates_a_deal_without_tags_or_date():
+    adapted = scavenging_tab._adapt_lifetimo_deal({"deal_id": "lt_2", "title": "No tags", "url": None, "categories": None})
+    assert adapted == {"title": "No tags", "link": "", "published": "", "summary": "", "category": "", "source": "lifetimo", "deal_type": "Lifetime deal"}
+
+
+def test_product_hunt_adapter_maps_a_launch():
+    adapted = scavenging_tab._adapt_product_hunt(dict(PRODUCT_HUNT_LAUNCH))
+    assert adapted["title"] == "Launchy"
+    assert adapted["link"] == "https://example.com/products/launchy"
+    assert adapted["published"] == "2026-11-29T10:00:00+00:00"
+    assert adapted["summary"] == "A launcher"
+    assert adapted["category"] == "Productivity, Developer Tools, AI…"
+    assert adapted["source"] == "Product Hunt"  # not the raw key the other feeds carry
+    assert adapted["deal_type"] == "Launch"
+
+
+def test_product_hunt_adapter_leaves_other_records_alone():
+    """The Tech Radar reads other platforms from the same file: those keep their shape."""
+    other = {"title": "T", "url": "https://example.com/t", "platform": "other", "categories": ["a"]}
+    assert scavenging_tab._adapt_product_hunt(dict(other)) == other
+
+
+def test_the_two_shopping_sources_read_the_files_the_etls_write():
+    """Paths by name only: the real data/ is never read here."""
+    by_key = {source["key"]: source for source in scavenging_tab.SCAVENGING_SOURCES}
+
+    assert [source["key"] for source in scavenging_tab.SCAVENGING_SOURCES][-2:] == ["lifetimo", "product_hunt"]  # the shopping ones, last
+    assert [Path(p).as_posix().endswith("/deals/lifetimo_deals.json") for p in by_key["lifetimo"]["paths"]] == [True]
+    assert [Path(p).as_posix().endswith("/news/producthunt_radar_latest.json") for p in by_key["product_hunt"]["paths"]] == [True]
+    assert (by_key["lifetimo"]["label"], by_key["product_hunt"]["label"]) == ("Lifetimo", "Product Hunt")
+    assert by_key["lifetimo"]["adapter"] is scavenging_tab._adapt_lifetimo_deal and by_key["product_hunt"]["adapter"] is scavenging_tab._adapt_product_hunt
+    assert not any("product_hunt_latest" in p or "producthunt_latest" in p for source in scavenging_tab.SCAVENGING_SOURCES for p in source["paths"])  # not the file of the dead ETL
+
+
+def test_shopping_sources_get_their_subtabs_and_serve_adapted_records(tmp_path, monkeypatch):
+    lifetimo = _write_json(tmp_path / "deals" / "lifetimo_deals.json", [LIFETIMO_DUMP])
+    launches = _write_json(tmp_path / "news" / "producthunt_radar_latest.json", [PRODUCT_HUNT_LAUNCH])
+    anime = _write_json(tmp_path / "goldigging_scavenging" / "output" / "anime_rss_entries.json", [RSS_RECORD])
+    _patch_sources(
+        monkeypatch,
+        [
+            {"key": "anime", "label": "Anime", "category": "anime", "paths": [anime]},
+            _source("lifetimo", "Lifetimo", lifetimo, scavenging_tab._adapt_lifetimo_deal),
+            _source("product_hunt", "Product Hunt", launches, scavenging_tab._adapt_product_hunt),
+        ],
+    )
+
+    rendered = str(render_scavenging_tab())
+    assert "🛒 Shopping + Scavenging" in rendered
+    assert "Lifetimo" in rendered and "Product Hunt" in rendered and "scavenging-search-lifetimo" in rendered and "scavenging-search-product_hunt" in rendered
+    assert "Recipe box" not in rendered and "Launchy" not in rendered  # built when the subtab is opened (T-170)
+    (deal,) = get_scavenging_data("lifetimo")
+    assert deal["category"] == "Software, Productivity, AI…" and deal["deal_type"] == "Lifetime deal"
+    (launch,) = get_scavenging_data("product_hunt")
+    assert launch["source"] == "Product Hunt" and launch["deal_type"] == "Launch" and launch["link"] == PRODUCT_HUNT_LAUNCH["link"]

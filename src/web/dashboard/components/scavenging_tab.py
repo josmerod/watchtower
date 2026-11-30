@@ -1,4 +1,4 @@
-"""Scavenging Tab Component for Watchtower Dashboard
+"""Shopping + Scavenging Tab Component for Watchtower Dashboard
 Improved with premium table layout, clickable links, and search functionality.
 
 Sources are config-driven via SCAVENGING_SOURCES (mirroring the News tab
@@ -7,6 +7,12 @@ goldigging ETL, plus a deprecated legacy fallback under data/scavenging/ so
 historical server data keeps rendering until each ETL's next run refreshes
 the canonical file. An entry that carries a ``paused`` note keeps its subtab
 and shows the note instead of records (T-157).
+
+Since T-148 (2026-11-30) the tab is «Shopping + Scavenging»: what used to be
+the Deals tab of its own (Lifetimo) is a subtab here, and so is Product Hunt,
+which reads the keyless front-page feed the Tech Radar also reads (T-132).
+The ETL that used to feed the Product Hunt subtab of the Knowledge Garden
+never produced a record without a token and left the cycle with it.
 
 The layout is a shell per source and each subtab is built when it is opened
 (T-170). The layout used to carry the first page of every source and every
@@ -100,6 +106,42 @@ def _adapt_gumroad_product(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_LIFETIMO_TAGS_SHOWN = 3
+_PRODUCT_HUNT_TOPICS_SHOWN = 3
+
+
+def _adapt_lifetimo_deal(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a Lifetimo deal for display: its description as the summary, its first tags as the type."""
+    if "deal_id" not in item:
+        return item
+    tags = [str(tag) for tag in (item.get("categories") or []) if isinstance(tag, str) and tag.strip()]
+    return {
+        "title": item.get("title", ""),
+        "link": str(item.get("url") or ""),
+        "published": _iso(item.get("published_at")),
+        "summary": item.get("description") or "",
+        "category": ", ".join(tags[:_LIFETIMO_TAGS_SHOWN]) + ("…" if len(tags) > _LIFETIMO_TAGS_SHOWN else ""),
+        "source": item.get("source", "lifetimo"),
+        "deal_type": "Lifetime deal",
+    }
+
+
+def _adapt_product_hunt(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a launch of the keyless Product Hunt feed: a readable source and its topics as the type."""
+    if item.get("platform") != "product_hunt":
+        return item
+    topics = [str(tag) for tag in (item.get("categories") or []) if isinstance(tag, str) and tag.strip()]
+    return {
+        "title": item.get("title", ""),
+        "link": str(item.get("link") or item.get("url") or ""),
+        "published": _iso(item.get("published")),
+        "summary": item.get("summary") or "",
+        "category": ", ".join(topics[:_PRODUCT_HUNT_TOPICS_SHOWN]) + ("…" if len(topics) > _PRODUCT_HUNT_TOPICS_SHOWN else ""),
+        "source": "Product Hunt",
+        "deal_type": "Launch",
+    }
+
+
 # Canonical path first; the data/scavenging/ entry is the deprecated legacy
 # fallback (T-067, 2026-08) kept only so historical server files keep
 # rendering until each ETL's next run writes its canonical output.
@@ -179,6 +221,22 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
             get_data_path("epic_free_games", "output", "epic_free_games_latest.json"),
             get_data_path("scavenging", "epic_free_games.json"),  # deprecated fallback
         ],
+    },
+    {
+        # Was the Deals tab of its own until T-148 (2026-11-30).
+        "key": "lifetimo",
+        "label": "Lifetimo",
+        "category": "lifetimo",
+        "adapter": _adapt_lifetimo_deal,
+        "paths": [get_data_path("deals", "lifetimo_deals.json")],
+    },
+    {
+        # The keyless front-page feed, the file the Tech Radar reads too (T-132).
+        "key": "product_hunt",
+        "label": "Product Hunt",
+        "category": "product_hunt",
+        "adapter": _adapt_product_hunt,
+        "paths": [get_data_path("news", "producthunt_radar_latest.json")],
     },
 ]
 
@@ -377,10 +435,11 @@ def _activate_stores() -> html.Div:
 
 
 def render_scavenging_tab() -> html.Div:
-    """Render the main Scavenging tab layout: one shell per source, in key order, the first one open."""
+    """Render the Shopping + Scavenging tab layout: one shell per source, in key order, the first one open."""
     live = {source["key"]: source for source in _live_sources() if _resolve_source_file(source) is not None}
     if not live:
-        return dbc.Alert("No scavenging data found. Please run the ETL processes.", color="warning", className="m-4")
+        # The title stays: a tab that is only an alert reads as a broken page.
+        return html.Div([html.H3("🛒 Shopping + Scavenging", className="mb-4"), dbc.Alert("No scavenging data found. Please run the ETL processes.", color="warning")], className="p-4")
 
     entries = {**live, **{source["key"]: source for source in _paused_sources()}}
     subtabs = []
@@ -392,8 +451,8 @@ def render_scavenging_tab() -> html.Div:
 
     return html.Div(
         [
-            html.H3("⛏️ Project Scavenging", className="mb-4"),
-            html.P("Automated monitoring of free resources, audiobooks, and deal alerts.", className="text-muted"),
+            html.H3("🛒 Shopping + Scavenging", className="mb-4"),
+            html.P("Recursos gratuitos, audiolibros, lanzamientos y ofertas, vigilados automáticamente.", className="text-muted"),
             dbc.Tabs(id=TABS_ID, children=subtabs, active_tab=subtabs[0].tab_id),
             _activate_stores(),
         ],

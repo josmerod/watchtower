@@ -17,7 +17,7 @@ logger = get_logger("LifetimoETL")
 
 
 class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
-    """ETL to scrape Lifetimo Deals and format them for the Deals tab."""
+    """ETL to scrape Lifetimo Deals and format them for the Shopping + Scavenging tab (its Lifetimo subtab)."""
 
     def __init__(self):
         super().__init__(name="lifetimo_deals", description="Scrapes Lifetimo Lifetime Deals for productivity, AI, and automation", enable_checkpointing=True, max_retries=3, retry_delay=5)

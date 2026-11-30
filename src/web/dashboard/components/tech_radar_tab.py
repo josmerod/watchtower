@@ -87,8 +87,9 @@ RADAR_SOURCES: list[dict[str, Any]] = [
     # (verified stable; selectors are structure-based because GitHub A/B-tests
     # utility class names). ETL: src/etl/github/github_trending_etl.py.
     {"key": "github_trending", "label": "🐙 GH Trending", "file": "github/github_trending_latest.json", "category": "Open Source"},
-    # T-082: Product Hunt front-page launches (keyless Atom feed, capped 25) —
-    # separate from the legacy News-tab producthunt ETL (product-shaped schema).
+    # T-082: Product Hunt front-page launches (keyless Atom feed, capped 25).
+    # The only Product Hunt source since T-132 (2026-11-30): Shopping + Scavenging reads this
+    # file too, and the GraphQL-or-RSS ETL that wrote mock-shaped records left the cycle.
     # ETL: src/etl/news/news_get_producthunt_radar.py.
     {"key": "producthunt", "label": "🚀 Product Hunt", "file": "news/producthunt_radar_latest.json", "category": "Products"},
     {"key": "hn_frontpage", "label": "🗞️ Hacker News", "file": "news/hn_frontpage_latest.json", "category": "Discussion"},

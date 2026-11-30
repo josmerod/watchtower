@@ -98,13 +98,6 @@ NEWS_SOURCES_CONFIG = {
     },
 }
 
-DEALS_SOURCES_CONFIG = {
-    "lifetimo": {
-        "path": get_data_path("deals", "lifetimo_deals.json"),
-        "name": "Lifetimo Deals",
-    },
-}
-
 ARXIV_SOURCES_CONFIG = {
     "hf_trending": {
         "path": get_data_path("arxiv", "hf_daily_papers_latest.json"),
@@ -179,10 +172,8 @@ KNOWLEDGE_SOURCES_CONFIG = {
         "path": get_data_path("podcasts", "podcasts_latest.json"),
         "name": "Podcasts",
     },
-    "product_hunt": {
-        "path": get_data_path("product_hunt", "product_hunt_latest.json"),
-        "name": "Product Hunt",
-    },
+    # Product Hunt left on 2026-11-30 (T-132): its subtab is in Shopping + Scavenging now and reads the
+    # keyless front-page feed; the file this entry read held mock records from May.
     "hackernews_ask": {
         "path": get_data_path("hackernews_ask", "hackernews_ask_latest.json"),
         "name": "HN Ask",
