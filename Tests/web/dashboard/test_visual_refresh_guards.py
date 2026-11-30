@@ -277,3 +277,83 @@ def test_the_link_of_the_final_sheet_changes_with_its_content(tmp_path):
 
     _, stylesheets, _ = _served_index()
     assert stylesheets[-1] == f"{FINAL_SHEET_URL}?v={hashlib.sha256(FINAL_SHEET.read_bytes()).hexdigest()[:10]}"
+
+
+# --- The Videos toolbar (T-220) ---
+
+VIDEOS_SHEET = ASSETS / "css" / "videos.css"
+VIDEOS_SHEET_URL = "/assets/css/videos.css"
+VIDEOS_SCRIPT = ASSETS / "js" / "video_state.js"
+
+
+def _painted(stylesheet: Path, selector_part: str) -> list[tuple[str, dict[str, str]]]:
+    """(selector, declarations) of the rules with `selector_part` among their selectors that paint a background."""
+    return [(s, d) for s, d in rules_matching(stylesheet, selector_part) if {"background", "background-color"} & set(d)]
+
+
+def test_the_videos_sheet_loads_once_ahead_of_the_final_sheet():
+    """`videos.css` is a sheet of the Videos tab alone. Dash lists it among its automatic assets, so it comes before the final sheet, which the index links by hand after them."""
+    client, stylesheets, html = _served_index()
+    videos = [href for href in stylesheets if href.startswith(VIDEOS_SHEET_URL)]
+    final = [href for href in stylesheets if href.startswith(FINAL_SHEET_URL)]
+
+    assert len(videos) == 1 and html.count("videos.css") == 1, stylesheets
+    assert stylesheets[-1:] == final, "the final sheet is no longer the last one"
+    assert client.get(videos[0]).status_code == 200, "the sheet is not served at the path the page links"
+
+
+def test_an_active_video_filter_is_filled_over_the_blanket_rules():
+    """The seen / watch-later toggles of the Videos tab are outline buttons. The blanket rule of style.css paints their background the page colour, over the fill of `.btn-outline-secondary`: on or off, the same button (T-220).
+
+    `video_state.js` marks the one that is on with the class `wt-video-active` and the state `aria-pressed="true"`, and `videos.css` fills it. That sheet loads before both of the others, so its rule wins by specificity alone, with `!important` against `!important`.
+    """
+    blanket = _painted(LEGACY_SHEET, BLANKET_CHAIN) + _painted(FINAL_SHEET, ".btn-outline-secondary")
+    assert blanket, "the rules that flatten an outline button are gone: re-check that the active one still needs its own fill"
+
+    filled = [(s, d) for s, d in rules_matching(VIDEOS_SHEET, ".wt-video-toggle") if ("wt-video-active" in s or 'aria-pressed="true"' in s) and ":hover" not in s and ":focus" not in s]
+    assert filled, "no rule of videos.css fills the toggle that is on"
+    for selector, declarations in filled:
+        painted = [value for name, value in declarations.items() if name.startswith("background") or name == "color"]
+        assert painted and all(value.endswith("!important") for value in painted), (selector, declarations)
+        assert any(name.startswith("background") for name in declarations) and "color" in declarations, (selector, declarations)
+        assert all(_specificity(selector) > _specificity(s) for s, _ in blanket), selector
+
+    hover = [(s, d) for s, d in rules_matching(VIDEOS_SHEET, ".wt-video-toggle") if ":hover" in s and ("wt-video-active" in s or 'aria-pressed="true"' in s)]
+    for selector, declarations in hover:
+        assert declarations.get("background-color", declarations.get("background", "")).endswith("!important"), (selector, declarations)
+        assert all(_specificity(selector) > _specificity(s) for s, _ in blanket), selector
+
+
+def test_the_script_marks_the_toggle_the_way_the_sheet_fills_it():
+    """One contract between the script and the sheet: the classes the rule selects are the ones the toolbar is built with and the script toggles."""
+    js = VIDEOS_SCRIPT.read_text(encoding="utf-8")
+
+    built = re.findall(r'class="(btn btn-sm btn-outline-secondary wt-video-toggle[^"]*)"', js)
+    assert len(built) == 2, "the two toggles are not built as outline buttons with the class the sheet selects"
+    assert 'classList.toggle("wt-video-active", on)' in js and 'setAttribute("aria-pressed", on ? "true" : "false")' in js, "the script no longer marks the toggle that is on"
+    assert {s for s, _ in rules_matching(VIDEOS_SHEET, ".wt-video-toggle")} >= {f"html body #videos-state-toolbar .btn.wt-video-toggle{state}" for state in (".wt-video-active", '[aria-pressed="true"]')}
+
+
+def test_the_nuevo_count_has_a_line_of_its_own():
+    """The count used to sit in the row of the two toggles. Between a phone and a laptop there was no room for "41 NUEVO" beside them, and it broke over two lines (T-220)."""
+    js = VIDEOS_SCRIPT.read_text(encoding="utf-8")
+
+    # After the row of the toggles closes, the count opens as a block of its own.
+    assert re.search(r'Ocultar vistos</button>"\s*\+\s*"</div>"\s*\+\s*\'<div id="wt-video-counts" class="small" aria-live="polite"></div>', js), "the NUEVO count is no longer a block after the row of the toggles"
+    assert 'id="wt-video-counts"' in js and js.index("wt-video-hide-seen-btn") < js.index('id="wt-video-counts"')
+    assert any(d.get("white-space") == "nowrap" for s, d in rules_matching(VIDEOS_SHEET, "#wt-video-counts") if ":hover" not in s), "nothing keeps the count on one line"
+
+
+def test_the_empty_page_notice_outranks_the_blanket_background():
+    """The notice that explains an empty page is a plain div the script inserts: without a rule of its own, the blanket background makes it a page-coloured block with no edge."""
+    blanket = _painted(LEGACY_SHEET, BLANKET_CHAIN)
+    assert blanket, "the blanket rule of the legacy sheet is gone: drop this test"
+    notice = [(s, d) for s, d in rules_matching(VIDEOS_SHEET, "#wt-video-empty-notice") if ":hover" not in s and "border" in d and {"background", "background-color"} & set(d)]
+    assert notice, "no rule of videos.css frames the notice"
+    for selector, _ in notice:
+        assert all(_specificity(selector) > _specificity(s) for s, _ in blanket), selector
+
+    js = VIDEOS_SCRIPT.read_text(encoding="utf-8")
+    # Hidden with Bootstrap's own class, which no rule of the sheet may paint over.
+    assert 'id="wt-video-empty-notice" class="wt-video-empty-notice d-none"' in js
+    assert not [d for _, d in rules_of(VIDEOS_SHEET) if "display" in d], "a display rule of videos.css would beat d-none"

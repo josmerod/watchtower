@@ -286,3 +286,169 @@ def test_js_contract_for_nuevo_badges():
     # House rules: observer debounced, last-visit bump debounced
     assert "MutationObserver" in js and "scheduleRefresh" in js
     assert js.count("setTimeout") >= 2, "debounces removed (observer + last-visit stamp)"
+
+
+# ---------------------------------------------------------------------------
+# T-220 — the page says what the visitor sees once the script hides cards
+#
+# The seen / watch-later filters live in the browser: the server counts the
+# page it drew, the script hides cards from it. Here: what the server writes
+# for the script to rewrite, and where both live in the layout.
+# ---------------------------------------------------------------------------
+
+_CSS_PATH = _JS_PATH.parents[1] / "css" / "videos.css"
+
+
+def _js() -> str:
+    return _JS_PATH.read_text(encoding="utf-8")
+
+
+def _walk(node):
+    """Yield every node of a Dash component tree."""
+    yield node
+    children = getattr(node, "children", None)
+    if children is None:
+        return
+    if not isinstance(children, (list, tuple)):
+        children = [children]
+    for child in children:
+        yield from _walk(child)
+
+
+def _flat(root) -> str:
+    """Every string and number the tree shows, in order, run together with single spaces (the count line's number is a span of its own)."""
+    pieces = (node for node in _walk(root) if isinstance(node, (str, int)) and not isinstance(node, bool))
+    return " ".join(str(piece).strip() for piece in pieces if str(piece).strip())
+
+
+def _by_id(root, wanted_id) -> list:
+    return [node for node in _walk(root) if getattr(node, "id", None) == wanted_id]
+
+
+def test_the_count_line_counts_the_page_and_names_what_the_filters_select():
+    from src.web.dashboard.components.videos_tab import _count_line
+
+    line = _count_line(48, 1858, "de los temas principales", None, "all")
+
+    assert _flat(line) == "📺 Se muestran 48 de 1858 vídeos de los temas principales"
+    assert [node.children for node in _by_id(line, "wt-video-shown")] == [48]
+    assert [node.children for node in _by_id(line, "wt-video-shown-verb")] == ["📺 Se muestran"]
+    assert line.id == "videos-count-line"
+    assert "Showing" not in _flat(line), "the count line is not in Spanish"
+
+
+def test_the_count_line_agrees_in_number_with_what_it_shows():
+    """One video shown reads "Se muestra 1": the verb is the script's to rewrite too."""
+    from src.web.dashboard.components.videos_tab import _count_line
+
+    assert _flat(_count_line(1, 3, "de todos los temas", None, "all")) == "📺 Se muestra 1 de 3 vídeos de todos los temas"
+    assert _flat(_count_line(1, 1, "de todos los temas", None, "all")) == "📺 Se muestra 1 de 1 vídeo de todos los temas"
+
+
+def test_the_count_line_says_what_the_search_and_the_date_leave_out():
+    from src.web.dashboard.components.videos_tab import _count_line
+
+    both = _flat(_count_line(5, 5, "de todos los temas", "kubernetes", "30"))
+    assert both == "📺 Se muestran 5 de 5 vídeos de todos los temas (que contienen «kubernetes», de los últimos 30 días)"
+    assert _flat(_count_line(5, 5, "de todos los temas", "kubernetes", "all")) == "📺 Se muestran 5 de 5 vídeos de todos los temas (que contienen «kubernetes»)"
+    assert _flat(_count_line(5, 5, "de todos los temas", None, "7")) == "📺 Se muestran 5 de 5 vídeos de todos los temas (de los últimos 7 días)"
+    assert _flat(_count_line(5, 5, "de todos los temas", "", "all")) == "📺 Se muestran 5 de 5 vídeos de todos los temas"
+
+
+@pytest.fixture
+def fixture_videos(monkeypatch):
+    """One main-theme directory (``aa-dev``, a key of channels.json) with one video, so the tab renders its full layout; the loader is frozen."""
+    from src.web.dashboard.components import videos_tab
+
+    frame = pd.DataFrame([{"title": "Only", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "thumbnail": "", "channel": "Chan", "published_at": "2026-11-20", "description": "", "views": 1, "length": 120}])
+    frame["published_date"] = pd.to_datetime(frame["published_at"], errors="coerce", utc=True)
+    monkeypatch.setattr(videos_tab.video_manager, "video_data", {"aa-dev": frame})  # the tab opens on the main themes: any other directory would show nothing
+    monkeypatch.setattr(videos_tab.video_manager, "ensure_loaded", lambda force_refresh=False: None)
+    return videos_tab.render_videos_tab()
+
+
+def test_the_toolbar_lives_outside_what_the_server_repaints(fixture_videos):
+    """The empty-page notice goes in the toolbar slot. Inside the container, every new page of cards would wipe it."""
+    (toolbar,) = _by_id(fixture_videos, "videos-state-toolbar")
+    (container,) = _by_id(fixture_videos, "videos-container")
+    (line,) = _by_id(fixture_videos, "videos-count-line")
+
+    assert toolbar is not None and container is not None and line is not None
+    assert toolbar not in list(_walk(container)), "the toolbar is inside the container the controller repaints"
+    assert list(_walk(container))[1] is line, "the count line is not the first thing the container shows"
+    assert "videos-state-toolbar" in _js(), "the script no longer fills the toolbar slot"
+
+
+def test_the_script_rewrites_the_count_and_explains_an_empty_page():
+    """A page whose 48 cards the filters hid still read "Showing 48 of 1858 videos" (T-220)."""
+    js = _js()
+
+    assert 'document.getElementById("wt-video-shown")' in js and 'document.getElementById("wt-video-shown-verb")' in js, "the script no longer rewrites the count"
+    assert "wt-video-hidden-note" in js, "the count line no longer says how many cards are hidden and by what"
+    assert 'id="wt-video-empty-notice"' in js and "wt-video-empty-notice" in js, "no notice for a page left empty"
+    assert "Quitar «" in js, "the notice offers no way to lift the filters"
+    assert "están ocultos" in js and "está oculto" in js, "the notice does not say why the page is empty"
+    assert "wt-video-filter-btn" in js and "wt-video-hide-seen-btn" in js, "the toggles changed id"
+
+
+def test_the_script_names_the_filters_in_spanish_and_says_what_they_do():
+    """With the seen filter on, its button read "Mostrando vistos (N)": it hides them (T-220)."""
+    js = _js()
+
+    assert "Ocultando vistos" in js and "Ocultar vistos" in js and "Solo ver más tarde" in js and "Ver más tarde" in js
+    for english in ("Mostrando vistos", "Showing", "Watch later", "Hide seen", "Showing seen"):
+        assert english not in js, english
+
+
+def test_the_script_counts_the_new_cards_it_left_visible():
+    """A card the filters hide is not a new video the visitor can see."""
+    js = _js()
+
+    badge_loop = js[js.index("function applyNewBadges()") : js.index("/* ---- Seen / watch-later state")]
+    assert badge_loop.index("if (!isShown(card)) return;") < badge_loop.index("fresh++;"), "hidden cards are counted as new"
+    assert "wt-video-has-new" in js and "counts.style" not in js, "the count is coloured by an inline style the sheets outrank"
+
+
+def test_the_script_judges_each_card_again_on_every_pass():
+    """Dash reuses a card's element for the video that takes its place when the page changes: a verdict kept on the element badged the newcomer with the video it replaced (12 NUEVO over 5 new ones, after a search)."""
+    js = _js()
+    badge_loop = js[js.index("function applyNewBadges()") : js.index("/* ---- Seen / watch-later state")]
+
+    assert "dataset.wtNew" not in js, "a card is badged by a verdict kept on its element"
+    assert "isNewCard(card)" in badge_loop and "pill.remove()" in badge_loop, "a badge is neither judged again nor taken off a card that is no longer new"
+
+
+def test_the_count_line_separates_its_parts_with_spaces():
+    """The verb and the number are spans: without spaces of their own between them the line reads "Se muestran48de 150" as text, copied or read aloud."""
+    from src.web.dashboard.components.videos_tab import _count_line
+
+    line = _count_line(48, 1858, "de los temas principales", None, "all")
+
+    assert [node if isinstance(node, str) else node.id for node in line.children] == ["wt-video-shown-verb", " ", "wt-video-shown", " ", "de 1858 vídeos de los temas principales"]
+
+
+def test_the_hidden_count_is_set_off_by_a_space_not_only_by_a_margin():
+    """What the script appends to the count line reads the same as text as it does on screen."""
+    js = _js()
+
+    assert 'setText(note, " (" + hidden' in js
+    assert 'note.className = "mx-1"' not in js
+
+
+def test_the_script_hides_the_grid_cell_of_a_filtered_card():
+    """The card sits in the column Dash draws around it. Hidden alone it left an empty slot where it stood: three seen videos tore three holes in the page."""
+    js = _js()
+
+    assert "cellOf(card).style.display = show" in js and 'return cellOf(card).style.display !== "none";' in js
+    assert "card.style.display = show" not in js, "the card is hidden inside a cell that stays"
+
+
+def test_the_script_keeps_the_marks_the_stylesheet_fills():
+    """The toggle that is on is marked by a class and a state, which `videos.css` fills: inline styles lose to the sheets."""
+    js = _js()
+    css = _CSS_PATH.read_text(encoding="utf-8")
+
+    assert 'classList.toggle("wt-video-active", on)' in js
+    assert 'setAttribute("aria-pressed", on ? "true" : "false")' in js
+    assert "wt-video-active" in css and 'aria-pressed="true"' in css
+    assert "!important" in css, "the fill of the active toggle is not !important: the blanket rules of the other sheets win"
