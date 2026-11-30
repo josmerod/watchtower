@@ -507,11 +507,11 @@ def _cell_slot(index: int) -> tuple[float, int]:
 
 
 def _label_sides(offsets: Sequence[float]) -> list[str]:
-    """The side of its bubble that the name of every seat goes to, in the order the offsets come.
+    """The side of its bubble that the name of every seat starts on, in the order the offsets come.
 
     Left to right, below, above, below: neighbours in a row are a quarter of a column apart and their names are
     20 to 90 px wide, so with every name under its bubble they ran into one another (T-202). On alternate sides
-    of the bubbles, two names share a band only two seats apart.
+    of the bubbles, two names share a band only two seats apart. ``_name_sides`` then moves the ones that meet.
     """
     sides = [""] * len(offsets)
     for rank, seat in enumerate(sorted(range(len(offsets)), key=offsets.__getitem__)):
@@ -524,6 +524,114 @@ def _label_sides(offsets: Sequence[float]) -> list[str]:
 _PLOT_HEIGHT = 560 - 30 - 40
 _NAME_ROOM = 22  # px from the edge of a bubble to the far side of its name: Plotly's gap, the 13 px line, and two to spare
 _EDGE_PAD = 0.3  # axis units of air around the outermost bubble when no name hangs towards that edge
+
+# Where Plotly draws a name around its bubble, in pixels, with the 11 px font of the plot: a line 13 px high, 8 px above
+# the top of the bubble and 4 px under its bottom. Measured in a browser on the radar itself (T-202).
+_NAME_HEIGHT, _NAME_ABOVE, _NAME_BELOW = 13, 8, 4
+# The width of a character in thousandths of an em, after Arial. The plot asks for Open Sans first: where it is
+# installed it draws a tenth wider than Arial, so every name is counted a quarter wider than Arial draws it and the
+# room it is given covers both fonts.
+_CHAR_EM = {
+    " ": 278,
+    "a": 556,
+    "b": 556,
+    "c": 500,
+    "d": 556,
+    "e": 556,
+    "f": 278,
+    "g": 556,
+    "h": 556,
+    "i": 222,
+    "j": 222,
+    "k": 500,
+    "l": 222,
+    "m": 833,
+    "n": 556,
+    "o": 556,
+    "p": 556,
+    "q": 556,
+    "r": 333,
+    "s": 500,
+    "t": 278,
+    "u": 556,
+    "v": 500,
+    "w": 722,
+    "x": 500,
+    "y": 500,
+    "z": 500,
+}
+_NAME_SCALE = 1.23
+# A column of the plot is this wide on a screen about 1000 px across, the narrowest desktop the names are kept apart
+# for: on a wider one they only get more room.
+_COLUMN_PX = 200
+_NAME_CLEARANCE = 7  # px of air between two names: rows are 92 px apart, so 6 is the most two big bubbles leave between a name under the upper one and a name over the lower one
+_BUBBLE_CLEARANCE = 2  # px of air between a name and a bubble: it must not touch the disc, and a name close to it reads all the same
+_OTHER = {"top": "bottom", "bottom": "top"}
+
+
+def _name_width(name: str) -> float:
+    """How wide a name comes out in pixels, on the wide side."""
+    return sum(_CHAR_EM.get(character, 556) for character in name) * 11 / 1000 * _NAME_SCALE
+
+
+def _name_box(bubble: tuple[float, float, float, str], side: str, unit_px: float) -> tuple[float, float, float, float]:
+    """Where the name of a bubble lands: (left, top, right, bottom) in pixels, from the top left of the plot.
+
+    ``bubble`` is (x in axis units, y in axis units, radius in px, name) and ``unit_px`` how many pixels a ring is
+    high once the axes are set.
+    """
+    x, y, radius, name = bubble
+    half, centre_x, centre_y = _name_width(name) / 2, x * _COLUMN_PX, -y * unit_px
+    if side == "top":
+        return centre_x - half, centre_y - radius - _NAME_ABOVE - _NAME_HEIGHT, centre_x + half, centre_y - radius - _NAME_ABOVE
+    return centre_x - half, centre_y + radius + _NAME_BELOW, centre_x + half, centre_y + radius + _NAME_BELOW + _NAME_HEIGHT
+
+
+def _overlap(first: tuple[float, float, float, float], second: tuple[float, float, float, float], air: float = _NAME_CLEARANCE) -> float:
+    """The area two boxes share once each has grown by half the air they must keep."""
+    width = min(first[2], second[2]) - max(first[0], second[0]) + air
+    height = min(first[3], second[3]) - max(first[1], second[1]) + air
+    return width * height if width > 0 and height > 0 else 0.0
+
+
+def _overlap_circle(box: tuple[float, float, float, float], bubble: tuple[float, float, float, str], unit_px: float, air: float = _BUBBLE_CLEARANCE) -> float:
+    """How far a box reaches into a bubble drawn as the circle it is: the depth squared, or nothing when it clears it."""
+    x, y, radius, _ = bubble
+    centre_x, centre_y = x * _COLUMN_PX, -y * unit_px
+    depth = radius + air - math.hypot(min(max(centre_x, box[0]), box[2]) - centre_x, min(max(centre_y, box[1]), box[3]) - centre_y)
+    return depth * depth if depth > 0 else 0.0
+
+
+def _name_sides(bubbles: list[tuple[float, float, float, str]], preferred: list[str], unit_px: float) -> list[str]:
+    """The side of its bubble that every name ends on: the one its row gives it when nothing meets, the other otherwise (T-202).
+
+    Every name starts under or over its bubble as its row says. From there the name that meets another name, or
+    another bubble, on that side changes sides, the one that meets most first, for as long as a change takes
+    something away. Leaving the row costs a coin, so a row keeps its pattern when both sides are clear and the
+    figure is the same from one render to the next. What meets is measured as area: a name over a bubble counts
+    twice, since it is harder to read there. When no side is clear the names meet as little as they can.
+    """
+    sides = list(preferred)
+
+    def clash(index: int, side: str) -> float:
+        box = _name_box(bubbles[index], side, unit_px)
+        return sum(_overlap(box, _name_box(other, sides[rank], unit_px)) + 2 * _overlap_circle(box, other, unit_px) for rank, other in enumerate(bubbles) if rank != index)
+
+    for _ in range(2 * len(bubbles)):
+        gains = [(clash(index, sides[index]) - clash(index, _OTHER[sides[index]]) - 1.0, index) for index in range(len(bubbles))]
+        gain, index = max(gains, key=lambda pair: (pair[0], -pair[1]))  # ties go to the first seat
+        if gain <= 1e-9:
+            break
+        sides[index] = _OTHER[sides[index]]
+    return sides
+
+
+def _axis_range(bubbles: list[tuple[float, float, float, str]], sides: list[str], lowest: float, highest: float) -> list[float]:
+    """The y axis, from under the lowest name to over the highest: each end keeps room for the widest reach towards it."""
+    span = highest - lowest
+    up = max((radius + _NAME_ROOM for (_, y, radius, _), side in zip(bubbles, sides, strict=True) if y == highest and side == "top"), default=0.0)
+    down = max((radius + _NAME_ROOM for (_, y, radius, _), side in zip(bubbles, sides, strict=True) if y == lowest and side == "bottom"), default=0.0)
+    return [lowest - _edge_pad(down, span), highest + _edge_pad(up, span)]
 
 
 def _edge_pad(reach: float, span: float) -> float:
@@ -595,13 +703,13 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
         fig.update_layout(**DARK_FIGURE, xaxis={"visible": False}, yaxis={"visible": False})
         return fig
 
-    bubbles: list[tuple[float, float, str]] = []  # (y, radius in px, side its name hangs to) of every bubble
+    cells: list[tuple[str, list[dict[str, Any]], list[tuple[float, float]], list[float], list[str]]] = []
     for column, quadrant in enumerate(_QUADRANT_ORDER):
         subset = [r for r in records if r["quadrant"] == quadrant]
         if not subset:
             continue
         spots = []
-        rows: dict[float, list[int]] = {}  # the bubbles of each row of the column: their names take alternate sides
+        rows: dict[float, list[int]] = {}  # the bubbles of each row of the column: their names start on alternate sides
         taken: dict[str, int] = {}  # slots used per ring: a column holds one cell per ring
         for index, record in enumerate(subset):
             slot = taken[record["ring"]] = taken.get(record["ring"], -1) + 1
@@ -609,14 +717,33 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
             side = -1 if record["ring"] == "Assess" else 1  # Assess is the bottom ring: its room is below it
             spots.append((column + dx, _RING_ROW[record["ring"]] + side * rows_away * _ROW_STEP))
             rows.setdefault(spots[-1][1], []).append(index)
-        positions = ["bottom center"] * len(subset)
+        preferred = ["bottom center"] * len(subset)
         for members in rows.values():
             for index, name_side in zip(members, _label_sides([spots[index][0] for index in members]), strict=True):
-                positions[index] = f"{name_side} center"
+                preferred[index] = f"{name_side} center"
         sizes = [min(48, 10 + 9 * math.sqrt(r["mentions"])) for r in subset]
-        bubbles += [(y, size / 2, position.split(" ")[0]) for (_, y), size, position in zip(spots, sizes, positions, strict=True)]
+        cells.append((quadrant, subset, spots, sizes, preferred))
         lowest = min(lowest, min(y for _, y in spots))
         highest = max(highest, max(y for _, y in spots))
+
+    # The sides are chosen on the axes the rows ask for, then again if the axes moved: a ring gets fewer pixels
+    # when an axis widens, and so does the air between two rows.
+    bubbles = [(x, y, size / 2, record["tech"]) for _, subset, spots, sizes, _ in cells for (x, y), size, record in zip(spots, sizes, subset, strict=True)]
+    preferred = [position.split(" ")[0] for *_, positions in cells for position in positions]
+    axis = _axis_range(bubbles, preferred, lowest, highest)
+    sides = list(preferred)
+    for _ in range(2):
+        sides = _name_sides(bubbles, preferred, _PLOT_HEIGHT / (axis[1] - axis[0]))
+        wider = _axis_range(bubbles, sides, lowest, highest)
+        settled = (wider[1] - wider[0] - (axis[1] - axis[0])) < 0.02 * (axis[1] - axis[0])
+        axis = wider
+        if settled:
+            break
+
+    first = 0
+    for quadrant, subset, spots, sizes, _ in cells:
+        positions = [f"{side} center" for side in sides[first : first + len(subset)]]
+        first += len(subset)
         fig.add_trace(
             go.Scatter(
                 x=[x for x, _ in spots],
@@ -640,18 +767,13 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
             )
         )
 
-    # Names above the outermost bubbles hang towards the top of the plot: each end keeps room for the widest reach.
-    span = highest - lowest
-    up = max((radius + _NAME_ROOM for y, radius, name_side in bubbles if y == highest and name_side == "top"), default=0.0)
-    down = max((radius + _NAME_ROOM for y, radius, name_side in bubbles if y == lowest and name_side == "bottom"), default=0.0)
-
     # Numeric axes under the names: a category axis has no room for a bubble beside its category.
     fig.update_layout(
         **DARK_FIGURE,
         xaxis_title="Cuadrante",
         yaxis_title="Anillo (madurez estimada por menciones)",
         xaxis={"tickvals": list(range(len(_QUADRANT_ORDER))), "ticktext": _QUADRANT_ORDER, "range": [-0.5, len(_QUADRANT_ORDER) - 0.5], "gridcolor": "rgba(204, 214, 240, 0.10)"},
-        yaxis={"tickvals": list(_RING_ROW.values()), "ticktext": list(_RING_ROW), "range": [lowest - _edge_pad(down, span), highest + _edge_pad(up, span)], "gridcolor": "rgba(204, 214, 240, 0.22)"},
+        yaxis={"tickvals": list(_RING_ROW.values()), "ticktext": list(_RING_ROW), "range": axis, "gridcolor": "rgba(204, 214, 240, 0.22)"},
         height=560,
         showlegend=False,  # the colour is the number of sources, and the column already names the quadrant
         margin={"l": 60, "r": 70, "t": 30, "b": 40},
