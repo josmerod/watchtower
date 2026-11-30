@@ -28,10 +28,20 @@ What it does not give:
 
 The site sits behind Cloudflare. A blocked, empty or changed answer leaves the
 last good file in place: the run logs a warning and exits 0, and the freshness
-watcher reports the file as stale after a day without a rewrite.
+watcher reports the file as stale after a day without a rewrite. Every ranking's
+file is rewritten on each run whatever the cadence the site republishes it at,
+so the same day-old rule tells a period that stopped being fetched.
 
-Only the daily ranking is fetched (``FETCH_PERIODS``); the parser reads the
-four periods. Feeds the "Trendshift" subtab of Knowledge Garden (T-134).
+Adult content stays out of the garden (T-224). An entry whose ``owner/repo``
+or topic tags carry a marker of ``ADULT_MARKERS`` or a whole word of
+``ADULT_WORDS`` is left out before anything is stored. A page lists exactly the
+top 25, so a ranking with an excluded repository keeps fewer than 25 and the
+position stays empty: nothing takes its place. Each run logs how many were left
+out of each ranking, and their names at DEBUG only.
+
+The daily, weekly and monthly rankings are fetched (``FETCH_PERIODS``), one
+request each; the parser reads the four periods. Feeds the "Trendshift" subtab
+of Knowledge Garden (T-134, T-224).
 
 Usage:
     uv run python -m src.etl.github.trendshift_etl
@@ -66,12 +76,23 @@ GITHUB_BASE_URL = "https://github.com"
 # Path of each period's ranking on the site.
 TRENDSHIFT_PERIOD_PATHS: dict[TrendshiftPeriod, str] = {"daily": "/", "weekly": "/weekly", "monthly": "/monthly", "yearly": "/yearly"}
 
-# Periods fetched in production: one request per period and per cycle.
-FETCH_PERIODS: tuple[TrendshiftPeriod, ...] = ("daily",)
+# Periods fetched in production: one request per period and per cycle, so a run
+# costs three requests and the two pauses between them. A page lists one
+# ranking of 25 repositories, never more.
+FETCH_PERIODS: tuple[TrendshiftPeriod, ...] = ("daily", "weekly", "monthly")
 
 REQUEST_TIMEOUT_SECONDS = 30
 # Between two period pages, so a cycle with several periods stays polite.
 REQUEST_DELAY_SECONDS = 2.0
+
+# Adult content stays out of the garden (T-224). Both lists are read without regard to case, on
+# "owner/repo" and on every name a topic tag of the source carries. A marker is a substring: wherever
+# it appears the repository is about adult content, a detector of it included. A word has to stand
+# alone between punctuation: "sex" as a substring would take "sexpdata" and "Sussex" with it.
+ADULT_MARKERS: tuple[str, ...] = ("hentai", "porn", "nsfw", "erotic", "onlyfans", "rule34", "lewd")
+ADULT_WORDS: frozenset[str] = frozenset({"xxx", "sex", "sexy", "nude", "nudes", "adult"})
+# Runs of letters and digits: the words of a name, "ai-sex_chat" giving "ai", "sex" and "chat".
+_NAME_WORDS = re.compile(r"[^\W_]+")
 
 # Start of the inline scripts that carry the React Server Components payload.
 _FLIGHT_PUSH = "self.__next_f.push([1,"
@@ -175,6 +196,49 @@ def _strings(items: Iterable[Any]) -> list[str]:
         if text and text not in values:
             values.append(text)
     return values
+
+
+def adult_marker(text: str) -> str | None:
+    """The first blocked term ``text`` carries, or ``None``: a marker of ``ADULT_MARKERS`` or a word of ``ADULT_WORDS``."""
+    folded = text.casefold()
+    return next((marker for marker in ADULT_MARKERS if marker in folded), None) or next((word for word in _NAME_WORDS.findall(folded) if word in ADULT_WORDS), None)
+
+
+def adult_reason(entry: dict[str, Any]) -> str | None:
+    """Why an entry is adult content, or ``None`` when nothing of it says so.
+
+    ``owner/repo`` is read, then the name, the slug and the display name of
+    each topic tag of the source. The description is not: it is prose, and the
+    blocklist is two lists of terms.
+    """
+    marker = adult_marker(_text(entry.get("full_name")))
+    if marker:
+        return f"its name carries {marker!r}"
+    tags = entry.get("tags")
+    for tag in tags if isinstance(tags, list) else []:
+        if isinstance(tag, dict):
+            marker = next((found for found in (adult_marker(_text(tag.get(field))) for field in ("name", "slug", "display_name")) if found), None)
+            if marker:
+                return f"its topic carries {marker!r}"
+    return None
+
+
+def exclude_adult_entries(entries: list[dict[str, Any]], period: TrendshiftPeriod) -> list[dict[str, Any]]:
+    """The entries that are not adult content, in their order; logs how many went and, at DEBUG, which.
+
+    Args:
+        entries: Entries as ``parse_trendshift_page`` returns them.
+        period: The ranking they come from, for the log lines.
+
+    Returns:
+        The entries whose ``adult_reason`` is ``None``.
+    """
+    reasons = [(entry, adult_reason(entry)) for entry in entries]
+    for entry, reason in reasons:
+        if reason:
+            logger.debug(f"Left out of the trendshift.io {period} ranking, {reason}: {entry.get('full_name')}")
+    logger.info(f"Excluded {sum(1 for _, reason in reasons if reason)} adult repositories from the trendshift.io {period} ranking")
+    return [entry for entry, reason in reasons if not reason]
 
 
 def _display_names(items: Any) -> list[str]:
@@ -322,8 +386,10 @@ def latest_path(output_dir: str | Path, period: TrendshiftPeriod) -> Path:
 def load_first_seen(paths: list[Path]) -> dict[str, datetime]:
     """``full name -> first_seen`` read from previous files.
 
-    A missing file contributes nothing. A broken one contributes nothing
-    either, with a warning: its repositories are then dated as detected now.
+    A repository on several files keeps its oldest sighting: it is one list
+    of first detections per repository, not one per ranking. A missing file
+    contributes nothing. A broken one contributes nothing either, with a
+    warning: its repositories are then dated as detected now.
     """
     stamps: dict[str, datetime] = {}
     for path in paths:
@@ -342,7 +408,7 @@ def load_first_seen(paths: list[Path]) -> dict[str, datetime]:
                 continue
             full_name, stamp = record.get("full_name"), _datetime_or_none(record.get("first_seen"))
             if isinstance(full_name, str) and full_name and stamp:
-                stamps.setdefault(full_name, stamp)
+                stamps[full_name] = min(stamps.get(full_name, stamp), stamp)
     return stamps
 
 
@@ -385,10 +451,14 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
 
     Returns:
         Repositories written per period. A 0 means the source gave nothing
-        usable and the previous file was left in place.
+        usable, or nothing that is not adult content, and the previous file
+        was left in place.
     """
     folder = Path(output_dir) if output_dir is not None else Path(get_project_root()) / "data" / "github"
     snapshot_at = now or datetime.now(timezone.utc)
+    # Every previous file is read before the first one is rewritten: a repository that leaves one
+    # ranking for another in this run keeps the sighting of the file that is about to go.
+    stamps = load_first_seen([latest_path(folder, name) for name in periods])
     written: dict[str, int] = {}
     for index, period in enumerate(periods):
         if index:
@@ -399,7 +469,12 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
             logger.warning(f"No usable {period} ranking from trendshift.io: {latest.name} is left as it was")
             written[period] = 0
             continue
-        records = build_records(entries, period, snapshot_at=snapshot_at, first_seen=load_first_seen([latest_path(folder, name) for name in periods]))
+        entries = exclude_adult_entries(entries, period)
+        if not entries:
+            logger.warning(f"Every repository of the trendshift.io {period} ranking is excluded by the adult blocklist: {latest.name} is left as it was")
+            written[period] = 0
+            continue
+        records = build_records(entries, period, snapshot_at=snapshot_at, first_seen=stamps)
         save_trendshift(records, period, folder, now=snapshot_at)
         written[period] = len(records)
         empty = empty_field_counts(records)

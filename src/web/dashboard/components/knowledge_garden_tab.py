@@ -35,6 +35,7 @@ from src.web.dashboard.search_utils import (
     filter_content,
     highlight_segments,
 )
+from src.web.dashboard.utils import clicked_prop  # Trendshift (T-224): which period button was clicked
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,9 @@ KNOWLEDGE_TAB_DEFINITIONS: list[dict[str, Any]] = [
     {"label": "HypeURLs", "keys": "hypeurls", "id": "hypeurls"},
     {"label": "Open Source", "keys": ["opensource", "reddit_opensource"], "id": "opensource"},
     {"label": "Substack", "keys": "substack", "id": "substack"},
-    {"label": "Trendshift", "keys": "trendshift", "id": "trendshift"},
+    # T-224: "periods" maps each period button of the Trendshift subtab to its source; "keys" is the daily ranking,
+    # the one on screen when the subtab opens.
+    {"label": "Trendshift", "keys": "trendshift", "id": "trendshift", "periods": {"daily": "trendshift", "weekly": "trendshift_weekly", "monthly": "trendshift_monthly"}},
     {"label": "RSS Feeds", "keys": "rss_feeds", "id": "rss_feeds"},
 ]
 
@@ -717,6 +720,9 @@ def _kg_controller_plan(triggered_id, activated, current_page, current_view, sea
         return page, view, True
     if triggered_id == f"{search_id}-view-toggle":
         return page, ("cards" if view == "list" else "list"), False
+    # Trendshift (T-224): a click on another of its periods, from the first page and in the view on screen.
+    if isinstance(triggered_id, str) and triggered_id.startswith(f"{search_id}-period-"):
+        return 1, view, False
     if triggered_id == search_id:
         return 1, view, False  # a new search term restarts from the first page
     return None
@@ -748,6 +754,141 @@ def toggle_saved_item(request: Any) -> tuple[Any, Any]:
     return _render_saved_subtab().children, f"{request.get('n')}|{h}|{int(saved)}"
 
 
+# --- Trendshift: one source per period (T-224) ---
+# The subtab has period buttons in front of its search box, one per ranking trendshift.io
+# publishes a file for. They are inputs of its controller, so that controller is registered
+# apart from the loop of ``register_knowledge_garden_callbacks``: Dash hands a callback its
+# values by position, inputs first, and the other subtabs' controllers take no period.
+# A click on the period on screen changes nothing: the rows stay. A click on another period
+# rebuilds the table from that ranking's file, from its first page and in the view on screen.
+# Every other control keeps the period, which a store holds and the controller reads as a state.
+_KG_PERIOD_STORE = "-period"
+_KG_PERIOD_BUTTON = "-period-"
+
+
+def _kg_has_periods(tab_def: dict[str, Any]) -> bool:
+    """Whether a subtab definition maps periods to source keys (its ``"periods"``)."""
+    return bool(tab_def.get("periods"))
+
+
+def _kg_period_buttons(tab_def: dict[str, Any]) -> dbc.ButtonGroup | None:
+    """The period buttons of a subtab that has periods, the first one filled; ``None`` for every other subtab.
+
+    A button's id ends in ``-period-<period>``: the controller reads the period off the id of the button that fired.
+    """
+    periods: dict[str, str] = tab_def.get("periods") or {}
+    if not periods:
+        return None
+    prefix = f"{_knowledge_search_id(tab_def)}{_KG_PERIOD_BUTTON}"
+    return dbc.ButtonGroup([dbc.Button(period.capitalize(), id=f"{prefix}{period}", color="primary" if index == 0 else "secondary", size="sm", n_clicks=0) for index, period in enumerate(periods)], size="sm")
+
+
+def _kg_add_period_selector(content: html.Div, tab_def: dict[str, Any]) -> None:
+    """Give a subtab that has periods its period buttons and the store that holds the period on screen.
+
+    Does nothing for every other subtab. ``content`` is what ``create_knowledge_source_tab_content`` returned.
+    """
+    buttons = _kg_period_buttons(tab_def)
+    if buttons is None:
+        return
+    (toolbar,) = [child for child in content.children if isinstance(child, dbc.Row)]
+    # On its own row below ``md``, where the search box needs the whole width.
+    toolbar.children.insert(0, dbc.Col(buttons, xs=12, md="auto", className="mb-2 mb-md-0"))
+    content.children.append(dcc.Store(id=f"{_knowledge_search_id(tab_def)}{_KG_PERIOD_STORE}", data=next(iter(tab_def["periods"]))))
+
+
+def _kg_period_of(component_id: Any, search_id: str) -> str | None:
+    """The period a component id names when it is one of the subtab's period buttons; ``None`` for anything else."""
+    if not isinstance(component_id, str):
+        return None
+    prefix = f"{search_id}{_KG_PERIOD_BUTTON}"
+    return component_id.removeprefix(prefix) if component_id.startswith(prefix) else None
+
+
+def _register_period_subtab_callbacks(app, tab_def: dict[str, Any]) -> None:
+    """The controller and the clear button of a subtab that has period buttons (Trendshift, T-224).
+
+    The controller has the outputs and the decisions of the one the loop of
+    ``register_knowledge_garden_callbacks`` gives every other subtab, and one output more
+    per button and one for the store: the period on screen.
+    """
+    search_id = _knowledge_search_id(tab_def)
+    label = tab_def["label"]
+    periods: dict[str, str] = tab_def["periods"]
+    buttons = [f"{search_id}{_KG_PERIOD_BUTTON}{period}" for period in periods]
+    store = f"{search_id}{_KG_PERIOD_STORE}"
+    idle = (dash.no_update,) * (8 + len(buttons))
+
+    @app.callback(
+        [
+            Output(f"{search_id}-results", "children"),
+            Output(f"{search_id}-page", "data"),
+            Output(f"{search_id}-view", "data"),
+            Output(f"{search_id}-view-toggle", "children"),
+            Output(f"{search_id}-page-info", "children"),
+            Output(f"{search_id}-prev", "disabled"),
+            Output(f"{search_id}-next", "disabled"),
+            # The period on screen: the store every other control reads it from, and the fill of each button.
+            Output(store, "data"),
+            *[Output(button, "color") for button in buttons],
+        ],
+        [
+            Input(search_id, "value"),
+            Input(f"{search_id}-prev", "n_clicks"),
+            Input(f"{search_id}-next", "n_clicks"),
+            Input(f"{search_id}-refresh", "n_clicks"),
+            Input(f"{search_id}-view-toggle", "n_clicks"),
+            Input(f"{search_id}-activate", "data"),
+            *[Input(button, "n_clicks") for button in buttons],
+        ],
+        [State(f"{search_id}-page", "data"), State(f"{search_id}-view", "data"), State(store, "data")],
+        prevent_initial_call=True,
+    )
+    def update_period_controller(search_term, _prev, _next, _refresh, _view_toggle, activated, *clicked_then_state, label=label, periods=periods, search_id=search_id, idle=idle):
+        current_page, current_view, period = clicked_then_state[-3:]
+        try:
+            on_screen = period if period in periods else next(iter(periods))
+            clicked = _kg_period_of(dash.ctx.triggered_id, search_id)
+            if clicked and clicked_prop() is None:
+                return idle  # a period button Dash inserted or rendered again, not one anybody clicked
+            if clicked and clicked == on_screen:
+                return idle  # the period on screen was clicked again: the rows are the right ones already
+            if clicked and clicked not in periods:
+                return idle  # not one of its buttons: a page kept open from before the list of periods changed
+            plan = _kg_controller_plan(dash.ctx.triggered_id, activated, current_page, current_view, search_id)
+            if plan is None:
+                return idle
+            page, view, force_refresh = plan
+            if force_refresh:
+                get_all_knowledge_data(force_refresh=True)
+            on_screen = clicked or on_screen
+            source = periods[on_screen]
+            built = _knowledge_view(source, search_term=(search_term or "").strip(), display_name=KNOWLEDGE_SOURCES_CONFIG[source]["name"], page=page, view=view)
+            return (
+                built["content"],
+                built["page"],
+                view,
+                KG_VIEW_TOGGLE_LABELS[view],
+                _page_info(built),
+                built["page"] <= 1,
+                built["page"] >= built["total_pages"],
+                on_screen,
+                *("primary" if name == on_screen else "secondary" for name in periods),
+            )
+        except Exception as e:
+            logger.error(f"Error in knowledge controller for {label}: {e}")
+            return dbc.Alert(f"Error searching: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
+
+    @app.callback(
+        Output(search_id, "value", allow_duplicate=True),
+        Input(f"{search_id}-clear", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def clear_period_subtab_search(n_clicks):
+        """The clear button of the search box, as every other subtab has it."""
+        return "" if n_clicks else dash.no_update
+
+
 def register_knowledge_garden_callbacks(app):
     """Register the subtab controllers, the dispatcher that activates a subtab and the star toggle.
 
@@ -761,6 +902,11 @@ def register_knowledge_garden_callbacks(app):
         search_id = _knowledge_search_id(tab_def)
         keys = tab_def["keys"]
         label = tab_def["label"]
+
+        # Trendshift (T-224): a subtab with period buttons gets its controller, which takes them as inputs, and its clear button from there.
+        if _kg_has_periods(tab_def):
+            _register_period_subtab_callbacks(app, tab_def)
+            continue
 
         @app.callback(
             [
@@ -918,6 +1064,7 @@ def render_knowledge_garden_tab():
     for tab_def in tab_definitions:
         tab_id = _knowledge_tab_id(tab_def)
         content = create_knowledge_source_tab_content(tab_def["keys"], combined_name=tab_def["label"])
+        _kg_add_period_selector(content, tab_def)  # Trendshift (T-224): its period buttons and store; nothing for any other subtab
         tabs_children.append(
             dbc.Tab(
                 label=tab_def["label"],

@@ -203,6 +203,15 @@ KNOWLEDGE_SOURCES_CONFIG = {
         "path": get_data_path("github", "trendshift_daily_latest.json"),
         "name": "Trendshift",
     },
+    # T-224: the weekly and monthly rankings, one key per period; the Trendshift subtab switches between the three.
+    "trendshift_weekly": {
+        "path": get_data_path("github", "trendshift_weekly_latest.json"),
+        "name": "Trendshift (weekly)",
+    },
+    "trendshift_monthly": {
+        "path": get_data_path("github", "trendshift_monthly_latest.json"),
+        "name": "Trendshift (monthly)",
+    },
     "rss_feeds": {
         "path": get_data_path("rss_feeds", "output", "latest.json"),
         "name": "RSS Feeds",
