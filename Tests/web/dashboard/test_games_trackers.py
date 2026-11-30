@@ -27,6 +27,7 @@ from src.etl.games import exchange_rates as rates
 from src.etl.games import games_get_eshop_jp as eshop
 from src.etl.games import games_get_fanatical as fanatical
 from src.etl.games import games_get_gift_cards as gift_cards
+from src.etl.games import games_get_isthereanydeal_api as itad
 from src.etl.games import games_get_key_shops as key_shops
 from src.etl.games import games_tracker_common as trackers
 from src.web.dashboard.components import games_tab
@@ -77,6 +78,11 @@ def _key_shop_records() -> list[dict]:
 def _fanatical_records() -> list[dict]:
     """The deals the Fanatical ETL builds from its saved answer (written by hand from the API's Swagger: no key exists)."""
     return trackers.stamp_records(fanatical.build_records(json.loads(_fixture("fanatical_products.json"))), "deal_id", [], NOW)
+
+
+def _itad_records() -> list[dict]:
+    """The deals the IsThereAnyDeal ETL builds from its saved answer (written by hand from the API's documented example)."""
+    return trackers.stamp_records(itad.build_records(json.loads(_fixture("isthereanydeal_deals.json"))["list"]), "deal_id", [], NOW)
 
 
 def _gift_card_records() -> list[dict]:
@@ -578,6 +584,56 @@ def test_the_filters_of_the_key_shops_reach_every_source(root) -> None:
     content = response[f"{ident}-content"]["children"]
     assert _shown(content[0]) == ["1 of 8 deals · on Nintendo Switch · best discount first"]
     assert [row[:2] for row in _rows(_of_type(content[1], "Table")[0])] == [["Puzzle Quest Collection", "Fanatical"]]
+
+
+def test_the_deals_is_there_anydeal_compares_join_the_table_and_it_gets_the_credit(root) -> None:
+    """Its terms ask for a link back: the note gives one as soon as its prices are on screen."""
+    (root / "fanatical_deals.json").write_text(json.dumps(_fanatical_records(), ensure_ascii=False), encoding="utf-8")
+    (root / "isthereanydeal_deals.json").write_text(json.dumps(_itad_records(), ensure_ascii=False), encoding="utf-8")
+
+    response = _open(_app(), "key_shops", **_any_discount("key_shops"))
+    content = response[f"{_ident('key_shops')}-content"]["children"]
+
+    assert _shown(content[0]) == ["13 deals · best discount first"]  # 3 of Instant Gaming, 5 of Fanatical, 5 of the stores IsThereAnyDeal compares
+    assert [tuple(row[i] for i in (0, 1, 7, 8)) for row in _rows(_of_type(content[1], "Table")[0])] == [  # title, shop, discount, ends
+        ("Cosmic Voyager Bundle", "Fanatical", "93%", "2026-12-01"),
+        ("Syberia 2", "Instant Gaming", "92%", "2026-11-28"),
+        ("Shadow of the Tomb Raider: Definitive Edition", "GOG", "90%", "N/A"),  # the API states no end for this one
+        ("EA Sports FC 25", "GreenManGaming", "87%", "2026-12-01"),
+        ("EA Sports FC 24 - 12000 FC Points", "Instant Gaming", "84%", "2026-11-28"),
+        ("Celeste", "Steam", "80%", "2026-12-05"),
+        ("Train Sim World 4: Special Edition", "Fanatical", "75%", "2026-12-05"),
+        ("Puzzle Quest Collection", "Fanatical", "70%", "2026-12-04"),
+        ("Open Roads", "Fanatical", "60%", "2026-12-08"),
+        ("Little Nightmares III Deluxe Edition", "Instant Gaming", "58%", "2026-11-28"),
+        ("Stardew Valley", "Humble Store", "42%", "2026-12-08"),
+        ("Cyberpunk 2077: Phantom Liberty", "Epic Game Store", "33%", "2026-12-10"),
+        ("Football Manager 2023", "Fanatical", "12%", "2026-12-08"),
+    ]
+    assert _shown(content[2]) == [
+        "On screen: Instant Gaming (the selection of the day), Fanatical (the deals on trend), the stores IsThereAnyDeal compares. ",
+        KEY_SHOP_NOTE[1],
+        KEY_SHOP_NOTE[2],
+        " Prices compared by ",
+        "IsThereAnyDeal",
+        ".",
+    ]
+    assert _links(content[2]) == ["https://isthereanydeal.com"]
+    assert {f"https://itad.link/018d9386-0000-7319-8ecc-0000000000b{n}/" for n in (1, 3, 4, 5, 6)} <= set(_links(content[1]))  # the links as the API gives them
+    assert "historyLow" not in json.dumps(_itad_records()) and "flag" not in json.dumps(_itad_records())  # and no "historic low" of its own reaches the table
+
+
+def test_itad_alone_still_shows_the_subtab_and_the_credit(tmp_path, monkeypatch) -> None:
+    _only_tracker_file(tmp_path, monkeypatch)
+    (tmp_path / "isthereanydeal_deals.json").write_text(json.dumps(_itad_records(), ensure_ascii=False), encoding="utf-8")
+    ident = _ident("key_shops")
+
+    assert "games-sub-tabs" in _ids(games_tab.render_games_tab())
+    content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
+
+    assert _shown(content[0]) == ["5 deals · best discount first"]
+    assert _shown(content[2])[:1] == ["On screen: the stores IsThereAnyDeal compares. "]
+    assert _links(content[2]) == ["https://isthereanydeal.com"]
 
 
 def test_a_source_without_its_key_is_not_missed(root, caplog) -> None:

@@ -11,6 +11,9 @@ A gift card is worth what it says on it, so the base price is the face value in 
 discount is computed from it; the regular price the shop lists is kept beside it. In-game currency shares
 the same shelves and is left out. Prices stay in euros, the currency of both shops. No shop gives an end
 date for a card price, so none is recorded.
+
+A record says nothing about the lowest price a card has ever had: this repository keeps no price history, so
+no "historic low" or "lowest price seen" label is recorded or shown.
 """
 
 import html

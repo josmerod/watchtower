@@ -75,6 +75,10 @@ DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 # ``default_region`` where the region filter of a subtab that has one starts. They live in the layout alone: no
 # callback writes the value of a filter, so a filter keeps whatever the user, or a saved preset, last put in it,
 # and a reload starts again at the default. A default discount is one of ``_TRACKER_DISCOUNTS``.
+#
+# No table shows a "historic low" or "lowest price seen" label, next to a price or anywhere else: this
+# repository keeps no price history of its own, and a flag a source states (Fanatical's "best-ever",
+# IsThereAnyDeal's "at its lowest price ever") is left out of the records rather than repeated.
 TRACKER_ROWS = 100  # the best discounts first
 _RATE_PUBLISHERS = {"ecb": "ECB"}
 
