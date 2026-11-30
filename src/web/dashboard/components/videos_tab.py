@@ -1,7 +1,9 @@
+import base64
 import hashlib
 import json
 import logging
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -9,13 +11,10 @@ import dash
 import dash_bootstrap_components as dbc
 import pandas as pd
 from dash import ALL, Input, Output, State, dcc, html
+from flask import has_request_context, request
 
 from src.etl.goldigging import channel_topics
-from src.web.dashboard.components.items_per_page_selector import (
-    create_items_per_page_selector,
-    load_initial_preference,
-    register_items_per_page_callback,
-)
+from src.web.dashboard.components.items_per_page_selector import register_items_per_page_callback
 from src.web.dashboard.components.shared.table import paginate
 from src.web.dashboard.utils import get_data_path
 
@@ -51,9 +50,52 @@ def _canonical_channel(name: str) -> str:
 # next to that file holds the definition and the ETL uses the same one. The
 # prefix test it replaces knew only ``aa-`` and ``zz-``, so the ``z-`` themes
 # never reached the Tema dropdown (T-138).
+#
+# The Tema dropdown opens on the main themes (T-138, T-174): the keys under ``aa-``, which the ETL fetches on every run
+# and which hold most of the channels. Every other theme keeps its own option; ``all`` is the whole feed.
+_THEME_MAIN_VALUE = "main"
+_THEME_MAIN_LABEL = "Temas principales"
 _THEME_ALL_VALUE = "all"
-_THEME_DEFAULT_LABEL = "Todos los temas"
+_THEME_ALL_LABEL = "Todos los temas"
+_THEME_DEFAULT_VALUE = _THEME_MAIN_VALUE
+_CHANNEL_ALL_VALUE = "all"
+_CHANNEL_ALL_LABEL = "Todos los canales"
 _DEFAULT_PAGE_SIZE = 48  # what the page-size selector starts on, and what the controller reads when it holds nothing
+_DATE_OPTIONS = [
+    {"label": "Siempre", "value": "all"},
+    {"label": "Últimos 7 días", "value": "7"},
+    {"label": "Últimos 30 días", "value": "30"},
+    {"label": "Últimos 90 días", "value": "90"},
+]
+_SORT_OPTIONS = [
+    {"label": "Fecha ⬇", "value": "date_desc"},
+    {"label": "Fecha ⬆", "value": "date_asc"},
+    {"label": "Más vistos", "value": "most_viewed"},
+]
+_PER_PAGE_OPTIONS = [{"label": str(size), "value": size} for size in (12, 24, 48, 96)]
+# What the dropdowns say inside the list they open: the search box, the buttons that clear, the empty result.
+# Dash's own words are English, and it takes the whole set or none.
+_DROPDOWN_LABELS: dcc.Dropdown.Labels = {
+    "select_all": "Seleccionar todo",
+    "deselect_all": "Deseleccionar todo",
+    "selected_count": "{num_selected} seleccionados",
+    "search": "Buscar",
+    "clear_search": "Borrar la búsqueda",
+    "clear_selection": "Quitar la selección",
+    "no_options_found": "Sin resultados",
+}
+
+# What the tab opens on when this browser saved nothing, or nothing it can use.
+_DEFAULT_FILTERS = {"channel": _CHANNEL_ALL_VALUE, "theme": _THEME_DEFAULT_VALUE, "search": "", "date": "all", "sort": "date_desc", "per_page": _DEFAULT_PAGE_SIZE}
+# The filters a visitor leaves on are kept in this cookie and read back when the tab is rendered, so the page they reopen is
+# the one they left, drawn by the request that renders the tab (T-211). The value is base64 of a JSON object: characters a
+# cookie and its parsers leave alone, whatever the search term says.
+_FILTERS_COOKIE = "wt_videos_filters"
+_FILTERS_STORE = "videos-filters"
+_MAX_SAVED_SEARCH = 200
+
+# A raw YouTube channel id, as channels.json may list one: yt-dlp resolves it, and the tab never shows it (T-138).
+_RAW_CHANNEL_ID = re.compile(r"UC[\w-]{22}")
 
 
 def _is_theme_channel(channel: str) -> bool:
@@ -72,6 +114,35 @@ def _theme_label(theme: str) -> str:
     return f"{description} ({theme})" if description and description != theme else theme
 
 
+def _shown_channel_name(name) -> str:
+    """A channel name as the tab may show it: blank when ``name`` is none, or is a raw channel id (``UC…``), which is not a name."""
+    if not isinstance(name, str):
+        return ""
+    name = name.strip()
+    return "" if not name or _RAW_CHANNEL_ID.fullmatch(name) else name
+
+
+def _channel_label(directory: str, carried: list[str] | None = None) -> str:
+    """What the tab shows for a directory of ``data/youtube/``: never a raw channel id.
+
+    A theme reads as its label. A raw channel id (``UC…``) reads as the channel name its own videos carry, the name
+    YouTube gives and the ETL stores with each record. Anything else is a name already.
+
+    Args:
+        directory: The name of the directory, which is also the value of the Canal dropdown.
+        carried: The channel names the records of the directory hold.
+
+    Returns:
+        The text to show.
+    """
+    if _is_theme_channel(directory):
+        return _theme_label(directory)
+    if not _RAW_CHANNEL_ID.fullmatch(directory):
+        return directory
+    names = Counter(name for name in map(_shown_channel_name, carried or []) if name)
+    return names.most_common(1)[0][0] if names else "Canal sin nombre"
+
+
 def _extract_theme_options(channels: list[str]) -> list[dict]:
     """Build the Tema dropdown options from channel directory names.
 
@@ -79,14 +150,20 @@ def _extract_theme_options(channels: list[str]) -> list[dict]:
         channels: Raw channel names (e.g. from ``VideoManager.get_channels``).
 
     Returns:
-        Dropdown options: the ``Todos los temas`` default first, then one
-        option per theme bucket, sorted by key. When no theme buckets exist only the
-        default option is returned.
+        Dropdown options: ``Temas principales``, the default, then ``Todos los temas``, then one option per theme bucket,
+        sorted by key. The two first are always there; when no theme bucket has data they are the only ones.
     """
     themes = sorted({ch for ch in channels if _is_theme_channel(ch)})
-    options = [{"label": _THEME_DEFAULT_LABEL, "value": _THEME_ALL_VALUE}]
-    options.extend({"label": _theme_label(ch), "value": ch} for ch in themes)
-    return options
+    return [
+        {"label": _THEME_MAIN_LABEL, "value": _THEME_MAIN_VALUE},
+        {"label": _THEME_ALL_LABEL, "value": _THEME_ALL_VALUE},
+        *({"label": _theme_label(ch), "value": ch} for ch in themes),
+    ]
+
+
+def _is_main_theme_channel(channel: str) -> bool:
+    """Whether a directory holds the videos of a main theme: the theme's own directory or a variant name of it."""
+    return any(_channel_matches_theme(channel, theme) for theme in sorted(channel_topics.theme_names()) if channel_topics.is_main_theme(theme))
 
 
 def _channel_matches_theme(channel: str, theme: str) -> bool:
@@ -97,6 +174,67 @@ def _channel_matches_theme(channel: str, theme: str) -> bool:
     folds) are also captured by the filter.
     """
     return channel == theme or channel.startswith(f"{theme}-")
+
+
+def _read_filters_cookie(raw: str | None) -> dict:
+    """The filters this browser saved, as far as the cookie can be trusted: ``{}`` when it holds nothing usable.
+
+    Args:
+        raw: The cookie's value: base64 of a JSON object, or None when there is no cookie.
+
+    Returns:
+        The keys it holds with a value of the right shape. A dropdown's value is not checked here: whether it is still
+        offered depends on the data, which is ``_saved_filters``'s to say.
+    """
+    try:
+        saved = json.loads(base64.b64decode(raw or "", validate=True).decode("utf-8"))
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    kept = {key: saved[key] for key in ("channel", "theme", "date", "sort") if isinstance(saved.get(key), str)}
+    if isinstance(saved.get("search"), str):
+        kept["search"] = saved["search"][:_MAX_SAVED_SEARCH]
+    per_page = saved.get("per_page")
+    if isinstance(per_page, int) and not isinstance(per_page, bool):
+        kept["per_page"] = per_page
+    return kept
+
+
+def _saved_filters(raw: str | None, channel_options: list[dict], theme_options: list[dict]) -> dict:
+    """The filters the tab opens on: what the cookie saved, each value kept only while its dropdown offers it.
+
+    Args:
+        raw: The cookie's value, or None.
+        channel_options: What the Canal dropdown offers, which depends on the data on disk.
+        theme_options: What the Tema dropdown offers.
+
+    Returns:
+        Every filter of ``_DEFAULT_FILTERS``, with the saved value where there is a usable one.
+    """
+    saved = _read_filters_cookie(raw)
+    offered = {
+        "channel": {option["value"] for option in channel_options},
+        "theme": {option["value"] for option in theme_options},
+        "date": {option["value"] for option in _DATE_OPTIONS},
+        "sort": {option["value"] for option in _SORT_OPTIONS},
+        "per_page": {option["value"] for option in _PER_PAGE_OPTIONS},
+    }
+    filters = dict(_DEFAULT_FILTERS)
+    for key, values in offered.items():
+        if saved.get(key) in values:
+            filters[key] = saved[key]
+    filters["search"] = saved.get("search", "")
+    return filters
+
+
+def _opening_filters(channel_options: list[dict], theme_options: list[dict]) -> dict:
+    """What the tab opens on: the filters this browser saved, or the defaults.
+
+    Outside a request, as in a test that renders the tab directly, there is no cookie to read.
+    """
+    raw = request.cookies.get(_FILTERS_COOKIE) if has_request_context() else None
+    return _saved_filters(raw, channel_options, theme_options)
 
 
 def _date_sort_key(video: dict):
@@ -140,6 +278,21 @@ _VIDEO_REGISTRY_MAX = 5000
 _video_registry: dict[str, dict] = {}
 
 
+def _card_channel(video: dict) -> str:
+    """The channel a card names: the name the record carries, which YouTube gives the channel, else what its directory is called on screen."""
+    return _shown_channel_name(video.get("channel_name")) or video_manager.display_channel(video.get("channel") or "") or "Canal desconocido"
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    """The Spanish noun for ``count``: ``1 vídeo``, ``2 vídeos``."""
+    return one if count == 1 else many
+
+
+def _format_count(count: int) -> str:
+    """A count as Spanish writes it: ``1.234``, never ``1,234``."""
+    return f"{count:,}".replace(",", ".")
+
+
 def _register_video(video_hash: str, video: dict) -> None:
     """Remember the minimal fields a modal needs for a rendered card.
 
@@ -150,9 +303,9 @@ def _register_video(video_hash: str, video: dict) -> None:
     if len(_video_registry) >= _VIDEO_REGISTRY_MAX:
         _video_registry.clear()
     _video_registry[video_hash] = {
-        "title": video.get("title", "No Title"),
+        "title": video.get("title") or "Sin título",
         "url": video.get("url", ""),
-        "channel": video.get("channel", ""),
+        "channel": _card_channel(video),
     }
 
 
@@ -185,7 +338,7 @@ def _build_video_modal_content(video: dict) -> tuple:
         and the close button).
     """
     video_id = _extract_youtube_id(video.get("url"))
-    title = video.get("title", "No Title")
+    title = video.get("title") or "Sin título"
     watch_url = video.get("url") or f"https://www.youtube.com/watch?v={video_id}"
     channel = video.get("channel", "")
 
@@ -194,7 +347,7 @@ def _build_video_modal_content(video: dict) -> tuple:
     body = html.Div(
         html.Iframe(
             src=f"https://www.youtube-nocookie.com/embed/{video_id}",
-            title=f"YouTube embed: {title}",
+            title=f"Vídeo insertado: {title}",
             # "fullscreen" replaces the allowFullScreen attribute (dash 4.x
             # html.Iframe only exposes the standard allow= permission string)
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen",
@@ -294,11 +447,12 @@ class VideoManager:
                 # Convert to proper format
                 processed_videos = []
                 for video in videos:
+                    # The title falls back on screen, in Spanish: a placeholder stored here would be what the card shows.
                     processed_video = {
-                        "title": video.get("title", "No Title"),
+                        "title": video.get("title") or "",
                         "url": video.get("url", ""),
                         "thumbnail": video.get("thumbnail", ""),
-                        "channel": video.get("channel", channel_dir.name),
+                        "channel": video.get("channel", ""),
                         "published_at": video.get("published_at", ""),
                         "description": video.get("description", ""),
                         "views": video.get("views", 0),
@@ -323,6 +477,17 @@ class VideoManager:
         logger.info(f"Available channels: {list(self.video_data.keys())}")
         self.loaded = True
         self._loaded_at = time.time()
+
+    def carried_names(self, directory: str) -> list[str]:
+        """The channel names the records of a directory carry: what YouTube calls the channel, stored with each video."""
+        frame = self.video_data.get(directory)
+        if frame is None or "channel" not in frame.columns:
+            return []
+        return frame["channel"].tolist()
+
+    def display_channel(self, directory: str) -> str:
+        """What the tab shows for a directory of ``data/youtube/`` (``_channel_label``), the Canal dropdown's option included."""
+        return _channel_label(directory, self.carried_names(directory))
 
     def get_channels(self):
         """Get a de-duplicated list of available channels.
@@ -392,16 +557,17 @@ class VideoManager:
             days_filter: ``"all"`` or a day-count string for the date cutoff.
             limit: Max videos to return; ``None`` returns everything.
             theme_filter: Theme bucket (a key of ``channels.json``, the
-                directory the ETL writes for it) or ``"all"``. Composes with
-                ``channel`` as an intersection: only channels matching both
-                selectors contribute videos.
+                directory the ETL writes for it), ``"main"`` for the main
+                themes together, or ``"all"``. Composes with ``channel`` as an
+                intersection: only channels matching both selectors
+                contribute videos.
         """
         self.ensure_loaded()
 
         all_videos = []
 
         # Resolve the channel selection down to a list of source directories
-        if channel is None or channel == "all":
+        if channel is None or channel == _CHANNEL_ALL_VALUE:
             source_channels = list(self.video_data.keys())
         else:
             source_channels = [channel] if channel in self.video_data else []
@@ -409,13 +575,18 @@ class VideoManager:
         # Theme filter (T-088): keep only channels under the selected theme
         # bucket; applied where channel selection happens so it composes with
         # the search/date filters downstream.
-        if theme_filter and theme_filter != _THEME_ALL_VALUE:
+        if theme_filter == _THEME_MAIN_VALUE:
+            source_channels = [ch for ch in source_channels if _is_main_theme_channel(ch)]
+        elif theme_filter and theme_filter != _THEME_ALL_VALUE:
             source_channels = [ch for ch in source_channels if _channel_matches_theme(ch, theme_filter)]
 
         for ch_name in source_channels:
             df = self.video_data[ch_name]
             for video in df.to_dict("records"):
                 video_dict = video.copy()
+                # The name the record carries, for the card to show and the search to match; ``channel`` stays the directory,
+                # which is what the Canal dropdown holds.
+                video_dict["channel_name"] = str(video.get("channel") or "").strip()
                 video_dict["channel"] = ch_name
                 all_videos.append(video_dict)
 
@@ -440,10 +611,8 @@ class VideoManager:
             search_lower = search_term.lower().strip()
             filtered_videos = []
             for video in all_videos:
-                title = video.get("title", "").lower()
-                description = video.get("description", "").lower()
-                ch = video.get("channel", "").lower()
-                if search_lower in title or search_lower in description or search_lower in ch:
+                haystack = " ".join(str(video.get(key) or "") for key in ("title", "description", "channel", "channel_name")).lower()
+                if search_lower in haystack:
                     filtered_videos.append(video)
             all_videos = filtered_videos
             logger.debug(f"After search filter: {len(all_videos)} videos")
@@ -494,7 +663,7 @@ def _format_duration(length) -> str | None:
 
 
 def _format_views(views) -> str | None:
-    """Format a view count compactly ('12K', '1.2M')."""
+    """Format a view count compactly ('12K visitas', '1,2M visitas')."""
     try:
         count = int(float(views))
     except (ValueError, TypeError):
@@ -502,10 +671,10 @@ def _format_views(views) -> str | None:
     if count <= 0:
         return None
     if count >= 1_000_000:
-        return f"{count / 1_000_000:.1f}M views"
+        return f"{count / 1_000_000:.1f}".replace(".", ",") + "M visitas"
     if count >= 1_000:
-        return f"{count / 1_000:.0f}K views"
-    return f"{count} views"
+        return f"{count / 1_000:.0f}K visitas"
+    return f"{count} visitas"
 
 
 def create_video_card(video):
@@ -599,7 +768,7 @@ def create_video_card(video):
                     style={"fontSize": "2rem", "color": "#A37FFF"},
                 ),
                 html.Br(),
-                html.Span("Video", style={"color": "#A37FFF"}),
+                html.Span("Vídeo", style={"color": "#A37FFF"}),
                 preview_button,
             ],
             style={
@@ -614,7 +783,7 @@ def create_video_card(video):
             },
         )
 
-    channel_line = video.get("channel", "Unknown")
+    channel_line = _card_channel(video)
     if views:
         channel_line = f"{channel_line} · {views}"
 
@@ -629,7 +798,7 @@ def create_video_card(video):
                         [
                             html.H6(
                                 html.A(
-                                    video.get("title", "No Title"),
+                                    video.get("title") or "Sin título",
                                     href=video.get("url", "#"),
                                     target="_blank",
                                     style={
@@ -655,7 +824,7 @@ def create_video_card(video):
                                 style={"fontSize": "0.8rem", "marginBottom": "0.25rem"},
                             ),
                             html.P(
-                                (video.get("published_at", "")[:10] if video.get("published_at") else "Unknown date"),
+                                (video.get("published_at", "")[:10] if video.get("published_at") else "Sin fecha"),
                                 className="card-text text-muted",
                                 style={"fontSize": "0.8rem", "marginBottom": "0"},
                             ),
@@ -713,8 +882,8 @@ def _video_cards(videos: list[dict]) -> list:
                     dbc.Card(
                         dbc.CardBody(
                             [
-                                html.H6("Video Load Error", className="card-title"),
-                                html.P(f"Failed to load: {video.get('title', 'Unknown')}", className="card-text"),
+                                html.H6("No se pudo cargar el vídeo", className="card-title"),
+                                html.P(f"Con este registro: {video.get('title') or 'Sin título'}", className="card-text"),
                                 html.Small(f"Error: {e}", className="text-danger"),
                             ]
                         ),
@@ -731,6 +900,60 @@ def _video_cards(videos: list[dict]) -> list:
     return cards
 
 
+def _scope_text(channel: str, theme: str) -> str:
+    """``de`` what the page shows videos of: the themes, the theme or the channel the filters name."""
+    if channel == _CHANNEL_ALL_VALUE and theme == _THEME_MAIN_VALUE:
+        return "de los temas principales"
+    if channel == _CHANNEL_ALL_VALUE and theme == _THEME_ALL_VALUE:
+        return "de todos los temas"
+    parts = []
+    if channel != _CHANNEL_ALL_VALUE:
+        parts.append(f"del canal «{video_manager.display_channel(channel)}»")
+    if theme == _THEME_MAIN_VALUE:
+        parts.append("de los temas principales")
+    elif theme != _THEME_ALL_VALUE:
+        parts.append(f"del tema «{_theme_label(theme)}»")
+    return " y ".join(parts)
+
+
+def _count_line(shown: int, total: int, scope: str, search_term, date_filter) -> html.Div:
+    """The line that counts the videos on screen (T-220).
+
+    The verb and the number are spans of their own, ``wt-video-shown-verb`` and ``wt-video-shown``: the seen / watch-later
+    filters of ``video_state.js`` hide cards the server knows nothing of, and the script rewrites both to what it left
+    visible. A line that said 48 over 48 hidden cards is the defect. Spaces of their own separate the three, so that
+    the line reads the same as text (copied, or read aloud) as it does on screen.
+
+    Args:
+        shown: How many videos this page holds.
+        total: How many videos the filters match, on every page.
+        scope: What ``_scope_text`` says the filters select.
+        search_term: The search box, empty or None when unused.
+        date_filter: The date window, in days, or ``all``.
+
+    Returns:
+        The count line.
+    """
+    notes = []
+    if search_term:
+        notes.append(f"que contienen «{search_term}»")
+    if date_filter and date_filter != "all":
+        notes.append(f"de los últimos {date_filter} días")
+    suffix = f" ({', '.join(notes)})" if notes else ""
+    return html.Div(
+        [
+            html.Span("📺 Se muestra" if shown == 1 else "📺 Se muestran", id="wt-video-shown-verb"),
+            " ",
+            html.Span(shown, id="wt-video-shown"),
+            " ",
+            f"de {total} {_plural(total, 'vídeo', 'vídeos')} {scope}{suffix}",
+        ],
+        id="videos-count-line",
+        className="alert alert-success mb-3",
+        role="status",
+    )
+
+
 def _video_page(channel: str | None, theme: str | None, search_term: str | None, date_filter: str | None, sort_by: str | None, items_per_page: int | None, page: int = 1) -> tuple[list, html.Div | None, int]:
     """One page of videos under the filters: (what the container shows, the pager under it, the page it is).
 
@@ -738,15 +961,15 @@ def _video_page(channel: str | None, theme: str | None, search_term: str | None,
     page after a change, so the tab lands on what the controller would paint for it and nothing is left for a
     callback to paint again (T-211).
     """
-    channel = channel or "all"
-    theme = theme or _THEME_ALL_VALUE
+    channel = channel or _CHANNEL_ALL_VALUE
+    theme = theme or _THEME_DEFAULT_VALUE
     items_per_page = items_per_page or _DEFAULT_PAGE_SIZE
 
     # Full filtered dataset (no cap) so pagination reaches history
     videos = video_manager.get_videos(channel=channel, search_term=search_term, days_filter=date_filter, limit=None, theme_filter=theme)
 
     if not videos:
-        return [dbc.Alert("No videos found matching your criteria.", color="info")], None, 1
+        return [dbc.Alert("No hay vídeos que cumplan estos filtros.", color="info")], None, 1
 
     # Sort order (spec 04 F2): date desc (default, undated last), date asc, views
     def _view_count(v: dict) -> int:
@@ -766,16 +989,6 @@ def _video_page(channel: str | None, theme: str | None, search_term: str | None,
     # Shared pagination helper: slice one page and clamp it into range
     page_videos, total_pages, page = paginate(videos, page, items_per_page)
 
-    channel_display = "all channels" if channel == "all" else f"'{channel}'"
-    filters_text = []
-    if theme != _THEME_ALL_VALUE:
-        filters_text.append(f"tema '{_theme_label(theme)}'")
-    if search_term:
-        filters_text.append(f"matching '{search_term}'")
-    if date_filter and date_filter != "all":
-        filters_text.append(f"from last {date_filter} days")
-    filter_suffix = f" ({', '.join(filters_text)})" if filters_text else ""
-
     pagination = None
     if total_pages > 1:
         # Pattern-matching ids: the callback uses Input({"type": ...}, ALL)
@@ -784,19 +997,15 @@ def _video_page(channel: str | None, theme: str | None, search_term: str | None,
         # until the buttons appear.
         pagination = html.Div(
             [
-                dbc.Button("« Prev", id={"type": "videos-page-btn", "dir": "prev"}, color="secondary", outline=True, size="sm", disabled=(page <= 1), className="me-2"),
-                html.Span(f"Page {page} of {total_pages} · {len(videos)} videos", className="align-self-center text-muted small me-2"),
-                dbc.Button("Next »", id={"type": "videos-page-btn", "dir": "next"}, color="secondary", outline=True, size="sm", disabled=(page >= total_pages)),
+                dbc.Button("« Anterior", id={"type": "videos-page-btn", "dir": "prev"}, color="secondary", outline=True, size="sm", disabled=(page <= 1), className="me-2"),
+                html.Span(f"Página {page} de {total_pages} · {len(videos)} vídeos", className="align-self-center text-muted small me-2"),
+                dbc.Button("Siguiente »", id={"type": "videos-page-btn", "dir": "next"}, color="secondary", outline=True, size="sm", disabled=(page >= total_pages)),
             ],
             className="d-flex justify-content-center",
         )
 
     content = [
-        dbc.Alert(
-            f"📺 Showing {len(page_videos)} of {len(videos)} videos from {channel_display}{filter_suffix}",
-            color="success",
-            className="mb-3",
-        ),
+        _count_line(len(page_videos), len(videos), _scope_text(channel, theme), search_term, date_filter),
         html.Div(_video_cards(page_videos), className="row"),
     ]
 
@@ -845,9 +1054,10 @@ def _channels_admin_section(stats: list[dict]) -> dbc.Card:
     rows = [
         html.Tr(
             [
-                html.Td(html.Span(s["channel"], className="fw-bold" if s["is_theme"] else "")),
+                # The name on screen, not the directory: a theme reads as its label and a raw channel id never shows (T-138).
+                html.Td(html.Span(video_manager.display_channel(s["channel"]), className="fw-bold" if s["is_theme"] else "")),
                 html.Td(dbc.Badge("tema", color="info", pill=True, className="fw-normal") if s["is_theme"] else dbc.Badge("canal", color="secondary", pill=True, className="fw-normal")),
-                html.Td(f"{s['count']:,}", className="text-end"),
+                html.Td(_format_count(s["count"]), className="text-end"),
                 html.Td(s["last_seen"] or "—", className="small text-muted"),
             ]
         )
@@ -867,8 +1077,8 @@ def _channels_admin_section(stats: list[dict]) -> dbc.Card:
             dbc.CardHeader(
                 html.Span(
                     [
-                        f"{len(stats)} canales · {total_videos:,} vídeos · ",
-                        html.Span(f"{theme_count} temas", className="text-muted small"),
+                        f"{len(stats)} {_plural(len(stats), 'canal', 'canales')} · {_format_count(total_videos)} {_plural(total_videos, 'vídeo', 'vídeos')} · ",
+                        html.Span(f"{theme_count} {_plural(theme_count, 'tema', 'temas')}", className="text-muted small"),
                     ],
                     className="small",
                 )
@@ -888,8 +1098,28 @@ _YOUTUBE_OUTPUT_PATH = "data/youtube/<theme>/youtube_videos.json"
 _ORCHESTRATOR_SCRIPT = "run_all_etl_orchestrator.py"
 
 
+def _page_size_selector(value: int) -> dbc.Col:
+    """The page-size selector of this tab, in Spanish: the shared one is labelled in English for every tab."""
+    return dbc.Col(
+        [
+            html.Label("Por página:", className="form-label small"),
+            dcc.Dropdown(
+                id="videos-items-per-page-select",
+                options=_PER_PAGE_OPTIONS,
+                value=value,
+                clearable=False,
+                labels=_DROPDOWN_LABELS,
+                className="mb-3 form-select form-select-sm",
+                style={"minWidth": "120px"},
+            ),
+        ],
+        width=12,
+        md=2,
+    )
+
+
 def render_videos_tab():
-    """Render the videos tab."""
+    """Render the videos tab: the filters this browser left on, and the page they select."""
     # Load available channels
     channels = video_manager.get_channels()
 
@@ -904,12 +1134,12 @@ def render_videos_tab():
                                 html.I(className="fas fa-video-slash text-muted", style={"fontSize": "3rem"}),
                                 className="text-center mb-3",
                             ),
-                            html.H5("No video data found", className="text-center mb-2"),
+                            html.H5("No hay datos de vídeos", className="text-center mb-2"),
                             html.P(
                                 [
-                                    f"This tab shows what {Path(_YOUTUBE_ETL_SCRIPT).name} writes under {_YOUTUBE_OUTPUT_PATH}. ",
-                                    f"In production the orchestrator ({_ORCHESTRATOR_SCRIPT}) runs it in every ETL cycle, so the tab fills itself after the next one; its log is {_YOUTUBE_ETL_LOG}. ",
-                                    "To run it by hand from the project root, add --topics <theme> for a single theme:",
+                                    f"Esta pestaña muestra lo que escribe {Path(_YOUTUBE_ETL_SCRIPT).name} bajo {_YOUTUBE_OUTPUT_PATH}. ",
+                                    f"En producción el orquestador ({_ORCHESTRATOR_SCRIPT}) lo ejecuta en cada ciclo de ETL, así que la pestaña se llena sola tras el siguiente; su registro es {_YOUTUBE_ETL_LOG}. ",
+                                    "Para ejecutarlo a mano desde la raíz del proyecto, añade --topics <tema> para un solo tema:",
                                     html.Br(),
                                     html.Code(f"uv run python {_YOUTUBE_ETL_SCRIPT}", className="small"),
                                 ],
@@ -922,38 +1152,39 @@ def render_videos_tab():
             ]
         )
 
-    # Create channel options
-    channel_options = [{"label": "All Channels", "value": "all"}]
-
-    # Organize channels (theme buckets first)
+    # Canal options: theme buckets first, each under the name it has on screen, never its bare key (T-138)
     categories = [ch for ch in sorted(channels) if _is_theme_channel(ch)]
     others = [ch for ch in sorted(channels) if ch not in categories]
     ordered_channels = categories + others
+    channel_options = [{"label": _CHANNEL_ALL_LABEL, "value": _CHANNEL_ALL_VALUE}]
+    channel_options.extend({"label": video_manager.display_channel(ch), "value": ch} for ch in ordered_channels)
 
-    channel_options.extend([{"label": ch, "value": ch} for ch in ordered_channels])
-
-    # Tema dropdown options (T-088): one per theme bucket, default first
+    # Tema dropdown options (T-088): the main themes, which the tab opens on, then the whole feed, then one per theme bucket
     theme_options = _extract_theme_options(channels)
+
+    # What this browser left on, so the tab reopens as it was closed; the defaults on a first visit.
+    filters = _opening_filters(channel_options, theme_options)
 
     # The opening page, drawn here as the controller draws it (T-211): when the tab lands the controller has
     # nothing left to paint, and the pager is there from the start.
-    opening, pagination, _ = _video_page("all", _THEME_ALL_VALUE, None, "all", "date_desc", _DEFAULT_PAGE_SIZE)
+    opening, pagination, _ = _video_page(filters["channel"], filters["theme"], filters["search"] or None, filters["date"], filters["sort"], filters["per_page"])
 
     return html.Div(
         [
             html.H3("Videos", className="mb-3"),
-            # Filter Controls
+            # Filtros
             dbc.Row(
                 [
                     dbc.Col(
                         [
-                            html.Label("Channel:", className="form-label small"),
+                            html.Label("Canal:", className="form-label small"),
                             dcc.Dropdown(
                                 id="video-channel-dropdown-new",
                                 options=channel_options,
-                                value="all",
-                                placeholder="Select a channel",
+                                value=filters["channel"],
+                                placeholder="Elige un canal",
                                 clearable=False,
+                                labels=_DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -966,9 +1197,10 @@ def render_videos_tab():
                             dcc.Dropdown(
                                 id="videos-theme-dropdown",
                                 options=theme_options,
-                                value=_THEME_ALL_VALUE,
-                                placeholder=_THEME_DEFAULT_LABEL,
+                                value=filters["theme"],
+                                placeholder=_THEME_MAIN_LABEL,
                                 clearable=False,
+                                labels=_DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -977,11 +1209,12 @@ def render_videos_tab():
                     ),
                     dbc.Col(
                         [
-                            html.Label("Search:", className="form-label small"),
-                            dbc.Input(
+                            html.Label("Buscar:", className="form-label small"),
+                            dcc.Input(
                                 id="video-search-input-new",
-                                placeholder="Search videos...",
+                                placeholder="Buscar vídeos…",
                                 type="text",
+                                value=filters["search"] or None,
                                 className="mb-3",
                             ),
                         ],
@@ -990,17 +1223,13 @@ def render_videos_tab():
                     ),
                     dbc.Col(
                         [
-                            html.Label("Date Filter:", className="form-label small"),
+                            html.Label("Fecha:", className="form-label small"),
                             dcc.Dropdown(
                                 id="video-date-filter-new",
-                                options=[
-                                    {"label": "All Time", "value": "all"},
-                                    {"label": "Last 7 Days", "value": "7"},
-                                    {"label": "Last 30 Days", "value": "30"},
-                                    {"label": "Last 90 Days", "value": "90"},
-                                ],
-                                value="all",
+                                options=_DATE_OPTIONS,
+                                value=filters["date"],
                                 clearable=False,
+                                labels=_DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1009,68 +1238,62 @@ def render_videos_tab():
                     ),
                     dbc.Col(
                         [
-                            html.Label("Sort:", className="form-label small"),
+                            html.Label("Orden:", className="form-label small"),
                             dcc.Dropdown(
                                 id="videos-sort-by",
-                                options=[
-                                    {"label": "Fecha ⬇", "value": "date_desc"},
-                                    {"label": "Fecha ⬆", "value": "date_asc"},
-                                    {"label": "Más vistos", "value": "most_viewed"},
-                                ],
-                                value="date_desc",
+                                options=_SORT_OPTIONS,
+                                value=filters["sort"],
                                 clearable=False,
+                                labels=_DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
                         width=12,
-                        md=2,
+                        md=3,
                     ),
-                    create_items_per_page_selector("videos", default_value=_DEFAULT_PAGE_SIZE),
+                    _page_size_selector(filters["per_page"]),
                     dbc.Col(
                         [
                             html.Label("Preset:", className="form-label small"),
-                            dcc.Dropdown(id="videos-preset-selector", options=[], placeholder="Presets guardados…", clearable=True, className="mb-3"),
-                            # Filled client-side by video_state.js (👁 visto / ▶ ver más tarde)
-                            html.Div(id="videos-state-toolbar"),
+                            dcc.Dropdown(id="videos-preset-selector", options=[], placeholder="Presets guardados…", clearable=True, labels=_DROPDOWN_LABELS, className="mb-3"),
                         ],
                         width=12,
-                        md=2,
+                        md=3,
                     ),
                     dbc.Col(
-                        [
-                            html.Label("Save preset:", className="form-label small"),
-                            dbc.Button(
-                                "💾",
-                                id="videos-preset-save",
-                                color="secondary",
-                                outline=True,
-                                size="sm",
-                                title="Guarda los filtros actuales como preset (persiste en este navegador)",
-                                className="mb-3",
-                            ),
-                        ],
+                        html.Div(
+                            [
+                                dbc.Button(
+                                    "💾 Guardar preset",
+                                    id="videos-preset-save",
+                                    color="secondary",
+                                    outline=True,
+                                    size="sm",
+                                    title="Guarda los filtros actuales como preset (persiste en este navegador)",
+                                    className="me-2",
+                                ),
+                                dbc.Button(
+                                    "🔄 Actualizar",
+                                    id="videos-refresh-button",
+                                    color="secondary",
+                                    outline=True,
+                                    size="sm",
+                                    title="Vuelve a leer los ficheros del ETL (salta la caché de 5 minutos)",
+                                    n_clicks=0,
+                                ),
+                            ],
+                            className="d-flex flex-wrap mb-3",
+                        ),
+                        # The buttons sit at the foot of the dropdowns beside them
                         width=12,
-                        md=1,
-                    ),
-                    dbc.Col(
-                        [
-                            html.Label("Refresh:", className="form-label small"),
-                            dbc.Button(
-                                "🔄",
-                                id="videos-refresh-button",
-                                color="secondary",
-                                outline=True,
-                                title="Re-read the ETL output files (bypasses the 5-minute cache)",
-                                n_clicks=0,
-                                className="mb-3",
-                            ),
-                        ],
-                        width=12,
-                        md=1,
+                        md=4,
+                        className="align-self-end",
                     ),
                 ],
                 className="mb-3",
             ),
+            # Seen / watch-later filters and the NUEVO count (T-220), filled client-side by video_state.js
+            html.Div(id="videos-state-toolbar", className="mb-3"),
             # Channels admin view (spec 04 F4): read-only summary table, collapsed
             html.Div(
                 [
@@ -1081,7 +1304,7 @@ def render_videos_tab():
                         outline=True,
                         size="sm",
                         className="mb-2",
-                        title="Resumen por canal: nº de vídeos y último vídeo visto (spec 04 F4)",
+                        title="Resumen por canal: número de vídeos y fecha del último",
                     ),
                     dbc.Collapse(
                         _channels_admin_section(video_manager.get_channel_stats()),
@@ -1094,6 +1317,8 @@ def render_videos_tab():
             dcc.Store(id="videos-page", data=1),
             # Saved filter presets, persisted across sessions (spec 15 M3)
             dcc.Store(id="videos-presets", storage_type="local", data={}),
+            # The filters on screen, written by the callback that keeps them in the cookie
+            dcc.Store(id=_FILTERS_STORE),
             # Videos container - paginated, updates via the combined callback
             html.Div(
                 id="videos-container",
@@ -1106,33 +1331,40 @@ def render_videos_tab():
             # card thumbnail; title/body/footer are rebuilt per video by
             # toggle_video_preview_modal.
             _video_modal_layout(),
-            # Script to initialize items-per-page selector from localStorage
-            html.Script(load_initial_preference("videos")),
         ]
     )
 
 
-def _preset_name(channel: str | None, theme: str | None, date_filter: str | None, sort_by: str | None) -> str:
-    """The name a preset is saved under: its filters, each default spelled ``all``.
+def _option_label(options: list[dict], value, fallback: str) -> str:
+    """What an option list shows for ``value``, or ``fallback`` when it has no such option."""
+    return next((str(option["label"]) for option in options if option.get("value") == value), fallback)
 
-    The date window alone used to read ``alld``. A theme is part of the name
-    only when one is chosen, so presets saved before themes were stored keep
-    theirs.
+
+def _preset_name(channel: str | None, theme: str | None, date_filter: str | None, sort_by: str | None, search_term: str | None = None) -> str:
+    """The name a preset is saved under: its filters, in the words their dropdowns show.
+
+    The name used to join raw values (``all · zz-porros · 7d · date_desc``), which is what the Preset dropdown then
+    lists. The theme is part of the name only when the whole feed is not selected, and the search term is its last
+    part (T-138): two presets that differ only by it are two presets, and must not overwrite each other. Presets
+    saved before keep the names they were saved under: a name is only read, never rebuilt.
 
     Args:
-        channel: The Channel dropdown's value.
-        theme: The Tema dropdown's value (a key of ``channels.json`` or ``all``).
+        channel: The Canal dropdown's value, as it is shown on screen.
+        theme: The Tema dropdown's value (a key of ``channels.json``, ``main`` or ``all``).
         date_filter: The date window, in days, or ``all``.
         sort_by: The sort order.
+        search_term: The search box, or None when empty.
 
     Returns:
         The preset's name in the ``videos-presets`` store.
     """
-    parts = [channel or "all"]
+    parts = [channel if channel and channel != _CHANNEL_ALL_VALUE else _CHANNEL_ALL_LABEL]
     if theme and theme != _THEME_ALL_VALUE:
-        parts.append(theme)
-    parts.append(f"{date_filter}d" if date_filter and date_filter != "all" else "all")
-    parts.append(sort_by or "date_desc")
+        parts.append(_THEME_MAIN_LABEL if theme == _THEME_MAIN_VALUE else _theme_label(theme))
+    parts.append(_option_label(_DATE_OPTIONS, date_filter, _DATE_OPTIONS[0]["label"]))
+    parts.append(_option_label(_SORT_OPTIONS, sort_by, _SORT_OPTIONS[0]["label"]))
+    if search_term and search_term.strip():
+        parts.append(f"«{search_term.strip()}»")
     return " · ".join(parts)
 
 
@@ -1245,7 +1477,7 @@ def register_video_callbacks(app):
 
         except Exception as e:
             logger.error(f"Error updating videos: {e}")
-            return [dbc.Alert(f"Error loading videos: {e}", color="danger")], None, 1
+            return [dbc.Alert(f"Error al cargar los vídeos: {e}", color="danger")], None, 1
 
     # Embed-preview modal (spec 04 F3): one callback owns every modal output.
     # Pattern-matching Input on the per-card ▶ overlay buttons + the modal's
@@ -1287,7 +1519,8 @@ def register_video_callbacks(app):
     # Filter presets (spec 15 M3): save current filters, apply — persisted
     # in localStorage via the videos-presets Store. The theme is one of the
     # filters (T-138): applied without it, a preset saved with one would show
-    # other videos than it was saved for.
+    # other videos than it was saved for. So is the search term: a preset that
+    # left it out showed more videos than it was saved for.
     @app.callback(
         [Output("videos-presets", "data"), Output("videos-preset-selector", "options"), Output("videos-preset-selector", "value")],
         Input("videos-preset-save", "n_clicks"),
@@ -1298,20 +1531,25 @@ def register_video_callbacks(app):
             State("video-date-filter-new", "value"),
             State("videos-sort-by", "value"),
             State("videos-items-per-page-select", "value"),
+            State("video-search-input-new", "value"),
         ],
         prevent_initial_call=True,
     )
-    def save_videos_preset(save_clicks, presets, channel, theme, date_filter, sort_by, per_page):
+    def save_videos_preset(save_clicks, presets, channel, theme, date_filter, sort_by, per_page, search_term):
         """Persist the current filter combo as a named preset."""
         try:
             presets = presets or {}
-            name = _preset_name(channel, theme, date_filter, sort_by)
+            search_term = (search_term or "").strip()
+            # The preset's name says the channel as the tab does, so a raw channel id never reaches the dropdown.
+            shown_channel = video_manager.display_channel(channel) if channel and channel != _CHANNEL_ALL_VALUE else channel
+            name = _preset_name(shown_channel, theme, date_filter, sort_by, search_term)
             presets[name] = {
-                "channel": channel or "all",
+                "channel": channel or _CHANNEL_ALL_VALUE,
                 "theme": theme or _THEME_ALL_VALUE,
                 "date": date_filter or "all",
                 "sort": sort_by or "date_desc",
                 "per_page": per_page or _DEFAULT_PAGE_SIZE,
+                "search": search_term,
             }
             options = [{"label": n, "value": n} for n in presets]
             return presets, options, name
@@ -1325,6 +1563,7 @@ def register_video_callbacks(app):
             Output("videos-theme-dropdown", "value"),
             Output("video-date-filter-new", "value"),
             Output("videos-sort-by", "value"),
+            Output("video-search-input-new", "value"),
             # The page size is the selector's value, which the clientside
             # callback registered by register_items_per_page_callback also
             # writes (it echoes the value to persist it): a second writer, so
@@ -1341,11 +1580,11 @@ def register_video_callbacks(app):
         Every output is an Input of the combined controller, which the
         renderer therefore runs once for the whole preset. The page size it
         writes is the selector's value, so it is persisted like a manual
-        choice. A preset saved before the theme was stored leaves the theme
-        dropdown as it is.
+        choice. A preset saved before the theme, or the search term, was stored
+        leaves that control as it is.
         """
         try:
-            untouched = (dash.no_update,) * 5
+            untouched = (dash.no_update,) * 6
             if not selected_preset or not presets:
                 return untouched
             preset = presets.get(selected_preset)
@@ -1353,16 +1592,46 @@ def register_video_callbacks(app):
                 return untouched
             per_page = _preset_page_size(preset)
             theme = preset.get("theme")
+            search = preset.get("search")
             return (
                 preset.get("channel", "all"),
                 theme if isinstance(theme, str) and theme else dash.no_update,
                 preset.get("date", "all"),
                 preset.get("sort", "date_desc"),
+                search if isinstance(search, str) else dash.no_update,
                 per_page if per_page is not None else dash.no_update,
             )
         except Exception as e:
             logger.error(f"Error applying videos preset: {e}")
-            return (dash.no_update,) * 5
+            return (dash.no_update,) * 6
+
+    # The filters stay across reloads (T-138, T-174): every change is written to a cookie, which the layout reads back
+    # when the tab is rendered, so the page a visitor reopens is the one they left and the request that renders the tab
+    # is still the only one (T-211). A preference kept in the browser alone could only arrive after that request, and
+    # repaint the page with a second.
+    app.clientside_callback(
+        """
+        function(channel, theme, search, date, sort, perPage) {
+            const filters = {channel: channel, theme: theme, search: String(search || "").slice(0, 200), date: date, sort: sort, per_page: perPage};
+            const bytes = new TextEncoder().encode(JSON.stringify(filters));
+            // Byte by byte: String.fromCharCode.apply would overflow on a long term.
+            let binary = "";
+            for (let i = 0; i < bytes.length; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            document.cookie = 'wt_videos_filters=' + btoa(binary) + '; path=/; max-age=31536000; SameSite=Lax';
+            return filters;
+        }
+        """,
+        Output(_FILTERS_STORE, "data"),
+        Input("video-channel-dropdown-new", "value"),
+        Input("videos-theme-dropdown", "value"),
+        Input("video-search-input-new", "value"),
+        Input("video-date-filter-new", "value"),
+        Input("videos-sort-by", "value"),
+        Input("videos-items-per-page-select", "value"),
+        prevent_initial_call=True,
+    )
 
 
 # Load data when module is imported

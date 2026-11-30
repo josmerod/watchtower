@@ -6,9 +6,9 @@ used to tell a theme by the ``aa-``/``zz-`` prefix of the directory name, so the
 The first tests read that tracked config file as it is today; no network and nothing under ``data/``. The rest pin the keys
 they need. Data frames are hand-built and swapped into the module-level VideoManager, as in test_videos_theme_filter.py.
 
-A channel listed under two themes is downloaded once per theme, so its videos are in both theme files. Listed twice in one
-theme (the 2026-11-27 file had ``mugiwave`` and its raw channel id in ``z-soundtowork``), they are twice in one file. The tab
-must show each video once and never drop it.
+A channel listed under two themes has its videos in both theme files: the ETL downloads it once per run and files it under each.
+Listed twice in one theme (the 2026-11-27 file had ``mugiwave`` and its raw channel id in ``z-soundtowork``), a file written
+before the ETL deduplicated handles has them twice. Either way the tab must show each video once and never drop it.
 """
 
 from collections.abc import Iterator
@@ -65,21 +65,23 @@ def _walk(node):
 
 
 def _texts(layout) -> list[str]:
+    """The strings of a tree, and the numbers it shows (the count line's number is a span of its own)."""
     roots = layout if isinstance(layout, (list, tuple)) else [layout]
-    return [node for root in roots for node in _walk(root) if isinstance(node, str)]
+    return [node if isinstance(node, str) else str(node) for root in roots for node in _walk(root) if isinstance(node, (str, int)) and not isinstance(node, bool)]
 
 
 def _by_id(layout, wanted_id) -> list:
     return [node for node in _walk(layout) if getattr(node, "id", None) == wanted_id]
 
 
-def _opening_page() -> list[str]:
-    """What the tab shows as it lands: the first page for the filters it starts on."""
-    return _texts(tab._video_page("all", tab._THEME_ALL_VALUE, None, "all", "date_desc", tab._DEFAULT_PAGE_SIZE)[0])
+def _whole_feed_page() -> str:
+    """The first page for the whole feed, every theme at once, as the controller paints it: its strings run together."""
+    return " ".join(" ".join(_texts(tab._video_page("all", tab._THEME_ALL_VALUE, None, "all", "date_desc", tab._DEFAULT_PAGE_SIZE)[0])).split())
 
 
 def _theme_values() -> list[str]:
-    return [option["value"] for option in tab._extract_theme_options(tab.video_manager.get_channels())]
+    """The values of the Tema dropdown after its two standing options."""
+    return [option["value"] for option in tab._extract_theme_options(tab.video_manager.get_channels())][2:]
 
 
 def _titles(videos: list[dict]) -> list[str]:
@@ -131,7 +133,7 @@ def test_every_configured_theme_reaches_the_tema_dropdown(real_theme_keys, fixtu
     frames["MatthewBerman"] = _frame([_video("mb one")])
     fixture_videos(frames)
 
-    assert _theme_values() == ["all", *real_theme_keys]
+    assert _theme_values() == real_theme_keys
 
 
 def test_the_single_z_themes_are_not_left_out(real_theme_keys, fixture_videos):
@@ -151,8 +153,8 @@ def test_render_offers_every_configured_theme_in_both_dropdowns(real_theme_keys,
     fixture_videos(frames)
 
     (tema,) = _by_id(tab.render_videos_tab(), "videos-theme-dropdown")
-    assert [option["value"] for option in tema.options] == ["all", *real_theme_keys]
-    assert tema.options[0]["label"] == "Todos los temas"
+    assert [option["value"] for option in tema.options] == ["main", "all", *real_theme_keys]
+    assert [option["label"] for option in tema.options[:2]] == ["Temas principales", "Todos los temas"]
     (channel,) = _by_id(tab.render_videos_tab(), "video-channel-dropdown-new")
     assert [option["value"] for option in channel.options] == ["all", *real_theme_keys, "MatthewBerman"]
 
@@ -161,7 +163,7 @@ def test_the_tema_dropdown_labels_every_theme_with_its_description(real_theme_ke
     """The key is a directory name (``zz-food_reviews``): the dropdown leads with what the file says the theme is."""
     fixture_videos({key: _frame([_video(f"{key} one")]) for key in real_theme_keys})
 
-    options = tab._extract_theme_options(tab.video_manager.get_channels())[1:]
+    options = tab._extract_theme_options(tab.video_manager.get_channels())[2:]
 
     assert [option["value"] for option in options] == real_theme_keys
     assert [option["label"] for option in options] == [f"{channel_topics.theme_description(key)} ({key})" for key in real_theme_keys]
@@ -207,7 +209,7 @@ def test_a_directory_the_file_no_longer_lists_is_a_plain_channel(fixture_videos,
     )
 
     with pinned_theme_keys(monkeypatch, ("aa-dev",)):
-        assert _theme_values() == ["all", "aa-dev"]
+        assert _theme_values() == ["aa-dev"]
         (channel,) = _by_id(tab.render_videos_tab(), "video-channel-dropdown-new")
         assert [option["value"] for option in channel.options] == ["all", "aa-dev", "MatthewBerman", "zz-retired"]
         stats = {row["channel"]: row["is_theme"] for row in tab.video_manager.get_channel_stats()}
@@ -259,7 +261,7 @@ def test_a_channel_listed_under_several_themes_stays_under_each_of_its_themes(re
 def test_the_first_page_shows_a_channel_listed_under_several_themes_once(repeated_channel_frames, fixture_videos):
     fixture_videos(repeated_channel_frames)
 
-    assert "📺 Showing 7 of 7 videos from all channels" in _opening_page()
+    assert "📺 Se muestran 7 de 7 vídeos de todos los temas" in _whole_feed_page()
 
 
 def test_a_channel_listed_twice_in_one_theme_shows_once(fixture_videos):
@@ -276,4 +278,4 @@ def test_a_channel_listed_twice_in_one_theme_shows_once(fixture_videos):
     assert _titles(tab.video_manager.get_videos(channel="z-soundtowork")) == in_theme
     assert _titles(tab.video_manager.get_videos(channel="all", theme_filter="z-soundtowork")) == in_theme
     assert _titles(tab.video_manager.get_videos(channel="all")) == [*in_theme, "mb one"]
-    assert "📺 Showing 4 of 4 videos from all channels" in _opening_page()
+    assert "📺 Se muestran 4 de 4 vídeos de todos los temas" in _whole_feed_page()
