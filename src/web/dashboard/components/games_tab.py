@@ -176,7 +176,6 @@ for _key, _tracker in GAME_TRACKERS.items():
     # A repository on each file the tracker reads: the first is the one its ETL writes, the others are there only
     # when the user opts into the key of their source. The table merges them all.
     _tracker["repos"] = {name: GamesRepository(get_data_path("games", name)) for name in (_tracker["file"], *_tracker.get("more_files", ()))}
-    _tracker["repo"] = _tracker["repos"][_tracker["file"]]  # the file its own ETL writes
     _tracker["tab_id"] = f"subtab-{_key.replace('_', '-')}"
 
 

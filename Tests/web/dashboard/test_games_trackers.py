@@ -169,9 +169,7 @@ def root(tmp_path, monkeypatch) -> Path:
     for key, tracker in games_tab.GAME_TRACKERS.items():
         file_name = tracker["file"]
         (tmp_path / file_name).write_text(json.dumps(RECORDS[key](), ensure_ascii=False), encoding="utf-8")
-        repos = {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]}
-        monkeypatch.setitem(tracker, "repos", repos)
-        monkeypatch.setitem(tracker, "repo", repos[file_name])
+        monkeypatch.setitem(tracker, "repos", {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]})
     for name in ("deals_repo", "giveaways_repo", "trending_repo"):
         monkeypatch.setattr(games_tab, name, games_tab.GamesRepository(str(tmp_path / f"{name}.json")))
     return tmp_path
@@ -181,9 +179,7 @@ def _only_tracker_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: 
     """Point every tracker repository at tmp_path, where only the files ``names`` say are."""
     monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
     for tracker in games_tab.GAME_TRACKERS.values():
-        repos = {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]}
-        monkeypatch.setitem(tracker, "repos", repos)
-        monkeypatch.setitem(tracker, "repo", repos[tracker["file"]])
+        monkeypatch.setitem(tracker, "repos", {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]})
     for name in ("deals_repo", "giveaways_repo", "trending_repo"):
         monkeypatch.setattr(games_tab, name, games_tab.GamesRepository(str(tmp_path / f"{name}.json")))
     for name, records in (("key_shop_deals.json", RECORDS["key_shops"]), ("fanatical_deals.json", _fanatical_records)):
