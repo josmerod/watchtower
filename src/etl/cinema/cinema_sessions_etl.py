@@ -7,6 +7,12 @@ others still load. The output is one record per session in
 version, format and the links the listing publishes. A price is stored only
 when a listing prints one — none does today — and ``first_detected_at`` is
 kept from run to run.
+
+One page is not a listing of sessions: FilmAffinity's list of the films on
+release, with the day each came out. It is read once, before the sources, and
+its dates are joined to the sessions (``stamp_release_dates``): by movie id
+for a session of FilmAffinity, by title for the others. No session gets a
+date any other way; the rule and its reason are in ``CinemaSession``.
 """
 
 import json
@@ -28,12 +34,27 @@ OUTPUT_FILE = "cinema_sessions_latest.json"
 STATUS_FILE = "cinema_sources_latest.json"
 
 # (source key, source site, reader): Cine Tívoli's chain first.
+FILMAFFINITY_SOURCE = ("filmaffinity", "filmaffinity.com")
 SOURCES: tuple[tuple[str, str, Callable[[Any, date], list[ListingResult]]], ...] = (
     ("exhicine", "exhicine.es", exhicine.fetch),
     ("babel", "cinesbabel.com", babel.fetch),
     ("filmoteca", "ivc.gva.es", filmoteca.fetch),
-    ("filmaffinity", "filmaffinity.com", filmaffinity.fetch),
+    (*FILMAFFINITY_SOURCE, filmaffinity.fetch),
 )
+
+
+def stamp_release_dates(records: list[dict[str, Any]], releases: filmaffinity.Releases) -> None:
+    """Give every record the release date a source publishes for its film; the others keep none.
+
+    A record of FilmAffinity is matched by the movie id in the address of its film page, which is how
+    a film a cinema spells short ("Madoka Magica") is the film the list spells out in full. A record
+    that gets no date that way, from any source, is matched by title, and only while the films on
+    release have one date under it (``filmaffinity.Releases``).
+    """
+    for record in records:
+        movie_id = filmaffinity.movie_id_of(str(record.get("film_url", ""))) if record.get("source") == filmaffinity.SOURCE else ""
+        title = " ".join(str(record.get("title", "")).split()).casefold()
+        record["release_date"] = (releases.by_id.get(movie_id, "") if movie_id else "") or releases.by_title.get(title, "")
 
 
 class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
@@ -47,10 +68,11 @@ class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
         self.listing_results: list[tuple[str, str, ListingResult]] = []
 
     def extract(self) -> list[dict[str, Any]]:
-        """Read every listing page, once, and keep the sessions from today on.
+        """Read the release dates and every listing page, once, and keep the sessions from today on.
 
         Returns:
-            Session dictionaries from every page that could be read.
+            Session dictionaries from every page that could be read, each with the release date a source
+            publishes for its film or "".
 
         Raises:
             RuntimeError: When not one listing page could be read, or when pages were read but not one session
@@ -60,10 +82,14 @@ class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
         reference = today()
         self.listing_results = []
         records: list[dict[str, Any]] = []
+        # First, and never a reason to stop: without it no session carries a release date, that is all.
+        releases, releases_page = filmaffinity.read_releases(fetcher, reference)
+        self.listing_results.append((*FILMAFFINITY_SOURCE, releases_page))
         for source, host, read in SOURCES:
             for result in read(fetcher, reference):
                 self.listing_results.append((source, host, result))
                 records.extend(result.sessions)
+        stamp_release_dates(records, releases)
 
         read_pages = [entry for entry in self.listing_results if entry[2].ok]
         if not read_pages:
@@ -72,7 +98,14 @@ class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
         sessions = drop_past_days(records, reference)
         if not sessions:
             raise RuntimeError(f"{len(read_pages)} cinema listing pages read and not one session parsed: the listings changed")
-        self.logger.info("Cinema: %d listing pages read out of %d, %d sessions of today or later (%d requests)", len(read_pages), len(self.listing_results), len(sessions), len(fetcher.urls_requested))
+        self.logger.info(
+            "Cinema: %d listing pages read out of %d, %d sessions of today or later, %d with a release date (%d requests)",
+            len(read_pages),
+            len(self.listing_results),
+            len(sessions),
+            sum(1 for session in sessions if session.get("release_date")),
+            len(fetcher.urls_requested),
+        )
         return sessions
 
     def transform(self, data: list[dict[str, Any]]) -> list[CinemaSession]:
