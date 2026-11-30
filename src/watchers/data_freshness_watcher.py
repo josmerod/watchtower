@@ -91,6 +91,23 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # not answered; the ranking's own age would only say that the site is quiet, which is not for this watcher.
     {"key": "trendshift_weekly", "label": "Trendshift weekly (GitHub trending)", "path": "github/trendshift_weekly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     {"key": "trendshift_monthly", "label": "Trendshift monthly (GitHub trending)", "path": "github/trendshift_monthly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    # The rest of the garden (T-213): eleven files that no entry watched, which is how Open Source could stay
+    # silent for seven months. "content_date" dates a file by its newest item, because these ETLs rewrite their
+    # file every cycle whatever the sources published. The thresholds follow the publishing gaps measured on the
+    # production files of 2026-11-26: a feed with several items an hour warns after a day, and a channel, a show or
+    # a newsletter after the room its own gaps need.
+    {"key": "lobsters", "label": "Lobsters", "path": "news/lobsters_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "hackernews_ask", "label": "HN Ask", "path": "hackernews_ask/hackernews_ask_latest.json", "warn_hours": 48, "critical_hours": 168, "content_date": "created_at"},  # a few a day, fewer on weekends
+    {"key": "devto", "label": "Dev.to", "path": "devto/devto.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
+    {"key": "lesswrong", "label": "LessWrong", "path": "lesswrong/lesswrong_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "gooddevs", "label": "Good Devs", "path": "gooddevs/gooddevs_latest.json", "warn_hours": 96, "critical_hours": 336, "content_date": "published_at"},  # channels: median gap 40 h
+    {"key": "podcasts", "label": "Podcasts", "path": "podcasts/podcasts_latest.json", "warn_hours": 72, "critical_hours": 240, "content_date": "published_at"},
+    {"key": "substack", "label": "Substack", "path": "substack/output/latest.json", "warn_hours": 168, "critical_hours": 504, "content_date": "published_at"},  # newsletters: a weekly one is on time
+    {"key": "rss_feeds", "label": "RSS Feeds", "path": "rss_feeds/output/latest.json", "warn_hours": 96, "critical_hours": 336, "content_date": "published_at"},
+    # The three Reddit files by the age of their newest entry.
+    {"key": "reddit_opensource", "label": "Reddit Open Source", "path": "reddit_unified/reddit_opensource_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "reddit_tech", "label": "Reddit Tech", "path": "reddit_unified/reddit_tech_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "hypeurls", "label": "HypeURLs", "path": "reddit_unified/reddit_news_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     # Benchmarks (BridgeBench is known-flaky: site mid-V3 migration)
     {"key": "llm_leaderboard", "label": "LLM leaderboard", "path": "benchmarks/llm_leaderboard.json", "warn_hours": 72, "critical_hours": 336},
     {"key": "bridgebench", "label": "BridgeBench Elo", "path": "benchmarks/bridgebench_overall.json", "warn_hours": 336, "critical_hours": 1440},

@@ -298,6 +298,30 @@ def test_items_without_a_readable_date_are_not_judged(tmp_path):
     assert "content_age_hours" not in record
 
 
+def test_every_file_the_garden_and_the_feeds_read_is_watched():
+    """T-213: eleven garden files had no entry, so a source that stopped writing left its subtab without a word."""
+    from src.services.data_loader import FEEDS_SOURCES_CONFIG, KNOWLEDGE_SOURCES_CONFIG
+    from src.utils.file_system import get_project_root
+
+    watched = {entry["path"] for entry in SOURCE_FILES}
+    data_root = Path(get_project_root()) / "data"
+    unread = sorted(f"{key} ({Path(source['path']).name})" for config in (KNOWLEDGE_SOURCES_CONFIG, FEEDS_SOURCES_CONFIG) for key, source in config.items() if Path(source["path"]).relative_to(data_root).as_posix() not in watched)
+
+    assert unread == []
+
+
+def test_the_quieter_garden_sources_warn_only_after_their_own_gaps():
+    """The thresholds of T-213 for what does not publish several items an hour; a day would have warned a quarter of the time."""
+    by_key = {entry["key"]: entry for entry in SOURCE_FILES}
+
+    assert (by_key["gooddevs"]["warn_hours"], by_key["gooddevs"]["content_date"]) == (96, "published_at")
+    assert (by_key["podcasts"]["warn_hours"], by_key["podcasts"]["content_date"]) == (72, "published_at")
+    assert (by_key["substack"]["warn_hours"], by_key["substack"]["content_date"]) == (168, "published_at")
+    assert (by_key["rss_feeds"]["warn_hours"], by_key["rss_feeds"]["content_date"]) == (96, "published_at")
+    assert by_key["lobsters"]["warn_hours"] == 26 and by_key["lesswrong"]["content_date"] == "published"
+    assert by_key["hackernews_ask"]["content_date"] == "created_at"
+
+
 def test_a_file_that_is_not_json_is_judged_by_its_age_only(tmp_path):
     rel = "news/broken.json"
     path = tmp_path / rel
