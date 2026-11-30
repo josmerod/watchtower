@@ -66,9 +66,10 @@ MAX_UNANSWERED_CHANNEL_SHARE = 0.5
 MAX_MISSING_VIDEO_SHARE = 0.25
 
 # What yt-dlp reports for a video YouTube will not serve to everyone: members-only, a premiere that is not live yet,
-# private. The video exists and is not for anonymous viewers, today or in two hours. Anything else a detail fetch raises
-# (a bot check, a rate limit, a timeout) is a failure, and counted as one.
-UNAVAILABLE_VIDEO_MARKERS = ("members-only", "this channel's members", "premieres in", "private video", "this video is private")
+# private, age-restricted (the ETL signs in to nothing, so that video is never for it). The video exists and is not for
+# anonymous viewers, today or in two hours. Anything else a detail fetch raises (a bot check, a rate limit, a timeout) is
+# a failure, and counted as one.
+UNAVAILABLE_VIDEO_MARKERS = ("members-only", "this channel's members", "premieres in", "private video", "this video is private", "sign in to confirm your age")
 
 # A channel listed by its raw id, as channels.json may list one. yt-dlp resolves it like a handle.
 RAW_CHANNEL_ID = re.compile(r"UC[\w-]{22}")
@@ -577,7 +578,7 @@ def process_topic(topic: str, channels: list[str], published_after: str | None =
     if unanswered:
         logger.warning(f"Tema {topic}: sin respuesta de {len(unanswered)} canal(es) {unanswered}")
     if unavailable_count:
-        logger.info(f"Tema {topic}: {unavailable_count} vídeo(s) que YouTube no sirve a todos (solo miembros, estreno, privado): {unavailable}")
+        logger.info(f"Tema {topic}: {unavailable_count} vídeo(s) que YouTube no sirve a todos (solo miembros, estreno, privado o con restricción de edad): {unavailable}")
     if missing_count:
         logger.warning(f"Tema {topic}: sin detalles de {missing_count} vídeo(s) {missing}")
 

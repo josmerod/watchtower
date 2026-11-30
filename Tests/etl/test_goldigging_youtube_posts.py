@@ -135,6 +135,7 @@ class FakeYoutubeDL:
 
 MEMBERS_ONLY = "[youtube] bbbbbbbbbbb: Join this channel to get access to members-only content like this video, and other exclusive perks."
 BOT_CHECK = "[youtube] ccccccccccc: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication."
+AGE_GATE = "[youtube] ddddddddddd: Sign in to confirm your age. Use --cookies-from-browser or --cookies for the authentication."
 
 
 def _listing(*entries: tuple, channel_id: str | None = None) -> dict:
@@ -444,7 +445,7 @@ def test_a_video_youtube_will_not_serve_does_not_keep_the_theme_from_counting_as
     with caplog.at_level(logging.INFO, logger=etl.logger.name):
         assert etl.process_topic("aa-dev", THEMES["aa-dev"]["channels"]) is True
     assert _titles(project, "aa-dev") == ["shared one", "dev one"]
-    assert "1 vídeo(s) que YouTube no sirve a todos (solo miembros, estreno, privado): {'shared': ('bbbbbbbbbbb',)}" in caplog.text
+    assert "1 vídeo(s) que YouTube no sirve a todos (solo miembros, estreno, privado o con restricción de edad): {'shared': ('bbbbbbbbbbb',)}" in caplog.text
     assert "no cuenta como descargado" not in caplog.text  # said at INFO: nothing went wrong
 
 
@@ -454,6 +455,15 @@ def test_a_theme_with_more_members_only_videos_than_a_quarter_still_counts(proje
 
     assert etl.process_topic("aa-economics", THEMES["aa-economics"]["channels"]) is True
     assert _titles(project, "aa-economics") == ["eco one"]
+
+
+def test_a_channel_whose_new_videos_are_all_age_restricted_does_not_fail_its_theme(project, monkeypatch, caplog):
+    """Measured on 2026-11-30 (zz-anime, one channel): the two videos of the window ask for a sign-in to confirm the age. The ETL signs in to nothing, so that is YouTube's answer, and a fetch that loses nothing counts."""
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({handle: etl.ChannelFetch([], unavailable=("a" * 11, "b" * 11), fetched=48) for handle in THEMES["zz-anime"]["channels"][:1]}))
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        assert etl.process_topic("zz-anime", THEMES["zz-anime"]["channels"][:1]) is True
+    assert not (project / "data" / "youtube" / "zz-anime" / "youtube_videos.json").exists()  # nothing new in the window: nothing written
+    assert "con restricción de edad)" in caplog.text and "no cuenta como descargado" not in caplog.text
 
 
 def test_videos_whose_fetch_failed_count_against_the_theme(project, monkeypatch, caplog):
@@ -598,13 +608,14 @@ def test_what_youtube_will_not_serve_is_told_apart_from_what_failed_to_come(monk
         ("[youtube] bbbbbbbbbbb: This video is available to this channel's members on level: Premium Member (or any higher level). Join this channel to get access to members-only content and other exclusive perks.", True),
         ("[youtube] bbbbbbbbbbb: Premieres in 5 hours", True),
         ("[youtube] bbbbbbbbbbb: Private video. Sign in if you've been granted access to this video", True),
+        (AGE_GATE, True),  # never served to a client that signs in to nothing: an answer, not a failed fetch
         (BOT_CHECK, False),
         ("[youtube] bbbbbbbbbbb: HTTP Error 429: Too Many Requests", False),
         ("ERROR: Unable to download webpage: The read operation timed out", False),
         ("", False),
         ("[youtube] bbbbbbbbbbb: Video unavailable", False),  # not in the list: nothing is assumed of a message the ETL does not know
     ],
-    ids=["members-only", "member-level", "premiere", "private", "bot-check", "rate-limit", "timeout", "empty", "unknown"],
+    ids=["members-only", "member-level", "premiere", "private", "age-gate", "bot-check", "rate-limit", "timeout", "empty", "unknown"],
 )
 def test_what_yt_dlp_reports_for_a_video_it_gives_no_details_of(error, unavailable):
     assert etl.youtube_wont_serve(error) is unavailable
@@ -686,7 +697,7 @@ def test_a_listing_without_a_channel_id_claims_nothing(monkeypatch):
     assert [[video["title"] for video in result.videos] for result in results] == [["one's"], ["two's"]]
 
 
-RAW_ID = "UCiC2wfbkgr8DU5uOQFz9OrQ"
+RAW_ID = "UCmlC4U-_00j40kDagJZwwXQ"  # what YouTube answers for the handle mugiwave: channels.json lists both spellings in one theme
 
 
 def test_a_channel_listed_by_handle_and_by_raw_id_is_downloaded_once_and_filed_twice(monkeypatch):
