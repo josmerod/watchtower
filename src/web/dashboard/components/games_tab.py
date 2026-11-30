@@ -70,6 +70,10 @@ DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 # Three subtabs that read nothing when the tab opens: each is a shell with its filters, and its controller
 # (register_games_callbacks) builds its table when the subtab is opened or a filter changes. Their state is not
 # in ALL_GAMES_DATA: that holds the subtabs the tab renders eagerly.
+#
+# ``default_discount`` is where the minimum-discount filter of a subtab starts ("very much reduced"). It lives in
+# the layout alone: no callback writes the value of a filter, so a filter keeps whatever the user, or a saved
+# preset, last put in it, and a reload starts again at the default. It is one of ``_TRACKER_DISCOUNTS``.
 TRACKER_ROWS = 100  # the best discounts first
 _RATE_PUBLISHERS = {"ecb": "ECB"}
 
@@ -106,6 +110,7 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
         "name": "eShop JP",
         "what": "titles on sale",
         "empty": "No title is on sale at the Japanese eShop right now.",
+        "default_discount": 50,
         "note": _eshop_note,  # a function of the frame: the rate and its day are in the records
         "columns": (("title", "Title"), ("platform", "Platform"), ("base_price", "Base price"), ("sale_price", "Sale price"), ("discount_pct", "Discount"), ("sale_end", "Ends")),
     },
@@ -114,6 +119,7 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
         "name": "key shop",
         "what": "deals of the day",
         "empty": "No game of the daily selection is at a discount right now.",
+        "default_discount": 70,
         "note": "Instant Gaming, the selection of the day. The discount is computed from the regular price and the price of the day.",
         "columns": (
             ("title", "Title"),
@@ -131,6 +137,7 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
         "name": "gift card",
         "what": "gift cards under their face value",
         "empty": "No gift card is under its face value right now.",
+        "default_discount": 10,
         "note": "The base price of a gift card is what it is worth. Check that the region of a card matches your account before buying it.",
         "columns": (("title", "Card"), ("shop", "Shop"), ("platform", "Platform"), ("region", "Region"), ("base_price", "Face value"), ("sale_price", "Price"), ("discount_pct", "Discount")),
     },
@@ -605,7 +612,7 @@ def load_all_games_data():
 
 # --- Layout Rendering Functions ---
 _SYMBOLS = {"EUR": "€", "USD": "$", "GBP": "£", "JPY": "¥"}
-_TRACKER_DISCOUNTS = (10, 25, 50, 75, 90)  # the steps of the minimum-discount filter
+_TRACKER_DISCOUNTS = (10, 25, 50, 70, 75, 90)  # the steps of the minimum-discount filter; every default is one of them
 
 
 def _symbol(currency) -> str:
@@ -921,7 +928,7 @@ def render_tracker_sub_tab(key: str) -> list:
                     dcc.Dropdown(
                         id=f"{ident}-min-discount",
                         options=[{"label": "Any discount", "value": 0}] + [{"label": f"{percent}% off or more", "value": percent} for percent in _TRACKER_DISCOUNTS],
-                        value=0,
+                        value=GAME_TRACKERS[key]["default_discount"],  # where the filter starts; nothing writes this value afterwards
                         clearable=False,
                     ),
                     md=3,

@@ -30,6 +30,7 @@ NOW = "2026-11-28T06:00:00+00:00"
 BAR = "games-sub-tabs"
 EXISTING_TABS = ["subtab-deals", "subtab-giveaways", "subtab-bundles", "subtab-trending", "subtab-metacritic"]
 TRACKER_TABS = {"eshop_jp": "subtab-eshop-jp", "key_shops": "subtab-key-shops", "gift_cards": "subtab-gift-cards"}
+DEFAULT_DISCOUNTS = {"eshop_jp": 50, "key_shops": 70, "gift_cards": 10}  # where each minimum-discount filter starts
 OVERCOOKED = "Overcooked!® - オーバークック 王国のフルコース"
 BOMBERMAN = "スーパーボンバーマン コレクション Nintendo Switch 2 Edition"
 SYBERIA_URL = "https://www.instant-gaming.com/es/1245-comprar-syberia-2-pc-mac-juego-steam/"
@@ -167,14 +168,24 @@ def _controller(app: dash.Dash, key: str) -> dict:
     return next(cb for cb in app._callback_list if f"{_ident(key)}-content.children" in cb["output"])
 
 
+def _layout_values(app: dash.Dash) -> dict[str, Any]:
+    """What the layout gives each filter: what a reload starts from, and what the browser sends along with a change."""
+    return {node.id: node.value for node in _walk(app.layout) if isinstance(getattr(node, "id", None), str) and hasattr(node, "value")}
+
+
 def _call(app: dash.Dash, key: str, values: dict[str, Any], changed=(), rendered: bool = False) -> dict:
-    """POST to the controller of ``key`` with its inputs; ``values`` holds what each input holds, by id."""
+    """POST to the controller of ``key`` with its inputs; ``values`` holds what each input holds, by id.
+
+    An input ``values`` does not name holds what the layout gives it, as it does in a browser that was just loaded.
+    """
     cb = _controller(app, key)
+    defaults = _layout_values(app)
     state_value = {"-rendered": rendered}
 
     def slot(spec: dict) -> dict:
         suffix = next((ending for ending in state_value if spec["id"].endswith(ending)), None)
-        return {"id": spec["id"], "property": spec["property"], "value": values.get(spec["id"], state_value[suffix] if suffix else None)}
+        value = values[spec["id"]] if spec["id"] in values else defaults.get(spec["id"], state_value[suffix] if suffix else None)
+        return {"id": spec["id"], "property": spec["property"], "value": value}
 
     outputs = [dict(zip(("id", "property"), part.rsplit(".", 1), strict=True)) for part in cb["output"][2:-2].split("...")]
     body = {"output": cb["output"], "outputs": outputs, "inputs": [slot(spec) for spec in cb["inputs"]], "changedPropIds": list(changed), "state": [slot(spec) for spec in cb["state"]]}
@@ -183,9 +194,14 @@ def _call(app: dash.Dash, key: str, values: dict[str, Any], changed=(), rendered
     return {} if response.status_code == 204 else response.get_json()["response"]
 
 
-def _open(app: dash.Dash, key: str) -> dict:
-    """The browser telling the bar that the subtab of ``key`` is now the one in view."""
-    return _call(app, key, {BAR: TRACKER_TABS[key]}, [f"{BAR}.active_tab"])
+def _any_discount(key: str) -> dict[str, int]:
+    """The minimum-discount filter of ``key`` set to "Any discount"."""
+    return {f"{_ident(key)}-min-discount": 0}
+
+
+def _open(app: dash.Dash, key: str, **values: Any) -> dict:
+    """The browser telling the bar that the subtab of ``key`` is now the one in view; ``values`` override filters."""
+    return _call(app, key, {BAR: TRACKER_TABS[key], **values}, [f"{BAR}.active_tab"])
 
 
 # --- The layout ---
@@ -202,8 +218,9 @@ def test_the_bar_opens_on_deals_and_ends_with_three_shells(root, monkeypatch) ->
     for key in TRACKER_TABS:
         assert _shown(_by_id(layout, f"{_ident(key)}-content")[0]) == ["Loading…"]  # its controller has not run yet
         discount_filter = _by_id(layout, f"{_ident(key)}-min-discount")[0]
-        assert [option["value"] for option in discount_filter.options] == [0, 10, 25, 50, 75, 90]
-        assert discount_filter.value == 0  # every discount until the user asks for less
+        assert [option["value"] for option in discount_filter.options] == [0, 10, 25, 50, 70, 75, 90]
+        assert discount_filter.value == DEFAULT_DISCOUNTS[key]  # where the filter starts
+        assert discount_filter.value in [option["value"] for option in discount_filter.options]  # a value outside the options would show nothing
 
 
 def test_every_id_each_controller_uses_is_in_the_layout(root) -> None:
@@ -245,7 +262,7 @@ def test_with_only_a_tracker_file_the_tab_shows_its_subtabs(tmp_path, monkeypatc
 
 # --- Opening a tracker subtab ---
 def test_opening_the_eshop_subtab_shows_the_euros_next_to_the_yen(root) -> None:
-    response = _open(_app(), "eshop_jp")
+    response = _open(_app(), "eshop_jp", **_any_discount("eshop_jp"))
 
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
     assert _shown(content[0]) == ["3 titles on sale · best discount first"]
@@ -282,7 +299,7 @@ def test_eshop_records_without_euros_show_the_yen_alone(root) -> None:
 
 
 def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
-    table = _of_type(_open(_app(), "key_shops")[f"{_ident('key_shops')}-content"]["children"][1], "Table")[0]
+    table = _of_type(_open(_app(), "key_shops", **_any_discount("key_shops"))[f"{_ident('key_shops')}-content"]["children"][1], "Table")[0]
 
     assert _shown(table["props"]["children"][0]) == ["Title", "Platform", "Store", "Region", "Base price", "Sale price", "Discount", "Ends"]
     first = _of_type(table, "Tbody")[0]["props"]["children"][0]["props"]["children"]
@@ -299,7 +316,7 @@ def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
 
 
 def test_the_gift_card_table_shows_the_face_value_beside_the_price(root) -> None:
-    content = _open(_app(), "gift_cards")[f"{_ident('gift_cards')}-content"]["children"]
+    content = _open(_app(), "gift_cards", **_any_discount("gift_cards"))[f"{_ident('gift_cards')}-content"]["children"]
     table = _of_type(content[1], "Table")[0]
 
     assert _shown(content[0]) == ["8 gift cards under their face value · best discount first"]
@@ -323,13 +340,49 @@ def test_a_hundred_rows_fit_and_the_line_says_so(root) -> None:
     tiled = [dict(record, nsuid=f"{record['nsuid']}{n:02d}", title=f"{record['title']} #{n}") for n in range(40) for record in _eshop_records()]
     (root / "eshop_jp_deals.json").write_text(json.dumps(tiled, ensure_ascii=False), encoding="utf-8")
 
-    content = _open(_app(), "eshop_jp")[f"{_ident('eshop_jp')}-content"]["children"]
+    content = _open(_app(), "eshop_jp", **_any_discount("eshop_jp"))[f"{_ident('eshop_jp')}-content"]["children"]
 
     assert _shown(content[0]) == ["120 titles on sale · best discount first, showing 100"]
     assert len(_rows(_of_type(content[1], "Table")[0])) == 100
 
 
 # --- The filters ---
+@pytest.mark.parametrize(
+    ("key", "line", "shown"),
+    [
+        ("eshop_jp", "1 of 3 titles on sale · at 50% off or more · best discount first", ["70%"]),  # only Overcooked! is at 50% or more
+        ("key_shops", "2 of 3 deals of the day · at 70% off or more · best discount first", ["92%", "84%"]),
+        ("gift_cards", "5 of 8 gift cards under their face value · at 10% off or more · best discount first", ["15%", "15%", "15%", "13%", "10%"]),
+    ],
+)
+def test_each_subtab_opens_at_its_own_minimum_discount(root, key, line, shown) -> None:
+    ident = _ident(key)
+
+    response = _open(_app(), key)  # the filters hold what the layout gives them
+
+    content = response[f"{ident}-content"]["children"]
+    assert _shown(content[0]) == [line]
+    table = _of_type(content[1], "Table")[0]
+    column = _shown(table["props"]["children"][0]).index("Discount")
+    assert [row[column] for row in _rows(table)] == shown  # the best discount first, down to the default
+    assert f"{ident}-min-discount" not in response  # the controller never writes a filter: the default is not pushed back
+
+
+def test_the_filter_can_be_lowered_to_any_discount_and_a_reload_starts_over(root) -> None:
+    """The default is where the filter starts, not a floor: it stays where the user puts it, and a reload starts again at it."""
+    app = _app()
+    for key, count in (("eshop_jp", "3 titles on sale"), ("key_shops", "3 deals of the day"), ("gift_cards", "8 gift cards under their face value")):
+        ident = _ident(key)
+
+        response = _call(app, key, {BAR: TRACKER_TABS[key], **_any_discount(key)}, [f"{ident}-min-discount.value"], rendered=True)
+
+        content = response[f"{ident}-content"]["children"]
+        assert _shown(content[0]) == [f"{count} · best discount first"]  # no "at N% off or more": the user asked for every row
+        assert f"{ident}-min-discount" not in response
+        assert _by_id(games_tab.render_games_tab(), f"{ident}-min-discount")[0].value == DEFAULT_DISCOUNTS[key]  # the layout is built again on reload
+    assert {key: tracker["default_discount"] for key, tracker in games_tab.GAME_TRACKERS.items()} == DEFAULT_DISCOUNTS  # and no callback moved a default
+
+
 def test_the_minimum_discount_filter_narrows_the_table(root) -> None:
     response = _call(_app(), "key_shops", {BAR: "subtab-key-shops", f"{_ident('key_shops')}-min-discount": 90}, [f"{_ident('key_shops')}-min-discount.value"], rendered=True)
     content = response[f"{_ident('key_shops')}-content"]["children"]
@@ -339,7 +392,7 @@ def test_the_minimum_discount_filter_narrows_the_table(root) -> None:
 
 
 def test_the_platform_filter_narrows_the_table(root) -> None:
-    response = _call(_app(), "eshop_jp", {BAR: "subtab-eshop-jp", f"{_ident('eshop_jp')}-platform": "Nintendo Switch 2"}, [f"{_ident('eshop_jp')}-platform.value"], rendered=True)
+    response = _call(_app(), "eshop_jp", {BAR: "subtab-eshop-jp", f"{_ident('eshop_jp')}-platform": "Nintendo Switch 2", **_any_discount("eshop_jp")}, [f"{_ident('eshop_jp')}-platform.value"], rendered=True)
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
 
     assert _shown(content[0]) == ["1 of 3 titles on sale · on Nintendo Switch 2 · best discount first"]
@@ -357,10 +410,9 @@ def test_both_filters_together_and_nothing_left(root) -> None:
         ["Tarjeta Nintendo eShop 15 EUR Key EUROPE", "Eneba", "Nintendo eShop", "Europe", "€15.00", "€13.49", "10%"],
     ]
 
-    ident = _ident("gift_cards")
     response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Xbox Live"}, [f"{ident}-platform.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
-    assert _shown(content[0]) == ["0 of 8 gift cards under their face value · on Xbox Live · best discount first"]
+    assert _shown(content[0]) == ["0 of 8 gift cards under their face value · at 10% off or more · on Xbox Live · best discount first"]  # the discount it starts at
     assert _shown(content[1]) == ["No row matches these filters."]  # the alert, not a table
     assert _of_type(content[1], "Table") == []
 
