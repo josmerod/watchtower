@@ -61,7 +61,9 @@ def parse_date_universal(date_str, component_name="Unknown"):
     # Try ISO format first
     try:
         dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-        return dt.astimezone(timezone.utc)
+        # A date without a zone is UTC, as the freshness watcher reads it (T-215): astimezone() would take it as the
+        # local time of this process, and a bare date would become the evening before.
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except ValueError:
         pass
 

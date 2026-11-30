@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness
+from src.watchers.data_freshness_watcher import SOURCE_FILES, _date_epoch, assess_freshness
 
 # Fixed epoch so staleness math and alert messages are deterministic.
 NOW = 1_800_000_000.0
@@ -268,6 +268,18 @@ def test_dates_are_read_in_the_forms_the_feeds_write_them(tmp_path):
     record = assess_freshness(_dated_source(rel, field="published"), data_dir=tmp_path, now=NOW)["sources"][0]
 
     assert record["content_age_hours"] == 30.0
+
+
+def test_a_date_without_a_zone_is_utc_for_the_dashboard_as_it_is_here():
+    """T-215: the dashboard took a naive stamp as the local time of its process, an hour or two off what this watcher shows."""
+    from src.web.dashboard.utils import parse_date_universal
+
+    naive = "2026-11-28T09:48:00"
+
+    assert parse_date_universal(naive) == datetime(2026, 11, 28, 9, 48, tzinfo=timezone.utc)
+    assert parse_date_universal(naive).timestamp() == _date_epoch(naive)
+    assert parse_date_universal("2026-11-28") == datetime(2026, 11, 28, tzinfo=timezone.utc)  # a bare date is that day, not the evening before
+    assert parse_date_universal("2026-11-28T10:48:00+01:00") == datetime(2026, 11, 28, 9, 48, tzinfo=timezone.utc)  # a zone is honoured as before
 
 
 def test_items_without_a_readable_date_are_not_judged(tmp_path):
