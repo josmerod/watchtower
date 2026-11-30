@@ -1,214 +1,277 @@
-#!/usr/bin/env python3
-"""Indie Hackers-style ETL using Reddit data.
+"""Indie Hackers ETL — the newest posts of indiehackers.com, read from the site itself.
 
-This module fetches entrepreneurship and indie hacker content from relevant subreddits
-as an alternative to scraping Indie Hackers directly.
+What the source gives (checked on 2026-11-30 with ``requests`` and a browser's
+User-Agent: no key, no login, no browser):
+
+- ``https://www.indiehackers.com/newest`` is a plain HTML page, "Every post,
+  newest first.", that the server renders with 20 posts. The site runs on
+  Astro: there is no ``__NEXT_DATA__`` or ``self.__next_f`` payload to decode,
+  and it publishes no feed (``/feed.xml``, ``/index.xml``, ``/new.xml`` and
+  ``/feed`` answer 404).
+- Each post is one ``div.story`` card with its title and link
+  (``/post/<slug>-<id>``), the author's username, the upvotes, the number of
+  comments and the instant it was published (``a.story__time-ago[data-t]``,
+  ISO 8601).
+
+What it does not give:
+
+- The text of a post: a card carries its title only, so ``description`` is
+  empty.
+- ``/new``. That address is the profile page of a member named "new" (the
+  route ``/[username]`` wins over it) and holds no post: the newest list is
+  ``/newest``.
+
+Until 2026-11-30 this script did not read Indie Hackers at all: it called
+``reddit.com/r/<sub>/hot.json`` for seven subreddits, an API that has answered
+403 since 2026-08-27, so every cycle ended with nothing written and exit code
+0, and the tab went on showing the posts of 2026-05-11 (T-153). The site is
+the source now, and a run that cannot read the list fails: the script exits
+with 1, the cycle lists it, and the previous file stays where it was.
 
 Usage:
-    python src/etl/news/news_get_indiehackers_reddit.py
+    uv run python src/etl/news/news_get_indiehackers.py
 
 Output:
-    - JSON file: data/indie_hackers/posts.json
+    - JSON file: data/indie_hackers/posts.json (the file the News tab reads)
     - CSV file: data/indie_hackers/posts.csv
 """
 
 import json
 import os
-import time
+import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
+from bs4 import BeautifulSoup, Tag
 
-# Add the project root to the path to ensure imports work correctly
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
+from src.utils.retry import with_retry
 
-# Initialize logger for this module
-logger = get_logger("IndieHackersRedditETL")
+logger = get_logger("IndieHackersETL")
 
+NEWEST_URL = "https://www.indiehackers.com/newest"
+SOURCE_NAME = "Indie Hackers"
+REQUEST_TIMEOUT_SECONDS = 30
 
-def get_reddit_posts(subreddits: list[str] = None, limit: int = 25) -> list[dict[str, Any]]:
-    """Fetch posts from entrepreneur/startup-focused subreddits.
+# Where the list lives on the page: the container of the posts, and one card per post.
+_LIST_SELECTOR = ".feed-page__list"
+_CARD_SELECTOR = ".story"
 
-    Args:
-        subreddits: List of subreddits to fetch from
-        limit: Number of posts to fetch per subreddit
+# Cloudflare's interstitial. A plain client never passes it, so such an answer is not retried.
+_CHALLENGE_HEADER = "cf-mitigated"
+_CHALLENGE_VALUE = "challenge"
+_CHALLENGE_TITLE = "<title>Just a moment"
 
-    Returns:
-        List of post dictionaries
-    """
-    if subreddits is None:
-        subreddits = [
-            "entrepreneur",
-            "startups",
-            "SaaS",
-            "IndieHackers",
-            "sideproject",
-            "EntrepreneurRideAlong",
-            "growmybusiness",
-        ]
-
-    all_posts = []
-    session = requests.Session()
-    session.headers.update({"User-Agent": "IndieHackersETL/1.0 (by /u/watchtower_etl)"})
-
-    for subreddit in subreddits:
-        try:
-            logger.info(f"Fetching posts from r/{subreddit}")
-
-            # Use Reddit's JSON API
-            url = f"https://www.reddit.com/r/{subreddit}/hot.json"
-            params = {"limit": limit}
-
-            response = session.get(url, params=params, timeout=30)
-            response.raise_for_status()
-
-            data = response.json()
-
-            if "data" in data and "children" in data["data"]:
-                posts = data["data"]["children"]
-                logger.info(f"Retrieved {len(posts)} posts from r/{subreddit}")
-
-                for post_data in posts:
-                    post = post_data.get("data", {})
-
-                    # Skip removed/deleted posts
-                    if post.get("removed_by_category") or post.get("title") == "[deleted]":
-                        continue
-
-                    # Create standardized post object
-                    processed_post = {
-                        "id": f"reddit_{post.get('id', '')}",
-                        "title": post.get("title", ""),
-                        "url": f"https://www.reddit.com{post.get('permalink', '')}",
-                        "external_url": post.get("url", ""),
-                        "author": post.get("author", ""),
-                        "subreddit": subreddit,
-                        "score": post.get("score", 0),
-                        "num_comments": post.get("num_comments", 0),
-                        "created_utc": post.get("created_utc", 0),
-                        "selftext": (post.get("selftext", "")[:500] + "..." if len(post.get("selftext", "")) > 500 else post.get("selftext", "")),
-                        "is_self": post.get("is_self", False),
-                        "over_18": post.get("over_18", False),
-                        "locked": post.get("locked", False),
-                        "stickied": post.get("stickied", False),
-                        "flair_text": post.get("link_flair_text", ""),
-                        "fetched_at": datetime.now(timezone.utc).isoformat(),
-                        "source": f"reddit_r_{subreddit}",
-                    }
-
-                    # Convert timestamp to readable format
-                    if processed_post["created_utc"]:
-                        try:
-                            published_dt = datetime.fromtimestamp(processed_post["created_utc"], tz=timezone.utc)
-                            processed_post["published_at"] = published_dt.isoformat()
-                        except (ValueError, OSError):
-                            processed_post["published_at"] = ""
-
-                    all_posts.append(processed_post)
-
-            # Rate limiting - Reddit asks for max 1 request per second
-            time.sleep(1.1)
-
-        except requests.RequestException as e:
-            logger.error(f"Error fetching from r/{subreddit}: {e}")
-            continue
-        except (KeyError, json.JSONDecodeError) as e:
-            logger.error(f"Error parsing data from r/{subreddit}: {e}")
-            continue
-
-    logger.info(f"Total posts fetched: {len(all_posts)}")
-    return all_posts
+_WHITESPACE = re.compile(r"\s+")
 
 
-def process_indie_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Process and standardize indie hacker posts.
-
-    Args:
-        posts: Raw post data
-
-    Returns:
-        Processed posts
-    """
-    logger.info(f"Processing {len(posts)} indie hacker posts")
-    processed_posts = []
-
-    for post in posts:
-        try:
-            # Create standardized format for dashboard
-            processed_post = {
-                "title": post.get("title", ""),
-                "url": post.get("url", ""),
-                "source": post.get("source", "reddit"),
-                "published_at": post.get("published_at", ""),
-                "description": (post.get("selftext", "")[:300] + "..." if len(post.get("selftext", "")) > 300 else post.get("selftext", "")),
-                "metadata": {
-                    "api_source": "reddit_indie_hackers",
-                    "processed_at": datetime.now().isoformat(),
-                    "author": post.get("author", ""),
-                    "subreddit": post.get("subreddit", ""),
-                    "score": post.get("score", 0),
-                    "num_comments": post.get("num_comments", 0),
-                    "flair_text": post.get("flair_text", ""),
-                    "external_url": post.get("external_url", ""),
-                    "is_self": post.get("is_self", False),
-                },
-            }
-
-            processed_posts.append(processed_post)
-
-        except (KeyError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"Error processing post: {e}")
-            continue
-
-    # Sort by score (upvotes) to get most popular content first
-    processed_posts.sort(key=lambda x: x.get("metadata", {}).get("score", 0), reverse=True)
-
-    logger.info(f"Successfully processed {len(processed_posts)} posts")
-    return processed_posts
+class IndieHackersUnavailable(RuntimeError):
+    """The newest list could not be read: the site refused the request, or the page is not the list this script parses."""
 
 
-def main():
-    """Main function to fetch and process indie hacker content."""
-    logger.info("Starting Indie Hackers Reddit ETL process")
+def _text(node: Tag | None) -> str:
+    """The plain text of a node, entities decoded and whitespace collapsed; empty when there is no node."""
+    if node is None:
+        return ""
+    return _WHITESPACE.sub(" ", node.get_text()).strip()
 
+
+def _attribute(node: Tag | None, name: str) -> str:
+    """The value of an attribute as text; empty when the node or the attribute is missing or is not text."""
+    value = node.get(name) if node is not None else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _count(node: Tag | None) -> int | None:
+    """A count as the card prints it; ``None`` when the card leaves it out or prints something that is not a whole number."""
+    if node is None:
+        return None
+    digits = _text(node).replace(",", "")
+    return int(digits) if digits.isdigit() else None
+
+
+def _published_iso(value: str | None) -> str:
+    """The instant of ``data-t`` as ISO 8601 in UTC, to the second; empty when the value is missing or is not an instant."""
+    if not value:
+        return ""
     try:
-        # Ensure output directory exists
-        project_root = get_project_root()
-        output_dir = os.path.join(project_root, "data", "indie_hackers")
-        ensure_directories(["data/indie_hackers"])
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
-        # Fetch posts from relevant subreddits
-        posts = get_reddit_posts()
 
-        if not posts:
-            logger.warning("No posts retrieved, ETL process cannot continue")
-            return
+def _post_of(card: Tag, processed_at: str) -> dict[str, Any] | None:
+    """The record of one card, or ``None`` when the card carries neither a title nor a link.
 
-        # Process the posts
-        processed_posts = process_indie_posts(posts)
+    What the card leaves out stays empty. The counts and the author are kept
+    where the tab's search and the CSV export can read them (``author``) and
+    under ``metadata`` (``score`` is the upvotes), as the records of this
+    source always did.
+    """
+    link = card.select_one("a.story__text-link")
+    title = _text(link.select_one(".story__title") if link is not None else None)
+    href = _attribute(link, "href")
+    if not title or not href:
+        return None
+    time_ago = card.select_one("a.story__time-ago")
+    return {
+        "title": title,
+        "url": urljoin(NEWEST_URL, href),
+        "source": SOURCE_NAME,
+        "published_at": _published_iso(_attribute(time_ago, "data-t")),
+        "description": "",
+        "author": _text(card.select_one(".story__byline .user-link__name--username")),
+        "metadata": {
+            "api_source": "indiehackers_site",
+            "processed_at": processed_at,
+            "score": _count(card.select_one("a.story__count--likes .story__count-number")),
+            "num_comments": _count(card.select_one("a.story__count--comments .story__count-number")),
+        },
+    }
 
-        # Save to JSON file
-        output_file = os.path.join(output_dir, "posts.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(processed_posts, f, indent=2, ensure_ascii=False)
-        logger.info(f"Saved JSON data to {output_file}")
 
-        # Also save as CSV for easier viewing
-        csv_file = os.path.join(output_dir, "posts.csv")
-        import pandas as pd
+def parse_newest_page(html: str, *, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The posts of the newest page, in the page's order (newest first), each once.
 
-        pd.DataFrame(processed_posts).to_csv(csv_file, index=False, encoding="utf-8")
-        logger.info(f"Saved CSV data to {csv_file}")
+    A card without a title or a link is left out and counted. A post whose
+    date is missing or unreadable is kept, with an empty ``published_at``,
+    and counted in a warning.
 
-        logger.info(f"Saved {len(processed_posts)} processed posts to {output_file} and {csv_file}")
+    Args:
+        html: The page as the site serves it.
+        now: The time of the run, for ``processed_at``; now (UTC) by default.
+            A value without a zone is taken as UTC.
 
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Indie Hackers Reddit ETL process: {e!s}", exc_info=True)
+    Returns:
+        One record per post.
+
+    Raises:
+        IndieHackersUnavailable: When the page carries no list (a redesigned
+            page, a profile, a bot check), when no card yields a post, or when
+            no post carries its date.
+    """
+    moment = now or datetime.now(timezone.utc)
+    processed_at = (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).isoformat()
+    soup = BeautifulSoup(html, "html.parser")
+    cards = soup.select(f"{_LIST_SELECTOR} {_CARD_SELECTOR}")
+    if not cards:
+        raise IndieHackersUnavailable(f"{NEWEST_URL} carries no post list ({len(html)} characters read): the page changed or is not the list")
+    posts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    left_out = 0
+    for card in cards:
+        post = _post_of(card, processed_at)
+        if post is None:
+            left_out += 1
+            continue
+        if post["url"] in seen:
+            continue
+        seen.add(post["url"])
+        posts.append(post)
+    if not posts:
+        raise IndieHackersUnavailable(f"{NEWEST_URL}: none of its {len(cards)} post cards carries a title and a link: the card changed")
+    undated = sum(1 for post in posts if not post["published_at"])
+    if undated == len(posts):
+        raise IndieHackersUnavailable(f"{NEWEST_URL}: no post card carries its date: the card changed")
+    if left_out:
+        logger.warning(f"Post cards without a title and a link, left out: {left_out}")
+    if undated:
+        logger.warning(f"Posts without a date: {undated}")
+    logger.info(f"Parsed {len(posts)} Indie Hackers posts")
+    return posts
+
+
+@with_retry
+def _get(url: str) -> requests.Response:
+    """One GET. Network and server errors are retried with a backoff; a refusal is returned as it is."""
+    response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
+    if response.status_code >= 500:
+        response.raise_for_status()
+    return response
+
+
+def refused_reason(response: requests.Response) -> str | None:
+    """Why an answer is not the page asked for, or ``None`` when it may be."""
+    status = response.status_code
+    head = response.content[:4000].decode("utf-8", errors="replace")
+    if response.headers.get(_CHALLENGE_HEADER, "").lower() == _CHALLENGE_VALUE or _CHALLENGE_TITLE in head:
+        return f"HTTP {status}, Cloudflare challenge"
+    if status == 429:
+        return "HTTP 429, rate limited"
+    if status >= 400:
+        return f"HTTP {status}"
+    return None
+
+
+def fetch_newest_posts() -> list[dict[str, Any]]:
+    """The newest posts, read from the site in one request.
+
+    Returns:
+        The records as ``parse_newest_page`` builds them.
+
+    Raises:
+        IndieHackersUnavailable: When the site could not be reached after the
+            retries, refused the request, or answered a page that is not the
+            list.
+    """
+    logger.info(f"Fetching {NEWEST_URL}")
+    try:
+        response = _get(NEWEST_URL)
+    except requests.RequestException as exc:
+        raise IndieHackersUnavailable(f"{NEWEST_URL} could not be fetched: {exc}") from exc
+    reason = refused_reason(response)
+    if reason:
+        raise IndieHackersUnavailable(f"{NEWEST_URL} did not answer the newest list ({reason})")
+    return parse_newest_page(response.content.decode("utf-8", errors="replace"))
+
+
+def save_posts(posts: list[dict[str, Any]]) -> str:
+    """Write the posts to ``data/indie_hackers/posts.json`` and ``posts.csv``.
+
+    Returns:
+        The path of the JSON file.
+    """
+    output_dir = os.path.join(get_project_root(), "data", "indie_hackers")
+    ensure_directories(["data/indie_hackers"])
+
+    output_file = os.path.join(output_dir, "posts.json")
+    with open(output_file, "w", encoding="utf-8") as f:
+        json.dump(posts, f, indent=2, ensure_ascii=False)
+    logger.info(f"Saved {len(posts)} posts to {output_file}")
+
+    csv_file = os.path.join(output_dir, "posts.csv")
+    import pandas as pd
+
+    pd.DataFrame(posts).to_csv(csv_file, index=False, encoding="utf-8")
+    logger.debug(f"Saved CSV data to {csv_file}")
+    return output_file
+
+
+def main() -> int:
+    """Read the newest posts and save them.
+
+    Returns:
+        0 when the files were written; 1 when the list could not be read, in
+        which case nothing is written and the previous files are left as they
+        were.
+    """
+    logger.info("Starting Indie Hackers ETL process")
+    try:
+        posts = fetch_newest_posts()
+    except IndieHackersUnavailable as exc:
+        logger.error(f"Indie Hackers ETL failed: {exc}. posts.json is left as it was")
+        return 1
+    save_posts(posts)
+    logger.info(f"Indie Hackers ETL complete: {len(posts)} posts")
+    return 0
 
 
 if __name__ == "__main__":
-    logger.info("Indie Hackers Reddit ETL script started")
-    main()
-    logger.info("Indie Hackers Reddit ETL script completed")
+    raise SystemExit(main())
