@@ -171,6 +171,8 @@ KNOWLEDGE_SOURCES_CONFIG = {
     "podcasts": {
         "path": get_data_path("podcasts", "podcasts_latest.json"),
         "name": "Podcasts",
+        # Its subtab is in the Feeds tab since T-131 (2026-11-30). The entry stays for the API, which serves
+        # the episodes under /api/v1/knowledge-garden?source=podcasts.
     },
     # Product Hunt left on 2026-11-30 (T-132): its subtab is in Shopping + Scavenging now and reads the
     # keyless front-page feed; the file this entry read held mock records from May.
@@ -201,6 +203,18 @@ KNOWLEDGE_SOURCES_CONFIG = {
         "path": get_data_path("rss_feeds", "output", "latest.json"),
         "name": "RSS Feeds",
     },
+}
+
+# --- Feeds (T-131, 2026-11-30) ---
+# The reading feeds, one subtab of the Feeds tab each. The first ones stay in NEWS_SOURCES_CONFIG as well:
+# the API serves them as news and the trends ETL scans them there.
+FEEDS_SOURCES_CONFIG = {
+    "hackernews": NEWS_SOURCES_CONFIG["hackernews"],
+    "indiehackers": NEWS_SOURCES_CONFIG["indiehackers"],
+    "medium_genai": NEWS_SOURCES_CONFIG["medium_genai"],
+    "kagi_science": NEWS_SOURCES_CONFIG["kagi_science"],
+    "kagi_gaming": NEWS_SOURCES_CONFIG["kagi_gaming"],
+    "podcasts": KNOWLEDGE_SOURCES_CONFIG["podcasts"],
 }
 
 GAMES_SOURCES_CONFIG = {

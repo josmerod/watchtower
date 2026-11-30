@@ -11,6 +11,8 @@ RENDERERS = [
     # "Salud de fuentes" dots removed from News (user feedback 2026-08-27 → T-062);
     # "🔎 Global" is now the LAST subtab (T-061)
     ("news_tab", "render_news_tab", ["news-global-search-input", "news-mark-all-read"]),
+    # T-131: Hacker News, Indie Hackers, Medium, the Kagi feeds and Podcasts, built when a subtab is opened
+    ("feeds_tab", "render_feeds_tab", ["feeds-source-tabs-main", "feeds-global-search-input", "feeds-mark-all-read"]),
     ("knowledge_garden_tab", "render_knowledge_garden_tab", ["kg-global-search-input", "Guardados", "knowledge-source-tabs-main"]),
     # Shortcuts tab hidden from nav (user feedback 2026-08-27 → T-060) but the
     # renderer must keep working for when it comes back

@@ -153,11 +153,11 @@ MAX_ARTICLES_PER_SOURCE = 50  # Limit number of articles displayed per source in
 # from it so every subtab's search box is guaranteed to be wired. Typed
 # explicitly: ``keys`` is a str or a list, and mypy would join both into
 # ``object``.
+# Podcasts left for the Feeds tab and Product Hunt for Shopping + Scavenging (2026-11-30, T-131 and T-132).
 KNOWLEDGE_TAB_DEFINITIONS: list[dict[str, Any]] = [
     {"label": "LessWrong", "keys": "lesswrong", "id": "lw"},
     {"label": "Good Devs", "keys": "gooddevs", "id": "gd"},
     {"label": "Lobsters", "keys": "lobsters", "id": "lobsters"},
-    {"label": "Podcasts", "keys": "podcasts", "id": "pod"},
     {"label": "Reddit Tech", "keys": "reddit_tech", "id": "reddit_tech"},
     {"label": "HN Ask", "keys": "hackernews_ask", "id": "hn_ask"},
     # Developer community tab
@@ -266,14 +266,30 @@ def _tag_rows_with_kg_dates(table: Any, items: list[dict]) -> None:
 _KG_STAR_CLASS = "ms-1 p-0 border-0 btn btn-sm"
 
 
-def _save_button(article: dict) -> html.Button:
+def _subtab_source_keys() -> set[str]:
+    """The configured sources that have a subtab.
+
+    A source can stay in ``KNOWLEDGE_SOURCES_CONFIG`` for the API after its subtab left for another tab
+    (Podcasts, T-131): the global search and the health dots cover what the garden shows.
+    """
+    return {key for tab_def in KNOWLEDGE_TAB_DEFINITIONS for key in ([tab_def["keys"]] if isinstance(tab_def["keys"], str) else tab_def["keys"])}
+
+
+def _save_button(article: dict, request_store: str = KG_SAVE_REQUEST_ID, tab: str = "knowledge_garden") -> html.Button:
     """Star/unstar button for a knowledge item, flipped by ``kg_state.js``.
 
     A plain ``html.Button`` carrying the item hash in ``data-kg-hash`` and
     its state in ``data-kg-saved``; see ``KG_SAVE_REQUEST_ID`` for why it is
     not a callback input.
+
+    Args:
+        article: The item to star; it is registered for a later toggle.
+        request_store: The store ``kg_state.js`` writes the click to. The
+            Feeds tab names its own: its layout is never in the page with the
+            garden's, which holds the default store.
+        tab: The origin written on the saved record (see ``_SAVED_TAB_LABELS``).
     """
-    h = saved_items.register_candidate(article, tab="knowledge_garden")
+    h = saved_items.register_candidate(article, tab=tab)
     saved = saved_items.is_saved(h)
     star = html.Button(
         "★" if saved else "☆",
@@ -284,12 +300,14 @@ def _save_button(article: dict) -> html.Button:
     # data-* wildcards added this way.
     setattr(star, "data-kg-hash", h)
     setattr(star, "data-kg-saved", "1" if saved else "0")
+    if request_store != KG_SAVE_REQUEST_ID:
+        setattr(star, "data-kg-store", request_store)
     return star
 
 
 # Friendly labels for the saved-record "tab" field (T-053: News / Tech Radar /
 # Markets now star into the same file). Old KG entries predate the field.
-_SAVED_TAB_LABELS = {"knowledge_garden": "garden", "news": "news", "tech_radar": "radar", "markets": "markets"}
+_SAVED_TAB_LABELS = {"knowledge_garden": "garden", "news": "news", "tech_radar": "radar", "markets": "markets", "feeds": "feeds"}
 
 
 def _saved_tab_badge(tab: str | None) -> dbc.Badge:
@@ -827,11 +845,12 @@ def register_knowledge_garden_callbacks(app):
 
             all_data = get_all_knowledge_data()
             searchable_fields = ["title", "name", "full_name", "summary", "description", "source"]
+            shown = _subtab_source_keys()
 
             groups = []
             total = 0
             for key, articles in all_data.items():
-                if not articles:
+                if not articles or key not in shown:
                     continue
                 source_name = KNOWLEDGE_SOURCES_CONFIG.get(key, {}).get("name", key)
                 candidates = [dict(a) for a in articles]
@@ -908,8 +927,9 @@ def render_knowledge_garden_tab():
             )
         )
 
-    # Health dots for every configured source (spec 03 F4)
-    health_sources = {cfg["name"]: cfg.get("path", "") for cfg in KNOWLEDGE_SOURCES_CONFIG.values() if cfg.get("path")}
+    # Health dots for every source the garden shows (spec 03 F4)
+    shown = _subtab_source_keys()
+    health_sources = {cfg["name"]: cfg.get("path", "") for key, cfg in KNOWLEDGE_SOURCES_CONFIG.items() if cfg.get("path") and key in shown}
 
     return html.Div(
         [
@@ -943,7 +963,7 @@ def render_knowledge_garden_tab():
             ),
             # Star clicks: written by assets/js/kg_state.js, answered below.
             dcc.Store(id=KG_SAVE_REQUEST_ID),
-            html.Span(id=KG_SAVE_OUTCOME_ID, hidden=True),
+            html.Span(id=KG_SAVE_OUTCOME_ID, hidden=True, className="wt-save-outcome"),
             dbc.Tabs(
                 id=KG_TABS_ID,
                 children=tabs_children,

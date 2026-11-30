@@ -40,7 +40,8 @@ _ITEMS = [{"title": f"Post {n:02d}", "url": f"http://example.com/{n:02d}", "sour
 IDLE = (dash.no_update,) * 7
 LW_TAB = "knowledge-tab-lw"
 LW_SEARCH = "knowledge-search-lesswrong"
-POD_SEARCH = "knowledge-search-podcasts"
+# A subtab the frozen data holds nothing for (Podcasts left the garden for the Feeds tab, T-131).
+GD_SEARCH = "knowledge-search-gooddevs"
 _JS_PATH = Path(__file__).resolve().parents[2] / "src" / "web" / "dashboard" / "assets" / "js" / "kg_state.js"
 
 
@@ -242,7 +243,7 @@ def test_pending_dates_attribute_survives_serialization(patched_data):
 
 def test_subtab_without_items_carries_no_dates(patched_data):
     layout = tab.render_knowledge_garden_tab()
-    results = _by_id(layout, "knowledge-search-podcasts-results")[0]
+    results = _by_id(layout, "knowledge-search-gooddevs-results")[0]
 
     assert [n for n in _with_attribute(results, "data-kg-dates") if getattr(n, "data-kg-dates")] == []
 
@@ -360,10 +361,10 @@ def test_pagination_bar_follows_the_page(patched_data, monkeypatch):
 
 
 def test_controller_of_an_empty_subtab_shows_an_empty_bar(patched_data, monkeypatch):
-    content, page, _view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, search_id=POD_SEARCH)
+    content, page, _view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, search_id=GD_SEARCH)
 
     assert (page, info, prev_disabled, next_disabled) == (1, "Sin elementos.", True, True)
-    assert "No knowledge items available for Podcasts." in _texts(content)
+    assert "No knowledge items available for Good Devs." in _texts(content)
 
 
 def test_controller_reports_an_error_in_place_of_the_table(patched_data, monkeypatch):
@@ -484,13 +485,29 @@ def test_star_callback_reads_the_request_store_and_answers_in_the_outcome_elemen
     assert entry["prevent_initial_call"] is True
 
 
-def test_kg_state_js_flips_stars_through_the_request_store():
-    """The callback is only reached through the script: both must agree on the ids."""
+def test_kg_state_js_flips_stars_through_the_request_store(patched_data):
+    """The callback is only reached through the script: both must agree on the store and on the outcome element.
+
+    The outcome element is found by its class since the Feeds tab got stars of its own (T-131): its layout
+    is never in the page with the garden's and answers in an element of its own.
+    """
     js = _JS_PATH.read_text(encoding="utf-8")
 
-    assert f'"{tab.KG_SAVE_REQUEST_ID}"' in js and f'"{tab.KG_SAVE_OUTCOME_ID}"' in js
+    assert f'"{tab.KG_SAVE_REQUEST_ID}"' in js and '"wt-save-outcome"' in js
+    assert "data-kg-store" in js  # the star names a request store other than the garden's
     assert "set_props" in js and "data-kg-hash" in js and "data-kg-saved" in js
     assert "Quitar de guardados" in js and "Guardar para luego" in js  # same titles as the server renders
+    (outcome,) = _by_id(tab.render_knowledge_garden_tab(), tab.KG_SAVE_OUTCOME_ID)
+    assert outcome.hidden is True and "wt-save-outcome" in outcome.className
+
+
+def test_a_star_of_another_tab_names_its_request_store_and_origin(patched_data):
+    """The Feeds tab reuses the star: its request store goes on the star as an attribute, its origin on the record."""
+    star = tab._save_button({"url": "http://example.com/x", "title": "X"}, "feeds-save-request", "feeds")
+
+    assert getattr(star, "data-kg-store") == "feeds-save-request"
+    assert not hasattr(tab._save_button({"url": "http://example.com/y", "title": "Y"}), "data-kg-store")  # the garden's stars carry none
+    assert saved_items.SAVE_CANDIDATES[getattr(star, "data-kg-hash")]["tab"] == "feeds"
 
 
 def test_every_controller_listens_to_its_own_activate_store():

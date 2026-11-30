@@ -31,6 +31,7 @@ from src.web.dashboard.components.digest_tab import (
     register_digest_callbacks,
     render_digest_tab,
 )
+from src.web.dashboard.components.feeds_tab import register_feeds_callbacks, render_feeds_tab
 from src.web.dashboard.components.fourchan_tab import (
     register_fourchan_callbacks,
     render_fourchan_tab,
@@ -234,6 +235,11 @@ app.layout = dbc.Container(
                         dbc.Tab(
                             label="News",
                             tab_id="tab-news",
+                        ),
+                        # T-131 (2026-11-30): Hacker News, Indie Hackers, Medium, the Kagi feeds and Podcasts
+                        dbc.Tab(
+                            label="Feeds",
+                            tab_id="tab-feeds",
                         ),
                         # Shortcuts tab hidden (user feedback 2026-08-27: "descartaría
                         # la tab de shortcuts, por el momento"). Code, callbacks and
@@ -666,6 +672,7 @@ def _summary_card(label: str, value, hint: str = "") -> dbc.Col:
 
 _TAB_RENDERERS = {
     "tab-news": render_news_tab,
+    "tab-feeds": render_feeds_tab,
     # "tab-shortcuts" hidden (user feedback 2026-08-27) — renderer kept imported
     # so re-enabling is trivial; register_shortcuts_callbacks stays harmless.
     "tab-knowledge-garden": render_knowledge_garden_tab,
@@ -761,6 +768,7 @@ register_spanish_aid_callbacks(app)
 register_arxiv_callbacks(app)
 
 register_news_search_callbacks(app)
+register_feeds_callbacks(app)
 register_knowledge_garden_callbacks(app)
 register_scavenging_callbacks(app)
 register_valencia_events_callbacks(app)
