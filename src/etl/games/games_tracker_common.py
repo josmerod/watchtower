@@ -3,6 +3,8 @@
 The trackers read pages that their sites serve to any anonymous visitor, one request per address and run.
 ``fetch_page`` does not retry: when a site refuses (403, 429, any other error status) the run stops and
 reports it, and the file of the previous run stays where the dashboard reads it.
+
+A key-shop deal has one shape whoever sells it (``key_shop_record``): this shop, Fanatical, IsThereAnyDeal.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any
 import pandas as pd
 import requests
 
+from src.models.price_tracker import KeyShopDeal
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
@@ -174,6 +177,15 @@ def stamp_records(records: list[dict[str, Any]], key_field: str, previous: list[
         row["first_detected_at"] = first_seen.get(str(row.get(key_field)), now_iso)
         row["last_seen_at"] = now_iso
     return records
+
+
+def key_shop_record(**fields: Any) -> dict[str, Any]:
+    """A key-shop deal in the shape every key-shop source shares (``KeyShopDeal``); ValueError when it is not one.
+
+    The key-shop sources build their records through this, so their files hold the same keys with the same
+    types and the Key Shops subtab reads them as one table.
+    """
+    return KeyShopDeal.model_validate(fields).model_dump()
 
 
 def save_frame(frame: pd.DataFrame, name: str) -> bool:

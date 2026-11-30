@@ -780,6 +780,16 @@ def test_allowlist_names_are_plain_identifiers_and_hold_no_server_credential():
     assert not {"UNRAID_HOST", "UNRAID_USER", "UNRAID_PASSWORD"} & set(deploy.CONTAINER_ENV_KEYS)
 
 
+def test_the_two_opt_in_keys_of_the_game_trackers_are_forwarded():
+    """T-225: the game trackers read Fanatical and IsThereAnyDeal only with a key the user opts into; without it both ETLs skip forever."""
+    game_keys = {"API_ITAD_KEY", "FANATICAL_API_KEY"}
+    read = _env_names_read_by_the_cycle()
+
+    assert game_keys <= read  # the cycle really reads both names
+    assert game_keys <= set(deploy.CONTAINER_ENV_KEYS)  # so both travel to the container
+    assert game_keys <= _env_example_names()  # and .env.example tells the user which names to fill in
+
+
 def test_every_variable_the_cycle_reads_is_forwarded_or_waived():
     """A new ``os.getenv("X")`` in an ETL is invisible in production until its name is on the allowlist."""
     read = _env_names_read_by_the_cycle()
