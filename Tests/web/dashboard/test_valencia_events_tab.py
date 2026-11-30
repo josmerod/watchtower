@@ -241,7 +241,7 @@ def test_the_layout_has_every_control_and_its_labels_are_spanish() -> None:
     ):
         assert comp_id in ids, comp_id
     texts = _texts(layout)
-    for label in ("Eventos en València", "Buscar", "Cuándo", "Orden", "Por página", "Desde", "Hasta", "Categoría", "Zona", "Limpiar filtros", "Solo gratis", "Solo los nuevos desde mi última visita", "Incluir lo que ya ha empezado", "Marcar como vistos"):
+    for label in ("Valencia Events", "Buscar", "Cuándo", "Orden", "Por página", "Desde", "Hasta", "Categoría", "Zona", "Limpiar filtros", "Solo gratis", "Solo los nuevos desde mi última visita", "Incluir lo que ya ha empezado", "Marcar como vistos"):
         assert label in texts, label
     assert _find(layout, vet.SEARCH_ID)["placeholder"] == "Nombre, lugar, categoría… (vale sin tildes)"
     for option in ("Próximos 7 días", "Hoy", "Este fin de semana", "Esta semana", "Este mes", "Rango personalizado", "Todas las fechas"):

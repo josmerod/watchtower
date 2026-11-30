@@ -874,7 +874,7 @@ def _header(ics_events: list[dict[str, Any]], ics_payload: str, *, with_payload:
         [
             dbc.Col(
                 [
-                    html.H2("🌆 Eventos en València", className="mb-1"),
+                    html.H2("🌆 Valencia Events", className="mb-1"),
                     html.P("Qué hacer en València los próximos días, reunido de agendas públicas: música, teatro, arte, tech, ferias, deporte y más.", className="text-muted mb-0"),
                 ],
                 md=8,
