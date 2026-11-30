@@ -5,6 +5,20 @@ repository, together with the status of the last run (which listing pages
 answered and which did not). The layout is drawn from the files when the tab
 is opened, and one callback redraws the list when the day or a filter changes.
 
+The list of a day is one folded row per film (T-222). The row carries the
+title, the start times in order and where the film is on; opening it gives
+one line per cinema. Today it opens on the next three hours and a selector
+shows the whole day; any other day is shown whole. The sessions that have
+already started are dimmed and come last, so the first row is the film that
+can still be seen soonest.
+
+Over the list sits one line with the three selectors and the counts. The
+callback draws it with the list: the two filters with the value they were
+given, the window with the value that goes with the day, the next three hours
+for today and the whole day for any other day. The selectors hold their value
+from one draw to the next, so a change of day is told apart from a change of
+window, and today always opens on the next three hours.
+
 Until the first cycle after a deploy has written the files, the tab says so in
 one muted line, and the repositories say it at INFO: a file that is not there
 yet is the expected state of a fresh deploy, not a failure (T-222).
@@ -13,15 +27,15 @@ yet is the expected state of a fresh deploy, not a failure (T-222).
 import logging
 from collections import Counter
 from collections.abc import Iterable
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import dash_bootstrap_components as dbc
-from dash import Dash, Input, Output, dcc, html
+from dash import Dash, Input, Output, callback_context, dcc, html
 
-from src.etl.cinema.common import today as cinema_today
 from src.repositories import BaseRepository, RepositoryError
 from src.web.dashboard.utils import get_data_path
 
@@ -37,11 +51,24 @@ ALL_VERSIONS = "Todas las versiones"
 VERSION_ORDER = ("VOSE", "VOS", "VO", "DOB")
 SOURCES = (("exhicine.es", "https://exhicine.es"), ("cinesbabel.com", "https://cinesbabel.com"), ("ivc.gva.es", "https://ivc.gva.es"), ("filmaffinity.com", "https://www.filmaffinity.com"))
 
+# What a view shows of today: the sessions that start within the next three hours (``SOON``), or the
+# whole day (``DAY``). Another day is always shown whole.
+SOON = "soon"
+DAY = "day"
+SOON_HOURS = 3
+WINDOW_OPTIONS = [{"label": "Próximas 3 horas", "value": SOON}, {"label": "Todo el día", "value": DAY}]
+# The start times a film's row prints; the rest are counted at the end of the row and wait in the fold.
+ROW_CHIPS = 6
+# The prop a change of day arrives through; the selectors of the bar are redrawn with the list.
+DAY_INPUT = "cinema-day.active_tab"
+
 _MADRID = ZoneInfo("Europe/Madrid")
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 _WEEKDAYS_FULL = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 _MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 _MONTHS_FULL = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+# A session whose time cannot be read: last in every order, and never "started".
+_NEVER = datetime.max.replace(tzinfo=_MADRID)
 
 
 # --- Data Loading ---
@@ -119,12 +146,25 @@ def load_status() -> dict[str, Any]:
 # --- The view of the sessions: pure functions, so the tab is tested without a browser ---
 
 
+def cinema_now() -> datetime:
+    """Now, in the calendar of the cinemas."""
+    return datetime.now(_MADRID)
+
+
 def _day(value: Any) -> date | None:
     """Read a day printed as YYYY-MM-DD, or None when it is not one."""
     try:
         return date.fromisoformat(str(value))
     except ValueError:
         return None
+
+
+def _start(record: dict[str, Any], day: date) -> datetime:
+    """When a session of ``day`` starts, in the calendar of the cinemas; ``_NEVER`` when its time is not a clock time."""
+    try:
+        return datetime.combine(day, time.fromisoformat(str(record.get("time"))), tzinfo=_MADRID)
+    except ValueError:
+        return _NEVER
 
 
 def _is_today(day: date, reference: date) -> bool:
@@ -210,32 +250,6 @@ def select_sessions(sessions: Iterable[dict[str, Any]], day: str, cinema: str = 
     return [record for record in sessions if record["date"] == day and cinema in (ALL, record["cinema"]) and version in (ALL, record.get("version") or "")]
 
 
-def group_by_film(sessions: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
-    """The sessions of one day by film, whatever case each listing spells the title in.
-
-    Films go by their earliest start time, so the first film that can still be seen is first. Inside a
-    film the cinemas keep the order of the list (Cine Tívoli first) and the sessions go by time; the
-    title of the film is the one its first session in that order prints.
-
-    Returns:
-        (film title, its sessions in that order) for each film.
-    """
-    cinema_order: dict[str, int] = {}
-    for record in sessions:
-        cinema_order.setdefault(record["cinema"], len(cinema_order))
-
-    films: dict[str, list[dict[str, Any]]] = {}
-    for record in sessions:
-        films.setdefault(record["title"].casefold(), []).append(record)
-
-    groups: list[tuple[str, list[dict[str, Any]]]] = []
-    for records in films.values():
-        records.sort(key=lambda record: (cinema_order[record["cinema"]], record["time"]))
-        groups.append((records[0]["title"], records))
-    groups.sort(key=lambda group: (min(record["time"] for record in group[1]), group[0].casefold()))
-    return groups
-
-
 def _count(number: int, singular: str, plural: str | None = None) -> str:
     """Count with the right word: "1 película", "12 películas"."""
     return f"{number} {singular if number == 1 else plural or singular + 's'}"
@@ -248,86 +262,321 @@ def counts_line(sessions: list[dict[str, Any]]) -> str:
     return f"{_count(len(films), 'película')} · {_count(len(sessions), 'sesión', 'sesiones')} · {_count(len(cinemas), 'cine')}"
 
 
+def window_of(day: str, now: datetime, asked: str | None, day_changed: bool = False) -> str:
+    """The window a view shows: for today the one asked for, the whole day for any other day.
+
+    The selectors are drawn with the list and hold their value from one draw to the next, so the window that
+    reaches the callback with a new day is the one the previous day showed (the whole day, for it was not
+    today). A change of day ignores it and starts today on the next three hours.
+
+    Args:
+        day: The selected day as YYYY-MM-DD.
+        now: Now, in the calendar of the cinemas.
+        asked: The window the selector holds: ``SOON`` or ``DAY``.
+        day_changed: Whether the day, and nothing else, set the callback off.
+    """
+    chosen = _day(day)
+    if chosen is None or not _is_today(chosen, now.date()):
+        return DAY
+    return SOON if day_changed or asked == SOON else DAY
+
+
+def day_changed(triggered: Iterable[str]) -> bool:
+    """Whether the day, and nothing else, is what set the callback off, from the prop ids that changed ("id.prop")."""
+    changed = [prop for prop in triggered if prop and prop != "."]
+    return bool(changed) and all(prop == DAY_INPUT for prop in changed)
+
+
+def select_window(sessions: list[dict[str, Any]], day: date, now: datetime, window: str = SOON) -> list[dict[str, Any]]:
+    """Of one day's sessions, the ones the window shows.
+
+    Args:
+        sessions: The sessions of one day.
+        day: That day.
+        now: Now, in the calendar of the cinemas.
+        window: ``SOON`` keeps the sessions that start within the next ``SOON_HOURS`` hours, those that
+            have already started included in neither; ``DAY`` keeps them all.
+
+    Returns:
+        The sessions of the window, in the order they came.
+    """
+    if window != SOON:
+        return list(sessions)
+    end = now + timedelta(hours=SOON_HOURS)
+    return [record for record in sessions if now <= _start(record, day) < end]
+
+
+def window_label(now: datetime) -> str:
+    """The three hours the window covers, "18:40 a 21:40"."""
+    return f"{now:%H:%M} a {now + timedelta(hours=SOON_HOURS):%H:%M}"
+
+
+@dataclass
+class Film:
+    """One film of a selection: the sessions its row and its fold print, and when it can next be seen."""
+
+    title: str
+    records: list[dict[str, Any]]
+    cinemas: list[tuple[str, list[dict[str, Any]]]]
+    next_start: datetime | None
+
+
+def group_by_film(sessions: list[dict[str, Any]], day: date, now: datetime) -> list[Film]:
+    """The sessions of one day by film, whatever case each listing spells the title in: one folded row each.
+
+    Films go by the next start that has not passed, so the first row is the film that can still be seen
+    soonest; a film whose sessions have all started, or whose times cannot be read, comes last, by title.
+    A film's sessions go by time, the ones that have started last, which is the order its row prints them
+    in. Its fold lists each cinema's sessions by time alone, and the cinemas by the next time each shows
+    the film, a cinema with nothing left to start last; ties go in the order of the list (Cine Tívoli
+    first). The title of the film is the spelling most of its sessions use, ties in the order of the list.
+
+    Args:
+        sessions: The sessions of one day, already filtered.
+        day: That day.
+        now: Now, in the calendar of the cinemas.
+
+    Returns:
+        One ``Film`` per film, in the order the list prints them.
+    """
+
+    def next_of(starts: Iterable[datetime]) -> datetime | None:
+        """The earliest of ``starts`` that has not passed; None when they all have or none is a clock time."""
+        return min((start for start in starts if start != _NEVER and start >= now), default=None)
+
+    cinema_order: dict[str, int] = {}
+    timed: list[tuple[datetime, dict[str, Any]]] = []
+    for record in sessions:
+        cinema_order.setdefault(record["cinema"], len(cinema_order))
+        timed.append((_start(record, day), record))
+    timed.sort(key=lambda item: (item[0] < now, item[0], cinema_order[item[1]["cinema"]], item[1].get("version") or ""))
+
+    films: dict[str, list[tuple[datetime, dict[str, Any]]]] = {}
+    for item in timed:
+        films.setdefault(item[1]["title"].casefold(), []).append(item)
+
+    groups: list[Film] = []
+    for key, items in films.items():
+        lines: dict[str, list[tuple[datetime, dict[str, Any]]]] = {}
+        for start, record in items:
+            lines.setdefault(record["cinema"], []).append((start, record))
+        cinemas: list[tuple[datetime | None, int, str, list[dict[str, Any]]]] = []
+        for cinema, shown in lines.items():
+            shown.sort(key=lambda item: (item[0], item[1].get("version") or "", item[1].get("format") or ""))
+            cinemas.append((next_of(start for start, _ in shown), cinema_order[cinema], cinema, [record for _, record in shown]))
+        cinemas.sort(key=lambda line: (line[0] is None, line[0] or _NEVER, line[1]))
+        title = Counter(record["title"] for record in sessions if record["title"].casefold() == key).most_common(1)[0][0]
+        groups.append(Film(title=title, records=[record for _, record in items], cinemas=[(cinema, shown) for _, _, cinema, shown in cinemas], next_start=next_of(start for start, _ in items)))
+    groups.sort(key=lambda film: (film.next_start or _NEVER, film.title.casefold()))
+    return groups
+
+
+def showtimes(film: Film) -> list[tuple[str, list[dict[str, Any]]]]:
+    """A film's sessions as the start times its row prints, in order.
+
+    One per start time, version and format: two cinemas that show a film at 19:20 share a time on the
+    row, and each keeps its own chip in the fold. The sessions are in the order the film lists them.
+    """
+    times: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for record in film.records:
+        times.setdefault((record["time"], record.get("version") or "", record.get("format") or ""), []).append(record)
+    return [(_chip_label(records[0]), records) for records in times.values()]
+
+
 # --- Layout ---
 
 
 def _heading() -> list[Any]:
-    """The title of the tab, the same with and without sessions."""
-    return [
-        html.H3("🎬 Cine", className="mb-1"),
-        html.P("Qué se proyecta en los cines de València y su área, hoy y en los próximos días.", className="text-muted mb-3", style={"fontSize": "0.9rem"}),
-    ]
+    """The title of the tab on one line, with what it shows; the same with and without sessions."""
+    return [html.H3(["🎬 Cine", html.Span("Qué se proyecta en los cines de València y su área.", className="text-muted ms-2", style={"fontSize": "0.9rem", "fontWeight": 400})], className="mb-2")]
 
 
-def _session_chip(record: dict[str, Any]) -> dbc.Button:
-    """A start time that opens the ticket page: "19:20 · VOSE", "15:00 · IMAX"."""
-    label = " · ".join(part for part in (record["time"], record.get("version") or "", record.get("format") or "") if part)
-    ticket_url = str(record.get("ticket_url") or "")
-    return dbc.Button(
-        label,
-        href=ticket_url or None,
-        disabled=not ticket_url,
-        # In a new tab, so the list stays where it is. dbc 2.0 no longer opens an external_link button in one.
-        **({"target": "_blank", "rel": "noopener noreferrer"} if ticket_url else {}),
-        color="outline-primary",
-        size="sm",
-        className="cinema-session-chip me-1 mb-1",
-        title=" · ".join(part for part in (record["cinema"], record.get("room") or "", record.get("language") or "") if part),
+def _chip_label(record: dict[str, Any]) -> str:
+    """What a session's chip prints: "19:20 · VOSE", "15:00 · IMAX", "22:30"."""
+    return " · ".join(part for part in (record["time"], record.get("version") or "", record.get("format") or "") if part)
+
+
+def _facts(record: dict[str, Any]) -> str:
+    """What the listing says about a film: "2026 · 152 min · Denis Villeneuve"; "" when it says nothing."""
+    minutes = record.get("duration_min")
+    return " · ".join(str(part) for part in (record.get("year"), f"{minutes} min" if minutes else None, record.get("director") or None) if part)
+
+
+def _about(film: Film) -> Any:
+    """The last line of a film's fold: what the listing says about the film, then a link to its page; nothing when it gives neither."""
+    record = film.records[0]
+    facts = _facts(record)
+    film_url = str(record.get("film_url") or "")
+    if not facts and not film_url:
+        return None
+    parts: list[Any] = [html.Span(facts, className="small text-muted")] if facts else []
+    if film_url:
+        parts.append(html.A("Ficha de la película", href=film_url, target="_blank", rel="noopener noreferrer", className="small"))
+    return html.Span(parts, className="d-inline-flex flex-wrap align-items-center gap-2")
+
+
+def _chip(label: str, ticket_url: str, tip: str, started: bool) -> dbc.Button:
+    """A start time that opens the ticket page, in a new tab so the list stays where it is.
+
+    A session that has already started keeps its chip, dimmed: the cinema's page is still where it leads.
+    """
+    button = dbc.Button(label, href=ticket_url or None, disabled=not ticket_url, color="outline-primary", size="sm", className="cinema-session-chip me-1 mb-1", title=tip or None)
+    if ticket_url:
+        button.target, button.rel = "_blank", "noopener noreferrer"  # dbc 2.0 no longer opens an external_link button in one
+    if started:
+        button.style = {"opacity": "0.45"}
+    return button
+
+
+def _session_chip(record: dict[str, Any], day: date, now: datetime) -> dbc.Button:
+    """The chip of one session, in the fold: its tooltip names the cinema, the room and the audio."""
+    return _chip(
+        _chip_label(record), str(record.get("ticket_url") or ""), " · ".join(part for part in (record["cinema"], record.get("room") or "", record.get("language") or "") if part), _start(record, day) < now
     )
 
 
-def film_card(title: str, records: list[dict[str, Any]]) -> dbc.Card:
-    """One film: its title linking to the film page, what the listing says about it, and its sessions per cinema."""
-    first = records[0]
-    minutes = first.get("duration_min")
-    facts = " · ".join(str(part) for part in (first.get("year"), f"{minutes} min" if minutes else None, first.get("director") or None) if part)
-    film_url = str(first.get("film_url") or "")
+def _showtime_chip(records: list[dict[str, Any]], day: date, now: datetime) -> dbc.Button:
+    """The chip of one start time, on the row: it leads to the first cinema that shows it and names them all."""
+    cinemas = list(dict.fromkeys(record["cinema"] for record in records))
+    return _chip(_chip_label(records[0]), str(records[0].get("ticket_url") or ""), " · ".join(cinemas), _start(records[0], day) < now)
 
-    by_cinema: dict[str, list[dict[str, Any]]] = {}
-    for record in records:
-        by_cinema.setdefault(record["cinema"], []).append(record)
-    # One line per cinema, its name in front of its start times. Not a Bootstrap row: the legacy sheets give
-    # every .row a 24 px bottom margin, and a film on in nine cinemas took a screen and a half. The rules that
-    # keep the names in a column and the chips small are in zz_visual_refresh.css, under .cinema-card.
-    rows = [
+
+def film_row(film: Film, day: date, now: datetime, first: bool = False) -> html.Details:
+    """One film, folded: its row has the title, its next start times and where it is on; its fold has one line per cinema.
+
+    The row is the native summary of a ``details`` element: it opens without Bootstrap's scripts, which
+    the dashboard does not load. Two things keep the browser's disclosure triangle on the row's line:
+    the row is an inline-level box (a block one leaves the triangle on a line of its own), and it is
+    1.2 em narrower than the summary, the room the triangle takes on that line. The row's top is set on
+    that line's top and its padding is what centres the title on the triangle. The title is plain text,
+    so a click anywhere on the row but its chips opens the fold; the film's page is a link in the fold.
+
+    On a phone the title takes the first line and the start times the next ones, with "where" at their
+    end; from 768 px on they share a line, "where" at its right end. The start times ask for all the room
+    their chips need: a line that already holds the title has no room for that much, so there they go
+    under it and shrink to the line, and a line with room left grows to put "where" at its end.
+    """
+    times = showtimes(film)
+    shown, rest = times[:ROW_CHIPS], times[ROW_CHIPS:]
+    where = film.cinemas[0][0] if len(film.cinemas) == 1 else f"en {_count(len(film.cinemas), 'cine')}"
+    row = html.Div(
+        [
+            html.Span(
+                film.title,
+                className="cinema-name cinema-film-title fw-bold",
+                title=_facts(film.records[0]) or None,
+                style={"minWidth": 0, "overflow": "hidden", "textOverflow": "ellipsis", "whiteSpace": "nowrap"},
+            ),
+            html.Div(
+                [_showtime_chip(records, day, now) for _, records in shown]
+                + ([html.Span(f"+{len(rest)}", className="text-muted small ms-1", title=f"Otros {len(rest)} horarios: despliega la película")] if rest else [])
+                + [html.Span(where, className="text-muted small", style={"marginLeft": "auto", "whiteSpace": "nowrap", "paddingLeft": "0.5rem"})],
+                className="cinema-sessions d-flex flex-wrap align-items-center",
+                style={"flex": "1 1 max-content"},
+            ),
+        ],
+        className="d-inline-flex flex-wrap align-items-center",
+        style={"width": "calc(100% - 1.2em)", "verticalAlign": "top", "gap": "0 8px", "padding": "2px 0"},
+    )
+    # The fold: one line per cinema, its name in front of its start times, then what the listing says about
+    # the film with its page. Not a Bootstrap row: the legacy sheets give every .row a 24 px bottom margin.
+    # The rules that keep the names in a column and the chips small are in zz_visual_refresh.css, under
+    # .cinema-card. An empty name keeps the facts under the start times, where their column starts.
+    lines: list[Any] = [
         html.Div(
-            [html.Span(cinema, className="fw-semibold small text-muted cinema-name"), *[_session_chip(record) for record in cinema_records]], className="cinema-sessions d-flex flex-wrap align-items-center"
+            [html.Span(cinema, className="fw-semibold small text-muted cinema-name"), *[_session_chip(record, day, now) for record in cinema_records]],
+            className="cinema-sessions d-flex flex-wrap align-items-center",
         )
-        for cinema, cinema_records in by_cinema.items()
+        for cinema, cinema_records in film.cinemas
     ]
-
-    return dbc.Card(
-        dbc.CardBody(
-            [
-                html.Div(html.A(title, href=film_url, target="_blank", rel="noopener noreferrer", className="text-decoration-none text-info") if film_url else title, className="fw-bold mb-1"),
-                html.Div(facts, className="small text-muted mb-2") if facts else None,
-                *rows,
-            ],
-            className="py-2",
-        ),
-        className="cinema-card mb-2",
+    about = _about(film)
+    if about is not None:
+        lines.append(html.Div([html.Span(className="cinema-name"), about], className="cinema-sessions d-flex flex-wrap align-items-center"))
+    # The fold starts under the title, which stands after the triangle's room.
+    return html.Details(
+        [html.Summary(row, style={"paddingLeft": "1.4em"}), html.Div(lines, style={"padding": "0 0 6px 1.4em"})],
+        className="cinema-film",
+        open=False,
+        style=None if first else {"borderTop": "1px solid var(--wt-border)"},
     )
 
 
-def results_view(sessions: list[dict[str, Any]], day: str, reference: date, cinema: str = ALL, version: str = ALL) -> html.Div:
-    """The list for one day: the day in full and the counts, then one card per film with its sessions per cinema.
+def film_list(films: list[Film], day: date, now: datetime) -> html.Div:
+    """The folded rows of a day, in one bordered list.
+
+    Not a Bootstrap card: the legacy sheets lift a card under the pointer, and give an off-screen one a
+    720 px placeholder height until it is scrolled to. A plain box has neither.
+    """
+    return html.Div(
+        [film_row(film, day, now, first=index == 0) for index, film in enumerate(films)],
+        className="cinema-card",
+        style={"border": "1px solid var(--wt-border)", "borderRadius": "var(--wt-radius)", "padding": "0 12px"},
+    )
+
+
+def _bar(sessions: list[dict[str, Any]], cinema: str, version: str, window: str, today: bool, notes: list[str]) -> html.Div:
+    """One line over the list: the three selectors, then the day in full with what the list holds.
+
+    The selectors are drawn by the callback that draws the list: the two filters with the value they were
+    given, the window with the value that goes with the day. On a phone the bar is a grid of single lines,
+    so each selector takes one, wide enough for its label, and the counts go under them; from 768 px on
+    it is a line.
+    """
+    selectors = (
+        dcc.Dropdown(id="cinema-cinema-filter", options=cinema_options(sessions), value=cinema, clearable=False),
+        dcc.Dropdown(id="cinema-version-filter", options=version_options(sessions), value=version, clearable=False),
+        dcc.Dropdown(id="cinema-window", options=WINDOW_OPTIONS, value=window, clearable=False, disabled=not today),
+    )
+    return html.Div(
+        [html.Div(selector, className="flex-md-grow-1", style={"flex": "0 1 auto", "minWidth": "9rem"}) for selector in selectors]
+        + [html.Div([html.P(note, className="text-muted small mb-0") for note in notes], style={"flex": "3 1 14rem", "minWidth": "9rem"})],
+        className="d-grid d-md-flex flex-wrap align-items-center gap-2 mb-2",
+    )
+
+
+def _no_match() -> dbc.Alert:
+    """What the list says when not one session of the day passes the filters."""
+    return dbc.Alert(["No hay sesiones que coincidan con este día y estos filtros.", html.Br(), html.Small('Prueba con otro día, otro cine o "Todos" en los filtros.')], color="info", className="my-2")
+
+
+def _nothing_soon(selected: list[dict[str, Any]], day: date, now: datetime) -> html.Div:
+    """What the list says when nothing starts in the window: how to see the rest of the day, in so many words."""
+    upcoming = [start for record in selected if (start := _start(record, day)) >= now]
+    if upcoming:
+        lead = f"Nada empieza en las próximas {SOON_HOURS} horas ({window_label(now)})."
+        hint = f"La próxima sesión empieza a las {min(upcoming):%H:%M} · «Todo el día» muestra {counts_line(selected)}."
+    else:
+        lead = "Hoy ya no queda ninguna sesión por empezar."
+        hint = f"«Todo el día» muestra las que han pasado: {counts_line(selected)}."
+    return html.Div([html.P(lead, className="mb-1"), html.P(hint, className="text-muted small mb-0")], className="my-3")
+
+
+def results_view(sessions: list[dict[str, Any]], day: str, now: datetime, cinema: str = ALL, version: str = ALL, window: str = SOON, day_changed: bool = False) -> html.Div:
+    """The list for one day: a line of selectors with the counts, then one folded row per film.
 
     Args:
         sessions: The session records of every day.
         day: The selected day as YYYY-MM-DD.
-        reference: Today, in the calendar of the cinemas; it says whether the day is today or tomorrow.
+        now: Now, in the calendar of the cinemas.
         cinema: A cinema name, or ``ALL``.
         version: A version label, or ``ALL``.
+        window: ``SOON`` or ``DAY``; kept only for today, see ``window_of``.
+        day_changed: Whether the day, and nothing else, is what set the callback off.
     """
     selected = select_sessions(sessions, day, cinema, version)
-    if not selected:
-        return html.Div(
-            dbc.Alert(["No hay sesiones que coincidan con este día y estos filtros.", html.Br(), html.Small('Prueba con otro día, otro cine o "Todos" en los filtros.')], color="info", className="mt-2")
-        )
     chosen = _day(day)
-    return html.Div(
-        [html.P(f"{day_heading(chosen, reference) if chosen else day} · {counts_line(selected)}", className="text-muted small mb-3"), *[film_card(title, records) for title, records in group_by_film(selected)]]
-    )
+    window = window_of(day, now, window, day_changed)
+    today = chosen is not None and _is_today(chosen, now.date())
+    shown = select_window(selected, chosen, now, window) if chosen is not None else []
+    notes = [f"{day_heading(chosen, now.date()) if chosen else day}{f' · {counts_line(shown)}' if shown else ''}"]
+    if window == SOON and len(shown) != len(selected):
+        films = len({record["title"].casefold() for record in selected})
+        notes.append(f"De {window_label(now)} · en todo el día: {_count(films, 'película')} y {_count(len(selected), 'sesión', 'sesiones')}")
+    if not shown:
+        body: Any = _no_match() if not selected else _nothing_soon(selected, chosen, now)
+    else:
+        body = film_list(group_by_film(shown, chosen, now), chosen, now)
+    return html.Div([_bar(sessions, cinema, version, window, today, notes), body])
 
 
 def _empty_state(written: bool) -> html.P:
@@ -375,26 +624,19 @@ def footer(status: dict[str, Any]) -> html.P:
 
 
 def render_cinema_tab() -> dbc.Container:
-    """Return the full default view (today); called every time the tab is selected."""
+    """Return the full default view (today, the next three hours); called every time the tab is selected."""
     sessions = load_sessions()
     status = load_status()
-    reference = cinema_today()
-    days = published_days(sessions, reference)
+    now = cinema_now()
+    days = published_days(sessions, now.date())
     if not days:
         return dbc.Container([*_heading(), html.Div(_empty_state(sessions_repo.is_available()), id="cinema-results")], fluid=True)
 
     return dbc.Container(
         [
             *_heading(),
-            dbc.Tabs([dbc.Tab(label=option["label"], tab_id=option["value"]) for option in days], id="cinema-day", active_tab=days[0]["value"], className="mb-3"),
-            dbc.Row(
-                [
-                    dbc.Col(dcc.Dropdown(id="cinema-cinema-filter", options=cinema_options(sessions), value=ALL, clearable=False), xs=12, md=7),
-                    dbc.Col(dcc.Dropdown(id="cinema-version-filter", options=version_options(sessions), value=ALL, clearable=False), xs=12, md=5, className="mt-2 mt-md-0"),
-                ],
-                className="g-2 mb-3",
-            ),
-            html.Div(results_view(sessions, days[0]["value"], reference), id="cinema-results"),
+            dbc.Tabs([dbc.Tab(label=option["label"], tab_id=option["value"]) for option in days], id="cinema-day", active_tab=days[0]["value"]),
+            html.Div(results_view(sessions, days[0]["value"], now), id="cinema-results"),
             unread_note(status),
             footer(status),
         ],
@@ -413,12 +655,13 @@ def register_cinema_callbacks(app: Dash) -> None:
         Input("cinema-day", "active_tab"),
         Input("cinema-cinema-filter", "value"),
         Input("cinema-version-filter", "value"),
+        Input("cinema-window", "value"),
         prevent_initial_call=True,
     )
-    def update_results(day: str | None, cinema: str | None, version: str | None) -> Any:
-        """Redraw the list for the selected day and filters."""
+    def update_results(day: str | None, cinema: str | None, version: str | None, window: str | None) -> Any:
+        """Redraw the list for the selected day, the filters and the window; a change of day starts from the day's own window."""
         try:
-            return results_view(load_sessions(), day or "", cinema_today(), cinema or ALL, version or ALL)
+            return results_view(load_sessions(), day or "", cinema_now(), cinema or ALL, version or ALL, window or SOON, day_changed=day_changed(callback_context.triggered_prop_ids))
         except Exception as exc:  # show the failure in the tab instead of breaking the app
             logger.exception("Cine: could not update the list")
             return dbc.Alert(f"No se pudo actualizar la lista: {exc}", color="danger")
