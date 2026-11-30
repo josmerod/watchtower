@@ -371,6 +371,90 @@ class TestEmptyFieldCounts:
         assert set(counts) == set(TrendshiftRepoModel.model_fields) - {"source", "title", "full_name", "url", "trend_period", "snapshot_at", "first_seen", "platform", "content_type"}
 
 
+class TestAdultBlocklist:
+    """Adult content stays out of the garden, by topic and by name (T-224)."""
+
+    ADULT_NAMES = [
+        "dirdon1234/Hentai-Park",  # position 3 of the daily ranking of 2026-11-28
+        "Owner/HENTAI-PARK",
+        "owner/NSFW-Chat",
+        "owner/porn-dl",
+        "owner/XxX-Tool",
+        "owner/Erotic-Stories",
+        "owner/OnlyFans-DL",
+        "owner/rule34-api",
+        "owner/ai-sex-chat",
+        "owner/Sexy-Output",
+        "owner/nudes",
+        "owner/young-adult",
+    ]
+    OTHER_NAMES = ["someone/sexpdata", "someone/Sussex-Tools", "someone/sextant", "someone/adulting", "xxxserxxx/tool", "owner/porcelain", "m-bain/whisperX"]
+
+    @pytest.mark.parametrize("full_name", ADULT_NAMES)
+    def test_a_name_that_carries_a_marker_or_a_word_is_left_out(self, full_name: str):
+        entry = {**_entry("daily", "m-bain/whisperX"), "full_name": full_name}
+
+        assert etl.adult_reason(entry) is not None
+
+    @pytest.mark.parametrize("full_name", OTHER_NAMES)
+    def test_a_name_that_only_looks_like_one_stays(self, full_name: str):
+        entry = {**_entry("daily", "m-bain/whisperX"), "full_name": full_name}
+
+        assert etl.adult_reason(entry) is None
+
+    def test_the_topic_tags_are_read_by_name_slug_and_display_name(self):
+        clean = _entry("daily", "m-bain/whisperX")
+
+        by_name = {**clean, "tags": [{"id": 9, "name": "nsfw", "display_name": "Not safe for work", "slug": "x"}]}
+        by_slug = {**clean, "tags": [{"id": 9, "name": "x", "display_name": "Not safe for work", "slug": "XXX"}]}
+        by_display_name = {**clean, "tags": [{"id": 9, "name": "x", "display_name": "Pornography", "slug": "x"}]}
+        (topic_clean,) = [{**clean, "tags": [{"id": 8, "name": "ai-coding", "display_name": "AI coding assistant", "slug": "ai-coding"}]}]
+
+        assert etl.adult_reason(by_name) == "its topic carries 'nsfw'"
+        assert etl.adult_reason(by_slug) == "its topic carries 'xxx'"
+        assert etl.adult_reason(by_display_name) == "its topic carries 'porn'"
+        assert etl.adult_reason(topic_clean) is None
+
+    def test_the_description_is_not_read(self):
+        entry = {**_entry("daily", "m-bain/whisperX"), "repository_description": "A filter that keeps porn and hentai images out of a feed"}
+
+        assert etl.adult_reason(entry) is None
+
+    def test_odd_tags_are_survived(self):
+        clean = _entry("daily", "m-bain/whisperX")
+
+        assert etl.adult_reason({**clean, "tags": None}) is None
+        assert etl.adult_reason({**clean, "tags": "nsfw"}) is None
+        assert etl.adult_reason({**clean, "tags": [None, "nsfw", 7, {"slug": 9}]}) is None
+
+    @pytest.mark.parametrize("period", PERIODS)
+    def test_every_repository_of_the_saved_pages_stays(self, period: str, caplog: pytest.LogCaptureFixture):
+        with caplog.at_level(logging.INFO, logger=etl.logger.name):
+            kept = etl.exclude_adult_entries(_entries(period), period)
+
+        assert kept == _entries(period)
+        assert f"Excluded 0 adult repositories from the trendshift.io {period} ranking" in caplog.text
+
+    def test_the_count_is_logged_and_the_names_only_at_debug(self, caplog: pytest.LogCaptureFixture):
+        first, second = _entries("daily")[:2]
+        adult = {**second, "rank": 3, "full_name": "dirdon1234/Hentai-Park"}
+
+        with caplog.at_level(logging.INFO, logger=etl.logger.name):
+            kept = etl.exclude_adult_entries([first, adult, second], "daily")
+
+        assert kept == [first, second]
+        assert "Excluded 1 adult repositories from the trendshift.io daily ranking" in caplog.text
+        assert "Hentai-Park" not in caplog.text
+
+    def test_the_names_are_logged_at_debug(self, caplog: pytest.LogCaptureFixture):
+        adult = {**_entry("daily", "openBitFun/OpenBitFun"), "rank": 3, "full_name": "dirdon1234/Hentai-Park"}
+
+        with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
+            etl.exclude_adult_entries([adult], "daily")
+
+        assert "Left out of the trendshift.io daily ranking, its name carries 'hentai': dirdon1234/Hentai-Park" in caplog.text
+
+
 class TestLoadFirstDetected:
     def test_reads_the_stamps_of_previous_files(self, tmp_path: Path):
         older = tmp_path / "trendshift_weekly_latest.json"
@@ -591,6 +675,43 @@ class TestRun:
         assert latest.stat().st_mtime_ns == good_mtime
         # The rankings that were never answered get no file either.
         assert sorted(path.name for path in latest.parent.iterdir()) == ["trendshift_daily_20261128_060000.json", latest.name]
+
+    def test_the_adult_repository_of_the_2026_11_28_ranking_never_reaches_the_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        adult = {**_entry("daily", "openBitFun/OpenBitFun"), "rank": 3, "full_name": "dirdon1234/Hentai-Park"}
+        _serve(monkeypatch, _response(_page_with(_entries("daily")[:2] + [adult] + _entries("daily")[2:])))
+
+        assert etl.run(now=SNAPSHOT, periods=("daily",), output_dir=tmp_path) == {"daily": 5}
+
+        records = json.loads((tmp_path / "trendshift_daily_latest.json").read_text(encoding="utf-8"))
+        assert [record["full_name"] for record in records] == [name for _, name in RANKINGS["daily"]]
+        # The page lists the top 25 and nothing behind it: position 3 stays empty, nothing is padded.
+        assert [record["rank"] for record in records] == [rank for rank, _ in RANKINGS["daily"]]
+        assert [TrendshiftRepoModel.model_validate(record).model_dump(mode="json") for record in records] == records
+
+    def test_the_blocklist_reaches_every_fetched_ranking(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        adult = {**_entry("weekly", "pingdotgg/t3code"), "full_name": "owner/hentai-park"}
+        _serve(monkeypatch, _response(_page("daily")), _response(_page_with(_entries("weekly") + [adult])), _response(_page("monthly")))
+
+        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"daily": 5, "weekly": 5, "monthly": 5}
+        for period in FETCHED:
+            records = json.loads((tmp_path / f"trendshift_{period}_latest.json").read_text(encoding="utf-8"))
+            assert "owner/hentai-park" not in [record["full_name"] for record in records]
+
+    def test_a_ranking_made_only_of_excluded_repositories_leaves_the_last_good_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        adult = {**_entry("daily", "trustno1-coder/VIctory-NVIDIA"), "full_name": "owner/hentai-1"}
+        _serve(monkeypatch, _response(_page("daily")), _response(_page_with([adult])))
+        etl.run(now=SNAPSHOT, periods=("daily",), output_dir=tmp_path)
+        latest = tmp_path / "trendshift_daily_latest.json"
+        good, good_mtime = latest.read_bytes(), latest.stat().st_mtime_ns
+
+        with caplog.at_level(logging.INFO, logger=etl.logger.name):
+            assert etl.run(now=SNAPSHOT.replace(hour=8), periods=("daily",), output_dir=tmp_path) == {"daily": 0}
+
+        assert "Excluded 1 adult repositories from the trendshift.io daily ranking" in caplog.text
+        assert "Every repository of the trendshift.io daily ranking is excluded by the adult blocklist: trendshift_daily_latest.json is left as it was" in caplog.text
+        assert latest.read_bytes() == good
+        assert latest.stat().st_mtime_ns == good_mtime
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["trendshift_daily_20261128_060000.json", latest.name]
 
     def test_a_blocked_run_warns(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         _serve(monkeypatch, _response(status=429))
