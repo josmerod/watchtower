@@ -1,0 +1,188 @@
+{
+ "features": [
+  {
+   "name": "model_name",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "organization",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "license",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_lower",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_upper",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "variance",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "vote_count",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rank",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "category",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "leaderboard_publish_date",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  }
+ ],
+ "rows": [
+  {
+   "row_idx": 826,
+   "row": {
+    "model_name": "Gemini 4 Carbon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1563.4201346923523,
+    "rating_lower": 1544.6887349400472,
+    "rating_upper": 1582.1515344446577,
+    "variance": 91.33648258586905,
+    "vote_count": 1059.0,
+    "rank": 1.0,
+    "category": "coding",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 827,
+   "row": {
+    "model_name": "Gemini 4 Neon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1554.985756286796,
+    "rating_lower": 1538.0368364645967,
+    "rating_upper": 1571.9346761089953,
+    "variance": 74.78041456329586,
+    "vote_count": 1320.0,
+    "rank": 2.0,
+    "category": "coding",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 828,
+   "row": {
+    "model_name": "Claude Opus 5.5 (High)",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1542.788033888039,
+    "rating_lower": 1532.6115538345498,
+    "rating_upper": 1552.9645139415281,
+    "variance": 26.958702699395463,
+    "vote_count": 4152.0,
+    "rank": 3.0,
+    "category": "coding",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 844,
+   "row": {
+    "model_name": "Kimi K3 (Max)",
+    "organization": "moonshot",
+    "license": "Kimi K3 license",
+    "rating": 1505.6364931641442,
+    "rating_lower": 1499.1482765826818,
+    "rating_upper": 1512.1247097456067,
+    "variance": 10.958585363764994,
+    "vote_count": 11065.0,
+    "rank": 19.0,
+    "category": "coding",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 902,
+   "row": {
+    "model_name": "NVIDIA-Nemotron-3-Ultra-550B-A55B (NVFP4)",
+    "organization": "nvidia",
+    "license": "OpenMDW-1.1",
+    "rating": 1467.8567650157577,
+    "rating_lower": 1456.9166710676477,
+    "rating_upper": 1478.7968589638679,
+    "variance": 31.156303159810893,
+    "vote_count": 3138.0,
+    "rank": 77.0,
+    "category": "coding",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 874,
+   "row": {
+    "model_name": "Claude Fable 5.2 (Max)",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1486.1819261184812,
+    "rating_lower": 1467.1393735694585,
+    "rating_upper": 1505.2244786675037,
+    "variance": 94.39611993986256,
+    "vote_count": 958.0,
+    "rank": 49.0,
+    "category": "coding",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  }
+ ],
+ "num_rows_total": 422,
+ "num_rows_per_page": 100,
+ "partial": false
+}

@@ -1,0 +1,281 @@
+{
+ "anthropic": {
+  "name": "Anthropic",
+  "env": [
+   "ANTHROPIC_API_KEY"
+  ],
+  "npm": "@ai-sdk/anthropic",
+  "api": null,
+  "doc": "https://docs.anthropic.com/en/docs/about-claude/models",
+  "models": {
+   "claude-fable-5-2": {
+    "id": "claude-fable-5-2",
+    "name": "Claude Fable 5.2",
+    "canonical_model_id": "anthropic/claude-fable-5-2",
+    "release_date": "2026-11-09",
+    "knowledge": "2026-06",
+    "open_weights": false,
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "cost": {
+     "input": 8,
+     "output": 40,
+     "cache_read": 0.2,
+     "cache_write": 10
+    }
+   },
+   "claude-opus-4-6": {
+    "id": "claude-opus-4-6",
+    "name": "Claude Opus 4.6",
+    "release_date": "2026-02-04",
+    "knowledge": "2025-05-31",
+    "open_weights": false,
+    "limit": {
+     "context": 1000000,
+     "output": 128000
+    },
+    "cost": {
+     "input": 5,
+     "output": 25,
+     "cache_read": 0.5,
+     "cache_write": 6.25
+    }
+   },
+   "claude-opus-4-5": {
+    "id": "claude-opus-4-5",
+    "name": "Claude Opus 4.5 (latest)",
+    "canonical_model_id": "anthropic/claude-opus-4-5",
+    "release_date": "2025-11-24",
+    "knowledge": "2025-05",
+    "open_weights": false,
+    "limit": {
+     "context": 200000,
+     "output": 64000
+    },
+    "cost": {
+     "input": 5,
+     "output": 25,
+     "cache_read": 0.5,
+     "cache_write": 6.25
+    },
+    "status": "deprecated"
+   },
+   "claude-opus-4-5-20251101": {
+    "id": "claude-opus-4-5-20251101",
+    "name": "Claude Opus 4.5",
+    "release_date": "2025-11-24",
+    "knowledge": "2025-05",
+    "open_weights": false,
+    "limit": {
+     "context": 200000,
+     "output": 64000
+    },
+    "cost": {
+     "input": 5,
+     "output": 25,
+     "cache_read": 0.5,
+     "cache_write": 6.25
+    },
+    "status": "deprecated"
+   }
+  }
+ },
+ "openrouter": {
+  "name": "OpenRouter",
+  "env": [
+   "OPENROUTER_API_KEY"
+  ],
+  "npm": "@openrouter/ai-sdk-provider",
+  "api": "https://openrouter.ai/api/v1",
+  "doc": "https://openrouter.ai/models",
+  "models": {
+   "inclusionai/ling-3.2-flash": {
+    "id": "inclusionai/ling-3.2-flash",
+    "name": "Ling 3.2 Flash",
+    "canonical_model_id": "inclusionai/ling-3.2-flash",
+    "release_date": "2026-11-05",
+    "open_weights": false,
+    "limit": {
+     "context": 1048576,
+     "output": 262144
+    },
+    "cost": {
+     "input": 0.3,
+     "output": 0.9,
+     "cache_read": 0.06
+    }
+   }
+  }
+ },
+ "google": {
+  "name": "Google",
+  "env": [
+   "GOOGLE_API_KEY",
+   "GOOGLE_GENERATIVE_AI_API_KEY",
+   "GEMINI_API_KEY"
+  ],
+  "npm": "@ai-sdk/google",
+  "api": null,
+  "doc": "https://ai.google.dev/gemini-api/docs/models",
+  "models": {
+   "gemini-4-neon": {
+    "id": "gemini-4-neon",
+    "name": "Gemini 4 Neon",
+    "canonical_model_id": "google/gemini-4-neon",
+    "release_date": "2026-11-18",
+    "knowledge": "2026-03",
+    "open_weights": false,
+    "limit": {
+     "context": 1048576,
+     "output": 65536
+    },
+    "cost": {
+     "input": 3,
+     "output": 15,
+     "cache_read": 0.15,
+     "input_audio": 3
+    }
+   }
+  }
+ },
+ "cortecs": {
+  "name": "Cortecs",
+  "env": [
+   "CORTECS_API_KEY"
+  ],
+  "npm": "@ai-sdk/openai-compatible",
+  "api": "https://api.cortecs.ai/v1",
+  "doc": "https://api.cortecs.ai/v1/models",
+  "models": {
+   "gemini-4-neon": {
+    "id": "gemini-4-neon",
+    "name": "Gemini 4 Neon",
+    "canonical_model_id": "google/gemini-4-neon",
+    "release_date": "2026-11-18",
+    "knowledge": "2026-03",
+    "open_weights": false,
+    "limit": {
+     "context": 1048576,
+     "output": 65536
+    },
+    "cost": {
+     "input": 3.412,
+     "output": 17.061,
+     "cache_read": 0.17
+    }
+   }
+  }
+ },
+ "moonshotai": {
+  "name": "Moonshot AI",
+  "env": [
+   "MOONSHOT_API_KEY"
+  ],
+  "npm": "@ai-sdk/openai-compatible",
+  "api": "https://api.moonshot.ai/v1",
+  "doc": "https://platform.kimi.ai/docs/api/chat",
+  "models": {
+   "kimi-k3": {
+    "id": "kimi-k3",
+    "name": "Kimi K3",
+    "canonical_model_id": "moonshotai/kimi-k3",
+    "release_date": "2026-07-16",
+    "open_weights": true,
+    "limit": {
+     "context": 1048576,
+     "output": 1048576
+    },
+    "cost": {
+     "input": 3,
+     "output": 15,
+     "cache_read": 0.3,
+     "cache_write": 3
+    }
+   }
+  }
+ },
+ "openai": {
+  "name": "OpenAI",
+  "env": [
+   "OPENAI_API_KEY"
+  ],
+  "npm": "@ai-sdk/openai",
+  "api": null,
+  "doc": "https://platform.openai.com/docs/models",
+  "models": {
+   "gpt-4.1": {
+    "id": "gpt-4.1",
+    "name": "GPT-4.1",
+    "release_date": "2025-04-14",
+    "knowledge": "2024-04",
+    "open_weights": false,
+    "limit": {
+     "context": 1047576,
+     "output": 32768
+    },
+    "cost": {
+     "input": 2,
+     "output": 8,
+     "cache_read": 0.5
+    },
+    "status": "deprecated"
+   }
+  }
+ },
+ "minimax": {
+  "name": "MiniMax (minimax.io)",
+  "env": [
+   "MINIMAX_API_KEY"
+  ],
+  "npm": "@ai-sdk/anthropic",
+  "api": "https://api.minimax.io/anthropic/v1",
+  "doc": "https://platform.minimax.io/docs/guides/quickstart",
+  "models": {
+   "MiniMax-M3.1-Flash": {
+    "id": "MiniMax-M3.1-Flash",
+    "name": "MiniMax-M3.1-Flash",
+    "canonical_model_id": "minimax/MiniMax-M3.1-Flash",
+    "release_date": "2026-10-19",
+    "open_weights": true,
+    "limit": {
+     "context": 1000000,
+     "output": 524288
+    },
+    "cost": {
+     "input": 0.15,
+     "output": 0.6,
+     "cache_read": 0.015
+    }
+   }
+  }
+ },
+ "xiaomi": {
+  "name": "Xiaomi",
+  "env": [
+   "XIAOMI_API_KEY"
+  ],
+  "npm": "@ai-sdk/openai-compatible",
+  "api": "https://api.xiaomimimo.com/v1",
+  "doc": "https://platform.xiaomimimo.com/#/docs",
+  "models": {
+   "mimo-v2.6-pro-ultraspeed": {
+    "id": "mimo-v2.6-pro-ultraspeed",
+    "name": "MiMo-V2.6-Pro-UltraSpeed",
+    "canonical_model_id": "xiaomi/mimo-v2.6-pro-ultraspeed",
+    "release_date": "2026-09-22",
+    "open_weights": true,
+    "limit": {
+     "context": 1048576,
+     "output": 131072
+    },
+    "cost": {
+     "input": 4.35,
+     "output": 8.7,
+     "cache_read": 0.036
+    }
+   }
+  }
+ }
+}
