@@ -155,6 +155,8 @@ uv run uvicorn src.api.main:app --port 45714
 # → http://localhost:45714/docs (interactive docs), /health, /api/v1/*
 ```
 
+Every route is a GET. Behind its public name the API sits behind Cloudflare, which answers 403 to Python's default `urllib` User-Agent (browsers and `curl` pass): a script that reads it sends a `User-Agent` that says what it is.
+
 ### ETL Pipelines
 
 ```bash

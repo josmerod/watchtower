@@ -125,6 +125,7 @@ The dashboard uses a modern tab-based architecture with Bootstrap styling:
 - **Main App** (`app.py`): Tab container and global configuration
 - **Tab Components** (`components/`): Modular UI components with individual callbacks
 - **Health APIs**: The dashboard's own server answers `/health`, `/metrics`, `/docs`, `/api-docs` and `/layout-build`; the API has `/health` and `/api/v1/health`
+- **Reading the API from a script**: behind its public name the API sits behind Cloudflare, which answers 403 to Python's default `urllib` User-Agent; browsers and `curl` pass. A script sends a `User-Agent` that says what it is (the API's own `/docs` page says so too)
 - **Asset Management**: CSS and static files in `assets/`
 
 #### Performance Patterns
