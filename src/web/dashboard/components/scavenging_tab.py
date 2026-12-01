@@ -148,15 +148,6 @@ def _adapt_product_hunt(item: dict[str, Any]) -> dict[str, Any]:
 # rendering until each ETL's next run writes its canonical output.
 SCAVENGING_SOURCES: list[dict[str, Any]] = [
     {
-        "key": "anime",
-        "label": "Anime",
-        "category": "anime",
-        "paths": [
-            get_data_path("goldigging_scavenging", "output", "anime_rss_entries.json"),
-            get_data_path("scavenging", "anime_rss_entries.json"),  # deprecated fallback
-        ],
-    },
-    {
         "key": "audiobooks",
         "label": "Audiobooks",
         "category": "audiobooks",

@@ -1,14 +1,4 @@
 {
-    "anime": {
-        "ipt": {
-            "type": "rss",
-            "url": "https://iptorrents.com/t.rss?u=${IPT_USER_ID};tp=${IPT_PASSKEY};60;download"
-        },
-        "nyaa": {
-            "type": "rss",
-            "url": "https://nyaa.si/?page=rss"
-        }
-    },
     "audiobooks": {
         "ipt": {
             "type": "rss",

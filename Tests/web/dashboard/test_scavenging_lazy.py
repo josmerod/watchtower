@@ -22,8 +22,8 @@ from dash import dcc
 
 import src.web.dashboard.components.scavenging_tab as tab
 
-ANIME, AUDIBLE, COURSES = "anime", "audible", "courses"
-SID_A, SID_B = "scavenging-search-anime", "scavenging-search-audible"
+ALPHA, AUDIBLE, COURSES = "alpha", "audible", "courses"
+SID_A, SID_B = "scavenging-search-alpha", "scavenging-search-audible"
 SID_COURSES = "scavenging-search-courses"
 TAB_BAR = "scavenging-main-tabs"
 
@@ -90,11 +90,11 @@ def _tables(root) -> list:
 
 @pytest.fixture
 def root(tmp_path, monkeypatch) -> Path:
-    """Three sources: anime (5 records, one page), audible (250 records, three pages) and courses (no file yet)."""
-    _write(_canonical(tmp_path, ANIME), _records(5, "Nyaa"))
+    """Three sources: alpha (5 records, one page), audible (250 records, three pages) and courses (no file yet)."""
+    _write(_canonical(tmp_path, ALPHA), _records(5, "Alpha"))
     _write(_canonical(tmp_path, AUDIBLE), _records(250))
     monkeypatch.setattr(
-        tab, "SCAVENGING_SOURCES", [_config(ANIME, _canonical(tmp_path, ANIME), "Anime"), _config(COURSES, _canonical(tmp_path, COURSES), "Courses"), _config(AUDIBLE, _canonical(tmp_path, AUDIBLE), "Audible")]
+        tab, "SCAVENGING_SOURCES", [_config(ALPHA, _canonical(tmp_path, ALPHA), "Alpha"), _config(COURSES, _canonical(tmp_path, COURSES), "Courses"), _config(AUDIBLE, _canonical(tmp_path, AUDIBLE), "Audible")]
     )
     return tmp_path
 
@@ -213,7 +213,7 @@ def test_the_layout_holds_a_shell_per_source_and_neither_record_nor_table(root):
     layout = tab.render_scavenging_tab()
 
     assert _tables(layout) == []
-    assert "Nyaa 004" not in _texts(layout) and "summary Item" not in _texts(layout)
+    assert "Alpha 004" not in _texts(layout) and "summary Item" not in _texts(layout)
     for search_id in (SID_A, SID_B):
         assert _by_id(layout, f"{search_id}-data") == []  # the whole file no longer travels with the layout
         assert _by_id(layout, f"{search_id}-page")[0].data is None  # empty until the page is first built
@@ -239,7 +239,7 @@ def test_the_size_of_the_layout_does_not_follow_the_size_of_the_sources(tmp_path
 
 def test_subtabs_keep_their_labels_ids_order_and_the_first_stays_open(tmp_path, monkeypatch):
     sources = []
-    for key, label in ((AUDIBLE, "Audible"), (ANIME, "Anime"), ("gumroad_free", "Gumroad free")):
+    for key, label in ((AUDIBLE, "Audible"), (ALPHA, "Alpha"), ("gumroad_free", "Gumroad free")):
         path = tmp_path / key / "output" / "latest.json"
         _write(path, _records(5))
         sources.append(_config(key, path, label))
@@ -248,9 +248,9 @@ def test_subtabs_keep_their_labels_ids_order_and_the_first_stays_open(tmp_path, 
     bar = _by_id(tab.render_scavenging_tab(), TAB_BAR)[0]
 
     assert bar.id == "scavenging-main-tabs"
-    assert [subtab.label for subtab in bar.children] == ["Anime", "Audible", "Gumroad free"]  # by key, as before
-    assert [subtab.tab_id for subtab in bar.children] == ["tab-scavenging-anime", "tab-scavenging-audible", "tab-scavenging-gumroad_free"]
-    assert bar.active_tab == "tab-scavenging-anime"
+    assert [subtab.label for subtab in bar.children] == ["Alpha", "Audible", "Gumroad free"]  # by key, as before
+    assert [subtab.tab_id for subtab in bar.children] == ["tab-scavenging-alpha", "tab-scavenging-audible", "tab-scavenging-gumroad_free"]
+    assert bar.active_tab == "tab-scavenging-alpha"
 
 
 def test_search_boxes_wait_for_a_pause_in_typing(root):
@@ -297,7 +297,7 @@ def test_only_the_dispatcher_listens_to_the_subtab_bar(root):
 
 
 def test_activation_marks_only_the_open_subtab(root):
-    assert tab._scavenging_activation("tab-scavenging-anime") == (1, dash.no_update, dash.no_update)
+    assert tab._scavenging_activation("tab-scavenging-alpha") == (1, dash.no_update, dash.no_update)
     assert tab._scavenging_activation("tab-scavenging-courses") == (dash.no_update, 1, dash.no_update)
     assert tab._scavenging_activation("tab-scavenging-elsewhere") == (dash.no_update, dash.no_update, dash.no_update)
 
@@ -305,11 +305,11 @@ def test_activation_marks_only_the_open_subtab(root):
 def test_opening_the_tab_builds_the_first_subtab_and_only_that_one(root):
     app = _app()
 
-    assert _open(app, "tab-scavenging-anime") == {f"{SID_A}-activate.data": 1}
+    assert _open(app, "tab-scavenging-alpha") == {f"{SID_A}-activate.data": 1}
 
     built = _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
     assert _json_rows(built[f"{SID_A}-results.children"]) == 5
-    assert "Nyaa 004" in _json_text(built[f"{SID_A}-results.children"]) and "Nyaa 003" in _json_text(built[f"{SID_A}-results.children"])  # newest first
+    assert "Alpha 004" in _json_text(built[f"{SID_A}-results.children"]) and "Alpha 003" in _json_text(built[f"{SID_A}-results.children"])  # newest first
     assert built[f"{SID_A}-page.data"] == 1
     assert _json_prop(built[f"{SID_A}-pager.children"], "hidden") is True  # five records fit on one page: no pager shown
 
@@ -320,10 +320,10 @@ def test_opening_the_tab_builds_the_first_subtab_and_only_that_one(root):
 
 def test_a_subtab_is_built_when_it_is_first_opened_and_kept_afterwards(root):
     app = _app()
-    _open(app, "tab-scavenging-anime")
+    _open(app, "tab-scavenging-alpha")
     _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
 
-    assert _open(app, "tab-scavenging-audible") == {f"{SID_B}-activate.data": 1}  # Anime's store is left alone, so its controller is not woken
+    assert _open(app, "tab-scavenging-audible") == {f"{SID_B}-activate.data": 1}  # Alpha's store is left alone, so its controller is not woken
 
     first = _fire(app, SID_B, activate=1, changed=f"{SID_B}-activate.data")
     assert _json_rows(first[f"{SID_B}-results.children"]) == tab.MAX_ITEMS_PER_TAB
@@ -375,13 +375,13 @@ def test_the_search_box_of_a_subtab_without_pages_works(root):
     # its buttons. The controller listens to them, and Dash never fires a callback whose Input is not in the page, so
     # the search box of those subtabs did nothing, from T-150 until this rebuild.
     app = _app()
-    _open(app, "tab-scavenging-anime")
+    _open(app, "tab-scavenging-alpha")
     _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
 
-    found = _fire(app, SID_A, term="Nyaa 003", activate=1, page=1, changed=f"{SID_A}.value")
+    found = _fire(app, SID_A, term="Alpha 003", activate=1, page=1, changed=f"{SID_A}.value")
     assert _json_rows(found[f"{SID_A}-results.children"]) == 1
-    assert "⛏️ 1 resultados para «Nyaa 003»" in _json_text(found[f"{SID_A}-results.children"])
-    assert "Nyaa 002" not in _json_text(found[f"{SID_A}-results.children"])
+    assert "⛏️ 1 resultados para «Alpha 003»" in _json_text(found[f"{SID_A}-results.children"])
+    assert "Alpha 002" not in _json_text(found[f"{SID_A}-results.children"])
     assert _json_prop(found[f"{SID_A}-pager.children"], "hidden") is True  # and the buttons are still in the page
 
 
@@ -416,12 +416,12 @@ def test_a_source_whose_file_appears_later_gets_its_subtab_and_its_controller(ro
 
 
 def test_an_unreadable_file_shows_the_quiet_empty_state_and_no_loading_pager(tmp_path, monkeypatch):
-    path = tmp_path / ANIME / "output" / "anime_rss_entries.json"
+    path = tmp_path / ALPHA / "output" / "entries.json"
     path.parent.mkdir(parents=True)
     path.write_text("{not json", encoding="utf-8")
-    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(ANIME, path)])
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(ALPHA, path)])
     app = _app()
-    _open(app, "tab-scavenging-anime")
+    _open(app, "tab-scavenging-alpha")
 
     built = _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
     assert "Sin datos." in _json_text(built[f"{SID_A}-results.children"])

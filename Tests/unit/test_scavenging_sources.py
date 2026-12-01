@@ -25,7 +25,7 @@ from src.web.dashboard.components.scavenging_tab import (
 
 # Scavenging display shape (what legacy files and the RSS/audible/humble/epic
 # canonical files contain).
-RSS_RECORD = {"title": "Nyaa item", "link": "https://nyaa.si/t/1", "published": "2026-08-20T10:00:00+00:00", "summary": "A torrent", "category": "anime", "source": "nyaa"}
+RSS_RECORD = {"title": "Course item", "link": "https://example.com/t/1", "published": "2026-08-20T10:00:00+00:00", "summary": "A torrent", "category": "courses", "source": "ipt"}
 
 # Canonical GumroadProduct dump (data/gumroad_scraper/output/ shape).
 GUMROAD_DUMP = {
@@ -165,10 +165,10 @@ def test_gumroad_adapter_passes_legacy_shape_through():
 @pytest.fixture
 def two_source_config(tmp_path, monkeypatch):
     """Config with one scavenging-shaped canonical and one model-dump canonical."""
-    anime = _write_json(tmp_path / "goldigging_scavenging" / "output" / "anime_rss_entries.json", [RSS_RECORD])
+    courses = _write_json(tmp_path / "goldigging_scavenging" / "output" / "courses_rss_entries.json", [RSS_RECORD])
     gumroad = _write_json(tmp_path / "gumroad_scraper" / "output" / "gumroad_free_products.json", [GUMROAD_DUMP, {**GUMROAD_DUMP, "product_id": "p2", "name": "Second"}])
     sources = [
-        {"key": "anime", "label": "Anime", "category": "anime", "paths": [anime, str(tmp_path / "scavenging" / "anime_rss_entries.json")]},
+        {"key": "courses", "label": "Courses", "category": "courses", "paths": [courses, str(tmp_path / "scavenging" / "courses_rss_entries.json")]},
         {"key": "gumroad_free", "label": "Gumroad free", "category": "gumroad_free", "adapter": _adapt_gumroad_product, "paths": [gumroad, str(tmp_path / "scavenging" / "gumroad_free_products.json")]},
     ]
     _patch_sources(monkeypatch, sources)
@@ -179,17 +179,17 @@ def test_tab_renders_from_canonical_paths(two_source_config):
     """Both canonical files get a subtab with their config label; the rows are built when the subtab is opened (T-170)."""
     layout = render_scavenging_tab()
     rendered = str(layout)
-    assert "Anime" in rendered
+    assert "Courses" in rendered
     assert "Gumroad free" in rendered
-    assert "Nyaa item" not in rendered and "Free Ebook" not in rendered
+    assert "Course item" not in rendered and "Free Ebook" not in rendered
     # One search id per discovered category.
-    assert "scavenging-search-anime" in rendered
+    assert "scavenging-search-courses" in rendered
     assert "scavenging-search-gumroad_free" in rendered
 
 
 def test_tab_empty_state_preserved(tmp_path, monkeypatch):
     """No resolvable files at all -> the tab keeps its title above the historical warning alert (T-148)."""
-    _patch_sources(monkeypatch, [{"key": "anime", "label": "Anime", "category": "anime", "paths": [str(tmp_path / "nope" / "anime_rss_entries.json")]}])
+    _patch_sources(monkeypatch, [{"key": "courses", "label": "Courses", "category": "courses", "paths": [str(tmp_path / "nope" / "courses_rss_entries.json")]}])
     rendered = str(render_scavenging_tab())
     assert "No hay datos de ofertas" in rendered and "🛒 Shopping + Scavenging" in rendered
 
@@ -290,11 +290,11 @@ def test_the_two_shopping_sources_read_the_files_the_etls_write():
 def test_shopping_sources_get_their_subtabs_and_serve_adapted_records(tmp_path, monkeypatch):
     lifetimo = _write_json(tmp_path / "deals" / "lifetimo_deals.json", [LIFETIMO_DUMP])
     launches = _write_json(tmp_path / "news" / "producthunt_radar_latest.json", [PRODUCT_HUNT_LAUNCH])
-    anime = _write_json(tmp_path / "goldigging_scavenging" / "output" / "anime_rss_entries.json", [RSS_RECORD])
+    courses = _write_json(tmp_path / "goldigging_scavenging" / "output" / "courses_rss_entries.json", [RSS_RECORD])
     _patch_sources(
         monkeypatch,
         [
-            {"key": "anime", "label": "Anime", "category": "anime", "paths": [anime]},
+            {"key": "courses", "label": "Courses", "category": "courses", "paths": [courses]},
             _source("lifetimo", "Lifetimo", lifetimo, scavenging_tab._adapt_lifetimo_deal),
             _source("product_hunt", "Product Hunt", launches, scavenging_tab._adapt_product_hunt),
         ],
@@ -308,3 +308,22 @@ def test_shopping_sources_get_their_subtabs_and_serve_adapted_records(tmp_path, 
     assert deal["category"] == "Software, Productivity, AI…" and deal["deal_type"] == "Lifetime deal"
     (launch,) = get_scavenging_data("product_hunt")
     assert launch["source"] == "Product Hunt" and launch["deal_type"] == "Launch" and launch["link"] == PRODUCT_HUNT_LAUNCH["link"]
+
+
+# --- The real configuration (T-157) ---------------------------------------------
+
+
+def test_every_category_the_rss_etl_fetches_has_its_subtab_and_anime_is_gone():
+    """The tab and the feed configuration name the same categories: ``anime`` left both, and no source is paused."""
+    from src.etl.goldigging import goldigging_scavenging_etl as rss_etl
+
+    categories = set(json.loads(rss_etl.CONFIG_FILE.read_text(encoding="utf-8")))
+    sources = scavenging_tab.SCAVENGING_SOURCES
+    keys = [source["key"] for source in sources]
+
+    assert "anime" not in categories and "anime" not in keys
+    assert categories <= set(keys)  # audiobooks and courses: fetched every cycle, and listed here
+    for category in categories:
+        (source,) = [source for source in sources if source["key"] == category]
+        assert Path(source["paths"][0]).as_posix().endswith(f"/goldigging_scavenging/output/{category}_rss_entries.json"), category
+    assert not any("paused" in source for source in sources)
