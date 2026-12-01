@@ -21,8 +21,9 @@ import requests
 from src.config.settings import get_settings
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import ETLError
-from src.etl.news.valencia_events import http
+from src.etl.news.valencia_events import geocode, http
 from src.etl.news.valencia_events.categories import CATEGORIES
+from src.etl.news.valencia_events.geocode import GEOCODE_CACHE_FILE
 from src.etl.news.valencia_events.records import build_record
 from src.etl.news.valencia_events.sources import Source
 from src.etl.news.valencia_events.stamps import STAMPS_FILE
@@ -37,11 +38,25 @@ T1_ISO = "2026-11-28T06:00:00+01:00"
 T2_ISO = "2026-11-29T06:00:00+01:00"
 
 
+class _Answer:
+    """What Nominatim answers: a 200 with a list of candidates, empty unless a test says otherwise."""
+
+    def __init__(self, candidates: list[dict] | None = None):
+        self.candidates = candidates or []
+        self.status_code = 200
+        self.headers: dict = {}
+
+    def json(self):
+        return self.candidates
+
+
 @pytest.fixture(autouse=True)
 def _isolated_data_root(tmp_path, monkeypatch):
-    """Every file the ETL writes goes to tmp_path, never to the data/ of the checkout."""
+    """Every file the ETL writes goes to tmp_path, never to the data/ of the checkout; Nominatim is never asked."""
     monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
     monkeypatch.setattr(composer, "pause", lambda: None)  # no real waiting between two stubbed sources
+    monkeypatch.setattr(geocode, "_pause", lambda seconds: None)  # nor between two stubbed geocode requests
+    monkeypatch.setattr(geocode, "_get", lambda url, **kwargs: _Answer())  # Nominatim places nothing here unless a test says otherwise
     monkeypatch.setattr(composer, "madrid_now", lambda: T1)
     http.reset_blocked_hosts()
     yield
@@ -439,6 +454,41 @@ def test_the_stored_events_carry_the_permanent_flag(monkeypatch):
     by_title = {event["title"]: event for event in _stored(etl)}
     assert by_title["Museo"]["is_permanent"] is True and "permanente" in by_title["Museo"]["tags"]
     assert by_title["Concierto"]["is_permanent"] is False
+
+
+def test_a_run_places_the_records_asking_once_per_place_and_remembers(monkeypatch, caplog):
+    """T-219: the coordinates come from Nominatim once per place; the next run finds them in the cache and asks nobody."""
+    caplog.set_level(logging.INFO)
+    talia = {"lat": "39.4812", "lon": "-0.3763", "name": "Teatro Talía", "display_name": "Teatro Talía, Carrer de Caballeros, Ciutat Vella, València", "category": "amenity", "type": "theatre", "address": {"city": "Valencia"}}
+    chabas = {"lat": "39.4790", "lon": "-0.3735", "display_name": "5, Carrer del Historiador Chabás, Ciutat Vella, València", "category": "place", "type": "house", "address": {"city": "Valencia"}}
+    answers = {"Teatre Talia, València": [talia], "Carrer del Historiador Chabás 5, Valencia": [chabas]}
+    calls: list[str] = []
+
+    def fake_get(url, **kwargs):
+        query = kwargs["params"]["q"]
+        calls.append(query)
+        return _Answer(answers.get(query))
+
+    monkeypatch.setattr(geocode, "_get", fake_get)
+    _use(monkeypatch, _source("ok", [_raw("Obra A", "2026-12-10", "ok", venue="Teatre Talia"), _raw("Obra B", "2026-12-11", "ok", venue="Teatre Talia"), _raw("Club", "2026-12-10", "ok", venue="Book Lovers Valencia", address="Carrer del Historiador Chabás 5, Valencia, Valencia"), _raw("Sin sitio", "2026-12-10", "ok"), _raw("Online", "2026-12-10", "ok", tags=["online"])]))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+
+    by_title = {event["title"]: event for event in _stored(etl)}
+    assert (by_title["Obra A"]["lat"], by_title["Obra A"]["lon"], by_title["Obra A"]["metadata"]["geo_basis"]) == (39.4812, -0.3763, "venue")
+    assert (by_title["Obra B"]["lat"], by_title["Obra B"]["lon"]) == (39.4812, -0.3763)  # the same place: the same answer, one request
+    assert (by_title["Club"]["lat"], by_title["Club"]["metadata"]["geo_basis"]) == (39.479, "address")  # asked by the address
+    assert by_title["Sin sitio"]["lat"] is None and by_title["Sin sitio"]["lon"] is None and "geo_basis" not in by_title["Sin sitio"]["metadata"]  # no zone: no coordinates
+    assert by_title["Online"]["lat"] is None and by_title["Online"]["zone"] == "Online"
+    assert sorted(calls) == sorted(answers)
+    assert "Geocoded 5 events: 2 at their venue, 1 at their address, 0 at the centre of their zone, 2 without coordinates; asked Nominatim for 2 place(s) (2 in the cache)" in caplog.text
+    cache = json.loads((etl.output_dir / GEOCODE_CACHE_FILE).read_text(encoding="utf-8"))
+    assert sorted(cache["places"]) == ["carrer del historiador chabas 5, valencia", "teatre talia, valencia"] and cache["version"] == 1
+    # The next run places the same records from the cache and asks nobody.
+    calls.clear()
+    later = _etl()
+    later.load(later.transform(later.extract()))
+    assert calls == [] and {event["title"]: (event["lat"], event["metadata"].get("geo_basis")) for event in _stored(later)}["Obra A"] == (39.4812, "venue")
 
 
 def test_the_registered_script_writes_the_file_the_tab_and_the_api_read(monkeypatch, tmp_path: Path):

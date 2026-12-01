@@ -25,8 +25,8 @@
  *
  * What the user chose for the tab and did not ask to forget (the switch of the
  * permanent offers, "Mostrar ofertas permanentes"; the page size, "Por
- * página"; the view, "Lista", "Calendario" or "Para ti"; and the choice of
- * «Para ti», its categories and zones) lives in localStorage too
+ * página"; the view, "Lista", "Calendario", "Para ti" or "Mapa"; and the
+ * choice of «Para ti», its categories and zones) lives in localStorage too
  * ("wt_valencia_prefs", a JSON object). The tab always renders with its
  * opening state; when the tab is rendered and something remembered differs
  * from it, the script hands the whole object over ONCE through the store
@@ -63,7 +63,7 @@
   var PER_PAGE_ID = "valencia-per-page";
   var DEFAULT_PER_PAGE = 25; // what the tab renders with; any other size is worth restoring
   var VIEW_ID = "valencia-view";
-  var DEFAULT_VIEW = "list"; // the tab renders with the list; the calendar and «Para ti» are worth restoring
+  var DEFAULT_VIEW = "list"; // the tab renders with the list; the calendar, «Para ti» and the map are worth restoring
   var FOR_YOU_VIEW = "for_you";
   var PICK_ATTR = "data-wt-pick";
   var PICK_SEL = "[data-wt-pick]";

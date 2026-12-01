@@ -9,6 +9,7 @@ Fixtures only: ``load_valencia_events`` and ``load_sources_status`` are replaced
 
 import inspect
 import json
+import re
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -904,7 +905,7 @@ def test_the_calendar_view_shows_the_month_next_to_the_list() -> None:
     ids = _ids(layout)
     assert ids.index(vet.CAL_COL_ID) < ids.index(vet.RESULTS_ID) < ids.index(vet.PAGER_ID)  # below 992 px the calendar stacks above the list
     assert ids.index(vet.VIEW_ID) < ids.index(vet.CAL_COL_ID)
-    assert _options(layout, vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you")] and _find(layout, vet.VIEW_ID)["value"] == "list"
+    assert _options(layout, vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you"), ("Mapa", "map")] and _find(layout, vet.VIEW_ID)["value"] == "list"
     assert {vet.CAL_PREV_ID, vet.CAL_TODAY_ID, vet.CAL_NEXT_ID, vet.CAL_MONTH_ID, vet.CAL_LABEL_ID, vet.RESULTS_COL_ID, vet.DAY_STORE_ID} <= set(ids)
 
 
@@ -1051,7 +1052,7 @@ def test_para_ti_asks_for_the_choice_until_one_is_made() -> None:
     assert [value for value, _ in chips["zones"]] == ["Ciutat Vella", "Ruzafa", "Extramurs", "Paterna", "Pla del Real", "Quatre Carreres", vet.NO_ZONE] and "Ciutat Vella (2)" in text
     assert not any(on for group in chips.values() for _, on in group)
     assert "0 eventos" in _pager(answer) and "oferta permanente" not in text
-    assert _options(vet.render_valencia_events_tab(), vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you")]  # the third view of the switch
+    assert _options(vet.render_valencia_events_tab(), vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you"), ("Mapa", "map")]  # the third view of the switch, before the map
     assert _prop(answer, vet.CAL_COL_ID, "className") == vet.CAL_COL_HIDDEN and _prop(answer, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE
 
 
@@ -1099,6 +1100,154 @@ def test_the_script_hands_the_chips_to_the_preferences_store() -> None:
 
     assert "for_you" in script and '"data-wt-pick"' in script and "data-wt-value" in script
     assert vet.SAVE_OUTCOME_ID in script and vet.FOR_YOU_VIEW in script  # a star answered in «Para ti» renders the view again
+
+
+# --- «Mapa», the events on a map (T-219) -------------------------------------------------------------------------------
+
+
+MAP_JS_PATH = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets" / "js" / "valencia_map.js"
+MAP_CSS_PATH = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets" / "css" / "valencia_events.css"
+# Where the ETL placed some of EVENTS (T-219): the coordinates of the record, and the basis it keeps in its metadata.
+# "venue" and "address" are Nominatim's answer; "zone" is the centre of the zone, when nothing better was found, and
+# the marker is drawn dashed. E, F, K and M name a place the ETL could not place: no coordinates, no marker. A and L
+# share one place.
+PLACED = {"A": (39.4625, -0.374, "venue"), "B": (39.4773, -0.3783, "venue"), "C": (39.5038, -0.4284, "address"), "D": (39.476, -0.375, "venue"), "G": (39.4701, -0.3722, "venue"), "J": (39.473, -0.386, "zone"), "L": (39.4625, -0.374, "venue")}
+
+
+@pytest.fixture
+def mapped(monkeypatch: pytest.MonkeyPatch) -> dash.Dash:
+    """The tab with the events as the ETL writes them since T-219: coordinates on the records it could place."""
+    events = []
+    for key, event in zip("ABCDEFGHIJKLM", EVENTS, strict=True):
+        placed = PLACED.get(key)
+        events.append(dict(event, lat=placed[0], lon=placed[1], metadata={**event.get("metadata", {}), "geo_basis": placed[2]}) if placed else dict(event))
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in events])
+    return _app()
+
+
+def _points(answer: dict) -> list[dict]:
+    """The elements the map reads, as serialized: the props of each ``valencia-point``, in the order of the list."""
+    return [props for props in _walk(_prop(answer, vet.MAP_POINTS_ID, "children")) if props.get("className") == "valencia-point"]
+
+
+def _caption(answer: dict) -> str:
+    return _texts(_prop(answer, vet.MAP_CAPTION_ID, "children"))
+
+
+WEEK_LEGEND = " | música, fiestas y deporte | tech y charlas | infantil | ferias y gastronomía | aproximado"  # the legend of the week: a dot per colour on the map, the marks of its markers last
+
+
+def test_the_map_view_puts_every_event_with_coordinates_on_a_map_above_the_list(mapped: dash.Dash) -> None:
+    answer = _drive(mapped, view=vet.MAP_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    assert _prop(answer, vet.MAP_COL_ID, "className") == vet.MAP_COL_CLASSES and "col-12" in vet.MAP_COL_CLASSES and "d-none" not in vet.MAP_COL_CLASSES  # the full width, above the list
+    assert _prop(answer, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE and _prop(answer, vet.CAL_COL_ID, "className") == vet.CAL_COL_HIDDEN
+    assert vet.CAL_GRID_ID not in answer and vet.CAL_LABEL_ID not in answer  # the calendar is left alone
+    points = _points(answer)
+    assert [point["data-title"] for point in points] == _names("BALJGC")  # the order of the list
+    carme = points[0]
+    assert (carme["data-lat"], carme["data-lon"], carme["data-when"], carme["data-where"], carme["data-category"], carme["data-color"]) == ("39.477300", "-0.378300", "sáb 28/11/2026 · 12:00", "Centre del Carme", "infantil", "warning")
+    assert carme["data-url"] == EVENTS[1]["url"] and carme["data-zone"] == "Ciutat Vella" and carme["data-free"] == "1"
+    assert carme["data-basis"] == "venue" and "data-permanent" not in carme
+    assert points[3]["data-basis"] == "zone"  # what only its zone placed is marked approximate
+    assert (points[1]["data-lat"], points[1]["data-lon"]) == (points[2]["data-lat"], points[2]["data-lon"])  # two events at one place: valencia_map.js fans them out
+    assert _caption(answer) == "6 eventos en el mapa · 1 aproximado (en el centro de su zona) · 1 sin coordenadas, solo en la lista" + WEEK_LEGEND
+    assert _listed(_table(answer)) == _names("BALEJGC") and _count(answer) == "7 eventos · 3 gratis"  # below, the list of the list view
+    # Back to the list: the column hides, the list takes the row, the points are left alone.
+    back = _drive(mapped, changed=f"{vet.VIEW_ID}.value")
+    assert _prop(back, vet.MAP_COL_ID, "className") == vet.MAP_COL_HIDDEN and _prop(back, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE
+    assert vet.MAP_POINTS_ID not in back and vet.MAP_CAPTION_ID not in back
+    # The tab opens in the list view, the map column in the page but hidden, between the calendar and the list.
+    layout = vet.render_valencia_events_tab()
+    ids = _ids(layout)
+    assert _find(layout, vet.MAP_COL_ID)["className"] == vet.MAP_COL_HIDDEN and _find(layout, vet.MAP_POINTS_ID)["children"] is None
+    assert ids.index(vet.CAL_COL_ID) < ids.index(vet.MAP_COL_ID) < ids.index(vet.MAP_ID) < ids.index(vet.MAP_POINTS_ID) < ids.index(vet.RESULTS_ID) < ids.index(vet.PAGER_ID)
+    assert _find(layout, vet.MAP_NOTICE_ID)["hidden"] is True and {vet.MAP_CAPTION_ID, vet.MAP_ID} <= set(_served_ids(mapped))  # a container Leaflet keeps: never re-created by a callback
+
+
+def test_the_markers_follow_the_filters_and_the_switch(mapped: dash.Dash) -> None:
+    music = _drive(mapped, view=vet.MAP_VIEW, controls={vet.CATEGORY_ID: "música"}, changed=f"{vet.CATEGORY_ID}.value")
+    assert [point["data-title"] for point in _points(music)] == _names("AL") and _caption(music) == "2 eventos en el mapa | música, fiestas y deporte"
+    running = {vet.ONGOING_ID: ["ongoing"]}
+    hidden = _drive(mapped, view=vet.MAP_VIEW, controls=running, changed=f"{vet.ONGOING_ID}.value")
+    shown = _drive(mapped, view=vet.MAP_VIEW, controls=running, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert [point["data-title"] for point in _points(hidden)] == _names("BALJGC") and _caption(hidden) == "6 eventos en el mapa · 1 aproximado (en el centro de su zona) · 2 sin coordenadas, solo en la lista" + WEEK_LEGEND
+    assert [point["data-title"] for point in _points(shown)] == _names("BALJGCD")  # the offer joins the map only while the switch is on
+    offer = _points(shown)[-1]
+    assert offer["data-permanent"] == "1" and offer["data-color"] == "secondary"
+    assert _caption(shown) == "7 eventos en el mapa · 1 aproximado (en el centro de su zona) · 2 sin coordenadas, solo en la lista | música, fiestas y deporte | tech y charlas | infantil | ferias y gastronomía | otras categorías | aproximado | oferta permanente"
+    # Nothing matches: no marker and no caption; the list below says how to widen.
+    nothing = _drive(mapped, view=vet.MAP_VIEW, controls={vet.SEARCH_ID: "zzz"}, changed=f"{vet.SEARCH_ID}.value")
+    assert _points(nothing) == [] and _caption(nothing) == "" and "Ningún evento con estos filtros" in _texts(_table(nothing))
+    # A view the browser remembers comes back with its map.
+    remembered = _drive(mapped, prefs={"view": vet.MAP_VIEW, "n": 1}, changed=f"{vet.PREFS_ID}.data")
+    assert remembered[vet.VIEW_ID] == {"value": vet.MAP_VIEW} and _prop(remembered, vet.MAP_COL_ID, "className") == vet.MAP_COL_CLASSES
+    assert [point["data-title"] for point in _points(remembered)] == _names("BALJGC")
+
+
+def test_the_map_shows_every_page_and_says_what_it_could_not_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page of the list is not the map: every event that passes is a marker, and what has no coordinates is counted."""
+    events = [dict(event, lat=39.47, lon=-0.37) for event in EVENTS + EXTRAS] + [_event("Sin lugar", 2)]
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in events])
+    app = _app()
+    answer = _drive(app, view=vet.MAP_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    assert len(_rows(_table(answer))) == 25 and len(_points(answer)) == 37  # 38 in the week, the one without coordinates apart
+    assert _caption(answer) == "37 eventos en el mapa · 1 sin coordenadas, solo en la lista | música, fiestas y deporte | tech y charlas | infantil | ferias y gastronomía | otras categorías"  # the legend names the colours on the map, their families in a fixed order
+    alone = _drive(app, view=vet.MAP_VIEW, controls={vet.SEARCH_ID: "Sin lugar"}, changed=f"{vet.SEARCH_ID}.value")
+    assert _points(alone) == [] and _caption(alone) == "Ninguno de estos eventos tiene coordenadas todavía: están todos en la lista de abajo."
+    # A file written before the geocoding: nothing to put on the map, and the list complete.
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in EVENTS])
+    old = _drive(app, view=vet.MAP_VIEW, changed=f"{vet.VIEW_ID}.value")
+    assert _points(old) == [] and _caption(old) == "Ninguno de estos eventos tiene coordenadas todavía: están todos en la lista de abajo." and _listed(_table(old)) == _names("BALEJGC")
+
+
+def test_a_point_says_where_and_when_and_how_exact_its_event_is() -> None:
+    placed = dict(_event("En el mapa", 1, hour="19:00", venue="Sala Moon", address="Carrer de la Lluna, 3", zone="Ciutat Vella", price=0, metadata={"geo_basis": "address"}), lat=39.479, lon=-0.3735)
+    approx = dict(_event("Aproximado", 2, zone="Ruzafa", metadata={"geo_basis": "zone"}), lat=39.462, lon=-0.374)
+    offer = dict(_event("Oferta", 3, is_permanent=True, venue="Museo", zone="Paterna"), lat=39.5, lon=-0.3)
+    points = [_props(point) for point in vet.map_points([placed, approx, offer, _event("Sin coordenadas", 4, venue="Nada"), dict(_event("Roto", 5), lat="39,5", lon=-0.3), dict(_event("Fuera", 6), lat=91.0, lon=10.0)])]
+
+    assert [point["data-title"] for point in points] == ["En el mapa", "Aproximado", "Oferta"]  # nothing is guessed of a record without numbers in range
+    assert (points[0]["data-lat"], points[0]["data-lon"], points[0]["data-basis"], points[0]["data-where"], points[0]["data-address"], points[0]["data-when"]) == ("39.479000", "-0.373500", "address", "Sala Moon", "Carrer de la Lluna, 3", "dom 29/11/2026 · 19:00")
+    assert points[0]["data-free"] == "1" and "data-free" not in points[1]
+    assert (points[1]["data-where"], points[1]["data-basis"], points[1]["data-zone"]) == ("Ruzafa", "zone", "Ruzafa") and "data-address" not in points[1]  # without a venue or an address, the zone says where
+    assert points[2]["data-permanent"] == "1" and "data-basis" not in points[2]
+    assert vet.map_points([]) == [] and vet.map_points([_event("Sin coordenadas", 1)]) == []
+    assert vet.coordinates({"lat": None, "lon": None}) is None and vet.coordinates({"lat": True, "lon": 1.0}) is None and vet.coordinates({"lat": 39.5, "lon": None}) is None
+    assert _texts(vet.map_caption([], [])) == ""
+    assert _texts(vet.map_caption([_event("Sin coordenadas", 4)], [])) == "Ninguno de estos eventos tiene coordenadas todavía: están todos en la lista de abajo."
+    assert _texts(vet.map_caption([placed], vet.map_points([placed]))) == "1 evento en el mapa | otras categorías"  # one event, one legend: "otro" has the grey
+
+
+def test_the_map_script_loads_leaflet_from_a_cdn_and_falls_back_to_the_list() -> None:
+    script = MAP_JS_PATH.read_text(encoding="utf-8")
+
+    assert "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" in script and "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" in script
+    assert script.count("sha512-") >= 2 and script.count("integrity") >= 2  # subresource integrity on the script and the sheet
+    for name in (vet.MAP_ID, vet.MAP_COL_ID, vet.MAP_POINTS_ID, vet.MAP_NOTICE_ID):
+        assert f'"{name}"' in script, name  # the script and the tab share the same names
+    for attribute in ("data-lat", "data-lon", "data-title", "data-url", "data-when", "data-where", "data-category", "data-color", "data-permanent", "data-basis"):
+        assert attribute in script, attribute
+    notice = _find(vet.render_valencia_events_tab(), vet.MAP_NOTICE_ID)  # the notice of a map that could not load, in Spanish like the tab, hidden until the script shows it
+    assert _plain(notice) == "El mapa no se ha podido cargar. La lista de abajo muestra los mismos eventos." and notice["hidden"] is True
+    assert "notice.hidden" in script and "fail" in script
+    assert "onerror" in script and "tileerror" in script and "setTimeout" in script  # a script, a sheet or a tile that fails or hangs: the map gives way to the list
+    assert "innerHTML" not in script and "insertAdjacentHTML" not in script and "textContent" in script  # titles come from other sites
+    assert "openstreetmap.org/copyright" in script  # the attribution the tiles ask for
+    assert "scrollWheelZoom" in script and "circleMarker" in script and "zoomend" in script  # the wheel keeps scrolling the page; events at one place are fanned out again on zoom
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    assert ".valencia-map" in css and "@media (max-width: 767.98px)" in css
+
+
+def test_the_switch_of_the_views_keeps_its_labels_on_one_line_on_a_phone() -> None:
+    """Four buttons do not fit in 390 px: Bootstrap squeezes them until «Para ti» breaks at its space; the group goes to a second row instead."""
+
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    group = re.search(r"html body \.valencia-views \{([^}]*)\}", css)
+    button = re.search(r"html body \.valencia-views \.btn \{([^}]*)\}", css)
+    assert group is not None and "flex-wrap: wrap" in group.group(1), "the group breaks to a second row instead of squeezing its buttons"
+    assert button is not None and "white-space: nowrap" in button.group(1) and "flex: 0 0 auto" in button.group(1), "a label never breaks and a button keeps its width"
 
 
 # --- the orders --------------------------------------------------------------------------------------
@@ -1569,7 +1718,7 @@ def test_one_callback_per_output_and_none_at_loading() -> None:
     outputs = [output for cb in app._callback_list for output in (cb["output"][2:-2].split("...") if cb["output"].startswith("..") else [cb["output"]])]
 
     assert len(app._callback_list) == 3  # the controller, the notice, the star
-    assert len(outputs) == len(set(outputs)) == 34  # 30 of the controller, 3 of the notice, 1 of the star
+    assert len(outputs) == len(set(outputs)) == 37  # 33 of the controller, 3 of the notice, 1 of the star
     assert all(cb["prevent_initial_call"] for cb in app._callback_list)
 
 

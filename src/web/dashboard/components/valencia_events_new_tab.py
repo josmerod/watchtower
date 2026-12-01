@@ -22,6 +22,13 @@ on each of its days; a click filters the list to that day; the three buttons of 
 the months, «Hoy» comes back to the current one. The month shown is kept in the ``valencia-cal-month``
 store, and the view is remembered like the rest.
 
+«Mapa» is the events on a map, above the list (T-219): the ETL geocodes each record (``lat`` and
+``lon``, and ``metadata.geo_basis``: the venue, the address, or the centre of the zone when neither
+was found), the controller writes one hidden element per event with coordinates and the script
+``assets/js/valencia_map.js`` marks them with Leaflet, loaded from a CDN only when the view is
+shown. The markers follow the filters and the switch of the permanent offers, every page; when
+Leaflet or its tiles cannot load, the map gives way and the list stands alone.
+
 A permanent offer (a museum, a tour, a show that runs all year; ``is_permanent`` in the file) is
 an offer, not a dated event (T-219): it is hidden until the switch «Mostrar ofertas permanentes»
 shows it, and the switch is remembered. What the browser remembers lives in ``localStorage``
@@ -156,12 +163,12 @@ TODAY_ID = "valencia-today-view"
 # The tab as the dashboard names it: the link of the Digest block opens it (valencia_state.js).
 VALENCIA_TAB_ID = "tab-valencia"
 # The views of the results area (T-219): the list; the month calendar above the list of a day; «Para ti», the
-# starred events and what starts in the chosen categories. The map (T-219, item 6) is a view too. The calendar
-# column and its three buttons are always in the page (hidden in the list view): the buttons are Inputs of the
-# controller, and a callback whose Input is missing never runs.
+# starred events and what starts in the chosen categories; the map above the list. The calendar column and its
+# three buttons are always in the page (hidden in the list view): the buttons are Inputs of the controller, and
+# a callback whose Input is missing never runs.
 VIEW_ID = "valencia-view"
-LIST_VIEW, CALENDAR_VIEW, FOR_YOU_VIEW = "list", "calendar", "for_you"
-VIEWS = [{"label": "Lista", "value": LIST_VIEW}, {"label": "Calendario", "value": CALENDAR_VIEW}, {"label": "Para ti", "value": FOR_YOU_VIEW}]
+LIST_VIEW, CALENDAR_VIEW, FOR_YOU_VIEW, MAP_VIEW = "list", "calendar", "for_you", "map"
+VIEWS = [{"label": "Lista", "value": LIST_VIEW}, {"label": "Calendario", "value": CALENDAR_VIEW}, {"label": "Para ti", "value": FOR_YOU_VIEW}, {"label": "Mapa", "value": MAP_VIEW}]
 _VIEW_VALUES = {option["value"] for option in VIEWS}
 RESULTS_COL_ID = "valencia-results-col"
 CAL_COL_ID = "valencia-cal-col"
@@ -175,6 +182,16 @@ CAL_MONTH_ID = "valencia-cal-month"
 # in the calendar view only, and the renderer refuses a pattern Input that matches nothing in the page, which
 # would silence the whole controller in the list view.
 DAY_STORE_ID = "valencia-day-picked"
+# The map (T-219): the column, hidden unless the map view is chosen; the element Leaflet draws in, in the page
+# from the start and never re-created (a callback writes to what is around it, never to it); the points, one
+# hidden element per event with coordinates, that valencia_map.js reads and turns into markers; the line over
+# the map that counts them; the notice the script shows when Leaflet or its tiles cannot load, in which case
+# the map gives way and the list below stands alone.
+MAP_COL_ID = "valencia-map-col"
+MAP_ID = "valencia-map"
+MAP_POINTS_ID = "valencia-map-points"
+MAP_CAPTION_ID = "valencia-map-caption"
+MAP_NOTICE_ID = "valencia-map-notice"
 # «Para ti» (T-219): the choice lives in the browser with the rest (``for_you`` of the preferences: the
 # categories, and the zones when the user narrowed them), the stars in data/garden/saved_items.json through
 # saved_items. A star is the garden's (T-136): a plain button kg_state.js flips, which writes the click into a
@@ -189,6 +206,9 @@ CAL_COL_CLASSES = "col-12 col-lg-5"
 CAL_COL_HIDDEN = f"{CAL_COL_CLASSES} d-none"
 RESULTS_COL_CLASSES = "col-12 col-lg-7"
 RESULTS_COL_WIDE = "col-12 col-lg-12"
+# The column of the map takes the whole row: a map wants the width, and the list follows below it.
+MAP_COL_CLASSES = "col-12"
+MAP_COL_HIDDEN = "col-12 d-none"
 CAL_TITLES = 3  # the titles a day shows before saying how many more; below 768 px the days show dots and a count
 CAL_WEEKS = 6  # the rows of the grid: the months that need five leave the last one to the next month
 _MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
@@ -271,6 +291,16 @@ _CATEGORY_COLORS = {
     "ferias": "danger",
     "gastronomía": "danger",
 }
+# What the colours say on the map, where the name of the category is not on the marker: the families of
+# _CATEGORY_COLORS, each with its colour, in the order of the legend.
+_COLOR_FAMILIES = (
+    ("success", "música, fiestas y deporte"),
+    ("primary", "teatro, danza y humor"),
+    ("info", "tech y charlas"),
+    ("warning", "infantil"),
+    ("danger", "ferias y gastronomía"),
+    ("secondary", "otras categorías"),
+)
 
 
 def _now() -> datetime:
@@ -1152,12 +1182,17 @@ def _filters(controls: dict[str, Any], last_visit: datetime | None, include_perm
     }
 
 
+def _ordered(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, Any], last_visit: datetime | None, include_permanent: bool = False) -> list[dict[str, Any]]:
+    """The events that pass the filters, in the order of the list, every page: what the table pages and the map marks."""
+    matched = apply_filters(events, now=now, period=controls[PERIOD_ID], date_from=controls[FROM_ID], date_to=controls[TO_ID], **_filters(controls, last_visit, include_permanent))
+    first_day = _window(controls[PERIOD_ID] or DEFAULT_PERIOD, now.date(), controls[FROM_ID], controls[TO_ID])[0]
+    return sort_events(matched, controls[SORT_ID] or DEFAULT_SORT, first_day=first_day, now=now)
+
+
 def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, Any], last_visit: datetime | None, page: int, per_page: int, include_permanent: bool = False) -> tuple[list[Any], Any, int]:
     """What the results area shows for one set of filters: the count and the page, the pager, the page number."""
     only_new = NEW_VALUE in (controls[ONLY_NEW_ID] or [])
-    matched = apply_filters(events, now=now, period=controls[PERIOD_ID], date_from=controls[FROM_ID], date_to=controls[TO_ID], **_filters(controls, last_visit, include_permanent))
-    first_day = _window(controls[PERIOD_ID] or DEFAULT_PERIOD, now.date(), controls[FROM_ID], controls[TO_ID])[0]
-    ordered = sort_events(matched, controls[SORT_ID] or DEFAULT_SORT, first_day=first_day, now=now)
+    ordered = _ordered(events, now=now, controls=controls, last_visit=last_visit, include_permanent=include_permanent)
     page_items, total_pages, page = paginate(ordered, page, per_page)
     if page_items:
         results: list[Any] = [_count_line(len(ordered), sum(1 for event in ordered if _price(event) == 0)), build_events_table(page_items, str(controls[SEARCH_ID] or ""), now)]
@@ -1170,6 +1205,99 @@ def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, An
     else:
         label = "0 eventos"
     return results, pagination_controls("valencia", page, total_pages, len(page_items), len(ordered), id_prefix="valencia", label=label), page
+
+
+# --- «Mapa» (T-219): the events on a map ---------------------------------------------------------------------------------
+
+
+def coordinates(event: dict[str, Any]) -> tuple[float, float] | None:
+    """The ``lat`` and ``lon`` the ETL geocoded into the record, as numbers in range; None without both (a file written before T-219)."""
+    lat, lon = event.get("lat"), event.get("lon")
+    if isinstance(lat, bool) or isinstance(lon, bool) or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return None
+    return (float(lat), float(lon)) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
+
+
+def map_points(ordered: list[dict[str, Any]]) -> list[html.Div]:
+    """One hidden element per event with coordinates, for valencia_map.js to turn into a marker.
+
+    The controller writes them into ``valencia-map-points``; the script reads the ``data-*`` attributes
+    and builds the popup with them as text, never as mark-up: the titles come from other sites.
+    ``data-basis`` is what the ETL placed the event by: its venue, its address, or the centre of
+    its zone (``geo_basis`` "zone"), which the script draws dashed and the caption counts apart. A
+    record whose coordinates are not numbers in range gives no point: nothing is guessed.
+    """
+    points: list[html.Div] = []
+    for event in ordered:
+        place = coordinates(event)
+        if place is None:
+            continue
+        venue, address = str(event.get("venue") or "").strip(), str(event.get("address") or "").strip()
+        zone = str(event.get("zone") or "").strip()
+        attributes: dict[str, Any] = {
+            "data-lat": f"{place[0]:.6f}",
+            "data-lon": f"{place[1]:.6f}",
+            "data-title": str(event.get("title") or "Sin título"),
+            "data-url": str(event.get("url") or ""),
+            "data-when": _when_text(event),
+            "data-where": venue or address or zone,
+            "data-zone": zone,
+            "data-category": _category(event),
+            "data-color": _CATEGORY_COLORS.get(_category(event), "secondary"),
+        }
+        if address and address != venue:
+            attributes["data-address"] = _truncate(address, 120)
+        if _price(event) == 0:
+            attributes["data-free"] = "1"
+        if _is_permanent(event):
+            attributes["data-permanent"] = "1"
+        basis = _metadata(event).get("geo_basis")
+        if basis in ("venue", "address", "zone"):
+            attributes["data-basis"] = basis
+        points.append(html.Div(className="valencia-point", **attributes))
+    return points
+
+
+def _map_legend(points: list[html.Div]) -> list[Any]:
+    """One dot per colour on the map, named by its family of categories, then the two marks of a marker: approximate, an offer.
+
+    The dot carries the class valencia_events.css paints and valencia_map.js reads back for the markers: the
+    palette lives in the stylesheet alone.
+    """
+
+    def props_of(point: html.Div) -> dict[str, Any]:
+        return point.to_plotly_json()["props"]
+
+    def item(dot_class: str, text: str) -> html.Span:
+        return html.Span([html.I(className=f"valencia-map-dot {dot_class}"), html.Span(text, className="ms-1")], className="me-3")
+
+    colours = Counter(str(props_of(point)["data-color"]) for point in points)
+    legend: list[Any] = [item(f"valencia-map-tone-{colour}", label) for colour, label in _COLOR_FAMILIES if colours[colour]]
+    if any(props_of(point).get("data-basis") == "zone" for point in points):
+        legend.append(item("valencia-map-dot-approx", "aproximado"))
+    if any("data-permanent" in props_of(point) for point in points):
+        legend.append(item("valencia-map-dot-permanent", "oferta permanente"))
+    return legend
+
+
+def map_caption(ordered: list[dict[str, Any]], points: list[html.Div]) -> list[Any]:
+    """The line over the map: how many events it shows, how many of them only approximately, how many it leaves to the list.
+
+    Nothing matched: nothing to say (the list below explains). Events matched and none has
+    coordinates: said so, the list below is still complete.
+    """
+    if not ordered:
+        return []
+    if not points:
+        return [html.Span("Ninguno de estos eventos tiene coordenadas todavía: están todos en la lista de abajo.")]
+    approximate = sum(1 for point in points if point.to_plotly_json()["props"].get("data-basis") == "zone")
+    missing = len(ordered) - len(points)
+    text = f"{len(points)} {'evento' if len(points) == 1 else 'eventos'} en el mapa"
+    if approximate:
+        text += f" · {approximate} aproximado{'s' if approximate != 1 else ''} (en el centro de su zona)"
+    if missing:
+        text += f" · {missing} sin coordenadas, solo en la lista"
+    return [html.Span(text), html.Div(_map_legend(points), className="valencia-map-legend mt-1")]
 
 
 # --- «Para ti» (T-219): the starred events and what starts in the chosen categories -----------------------------------------
@@ -1607,8 +1735,28 @@ def _calendar_box() -> dbc.Col:
     )
 
 
+def _map_box() -> dbc.Col:
+    """The map column: the line that counts the markers, the map, the notice of a map that could not load, the points.
+
+    The element Leaflet draws in is in the page from the start and no callback writes to it: a
+    script keeps the map instance there. The points are the only thing the controller replaces,
+    and the caption; the column shows in the map view alone. Nothing here loads anything until
+    valencia_map.js sees the column shown: a user of the list never asks for Leaflet.
+    """
+    return dbc.Col(
+        [
+            html.Div(id=MAP_CAPTION_ID, className="small text-muted mb-2"),
+            html.Div(id=MAP_ID, className="valencia-map d-none"),
+            html.Div("El mapa no se ha podido cargar. La lista de abajo muestra los mismos eventos.", id=MAP_NOTICE_ID, className="small text-muted mb-2", hidden=True),
+            html.Div(id=MAP_POINTS_ID, className="d-none"),
+        ],
+        id=MAP_COL_ID,
+        className=MAP_COL_HIDDEN,
+    )
+
+
 def _view_switch() -> html.Div:
-    """«Lista», «Calendario» or «Para ti»: a radio group that reads as a button group (the ``btn-check`` pattern of Bootstrap)."""
+    """«Lista», «Calendario», «Para ti» or «Mapa»: a radio group that reads as a button group (the ``btn-check`` pattern of Bootstrap)."""
     return html.Div(
         [
             html.Span("Vista", className="small text-muted me-2"),
@@ -1645,8 +1793,9 @@ def render_valencia_events_tab() -> html.Div:
                 _filters_bar(events, now),
                 _view_switch(),
                 # The list, full width; or, in the calendar view, the calendar on the left and the list of a day on the
-                # right: the controller swaps the two classes. Below 992 px the calendar stacks above the list.
-                dbc.Row([_calendar_box(), dbc.Col(html.Div(results, id=RESULTS_ID), id=RESULTS_COL_ID, className=RESULTS_COL_WIDE)], className="g-3 mb-2"),
+                # right: the controller swaps the two classes. Below 992 px the calendar stacks above the list. In the
+                # map view the map takes the whole row and the list follows below it.
+                dbc.Row([_calendar_box(), _map_box(), dbc.Col(html.Div(results, id=RESULTS_ID), id=RESULTS_COL_ID, className=RESULTS_COL_WIDE)], className="g-3 mb-2"),
                 html.Div(pager, id=PAGER_ID),
                 dcc.Store(id=PAGE_STORE_ID, data=page),
                 dcc.Store(id=LAST_VISIT_ID),
@@ -1770,8 +1919,10 @@ def register_valencia_events_callbacks(app: Dash) -> None:
     selects and the .ics export. The «Ver hoy» button of the strip sets the filters of the table. In
     the calendar view it renders the month, moves the months with the three buttons of the calendar,
     and filters the list to the day that valencia_state.js hands over through the store of the picked
-    day. In «Para ti» it renders what the choice and the saved items give, whatever the filters. The
-    stars are the garden's (T-136): kg_state.js writes the click to the store and reads the answer.
+    day. In the map view it writes the points valencia_map.js marks, and the line that counts them,
+    with the list unchanged under the map. In «Para ti» it renders what the choice and the saved items
+    give, whatever the filters. The stars are the garden's (T-136): kg_state.js writes the click to the
+    store and reads the answer.
     """
 
     @app.callback(
@@ -1805,6 +1956,9 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         Output(CAL_LABEL_ID, "children"),
         Output(CAL_GRID_ID, "children"),
         Output(CAL_MONTH_ID, "data"),
+        Output(MAP_COL_ID, "className"),
+        Output(MAP_POINTS_ID, "children"),
+        Output(MAP_CAPTION_ID, "children"),
         Input(SEARCH_ID, "value"),
         Input(SEARCH_CLEAR_ID, "n_clicks"),
         Input(PERIOD_ID, "value"),
@@ -1924,6 +2078,8 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 results, pager, page = _for_you_view(events, now=now, choice=remembered.get("for_you"), saved=_saved_hashes(), page=page, per_page=size, include_permanent=include_permanent)
             else:
                 results, pager, page = _view(events, now=now, controls=controls, last_visit=visit, page=page, per_page=size, include_permanent=include_permanent)
+                # The map marks what the list pages: the same filters, the same order, every page.
+                marked = _ordered(events, now=now, controls=controls, last_visit=visit, include_permanent=include_permanent) if view == MAP_VIEW else []
             # What depends on the switch is re-rendered only when the switch moved: the browser holds the rest.
             if triggered in (SHOW_PERMANENT_ID, PREFS_ID):
                 stats, category_options, zone_options, source_options = _side_panels(events, now, include_permanent)
@@ -1940,11 +2096,18 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 cal_grid: Any = calendar(events, month=month, now=now, controls=controls, last_visit=visit, include_permanent=include_permanent)
             else:
                 cal_col, results_col, cal_label, cal_grid = CAL_COL_HIDDEN, RESULTS_COL_WIDE, unchanged, unchanged
+            # The map column shows in its view alone, with the list under it at full width; the points travel with it.
+            if view == MAP_VIEW:
+                map_col: Any = MAP_COL_CLASSES
+                points = map_points(marked)
+                map_out: tuple[Any, Any] = (points, map_caption(marked, points))
+            else:
+                map_col, map_out = MAP_COL_HIDDEN, (unchanged, unchanged)
         except PreventUpdate:
             raise
         except Exception as exc:  # show the failure in the tab instead of breaking the app
             logger.exception("Valencia events: the results could not be rebuilt")
-            return (_error_alert("actualizar la lista de eventos", exc), *([unchanged] * 29))
+            return (_error_alert("actualizar la lista de eventos", exc), *([unchanged] * 32))
         # A filter change leaves the controls as they are; the buttons set them back, the preferences store sets the switch, the page size and the view.
         shown = [unchanged] * 11 if new_controls is None else [controls[key] for key in (SEARCH_ID, PERIOD_ID, FROM_ID, TO_ID, CATEGORY_ID, ZONE_ID, SOURCE_ID, FREE_ID, ONLY_NEW_ID, ONGOING_ID, SORT_ID)]
         if search_cleared:
@@ -1954,7 +2117,7 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         view_out = view if triggered == PREFS_ID and "view" in remembered else unchanged
         # The month is written when a button moved it; «Hoy» and «Ver hoy» bring it back to the current one.
         month_out = month.strftime("%Y-%m") if triggered in (CAL_PREV_ID, CAL_NEXT_ID, CAL_TODAY_ID, TODAY_ID) else unchanged
-        return results, pager, page, *shown[:4], controls[PERIOD_ID] != "custom", *shown[4:], switch, size_out, *panels, view_out, cal_col, results_col, cal_label, cal_grid, month_out
+        return results, pager, page, *shown[:4], controls[PERIOD_ID] != "custom", *shown[4:], switch, size_out, *panels, view_out, cal_col, results_col, cal_label, cal_grid, month_out, map_col, *map_out
 
     @app.callback(
         Output(NOTICE_ID, "children"),
