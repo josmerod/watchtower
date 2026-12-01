@@ -255,6 +255,10 @@ addopts = "-v --tb=short --strict-config --strict-markers"
 filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::PendingDeprecationWarning",
+    # starlette.testclient falls back to httpx when httpx2 is not installed and says so. That warning is a UserWarning,
+    # not a DeprecationWarning, so the two lines above do not cover it. Only httpx2 in the dev dependencies retires it:
+    # starlette >= 1.2 prefers httpx2 and keeps this fallback up to 1.10.0, whatever fastapi or httpx are installed (T-263).
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead:UserWarning",
 ]
 markers = [
     "e2e: End-to-end tests",
