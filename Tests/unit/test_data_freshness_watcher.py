@@ -177,14 +177,14 @@ def test_stale_source_creates_exactly_one_medium_rule(tmp_path, monkeypatch):
     assert rule["severity"] == "medium"
     assert rule["active"] is True
     assert rule["description"].startswith("Fuente Test sin datos desde ")
-    assert rule["description"].endswith("(30h)")
+    assert rule["description"].endswith("(30 h)")
 
 
 def test_critical_source_creates_high_severity_rule(tmp_path, monkeypatch):
     _, rules, _ = _run_check(tmp_path, monkeypatch, age_hours=200)
     assert len(rules) == 1
     assert rules[0]["severity"] == "high"
-    assert rules[0]["description"].endswith("(200h)")
+    assert rules[0]["description"].endswith("(200 h)")
 
 
 def test_missing_source_file_alerts_as_high(tmp_path, monkeypatch):
@@ -486,7 +486,7 @@ def test_a_source_with_old_items_gets_a_high_rule_that_names_the_date(tmp_path, 
     # the rule dates the source from the age it is given, rounded to a tenth of an hour
     since = datetime.fromtimestamp(NOW - age * 3600, tz=timezone.utc)
     assert [(rule["id"], rule["severity"]) for rule in rules] == [("data_freshness_t", "high")]
-    assert rules[0]["description"] == f"Fuente Test sin datos desde {since:%Y-%m-%d %H:%M} UTC ({age:g}h)"
+    assert rules[0]["description"] == f"Fuente Test sin datos desde {since:%Y-%m-%d %H:%M} UTC ({age:g} h)"
     assert age > 23_000  # the date in the message is the item's, not the file's (written an hour ago)
     event = json.loads(next(watcher.events_dir.glob("*_freshness_initial_alert.json")).read_text(encoding="utf-8"))
     assert event["details"]["content_age_hours"] == age
