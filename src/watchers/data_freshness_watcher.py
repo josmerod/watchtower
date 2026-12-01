@@ -485,9 +485,12 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 720,
         "content_critical_hours": 2160,
     },
-    # YouTube (Videos tab). Rewritten after every theme whose fetch counts; the five main themes run every
-    # cycle, so the file's age only says whether YouTube is still answering at all.
-    {"key": "youtube_state", "label": "YouTube (goldigging)", "path": "youtube/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    # YouTube (Videos tab), by group (T-174): each group's state file is rewritten after every fetch that counts. The main
+    # groups run every cycle, so their age says whether YouTube is still answering; the daily groups once a day.
+    {"key": "youtube_state_main_1", "label": "YouTube (goldigging) main 1", "path": "youtube/etl_state/main_1/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "youtube_state_main_2", "label": "YouTube (goldigging) main 2", "path": "youtube/etl_state/main_2/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "youtube_state_daily_1", "label": "YouTube (goldigging) daily 1", "path": "youtube/etl_state/daily_1/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "youtube_state_daily_2", "label": "YouTube (goldigging) daily 2", "path": "youtube/etl_state/daily_2/etl_state.json", "warn_hours": 26, "critical_hours": 168},
     # XTeink firmware releases (Knowledge Garden, T-133). The ETL rewrites its file on every run and fails as a whole
     # when one of its three sources is refused, so the age of the file says whether it ran; the age of its newest
     # release says whether the firmwares publish. A few times a month between them: a month without one is stale.

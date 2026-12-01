@@ -64,7 +64,11 @@ ETL_SCRIPTS = [
     # Goldigging
     "src/etl/goldigging/goldigging_coursera_courses.py",
     "src/etl/goldigging/goldigging_pluralsight_courses.py",
-    "src/etl/goldigging/goldigging_youtube_posts.py",
+    # YouTube by group, one process each (T-174); the single-process script stays the library and the manual path, unlisted.
+    "src/etl/goldigging/goldigging_youtube_main_1.py",
+    "src/etl/goldigging/goldigging_youtube_main_2.py",
+    "src/etl/goldigging/goldigging_youtube_daily_1.py",
+    "src/etl/goldigging/goldigging_youtube_daily_2.py",
     "src/etl/goldigging/goldigging_scavenging_etl.py",
     "src/etl/goldigging/abtorrents_etl.py",  # ABTorrents audiobooks feed; skips while ABTORRENTS_RSS_URL is unset (T-135)
     "src/etl/goldigging/goldigging_deeplearningai_courses.py",
@@ -218,7 +222,10 @@ def run_script(script_path):
             # many channels) can legitimately exceed 30m solo — give them room.
             slow_etls = {
                 "reddit_unified_etl.py",
-                "goldigging_youtube_posts.py",
+                "goldigging_youtube_main_1.py",
+                "goldigging_youtube_main_2.py",
+                "goldigging_youtube_daily_1.py",
+                "goldigging_youtube_daily_2.py",
             }
             limit = 4500 if os.path.basename(script_path) in slow_etls else 1800
             process.wait(timeout=limit)
