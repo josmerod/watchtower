@@ -89,3 +89,145 @@ html body .valencia-new-count {
     color: #a37fff !important;
     font-weight: 600;
 }
+
+/* The switch of the views (T-219): «Lista» and «Calendario» are a radio group dressed as a button group (the
+   btn-check pattern of Bootstrap). The radios are wrappers with their own padding and margin: none here, so the
+   two buttons join; the chosen one is filled with the accent, like the active tab of the bar. */
+html body .valencia-views .form-check {
+    margin: 0;
+    padding: 0;
+}
+html body .valencia-views .form-check + .form-check {
+    margin-left: -1px;
+}
+html body .valencia-views .form-check-label {
+    margin: 0;
+}
+html body .valencia-views .btn-check:checked + .btn {
+    background: #a37fff !important;
+    border-color: #a37fff !important;
+    color: #1b1b1f !important;
+}
+html body .valencia-views .btn-check:focus + .btn {
+    box-shadow: 0 0 0 0.2rem rgba(163, 127, 255, 0.35);
+}
+
+/* The calendar (T-219): a grid of seven columns, Monday first; a day of the month is a button, a day of the
+   neighbouring months that completes a week is a plain cell, dimmed. From 768 px a day lists up to three
+   titles; below, the seven columns are too narrow for text and a day shows a dot per category and its count. */
+html body .valencia-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 3px;
+}
+html body .valencia-cal-dow {
+    text-align: center;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    opacity: 0.6;
+    padding: 0.2rem 0 0.35rem;
+}
+html body .valencia-cal-day {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+    width: 100%;
+    min-width: 0;
+    min-height: 78px;
+    padding: 0.3rem 0.4rem;
+    border: 1px solid rgba(163, 127, 255, 0.14);
+    border-radius: 0.5rem;
+    background: transparent !important;
+    color: inherit !important;
+    text-align: left;
+    font: inherit;
+}
+html body button.valencia-cal-day:hover {
+    border-color: rgba(163, 127, 255, 0.6);
+    background: rgba(163, 127, 255, 0.08) !important;
+}
+html body .valencia-cal-out {
+    opacity: 0.38;
+}
+html body .valencia-cal-today {
+    border-color: #a37fff !important;
+    box-shadow: inset 0 0 0 1px #a37fff;
+}
+html body .valencia-cal-selected {
+    background: rgba(163, 127, 255, 0.22) !important;
+    border-color: #a37fff !important;
+}
+html body .valencia-cal-number {
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.2;
+}
+html body .valencia-cal-today .valencia-cal-number {
+    color: #a37fff !important;
+}
+html body .valencia-cal-titles {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: 100%;
+    min-width: 0;
+}
+html body .valencia-cal-title {
+    font-size: 0.7rem;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+html body .valencia-cal-more {
+    font-size: 0.68rem;
+    line-height: 1.25;
+    opacity: 0.6;
+}
+html body .valencia-cal-dots {
+    display: none;
+    align-items: center;
+    gap: 3px;
+}
+html body .valencia-cal-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+}
+html body .valencia-cal-count {
+    font-size: 0.68rem;
+    line-height: 1;
+    opacity: 0.7;
+    margin-left: 2px;
+}
+html body .valencia-cal-label {
+    white-space: nowrap;
+}
+
+@media (max-width: 767.98px) {
+    html body .valencia-cal-grid {
+        gap: 2px;
+    }
+    html body .valencia-cal-day {
+        align-items: center;
+        min-height: 54px;
+        padding: 0.25rem 0.15rem;
+        border-radius: 0.4rem;
+    }
+    html body .valencia-cal-titles {
+        display: none;
+    }
+    html body .valencia-cal-dots {
+        display: flex;
+    }
+}
+
+/* The table next to the calendar, and on a phone, is narrower than the row: the column of the title keeps
+   room to read it and the table scrolls sideways inside its wrapper before the title shrinks to a word a line. */
+html body #valencia-results table th:first-child,
+html body #valencia-results table td:first-child {
+    min-width: 12rem;
+}

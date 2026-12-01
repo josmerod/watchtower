@@ -16,6 +16,12 @@ events first detected after it. Rows carry ``data-valencia-detected`` so the scr
 by category, marks «NUEVO» what the ETL first saw in the last day, and lists the first events of
 the day; the Digest tab repeats it in a block with a link here (T-219).
 
+The switch «Vista» chooses what the results area holds (T-219): the list, or the calendar, a month
+grid next to the list (above it below 992 px). A day of the grid shows what is on that day, a span
+on each of its days; a click filters the list to that day; the three buttons of the calendar move
+the months, «Hoy» comes back to the current one. The month shown is kept in the ``valencia-cal-month``
+store, and the view is remembered like the rest.
+
 A permanent offer (a museum, a tour, a show that runs all year; ``is_permanent`` in the file) is
 an offer, not a dated event (T-219): it is hidden until the switch «Mostrar ofertas permanentes»
 shows it, and the switch is remembered. What the browser remembers lives in ``localStorage``
@@ -148,6 +154,33 @@ STRIP_ID = "valencia-today-body"
 TODAY_ID = "valencia-today-view"
 # The tab as the dashboard names it: the link of the Digest block opens it (valencia_state.js).
 VALENCIA_TAB_ID = "tab-valencia"
+# The views of the results area (T-219): the list, or the month calendar above the list of a day. «Para ti» and
+# the map (T-219, items 5 and 6) are views too. The calendar column and its three buttons are always in the page
+# (hidden in the list view): the buttons are Inputs of the controller, and a callback whose Input is missing never runs.
+VIEW_ID = "valencia-view"
+LIST_VIEW, CALENDAR_VIEW = "list", "calendar"
+VIEWS = [{"label": "Lista", "value": LIST_VIEW}, {"label": "Calendario", "value": CALENDAR_VIEW}]
+_VIEW_VALUES = {option["value"] for option in VIEWS}
+RESULTS_COL_ID = "valencia-results-col"
+CAL_COL_ID = "valencia-cal-col"
+CAL_LABEL_ID = "valencia-cal-month-label"
+CAL_GRID_ID = "valencia-cal-grid"
+CAL_PREV_ID, CAL_TODAY_ID, CAL_NEXT_ID = "valencia-cal-prev", "valencia-cal-today", "valencia-cal-next"
+# The month the calendar shows, "YYYY-MM"; the controller writes it and reads it back as a State.
+CAL_MONTH_ID = "valencia-cal-month"
+# The day of the grid that was clicked, ``{"day": "YYYY-MM-DD", "n": n}``: valencia_state.js hands it over
+# through this store, as it does with the preferences. The day buttons are not Inputs of their own: they exist
+# in the calendar view only, and the renderer refuses a pattern Input that matches nothing in the page, which
+# would silence the whole controller in the list view.
+DAY_STORE_ID = "valencia-day-picked"
+# The two columns of the results area: stacked below 992 px, side by side from there, the calendar on the left.
+CAL_COL_CLASSES = "col-12 col-lg-5"
+CAL_COL_HIDDEN = f"{CAL_COL_CLASSES} d-none"
+RESULTS_COL_CLASSES = "col-12 col-lg-7"
+RESULTS_COL_WIDE = "col-12 col-lg-12"
+CAL_TITLES = 3  # the titles a day shows before saying how many more; below 768 px the days show dots and a count
+CAL_WEEKS = 6  # the rows of the grid: the months that need five leave the last one to the next month
+_MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 
 # The period choices; the value is what the select holds.
 DEFAULT_PERIOD = "week7"
@@ -1075,25 +1108,25 @@ def _per_page(value: Any) -> int:
     return number if number in PER_PAGE_OPTIONS else DEFAULT_PER_PAGE
 
 
+def _filters(controls: dict[str, Any], last_visit: datetime | None, include_permanent: bool) -> dict[str, Any]:
+    """The keyword arguments ``apply_filters`` takes for the filters as they stand, the dates apart."""
+    return {
+        "include_ongoing": ONGOING_VALUE in (controls[ONGOING_ID] or []),
+        "category": controls[CATEGORY_ID] or ALL,
+        "zone": controls[ZONE_ID] or ALL,
+        "source": controls[SOURCE_ID] or ALL,
+        "free_only": FREE_VALUE in (controls[FREE_ID] or []),
+        "new_only": NEW_VALUE in (controls[ONLY_NEW_ID] or []),
+        "last_visit": last_visit,
+        "term": str(controls[SEARCH_ID] or ""),
+        "include_permanent": include_permanent,
+    }
+
+
 def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, Any], last_visit: datetime | None, page: int, per_page: int, include_permanent: bool = False) -> tuple[list[Any], Any, int]:
     """What the results area shows for one set of filters: the count and the page, the pager, the page number."""
     only_new = NEW_VALUE in (controls[ONLY_NEW_ID] or [])
-    matched = apply_filters(
-        events,
-        now=now,
-        period=controls[PERIOD_ID],
-        date_from=controls[FROM_ID],
-        date_to=controls[TO_ID],
-        include_ongoing=ONGOING_VALUE in (controls[ONGOING_ID] or []),
-        category=controls[CATEGORY_ID] or ALL,
-        zone=controls[ZONE_ID] or ALL,
-        source=controls[SOURCE_ID] or ALL,
-        free_only=FREE_VALUE in (controls[FREE_ID] or []),
-        new_only=only_new,
-        last_visit=last_visit,
-        term=str(controls[SEARCH_ID] or ""),
-        include_permanent=include_permanent,
-    )
+    matched = apply_filters(events, now=now, period=controls[PERIOD_ID], date_from=controls[FROM_ID], date_to=controls[TO_ID], **_filters(controls, last_visit, include_permanent))
     first_day = _window(controls[PERIOD_ID] or DEFAULT_PERIOD, now.date(), controls[FROM_ID], controls[TO_ID])[0]
     ordered = sort_events(matched, controls[SORT_ID] or DEFAULT_SORT, first_day=first_day, now=now)
     page_items, total_pages, page = paginate(ordered, page, per_page)
@@ -1242,6 +1275,189 @@ def _today_strip(events: list[dict[str, Any]], now: datetime) -> html.Div:
     )
 
 
+# --- The calendar (T-219): the month view, and the list of a day next to it ------------------------------------------------------------
+
+
+def span_days(event: dict[str, Any]) -> tuple[date, date] | None:
+    """The first and the last day an event is on; None when it has no date.
+
+    A span (an exhibition, a fair) runs from its first to its last day; an event the source dates
+    without an end lasts its day; a night that ends after midnight is still one day, the one it
+    begins on, as in the table (:data:`_SAME_SESSION`).
+    """
+    start = _start(event)
+    if start is None:
+        return None
+    first = start.date()
+    last = _last_day_of(event)
+    end = _end(event)
+    if last is None or last <= first or (end is not None and end.time() != time(0, 0) and end - start <= _SAME_SESSION):
+        return first, first
+    return first, last
+
+
+def month_days(month: date) -> list[date]:
+    """The days of the grid of ``month`` (its first day): :data:`CAL_WEEKS` weeks from the Monday of the week of the first."""
+    monday = month - timedelta(days=month.weekday())
+    return [monday + timedelta(days=offset) for offset in range(7 * CAL_WEEKS)]
+
+
+def parse_month(value: Any) -> date | None:
+    """``"2026-11"``, as the month store holds it: the first day of the month, or None."""
+    parts = str(value or "").split("-")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts) or not 1 <= int(parts[1]) <= 12:
+        return None
+    try:
+        return date(int(parts[0]), int(parts[1]), 1)
+    except ValueError:
+        return None
+
+
+def shift_month(month: date, step: int) -> date:
+    """The month ``step`` months after (or before) ``month``: its first day."""
+    index = month.month - 1 + step
+    return date(month.year + index // 12, index % 12 + 1, 1)
+
+
+def _chosen_day(controls: dict[str, Any]) -> date | None:
+    """The day the filters single out: a custom range of one day (what a click on the calendar sets)."""
+    if controls[PERIOD_ID] != "custom":
+        return None
+    first, last = _parse_event_date(str(controls[FROM_ID] or "")), _parse_event_date(str(controls[TO_ID] or ""))
+    return first.date() if first is not None and last is not None and first == last else None
+
+
+def month_events(events: list[dict[str, Any]], *, now: datetime, month: date, controls: dict[str, Any], last_visit: datetime | None, include_permanent: bool = False) -> dict[date, list[dict[str, Any]]]:
+    """Which events are on each day of the grid of ``month``, by the clock.
+
+    The days follow the filters that are not dates (category, zone, source, search, free, new, the
+    permanent switch): the calendar is the map of the month for what the list would match, whatever
+    period the list shows. An event is on every day of its span, what began earlier included; what
+    is over is on no day.
+
+    Args:
+        events: Raw event dictionaries from the repository.
+        now: The current moment, aware.
+        month: The first day of the month shown.
+        controls: The filters as they stand.
+        last_visit: The moment of the previous visit, aware.
+        include_permanent: Put the permanent offers on the grid too.
+
+    Returns:
+        The events of each day that has any: what starts that day by the clock, then what began
+        earlier (:func:`_day_key`); a day without events has no key.
+    """
+    # What began earlier is on the grid on every day it is still on: the «Incluir lo que ya ha empezado» box is for the list alone.
+    matched = apply_filters(events, now=now, period="all", **{**_filters(controls, last_visit, include_permanent), "include_ongoing": True})
+    on_day: dict[date, list[dict[str, Any]]] = {}
+    for event in matched:
+        span = span_days(event)
+        if span is None:
+            continue
+        for day in month_days(month):
+            if span[0] <= day <= span[1]:
+                on_day.setdefault(day, []).append(event)
+    for day, listing in on_day.items():
+        listing.sort(key=lambda event: _day_key(event, day))
+    return on_day
+
+
+def _day_key(event: dict[str, Any], day: date) -> tuple[int, datetime, datetime]:
+    """The order of a day: what starts that day first, by the clock; then what began earlier, the ones closing first (as the table).
+
+    With the earliest start first, every day of a month listed the same three long-running exhibitions.
+    """
+    start = _start(event) or _FAR_FUTURE
+    if start.date() == day:
+        return (0, start, start)
+    return (1, _end(event) or start, start)
+
+
+def _clock_short(event: dict[str, Any]) -> str:
+    """``19:00`` for a timed event, ``""`` for one dated by the day (the grid prints the clock only when there is one)."""
+    start = _start(event)
+    return start.strftime("%H:%M") if start is not None and start.time() != time(0, 0) else ""
+
+
+def _day_body(day: date, listing: list[dict[str, Any]]) -> list[Any]:
+    """What a day shows: its number; from 768 px up to :data:`CAL_TITLES` titles; below, a dot per category and the count."""
+    titles: list[html.Span] = []
+    for event in listing[:CAL_TITLES]:
+        text = f"{_clock_short(event)} {event.get('title') or 'Sin título'}".strip()
+        titles.append(html.Span(text, className="valencia-cal-title", title=str(event.get("title") or "")))
+    if (more := len(listing) - CAL_TITLES) > 0:
+        titles.append(html.Span(f"+{more} más", className="valencia-cal-more"))
+    body: list[Any] = [html.Span(str(day.day), className="valencia-cal-number")]
+    if listing:
+        dots = [html.Span(className=f"valencia-cal-dot bg-{_CATEGORY_COLORS.get(category, 'secondary')}") for category, _ in _category_counts(listing)[:4]]
+        body.append(html.Div(titles, className="valencia-cal-titles"))
+        body.append(html.Div([*dots, html.Span(str(len(listing)), className="valencia-cal-count")], className="valencia-cal-dots"))
+    return body
+
+
+def calendar(events: list[dict[str, Any]], *, month: date, now: datetime, controls: dict[str, Any], last_visit: datetime | None, include_permanent: bool = False) -> html.Div:
+    """The grid of ``month``: the heads of the weekdays, then a button per day.
+
+    The days of the neighbouring months that complete the weeks are shown, not clickable. Today
+    carries ``valencia-cal-today``, the day the filters single out ``valencia-cal-selected``. A
+    button carries its day in ``data-day``: valencia_state.js hands it to :data:`DAY_STORE_ID`.
+    """
+    on_day = month_events(events, now=now, month=month, controls=controls, last_visit=last_visit, include_permanent=include_permanent)
+    today, selected = now.date(), _chosen_day(controls)
+    cells: list[Any] = [html.Div(name, className="valencia-cal-dow") for name in _WEEKDAYS]
+    for day in month_days(month):
+        listing = on_day.get(day, [])
+        inside = day.month == month.month
+        classes = "valencia-cal-day" + ("" if inside else " valencia-cal-out") + (" valencia-cal-today" if day == today else "") + (" valencia-cal-selected" if day == selected else "")
+        body = _day_body(day, listing)
+        if not inside:
+            cells.append(html.Div(body, className=classes))
+            continue
+        count = f"{len(listing)} {'evento' if len(listing) == 1 else 'eventos'}"
+        label = f"{_WEEKDAYS_LONG[day.weekday()]} {day.day} de {_MONTHS[day.month - 1]}: {count}"
+        # data-* and aria-* wildcard props are valid at runtime but absent from Dash's generated stubs.
+        button_props: dict[str, Any] = {"title": label, "aria-label": label, "data-day": day.isoformat()}
+        cells.append(html.Button(body, className=classes, **button_props))
+    return html.Div(cells, className="valencia-cal-grid")
+
+
+def _calendar_box() -> dbc.Col:
+    """The calendar column: the navigation of the months and the grid; hidden unless the calendar view is chosen.
+
+    The three buttons stay in the page in every view, hidden with the column: they are Inputs of
+    the controller, and a callback whose Input is missing never runs.
+    """
+    return dbc.Col(
+        [
+            html.Div(
+                [
+                    dbc.Button("‹", id=CAL_PREV_ID, color="outline-secondary", size="sm", className="px-2", title="Mes anterior"),
+                    html.Span(id=CAL_LABEL_ID, className="valencia-cal-label flex-grow-1 text-center"),
+                    dbc.Button("Hoy", id=CAL_TODAY_ID, color="outline-secondary", size="sm", title="El mes en curso, y en la lista los eventos de hoy"),
+                    dbc.Button("›", id=CAL_NEXT_ID, color="outline-secondary", size="sm", className="px-2", title="Mes siguiente"),
+                ],
+                className="d-flex align-items-center gap-2 mb-2",
+            ),
+            html.Div(id=CAL_GRID_ID),
+        ],
+        id=CAL_COL_ID,
+        className=CAL_COL_HIDDEN,
+    )
+
+
+def _view_switch() -> html.Div:
+    """«Lista» or «Calendario»: a radio group that reads as a button group (the ``btn-check`` pattern of Bootstrap)."""
+    return html.Div(
+        [
+            html.Span("Vista", className="small text-muted me-2"),
+            dbc.RadioItems(
+                id=VIEW_ID, options=VIEWS, value=LIST_VIEW, inline=True, className="btn-group btn-group-sm valencia-views", input_class_name="btn-check", label_class_name="btn btn-outline-secondary"
+            ),
+        ],
+        className="d-flex align-items-center mb-2",
+    )
+
+
 def render_valencia_events_tab() -> html.Div:
     """Return the default view of the tab; called every time it is selected.
 
@@ -1265,11 +1481,16 @@ def render_valencia_events_tab() -> html.Div:
                 _new_visit_box(),
                 html.Div(_stat_cards(events, now), id=STATS_ID),
                 _filters_bar(events, now),
-                html.Div(results, id=RESULTS_ID),
+                _view_switch(),
+                # The list, full width; or, in the calendar view, the calendar on the left and the list of a day on the
+                # right: the controller swaps the two classes. Below 992 px the calendar stacks above the list.
+                dbc.Row([_calendar_box(), dbc.Col(html.Div(results, id=RESULTS_ID), id=RESULTS_COL_ID, className=RESULTS_COL_WIDE)], className="g-3 mb-2"),
                 html.Div(pager, id=PAGER_ID),
                 dcc.Store(id=PAGE_STORE_ID, data=page),
                 dcc.Store(id=LAST_VISIT_ID),
                 dcc.Store(id=PREFS_ID),
+                dcc.Store(id=CAL_MONTH_ID),
+                dcc.Store(id=DAY_STORE_ID),
             ],
             className="p-4",
         )
@@ -1286,10 +1507,11 @@ def _visit_stamp(data: Any) -> datetime | None:
 
 
 def _remembered(data: Any) -> dict[str, Any]:
-    """What valencia_state.js hands over through the preferences store: ``{"show_permanent": bool, "per_page": int, "n": n}``.
+    """What valencia_state.js hands over through the preferences store: ``{"show_permanent": bool, "per_page": int, "view": str, "n": n}``.
 
-    Only the keys that are present are remembered, and a page size that is not one of the choices
-    (or is the default) is not: an empty dict means "nothing to restore".
+    Only the keys that are present are remembered, a page size that is not one of the choices (or is
+    the default) is not, and so is the list view, the one the tab opens with: an empty dict means
+    "nothing to restore".
     """
     if not isinstance(data, dict):
         return {}
@@ -1298,11 +1520,16 @@ def _remembered(data: Any) -> dict[str, Any]:
         remembered["show_permanent"] = bool(data["show_permanent"])
     if "per_page" in data and (size := _per_page(data["per_page"])) != DEFAULT_PER_PAGE:
         remembered["per_page"] = size
+    if data.get("view") in _VIEW_VALUES and data["view"] != LIST_VIEW:
+        remembered["view"] = data["view"]
     return remembered
 
 
-def _plan(triggered: Any, prev_clicks: Any, next_clicks: Any, clear_clicks: Any, show_all_clicks: Any, today_clicks: Any, search_clear: Any, current_page: Any) -> tuple[int, dict[str, Any] | None]:
+def _plan(triggered: Any, clicks: dict[str, Any], search_clear: Any, current_page: Any) -> tuple[int, dict[str, Any] | None]:
     """The page to show and, when a button asks for it, the filters to apply.
+
+    ``clicks`` holds the ``n_clicks`` of every button that sets the filters: a button that was only
+    rendered (no click yet) is not a user action.
 
     Raises:
         PreventUpdate: When the call is not a user action (a button shown, not clicked).
@@ -1311,24 +1538,47 @@ def _plan(triggered: Any, prev_clicks: Any, next_clicks: Any, clear_clicks: Any,
         raise PreventUpdate
     page = int(current_page or 1)
     if triggered in (PREV_ID, NEXT_ID):
-        if not (next_clicks if triggered == NEXT_ID else prev_clicks):
+        if not clicks.get(triggered):
             raise PreventUpdate
         return page + (1 if triggered == NEXT_ID else -1), None
-    if triggered == CLEAR_ID:
-        if not clear_clicks:
-            raise PreventUpdate
-        return 1, dict(DEFAULT_CONTROLS)
-    if triggered == SHOW_ALL_ID:
-        if not show_all_clicks:
-            raise PreventUpdate
-        return 1, dict(NEW_VIEW_CONTROLS)
-    if triggered == TODAY_ID:
-        if not today_clicks:
-            raise PreventUpdate
-        return 1, dict(TODAY_VIEW_CONTROLS)
+    for button, view in ((CLEAR_ID, DEFAULT_CONTROLS), (SHOW_ALL_ID, NEW_VIEW_CONTROLS), (TODAY_ID, TODAY_VIEW_CONTROLS), (CAL_TODAY_ID, TODAY_VIEW_CONTROLS)):
+        if triggered == button:
+            if not clicks.get(button):
+                raise PreventUpdate
+            return 1, {**view}
     if triggered == SEARCH_CLEAR_ID and not search_clear:
         raise PreventUpdate
+    if triggered in (CAL_PREV_ID, CAL_NEXT_ID):
+        if not clicks.get(triggered):
+            raise PreventUpdate
+        return page, None  # the calendar moves a month; the list stays where it is
     return 1, None  # any filter changed: back to the first page
+
+
+def _clicked_day(triggered: Any, picked: Any) -> str | None:
+    """The ISO day of the calendar button that was clicked; None when the call is not a day click.
+
+    ``picked`` is what valencia_state.js hands over through :data:`DAY_STORE_ID`: ``{"day": "YYYY-MM-DD", "n": n}``.
+
+    Raises:
+        PreventUpdate: When the store fired without a day the calendar can show.
+    """
+    if triggered != DAY_STORE_ID:
+        return None
+    day = _parse_event_date(str(picked.get("day") or "")) if isinstance(picked, dict) else None
+    if day is None:
+        raise PreventUpdate
+    return day.date().isoformat()
+
+
+def _month_shown(stored: Any, controls: dict[str, Any], today: date) -> date:
+    """The month the calendar shows (its first day): the one it was last set to, else that of a custom range, else the current one."""
+    month = parse_month(stored)
+    if month is not None:
+        return month
+    if controls[PERIOD_ID] == "custom" and (first := _parse_event_date(str(controls[FROM_ID] or ""))) is not None:
+        return first.date().replace(day=1)
+    return today.replace(day=1)
 
 
 def _side_panels(events: list[dict[str, Any]], now: datetime, include_permanent: bool) -> tuple[dbc.Row, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1347,9 +1597,11 @@ def register_valencia_events_callbacks(app: Dash) -> None:
     """Wire the tab: one controller for the table and the filters, one callback for the "new since your last visit" notice.
 
     The controller also answers the preferences store (one call for every choice the browser remembers:
-    the permanent switch and the page size) and, when the permanent offers are shown or hidden,
+    the permanent switch, the page size and the view) and, when the permanent offers are shown or hidden,
     re-renders what depends on it: the strip, the cards, the counts of the selects and the .ics
-    export. The «Ver hoy» button of the strip sets the filters of the table.
+    export. The «Ver hoy» button of the strip sets the filters of the table. In the calendar view it
+    renders the month, moves the months with the three buttons of the calendar, and filters the
+    list to the day that valencia_state.js hands over through the store of the picked day.
     """
 
     @app.callback(
@@ -1377,6 +1629,12 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         Output(ICS_BUTTON_ID, "children"),
         Output(ICS_PAYLOAD_ID, "data-events"),
         Output(STRIP_ID, "children"),
+        Output(VIEW_ID, "value"),
+        Output(CAL_COL_ID, "className"),
+        Output(RESULTS_COL_ID, "className"),
+        Output(CAL_LABEL_ID, "children"),
+        Output(CAL_GRID_ID, "children"),
+        Output(CAL_MONTH_ID, "data"),
         Input(SEARCH_ID, "value"),
         Input(SEARCH_CLEAR_ID, "n_clicks"),
         Input(PERIOD_ID, "value"),
@@ -1397,8 +1655,14 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         Input(CLEAR_ID, "n_clicks"),
         Input(SHOW_ALL_ID, "n_clicks"),
         Input(TODAY_ID, "n_clicks"),
+        Input(VIEW_ID, "value"),
+        Input(CAL_PREV_ID, "n_clicks"),
+        Input(CAL_TODAY_ID, "n_clicks"),
+        Input(CAL_NEXT_ID, "n_clicks"),
+        Input(DAY_STORE_ID, "data"),
         State(PAGE_STORE_ID, "data"),
         State(LAST_VISIT_ID, "data"),
+        State(CAL_MONTH_ID, "data"),
         prevent_initial_call=True,
     )
     def update_results(
@@ -1422,13 +1686,19 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         clear_clicks,
         show_all_clicks,
         today_clicks,
+        chosen_view,
+        cal_prev,
+        cal_today,
+        cal_next,
+        day_picked,
         current_page,
         last_visit,
+        month_stored,
     ):
         """Rebuild the results for the filters as they stand. ``Limpiar filtros`` and the notice's button also reset the controls.
 
-        The switch of the permanent offers and the page size are preferences, not filters:
-        ``Limpiar filtros`` leaves them, and the preferences store sets both.
+        The switch of the permanent offers, the page size and the view are preferences, not filters:
+        ``Limpiar filtros`` leaves them, and the preferences store sets the three.
         """
         unchanged = dash.no_update
         # The "x" of the search box empties the term; the box itself holds it still.
@@ -1436,9 +1706,27 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         triggered = dash.ctx.triggered_id
         shown_switch = list(show_permanent or [])
         size = _per_page(per_page)
+        view = chosen_view if chosen_view in _VIEW_VALUES else LIST_VIEW
         remembered = _remembered(prefs)  # what the browser hands over through the preferences store
+        clicks = {PREV_ID: prev_clicks, NEXT_ID: next_clicks, CLEAR_ID: clear_clicks, SHOW_ALL_ID: show_all_clicks, TODAY_ID: today_clicks, CAL_PREV_ID: cal_prev, CAL_TODAY_ID: cal_today, CAL_NEXT_ID: cal_next}
         try:
-            page, new_controls = _plan(triggered, prev_clicks, next_clicks, clear_clicks, show_all_clicks, today_clicks, search_clear, current_page)
+            day = _clicked_day(triggered, day_picked)  # None, or the day of the calendar that was clicked
+            page, new_controls = _plan(triggered, clicks, search_clear, current_page)
+            # The filters as they stand.
+            standing = {
+                SEARCH_ID: "" if search_cleared else (search or ""),
+                PERIOD_ID: period or DEFAULT_PERIOD,
+                FROM_ID: date_from,
+                TO_ID: date_to,
+                CATEGORY_ID: category or ALL,
+                ZONE_ID: zone or ALL,
+                SOURCE_ID: source or ALL,
+                FREE_ID: list(free or []),
+                ONLY_NEW_ID: list(only_new or []),
+                ONGOING_ID: list(ongoing or []),
+                SORT_ID: sort_by or DEFAULT_SORT,
+                SHOW_PERMANENT_ID: shown_switch,
+            }
             if triggered == PREFS_ID:
                 if not remembered:
                     raise PreventUpdate  # nothing remembered that differs from the opening state
@@ -1446,43 +1734,22 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 # The filters are as they stand; only what the browser remembers changes.
                 shown_switch = [PERMANENT_VALUE] if remembered.get("show_permanent") else []
                 size = remembered.get("per_page", size)
-            if new_controls is not None:
-                controls = {**new_controls, SHOW_PERMANENT_ID: shown_switch}
-            elif triggered == PREFS_ID:
-                controls = {
-                    **DEFAULT_CONTROLS,
-                    SEARCH_ID: "" if search_cleared else (search or ""),
-                    PERIOD_ID: period or DEFAULT_PERIOD,
-                    FROM_ID: date_from,
-                    TO_ID: date_to,
-                    CATEGORY_ID: category or ALL,
-                    ZONE_ID: zone or ALL,
-                    SOURCE_ID: source or ALL,
-                    FREE_ID: list(free or []),
-                    ONLY_NEW_ID: list(only_new or []),
-                    ONGOING_ID: list(ongoing or []),
-                    SORT_ID: sort_by or DEFAULT_SORT,
-                    SHOW_PERMANENT_ID: shown_switch,
-                }
-            else:
-                controls = {
-                    SEARCH_ID: "" if search_cleared else (search or ""),
-                    PERIOD_ID: period or DEFAULT_PERIOD,
-                    FROM_ID: date_from,
-                    TO_ID: date_to,
-                    CATEGORY_ID: category or ALL,
-                    ZONE_ID: zone or ALL,
-                    SOURCE_ID: source or ALL,
-                    FREE_ID: list(free or []),
-                    ONLY_NEW_ID: list(only_new or []),
-                    ONGOING_ID: list(ongoing or []),
-                    SORT_ID: sort_by or DEFAULT_SORT,
-                    SHOW_PERMANENT_ID: shown_switch,
-                }
+                view = remembered.get("view", view)
+                standing[SHOW_PERMANENT_ID] = shown_switch
+            if day is not None:
+                # A day of the calendar: the list shows that day, with what began earlier and is still on; the other filters stay.
+                page, new_controls = 1, {**standing, PERIOD_ID: "custom", FROM_ID: day, TO_ID: day, ONGOING_ID: [ONGOING_VALUE]}
+            controls = {**new_controls, SHOW_PERMANENT_ID: shown_switch} if new_controls is not None else standing
             events = load_valencia_events()
             now = _now()
+            month = _month_shown(month_stored, controls, now.date())
+            if triggered in (CAL_PREV_ID, CAL_NEXT_ID):
+                month = shift_month(month, 1 if triggered == CAL_NEXT_ID else -1)
+            elif triggered in (CAL_TODAY_ID, TODAY_ID):
+                month = now.date().replace(day=1)
             include_permanent = PERMANENT_VALUE in controls[SHOW_PERMANENT_ID]
-            results, pager, page = _view(events, now=now, controls=controls, last_visit=_visit_stamp(last_visit), page=page, per_page=size, include_permanent=include_permanent)
+            visit = _visit_stamp(last_visit)
+            results, pager, page = _view(events, now=now, controls=controls, last_visit=visit, page=page, per_page=size, include_permanent=include_permanent)
             # What depends on the switch is re-rendered only when the switch moved: the browser holds the rest.
             if triggered in (SHOW_PERMANENT_ID, PREFS_ID):
                 stats, category_options, zone_options, source_options = _side_panels(events, now, include_permanent)
@@ -1491,18 +1758,29 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 panels: tuple[Any, ...] = (stats, category_options, zone_options, source_options, button, payload, strip)
             else:
                 panels = (unchanged,) * 7
+            # The calendar is rendered only in its view; in the list view its column is hidden and the list takes the row.
+            if view == CALENDAR_VIEW:
+                cal_col: Any = CAL_COL_CLASSES
+                results_col: Any = RESULTS_COL_CLASSES
+                cal_label: Any = f"{_MONTHS[month.month - 1]} {month.year}"
+                cal_grid: Any = calendar(events, month=month, now=now, controls=controls, last_visit=visit, include_permanent=include_permanent)
+            else:
+                cal_col, results_col, cal_label, cal_grid = CAL_COL_HIDDEN, RESULTS_COL_WIDE, unchanged, unchanged
         except PreventUpdate:
             raise
         except Exception as exc:  # show the failure in the tab instead of breaking the app
             logger.exception("Valencia events: the results could not be rebuilt")
-            return (_error_alert("actualizar la lista de eventos", exc), *([unchanged] * 23))
-        # A filter change leaves the controls as they are; the two buttons set them back, the preferences store sets the switch and the page size.
+            return (_error_alert("actualizar la lista de eventos", exc), *([unchanged] * 29))
+        # A filter change leaves the controls as they are; the buttons set them back, the preferences store sets the switch, the page size and the view.
         shown = [unchanged] * 11 if new_controls is None else [controls[key] for key in (SEARCH_ID, PERIOD_ID, FROM_ID, TO_ID, CATEGORY_ID, ZONE_ID, SOURCE_ID, FREE_ID, ONLY_NEW_ID, ONGOING_ID, SORT_ID)]
         if search_cleared:
             shown[0] = ""
         switch = controls[SHOW_PERMANENT_ID] if triggered == PREFS_ID and "show_permanent" in remembered else unchanged
         size_out = size if triggered == PREFS_ID and "per_page" in remembered else unchanged
-        return results, pager, page, *shown[:4], controls[PERIOD_ID] != "custom", *shown[4:], switch, size_out, *panels
+        view_out = view if triggered == PREFS_ID and "view" in remembered else unchanged
+        # The month is written when a button moved it; «Hoy» and «Ver hoy» bring it back to the current one.
+        month_out = month.strftime("%Y-%m") if triggered in (CAL_PREV_ID, CAL_NEXT_ID, CAL_TODAY_ID, TODAY_ID) else unchanged
+        return results, pager, page, *shown[:4], controls[PERIOD_ID] != "custom", *shown[4:], switch, size_out, *panels, view_out, cal_col, results_col, cal_label, cal_grid, month_out
 
     @app.callback(
         Output(NOTICE_ID, "children"),
