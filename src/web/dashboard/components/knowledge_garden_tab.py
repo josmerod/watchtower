@@ -156,6 +156,8 @@ MAX_ARTICLES_PER_SOURCE = 50  # Limit number of articles displayed per source in
 # explicitly: ``keys`` is a str or a list, and mypy would join both into
 # ``object``.
 # Podcasts left for the Feeds tab and Product Hunt for Shopping + Scavenging (2026-11-30, T-131 and T-132).
+# T-152: the two listings of the "Impresión 3D" subtab, each with the file of each site.
+_STL_LISTS: dict[str, list[str]] = {"Populares": ["printables_popular", "makerworld_popular"], "Nuevos": ["printables_newest", "makerworld_newest"]}
 KNOWLEDGE_TAB_DEFINITIONS: list[dict[str, Any]] = [
     {"label": "LessWrong", "keys": "lesswrong", "id": "lw"},
     {"label": "Good Devs", "keys": "gooddevs", "id": "gd"},
@@ -173,6 +175,9 @@ KNOWLEDGE_TAB_DEFINITIONS: list[dict[str, Any]] = [
     {"label": "RSS Feeds", "keys": "rss_feeds", "id": "rss_feeds"},
     # T-133: the posts of the Xteink readers' subreddits with the releases of Duet, VCodex and BookFusion Ink.
     {"label": "XTeink", "keys": ["reddit_xteink", "xteink_firmware"], "id": "xteink"},
+    # T-152: "lists" maps each button of the "Impresión 3D" subtab to its sources, one listing of each site
+    # (Printables, MakerWorld); "keys" is the pair on screen when the subtab opens.
+    {"label": "Impresión 3D", "keys": _STL_LISTS["Populares"], "id": "stl", "lists": _STL_LISTS},
 ]
 
 # The subtab bar. Its active_tab is read by one dispatcher that marks the
@@ -277,12 +282,15 @@ def _subtab_source_keys() -> set[str]:
 
     A source can stay in ``KNOWLEDGE_SOURCES_CONFIG`` for the API after its subtab left for another tab
     (Podcasts, T-131): the global search and the health dots cover what the garden shows. A subtab with period
-    buttons (Trendshift, T-224) reaches one more source per period.
+    buttons (Trendshift, T-224) reaches one more source per period, and one with list buttons ("Impresión 3D",
+    T-152) one more pair per listing.
     """
     keys: set[str] = set()
     for tab_def in KNOWLEDGE_TAB_DEFINITIONS:
         keys.update([tab_def["keys"]] if isinstance(tab_def["keys"], str) else tab_def["keys"])
         keys.update(tab_def.get("periods", {}).values())
+        for sources in tab_def.get("lists", {}).values():
+            keys.update(sources)
     return keys
 
 
@@ -914,6 +922,294 @@ def _register_period_subtab_callbacks(app, tab_def: dict[str, Any]) -> None:
         return "" if n_clicks else dash.no_update
 
 
+# --- Impresión 3D: one pair of sources per listing (T-152) ---
+# The subtab has two buttons in front of its search box, «Populares» and «Nuevos», and each shows one listing of
+# each site (Printables, MakerWorld) as one table. The mechanism is that of the period buttons above: the buttons
+# are inputs of a controller registered apart from the loop of ``register_knowledge_garden_callbacks``, the listing
+# on screen lives in a store, a click on the other button rebuilds the table from that listing's files, and every
+# other control keeps the listing. What differs is the row: a model carries the counts the site publishes, its
+# author and the day the site published it, and every text of the subtab is Spanish.
+_KG_LIST_STORE = "-list"
+_KG_LIST_BUTTON = "-list-"
+
+# What the search box of the subtab reads: the title, the summary, the site, the author and the tags.
+_KG_STL_SEARCH_FIELDS = ("title", "summary", "source", "source_display_name", "author", "author_handle", "tags")
+# The counts of a model and how the line names them, in the order it shows them.
+_KG_STL_COUNTS = (("likes_count", "me gusta"), ("makes_count", "impresiones"), ("downloads_count", "descargas"), ("remixes_count", "remixes"), ("collections_count", "colecciones"))
+
+
+def _kg_has_lists(tab_def: dict[str, Any]) -> bool:
+    """Whether a subtab definition maps list buttons to source keys (its ``"lists"``)."""
+    return bool(tab_def.get("lists"))
+
+
+def _kg_list_buttons(tab_def: dict[str, Any]) -> dbc.ButtonGroup | None:
+    """The list buttons of a subtab that has lists, the first one filled; ``None`` for every other subtab.
+
+    A button's id ends in ``-list-<name>``, with the caption of the button as ``name``: the controller reads the
+    listing off the id of the button that fired.
+    """
+    lists: dict[str, Any] = tab_def.get("lists") or {}
+    if not lists:
+        return None
+    prefix = f"{_knowledge_search_id(tab_def)}{_KG_LIST_BUTTON}"
+    return dbc.ButtonGroup([dbc.Button(name, id=f"{prefix}{name}", color="primary" if index == 0 else "secondary", size="sm", n_clicks=0) for index, name in enumerate(lists)], size="sm")
+
+
+def _kg_find(component: Any, component_id: str) -> Any | None:
+    """The first component of a built tree that carries ``component_id``; ``None`` when there is none."""
+    if component is None:
+        return None
+    if getattr(component, "id", None) == component_id:
+        return component
+    children = getattr(component, "children", None)
+    if children is None:
+        return None
+    for child in children if isinstance(children, (list, tuple)) else [children]:
+        found = _kg_find(child, component_id)
+        if found is not None:
+            return found
+    return None
+
+
+def _kg_add_list_selector(content: html.Div, tab_def: dict[str, Any]) -> None:
+    """Give a subtab that has lists its buttons, the store of the listing on screen and its texts in Spanish.
+
+    Does nothing for every other subtab. ``content`` is what ``create_knowledge_source_tab_content`` returned: its
+    search box and its Refresh button come with English texts, which are replaced here for this subtab only.
+    """
+    buttons = _kg_list_buttons(tab_def)
+    if buttons is None:
+        return
+    search_id = _knowledge_search_id(tab_def)
+    (toolbar,) = [child for child in content.children if isinstance(child, dbc.Row)]
+    # On its own row below ``md``, where the search box needs the whole width.
+    toolbar.children.insert(0, dbc.Col(buttons, xs=12, md="auto", className="mb-2 mb-md-0"))
+    box = _kg_find(toolbar, search_id)
+    if box is not None:
+        box.placeholder = f"Buscar en {tab_def['label']}…"
+    refresh = _kg_find(toolbar, f"{search_id}-refresh")
+    if refresh is not None:
+        refresh.children = "🔄 Actualizar"
+    content.children.append(dcc.Store(id=f"{search_id}{_KG_LIST_STORE}", data=next(iter(tab_def["lists"]))))
+
+
+def _kg_stl_meta(article: dict[str, Any]) -> str:
+    """``#1 · 62,892 me gusta · 2,548 impresiones · …``: the rank of the model and the counts the site publishes, with what the record has, in that order."""
+    parts: list[str] = []
+    if _is_count(article.get("rank")):
+        parts.append(f"#{article['rank']}")
+    for field, label in _KG_STL_COUNTS:
+        value = _count(article, field)
+        if value is not None:
+            parts.append(f"{value:,} {label}")
+    return " · ".join(parts)
+
+
+def _kg_stl_by_line(article: dict[str, Any]) -> str:
+    """``de RostaP · publicado el 2023-08-12``: the author and the day the site published the model, with what the record has."""
+    parts: list[str] = []
+    author = str(article.get("author") or "").strip()
+    if author:
+        parts.append(f"de {author}")
+    published = parse_date(article.get("model_published_at")) if article.get("model_published_at") else None
+    if published:
+        parts.append(f"publicado el {published:%Y-%m-%d}")
+    return " · ".join(parts)
+
+
+def _kg_stl_title_cell(article: dict[str, Any], search_term: str) -> html.Div:
+    """The Title cell of a row: the linked title, then the counts, the author and the day, and the summary."""
+    cell = title_cell(article, search_term, title_fields=("title",), url_fields=("url",))
+    meta = _kg_stl_meta(article)
+    if meta:
+        cell.children.append(_muted_line(meta))
+    by = _kg_stl_by_line(article)
+    if by:
+        cell.children.append(_muted_line(by))
+    if article.get("summary"):
+        cell.children.append(_muted_line(str(article["summary"]), search_term))
+    return cell
+
+
+def _kg_stl_card(article: dict[str, Any], search_term: str = "") -> dbc.Col:
+    """One card of the grid view: the star, the site, the linked title, the counts, the author and the day, the summary, the date.
+
+    Built like ``_knowledge_card``, which shows a repository's figures and would leave a model's out.
+    """
+    title = str(article.get("title") or "Sin título")
+    url = article.get("url")
+    site = article.get("source_display_name") or article.get("source") or ""
+    meta, by = _kg_stl_meta(article), _kg_stl_by_line(article)
+    snippet = _plain_text(str(article.get("summary") or ""))
+    title_children = highlight_segments(title, search_term) if search_term else title
+    snippet_children = highlight_segments(snippet, search_term) if (search_term and snippet) else snippet
+    small = {"fontSize": "0.75rem"}
+    clamp = {"overflow": "hidden", "textOverflow": "ellipsis", "display": "-webkit-box", "-webkitLineClamp": "2", "-webkitBoxOrient": "vertical"}
+    body: list[Any] = [
+        html.Div([_save_button(article), dbc.Badge(site, color="secondary", pill=True, className="text-lowercase ms-auto")], className="d-flex align-items-center mb-1"),
+        html.H6(
+            html.A(title_children, href=url, target="_blank", style={"color": "#A37FFF", "textDecoration": "none"}) if url else html.Span(title_children),
+            className="card-title mb-1",
+            style={"fontSize": "0.9rem", "minHeight": "2.5em", **clamp},
+        ),
+    ]
+    if meta:
+        body.append(html.P(meta, className="card-text text-muted mb-1", style=small))
+    if by:
+        body.append(html.P(by, className="card-text text-muted mb-1", style=small))
+    if snippet:
+        body.append(html.P(snippet_children, className="card-text text-muted mb-1", style={"fontSize": "0.8rem", **clamp}))
+    body.append(html.P(format_article_date(article), className="card-text text-muted mb-0", style=small))
+    # html.Div wrapper carries the data-* attribute (dbc components don't accept wildcards); kg_state.js keys on it
+    # for the NUEVO badge (T-085).
+    wrapper = html.Div(dbc.Card(dbc.CardBody(body), className="h-100"), className="h-100")
+    setattr(wrapper, "data-kg-date", _kg_date_iso(article))
+    return dbc.Col(wrapper, xs=12, sm=6, md=4, className="mb-3")
+
+
+def _kg_stl_view(source_keys: list[str], search_term: str = "", page: int = 1, view: str = "list") -> dict[str, Any]:
+    """Build one page of the "Impresión 3D" subtab: its content and what the pagination bar shows.
+
+    As ``_knowledge_view`` does for the other subtabs (the items newest first, the first sighting being the date,
+    so a newcomer to a listing floats up), with the texts in Spanish and a search that reads the author and the
+    tags too.
+
+    Args:
+        view: ``"list"`` renders the table; ``"cards"`` renders the card grid.
+
+    Returns:
+        Dict with ``content`` (table, card grid or an alert), ``page`` (the clamped page actually rendered),
+        ``showing``, ``total`` and ``total_pages`` of the filtered items.
+    """
+    articles = _sorted_articles(source_keys)
+    empty: dict[str, Any] = {"showing": 0, "total": 0, "total_pages": 0}
+    if not articles:
+        return {**empty, "page": 1, "content": dbc.Alert("Sin datos.", color="info")}
+    if search_term:
+        articles = filter_content(search_term, articles, list(_KG_STL_SEARCH_FIELDS))
+    if not articles:
+        return {**empty, "page": 1, "content": dbc.Alert(f"Sin resultados para «{search_term}».", color="info")}
+    page_items, total_pages, page = paginate(articles, page, MAX_ARTICLES_PER_SOURCE)
+    built = {"page": page, "showing": len(page_items), "total": len(articles), "total_pages": total_pages}
+    if view == "cards":
+        body = html.Div([_kg_stl_card(article, search_term) for article in page_items], className="row")
+    else:
+        columns = [
+            {"header": "", "cell": lambda article: _save_button(article), "td_kwargs": {"style": {"width": "2rem"}}},
+            {"header": "Título", "cell": lambda article: _kg_stl_title_cell(article, search_term)},
+            {"header": "Sitio", "cell": lambda article: article.get("source_display_name") or article.get("source") or ""},
+            # On one line: the date broke over "04:33 UTC" in a column as narrow as this one.
+            {"header": "Fecha", "cell": lambda article: format_article_date(article), "td_kwargs": {"className": "text-nowrap"}},
+        ]
+        body = render_items_table(page_items, columns, empty_message="Sin datos.", wrap_scroll=False)
+        _tag_rows_with_kg_dates(body, page_items)  # data-kg-date for NUEVO badges (T-085)
+    if search_term:
+        # The results container already scrolls; the summary stays above the rows.
+        noun = "resultado" if built["total"] == 1 else "resultados"
+        return {**built, "content": html.Div([dbc.Alert(f"🌱 {built['total']} {noun} para «{search_term}»", color="success", className="mb-3"), body])}
+    return {**built, "content": html.Div(body, style={"maxHeight": "800px", "overflowY": "auto", "paddingRight": "15px"})}
+
+
+def _kg_stl_page_info(built: dict[str, Any]) -> str:
+    """Text of the pagination bar for a built page, in the words of the shared bar."""
+    if not built["total"]:
+        return "Sin datos."
+    verb = "muestra" if built["showing"] == 1 else "muestran"
+    return f"Se {verb} {built['showing']} de {built['total']} · Página {built['page']} de {built['total_pages']}"
+
+
+def _kg_list_of(component_id: Any, search_id: str) -> str | None:
+    """The listing a component id names when it is one of the subtab's list buttons; ``None`` for anything else."""
+    if not isinstance(component_id, str):
+        return None
+    prefix = f"{search_id}{_KG_LIST_BUTTON}"
+    return component_id.removeprefix(prefix) if component_id.startswith(prefix) else None
+
+
+def _register_list_subtab_callbacks(app, tab_def: dict[str, Any]) -> None:
+    """The controller and the clear button of a subtab that has list buttons ("Impresión 3D", T-152).
+
+    The controller has the outputs and the decisions of the one the loop of
+    ``register_knowledge_garden_callbacks`` gives every other subtab, and one output more
+    per button and one for the store: the listing on screen.
+    """
+    search_id = _knowledge_search_id(tab_def)
+    label = tab_def["label"]
+    lists: dict[str, list[str]] = tab_def["lists"]
+    buttons = [f"{search_id}{_KG_LIST_BUTTON}{name}" for name in lists]
+    store = f"{search_id}{_KG_LIST_STORE}"
+    idle = (dash.no_update,) * (8 + len(buttons))
+
+    @app.callback(
+        [
+            Output(f"{search_id}-results", "children"),
+            Output(f"{search_id}-page", "data"),
+            Output(f"{search_id}-view", "data"),
+            Output(f"{search_id}-view-toggle", "children"),
+            Output(f"{search_id}-page-info", "children"),
+            Output(f"{search_id}-prev", "disabled"),
+            Output(f"{search_id}-next", "disabled"),
+            # The listing on screen: the store every other control reads it from, and the fill of each button.
+            Output(store, "data"),
+            *[Output(button, "color") for button in buttons],
+        ],
+        [
+            Input(search_id, "value"),
+            Input(f"{search_id}-prev", "n_clicks"),
+            Input(f"{search_id}-next", "n_clicks"),
+            Input(f"{search_id}-refresh", "n_clicks"),
+            Input(f"{search_id}-view-toggle", "n_clicks"),
+            Input(f"{search_id}-activate", "data"),
+            *[Input(button, "n_clicks") for button in buttons],
+        ],
+        [State(f"{search_id}-page", "data"), State(f"{search_id}-view", "data"), State(store, "data")],
+        prevent_initial_call=True,
+    )
+    def update_list_controller(search_term, _prev, _next, _refresh, _view_toggle, activated, *clicked_then_state, label=label, lists=lists, search_id=search_id, idle=idle):
+        current_page, current_view, on_screen = clicked_then_state[-3:]
+        try:
+            on_screen = on_screen if on_screen in lists else next(iter(lists))
+            view = current_view if current_view in KG_VIEWS else "list"
+            clicked = _kg_list_of(dash.ctx.triggered_id, search_id)
+            if clicked:
+                if clicked_prop() is None or clicked == on_screen or clicked not in lists:
+                    return idle  # a button Dash inserted or rendered again, the listing on screen, or one of a page kept open from before the lists changed
+                page, force_refresh = 1, False  # the other listing, from its first page and in the view on screen
+            else:
+                plan = _kg_controller_plan(dash.ctx.triggered_id, activated, current_page, current_view, search_id)
+                if plan is None:
+                    return idle
+                page, view, force_refresh = plan
+            if force_refresh:
+                get_all_knowledge_data(force_refresh=True)
+            on_screen = clicked or on_screen
+            built = _kg_stl_view(lists[on_screen], search_term=(search_term or "").strip(), page=page, view=view)
+            return (
+                built["content"],
+                built["page"],
+                view,
+                KG_VIEW_TOGGLE_LABELS[view],
+                _kg_stl_page_info(built),
+                built["page"] <= 1,
+                built["page"] >= built["total_pages"],
+                on_screen,
+                *("primary" if name == on_screen else "secondary" for name in lists),
+            )
+        except Exception as e:
+            logger.error(f"Error in knowledge controller for {label}: {e}")
+            return dbc.Alert(f"Error al buscar: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
+
+    @app.callback(
+        Output(search_id, "value", allow_duplicate=True),
+        Input(f"{search_id}-clear", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def clear_list_subtab_search(n_clicks):
+        """The clear button of the search box, as every other subtab has it."""
+        return "" if n_clicks else dash.no_update
+
+
 def register_knowledge_garden_callbacks(app):
     """Register the subtab controllers, the dispatcher that activates a subtab and the star toggle.
 
@@ -931,6 +1227,11 @@ def register_knowledge_garden_callbacks(app):
         # Trendshift (T-224): a subtab with period buttons gets its controller, which takes them as inputs, and its clear button from there.
         if _kg_has_periods(tab_def):
             _register_period_subtab_callbacks(app, tab_def)
+            continue
+
+        # "Impresión 3D" (T-152): a subtab with list buttons gets its controller, which takes them as inputs, and its clear button from there.
+        if _kg_has_lists(tab_def):
+            _register_list_subtab_callbacks(app, tab_def)
             continue
 
         @app.callback(
@@ -1109,6 +1410,7 @@ def render_knowledge_garden_tab():
         tab_id = _knowledge_tab_id(tab_def)
         content = create_knowledge_source_tab_content(tab_def["keys"], combined_name=tab_def["label"])
         _kg_add_period_selector(content, tab_def)  # Trendshift (T-224): its period buttons and store; nothing for any other subtab
+        _kg_add_list_selector(content, tab_def)  # "Impresión 3D" (T-152): its list buttons, store and Spanish toolbar; nothing for any other subtab
         tabs_children.append(
             dbc.Tab(
                 label=tab_def["label"],

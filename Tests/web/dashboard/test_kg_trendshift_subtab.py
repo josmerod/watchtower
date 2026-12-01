@@ -486,8 +486,9 @@ def test_the_toolbar_opens_with_three_period_buttons_the_daily_one_filled(app):
     # …and the period on screen starts as the daily ranking, which a store holds.
     (store,) = [item for item in _components(subtab, "Store") if item["props"].get("id") == PERIOD]
     assert store["props"]["data"] == "daily"
-    # No other subtab got a period control.
-    assert _components(layout, "ButtonGroup") == [group]
+    # No other subtab got a period control ("Impresión 3D", T-152, has a group of its own: list buttons, not periods).
+    period_groups = [item for item in _components(layout, "ButtonGroup") if any(str(button["props"].get("id", "")).startswith(f"{SEARCH}-period-") for button in _components(item, "Button"))]
+    assert period_groups == [group]
     assert [item["props"]["id"] for item in _components(layout, "Store") if str(item["props"].get("id", "")).endswith("-period")] == [PERIOD]
 
 
