@@ -58,6 +58,20 @@ class StructuredFormatter(logging.Formatter):
         return json.dumps(log_data, ensure_ascii=False)
 
 
+class _FolderMakingRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """A rotating file handler that makes its folder when it opens the file.
+
+    ``delay=True`` keeps the file closed until the first record; ``_open`` then creates the folder, so
+    configuring logging, which every import does, creates nothing (T-207). A folder that cannot be made
+    fails the way a file that cannot be opened fails: ``handleError`` reports it on stderr, the console
+    handler keeps working and the next record tries again.
+    """
+
+    def _open(self):
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
+
+
 class WatchtowerLogger:
     """Enhanced logger for Watchtower with better configuration and features."""
 
@@ -86,9 +100,6 @@ class WatchtowerLogger:
             cls._configured = True
             return
 
-        # Ensure log directory exists
-        settings.create_directories()
-
         # Set root logger level
         root_logger = logging.getLogger()
         root_logger.setLevel(getattr(logging, settings.logging.level.value))
@@ -112,11 +123,15 @@ class WatchtowerLogger:
         if settings.logging.file_enabled:
             log_file = Path(settings.logging.file_path) / "watchtower.log"
 
-            file_handler = logging.handlers.RotatingFileHandler(
+            # The folder and the file appear with the first record written, never before (delay=True, and
+            # _FolderMakingRotatingFileHandler._open makes the folder): loading the settings creates nothing
+            # (T-207), so importing a module, which configures logging, leaves no logs/ behind it.
+            file_handler = _FolderMakingRotatingFileHandler(
                 log_file,
                 maxBytes=settings.logging.file_max_bytes,
                 backupCount=settings.logging.file_backup_count,
                 encoding="utf-8",
+                delay=True,
             )
             file_handler.setLevel(getattr(logging, settings.logging.level.value))
 

@@ -174,6 +174,7 @@ def main():
                     page.goto(scraper.base_url, wait_until="domcontentloaded", timeout=60000)
                     time.sleep(5)
                     html = page.content()
+                    os.makedirs(os.path.dirname(debug_path), exist_ok=True)  # logs/ appears with the dump, not at import (T-207)
                     with open(debug_path, "w", encoding="utf-8") as f:
                         f.write(html)
                     browser.close()

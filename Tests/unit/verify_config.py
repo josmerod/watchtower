@@ -22,10 +22,6 @@ try:
     logger.info("Test log message")
     print("Logging system working")
 
-    # Test directory creation
-    settings.create_directories()
-    print("Directories created")
-
     print("\nAll configuration tests passed!")
 
 except Exception as e:
