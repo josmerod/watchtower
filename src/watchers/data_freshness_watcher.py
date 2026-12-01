@@ -268,7 +268,42 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Benchmarks. BridgeBench (T-047) rewrites its file after every cycle in which it reads the leaderboard, so its age says whether
     # the ETL still writes (as every per-cycle file); "generated_at" is when each model was last read, and guards the day the file
     # is rewritten without a fresh read: stale after a week, critical after two.
-    {"key": "llm_leaderboard", "label": "LLM leaderboard", "path": "benchmarks/llm_leaderboard.json", "warn_hours": 72, "critical_hours": 336},
+    # T-038: the model leaderboard ETL (model_leaderboard_etl.py, keyless) rewrites each of its three files on every cycle
+    # whenever the file's own sources answer: a day (the text leaderboard) or two days (the Arena boards, which answered 5xx
+    # for a whole run once in six of the live runs) without a rewrite is stale, a week (two weeks) dead. The Arena boards
+    # publish weekly, on Sundays: ten days without a new board is stale (one missed publication is on time), three weeks
+    # critical. The text leaderboard is dated by the release of its newest model (at most six days between two release days
+    # in the last ninety): a fortnight without a new model is stale, a month critical.
+    {
+        "key": "model_leaderboard",
+        "label": "Model leaderboard (Ranking de modelos tab)",
+        "path": "benchmarks/model_leaderboard_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "release_date",
+        "content_warn_hours": 336,
+        "content_critical_hours": 720,
+    },
+    {
+        "key": "llm_leaderboard",
+        "label": "LLM leaderboard",
+        "path": "benchmarks/llm_leaderboard.json",
+        "warn_hours": 48,
+        "critical_hours": 336,
+        "content_date": "leaderboard_publish_date",
+        "content_warn_hours": 240,
+        "content_critical_hours": 504,
+    },
+    {
+        "key": "arena_image",
+        "label": "Arena image leaderboard (Ranking de modelos tab)",
+        "path": "benchmarks/arena_image_latest.json",
+        "warn_hours": 48,
+        "critical_hours": 336,
+        "content_date": "leaderboard_publish_date",
+        "content_warn_hours": 240,
+        "content_critical_hours": 504,
+    },
     {
         "key": "bridgebench",
         "label": "BridgeBench · clasificación de modelos",
