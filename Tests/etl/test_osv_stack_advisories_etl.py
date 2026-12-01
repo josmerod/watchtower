@@ -294,7 +294,7 @@ class TestTabOsvSection:
         self._write_osv(tmp_path, monkeypatch, {"generated_at": "x", "services": [{"repo": "n8n-io/n8n", "service_label": "n8n", "advisories": []}], "total_advisories": 0})
         layout = str(security_tab.render_security_tab())
         assert "Avisos OSV (≥ alta): 0" in layout  # in Spanish since T-248
-        assert "Avisos OSV (≥high) en TU stack" not in layout
+        assert "Avisos OSV (≥ alta) en tu stack" not in layout
 
     def test_broken_file_stays_quiet(self, tmp_path, monkeypatch):
         data_dir = tmp_path / "data" / "security"
@@ -338,11 +338,12 @@ class TestTabOsvSection:
         assert "Avisos OSV (≥ alta): 2" in layout
         assert "home-assistant" in layout
         assert "https://osv.dev/vulnerability/GHSA-5hxg-r395-fqxx" in layout
-        assert "CRITICAL" in layout and "HIGH" in layout
-        assert "CVSS 9.3" in layout and "fixed in 2026.6.0" in layout
+        # the severity badges speak Spanish since the integrator's follow-up of T-248
+        assert "Badge(children='Crítica'" in layout and "Badge(children='Alta'" in layout
+        assert "CVSS 9.3" in layout and "corregido en 2026.6.0" in layout
         assert "2026-07-21" in layout
         # No fixed-in → no badge; no score → no CVSS chip.
-        assert "fixed in CVE-2026-23896" not in layout and "CVSS None" not in layout
+        assert "corregido en CVE-2026-23896" not in layout and "CVSS None" not in layout
         # The KEV UI sections stay intact alongside the new OSV section.
         assert "Vulnerabilidades explotadas" in layout and "Noticias de seguridad" in layout
         assert "0 CVEs explotados afectan a tu stack" in layout  # calm KEV card untouched

@@ -230,6 +230,9 @@ def _render_stack_section(stack_matches: list[dict[str, Any]]) -> list[Any]:
     ]
 
 
+_OSV_SEVERITY_LABEL = {"CRITICAL": "Crítica", "HIGH": "Alta", "MODERATE": "Media", "MEDIUM": "Media", "LOW": "Baja"}
+
+
 def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
     """Render the OSV advisories companion card in the "🧰 Tu stack" area (T-091).
 
@@ -277,12 +280,12 @@ def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
                     target="_blank",
                     className="fw-bold text-decoration-none text-danger me-2",
                 ),
-                dbc.Badge(severity, color="danger" if severity == "CRITICAL" else "warning", pill=True, className="me-2"),
+                dbc.Badge(_OSV_SEVERITY_LABEL.get(severity, severity), color="danger" if severity == "CRITICAL" else "warning", pill=True, className="me-2"),
             ]
             if advisory.get("cvss_score") is not None:
                 children.append(html.Small(f"CVSS {advisory['cvss_score']}", className="text-muted me-2"))
             if advisory.get("fixed_in"):
-                children.append(dbc.Badge(f"fixed in {advisory['fixed_in']}", color="success", pill=True, className="me-2"))
+                children.append(dbc.Badge(f"corregido en {advisory['fixed_in']}", color="success", pill=True, className="me-2"))
             children.append(html.Small(str(advisory.get("published") or "")[:10], className="text-muted"))
             rows.append(html.Div(children, className="d-flex flex-wrap align-items-center py-1 border-bottom border-secondary-subtle"))
 
@@ -301,7 +304,7 @@ def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
         dbc.Card(
             dbc.CardBody(
                 [
-                    html.H6([icon("bug", "me-2"), "Avisos OSV (≥high) en TU stack"], className="text-warning mb-2"),
+                    html.H6([icon("bug", "me-2"), "Avisos OSV (≥ alta) en tu stack"], className="text-warning mb-2"),
                     html.Div(rows),
                 ]
             ),
@@ -549,9 +552,9 @@ def render_security_tab() -> html.Div:
             *_render_stack_section(stack_matches),
             *_render_osv_section(osv_services),
             html.H6("🔴 Vulnerabilidades explotadas (KEV — más recientes primero)", className="mb-2"),
-            render_items_table(kev, columns, empty_message="No KEV data yet. Run the security ETL.", wrap_scroll=True),
+            render_items_table(kev, columns, empty_message="Todavía no hay datos de KEV. Ejecuta el ETL de seguridad.", wrap_scroll=True),
             *_render_cve_section(cves),
             html.H6("📰 Noticias de seguridad", className="mt-4 mb-2"),
-            render_items_table(news, columns, empty_message="No security news yet.", wrap_scroll=True),
+            render_items_table(news, columns, empty_message="Todavía no hay noticias de seguridad.", wrap_scroll=True),
         ]
     )
