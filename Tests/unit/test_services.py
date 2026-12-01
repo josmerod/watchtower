@@ -132,15 +132,18 @@ def test_installing_with_nssm_names_the_launcher_of_this_checkout(tmp_path: Path
 def test_the_units_pin_the_launchers_own_defaults():
     """Where a unit pins the interval or the port, it pins the launcher's defaults: one cadence and one port everywhere.
 
-    They pinned 3600 s and 7777: an hourly cycle and a port nothing else used.
+    They pinned 3600 s and 7777: an hourly cycle and a port nothing else used. The plist pins in XML, the other units with NAME=value.
     """
+    pins = r"WATCHTOWER_%s\s*(?:=|</key>\s*<string>)\s*(\d+)"
     intervals = []
     ports = []
     for path in service_files():
         text = path.read_text(encoding="utf-8", errors="replace")
-        intervals += [(path.name, int(value)) for value in re.findall(r"WATCHTOWER_ETL_INTERVAL=(\d+)", text)]
-        ports += [(path.name, int(value)) for value in re.findall(r"WATCHTOWER_DASHBOARD_PORT=(\d+)", text)]
-    assert intervals and ports  # the scan really reads the units
+        intervals += [(path.name, int(value)) for value in re.findall(pins % "ETL_INTERVAL", text)]
+        ports += [(path.name, int(value)) for value in re.findall(pins % "DASHBOARD_PORT", text)]
+    units = {"watchtower.service", "com.watchtower.platform.plist", "install_watchtower_service.ps1"}
+    assert {name for name, _ in intervals} == units  # the scan really reads the three units
+    assert {name for name, _ in ports} == units
     assert [value for _, value in intervals] == [launcher.DEFAULT_ETL_INTERVAL] * len(intervals)
     assert [value for _, value in ports] == [launcher.DEFAULT_DASHBOARD_PORT] * len(ports)
 
