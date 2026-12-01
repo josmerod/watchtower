@@ -220,7 +220,7 @@ def test_every_theme_of_the_real_file_lists_channels_and_its_ids_are_well_formed
 
 
 def test_every_channel_of_the_real_file_is_downloaded_once_per_run(monkeypatch):
-    """255 entries, 249 handles on 2026-11-30: the five that sit under two themes are not downloaded twice."""
+    """228 entries, 222 handles on 2026-12-01 (255 and 249 before T-247): the five handles that sit under more than one theme are not downloaded twice."""
     topics = channel_topics.load_channel_topics()
     fake = FakeYouTube({handle: etl.ChannelFetch([_video(f"{handle} one")]) for topic in topics.values() for handle in topic["channels"]})
     monkeypatch.setattr(etl, "get_channel_videos_by_id", fake)
