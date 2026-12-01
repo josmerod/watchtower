@@ -406,7 +406,8 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
     to the project's ``data/``), and ``now`` defaults to the current epoch.
 
     Returns:
-        Summary dict with per-source records and fresh/stale/critical counts.
+        Summary dict with per-source records and fresh/stale/critical counts, plus ``missing``: how many
+        of the critical sources have no file at all.
     """
     root = data_dir if data_dir is not None else Path(get_project_root()) / "data"
     now = now if now is not None else time.time()
@@ -416,15 +417,18 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
         if src.get("requires") and not (root / src["requires"]).exists():
             # An opt-in source (the price watch needs the user's list): nothing watches it until that file is there.
             continue
+        exists = path.exists()
         record: dict[str, Any] = {
             "key": src["key"],
             "label": src["label"],
             "path": src["path"],
-            "exists": path.exists(),
+            "exists": exists,
+            # T-249: a file that was never written and a file that grew old are both critical; this says which (the summary counts it apart).
+            "missing": not exists,
             "age_hours": None,
             "status": "critical",  # a missing file is critical by definition
         }
-        if path.exists():
+        if exists:
             file_age_hours = max(0.0, (now - path.stat().st_mtime) / 3600)
             record["age_hours"] = round(file_age_hours, 1)
             record["status"] = _level(file_age_hours, src["warn_hours"], src["critical_hours"])
@@ -442,7 +446,8 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
     by_status = {s: [r for r in records if r["status"] == s] for s in ("fresh", "stale", "critical")}
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),
-        "counts": {s: len(v) for s, v in by_status.items()},
+        # ``missing`` counts a subset of ``critical``: the sources whose file is not there at all (T-249).
+        "counts": {s: len(v) for s, v in by_status.items()} | {"missing": sum(1 for r in records if r["missing"])},
         "sources": records,
     }
 
@@ -496,7 +501,8 @@ class DataFreshnessWatcher(BaseWatcher):
         # seeing the pre-check statuses and transition events could never fire.
         self.previous_state = new_state
         counts = summary["counts"]
-        logger.info(f"Freshness check: {counts['fresh']} fresh, {counts['stale']} stale, {counts['critical']} critical — summary at {self.output_file}")
+        without_file = f" ({counts['missing']} sin fichero)" if counts.get("missing") else ""
+        logger.info(f"Freshness check: {counts['fresh']} fresh, {counts['stale']} stale, {counts['critical']} critical{without_file} — summary at {self.output_file}")
 
         try:
             alert_counts = sync_freshness_rules(summary, rules_file=rules_file, now=now)

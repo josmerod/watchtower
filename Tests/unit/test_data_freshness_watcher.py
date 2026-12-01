@@ -79,6 +79,27 @@ def test_missing_file_is_critical(tmp_path):
     summary = assess_freshness(_registry("news/never.json"), data_dir=tmp_path)
     rec = summary["sources"][0]
     assert rec["status"] == "critical" and rec["exists"] is False and rec["age_hours"] is None
+    assert rec["missing"] is True and summary["counts"]["missing"] == 1  # T-249: told apart from a file that grew old
+
+
+def test_a_missing_file_is_counted_apart_from_a_stale_one(tmp_path, monkeypatch, caplog):
+    """T-249: a file that was never there and a file that grew old are both critical, but the summary and the log say which is which."""
+    from src.watchers import data_freshness_watcher as dfw
+
+    stale = "news/old.json"
+    _touch(tmp_path / stale, 200, now=NOW)
+    sources = [{**_registry(stale)[0], "key": "old"}, _registry("news/never.json")[0]]
+
+    summary = assess_freshness(sources, data_dir=tmp_path, now=NOW)
+
+    assert summary["counts"] == {"fresh": 0, "stale": 0, "critical": 2, "missing": 1}
+    assert [record["missing"] for record in summary["sources"]] == [False, True]
+    monkeypatch.setattr(dfw, "SOURCE_FILES", sources)  # the watcher's check reads the registry itself
+    watcher = _hermetic_watcher(tmp_path)
+    with caplog.at_level("INFO", logger="src.watchers.data_freshness_watcher"):
+        watcher.check_freshness(data_dir=tmp_path, now=NOW, rules_file=tmp_path / "alerts" / "rules.json")
+    line = next(record.message for record in caplog.records if record.message.startswith("Freshness check:"))
+    assert "2 critical (1 sin fichero)" in line, line
 
 
 def test_a_source_that_requires_an_opt_in_file_is_left_out_until_it_exists(tmp_path):
@@ -86,12 +107,12 @@ def test_a_source_that_requires_an_opt_in_file_is_left_out_until_it_exists(tmp_p
     entry = {**_registry("price_watch/price_watch_latest.json")[0], "requires": "price_watch/products.json"}
 
     summary = assess_freshness([entry], data_dir=tmp_path)
-    assert summary["sources"] == [] and summary["counts"] == {"fresh": 0, "stale": 0, "critical": 0}
+    assert summary["sources"] == [] and summary["counts"] == {"fresh": 0, "stale": 0, "critical": 0, "missing": 0}
 
     (tmp_path / "price_watch").mkdir()
     (tmp_path / "price_watch" / "products.json").write_text("{}", encoding="utf-8")
     summary = assess_freshness([entry], data_dir=tmp_path)
-    assert summary["counts"] == {"fresh": 0, "stale": 0, "critical": 1}  # the list is there and nothing was read yet
+    assert summary["counts"] == {"fresh": 0, "stale": 0, "critical": 1, "missing": 1}  # the list is there and nothing was read yet
 
     _touch(tmp_path / "price_watch" / "price_watch_latest.json", 1)
     assert assess_freshness([entry], data_dir=tmp_path)["sources"][0]["status"] == "fresh"
@@ -107,7 +128,7 @@ def test_counts_and_checked_at(tmp_path):
     rel = "a.json"
     _touch(tmp_path / rel, 2)
     summary = assess_freshness([*_registry(rel), *_registry("missing.json")], data_dir=tmp_path)
-    assert summary["counts"] == {"fresh": 1, "stale": 0, "critical": 1}
+    assert summary["counts"] == {"fresh": 1, "stale": 0, "critical": 1, "missing": 1}
     assert summary["checked_at"]
 
 
