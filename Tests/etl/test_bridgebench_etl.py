@@ -356,12 +356,12 @@ class TestTheTabReadsTheFiles:
             assert Path(BENCHMARKS_SOURCES_CONFIG[category]["path"]).name == name
 
     def test_the_overall_columns_the_tab_shows_are_numbers(self) -> None:
-        shown = set(tab.BENCHMARK_CATEGORIES["overall"]["columns"]) - {"model"}
+        config = tab.BENCHMARK_CATEGORIES["overall"]
         for model in _build()["overall"]["models"]:
-            present = shown & set(model)
+            present = set(config["columns"]) & set(model)
             assert {"rank", "security", "reasoning", "speed"} <= present, (model["model"], present)
             assert {"overall", "frontend", "backend", "one_shot", "trustworthiness", "efficiency", "cost"} <= set(model), "the nine ratings and the overall, for the tab's next columns"
-            assert all(isinstance(model[column], int) for column in present), "the tab prints the value as it is: None would show as text"
+            assert all(isinstance(model[column], int) for column in config["numeric_cols"] & present), "the tab prints a value as it is: None would show as text"
 
     def test_the_category_files_carry_exactly_the_tab_s_columns(self) -> None:
         for category in ("security", "reasoning"):

@@ -7,11 +7,11 @@ rating of 0-1000, the API price and the context window. The rows are server-rend
 (``/arena/leaderboard``) and the per-category pages of V2 (``/overall``, ``/security``...) redirect to the
 home page, which is why the previous revision of this ETL read nothing for weeks.
 
-So the ETL reads the page with one plain GET (measured: 0.8 s, 934 KB, about 136 KB gzip). Only when that
+So the ETL reads the page with one plain GET (measured: 0.8-1.3 s, 934 KB, about 136 KB gzip). Only when that
 answer holds no row (a client-rendered revision, a challenge page) it renders the page once through
-browserless (``BROWSERLESS_ENDPOINT``, read as LiveBench and Uneed read it) and parses that (measured locally:
-57 s to load, 37 requests). Either way one parser reads the markup, and the files are dated with a
-``generated_at``:
+browserless (``BROWSERLESS_ENDPOINT``, read as LiveBench and Uneed read it) and parses that (measured through
+a CDP Chromium: 1.3 s to the rows; the page keeps loading assets for about a minute after, which the ETL does
+not wait for). Either way one parser reads the markup, and the files are dated with a ``generated_at``:
 
 - ``data/benchmarks/bridgebench_overall.json``: every model with its overall rating, its nine ratings, vendor,
   price and context, in the order of the page (the tab's Overall);
