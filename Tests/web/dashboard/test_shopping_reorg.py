@@ -32,7 +32,9 @@ def _nav_tabs(dashboard) -> list:
         for child in children if isinstance(children, (list, tuple)) else [children]:
             yield from walk(child)
 
-    return [node for node in walk(app.layout) if isinstance(getattr(node, "tab_id", None), str) and node.tab_id.startswith("tab-")]
+    layout = app.layout
+    layout = layout() if callable(layout) else layout  # drawn per request since T-251; outside one, every tab is there
+    return [node for node in walk(layout) if isinstance(getattr(node, "tab_id", None), str) and node.tab_id.startswith("tab-")]
 
 
 def test_the_deals_tab_is_gone():

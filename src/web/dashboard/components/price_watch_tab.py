@@ -10,6 +10,10 @@ where the file goes and what it looks like.
 
 Like Cine, the layout is drawn when the tab is selected and one callback redraws it for the search box and the
 pager (Single Callback Pattern, ``prevent_initial_call=True``).
+
+The tab is private (T-251, decision of the user of 2026-12-01): it shows what the user watches and what it costs, so
+the public page leaves it out of the bar (``src/web/dashboard/visibility.py``) and its callbacks answer nothing to a
+request that came through the public hostname.
 """
 
 import json
@@ -21,12 +25,14 @@ from typing import Any
 import dash
 import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, State, dcc, html
+from dash.exceptions import PreventUpdate
 
 from src.alerts.rules_store import format_amount
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate, pagination_controls
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.visibility import is_public_request
 
 logger = logging.getLogger(__name__)
 
@@ -457,6 +463,8 @@ def register_price_watch_callbacks(app: Dash) -> None:
     )
     def update_results(search: str | None, _prev: int | None, _next: int | None, current_page: int | None) -> Any:
         """Redraw the page for the search box or a pager button; a new search starts from the first page."""
+        if is_public_request():  # T-251: the tab is not on the public page, and its callbacks answer nothing there
+            raise PreventUpdate
         try:
             if not has_products_list():  # the empty state tells where the list goes: a search must not wipe it
                 return dash.no_update, dash.no_update, dash.no_update
@@ -473,4 +481,6 @@ def register_price_watch_callbacks(app: Dash) -> None:
     )
     def clear_search(n_clicks: int | None) -> Any:
         """The clear button empties the search box; that change arrives as a new term."""
+        if is_public_request():
+            raise PreventUpdate
         return "" if n_clicks else dash.no_update

@@ -348,7 +348,8 @@ class TestWiring:
         from src.web.dashboard import app as dashboard_app
 
         assert dashboard_app._TAB_RENDERERS["tab-price-watch"] is tab.render_price_watch_tab
-        nav = next(component for component in walk(dashboard_app.app.layout) if isinstance(component, dbc.Tabs) and any(getattr(t, "tab_id", None) == "tab-price-watch" for t in component.children))
+        layout = dashboard_app.app.layout
+        nav = next(component for component in walk(layout() if callable(layout) else layout) if isinstance(component, dbc.Tabs) and any(getattr(t, "tab_id", None) == "tab-price-watch" for t in component.children))
         assert next(t for t in nav.children if t.tab_id == "tab-price-watch").label == "🏷️ Precios"
         assert main_callback(dashboard_app.app)["prevent_initial_call"] is True
 

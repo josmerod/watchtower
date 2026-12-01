@@ -52,7 +52,8 @@ def test_docs_page_renders():
     response = dashboard_app.server.test_client().get("/docs")
 
     assert response.status_code == 200
-    assert "Core API routes" in response.get_data(as_text=True)
+    assert "Rutas principales de la API" in response.get_data(as_text=True)  # in Spanish since T-248
+    assert 'lang="es"' in response.get_data(as_text=True)
 
 
 def test_table_lists_routes():
