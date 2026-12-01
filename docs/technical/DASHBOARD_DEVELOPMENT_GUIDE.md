@@ -2,7 +2,7 @@
 
 This guide covers development of interactive dashboard components for the Watchtower platform using Dash and Bootstrap.
 
-> The short procedure is the `dashboard-tab` skill (`.agents/skills/dashboard-tab/SKILL.md`), which `AGENTS.md` names for any new tab, and where the two differ the skill wins. Every tab is lazy: `app.py` renders it when it is selected. The skill's rule for callbacks is `prevent_initial_call=True`, with the layout drawing the default view itself, so that nothing re-renders a table the layout just drew (what a controller without the flag did in News and the Knowledge Garden: 62 and 16 requests on open). The example below is the long walkthrough of the same pieces and still fills an empty container through `prevent_initial_call=False`, which fires once more when the tab is inserted.
+> The short procedure is the `dashboard-tab` skill (`.agents/skills/dashboard-tab/SKILL.md`), which `AGENTS.md` names for any new tab, and where the two differ the skill wins. Every tab is lazy: `app.py` renders it when it is selected. The skill's rule for callbacks is `prevent_initial_call=True`, with the layout drawing the default view itself, so that nothing re-renders a table the layout just drew (what a controller without the flag did in News and the Knowledge Garden: 62 and 16 requests on open). The example below is the long walkthrough of the same pieces and follows that rule: `render_my_new_tab()` fills the content container and the four counters, and the callback only runs on a user action.
 
 ## Dashboard Architecture Overview
 
@@ -174,6 +174,10 @@ def render_my_new_tab() -> dbc.Container:
         {'label': cat.title(), 'value': cat} for cat in categories
     ])
 
+    # The layout draws the default view itself (no search, every category, the last
+    # 30 days), so the callback below does not need to fire when the tab is inserted
+    initial_content, total_count, today_count, week_count, categories_count = compute_view(None, 'all', 30)
+
     return dbc.Container([
         # Header section
         dbc.Row([
@@ -229,12 +233,12 @@ def render_my_new_tab() -> dbc.Container:
             ], width=2)
         ], className="mb-4"),
 
-        # Statistics summary
+        # Statistics summary, filled by the layout with the default view
         dbc.Row([
             dbc.Col([
                 dbc.Card([
                     dbc.CardBody([
-                        html.H4(id="my-tab-total-count", className="text-primary mb-0"),
+                        html.H4(total_count, id="my-tab-total-count", className="text-primary mb-0"),
                         html.P("Total Items", className="text-muted mb-0")
                     ])
                 ], className="text-center")
@@ -242,7 +246,7 @@ def render_my_new_tab() -> dbc.Container:
             dbc.Col([
                 dbc.Card([
                     dbc.CardBody([
-                        html.H4(id="my-tab-today-count", className="text-success mb-0"),
+                        html.H4(today_count, id="my-tab-today-count", className="text-success mb-0"),
                         html.P("Today", className="text-muted mb-0")
                     ])
                 ], className="text-center")
@@ -250,7 +254,7 @@ def render_my_new_tab() -> dbc.Container:
             dbc.Col([
                 dbc.Card([
                     dbc.CardBody([
-                        html.H4(id="my-tab-week-count", className="text-info mb-0"),
+                        html.H4(week_count, id="my-tab-week-count", className="text-info mb-0"),
                         html.P("This Week", className="text-muted mb-0")
                     ])
                 ], className="text-center")
@@ -258,25 +262,25 @@ def render_my_new_tab() -> dbc.Container:
             dbc.Col([
                 dbc.Card([
                     dbc.CardBody([
-                        html.H4(id="my-tab-categories-count", className="text-warning mb-0"),
+                        html.H4(categories_count, id="my-tab-categories-count", className="text-warning mb-0"),
                         html.P("Categories", className="text-muted mb-0")
                     ])
                 ], className="text-center")
             ], width=3)
         ], className="mb-4"),
 
-        # Main content area
+        # Main content area, with the default view already in it
         dbc.Row([
             dbc.Col([
                 dbc.Spinner([
-                    html.Div(id="my-tab-content")
+                    html.Div(initial_content, id="my-tab-content")
                 ], size="lg", color="primary")
             ])
         ])
     ], fluid=True)
 
-def render_items_grid(items: list[dict[str, Any]]) -> list[dbc.Card]:
-    """Render items as a grid of cards."""
+def render_items_grid(items: list[dict[str, Any]]) -> list[dbc.Row] | list[dbc.Alert]:
+    """Render items as rows of three cards, or one alert when nothing matches."""
     if not items:
         return [
             dbc.Alert(
@@ -336,9 +340,52 @@ def render_items_grid(items: list[dict[str, Any]]) -> list[dbc.Card]:
 
     return grid_items
 
+def compute_view(
+    search_term: str | None,
+    category_filter: str | None,
+    date_range: int | None
+) -> tuple[list[dbc.Row] | list[dbc.Alert], str, str, str, str]:
+    """Return the content grid and the four counter texts for one filter state.
+
+    The layout calls this with the default filters to draw the first view, and the
+    callback calls it with the values of the controls: one place decides what the
+    five outputs show.
+    """
+    filtered_items = data_manager.filter_data(
+        search_term=search_term,
+        category_filter=category_filter,
+        date_range=date_range
+    )
+    all_items = data_manager.load_data()
+
+    # Today's items
+    today = datetime.now(timezone.utc).date()
+    today_count = len([
+        item for item in all_items
+        if data_manager._parse_date(item.get('created_at', '')).date() == today
+    ])
+
+    # This week's items
+    week_start = datetime.now(timezone.utc) - timedelta(days=7)
+    week_count = len([
+        item for item in all_items
+        if data_manager._parse_date(item.get('created_at', '')) >= week_start
+    ])
+
+    return (
+        render_items_grid(filtered_items),
+        str(len(all_items)),
+        str(today_count),
+        str(week_count),
+        str(len(data_manager.get_categories()))
+    )
+
 def register_my_tab_callbacks(app):
     """Register callbacks for My New Tab."""
 
+    # This callback is the only writer of these five outputs, so they do not conflict,
+    # and prevent_initial_call=True keeps it from firing when the tab is inserted: the
+    # layout already drew the default view. It runs on a user action only.
     @app.callback(
         [
             Output("my-tab-content", "children"),
@@ -353,7 +400,7 @@ def register_my_tab_callbacks(app):
             Input("my-tab-date-filter", "value"),
             Input("my-tab-refresh-btn", "n_clicks")
         ],
-        prevent_initial_call=False
+        prevent_initial_call=True
     )
     def update_content(search_term, category_filter, date_filter, refresh_clicks):
         """Update tab content based on filters."""
@@ -362,44 +409,8 @@ def register_my_tab_callbacks(app):
             if callback_context.triggered and "refresh-btn" in callback_context.triggered[0]['prop_id']:
                 data_manager.loaded = False
 
-            # Get filtered data
-            filtered_items = data_manager.filter_data(
-                search_term=search_term,
-                category_filter=category_filter,
-                date_range=date_filter
-            )
-
-            # Calculate statistics
-            all_items = data_manager.load_data()
-            total_count = len(all_items)
-
-            # Today's items
-            today = datetime.now(timezone.utc).date()
-            today_count = len([
-                item for item in all_items
-                if data_manager._parse_date(item.get('created_at', '')).date() == today
-            ])
-
-            # This week's items
-            week_start = datetime.now(timezone.utc) - timedelta(days=7)
-            week_count = len([
-                item for item in all_items
-                if data_manager._parse_date(item.get('created_at', '')) >= week_start
-            ])
-
-            # Categories count
-            categories_count = len(data_manager.get_categories())
-
-            # Render content
-            content = render_items_grid(filtered_items)
-
-            return (
-                content,
-                str(total_count),
-                str(today_count),
-                str(week_count),
-                str(categories_count)
-            )
+            # The same function the layout used, with the values of the controls
+            return compute_view(search_term, category_filter, date_filter)
 
         except Exception as e:
             logger.error(f"Error updating My Tab content: {e}")
@@ -595,9 +606,11 @@ def safe_render_component(render_func, fallback_message="Unable to load componen
             color="warning"
         )
 
+# The layout gives "safe-content" its initial children; the callback answers the click only
 @app.callback(
     Output("safe-content", "children"),
-    Input("trigger", "n_clicks")
+    Input("trigger", "n_clicks"),
+    prevent_initial_call=True
 )
 def safe_callback(n_clicks):
     """Callback with error boundary."""
@@ -651,7 +664,14 @@ def paginated_display(items: list[dict], page_size: int = 50, current_page: int 
     ])
 
 def lazy_load_content(container_id: str, data_loader_func):
-    """Implement lazy loading for heavy content."""
+    """Implement lazy loading for heavy content.
+
+    An empty container filled by a callback on load. This is the exception the
+    `dashboard-tab` skill allows, and only where the layout cannot draw the first view
+    (in the repository: the courses, videos and notifications tabs): the interval costs
+    one request every time the tab is inserted. Draw what you can in the layout and
+    leave this for the part that must wait.
+    """
     return html.Div([
         dbc.Spinner(
             html.Div(id=container_id),
@@ -671,7 +691,7 @@ def lazy_load_content(container_id: str, data_loader_func):
 ### Unit Testing
 
 ```python
-# Tests/web/test_my_new_tab.py
+# Tests/web/dashboard/test_my_new_tab.py
 import pytest
 from datetime import datetime
 from unittest.mock import patch, mock_open
@@ -735,24 +755,23 @@ class TestMyDataManager:
 
 ### Integration Testing
 
-```python
-# Tests/web/test_dashboard_integration.py
-import pytest
-from dash.testing.application_runners import import_app
+Two checks cover a tab in this repository, and neither starts a dashboard from the test:
 
-def test_dashboard_loads():
-    """Test that dashboard loads without errors."""
-    app = import_app("src.web.dashboard.app")
-    assert app is not None
+1. A row in `RENDERERS` in `Tests/unit/test_tab_render.py` (see Step 2) renders every tab once and looks for the ids the layout must contain.
+2. The tab is opened in a browser through the `dashboard-tab` skill's script, which serves it from a temporary project root over a copy of `data/`:
 
-def test_tab_rendering():
-    """Test that tabs render correctly."""
-    from src.web.dashboard.components.my_new_tab import render_my_new_tab
-
-    component = render_my_new_tab()
-    assert component is not None
-    assert hasattr(component, 'children')
+```bash
+uv run python .agents/skills/dashboard-tab/scripts/run_dashboard_temp_root.py --port 8790 --root <temporary project root>
 ```
+
+Look at least at 1366 and 390 px with the console free of errors, count one request per user action in the network panel filtered on `_dash-update-component`, and read tables with `textContent`, not `innerText`. The skill says the rest.
+
+## Callbacks: the rule and its exceptions
+
+- **Single Callback Pattern**: one callback per `Output` id. Two callbacks writing the same output are rejected by dash-renderer with "Duplicate callback outputs" in the browser console, not by a Python error at startup. A callback may own several outputs, as the example above does with five, as long as no other callback writes them.
+- **`prevent_initial_call=True`** on every callback that reacts to input, since the layout already drew the default view: without it the callback fires once more when the tab is inserted and renders again what the layout just drew. Of the callbacks registered under `src/web/dashboard/components/`, all but seven carry it.
+- **The exception**: a callback that must fill an empty container on load, because the layout cannot draw that first view. The seven are in `feeds_tab.py`, `knowledge_garden_tab.py`, `notifications_tab.py`, `scavenging_tab.py` and `skills_mcp_tab.py`; a new one states its reason in a comment next to the decorator.
+- `suppress_callback_exceptions=True` in `app.py`: Dash does not check ids, so a typo in an `Input`/`Output` id is silent.
 
 ## Best Practices
 
