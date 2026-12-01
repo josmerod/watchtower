@@ -251,6 +251,92 @@ class TestRenderSeverityBadge:
         assert "Active" in texts
 
 
+def _iter_buttons(component: Any) -> Any:
+    """Yield ``(id, label)`` for every Delete / Disable button in a Dash component tree."""
+    comp_id = getattr(component, "id", None)
+    if isinstance(comp_id, str) and comp_id.startswith(("delete-rule-", "toggle-rule-")):
+        yield comp_id, "".join(_iter_text(component))
+    children = getattr(component, "children", None)
+    if children is None:
+        return
+    if isinstance(children, (list, tuple)):
+        for child in children:
+            yield from _iter_buttons(child)
+    else:
+        yield from _iter_buttons(children)
+
+
+def _json_button_ids(node: Any) -> set[str]:
+    """Ids of the Buttons in a component tree as the endpoint serialises it."""
+    if isinstance(node, dict):
+        props = node.get("props", {})
+        own = {props["id"]} if node.get("type") == "Button" and isinstance(props.get("id"), str) else set()
+        return own | _json_button_ids(props.get("children"))
+    if isinstance(node, list):
+        return set().union(*(_json_button_ids(child) for child in node)) if node else set()
+    return set()
+
+
+class TestRenderManagedRules:
+    """A rule a producer keeps in step each cycle cannot be deleted or disabled from here (T-256).
+
+    ``rules_store.sync_price_rules`` and its siblings recreate every managed rule on each
+    cycle, so a Delete or a Disable that worked on them would be undone minutes later. The
+    tab hides both buttons on ``auto_managed`` rules and says who manages them.
+    """
+
+    @staticmethod
+    def _managed(source: str) -> dict[str, Any]:
+        rule: dict[str, Any] = {"id": f"{source}_x", "name": "Managed", "active": True, "auto_managed": True, "source": source}
+        return rule
+
+    @pytest.mark.parametrize(
+        ("source", "mark"),
+        [
+            ("price_watch", "Gestionada por Precios"),
+            ("data_freshness", "Gestionada por el vigilante de frescura"),
+            ("stack_cves", "Gestionada por Security"),
+            ("stack_eol", "Gestionada por Tech Radar"),
+        ],
+    )
+    def test_managed_rule_hides_both_buttons_and_names_its_manager(self, source: str, mark: str) -> None:
+        card = render_rules_list([self._managed(source)])
+
+        texts = list(_iter_text(card))
+        assert list(_iter_buttons(card)) == []
+        assert mark in texts
+        assert "Managed" in texts  # only the buttons go: name, created line and the other badges stay
+        assert any(text.startswith("Created") for text in texts)
+
+    def test_managed_rule_of_an_unknown_source_is_still_marked(self) -> None:
+        card = render_rules_list([self._managed("a_producer_added_later")])
+
+        assert list(_iter_buttons(card)) == []
+        assert "Gestionada automáticamente" in list(_iter_text(card))
+
+    def test_hand_made_rule_keeps_both_buttons_and_carries_no_mark(self) -> None:
+        card = render_rules_list([{"id": "rule_1", "name": "Mine", "active": True}])
+
+        assert [button_id for button_id, _ in _iter_buttons(card)] == ["delete-rule-rule_1", "toggle-rule-rule_1"]
+        assert "Mine" in list(_iter_text(card))
+        assert not any(text.startswith("Gestionada") for text in _iter_text(card))
+
+    def test_rule_flagged_as_not_managed_keeps_both_buttons(self) -> None:
+        """Only ``auto_managed`` decides: a rule that says it is not managed keeps its buttons."""
+        rule = {"id": "rule_1", "name": "Mine", "active": True, "auto_managed": False, "source": "price_watch"}
+
+        assert len(list(_iter_buttons(render_rules_list([rule])))) == 2
+
+    def test_the_list_the_tab_fills_hides_them_too(self, isolated_data_root: Path) -> None:
+        """The rules list the callback builds when the tab opens is the one with the buttons hidden."""
+        rules_store.upsert_rule(self._managed("price_watch"))
+        rules_store.upsert_rule({"id": "rule_1", "name": "Mine", "active": True})
+
+        listed = _open_rules_list_through_the_endpoint()
+
+        assert _json_button_ids(listed) == {"delete-rule-rule_1", "toggle-rule-rule_1"}
+
+
 def _daily_summary(groups: list[EventGroup] | None = None) -> WatcherEventsSummary:
     """Build a summary fixture (default: courses x2 + data_freshness x1)."""
     if groups is None:

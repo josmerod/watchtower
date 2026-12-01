@@ -11,6 +11,16 @@ from dash import Input, Output, State, callback_context, html
 from src.alerts import rules_store
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
 
+# Who keeps an ``auto_managed`` rule in step, by the ``source`` its producer writes
+# (see the ``sync_*_rules`` functions in rules_store). The tab names that manager
+# on the rule's card; a source missing here reads as managed automatically.
+MANAGED_RULE_SOURCES = {
+    "price_watch": "Precios",
+    "data_freshness": "el vigilante de frescura",
+    "stack_cves": "Security",
+    "stack_eol": "Tech Radar",
+}
+
 
 def _get_rule_id(rule: Any) -> str:
     """Extract a rule ID from rule objects, dicts, or bare ID values.
@@ -247,6 +257,48 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
         else:
             status_badges = [status_badge]
 
+        # A producer keeps a managed rule in step on every cycle (sync_price_rules and
+        # its siblings in rules_store recreate it), so deleting or disabling it here
+        # would be undone minutes later: the card offers neither button and names
+        # its manager instead (T-256).
+        is_managed = rule.get("auto_managed") is True
+        if is_managed:
+            manager = MANAGED_RULE_SOURCES.get(str(rule.get("source", "")))
+            status_badges.append(
+                dbc.Badge(
+                    f"Gestionada por {manager}" if manager else "Gestionada automáticamente",
+                    color="info",
+                    className="ms-1",
+                    title="Otra parte de Watchtower mantiene esta regla y la recrea en cada ciclo: eliminarla o desactivarla desde aquí no tendría efecto.",
+                )
+            )
+
+        actions: list[Any] = []
+        if not is_managed:
+            actions = [
+                dbc.ButtonGroup(
+                    [
+                        dbc.Button(
+                            "Delete",
+                            id=f"delete-rule-{rule_id}",
+                            color="danger",
+                            outline=True,
+                            size="sm",
+                            n_clicks=0,
+                        ),
+                        dbc.Button(
+                            "Enable" if not is_active else "Disable",
+                            id=f"toggle-rule-{rule_id}",
+                            color="success" if not is_active else "warning",
+                            outline=True,
+                            size="sm",
+                            n_clicks=0,
+                        ),
+                    ],
+                    className="mt-3",
+                ),
+            ]
+
         card = dbc.Card(
             [
                 dbc.CardBody(
@@ -284,27 +336,7 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
                             ],
                             className="mb-3",
                         ),
-                        dbc.ButtonGroup(
-                            [
-                                dbc.Button(
-                                    "Delete",
-                                    id=f"delete-rule-{rule_id}",
-                                    color="danger",
-                                    outline=True,
-                                    size="sm",
-                                    n_clicks=0,
-                                ),
-                                dbc.Button(
-                                    "Enable" if not is_active else "Disable",
-                                    id=f"toggle-rule-{rule_id}",
-                                    color="success" if not is_active else "warning",
-                                    outline=True,
-                                    size="sm",
-                                    n_clicks=0,
-                                ),
-                            ],
-                            className="mt-3",
-                        ),
+                        *actions,
                     ]
                 ),
             ],
