@@ -163,16 +163,16 @@ class TestRenderOpenRouterSection:
 class TestRenderBenchmarksTab:
     def test_new_models_source_tab_is_registered(self):
         """The full tab must keep all sources and expose the New Models tab."""
-        aa_models = [{"name": "Model A", "creator": "X", "open_weights": True, "intelligence_index": 50.0}]
+        leaderboard = {"fetched_at": "2026-08-28T00:00:00+00:00", "count": 1, "models": [{"name": "Model A", "creator": "X", "open_weights": True, "intelligence_index": 50.0}]}
         bridgebench = [{"model": "Model A", "quality": 1.0, "vibe": 2.0}]
         with (
-            patch.object(tab, "_load_aa_data", return_value=(aa_models, {"fetched_at": "2026-08-28T00:00:00+00:00", "count": 1})),
+            patch.object(tab, "_load_json_file", side_effect=lambda name: leaderboard if name == "model_leaderboard_latest.json" else {}),
             patch.object(tab, "_load_openrouter_models", return_value=FIXTURE_NEW_MODELS),
             patch.object(tab, "_load_benchmark_category", return_value=bridgebench),
         ):
             rendered = tab.render_benchmarks_tab()
         text = _component_text(rendered)
-        for label in ("Ranking comunitario de LLM", "LiveBench", "Modelos nuevos", "BridgeBench.ai", "Artificial Analysis"):
+        for label in ("Ranking comunitario de LLM", "LiveBench", "Modelos nuevos", "BridgeBench.ai", "Ranking de modelos"):
             assert label in text
         # The new-models feed content renders inside the full tab.
         assert "Tencent: Hy4 preview" in text
@@ -184,23 +184,20 @@ class TestRenderBenchmarksTab:
         # Existing ids must stay intact (single callback pattern preserved).
         ids = _component_ids(rendered)
         assert "benchmark-category-tabs" in ids
-        assert "aa-llm-table-container" in ids
-        assert "aa-llm-filter-open" in ids
+        assert "leaderboard-llm-body" in ids
+        assert "leaderboard-llm-filter-open" in ids
         assert "benchmarks-source-tabs" in ids
 
 
 # --- The tab's words are Spanish (T-248) ---
-SPANISH_SOURCES = ["🌐 Ranking comunitario", "🧪 LiveBench", "🆕 Modelos nuevos", "🏆 BridgeBench.ai", "📊 Artificial Analysis"]
+SPANISH_SOURCES = ["🌐 Ranking comunitario", "🧪 LiveBench", "🆕 Modelos nuevos", "🏆 BridgeBench.ai", "📊 Ranking de modelos"]
 SPANISH_HEADERS = {
-    "#", "Modelo", "Organización", "Licencia", "Proveedor", "Entrada $/M tok", "Salida $/M tok", "Ctx. máx.", "Modalidades",
+    "#", "Modelo", "Calidad", "Vibe", "Cob.", "Seg.", "Depur.", "Refac.", "Aluc.", "Razon.", "UI", "Veloc.", "Puntuación",
     "General", "Razonamiento", "Programación", "Programación agéntica", "Coste / tarea",
-    "Calidad", "Vibe", "Cob.", "Seg.", "Depur.", "Refac.", "Aluc.", "Razon.", "UI", "BS", "Veloc.", "Puntuación",
-    "Creador", "Tipo", "Inteligencia", "Matemáticas", "MMLU-Pro", "GPQA", "Precio entrada", "Precio salida", "Velocidad", "TTFT",
-    "ELO de la arena", "Votos", "Puesto en calidad", "Puesto en alineación",
-    "ID", "Contexto", "$/Mtok entrada", "$/Mtok salida", "Fecha", "MT-bench", "MMLU",
+    "Creador", "Tipo", "Inteligencia", "Arena", "Precio entrada", "Precio salida", "Contexto", "Lanzamiento",
+    "Organización", "Licencia", "Votos", "Matemáticas", "Arena ELO", "Precio por imagen",
+    "ID", "$/Mtok entrada", "$/Mtok salida", "Fecha",
 }
-
-
 def _nodes(node):
     """Every component and raw string of a tree; a single component child is walked like a list of one."""
     yield node
@@ -215,48 +212,65 @@ def _texts(root) -> list[str]:
     return [node for node in _nodes(root) if isinstance(node, str)]
 
 
+def _command(root) -> str:
+    """The command a placeholder names, as one copies it: the pieces of its line run together (it may wrap after a dot)."""
+    return "".join(_texts(next(node for node in _nodes(root) if type(node).__name__ == "Code")))
+
+
 def _headers(root) -> list[str]:
     return [node.children for node in _nodes(root) if type(node).__name__ == "Th"]
 
 
 class TestTheTabSpeaksSpanish:
     """Headers, labels, cards, dropdowns and the names of the subtabs: a source's proper name stays (BridgeBench.ai,
-    Artificial Analysis, LiveBench, the names of the benchmarks MMLU-Pro or GPQA), a common noun is translated."""
+    LiveBench, LMArena, OpenRouter), a common noun is translated."""
 
-    AA_MODELS = [
-        {"name": "Model A", "creator": "X", "open_weights": True, "intelligence_index": 50.0, "price_input_per_1m": 0, "median_ttft": 0.4},
+    LEADERBOARD_MODELS = [
+        {"name": "Model A", "creator": "X", "open_weights": True, "intelligence_index": 50.0, "price_input_per_1m": 0, "context_length": 4096},
         {"name": "Model B", "creator": "Y", "open_weights": False, "intelligence_index": 61.5, "price_input_per_1m": 2.5},
     ]
+    LEADERBOARD = {"fetched_at": "2026-08-28T00:00:00+00:00", "count": 2, "models": LEADERBOARD_MODELS}
 
-    def test_the_artificial_analysis_tables(self):
-        table = tab._build_aa_llm_table(self.AA_MODELS)
-        assert _headers(table) == ["#", "Modelo", "Creador", "Tipo", "Inteligencia", "Programación", "Matemáticas", "MMLU-Pro", "GPQA", "Precio entrada", "Precio salida", "Velocidad", "TTFT"]
+    def _leaderboard_files(self):
+        return lambda name: self.LEADERBOARD if name == "model_leaderboard_latest.json" else {}
+
+    def test_the_model_leaderboard_tables(self):
+        table = tab._build_llm_leaderboard_table(self.LEADERBOARD_MODELS)
+        assert _headers(table) == ["#", "Modelo", "Creador", "Tipo", "Inteligencia", "Arena", "Precio entrada", "Precio salida", "Contexto", "Lanzamiento"]
         texts = _texts(table)
-        assert "Gratis" in texts and "Abierto" in texts and "Propietario" in texts and "0.40s" in texts
-        assert _texts(tab._build_aa_llm_table(self.AA_MODELS, filter_open="open"))[0] != "Ningún modelo coincide con el filtro actual."  # one open model is left
-        assert _texts(tab._build_aa_llm_table([], filter_open="open")) == ["Ningún modelo coincide con el filtro actual."]
-        image = tab._build_aa_image_table([{**self.AA_MODELS[0], "arena_elo": 1100, "arena_votes": 900}])
-        assert _headers(image) == ["#", "Modelo", "Creador", "Tipo", "ELO de la arena", "Votos", "Puesto en calidad", "Puesto en alineación"]
-        assert _texts(tab._build_aa_image_table([])) == ["Sin datos de modelos de imagen."]
+        assert "Gratis" in texts and "Abiertos" in texts and "Propietario" in texts and "50,0" in texts and "61,5" in texts
+        assert "Velocidad" not in texts and "TTFT" not in texts  # what the keyless sources do not give, the table does not promise
+        one_open = [text for node in tab._build_llm_leaderboard_body(self.LEADERBOARD, filter_open="open") for text in _texts(node)]
+        assert "Model A" in one_open and "Model B" not in one_open  # one open model is left
+        assert [text for node in tab._build_llm_leaderboard_body({"models": []}, filter_open="open") for text in _texts(node)][0] == "Ningún modelo coincide con el filtro actual."
+        image = tab._build_arena_image_table([{"model_name": "Model A", "organization": "Org", "license": "MIT", "rating": 1100, "votes": 900, "rank": 1, "price_per_image": None}])
+        assert _headers(image) == ["#", "Modelo", "Organización", "Licencia", "Arena ELO", "Votos"]
+        priced = tab._build_arena_image_table([{"model_name": "Model A", "organization": "Org", "license": "MIT", "rating": 1100, "votes": 900, "rank": 1, "price_per_image": 0.04}])
+        assert _headers(priced) == ["#", "Modelo", "Organización", "Licencia", "Arena ELO", "Votos", "Precio por imagen"]
 
-    def test_the_artificial_analysis_sections(self):
-        models, meta = self.AA_MODELS, {"fetched_at": "2026-08-28T00:00:00+00:00", "count": 2}
-        with patch.object(tab, "_load_aa_data", return_value=(models, meta)):
-            llm, image = tab._render_aa_llm_section(), tab._render_aa_image_section()
-        for spanish in ("🤖 Ranking de LLM", "Modelos en total", "Con puntuación", "Pesos abiertos", "Propietarios", "Mejor inteligencia", "Mejor programación", "Actualizado: 2026-08-28 00:00", "Modelos: 2"):
-            assert spanish in " ".join(_texts(llm)), spanish
+    def test_the_model_leaderboard_sections(self):
+        with patch.object(tab, "_load_json_file", side_effect=self._leaderboard_files()):
+            section = tab._render_model_leaderboard_section()
+            llm = tab._render_llm_leaderboard_section(self.LEADERBOARD)
+        llm_text = " ".join(_texts(llm))
+        for spanish in ("Modelos en total", "Con puntuación", "Pesos abiertos", "Propietarios", "Mejor inteligencia", "Mejor en Arena", "Índice de Inteligencia: Artificial Analysis vía ", " (CC BY 4.0)"):
+            assert spanish in llm_text, spanish
         dropdowns = [node for node in _nodes(llm) if type(node).__name__ == "Dropdown"]
         assert [option["label"] for dropdown in dropdowns for option in dropdown.options] == [
+            "Inteligencia", "Arena", "Precio de entrada ($/1M)", "Precio de salida ($/1M)", "Contexto", "Lanzamiento", "Nombre",
             "Todos los modelos", "Pesos abiertos", "Propietarios",
-            "Inteligencia", "Programación", "Matemáticas", "MMLU-Pro", "Precio de entrada ($/1M)", "Precio de salida ($/1M)", "Velocidad (tokens/s)", "Nombre",
         ]
-        assert "🎨 Arena de modelos de imagen" in " ".join(_texts(image)) and "Líder de la arena" in " ".join(_texts(image))
-        with patch.object(tab, "_load_aa_data", return_value=([], {})):
-            no_data = " ".join(_texts(tab._render_aa_no_data()))
-        assert "📊 Artificial Analysis: sin datos" in no_data and "ARTIFICIAL_ANALYSIS_API_KEY" in no_data and "clave gratuita" in no_data
-        with patch.object(tab, "_load_aa_data", return_value=([], {})):
-            image_no_data = " ".join(_texts(tab._render_aa_image_section()))
-        assert "Arena de modelos de imagen: sin datos" in image_no_data
+        assert next(node for node in _nodes(llm) if getattr(node, "id", None) == "leaderboard-llm-search").placeholder == "Buscar en el ranking…"
+        section_text = " ".join(_texts(section))
+        assert "Ranking de modelos" in section_text and "Última actualización: 28 ago 2026" in section_text
+        assert [tab_.label for tab_ in next(node for node in _nodes(section) if getattr(node, "id", None) == "leaderboard-category-tabs").children] == ["🤖 Ranking de LLM", "🎨 Arena de imagen"]
+        with patch.object(tab, "_load_json_file", return_value={}):
+            placeholder = tab._render_llm_leaderboard_section()
+            no_data = " ".join(_texts(placeholder))
+            image_no_data = " ".join(_texts(tab._render_arena_image_section()))
+        assert "Ranking de LLM: sin datos" in no_data and _command(placeholder) == "python -m src.etl.benchmarks.model_leaderboard_etl" and "No necesita ninguna clave" in no_data
+        assert "Artificial Analysis" not in no_data and "API_KEY" not in no_data and "clave gratuita" not in no_data  # the placeholder no longer sends anyone to get a key
+        assert "Arena de imagen: sin datos" in image_no_data
 
     def test_the_bridgebench_tables(self):
         for key in ("quality", "coverage", "security", "debugging", "refactoring", "hallucination", "reasoning", "speed", "score", "model"):
@@ -282,31 +296,33 @@ class TestTheTabSpeaksSpanish:
         assert [node.label for node in next(node for node in _nodes(section) if getattr(node, "id", None) == "benchmark-category-tabs").children] == ["🏆 General", "🔒 Seguridad", "🐛 Depuración", "♻️ Refactorización", "🎭 Alucinaciones", "🧠 Razonamiento"]
 
     def test_the_community_leaderboard(self):
-        data = {"scores": [{"rank": 1, "model": "Model A", "mt_bench": 9.1, "mmlu": 80.0, "organization": "Org", "license": "MIT"}], "pricing": [{"model": "Model A", "provider": "P", "input_cents_per_million_tokens": 100, "output_cents_per_million_tokens": 200, "max_input_tokens": 4096, "input_modalities": ["text"]}], "fetched_at": "2026-12-01T10:00:00+00:00", "scores_source_file": "llm_leaderboard_scores.csv"}
+        entry = {"rank": 1, "model": "Model A", "organization": "Org", "license": "MIT", "rating": 1500.2, "votes": 1200, "categories": {"overall": {"rating": 1500.2, "votes": 1200}, "coding": {"rating": 1480.0, "votes": 900}, "math": None}, "leaderboard_publish_date": "2026-11-22", "openrouter_id": "org/model-a"}
+        data = {"scores": [entry], "board_size": 427, "fetched_at": "2026-12-01T10:00:00+00:00", "pricing": []}
         with patch.object(tab, "_load_community_leaderboard", return_value=data):
             section = tab._render_community_leaderboard_section()
         text = " ".join(_texts(section))
-        for spanish in ("🌐 Ranking comunitario de LLM", "Puntuaciones de LMArena", "Última actualización: 2026-12-01", "Modelos con puntuación", "Modelos con precio", "Copia de las puntuaciones", "Organización", "Licencia", "Entrada $/M tok", "Salida $/M tok", "Ctx. máx.", "Modalidades"):
+        for spanish in ("🌐 Ranking comunitario de LLM", "Clasificación de LMArena", "Publicado: 22 nov 2026", "Modelos en la tabla", "En la clasificación general", "Con modelo en OpenRouter", "Organización", "Licencia", "Programación", "Matemáticas", "Arena: ", "(CC BY 4.0)"):
             assert spanish in text, spanish
-        # The names of the two subtabs are props of the tab components, not text of the tree.
-        assert [node.label for node in next(node for node in _nodes(section) if getattr(node, "id", None) == "community-leaderboard-tabs").children] == ["🏆 Puntuaciones MT-bench / MMLU", "💵 Precios por proveedor"]
+        assert "2026-12-01" not in text  # the date of the board, not the date of the file
+        assert "MT-bench" not in text and "MMLU" not in text and "community-leaderboard-tabs" not in _component_ids(section)  # the pricing subtab went with the third-party list
         with patch.object(tab, "_load_community_leaderboard", return_value={}):
             no_data = " ".join(_texts(tab._render_community_leaderboard_section()))
-        assert "Aún no hay datos de benchmarks" in no_data and "Ejecuta el ETL para rellenarlo" in no_data
+        assert "Ranking comunitario de LLM: sin datos" in no_data and "Ejecuta el ETL para rellenarlo" in no_data
 
-    def test_the_artificial_analysis_callback(self):
+    def test_the_model_leaderboard_callback(self):
         import dash
 
-        app = dash.Dash("test-benchmarks-aa")
+        app = dash.Dash("test-benchmarks-models")
         tab.register_benchmarks_callbacks(app)
         (spec,) = app.callback_map.values()
         update = spec["callback"].__wrapped__
-        with patch.object(tab, "_load_aa_data", return_value=([], {})):
-            assert _texts(update("all", "intelligence_index")) == ["No se cargaron datos de Artificial Analysis."]
-        with patch.object(tab, "_load_aa_data", side_effect=RuntimeError("boom")):
-            assert _texts(update("all", "intelligence_index")) == ["Error al actualizar el ranking: boom"]
-        with patch.object(tab, "_load_aa_data", return_value=(self.AA_MODELS, {})):
-            assert "Modelo" in _texts(update(None, None))
+        flat = lambda tree: [text for node in (tree if isinstance(tree, list) else [tree]) for text in _texts(node)]
+        with patch.object(tab, "_load_json_file", return_value={}):
+            assert "Ranking de LLM: sin datos" in " ".join(flat(update("", "intelligence_index", "all")))
+        with patch.object(tab, "_load_json_file", side_effect=RuntimeError("boom")):
+            assert flat(update("", "intelligence_index", "all")) == ["Error al actualizar el ranking: boom"]
+        with patch.object(tab, "_load_json_file", side_effect=self._leaderboard_files()):
+            assert "Modelo" in flat(update(None, None, None))
 
     def test_the_files_are_read_through_get_data_path(self, tmp_path, monkeypatch):
         """Like every other tab: the path follows the project root of the run, so a temp root is honored and never data/."""
@@ -327,11 +343,12 @@ class TestTheTabSpeaksSpanish:
         tmp_path.joinpath("benchmarks", "openrouter_models_latest.json").write_text(json_module.dumps(FIXTURE_NEW_MODELS), encoding="utf-8")
         assert tab._load_livebench()["release"] == "2026-06-25"
         assert tab._load_benchmark_category("overall") == [{"rank": 1, "model": "Model A", "score": 90.5}]
-        assert tab._load_community_leaderboard() == {} and tab._load_openrouter_models()["total_models"] == 387 and tab._load_aa_data("artificial_analysis_llms.json") == ([], {})
+        assert tab._load_community_leaderboard() == {} and tab._load_leaderboard() == {} and tab._load_arena_image() == {} and tab._load_openrouter_models()["total_models"] == 387
         assert sorted(seen) == [
-            ("benchmarks", "artificial_analysis_llms.json"),
+            ("benchmarks", "arena_image_latest.json"),
             ("benchmarks", "bridgebench_overall.json"),
             ("benchmarks", "livebench_latest.json"),
             ("benchmarks", "llm_leaderboard.json"),
+            ("benchmarks", "model_leaderboard_latest.json"),
             ("benchmarks", "openrouter_models_latest.json"),
         ]

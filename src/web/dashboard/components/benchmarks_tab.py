@@ -1,20 +1,22 @@
-"""AI Benchmarks Tab — community leaderboard + LiveBench + BridgeBench + Artificial Analysis.
+"""AI Benchmarks Tab — community leaderboard + LiveBench + BridgeBench + model leaderboard.
 
-Displays model performance across multiple benchmark sources:
-- Community LLM Leaderboard: LMArena MT-bench/MMLU scores + provider pricing
-  (no-auth, always-available aggregate of public sources)
+Displays model performance across several benchmark sources:
+- Community LLM Leaderboard: the LMArena text boards (overall, coding, math) from the live dataset
 - LiveBench: contamination-free LLM benchmark with per-category scores
   (reasoning, coding, agentic coding, mathematics, ...)
 - BridgeBench.ai: AI coding benchmarks (Overall, Security, Debugging, etc.)
 - New Models: OpenRouter catalog diff — models added to the public listing
   since the previous run (keyless, with per-Mtok pricing and context)
-- Artificial Analysis: LLM benchmarks (intelligence, coding, math, pricing, speed)
-  and Image Model Arena (ELO ratings from text-to-image evaluations)
+- Model Leaderboard: one row per text model OpenRouter routes, with the Intelligence Index OpenRouter
+  republishes, the Arena rating of LMArena, prices, context and release date, plus LMArena's
+  text-to-image arena. Keyless: ``src/etl/benchmarks/model_leaderboard_etl.py`` writes the three files
 """
 
 import json
 import logging
+import math
 import os
+import re
 from datetime import datetime
 from typing import Any, TypedDict
 
@@ -22,6 +24,7 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 
 from src.web.dashboard.components.shared.icons import icon
+from src.web.dashboard.search_utils import create_search_input, filter_content
 from src.web.dashboard.utils import get_data_path
 
 logger = logging.getLogger(__name__)
@@ -332,20 +335,85 @@ def _render_bridgebench_section() -> html.Div:
 
 
 # ═══════════════════════════════════════════════════════════════
-# SECTION 2: Artificial Analysis
+# SECTION 2: Model leaderboard — OpenRouter, models.dev and LMArena, no key (model_leaderboard_etl.py)
 # ═══════════════════════════════════════════════════════════════
 
+LEADERBOARD_FILE = "model_leaderboard_latest.json"
+ARENA_IMAGE_FILE = "arena_image_latest.json"
+COMMUNITY_FILE = "llm_leaderboard.json"
+ETL_COMMAND = "python -m src.etl.benchmarks.model_leaderboard_etl"
 
-def _load_aa_data(filename: str) -> tuple[list[dict], dict]:
-    """Load Artificial Analysis JSON. Returns (models_list, metadata_dict)."""
-    data_path = _benchmark_file(filename)
-    if not os.path.exists(data_path):
-        return [], {}
-    with open(data_path, encoding="utf-8") as f:
-        data = json.load(f)
-    models = data.get("models", [])
-    meta = {k: v for k, v in data.items() if k != "models"}
-    return models, meta
+LEADERBOARD_CATEGORY_TABS = "leaderboard-category-tabs"
+LEADERBOARD_SEARCH_ID = "leaderboard-llm-search"
+LEADERBOARD_SORT_ID = "leaderboard-llm-sort"
+LEADERBOARD_FILTER_ID = "leaderboard-llm-filter-open"
+LEADERBOARD_BODY_ID = "leaderboard-llm-body"
+
+LEADERBOARD_SEARCH_DEBOUNCE_MS = 400  # the search runs on the server: wait for a pause in typing
+LLM_TABLE_LIMIT = 100  # rows shown: the top ones by the sort in force
+LLM_HEADERS = ["#", "Modelo", "Creador", "Tipo", "Inteligencia", "Arena", "Precio entrada", "Precio salida", "Contexto", "Lanzamiento"]
+LLM_SORT_OPTIONS: list[tuple[str, str]] = [  # (value, label), in the order the dropdown shows them
+    ("intelligence_index", "Inteligencia"),
+    ("arena", "Arena"),
+    ("price_input_per_1m", "Precio de entrada ($/1M)"),
+    ("price_output_per_1m", "Precio de salida ($/1M)"),
+    ("context_length", "Contexto"),
+    ("release_date", "Lanzamiento"),
+    ("name", "Nombre"),
+]
+LLM_FILTER_OPTIONS: list[tuple[str, str]] = [("all", "Todos los modelos"), ("open", "Pesos abiertos"), ("proprietary", "Propietarios")]
+# The attribution under each table, as one line of text (the line itself carries the links).
+LLM_CREDITS = "Índice de Inteligencia: Artificial Analysis vía OpenRouter · Arena: LMArena (CC BY 4.0) · Precios y límites: OpenRouter y models.dev (MIT)"
+ARENA_IMAGE_CREDITS = "Arena: LMArena (CC BY 4.0) · Precios por imagen: OpenRouter"
+COMMUNITY_CREDITS = "Arena: LMArena (CC BY 4.0)"
+
+_SORT_VALUES = frozenset(value for value, _ in LLM_SORT_OPTIONS)
+_ASCENDING_SORTS = frozenset({"price_input_per_1m", "price_output_per_1m"})  # cheapest first; every other sort puts the highest first
+_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+_MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
+_DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+_NON_DIGIT = re.compile(r"\D")
+_CELL_STYLE = {"fontSize": "0.85rem"}
+_MUTED_CELL = {"textAlign": "center", "fontSize": "0.85rem", "color": "#6c757d"}
+_HEADER_STYLE = {"textAlign": "center", "fontSize": "0.78rem", "textTransform": "uppercase", "whiteSpace": "nowrap"}
+
+
+# --- files and formatters -------------------------------------------------------------------------------
+
+
+def _load_json_file(name: str) -> dict[str, Any]:
+    """Read ``data/benchmarks/<name>`` through ``get_data_path``.
+
+    A missing file (the ETL has not run yet) reads as empty and logs nothing. One that cannot be read, is not JSON or
+    is not a JSON object logs exactly one WARNING, naming it, and reads as empty: its section shows the placeholder.
+    """
+    try:
+        with open(_benchmark_file(name), encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        logger.warning("Benchmarks: %s could not be read (%s); its section shows no data.", name, exc)
+        return {}
+    if not isinstance(data, dict):
+        logger.warning("Benchmarks: %s is not a JSON object; its section shows no data.", name)
+        return {}
+    return data
+
+
+def _load_leaderboard() -> dict[str, Any]:
+    """The model leaderboard (``model_leaderboard_latest.json``): one row per text model OpenRouter routes."""
+    return _load_json_file(LEADERBOARD_FILE)
+
+
+def _load_arena_image() -> dict[str, Any]:
+    """LMArena's text-to-image board (``arena_image_latest.json``)."""
+    return _load_json_file(ARENA_IMAGE_FILE)
+
+
+def _load_community_leaderboard() -> dict[str, Any]:
+    """LMArena's text boards (``llm_leaderboard.json``): the file name the community section has always read."""
+    return _load_json_file(COMMUNITY_FILE)
 
 
 def _fmt_score(val) -> str:
@@ -378,663 +446,496 @@ def _fmt_price(val) -> str:
         return "—"
 
 
-def _fmt_speed(val) -> str:
-    """Format tokens per second."""
-    if val is None:
+def _fmt_number(value: Any, decimals: int = 0) -> str:
+    """A number as the dashboard writes it: decimal comma and thousands point (``1.539``, ``71,3``); the dash when there is none."""
+    if value is None or isinstance(value, bool):
         return "—"
     try:
-        f = float(val)
-        return f"{f:.0f}"
+        number = float(value)
     except (ValueError, TypeError):
         return "—"
+    if not math.isfinite(number):
+        return "—"
+    whole, _, fraction = f"{number:,.{decimals}f}".partition(".")
+    whole = whole.replace(",", ".")
+    return f"{whole},{fraction}" if fraction else whole
 
 
-def _fmt_ttft(val) -> str:
-    """Format time to first token in seconds."""
-    if val is None:
+def _fmt_compact(value: float, unit: str, decimals: int) -> str:
+    """``2.9`` as ``2,9 M`` and ``1.0`` as ``1 M``: the zeros at the end go, the unit stands a space apart."""
+    text = _fmt_number(value, decimals)
+    while text.endswith("0"):
+        text = text[:-1]
+    return (text[:-1] if text.endswith(",") else text) + " " + unit
+
+
+def _fmt_tokens(value: Any) -> str:
+    """A context length in tokens, compact and as the Skills tab writes its counts: ``1 M``, ``1,05 M``, ``262,1 K``, ``131.072``."""
+    if value is None or isinstance(value, bool):
         return "—"
     try:
-        f = float(val)
-        return f"{f:.2f}s"
+        number = float(value)
     except (ValueError, TypeError):
         return "—"
+    if not math.isfinite(number) or number < 0:
+        return "—"
+    if number >= 1_000_000:
+        return _fmt_compact(number / 1_000_000, "M", 2)
+    if number >= 10_000:
+        return _fmt_compact(number / 1_000, "K", 1)
+    return _fmt_number(number)
 
 
-def _aa_score_cell(value: str, is_benchmark: bool = True) -> html.Td:
-    """Style an Artificial Analysis score cell."""
-    if value == "—" or value == "Gratis":
-        return html.Td(value, style={"textAlign": "center", "fontSize": "0.85rem", "color": "#6c757d"})
-
-    if not is_benchmark:
-        return html.Td(value, style={"textAlign": "center", "fontSize": "0.85rem"})
-
-    try:
-        score = float(value)
-    except (ValueError, TypeError):
-        return html.Td(value, style={"textAlign": "center", "fontSize": "0.85rem"})
-
-    # For indices that are 0-100 scale
-    if score > 0:
-        norm = min(max(score, 0), 100)
-        if norm >= 85:
-            bg, color = "rgba(40, 167, 69, 0.15)", "#28a745"
-        elif norm >= 70:
-            bg, color = "rgba(255, 193, 7, 0.12)", "#c69500"
-        elif norm >= 50:
-            bg, color = "rgba(255, 165, 0, 0.12)", "#cc7a00"
-        else:
-            bg, color = "rgba(220, 53, 69, 0.12)", "#dc3545"
-    else:
-        bg, color = "transparent", "#495057"
-
-    return html.Td(value, style={"textAlign": "center", "backgroundColor": bg, "color": color, "fontWeight": "600", "fontSize": "0.85rem"})
+def _creator_name(model: dict[str, Any]) -> str:
+    """The creator as OpenRouter spells it in the model's name (``Anthropic``, ``Thinking Machines``); else its creator id."""
+    name = str(model.get("name") or "")
+    prefix = name.split(": ", 1)[0].strip() if ": " in name else ""
+    if prefix:
+        return prefix
+    creator = model.get("creator")
+    return str(creator) if creator else "—"
 
 
-def _build_aa_llm_table(models: list[dict], filter_open: str = "all", sort_by: str = "intelligence_index") -> html.Div:
-    """Build the LLM leaderboard table with sorting and filtering."""
-
-    # Filter
-    filtered = models
-    if filter_open == "open":
-        filtered = [m for m in filtered if m.get("open_weights")]
-    elif filter_open == "proprietary":
-        filtered = [m for m in filtered if not m.get("open_weights")]
-
-    # Sort
-    reverse = True
-    sort_key = sort_by
-
-    if sort_by in ("price_input_per_1m", "price_output_per_1m", "price_blended_3_to_1", "median_ttft"):
-        # Lower is better for price and TTFT
-        reverse = False
-        filtered.sort(key=lambda m: val if (val := m.get(sort_key)) is not None else float("inf"), reverse=reverse)
-    elif sort_by == "name":
-        filtered.sort(key=lambda m: m.get("name", "").lower())
-        reverse = False
-    else:
-        filtered.sort(key=lambda m: val if (val := m.get(sort_key)) is not None else float("-inf"), reverse=True)
-
-    if not filtered:
-        return html.Div("Ningún modelo coincide con el filtro actual.", className="text-muted p-3")
-
-    # Limit to top 100 for performance
-    display = filtered[:100]
-
-    # Header
-    cols = ["#", "Modelo", "Creador", "Tipo", "Inteligencia", "Programación", "Matemáticas", "MMLU-Pro", "GPQA", "Precio entrada", "Precio salida", "Velocidad", "TTFT"]
-    header = html.Thead(html.Tr([html.Th(c, style={"textAlign": "center", "fontSize": "0.78rem", "textTransform": "uppercase", "whiteSpace": "nowrap"}) for c in cols]))
-
-    rows = []
-    for i, m in enumerate(display):
-        badge_class = "badge bg-success" if m.get("open_weights") else "badge bg-secondary"
-        badge_text = "Abierto" if m.get("open_weights") else "Propietario"
-        row = html.Tr(
-            [
-                html.Td(str(i + 1), style={"textAlign": "center", "color": "#6c757d", "fontSize": "0.85rem"}),
-                html.Td(m.get("name", "—"), style={"fontWeight": "600", "fontSize": "0.85rem", "whiteSpace": "nowrap"}),
-                html.Td(m.get("creator", "—"), style={"fontSize": "0.8rem", "color": "#495057"}),
-                html.Td(html.Span(badge_text, className=badge_class, style={"fontSize": "0.7rem"}), style={"textAlign": "center"}),
-                _aa_score_cell(_fmt_score(m.get("intelligence_index"))),
-                _aa_score_cell(_fmt_score(m.get("coding_index"))),
-                _aa_score_cell(_fmt_score(m.get("math_index"))),
-                _aa_score_cell(_fmt_score(m.get("mmlu_pro"))),
-                _aa_score_cell(_fmt_score(m.get("gpqa"))),
-                _aa_score_cell(_fmt_price(m.get("price_input_per_1m")), is_benchmark=False),
-                _aa_score_cell(_fmt_price(m.get("price_output_per_1m")), is_benchmark=False),
-                _aa_score_cell(_fmt_speed(m.get("median_output_tps")), is_benchmark=False),
-                _aa_score_cell(_fmt_ttft(m.get("median_ttft")), is_benchmark=False),
-            ]
-        )
-        rows.append(row)
-
-    tbody = html.Tbody(rows)
-
-    table = html.Table(
-        [header, tbody],
-        className="table table-sm table-hover",
-        style={"fontSize": "0.85rem", "marginBottom": "0", "borderCollapse": "separate", "borderSpacing": "0"},
-    )
-
-    return html.Div(table, style={"overflowX": "auto", "borderRadius": "8px", "border": "1px solid #dee2e6"})
+_LICENSE_WORDS = {"Proprietary": "Propietaria", "Open": "Abierta"}
 
 
-def _build_aa_image_table(models: list[dict]) -> html.Div:
-    """Build the Image Model Arena table with ELO ratings."""
-    if not models:
-        return html.Div("Sin datos de modelos de imagen.", className="text-muted p-3")
-
-    display = models[:50]  # Top 50
-
-    cols = ["#", "Modelo", "Creador", "Tipo", "ELO de la arena", "Votos", "Puesto en calidad", "Puesto en alineación"]
-    header = html.Thead(html.Tr([html.Th(c, style={"textAlign": "center", "fontSize": "0.78rem", "textTransform": "uppercase", "whiteSpace": "nowrap"}) for c in cols]))
-
-    rows = []
-    for i, m in enumerate(display):
-        badge_class = "badge bg-success" if m.get("open_weights") else "badge bg-secondary"
-        badge_text = "Abierto" if m.get("open_weights") else "Propietario"
-        row = html.Tr(
-            [
-                html.Td(str(i + 1), style={"textAlign": "center", "color": "#6c757d", "fontSize": "0.85rem"}),
-                html.Td(m.get("name", "—"), style={"fontWeight": "600", "fontSize": "0.85rem", "whiteSpace": "nowrap"}),
-                html.Td(m.get("creator", "—"), style={"fontSize": "0.8rem", "color": "#495057"}),
-                html.Td(html.Span(badge_text, className=badge_class, style={"fontSize": "0.7rem"}), style={"textAlign": "center"}),
-                _aa_score_cell(_fmt_score(m.get("arena_elo"))),
-                html.Td(_fmt_score(m.get("arena_votes")), style={"textAlign": "center", "fontSize": "0.85rem", "color": "#6c757d"}),
-                html.Td(_fmt_score(m.get("quality_ranking")), style={"textAlign": "center", "fontSize": "0.85rem"}),
-                html.Td(_fmt_score(m.get("alignment_ranking")), style={"textAlign": "center", "fontSize": "0.85rem"}),
-            ]
-        )
-        rows.append(row)
-
-    tbody = html.Tbody(rows)
-
-    table = html.Table(
-        [header, tbody],
-        className="table table-sm table-hover",
-        style={"fontSize": "0.85rem", "marginBottom": "0", "borderCollapse": "separate", "borderSpacing": "0"},
-    )
-
-    return html.Div(table, style={"overflowX": "auto", "borderRadius": "8px", "border": "1px solid #dee2e6"})
+def _license_name(value: Any) -> str:
+    """A licence as LMArena names it (``MIT``, ``Apache 2.0``); its two generic English words read in Spanish."""
+    text = str(value) if value else ""
+    return _LICENSE_WORDS.get(text, text) or "—"
 
 
-def _get_aa_meta_text(meta: dict, filename: str) -> str:
-    """Get metadata text for display."""
-    items = []
-    fetched = meta.get("fetched_at", "")
-    if fetched:
-        try:
-            dt = datetime.fromisoformat(fetched.replace("Z", "+00:00"))
-            items.append(f"Actualizado: {dt.strftime('%Y-%m-%d %H:%M')}")
-        except Exception:
-            pass
-    count = meta.get("count", 0)
-    if count:
-        items.append(f"Modelos: {count}")
-    return " · ".join(items)
+def _text_cell(value: Any) -> html.Td:
+    """A source's own text in the muted tone of the secondary columns (an organisation id, a licence)."""
+    return html.Td(value if value not in (None, "") else "—", className="text-muted", style=_CELL_STYLE)
 
 
-def _render_aa_no_data() -> html.Div:
-    """Render placeholder when no AA data is available."""
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.H5("📊 Artificial Analysis: sin datos", className="text-muted"),
-                    html.P("No se encontraron datos de benchmarks. Ejecuta el ETL para obtenerlos:"),
-                    html.Code("python -m src.etl.benchmarks.artificial_analysis_etl", style={"fontSize": "0.85rem"}),
-                    html.P(
-                        [
-                            "Define ",
-                            html.Code("ARTIFICIAL_ANALYSIS_API_KEY", style={"fontSize": "0.85rem"}),
-                            " en tu entorno o en el archivo .env. Consigue una clave gratuita en ",
-                            html.A("artificialanalysis.ai", href="https://artificialanalysis.ai/", target="_blank"),
-                            ".",
-                        ],
-                        className="text-muted mt-2",
-                        style={"fontSize": "0.85rem"},
-                    ),
-                ],
-                className="p-3",
-            ),
-        ]
-    )
+def _fmt_day(value: Any) -> str:
+    """A full ISO date as the dashboard writes a new one (``29 nov 2026``, ``1 dic 2026``).
 
-
-def _render_aa_llm_section() -> html.Div:
-    """Render the LLM leaderboard section."""
-    models, meta = _load_aa_data("artificial_analysis_llms.json")
-
-    if not models:
-        return _render_aa_no_data()
-
-    meta_text = _get_aa_meta_text(meta, "artificial_analysis_llms.json")
-    source_link = html.A("Artificial Analysis", href="https://artificialanalysis.ai/llms", target="_blank", rel="noopener noreferrer", style={"color": "#6c757d"})
-
-    # Summary stats
-    with_evals = [m for m in models if m.get("intelligence_index") is not None]
-    open_count = sum(1 for m in models if m.get("open_weights"))
-    prop_count = len(models) - open_count
-
-    summary_cards = [
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.Small("Modelos en total", className="text-muted"),
-                        html.H3(str(len(models)), className="mb-0", style={"color": "#6f42c1"}),
-                    ],
-                    className="text-center py-2",
-                ),
-            ],
-            className="col-md-2 col-4 mb-2",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.Small("Con puntuación", className="text-muted"),
-                        html.H3(str(len(with_evals)), className="mb-0", style={"color": "#007bff"}),
-                    ],
-                    className="text-center py-2",
-                ),
-            ],
-            className="col-md-2 col-4 mb-2",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.Small("Pesos abiertos", className="text-muted"),
-                        html.H3(str(open_count), className="mb-0", style={"color": "#28a745"}),
-                    ],
-                    className="text-center py-2",
-                ),
-            ],
-            className="col-md-2 col-4 mb-2",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.Small("Propietarios", className="text-muted"),
-                        html.H3(str(prop_count), className="mb-0", style={"color": "#6c757d"}),
-                    ],
-                    className="text-center py-2",
-                ),
-            ],
-            className="col-md-2 col-4 mb-2",
-        ),
-    ]
-
-    # Top models quick stats
-    if with_evals:
-        best_intel = max(with_evals, key=lambda m: m.get("intelligence_index") or 0)
-        best_coding = max(with_evals, key=lambda m: m.get("coding_index") or 0)
-        max(with_evals, key=lambda m: m.get("math_index") or 0)
-
-        summary_cards.extend(
-            [
-                dbc.Card(
-                    [
-                        dbc.CardBody(
-                            [
-                                html.Small("Mejor inteligencia", className="text-muted"),
-                                html.H6(best_intel.get("name", "—"), className="mb-0", style={"fontWeight": "700", "fontSize": "0.8rem"}),
-                                html.Span(f"{_fmt_score(best_intel.get('intelligence_index'))}", className="badge bg-primary"),
-                            ],
-                            className="text-center py-2",
-                        ),
-                    ],
-                    className="col-md-2 col-4 mb-2",
-                ),
-                dbc.Card(
-                    [
-                        dbc.CardBody(
-                            [
-                                html.Small("Mejor programación", className="text-muted"),
-                                html.H6(best_coding.get("name", "—"), className="mb-0", style={"fontWeight": "700", "fontSize": "0.8rem"}),
-                                html.Span(f"{_fmt_score(best_coding.get('coding_index'))}", className="badge bg-warning"),
-                            ],
-                            className="text-center py-2",
-                        ),
-                    ],
-                    className="col-md-2 col-4 mb-2",
-                ),
-            ]
-        )
-
-    # Sort/filter controls (wired to the callback in register_benchmarks_callbacks)
-    filter_controls = dbc.Row(
-        [
-            dbc.Col(
-                dcc.Dropdown(
-                    id="aa-llm-filter-open",
-                    options=[
-                        {"label": "Todos los modelos", "value": "all"},
-                        {"label": "Pesos abiertos", "value": "open"},
-                        {"label": "Propietarios", "value": "proprietary"},
-                    ],
-                    value="all",
-                    clearable=False,
-                ),
-                width=6,
-                md=3,
-            ),
-            dbc.Col(
-                dcc.Dropdown(
-                    id="aa-llm-sort-by",
-                    options=[
-                        {"label": "Inteligencia", "value": "intelligence_index"},
-                        {"label": "Programación", "value": "coding_index"},
-                        {"label": "Matemáticas", "value": "math_index"},
-                        {"label": "MMLU-Pro", "value": "mmlu_pro"},
-                        {"label": "Precio de entrada ($/1M)", "value": "price_input_per_1m"},
-                        {"label": "Precio de salida ($/1M)", "value": "price_output_per_1m"},
-                        {"label": "Velocidad (tokens/s)", "value": "median_output_tps"},
-                        {"label": "Nombre", "value": "name"},
-                    ],
-                    value="intelligence_index",
-                    clearable=False,
-                ),
-                width=6,
-                md=3,
-            ),
-        ],
-        className="mb-2",
-    )
-
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.H5("🤖 Ranking de LLM", className="mb-1", style={"fontWeight": "700"}),
-                    html.P("Benchmarks completos de inteligencia, programación, matemáticas, precio y velocidad.", className="mb-1 text-muted", style={"fontSize": "0.85rem"}),
-                    html.Small([source_link, " · ", meta_text], className="text-muted"),
-                ],
-                className="mb-3",
-            ),
-            dbc.Row(summary_cards),
-            filter_controls,
-            html.Div(_build_aa_llm_table(models), id="aa-llm-table-container"),
-        ]
-    )
-
-
-def _render_aa_image_section() -> html.Div:
-    """Render the Image Model Arena section."""
-    models, meta = _load_aa_data("artificial_analysis_image.json")
-
-    if not models:
-        return html.Div(
-            [
-                html.Div(
-                    [
-                        html.H5("🎨 Arena de modelos de imagen: sin datos", className="text-muted"),
-                        html.P("Ejecuta el ETL con el endpoint de texto a imagen para obtener los datos de la arena."),
-                        html.Code("python -m src.etl.benchmarks.artificial_analysis_etl", style={"fontSize": "0.85rem"}),
-                    ],
-                    className="p-3",
-                ),
-            ]
-        )
-
-    meta_text = _get_aa_meta_text(meta, "artificial_analysis_image.json")
-    source_link = html.A("Artificial Analysis", href="https://artificialanalysis.ai/text-to-image", target="_blank", rel="noopener noreferrer", style={"color": "#6c757d"})
-
-    open_count = sum(1 for m in models if m.get("open_weights"))
-
-    summary_cards = [
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.Small("Modelos en total", className="text-muted"),
-                        html.H3(str(len(models)), className="mb-0", style={"color": "#6f42c1"}),
-                    ],
-                    className="text-center py-2",
-                ),
-            ],
-            className="col-md-3 col-6 mb-2",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.Small("Pesos abiertos", className="text-muted"),
-                        html.H3(str(open_count), className="mb-0", style={"color": "#28a745"}),
-                    ],
-                    className="text-center py-2",
-                ),
-            ],
-            className="col-md-3 col-6 mb-2",
-        ),
-    ]
-
-    if models:
-        top_elo = models[0]
-        summary_cards.append(
-            dbc.Card(
-                [
-                    dbc.CardBody(
-                        [
-                            html.Small("Líder de la arena", className="text-muted"),
-                            html.H6(top_elo.get("name", "—"), className="mb-0", style={"fontWeight": "700", "fontSize": "0.8rem"}),
-                            html.Span(f"ELO: {_fmt_score(top_elo.get('arena_elo'))}", className="badge bg-primary"),
-                        ],
-                        className="text-center py-2",
-                    ),
-                ],
-                className="col-md-3 col-6 mb-2",
-            ),
-        )
-
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.H5("🎨 Arena de modelos de imagen", className="mb-1", style={"fontWeight": "700"}),
-                    html.P("Puntuaciones ELO de la arena de texto a imagen de Artificial Analysis.", className="mb-1 text-muted", style={"fontSize": "0.85rem"}),
-                    html.Small([source_link, " · ", meta_text], className="text-muted"),
-                ],
-                className="mb-3",
-            ),
-            dbc.Row(summary_cards),
-            _build_aa_image_table(models),
-        ]
-    )
-
-
-def _render_artificial_analysis_section() -> html.Div:
-    """Render the complete Artificial Analysis section with sub-tabs."""
-    aa_tabs = [
-        dbc.Tab(label="🤖 Ranking de LLM", tab_id="aa-llm", children=[_render_aa_llm_section()]),
-        dbc.Tab(label="🎨 Arena de imagen", tab_id="aa-image", children=[_render_aa_image_section()]),
-    ]
-
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.H4("📊 Artificial Analysis", className="mb-1", style={"fontWeight": "700"}),
-                    html.P(
-                        "Benchmarks completos de modelos de IA: inteligencia, programación, matemáticas, precio, velocidad y puntuaciones de la arena de generación de imágenes.",
-                        className="text-muted mb-3",
-                        style={"fontSize": "0.9rem"},
-                    ),
-                ]
-            ),
-            dbc.Tabs(aa_tabs, id="aa-category-tabs", active_tab="aa-llm", className="nav-justified"),
-        ]
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-# Community LLM Leaderboard (LMArena scores + provider pricing)
-# ═══════════════════════════════════════════════════════════════
-
-
-def _load_community_leaderboard() -> dict[str, Any]:
-    """Load the community leaderboard aggregate JSON.
-
-    Returns an empty dict when the file is absent (the ETL has not run yet).
+    A partial date (models.dev writes ``2026-10`` when the day is unknown) is shown as it comes; nothing, as the dash.
     """
-    data_path = _benchmark_file("llm_leaderboard.json")
-    if not os.path.exists(data_path):
-        return {}
-    try:
-        with open(data_path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return {}
+    if not value:
+        return "—"
+    text = str(value)[:10]
+    match = _DAY.fullmatch(text)
+    if not match:
+        return str(value)
+    year, month, day = int(match[1]), int(match[2]), int(match[3])
+    return f"{day} {_MONTHS[month - 1]} {year}" if 1 <= month <= 12 else str(value)
 
 
-def _build_scores_table(scores: list[dict[str, Any]], limit: int = 100) -> html.Div:
-    """Build a styled table of LMArena MT-bench / MMLU scores (top ``limit``)."""
-    header = html.Tr(
+def _count_models(count: int) -> str:
+    """How many models there are, agreeing in number: "1 modelo" or "6 modelos"."""
+    return f"{count} modelo" if count == 1 else f"{count} modelos"
+
+
+def _place(rank: Any) -> str:
+    """A board's place: a medal for the first three, the number, or the dash."""
+    return _MEDALS.get(rank, str(rank)) if rank is not None else "—"
+
+
+# --- pieces of the layout --------------------------------------------------------------------------------
+
+
+def _table(columns: list[str], rows: list[html.Tr]) -> html.Div:
+    """A table in the tab's style, in a box of its own that scrolls when the table is long."""
+    header = html.Thead(html.Tr([html.Th(column, style=_HEADER_STYLE) for column in columns], className="table-light"))
+    table = dbc.Table([header, html.Tbody(rows)], bordered=True, hover=True, responsive=True, size="sm", className="align-middle mb-0")
+    return html.Div(table, style={"maxHeight": "65vh", "overflowY": "auto"})
+
+
+def _credits(children: list[Any]) -> html.Small:
+    """The attribution under a table. CC BY 4.0 makes it a condition: it never goes."""
+    return html.Small(children, className="text-muted d-block mt-2", style={"fontSize": "0.8rem"})
+
+
+def _link(text: str, url: str) -> html.A:
+    return html.A(text, href=url, target="_blank", rel="noopener noreferrer")
+
+
+def _llm_credits_line() -> list[Any]:
+    return [
+        "Índice de Inteligencia: Artificial Analysis vía ",
+        _link("OpenRouter", "https://openrouter.ai/models"),
+        " · Arena: ",
+        _link("LMArena", "https://lmarena.ai"),
+        " (CC BY 4.0) · Precios y límites: OpenRouter y ",
+        _link("models.dev", "https://models.dev"),
+        " (MIT)",
+    ]
+
+
+def _arena_image_credits_line() -> list[Any]:
+    return ["Arena: ", _link("LMArena", "https://lmarena.ai"), " (CC BY 4.0) · Precios por imagen: ", _link("OpenRouter", "https://openrouter.ai/models")]
+
+
+def _community_credits_line() -> list[Any]:
+    return ["Arena: ", _link("LMArena", "https://lmarena.ai"), " (CC BY 4.0)"]
+
+
+def _command_line(command: str) -> html.Code:
+    """A command on its own line, in the primary colour. A phone wraps it only after a dot (``wbr`` is a place to wrap and nothing to copy), never inside a word as Bootstrap lets ``code`` do."""
+    pieces: list[Any] = []
+    for piece in re.split(r"(?<=\.)", command):
+        pieces += ([html.Wbr()] if pieces else []) + [piece]
+    return html.Code(pieces, className="text-primary d-block", style={"wordBreak": "normal", "overflowWrap": "normal"})
+
+
+def _render_no_data(title: str) -> html.Div:
+    """The placeholder of a section whose file is not there yet: the ETL to run, and that it needs no key."""
+    return html.Div(
         [
-            html.Th("#", className="text-end"),
-            html.Th("Modelo"),
-            html.Th("MT-bench", className="text-end"),
-            html.Th("MMLU", className="text-end"),
-            html.Th("Organización"),
-            html.Th("Licencia"),
+            icon("database", "me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
+            html.H5(f"{title}: sin datos", className="mt-2 text-muted"),
+            html.P(["Ejecuta el ETL para rellenarlo:", _command_line(ETL_COMMAND)], className="text-muted mb-1"),
+            html.P("No necesita ninguna clave.", className="text-muted mb-0", style={"fontSize": "0.85rem"}),
         ],
-        className="table-light",
+        className="text-center p-5",
     )
 
+
+def _count_card(label: str, value: Any, color: str, width: str = "col-md-2 col-6") -> dbc.Card:
+    return dbc.Card(
+        [dbc.CardBody([html.Small(label, className="text-muted"), html.H3(str(value), className="mb-0", style={"color": color})], className="text-center py-2")],
+        className=f"{width} mb-2",
+    )
+
+
+def _model_card(label: str, name: Any, badge: str | None, width: str = "col-md-2 col-6") -> dbc.Card:
+    """A card naming a model and what it scored; without one to name (an empty board) the dash and no score."""
+    body: list[Any] = [html.Small(label, className="text-muted"), html.H6(name or "—", className="mb-0" if badge is None else "mb-1", style={"fontWeight": "700", "fontSize": "0.8rem"})]
+    if badge is not None:
+        body.append(html.Span(badge, className="badge bg-primary"))
+    return dbc.Card([dbc.CardBody(body, className="text-center py-2")], className=f"{width} mb-2")
+
+
+def _published_line(published: Any) -> html.Small | None:
+    """When the board was published, as the rows say; nothing when they do not say."""
+    return html.Small(f"Publicado: {_fmt_day(published)}", className="text-muted d-block") if published else None
+
+
+def _newest_published(rows: list[dict[str, Any]]) -> Any:
+    """The newest ``leaderboard_publish_date`` the rows carry: a board's date, never the date of the file."""
+    dates = [str(row["leaderboard_publish_date"]) for row in rows if row.get("leaderboard_publish_date")]
+    return max(dates) if dates else None
+
+
+def _dropdown(options: list[tuple[str, str]], value: str, **kwargs: Any) -> dcc.Dropdown:
+    return dcc.Dropdown(options=[{"label": label, "value": option} for option, label in options], value=value, clearable=False, **kwargs)
+
+
+# --- the LLM table ---------------------------------------------------------------------------------------
+
+
+def _arena_overall(model: dict[str, Any]) -> dict[str, Any] | None:
+    """The model's place on the Arena's general board, or None when it has none."""
+    overall = (model.get("arena") or {}).get("overall")
+    return overall if isinstance(overall, dict) else None
+
+
+def _arena_rating(model: dict[str, Any]) -> Any:
+    """The model's rating on the general board, or None when it has none."""
+    overall = _arena_overall(model)
+    return overall.get("rating") if overall else None
+
+
+def _filter_models(models: list[dict[str, Any]], search: str | None, filter_open: str | None = "all") -> list[dict[str, Any]]:
+    """The rows that match the search box (name and creator) and the open-weights filter."""
+    if filter_open == "open":
+        models = [model for model in models if model.get("open_weights")]
+    elif filter_open == "proprietary":
+        models = [model for model in models if not model.get("open_weights")]
+    return filter_content((search or "").strip(), models, ["name", "creator"])
+
+
+def _sort_number(model: dict[str, Any], sort_by: str) -> float | tuple[float, float] | None:
+    """What a sort orders by: the field itself, the Arena rating with its votes, or a date as a number (``2026-10`` is ``20261000``)."""
+    if sort_by == "arena":
+        overall = _arena_overall(model) or {}
+        return None if overall.get("rating") is None else (float(overall["rating"]), float(overall.get("votes") or 0))
+    if sort_by == "release_date":
+        digits = _NON_DIGIT.sub("", str(model.get("release_date") or "")[:10])
+        return float(digits.ljust(8, "0")) if digits else None
+    value = model.get(sort_by)
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _sort_models(models: list[dict[str, Any]], sort_by: str | None) -> list[dict[str, Any]]:
+    """The rows by the sort in force.
+
+    Alphabetical first, so a tie keeps the name order (the sort is stable). A row without the field comes last,
+    whatever the sort. An unknown sort is the default one.
+    """
+    ordered = sorted(models, key=lambda model: str(model.get("name") or "").lower())
+    sort_by = sort_by if sort_by in _SORT_VALUES else "intelligence_index"
+    if sort_by == "name":
+        return ordered
+    sign = 1 if sort_by in _ASCENDING_SORTS else -1
+
+    def key(model: dict[str, Any]) -> tuple[int, float, float]:
+        number = _sort_number(model, sort_by)
+        if number is None:
+            return (1, 0.0, 0.0)
+        return (0, sign * number[0], sign * number[1]) if isinstance(number, tuple) else (0, sign * number, 0.0)
+
+    return sorted(ordered, key=key)
+
+
+def _index_cell(value: Any) -> html.Td:
+    """The Intelligence Index in bold, or the dash when the model has none."""
+    if value is None:
+        return html.Td("—", style=_MUTED_CELL)
+    return html.Td(html.Span(_fmt_number(value, 1), className="fw-bold"), style={"textAlign": "center", **_CELL_STYLE}, title="Índice de Inteligencia de Artificial Analysis")
+
+
+def _arena_cell(model: dict[str, Any]) -> html.Td:
+    """The Arena rating of the general board in bold, with its votes under it, or the dash."""
+    overall = _arena_overall(model)
+    if not overall or overall.get("rating") is None:
+        return html.Td("—", style=_MUTED_CELL)
+    lines: list[Any] = [html.Span(_fmt_number(overall["rating"]), className="fw-bold")]
+    if overall.get("votes") is not None:
+        lines += [html.Br(), html.Small(f"{_fmt_number(overall['votes'])} votos", className="text-muted", style={"whiteSpace": "nowrap"})]
+    return html.Td(lines, style={"textAlign": "center", **_CELL_STYLE}, title="Puntuación ELO en la clasificación general de la arena de LMArena")
+
+
+def _price_cell(value: Any, title: str = "USD por millón de tokens") -> html.Td:
+    return html.Td(_fmt_price(value) if value is not None else "—", style={"textAlign": "end", **_CELL_STYLE}, title=title)
+
+
+def _rating_cell(category: dict[str, Any] | None) -> html.Td:
+    """A board's rating in bold, or the dash when the model is not on that board."""
+    rating = (category or {}).get("rating")
+    if rating is None:
+        return html.Td("—", style=_MUTED_CELL)
+    return html.Td(html.Span(_fmt_number(rating), className="fw-bold"), style={"textAlign": "center", **_CELL_STYLE})
+
+
+def _build_llm_leaderboard_table(models: list[dict[str, Any]]) -> html.Div:
+    """The table of the rows given, already filtered and sorted: each numbered by its place in the view."""
     rows: list[html.Tr] = []
-    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
-    for item in scores[:limit]:
-        rank = item.get("rank")
-        badge = medals.get(rank, str(rank)) if rank is not None else ""
+    for position, model in enumerate(models, start=1):
+        open_weights = bool(model.get("open_weights"))
         rows.append(
             html.Tr(
                 [
-                    html.Td(badge, className="text-end fw-bold"),
-                    html.Td(item.get("model", "—")),
-                    html.Td(_fmt_score(item.get("mt_bench")), className="text-end"),
-                    html.Td(_fmt_score(item.get("mmlu")), className="text-end"),
-                    html.Td(item.get("organization", "—")),
-                    html.Td(item.get("license", "—")),
-                ]
-            )
-        )
-
-    return html.Div(
-        dbc.Table(
-            [header, *rows],
-            bordered=True,
-            hover=True,
-            responsive=True,
-            size="sm",
-            className="align-middle",
-        ),
-        style={"maxHeight": "60vh", "overflowY": "auto"},
-    )
-
-
-def _build_pricing_table(pricing: list[dict[str, Any]], limit: int = 100) -> html.Div:
-    """Build a styled table of provider model pricing (top ``limit`` by input cost)."""
-    sorted_pricing = sorted(
-        pricing,
-        key=lambda m: (m.get("input_cents_per_million_tokens") is None, m.get("input_cents_per_million_tokens") or 0),
-    )
-    header = html.Tr(
-        [
-            html.Th("Modelo"),
-            html.Th("Proveedor"),
-            html.Th("Entrada $/M tok", className="text-end"),
-            html.Th("Salida $/M tok", className="text-end"),
-            html.Th("Ctx. máx.", className="text-end"),
-            html.Th("Modalidades"),
-        ],
-        className="table-light",
-    )
-    rows: list[html.Tr] = []
-    for item in sorted_pricing[:limit]:
-        in_price = item.get("input_cents_per_million_tokens")
-        out_price = item.get("output_cents_per_million_tokens")
-        max_ctx = (item.get("max_input_tokens") or 0) + (item.get("max_output_tokens") or 0)
-        modalities = ", ".join(sorted(set((item.get("input_modalities") or []) + (item.get("output_modalities") or [])))) or "—"
-        rows.append(
-            html.Tr(
-                [
-                    html.Td(item.get("model", "—")),
-                    html.Td(item.get("provider", "—")),
-                    html.Td(f"${in_price / 100:.2f}" if isinstance(in_price, (int, float)) else "—", className="text-end"),
-                    html.Td(f"${out_price / 100:.2f}" if isinstance(out_price, (int, float)) else "—", className="text-end"),
-                    html.Td(f"{max_ctx:,}" if max_ctx else "—", className="text-end"),
-                    html.Td(modalities),
-                ]
-            )
-        )
-
-    return html.Div(
-        dbc.Table(
-            [header, *rows],
-            bordered=True,
-            hover=True,
-            responsive=True,
-            size="sm",
-            className="align-middle",
-        ),
-        style={"maxHeight": "60vh", "overflowY": "auto"},
-    )
-
-
-def _render_community_leaderboard_section() -> html.Div:
-    """Render the community LLM leaderboard (scores + pricing sub-tabs)."""
-    data = _load_community_leaderboard()
-    if not data:
-        return html.Div(
-            [
-                html.H4("🌐 Ranking comunitario de LLM", className="mb-1", style={"fontWeight": "700"}),
-                html.Div(
-                    [
-                        icon("database", "me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
-                        html.H5("Aún no hay datos de benchmarks", className="mt-2"),
-                        html.P(
-                            [
-                                "Ejecuta el ETL para rellenarlo: ",
-                                html.Code("uv run python -m src.etl.benchmarks.llm_leaderboard_etl", className="text-primary"),
-                            ],
-                            className="text-muted mb-0",
-                        ),
-                    ],
-                    className="text-center p-5",
-                ),
-            ],
-            className="p-3",
-        )
-
-    scores = data.get("scores", [])
-    pricing = data.get("pricing", [])
-    fetched_at = data.get("fetched_at", "—")
-    source_file = data.get("scores_source_file", "—")
-
-    summary_cards = dbc.Row(
-        [
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6(f"{len(scores)}", className="mb-0 text-primary"), html.Small("Modelos con puntuación", className="text-muted")]), className="text-center shadow-sm"), width=4),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6(f"{len(pricing)}", className="mb-0 text-success"), html.Small("Modelos con precio", className="text-muted")]), className="text-center shadow-sm"), width=4),
-            dbc.Col(
-                dbc.Card(
-                    dbc.CardBody(
-                        [
-                            html.H6(source_file.split("_")[-1].replace(".csv", "") if source_file.endswith(".csv") else "—", className="mb-0 text-info"),
-                            html.Small("Copia de las puntuaciones", className="text-muted"),
-                        ]
+                    html.Td(str(position), style=_MUTED_CELL),
+                    html.Td(model.get("name") or "—", style={"fontWeight": "600", **_CELL_STYLE}),
+                    html.Td(_creator_name(model), style={**_CELL_STYLE}, className="text-muted"),
+                    html.Td(
+                        html.Span("Abiertos" if open_weights else "Propietario", className="badge bg-success" if open_weights else "badge bg-secondary", style={"fontSize": "0.7rem"}),
+                        style={"textAlign": "center"},
                     ),
-                    className="text-center shadow-sm",
-                ),
-                width=4,
-            ),
+                    _index_cell(model.get("intelligence_index")),
+                    _arena_cell(model),
+                    _price_cell(model.get("price_input_per_1m")),
+                    _price_cell(model.get("price_output_per_1m")),
+                    html.Td(_fmt_tokens(model.get("context_length")), style={"textAlign": "end", **_CELL_STYLE}),
+                    html.Td(_fmt_day(model.get("release_date")), style={"textAlign": "end", **_CELL_STYLE}),
+                ]
+            )
+        )
+    return _table(LLM_HEADERS, rows)
+
+
+def _build_llm_leaderboard_body(leaderboard: dict[str, Any], search: str | None = "", sort_by: str | None = "intelligence_index", filter_open: str | None = "all") -> list[Any]:
+    """What goes under the controls: the count, the table of the top ``LLM_TABLE_LIMIT`` by the sort in force (or why
+    there is none) and the credits. The layout draws the first page with it and the callback redraws it."""
+    models = _sort_models(_filter_models(leaderboard.get("models") or [], search, filter_open or "all"), sort_by or "intelligence_index")
+    if not models:
+        return [html.Div("Ningún modelo coincide con el filtro actual.", className="text-muted p-3"), _credits(_llm_credits_line())]
+    shown = models[:LLM_TABLE_LIMIT]
+    count = f"Mostrando {len(shown)} de {_count_models(len(models))}" if len(models) > len(shown) else _count_models(len(models))
+    return [html.Small(count, className="text-muted d-block mb-1"), _build_llm_leaderboard_table(shown), _credits(_llm_credits_line())]
+
+
+def _build_llm_cards(models: list[dict[str, Any]]) -> dbc.Row:
+    """Six cards over the whole file: how many models, how many scored, open and proprietary, and the best of each board."""
+    scored = [model for model in models if model.get("intelligence_index") is not None]
+    on_arena = [model for model in models if _arena_rating(model) is not None]
+    open_count = sum(1 for model in models if model.get("open_weights"))
+    best_index = max(scored, key=lambda model: model["intelligence_index"]) if scored else None
+    best_arena = max(on_arena, key=_arena_rating) if on_arena else None
+    return dbc.Row(
+        [
+            _count_card("Modelos en total", len(models), "#6f42c1"),
+            _count_card("Con puntuación", len(scored), "#007bff"),
+            _count_card("Pesos abiertos", open_count, "#28a745"),
+            _count_card("Propietarios", len(models) - open_count, "#6c757d"),
+            _model_card("Mejor inteligencia", best_index.get("name") if best_index else None, _fmt_number(best_index["intelligence_index"], 1) if best_index else None),
+            _model_card("Mejor en Arena", best_arena.get("name") if best_arena else None, _fmt_number(_arena_rating(best_arena)) if best_arena else None),
         ],
         className="mb-3",
     )
 
-    tabs = [
-        dbc.Tab(label="🏆 Puntuaciones MT-bench / MMLU", tab_id="community-scores", children=[summary_cards, _build_scores_table(scores)]),
-        dbc.Tab(label="💵 Precios por proveedor", tab_id="community-pricing", children=[_build_pricing_table(pricing)]),
-    ]
 
+def _render_llm_leaderboard_section(leaderboard: dict[str, Any] | None = None) -> html.Div:
+    """The LLM table: the cards over the whole file, the controls (always in the page) and the view under them."""
+    leaderboard = _load_leaderboard() if leaderboard is None else leaderboard
+    models = leaderboard.get("models") or []
+    if not models:
+        return _render_no_data("🤖 Ranking de LLM")
+    controls = dbc.Row(
+        [
+            dbc.Col(create_search_input(LEADERBOARD_SEARCH_ID, placeholder="Buscar en el ranking…", clear_button=False, debounce=LEADERBOARD_SEARCH_DEBOUNCE_MS), md=4),
+            dbc.Col(_dropdown(LLM_SORT_OPTIONS, "intelligence_index", id=LEADERBOARD_SORT_ID, className="mb-3"), md=4),
+            dbc.Col(_dropdown(LLM_FILTER_OPTIONS, "all", id=LEADERBOARD_FILTER_ID, className="mb-3"), md=4),
+        ],
+        className="mb-2",
+    )
+    return html.Div([_build_llm_cards(models), controls, html.Div(_build_llm_leaderboard_body(leaderboard), id=LEADERBOARD_BODY_ID)])
+
+
+# --- the image arena ------------------------------------------------------------------------------------
+
+
+def _image_board_rows(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The board by its own order: the place first, then the votes."""
+    return sorted(models, key=lambda model: (model.get("rank") is None, model.get("rank") or 0, -(model.get("votes") or 0), str(model.get("model_name") or "")))
+
+
+def _build_arena_image_table(models: list[dict[str, Any]]) -> html.Div:
+    """The image board: ``#, Modelo, Organización, Licencia, Arena ELO, Votos``, and ``Precio por imagen`` where a price is known."""
+    models = _image_board_rows(models)
+    show_price = any(model.get("price_per_image") is not None for model in models)
+    rows: list[html.Tr] = []
+    for model in models:
+        cells: list[html.Td] = [
+            html.Td(_place(model.get("rank")), style=_MUTED_CELL),
+            html.Td(model.get("model_name") or "—", style={"fontWeight": "600", **_CELL_STYLE}),
+            _text_cell(model.get("organization")),
+            html.Td(_license_name(model.get("license")), className="text-muted", style=_CELL_STYLE),
+            _rating_cell(model),
+            html.Td(_fmt_number(model.get("votes")) if model.get("votes") is not None else "—", style={"textAlign": "end", **_CELL_STYLE}),
+        ]
+        if show_price:
+            cells.append(_price_cell(model.get("price_per_image"), "USD por imagen"))
+        rows.append(html.Tr(cells))
+    return _table(["#", "Modelo", "Organización", "Licencia", "Arena ELO", "Votos"] + (["Precio por imagen"] if show_price else []), rows)
+
+
+def _render_arena_image_section(data: dict[str, Any] | None = None) -> html.Div:
+    """LMArena's text-to-image arena, with the leader, the price of an image where OpenRouter has one, and what the arena is not."""
+    data = _load_arena_image() if data is None else data
+    models = _image_board_rows(data.get("models") or [])
+    if not models:
+        return _render_no_data("🎨 Arena de imagen")
+    leader = models[0]
+    with_price = sum(1 for model in models if model.get("price_per_image") is not None)
+    cards = dbc.Row(
+        [
+            _count_card("Modelos en total", len(models), "#6f42c1", "col-md-4 col-12"),
+            _model_card("Líder de la arena", leader.get("model_name"), f"ELO {_fmt_number(leader.get('rating'))}", "col-md-4 col-12"),
+            _count_card("Con precio por imagen", with_price, "#28a745", "col-md-4 col-12"),
+        ],
+        className="mb-3",
+    )
+    header = html.Div(
+        [
+            html.H5("🎨 Arena de imagen", className="mb-1", style={"fontWeight": "700"}),
+            html.P("Puntuación ELO de la arena de texto a imagen de LMArena: qué modelo prefieren los votos.", className="mb-1 text-muted", style={"fontSize": "0.85rem"}),
+            _published_line(_newest_published(models)),
+        ],
+        className="mb-3",
+    )
+    no_ranking = html.Small(
+        "No hay clasificación de calidad ni de alineación: la arena solo ordena los modelos por las preferencias de los votos.", className="text-muted d-block mt-2", style={"fontSize": "0.8rem"}
+    )
+    return html.Div([header, cards, _build_arena_image_table(models), no_ranking, _credits(_arena_image_credits_line())])
+
+
+def _render_model_leaderboard_section() -> html.Div:
+    """The top-level tab: the LLM table and the image arena under two subtabs."""
+    leaderboard = _load_leaderboard()
+    header: list[Any] = [
+        html.H4("📊 Ranking de modelos", className="mb-1", style={"fontWeight": "700"}),
+        html.P("Inteligencia, arena, precios, contexto y lanzamiento de los modelos de texto que enruta OpenRouter.", className="text-muted mb-1", style={"fontSize": "0.9rem"}),
+    ]
+    if leaderboard.get("models") and leaderboard.get("fetched_at"):
+        header.append(html.Small(f"Última actualización: {_fmt_day(leaderboard['fetched_at'])}", className="text-muted d-block"))
     return html.Div(
         [
-            html.Div(
+            html.Div(header, className="mb-3"),
+            dbc.Tabs(
                 [
-                    html.H4("🌐 Ranking comunitario de LLM", className="mb-1", style={"fontWeight": "700"}),
-                    html.P(
-                        [
-                            "Puntuaciones de LMArena (MT-bench, MMLU) y precios y capacidades por proveedor. ",
-                            html.Small(f"Última actualización: {fetched_at[:10]}", className="text-muted"),
-                        ],
-                        className="text-muted mb-3",
-                        style={"fontSize": "0.9rem"},
-                    ),
-                ]
+                    dbc.Tab(label="🤖 Ranking de LLM", tab_id="leaderboard-llm", children=[_render_llm_leaderboard_section(leaderboard)]),
+                    dbc.Tab(label="🎨 Arena de imagen", tab_id="leaderboard-image", children=[_render_arena_image_section()]),
+                ],
+                id=LEADERBOARD_CATEGORY_TABS,
+                active_tab="leaderboard-llm",
+                className="mb-3",
             ),
-            dbc.Tabs(tabs, id="community-leaderboard-tabs", active_tab="community-scores", className="nav-justified"),
         ]
     )
+
+
+# ═══════════════════════════════════════════════════════════════
+# Community LLM Leaderboard (the LMArena text boards)
+# ═══════════════════════════════════════════════════════════════
+
+ARENA_HEADERS = ["#", "Modelo", "Organización", "Licencia", "Arena", "Votos", "Programación", "Matemáticas"]
+
+
+def _category(entry: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """The entry's row on one board (``overall``, ``coding``, ``math``), or None when it is not on it."""
+    category = (entry.get("categories") or {}).get(name)
+    return category if isinstance(category, dict) else None
+
+
+def _arena_rows(scores: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The entries of the general board by their place, then the ones only a category board lists, by name."""
+    return sorted(scores, key=lambda entry: (entry.get("rank") is None, entry.get("rank") or 0, str(entry.get("model") or "")))
+
+
+def _build_arena_table(scores: list[dict[str, Any]]) -> html.Div:
+    """The Arena table: the general board, and the coding and math rating of each model that is on those boards."""
+    rows: list[html.Tr] = []
+    for entry in _arena_rows(scores):
+        overall = _category(entry, "overall") or {}
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(_place(entry.get("rank")), style=_MUTED_CELL),
+                    html.Td(entry.get("model") or "—", style={"fontWeight": "600", **_CELL_STYLE}),
+                    _text_cell(entry.get("organization")),
+                    html.Td(_license_name(entry.get("license")), className="text-muted", style=_CELL_STYLE),
+                    _rating_cell(overall),
+                    html.Td(_fmt_number(overall["votes"]) if overall.get("votes") is not None else "—", style={"textAlign": "end", **_CELL_STYLE}),
+                    _rating_cell(_category(entry, "coding")),
+                    _rating_cell(_category(entry, "math")),
+                ]
+            )
+        )
+    return _table(ARENA_HEADERS, rows)
+
+
+def _render_community_leaderboard_section(data: dict[str, Any] | None = None) -> html.Div:
+    """The community section: LMArena's text boards from the live dataset, with the date the board was published."""
+    data = _load_community_leaderboard() if data is None else data
+    scores = _arena_rows(data.get("scores") or [])
+    if not scores:
+        return _render_no_data("🌐 Ranking comunitario de LLM")
+
+    on_overall = sum(1 for entry in scores if entry.get("rank") is not None)
+    board_size = data.get("board_size")
+    cards = dbc.Row(
+        [
+            _count_card("Modelos en la tabla", len(scores), "#6f42c1", "col-md-4 col-6"),
+            _count_card("En la clasificación general", f"{on_overall} de {board_size}" if board_size else str(on_overall), "#28a745", "col-md-4 col-6"),
+            _count_card("Con modelo en OpenRouter", sum(1 for entry in scores if entry.get("openrouter_id")), "#007bff", "col-md-4 col-6"),
+        ],
+        className="mb-3",
+    )
+    header = html.Div(
+        [
+            html.H4("🌐 Ranking comunitario de LLM", className="mb-1", style={"fontWeight": "700"}),
+            html.P("Clasificación de LMArena por los votos de la arena: general, programación y matemáticas.", className="mb-1 text-muted", style={"fontSize": "0.9rem"}),
+            _published_line(_newest_published(scores)),
+        ],
+        className="mb-3",
+    )
+    return html.Div([header, cards, _build_arena_table(scores), _credits(_community_credits_line())])
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -1395,7 +1296,7 @@ def _render_openrouter_new_models_section() -> html.Div:
 
 def render_benchmarks_tab() -> html.Div:
     """Render the full benchmarks tab with top-level source tabs."""
-    # Top-level tabs: Community Leaderboard | LiveBench | New Models | BridgeBench | Artificial Analysis
+    # Top-level tabs: Community Leaderboard | LiveBench | New Models | BridgeBench | Model Leaderboard
     top_tabs = [
         dbc.Tab(
             label="🌐 Ranking comunitario",
@@ -1418,9 +1319,9 @@ def render_benchmarks_tab() -> html.Div:
             children=[_render_bridgebench_section()],
         ),
         dbc.Tab(
-            label="📊 Artificial Analysis",
-            tab_id="benchmarks-artificial-analysis",
-            children=[_render_artificial_analysis_section()],
+            label="📊 Ranking de modelos",
+            tab_id="benchmarks-model-leaderboard",
+            children=[_render_model_leaderboard_section()],
         ),
     ]
 
@@ -1438,20 +1339,21 @@ def render_benchmarks_tab() -> html.Div:
 
 
 def register_benchmarks_callbacks(app):
-    """Register callbacks for the benchmarks tab."""
+    """Register the callbacks of the benchmarks tab: the view of the model leaderboard (one callback, one output)."""
 
     @app.callback(
-        Output("aa-llm-table-container", "children"),
-        Input("aa-llm-filter-open", "value"),
-        Input("aa-llm-sort-by", "value"),
+        Output(LEADERBOARD_BODY_ID, "children"),
+        Input(LEADERBOARD_SEARCH_ID, "value"),
+        Input(LEADERBOARD_SORT_ID, "value"),
+        Input(LEADERBOARD_FILTER_ID, "value"),
         prevent_initial_call=True,
     )
-    def update_aa_llm_table(filter_open, sort_by):
-        """Re-render the AA LLM leaderboard with the chosen filter and sort."""
+    def update_llm_leaderboard(search, sort_by, filter_open):
+        """Draw the leaderboard's table by the search, the sort and the filter in force."""
         try:
-            models, _ = _load_aa_data("artificial_analysis_llms.json")
-            if not models:
-                return dbc.Alert("No se cargaron datos de Artificial Analysis.", color="info")
-            return _build_aa_llm_table(models, filter_open=filter_open or "all", sort_by=sort_by or "intelligence_index")
+            leaderboard = _load_leaderboard()
+            if not leaderboard.get("models"):
+                return _render_no_data("🤖 Ranking de LLM")
+            return _build_llm_leaderboard_body(leaderboard, search=search, sort_by=sort_by, filter_open=filter_open)
         except Exception as e:
             return dbc.Alert(f"Error al actualizar el ranking: {e}", color="danger")
