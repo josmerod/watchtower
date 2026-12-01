@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 
 from src.etl.news.valencia_events.dates import iso, parse_moment
-from src.etl.news.valencia_events.http import fetch_page
+from src.etl.news.valencia_events.http import fetch_page, or_page_changed
 from src.etl.news.valencia_events.jsonld import iter_jsonld_items, jsonld_is_online, jsonld_location, jsonld_offers, jsonld_venue
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record, clock_text
 from src.utils.text import html_to_text
@@ -119,6 +119,6 @@ def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the Tech category search once and return the València meetups."""
     log = logger or logging.getLogger(__name__)
     log.info(f"Fetching technology meetups from {FIND_URL}")
-    records = parse(fetch_page(FIND_URL))
+    records = or_page_changed(parse(fetch_page(FIND_URL)), FIND_URL, "JSON-LD Event")
     log.info(f"Retrieved {len(records)} technology meetups from Meetup")
     return records

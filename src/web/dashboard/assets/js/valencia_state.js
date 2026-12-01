@@ -17,12 +17,13 @@
  * notice, and moves the baseline of this page, which removes the pills.
  *
  * What the user chose for the tab and did not ask to forget (the switch of the
- * permanent offers, "Mostrar ofertas permanentes") lives in localStorage too
- * ("wt_valencia_prefs", a JSON object). The tab always renders with its opening
- * state; when the tab is rendered and something remembered differs from it, the
- * script hands the whole object over ONCE through the store #valencia-prefs, and
- * the controller renders the remembered state in one call. The script writes the
- * object when the user moves a control, never when the server does.
+ * permanent offers, "Mostrar ofertas permanentes", and the page size, "Por
+ * página") lives in localStorage too ("wt_valencia_prefs", a JSON object). The
+ * tab always renders with its opening state; when the tab is rendered and
+ * something remembered differs from it, the script hands the whole object over
+ * ONCE through the store #valencia-prefs, and the controller renders the
+ * remembered state in one call. The script writes the object when the user
+ * moves a control, never when the server does.
  *
  * Purely client-side glue; re-applied after Dash re-renders (tab switches,
  * filters, pagination) through a debounced MutationObserver on the tab
@@ -36,6 +37,8 @@
   var PREFS_STORE_ID = "valencia-prefs";
   var MARK_SEEN_ID = "valencia-mark-seen";
   var PERMANENT_ID = "valencia-show-permanent";
+  var PER_PAGE_ID = "valencia-per-page";
+  var DEFAULT_PER_PAGE = 25; // what the tab renders with; any other size is worth restoring
   var ROW_SEL = "[data-valencia-detected]";
   var BADGE_CLASS = "wt-valencia-new-badge";
   // The fill and the text are !important: the blanket rules of style.css are too, and an inline
@@ -120,23 +123,34 @@
     }
   }
 
-  // Only what differs from the opening state is worth a call: the tab renders the offers hidden.
+  // Only what differs from the opening state is worth a call: the tab renders the offers
+  // hidden and 25 per page. Both choices travel in one object, so one call restores both.
   function restorePrefs() {
     var prefs = readPrefs();
-    if (!prefs.show_permanent) return;
+    var data = {};
+    if (prefs.show_permanent === true) data.show_permanent = true;
+    var size = Number(prefs.per_page);
+    if (prefs.per_page !== undefined && isFinite(size) && size !== DEFAULT_PER_PAGE) data.per_page = size;
+    if (!Object.keys(data).length) return;
     var setProps = window.dash_clientside && window.dash_clientside.set_props;
     if (!setProps) return;
-    prefPushes += 1;
-    setProps(PREFS_STORE_ID, { data: { show_permanent: true, n: prefPushes } });
+    data.n = ++prefPushes; // a value the server has not seen yet, even when the choices repeat
+    setProps(PREFS_STORE_ID, { data: data });
   }
 
   // The user moved a control the tab remembers. "change" comes from the user only: the server
   // setting a prop through a callback does not fire it. The switch's checkbox carries a private
-  // id of its own, so it is found through the container that holds the tab's id.
+  // id of its own, so it is found through the container that holds the tab's id; the select of
+  // the page size carries the tab's id itself.
   function onPrefsChange(event) {
     var input = event.target;
-    if (!input || !input.closest || !input.closest("#" + PERMANENT_ID)) return;
-    writePrefs({ show_permanent: !!input.checked });
+    if (!input || !input.closest) return;
+    if (input.closest("#" + PERMANENT_ID)) {
+      writePrefs({ show_permanent: !!input.checked });
+    } else if (input.id === PER_PAGE_ID || input.closest("#" + PER_PAGE_ID)) {
+      var size = Number(input.value);
+      if (isFinite(size)) writePrefs({ per_page: size });
+    }
   }
 
   function makePill() {

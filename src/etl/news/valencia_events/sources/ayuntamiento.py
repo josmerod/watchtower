@@ -12,6 +12,8 @@ museums have a year-round entry. Those are dropped here — they would sit on
 every day of the calendar.
 
 A plain HTTP client gets the data (verified 2026-11-28: 200, 164 KB, 81 entries).
+The array is what tells "nothing published" (``[]``) from "the page changed"
+(no array, or one that no longer parses): only the first is reported as empty.
 """
 
 import json
@@ -21,7 +23,7 @@ from datetime import date, datetime
 from typing import Any
 
 from src.etl.news.valencia_events.dates import MADRID
-from src.etl.news.valencia_events.http import fetch_page
+from src.etl.news.valencia_events.http import PageChangedError, fetch_page
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
 
 AGENDA_URL = "https://www.valencia.es/cas/agenda-de-la-ciudad"
@@ -105,18 +107,25 @@ def parse(html: bytes) -> list[dict[str, Any]]:
         html: Raw body of the agenda page.
 
     Returns:
-        Raw records; empty when the page no longer embeds the array. The
+        Raw records; empty when the array is there and lists nothing. The
         programme entries are left out (see :func:`is_programme_container`); a
         facility open all year stays, flagged permanent by ``normalise_record``.
+
+    Raises:
+        PageChangedError: The page no longer embeds the ``eventosInicio`` array,
+            or it no longer parses. An empty array is not that: it is the
+            agenda saying nothing is published (T-219).
     """
     text = html.decode("utf-8", errors="replace")
     match = _EVENTS_RE.search(text)
     if not match:
-        return []
+        raise PageChangedError(AGENDA_URL, "eventosInicio array")
     try:
         entries = json.loads(match.group(1))
     except json.JSONDecodeError:
-        return []
+        raise PageChangedError(AGENDA_URL, "eventosInicio array") from None
+    if not isinstance(entries, list):
+        raise PageChangedError(AGENDA_URL, "eventosInicio array")
     records: list[dict[str, Any]] = []
     for entry in entries:
         if not isinstance(entry, dict):

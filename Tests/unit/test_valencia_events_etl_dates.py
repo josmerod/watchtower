@@ -14,8 +14,10 @@ import json
 from datetime import datetime
 
 import pytest
+import requests
 
 from src.config.settings import get_settings
+from src.etl.news.valencia_events import http
 from src.etl.news.valencia_events_etl import (
     ValenciaEvent,
     ValenciaEventsETL,
@@ -32,10 +34,12 @@ def _isolated_data_root(tmp_path, monkeypatch):
 
 
 class _BytesResponse:
-    """Minimal requests.Response stand-in carrying raw page bytes."""
+    """Minimal requests.Response stand-in carrying raw page bytes; a 200 the shared HTTP helper can read."""
 
     def __init__(self, content: bytes):
         self.content = content
+        self.status_code = 200
+        self.headers: dict = {}
 
     def raise_for_status(self):
         return None
@@ -330,13 +334,21 @@ def test_meetup_card_fallback_parses_time_datetime(monkeypatch):
     assert quedada["date_text"] == ""
 
 
-def test_meetup_returns_empty_on_total_failure(monkeypatch):
+def test_meetup_raises_on_total_failure_instead_of_reading_as_empty(monkeypatch):
+    """A dead network is a failure of the source (T-219): it used to come back as [] and read as "no events published"."""
     def _boom(url, **kw):
-        raise ConnectionError("network down")
+        raise requests.ConnectionError("network down")
 
     monkeypatch.setattr("src.etl.news.valencia_events_etl.requests.get", _boom)
     etl = ValenciaEventsETL()
-    assert etl.get_meetup_events() == []
+    with pytest.raises(requests.ConnectionError, match="network down"):
+        etl.get_meetup_events()
+
+
+def test_a_visitvalencia_page_without_its_cards_is_a_changed_page(monkeypatch):
+    monkeypatch.setattr("src.etl.news.valencia_events_etl.requests.get", lambda url, **kw: _BytesResponse(b"<html><body><h1>En obras</h1></body></html>"))
+    with pytest.raises(http.PageChangedError):
+        ValenciaEventsETL().get_valencia_events(f"{_YEAR}-08")
 
 
 # ---------------------------------------------------------------------------

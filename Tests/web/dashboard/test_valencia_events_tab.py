@@ -222,6 +222,7 @@ def test_the_layout_has_every_control_and_its_labels_are_spanish() -> None:
         vet.RANGE_ROW_ID,
         vet.CATEGORY_ID,
         vet.ZONE_ID,
+        vet.SOURCE_ID,
         vet.FREE_ID,
         vet.ONLY_NEW_ID,
         vet.ONGOING_ID,
@@ -244,7 +245,7 @@ def test_the_layout_has_every_control_and_its_labels_are_spanish() -> None:
     ):
         assert comp_id in ids, comp_id
     texts = _texts(layout)
-    for label in ("Valencia Events", "Buscar", "Cuándo", "Orden", "Por página", "Desde", "Hasta", "Categoría", "Zona", "Limpiar filtros", "Solo gratis", "Solo los nuevos desde mi última visita", "Incluir lo que ya ha empezado", "Mostrar ofertas permanentes", "Marcar como vistos"):
+    for label in ("Valencia Events", "Buscar", "Cuándo", "Orden", "Por página", "Desde", "Hasta", "Categoría", "Zona", "Fuente", "Limpiar filtros", "Solo gratis", "Solo los nuevos desde mi última visita", "Incluir lo que ya ha empezado", "Mostrar ofertas permanentes", "Marcar como vistos"):
         assert label in texts, label
     assert _find(layout, vet.SEARCH_ID)["placeholder"] == "Nombre, lugar, categoría… (vale sin tildes)"
     for option in ("Próximos 7 días", "Hoy", "Este fin de semana", "Esta semana", "Este mes", "Rango personalizado", "Todas las fechas"):
@@ -383,11 +384,51 @@ def test_the_status_line_names_the_agendas_that_did_not_answer(monkeypatch: pyte
         monkeypatch.setattr(vet, "load_sources_status", lambda: {"updated_at": "2026-11-28T06:24:10+01:00", "events": 522, "sources": list(sources)})
 
     _status({"label": "Ajuntament", "status": "ok"}, {"label": "Filmoteca", "status": "failed"})
-    assert _flat(vet._source_status_note()) == ["1 de 2 agendas respondieron · datos del sáb 28/11/2026 · 06:24", " · ", "sin datos de: Filmoteca"]
+    assert _flat(vet._source_status_note()) == ["1 de 2 agendas respondieron · datos del sáb 28/11/2026 · 06:24", " · ", "no se pudo leer: ", "Filmoteca"]
     _status({"label": "Ajuntament", "status": "ok"})
     assert _flat(vet._source_status_note()) == ["1 de 1 agendas respondieron · datos del sáb 28/11/2026 · 06:24"]
     monkeypatch.setattr(vet, "load_sources_status", lambda: {})
     assert vet._source_status_note() == ""
+
+
+def test_the_status_line_tells_a_refused_or_changed_page_from_nothing_published(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ETL says which is which since T-219: the line repeats it, and the detail of the source is the tooltip."""
+    changed = "https://filmoteca.example.invalid/programacion answered but showed no div.actividad: the page changed, or lists nothing"
+    monkeypatch.setattr(
+        vet,
+        "load_sources_status",
+        lambda: {
+            "updated_at": "2026-11-28T06:24:10+01:00",
+            "sources": [
+                {"label": "Ajuntament", "status": "ok", "detail": ""},
+                {"label": "Filmoteca", "status": "failed", "detail": changed},
+                {"label": "Meetup", "status": "blocked", "detail": "HTTP 403 from www.meetup.com: https://www.meetup.com/es-ES/find/"},
+                {"label": "IVAM", "status": "empty", "detail": "answered with its listing intact and no event (nothing published)"},
+                {"label": "Viejo", "status": ""},
+            ],
+        },
+    )
+
+    note = vet._source_status_note()
+    assert _flat(note) == [
+        "2 de 5 agendas respondieron · datos del sáb 28/11/2026 · 06:24",  # an agenda with nothing published answered all the same
+        " · ",
+        "no se pudo leer: ",
+        "Filmoteca",
+        " · ",
+        "rechazó la petición: ",
+        "Meetup",
+        " · ",
+        "sin datos de: ",
+        "Viejo",
+        " · ",
+        "sin eventos publicados: ",
+        "IVAM",
+    ]
+    # The detail of the ETL is the tooltip of its agenda, in the order of the groups.
+    assert [props["title"] for props in _walk(note) if "title" in props] == [changed, "HTTP 403 from www.meetup.com: https://www.meetup.com/es-ES/find/", "answered with its listing intact and no event (nothing published)"]
+    warned = [props.get("className") for props in _walk(note) if isinstance(props.get("className"), str) and props["className"].startswith("text-")]
+    assert warned == ["text-warning", "text-warning", "text-warning", "text-muted"]  # nothing published is no warning
 
 
 def test_the_ics_export_button_counts_what_starts_today_or_later() -> None:
@@ -502,6 +543,68 @@ def test_category_zone_and_solo_gratis_narrow_the_list() -> None:
     assert _under(category="música", free_only=True, zone="Ciutat Vella") == set()
 
 
+# --- the source dropdown (T-219, finding 2) -------------------------------------------------------------
+
+
+SOURCED = [
+    _event("Concierto", 0, source="larambleta.com", metadata={"source_label": "La Rambleta"}),
+    _event("Taller", 1, source="ivam.es", metadata={"source_label": "IVAM"}),
+    _event("Cine", 2, source="ivam.es", metadata={"source_label": "IVAM"}),
+    _event("Sin etiqueta", 3, source="otro.example"),
+    _event("Terminado", -1, source="ivam.es", metadata={"source_label": "IVAM"}),
+    _event("Museo permanente", -40, last_day=300, source="ivam.es", metadata={"source_label": "IVAM"}, is_permanent=True),
+]
+
+
+@pytest.fixture
+def sourced(monkeypatch: pytest.MonkeyPatch) -> dash.Dash:
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in SOURCED])
+    return _app()
+
+
+def test_fuente_lists_every_source_with_the_count_of_what_is_still_on() -> None:
+    live = vet._live_events(SOURCED, NOW)
+    assert _pairs(vet._source_options(live)) == [("Todas las fuentes", "all"), ("IVAM (2)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example")]
+    # The offers count when they are shown, as in the other two selects.
+    assert ("IVAM (3)", "ivam.es") in _pairs(vet._source_options(vet._live_events(SOURCED, NOW, include_permanent=True)))
+    assert vet._source_label({"source": "lesarts.com"}) == "lesarts.com"  # a record without its label: the key stands
+    assert vet._source_label({"source": "lesarts.com", "metadata": {"source_label": "Palau de les Arts"}}) == "Palau de les Arts"
+    layout = vet.render_valencia_events_tab()
+    # One option per key: the label most of its records carry (one fixture record says "Ajuntament").
+    assert _find(layout, vet.SOURCE_ID)["value"] == "all" and _options(layout, vet.SOURCE_ID) == [("Todas las fuentes", "all"), ("fixture (11)", "fixture")]
+
+
+def test_fuente_keeps_the_events_of_one_source() -> None:
+    assert _titles(vet.apply_filters(SOURCED, now=NOW, period="all", source="ivam.es")) == ["Taller", "Cine"]
+    assert _titles(vet.apply_filters(SOURCED, now=NOW, period="all", source="larambleta.com")) == ["Concierto"]
+    assert _titles(vet.apply_filters(SOURCED, now=NOW, period="all", source="nobody.example")) == []
+    assert len(vet.apply_filters(SOURCED, now=NOW, period="all", source="all")) == 4
+    # With the other filters, and with the offers shown (what began earlier needs "ongoing", as always).
+    assert _titles(vet.apply_filters(SOURCED, now=NOW, period="all", source="ivam.es", include_permanent=True, include_ongoing=True)) == ["Taller", "Cine", "Museo permanente"]
+    assert _titles(vet.apply_filters(SOURCED, now=NOW, period="today", source="ivam.es")) == []
+
+
+def test_fuente_is_a_filter_the_controller_reads_and_limpiar_resets(sourced: dash.Dash) -> None:
+    answer = _drive(sourced, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: "ivam.es"})
+
+    assert _listed(_table(answer)) == ["Taller", "Cine"] and _count(answer) == "2 eventos · 0 gratis"
+    assert _prop(answer, vet.SOURCE_ID, "value") is None  # the browser holds what the user chose
+    cleared = _drive(sourced, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: "ivam.es"}, clicks={CLEAR: 1}, changed=f"{CLEAR}.n_clicks")
+    assert _prop(cleared, vet.SOURCE_ID, "value") == "all" and _listed(_table(cleared)) == ["Concierto", "Taller", "Cine", "Sin etiqueta"]
+    # The preferences store sets the switch and the page size, never the source: the filter stands.
+    restored = _drive(sourced, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: "ivam.es"}, prefs={"show_permanent": True, "per_page": 50, "n": 1}, changed=f"{vet.PREFS_ID}.data")
+    assert _prop(restored, vet.SOURCE_ID, "value") is None and _listed(_table(restored)) == ["Taller", "Cine"]  # within "all", the offer began 40 days ago: not in the window
+    assert ("IVAM (3)", "ivam.es") in _pairs(_prop(restored, vet.SOURCE_ID, "options"))  # the counts follow the switch
+    assert _prop(restored, vet.PER_PAGE_ID, "value") == 50
+
+
+def test_the_options_of_fuente_follow_the_switch(sourced: dash.Dash) -> None:
+    shown = _drive(sourced, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert ("IVAM (3)", "ivam.es") in _pairs(_prop(shown, vet.SOURCE_ID, "options"))
+    hidden = _drive(sourced, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert ("IVAM (2)", "ivam.es") in _pairs(_prop(hidden, vet.SOURCE_ID, "options"))
+
+
 def test_a_term_matches_without_accents_and_every_word_must_appear() -> None:
     found = lambda term: _titles(vet.apply_filters(EVENTS, now=NOW, period="all", term=term))  # noqa: E731
 
@@ -612,7 +715,7 @@ def test_sorting_leaves_the_input_alone() -> None:
 # --- the callbacks, as the browser calls them ---------------------------------------------------------
 
 SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL = vet.SEARCH_CLEAR_ID, vet.PREV_ID, vet.NEXT_ID, vet.CLEAR_ID, vet.SHOW_ALL_ID
-FILTERS = (vet.PERIOD_ID, vet.FROM_ID, vet.TO_ID, vet.CATEGORY_ID, vet.ZONE_ID, vet.FREE_ID, vet.ONLY_NEW_ID, vet.ONGOING_ID, vet.SORT_ID)
+FILTERS = (vet.PERIOD_ID, vet.FROM_ID, vet.TO_ID, vet.CATEGORY_ID, vet.ZONE_ID, vet.SOURCE_ID, vet.FREE_ID, vet.ONLY_NEW_ID, vet.ONGOING_ID, vet.SORT_ID)
 PREVIOUS = {"stamp": (NOW - timedelta(hours=3)).isoformat(), "n": 1}  # what valencia_state.js hands over
 EXTRAS = [_event(f"Extra {index}", 5) for index in range(30)]
 
@@ -835,6 +938,28 @@ def test_nothing_remembered_changes_nothing() -> None:
     assert answer == {}  # every output prevented: the tab stays as it was rendered
 
 
+def test_the_remembered_page_size_is_restored_in_the_same_call(paged: dash.Dash) -> None:
+    """The page size the user chose survives a reload (T-219, finding 5): the store carries it with the switch."""
+    both = _drive(paged, prefs={"show_permanent": True, "per_page": 50, "n": 2}, per_page=25, changed=f"{vet.PREFS_ID}.data")
+    assert both[vet.PER_PAGE_ID] == {"value": 50} and both[vet.SHOW_PERMANENT_ID] == {"value": [vet.PERMANENT_VALUE]}
+    assert _pager(both) == "Mostrando 1–37 de 37 · Página 1 de 1" and len(_rows(_table(both))) == 37
+    assert _cards(both[vet.STATS_ID]["children"])[0] == ("42", "Eventos próximos")  # 41 events still on and the offer
+
+    size_only = _drive(paged, prefs={"per_page": 100, "n": 1}, per_page=25, changed=f"{vet.PREFS_ID}.data")
+    assert size_only[vet.PER_PAGE_ID] == {"value": 100} and vet.SHOW_PERMANENT_ID not in size_only
+    assert _pager(size_only) == "Mostrando 1–37 de 37 · Página 1 de 1" and _cards(size_only[vet.STATS_ID]["children"])[0] == ("41", "Eventos próximos")
+    # The filters stand as they are, and the page is the first.
+    filtered = _drive(paged, controls={vet.SOURCE_ID: "fixture", vet.PERIOD_ID: "today"}, prefs={"per_page": 50, "n": 1}, page=3, changed=f"{vet.PREFS_ID}.data")
+    assert _listed(_table(filtered)) == _names("BAL") and filtered[vet.PAGE_STORE_ID] == {"data": 1} and vet.PERIOD_ID not in filtered
+
+
+def test_the_default_page_size_restores_nothing() -> None:
+    for prefs in ({"per_page": 25, "n": 1}, {"per_page": "de ninguna manera", "n": 2}, {"per_page": 7, "n": 3}):
+        assert vet._remembered(prefs) == {}, prefs
+        assert _drive(_app(), prefs=prefs, changed=f"{vet.PREFS_ID}.data") == {}, prefs
+    assert vet._remembered({"per_page": 50}) == {"per_page": 50} and vet._remembered({"per_page": "50"}) == {"per_page": 50}
+
+
 def test_a_switch_change_renders_the_offers_the_cards_and_the_options() -> None:
     app = _app()
     shown = _drive(app, controls={vet.ONGOING_ID: ["ongoing"]}, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value")
@@ -994,17 +1119,17 @@ def test_one_callback_per_output_and_none_at_loading() -> None:
     outputs = [output for cb in app._callback_list for output in (cb["output"][2:-2].split("...") if cb["output"].startswith("..") else [cb["output"]])]
 
     assert len(app._callback_list) == 2
-    assert len(outputs) == len(set(outputs)) == 23  # 20 of the controller and 3 of the notice
+    assert len(outputs) == len(set(outputs)) == 26  # 23 of the controller and 3 of the notice
     assert all(cb["prevent_initial_call"] for cb in app._callback_list)
 
 
 def test_the_script_and_the_tab_share_the_same_names() -> None:
     script = JS_PATH.read_text(encoding="utf-8")
 
-    for name in (vet.NEW_BOX_ID, vet.LAST_VISIT_ID, vet.MARK_SEEN_ID, vet.PREFS_ID, vet.SHOW_PERMANENT_ID):
+    for name in (vet.NEW_BOX_ID, vet.LAST_VISIT_ID, vet.MARK_SEEN_ID, vet.PREFS_ID, vet.SHOW_PERMANENT_ID, vet.PER_PAGE_ID):
         assert f'"{name}"' in script, name
     assert '"wt_valencia_last_visit"' in script  # where the browser keeps the previous visit
-    assert '"wt_valencia_prefs"' in script and "show_permanent" in script  # and what the user chose for the tab
+    assert '"wt_valencia_prefs"' in script and "show_permanent" in script and "per_page" in script  # and what the user chose for the tab
     assert "data-valencia-detected" in script  # the attribute the rows carry
     assert "set_props" in script and "stamp" in script  # how the stamp reaches the server
     assert "NUEVO" in script
