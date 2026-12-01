@@ -372,3 +372,45 @@ class TestPortalAidModel:
 
     def test_territory_labels_are_spanish(self):
         assert [territory.label for territory in AidTerritory] == ["Burjassot", "València", "Godella", "Comunitat Valenciana", "España"]
+
+
+class TestWiring:
+    """An ETL nobody runs, or whose file nothing reads, is an invisible source: the registries (orchestrator, loader, watcher, tab, API) must agree."""
+
+    REPO_ROOT = Path(__file__).resolve().parents[2]
+
+    def test_every_portal_etl_is_run_and_its_file_is_read_and_watched(self):
+        from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
+        from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+        orchestrator = (self.REPO_ROOT / "run_all_etl_orchestrator.py").read_text(encoding="utf-8")
+        assert len(spanish_public_aid.__all__) == 7  # España calls and grants, GVA Oberta, LABORA, València, Godella, Burjassot
+        for name in spanish_public_aid.__all__:
+            etl_class = getattr(spanish_public_aid, name)
+            script = Path(inspect.getfile(etl_class)).relative_to(self.REPO_ROOT).as_posix()
+            assert f'"{script}"' in orchestrator, f"{script} is not in ETL_SCRIPTS"
+
+            file_name = f"{etl_class.file_stem}_latest.json"
+            sources = [key for key, config in SPANISH_AID_SOURCES_CONFIG.items() if Path(config["path"]).name == file_name]
+            assert sources == [etl_class.portal.replace("-", "_")], f"{file_name} in SPANISH_AID_SOURCES_CONFIG: {sources}"
+            assert SPANISH_AID_SOURCES_CONFIG[sources[0]]["territory"] == etl_class.territory.value
+
+            watched = [entry for entry in SOURCE_FILES if Path(entry["path"]).name == file_name]
+            assert len(watched) == 1, f"{file_name} in SOURCE_FILES: {watched}"
+            assert watched[0]["path"] == Path(SPANISH_AID_SOURCES_CONFIG[sources[0]]["path"]).as_posix().split("/data/")[-1]
+            assert watched[0]["warn_hours"] == 26 and watched[0]["critical_hours"] == 168  # every cycle, like the other ETLs
+
+    def test_the_files_the_dashboard_reads_are_the_registered_ones(self):
+        from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
+        from src.web.dashboard.components import spanish_public_aid_tab as tab
+
+        assert set(tab.AID_FILES) == set(SPANISH_AID_SOURCES_CONFIG)
+        assert {key: Path(entry["path"]).name for key, entry in tab.AID_FILES.items()} == {key: Path(config["path"]).name for key, config in SPANISH_AID_SOURCES_CONFIG.items()}
+        assert all(entry["territory"] == SPANISH_AID_SOURCES_CONFIG[key]["territory"] for key, entry in tab.AID_FILES.items())
+
+    def test_the_api_lists_the_same_files(self):
+        from src.api import public as public_api
+        from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
+
+        listed = [(source["key"], source["file"], source["territory"]) for source in public_api.AID_SOURCES]
+        assert listed == [(key, Path(config["path"]).name, config["territory"]) for key, config in SPANISH_AID_SOURCES_CONFIG.items()]
