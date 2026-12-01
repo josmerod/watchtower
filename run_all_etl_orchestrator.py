@@ -141,6 +141,7 @@ ETL_SCRIPTS = [
     # Skills & MCPs (T-141): keyless rankings, one file per ranking under data/skills_mcp/
     "src/etl/skills_mcp/skills_sh_etl.py",  # skills.sh: trending (24 h), hot and all time, one request each
     "src/etl/skills_mcp/linkly_etl.py",  # LinklyAI/best-skills: Best 100 skills and top skill repositories (CSV)
+    "src/etl/skills_mcp/smithery_etl.py",  # Smithery registry: first 100 servers, by use count
     # Benchmarks
     "src/etl/benchmarks/artificial_analysis_etl.py",
     "src/etl/benchmarks/bridgebench_etl.py",

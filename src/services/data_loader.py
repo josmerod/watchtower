@@ -284,6 +284,10 @@ SKILLS_MCP_SOURCES_CONFIG = {
         "path": get_data_path("skills_mcp", "linkly_top_repos_latest.json"),
         "name": "Linkly Top skill repositories",
     },
+    "smithery_servers": {
+        "path": get_data_path("skills_mcp", "smithery_servers_latest.json"),
+        "name": "Smithery servers by use count",
+    },
 }
 
 BENCHMARKS_SOURCES_CONFIG = {
