@@ -348,8 +348,9 @@ class TestTheTabSpeaksSpanish:
         assert _headers(tab._build_table(rows, "security")) == ["#", "Modelo", "Puntuación"]
         assert _texts(tab._build_table([], "security")) == ["Sin datos."]
         # the colour is relative to the column: the best of it green, the worst red, whatever the scale of the site
-        assert tab._score_cell("760", True, (647, 760)).style["color"] == "#28a745" and tab._score_cell("647", True, (647, 760)).style["color"] == "#dc3545"
-        assert tab._score_cell("760", True) is not None and tab._score_cell("760", True).style == {"textAlign": "center"}  # without a scale, printed as it is
+        # the colour is relative to the column, and it is a class: the sheets paint every cell one colour with !important, so an inline colour never showed
+        assert [tab._score_cell(v, True, (647, 760)).className for v in ("760", "728", "693", "647")] == ["wt-score wt-score-top", "wt-score wt-score-high", "wt-score wt-score-mid", "wt-score wt-score-low"]
+        assert getattr(tab._score_cell("760", True), "className", None) is None and tab._score_cell("760", True).style == {"textAlign": "center"}  # without a scale, printed as it is
         with patch.object(tab, "_load_benchmark_category", return_value=[]):
             missing = " ".join(_texts(tab._build_category_tab("security")))
         assert "🔒 Seguridad: sin datos" in missing and "Ejecuta el ETL para generarlo" in missing

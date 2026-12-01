@@ -99,7 +99,7 @@ COLUMN_LABELS = {
 
 
 def _score_cell(value: str, is_numeric: bool, scale: tuple[float, float] | None = None) -> html.Td:
-    """Style a score cell: coloured against the column's best and worst when `scale` is given, else printed as it is."""
+    """Build a score cell: centred, and given the class that colours it against the column's best and worst when `scale` is given; else printed as it is."""
     if not is_numeric or value in ("—", ""):
         return html.Td(value, style={"textAlign": "center"})
 
@@ -113,19 +113,10 @@ def _score_cell(value: str, is_numeric: bool, scale: tuple[float, float] | None 
     low, high = scale
     norm = (score - low) / (high - low) * 100 if high > low else 50.0
 
-    if norm >= 80:
-        bg, color = "rgba(40, 167, 69, 0.15)", "#28a745"
-    elif norm >= 60:
-        bg, color = "rgba(255, 193, 7, 0.12)", "#c69500"
-    elif norm >= 40:
-        bg, color = "rgba(255, 165, 0, 0.12)", "#cc7a00"
-    else:
-        bg, color = "rgba(220, 53, 69, 0.12)", "#dc3545"
+    bucket = "top" if norm >= 80 else "high" if norm >= 60 else "mid" if norm >= 40 else "low"
 
-    return html.Td(
-        value,
-        style={"textAlign": "center", "backgroundColor": bg, "color": color, "fontWeight": "600", "fontSize": "0.9rem"},
-    )
+    # The colour is a class, not an inline style: both sheets paint every cell one text colour with !important, and an inline colour loses.
+    return html.Td(value, className=f"wt-score wt-score-{bucket}", style={"textAlign": "center", "fontWeight": "600", "fontSize": "0.9rem"})
 
 
 def _rank_cell(rank: int) -> html.Td:
@@ -282,7 +273,7 @@ def _render_bridgebench_section() -> html.Div:
                         dbc.CardBody(
                             [
                                 html.Small("Fuente", className="text-muted"),
-                                html.H6(html.A("BridgeBench.ai", href="https://bridgebench.ai", target="_blank"), className="mb-0"),
+                                html.H6(html.A("BridgeBench.ai", href="https://www.bridgebench.ai/leaderboard", target="_blank"), className="mb-0"),
                                 html.Span("Benchmarks de programación con IA", className="text-muted", style={"fontSize": "0.75rem"}),
                             ],
                             className="text-center py-2",

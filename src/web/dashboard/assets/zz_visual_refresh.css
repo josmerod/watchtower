@@ -553,6 +553,26 @@ select:focus,
     box-shadow: none !important;
 }
 
+/* A score says where it sits in its own column (the BridgeBench table of Benchmarks,
+   `_score_cell`): the text takes one of four colours. The `.table td` rule above and the
+   one of style.css paint every cell one colour with !important, so an inline colour never
+   showed; the class on the cell outranks both. No background: the blanket rule paints it over. */
+.table td.wt-score-top {
+    color: var(--wt-good) !important;
+}
+
+.table td.wt-score-high {
+    color: #fbbf24 !important;
+}
+
+.table td.wt-score-mid {
+    color: var(--wt-warn) !important;
+}
+
+.table td.wt-score-low {
+    color: var(--wt-bad) !important;
+}
+
 /* Hide the legacy mobile notices; keep the real tablist visible. The overlay navigation of the phones is gone too: it never appeared, and a
    phone navigates with the bar itself (T-206, T-236). */
 .mobile-dashboard-notice,

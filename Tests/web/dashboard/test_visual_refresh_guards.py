@@ -362,7 +362,9 @@ def test_the_nuevo_count_has_a_line_of_its_own():
     js = VIDEOS_SCRIPT.read_text(encoding="utf-8")
 
     # After the row of the toggles closes, the count opens as a block of its own.
-    assert re.search(r'Ocultar vistos</button>"\s*\+\s*"</div>"\s*\+\s*\'<div id="wt-video-counts" class="small" aria-live="polite"></div>', js), "the NUEVO count is no longer a block after the row of the toggles"
+    assert re.search(r'Ocultar vistos</button>"\s*\+\s*"</div>"\s*\+\s*\'<div id="wt-video-counts" class="small" aria-live="polite"></div>', js), (
+        "the NUEVO count is no longer a block after the row of the toggles"
+    )
     assert 'id="wt-video-counts"' in js and js.index("wt-video-hide-seen-btn") < js.index('id="wt-video-counts"')
     assert any(d.get("white-space") == "nowrap" for s, d in rules_matching(VIDEOS_SHEET, "#wt-video-counts") if ":hover" not in s), "nothing keeps the count on one line"
 
@@ -383,6 +385,7 @@ def test_the_empty_page_notice_outranks_the_blanket_background():
 
 
 # --- What the page no longer carries (T-232, T-236) ---
+
 
 def test_the_overlay_navigation_of_the_phones_is_gone_with_its_script():
     """`mobile_navigation.js` built a full-screen list of the tabs behind a ☰ button, but it ran before Dash mounted the bar and never retried, and the
@@ -405,6 +408,7 @@ def test_the_overlay_navigation_of_the_phones_is_gone_with_its_script():
     hidden = [node for node in layout.children if class_name(node) == "d-none"]
     assert not hidden, f"a container nothing fills is back in the layout: {hidden}"
 
+
 def test_the_legacy_scripts_dash_never_served_are_gone():
     """`legacy_assets/js/` held four scripts outside the folder Dash serves, with the bar of another era in one of them and a test pinning that bar (T-232).
 
@@ -416,3 +420,19 @@ def test_the_legacy_scripts_dash_never_served_are_gone():
     assert not (dashboard / "assets" / "js" / "items_per_page.js").exists()
     assert not list(dashboard.glob("**/tab_preferences*"))
     assert not list((Path(get_project_root()) / "Tests").glob("**/test_tab_preferences_manager.py"))
+
+
+def test_a_score_cell_keeps_its_colour():
+    """Both sheets paint every cell one text colour with !important: `.table td` of style.css and of the final sheet.
+
+    The BridgeBench table of Benchmarks says where a score sits in its column by the colour of its text, through a class on the cell
+    (`_score_cell` of benchmarks_tab). An inline colour never showed against those rules, so the table was one flat colour for as long as
+    the tab has existed. The rule of each class has to outrank both, or it is flat again.
+    """
+    flat = [_specificity(selector) for sheet in (LEGACY_SHEET, FINAL_SHEET) for selectors, declarations in rules_of(sheet) for selector in selectors if selector == ".table td" and "color" in declarations]
+    assert flat, "the rules that paint a cell one colour moved: re-check what a score cell has to outrank"
+
+    for bucket in ("top", "high", "mid", "low"):
+        rule = [(s, d) for s, d in rules_matching(FINAL_SHEET, f".table td.wt-score-{bucket}") if "color" in d]
+        assert rule, f"no rule of the final sheet colours a .wt-score-{bucket} cell"
+        assert all(":hover" not in s and ":focus" not in s and _specificity(s) > max(flat) for s, _ in rule), f"a .wt-score-{bucket} cell is coloured by nothing more specific than .table td"
