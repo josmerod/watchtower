@@ -177,7 +177,7 @@ def assess_new_courses(
                     "title": title,
                     "url": str(course.get("url") or ""),
                     "matched_keywords": matched,
-                    "message": f"nuevo curso de {source['label']} que matchea keywords {', '.join(matched)}",
+                    "message": f"nuevo curso de {source['label']} que coincide con las palabras clave {', '.join(matched)}",
                 }
             )
 

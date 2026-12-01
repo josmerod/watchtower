@@ -34,7 +34,7 @@ def test_new_matching_course_emits_exactly_one_event():
     assert event["title"] == "Building LLM Agents with MCP"
     assert event["url"] == "https://www.udemy.com/course/llm-agents-mcp"
     assert event["matched_keywords"] == ["llm", "agent", "mcp"]
-    assert event["message"] == "nuevo curso de Udemy que matchea keywords llm, agent, mcp"
+    assert event["message"] == "nuevo curso de Udemy que coincide con las palabras clave llm, agent, mcp"
     assert result["state"]["providers"]["udemy"]["count"] == 3
 
 
@@ -126,7 +126,7 @@ def test_courses_watcher_end_to_end(tmp_path, monkeypatch):
     assert payload["type"] == "new_matching_course"
     assert payload["watcher"] == "courses"
     assert payload["new_value"] == "Building LLM Agents with MCP"
-    assert payload["details"]["message"] == "nuevo curso de Udemy que matchea keywords llm, agent, mcp"
+    assert payload["details"]["message"] == "nuevo curso de Udemy que coincide con las palabras clave llm, agent, mcp"
     assert payload["details"]["provider"] == "Udemy"
     assert payload["details"]["url"] == "https://www.udemy.com/course/llm-agents-mcp"
     assert payload["details"]["matched_keywords"] == ["llm", "agent", "mcp"]
@@ -156,7 +156,7 @@ def test_a_new_matching_linkedin_learning_course_emits_an_event_under_its_provid
     assert event["provider"] == "LinkedIn Learning" and event["provider_key"] == "linkedin_learning"
     assert event["url"] == LINKEDIN_NEW_MATCH["url"]
     assert event["matched_keywords"] == ["agent", "python", "ai"]
-    assert event["message"] == "nuevo curso de LinkedIn Learning que matchea keywords agent, python, ai"
+    assert event["message"] == "nuevo curso de LinkedIn Learning que coincide con las palabras clave agent, python, ai"
     assert result["state"]["providers"]["linkedin_learning"] == {"label": "LinkedIn Learning", "status": "ok", "count": 3}
 
 
