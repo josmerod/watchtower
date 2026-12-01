@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/lauren-alexandra/duet-xteink/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/lauren-alexandra/duet-xteink/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/lauren-alexandra/duet-xteink/releases.atom"/>
+  <title>Release notes from duet-xteink</title>
+  <updated>2026-08-05T00:50:07Z</updated>
+<entry>
+    <id>tag:github.com,2008:Repository/1315530277/v0.1.0-alpha.9</id>
+    <updated>2026-08-05T00:57:25Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/lauren-alexandra/duet-xteink/releases/tag/v0.1.0-alpha.9"/>
+    <title>Duet v0.1.0-alpha.9</title>
+    <content type="html">&lt;h1&gt;Duet v0.1.0-alpha.9&lt;/h1&gt;
+&lt;p&gt;Duet Alpha.9 updates the shared X3/X4 hardware layer to the current FreeInk SDK, adds support for newer display-controller variants and safer power handling, and includes reader fixes developed while testing real books on both devices. It also adds EPUB small-caps rendering, CJK and extended-character fallback through installed SD fonts, a repaired X4 software clock, and transactional typography changes that restore the last working settings if a relayout runs out of memory.&lt;/p&gt;</content>
+    <author>
+      <name>lauren-alexandra</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/284394660?s=60&amp;v=4"/>
+  </entry>
+<entry>
+    <id>tag:github.com,2008:Repository/1315530277/v0.1.0-alpha.8</id>
+    <updated>2026-07-31T01:52:05Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/lauren-alexandra/duet-xteink/releases/tag/v0.1.0-alpha.8"/>
+    <title>Duet v0.1.0-alpha.8</title>
+    <content type="html">&lt;h1&gt;Duet v0.1.0-alpha.8&lt;/h1&gt;
+&lt;p&gt;Duet Alpha.8 is the matched X3/X4 promotion of the physically verified WPM and detailed-statistics synchronization repair, together with achievement sync, safer EPUB preparation, clearer statistics charts, optional spice metadata, faster direct return to Home, and the corrected X3 side-button font-size direction.&lt;/p&gt;</content>
+    <author>
+      <name>lauren-alexandra</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/284394660?s=60&amp;v=4"/>
+  </entry>
+<entry>
+    <id>tag:github.com,2008:Repository/1315530277/v0.1.0-alpha.7</id>
+    <updated>2026-07-30T00:24:18Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/lauren-alexandra/duet-xteink/releases/tag/v0.1.0-alpha.7"/>
+    <title>Duet v0.1.0-alpha.7</title>
+    <content type="html">&lt;h1&gt;Duet v0.1.0-alpha.7&lt;/h1&gt;
+&lt;p&gt;Duet Alpha.7 is a focused statistics, font-management, and public-documentation update for the Xteink X3 and X4. It keeps the Alpha.6 storage, sync, reader, library, and recovery foundation while making the statistics section more responsive and replacing visible screen-page pace labels with estimated words per minute where the book provides enough information.&lt;/p&gt;</content>
+    <author>
+      <name>github-actions[bot]</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/in/15368?s=60&amp;v=4"/>
+  </entry>
+</feed>

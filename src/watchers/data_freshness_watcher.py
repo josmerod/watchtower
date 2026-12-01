@@ -198,6 +198,21 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # YouTube (Videos tab). Rewritten after every theme whose fetch counts; the five main themes run every
     # cycle, so the file's age only says whether YouTube is still answering at all.
     {"key": "youtube_state", "label": "YouTube (goldigging)", "path": "youtube/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    # XTeink firmware releases (Knowledge Garden, T-133). The ETL rewrites its file on every run and fails as a whole
+    # when one of its three sources is refused, so the age of the file says whether it ran; the age of its newest
+    # release says whether the firmwares publish. A few times a month between them: a month without one is stale.
+    {
+        "key": "xteink_firmware",
+        "label": "XTeink firmware releases",
+        "path": "xteink/xteink_firmware_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 720,
+        "content_critical_hours": 2160,
+    },
+    # The posts of r/xteinkereader, r/XTEINK and r/xteinkHax on the same subtab, dated by the newest of them.
+    {"key": "reddit_xteink", "label": "Reddit XTeink", "path": "reddit_unified/reddit_xteink_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
 ]
 
 
