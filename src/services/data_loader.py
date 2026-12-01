@@ -193,6 +193,9 @@ KNOWLEDGE_SOURCES_CONFIG = {
     },
     "devto": {"path": get_data_path("devto", "devto.json"), "name": "Dev.to"},
     "hypeurls": {"path": get_data_path("reddit_unified", "reddit_news_latest.json"), "name": "HypeURLs"},
+    # T-133: the "XTeink" subtab, the posts of the Xteink readers' subreddits with the releases of the third-party firmwares.
+    "reddit_xteink": {"path": get_data_path("reddit_unified", "reddit_xteink_latest.json"), "name": "Reddit XTeink"},
+    "xteink_firmware": {"path": get_data_path("xteink", "xteink_firmware_latest.json"), "name": "XTeink Firmware"},
     "lesswrong": {
         "path": get_data_path("lesswrong", "lesswrong_latest.json"),
         "name": "LessWrong",

@@ -115,7 +115,16 @@ def test_isolated_empty_feeds_do_not_stop_the_run(monkeypatch: pytest.MonkeyPatc
 
 def test_the_removed_subreddits_stay_out() -> None:
     assert set(FEEDS).isdisjoint(REMOVED_SUBREDDITS)
-    assert len(FEEDS) == 12  # six of "Reddit Tech", HypeURLs, three of "Open Source", SelfHosted and homelab
+    assert len(FEEDS) == 15  # six of "Reddit Tech", HypeURLs, three of "Open Source", SelfHosted, homelab and the three of "XTeink"
+
+
+def test_the_xteink_readers_post_into_their_own_category_file() -> None:
+    """T-133: r/xteinkereader, r/XTEINK and r/xteinkHax share the «XTeink» subtab of the garden with the firmware releases."""
+    group = {name for name, config in reddit.SUBREDDITS_CONFIG.items() if config["category"] == "xteink"}
+
+    assert group == {"xteinkereader", "XTEINK", "xteinkHax"}
+    assert all(reddit.SUBREDDITS_CONFIG[name]["type"] == "rss" for name in group)
+    assert "reddit_xteink_latest.json" in GARDEN_FILES
 
 
 def test_every_subreddit_ends_in_a_file_someone_reads() -> None:
@@ -130,7 +139,7 @@ def test_every_reddit_file_of_the_garden_and_the_radar_is_still_written() -> Non
     written = {f"reddit_{config['category']}_latest.json" for config in reddit.SUBREDDITS_CONFIG.values()} | {f"{name}_latest.json" for name in FEEDS}
 
     assert GARDEN_FILES | RADAR_FILES <= written
-    assert GARDEN_FILES == {"reddit_tech_latest.json", "reddit_opensource_latest.json", "reddit_news_latest.json"}
+    assert GARDEN_FILES == {"reddit_tech_latest.json", "reddit_opensource_latest.json", "reddit_news_latest.json", "reddit_xteink_latest.json"}
     assert RADAR_FILES == {"SelfHosted_latest.json", "homelab_latest.json"}
 
 

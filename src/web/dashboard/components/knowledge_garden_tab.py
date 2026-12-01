@@ -168,6 +168,8 @@ KNOWLEDGE_TAB_DEFINITIONS: list[dict[str, Any]] = [
     {"label": "Substack", "keys": "substack", "id": "substack"},
     {"label": "Trendshift", "keys": "trendshift", "id": "trendshift"},
     {"label": "RSS Feeds", "keys": "rss_feeds", "id": "rss_feeds"},
+    # T-133: the posts of the Xteink readers' subreddits with the releases of Duet, VCodex and BookFusion Ink.
+    {"label": "XTeink", "keys": ["reddit_xteink", "xteink_firmware"], "id": "xteink"},
 ]
 
 # The subtab bar. Its active_tab is read by one dispatcher that marks the

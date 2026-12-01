@@ -71,6 +71,10 @@ SUBREDDITS_CONFIG: dict[str, _SubredditConfig] = {
     "coolgithubprojects": {"type": "rss", "category": "opensource"},
     "opensource": {"type": "rss", "category": "opensource"},
     "github": {"type": "rss", "category": "opensource"},
+    # XTeink readers: Knowledge Garden, "XTeink" subtab, with the firmware releases (T-133)
+    "xteinkereader": {"type": "rss", "category": "xteink"},
+    "XTEINK": {"type": "rss", "category": "xteink"},
+    "xteinkHax": {"type": "rss", "category": "xteink"},
 }
 
 
