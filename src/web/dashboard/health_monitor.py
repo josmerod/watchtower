@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.utils.datetime_utils import utc_now
 from src.web.dashboard.models import (
     ETLHealthMetrics,
     HealthStatus,
@@ -141,7 +142,7 @@ class HealthMonitor:
         if not etl_metrics:
             return HealthStatus(
                 status="down",
-                timestamp=datetime.utcnow(),
+                timestamp=utc_now(),
                 uptime_seconds=self.get_uptime_seconds(),
                 details={"reason": "No ETL metrics available"},
             )
@@ -190,7 +191,7 @@ class HealthMonitor:
 
         return HealthStatus(
             status=status,
-            timestamp=datetime.utcnow(),
+            timestamp=utc_now(),
             version="1.0.0",
             uptime_seconds=self.get_uptime_seconds(),
             details=details,
@@ -275,7 +276,7 @@ class HealthMonitor:
         }
 
         return MetricsSummary(
-            generated_at=datetime.utcnow(),
+            generated_at=utc_now(),
             total_sources=total_sources,
             total_items=total_items,
             last_etl_run_times=last_etl_run_times,
@@ -311,7 +312,7 @@ class HealthMonitor:
             data: Response data to cache
             ttl_minutes: Time to live in minutes
         """
-        self._cache[cache_key] = MetricsCacheEntry(data=data, timestamp=datetime.utcnow(), ttl_minutes=ttl_minutes)
+        self._cache[cache_key] = MetricsCacheEntry(data=data, timestamp=utc_now(), ttl_minutes=ttl_minutes)
 
     def clear_cache(self) -> None:
         """Clear all cached responses."""

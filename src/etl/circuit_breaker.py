@@ -12,6 +12,7 @@ from typing import cast
 from pydantic import BaseModel
 
 from src.config.settings import get_settings
+from src.utils.datetime_utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ class CircuitBreaker:
             return True
 
         # Check if recovery time has passed
-        if self.state.recovery_time and datetime.utcnow() >= self.state.recovery_time:
+        if self.state.recovery_time and utc_now() >= self.state.recovery_time:
             logger.info(f"Circuit breaker for {self.etl_name} recovery time passed. Tentatively closing.")
             # Note: We don't fully close it yet; we allow one run to prove itself.
             # But for simplicity in this implementation, we can just return True.
@@ -101,7 +102,7 @@ class CircuitBreaker:
     def record_failure(self) -> None:
         """Record a failed run."""
         self.state.failure_count += 1
-        self.state.last_failure_time = datetime.utcnow()
+        self.state.last_failure_time = utc_now()
 
         if self.state.failure_count >= self.failure_threshold:
             if not self.state.is_open:
@@ -110,6 +111,6 @@ class CircuitBreaker:
                 logger.error(f"Circuit breaker for {self.etl_name} TRIPPED after {self.state.failure_count} failures.")
 
             # Extend recovery time (could be exponential, but fixed for now)
-            self.state.recovery_time = datetime.utcnow() + timedelta(minutes=self.recovery_timeout_minutes)
+            self.state.recovery_time = utc_now() + timedelta(minutes=self.recovery_timeout_minutes)
 
         self._save_state()

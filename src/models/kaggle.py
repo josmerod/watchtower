@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import Field
 
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 class KaggleContentType(str, Enum):
@@ -74,7 +75,7 @@ class KaggleDatasetModel(TimestampedModel):
     # Timestamps
     api_created_at: datetime | None = Field(default=None, description="Creation date from API")
     last_updated: datetime | None = Field(default=None, description="Last update date")
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Identifiers
     original_id: str = Field(description="Original unique identifier")
@@ -125,7 +126,7 @@ class KaggleCompetitionModel(TimestampedModel):
 
     # Timestamps
     api_created_at: datetime | None = Field(default=None, description="Creation date from API")
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Identifiers
     original_id: str = Field(description="Original unique identifier")

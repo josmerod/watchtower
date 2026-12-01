@@ -19,6 +19,7 @@ from src.models.hashnode import (
     HashnodePostModel,
     HashnodePublicationType,
 )
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 
@@ -320,7 +321,7 @@ class HashnodeETL(BaseETL[dict[str, Any], HashnodePostModel]):
         posts_data = [post.model_dump(mode="json") for post in data]
 
         # Generate timestamp
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
 
         # Save main file
         main_file = self.output_dir / f"hashnode_{timestamp}.json"

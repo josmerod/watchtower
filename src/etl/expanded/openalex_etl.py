@@ -21,6 +21,7 @@ from src.models.openalex import (
     OpenAlexWorkModel,
     WorkType,
 )
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 from src.utils.openalex_auth import openalex_api_key, openalex_auth_headers
 
@@ -319,7 +320,7 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
             return
 
         # Generate timestamp
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
 
         # Save main file
         main_file = self.output_dir / f"openalex_{timestamp}.json"

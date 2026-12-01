@@ -23,6 +23,7 @@ from src.models.stackexchange import (
     StackExchangeQuestionModel,
     StackExchangeSite,
 )
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 
@@ -310,7 +311,7 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
         questions_data = [q.model_dump(mode="json") for q in data]
 
         # Generate timestamp
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
 
         # Save main file
         main_file = self.output_dir / f"stackexchange_{timestamp}.json"

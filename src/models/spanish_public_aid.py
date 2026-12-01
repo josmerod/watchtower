@@ -9,6 +9,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, HttpUrl, computed_field, field_validator
 
+from src.utils.datetime_utils import utc_now
+
 from .base import TimestampedModel
 
 
@@ -212,8 +214,8 @@ class SpanishPublicAidModel(TimestampedModel):
     # Metadata
     source_url: HttpUrl = Field(description="Source URL where information was found")
     source_name: str = Field(description="Name of the source")
-    last_updated: datetime = Field(default_factory=datetime.utcnow, description="Last update timestamp")
-    scraping_timestamp: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    last_updated: datetime = Field(default_factory=utc_now, description="Last update timestamp")
+    scraping_timestamp: datetime = Field(default_factory=utc_now, description="When data was scraped")
     data_quality_score: float | None = Field(default=None, description="Data quality score (0-1)")
     is_verified: bool = Field(default=False, description="Whether information has been verified")
 
@@ -232,7 +234,7 @@ class SpanishPublicAidModel(TimestampedModel):
     @property
     def is_active(self) -> bool:
         """Check if aid is currently active."""
-        now = datetime.utcnow()
+        now = utc_now()
         if self.status not in [AidStatus.OPEN, AidStatus.UPCOMING]:
             return False
         if self.closing_date and now > self.closing_date:
@@ -244,7 +246,7 @@ class SpanishPublicAidModel(TimestampedModel):
         """Calculate days until closing."""
         if not self.closing_date:
             return None
-        now = datetime.utcnow()
+        now = utc_now()
         delta = self.closing_date - now
         return max(0, delta.days)
 
@@ -266,7 +268,7 @@ class AidStatisticsModel(TimestampedModel):
     total_budget: Decimal | None = Field(default=None, description="Total budget available")
     average_amount: Decimal | None = Field(default=None, description="Average aid amount")
     closing_soon: int = Field(default=0, description="Number of aids closing within 7 days")
-    last_updated: datetime = Field(default_factory=datetime.utcnow, description="Statistics update timestamp")
+    last_updated: datetime = Field(default_factory=utc_now, description="Statistics update timestamp")
 
 
 class AidSearchFilter(TimestampedModel):

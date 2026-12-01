@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
+from src.utils.datetime_utils import utc_now
+
 ETL_SCRIPTS = [
     # News ETL
     "src/etl/news/news_get_google_ai_blog.py",
@@ -383,7 +385,7 @@ def main():
     print(f"Found {len(ETL_SCRIPTS)} ETL scripts to run, plus the data-freshness watcher after the pool.")
 
     start_time = time.time()
-    cycle_started = datetime.utcnow()  # the run summaries stamp their end in UTC
+    cycle_started = utc_now()  # the run summaries stamp their end in UTC
     success_count = 0
     fail_count = 0
 

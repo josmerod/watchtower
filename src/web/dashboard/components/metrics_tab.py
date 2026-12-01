@@ -346,7 +346,7 @@ class MetricsManager:
         """Parse an ISO datetime string into a timezone-aware UTC datetime.
 
         Deliberately NOT ``utils.parse_date_universal``: run summaries are
-        written by ``BaseETL`` via naive ``utcnow().isoformat()``, so naive
+        written by ``BaseETL`` via naive ``utc_now().isoformat()``, so naive
         strings mean UTC here — the shared parser would reinterpret them as
         server-local and shift every run time by the host offset.
         """

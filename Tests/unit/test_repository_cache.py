@@ -37,9 +37,9 @@ class ListRepository(BaseRepository[list]):
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """The module's clock in the test's hand: it asks ``datetime.utcnow()`` for the time."""
+    """The module's clock in the test's hand: it asks ``utc_now()`` for the time (T-243: no more ``datetime.utcnow()``)."""
     hand = SimpleNamespace(now=datetime(2026, 11, 27, 23, 0, 0))
-    monkeypatch.setattr(base_repository, "datetime", SimpleNamespace(utcnow=lambda: hand.now))
+    monkeypatch.setattr(base_repository, "utc_now", lambda: hand.now)
     return hand
 
 

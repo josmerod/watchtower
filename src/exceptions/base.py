@@ -6,6 +6,8 @@ import traceback
 from datetime import datetime
 from typing import Any
 
+from src.utils.datetime_utils import utc_now
+
 
 class WatchtowerError(Exception):
     """Base exception for all Watchtower errors.
@@ -38,7 +40,7 @@ class WatchtowerError(Exception):
         self.context = context or {}
         self.cause = cause
         self.user_message = user_message or message
-        self.timestamp = datetime.utcnow()
+        self.timestamp = utc_now()
         self.traceback_str = traceback.format_exc()
 
         # Chain the exception if cause is provided
@@ -116,7 +118,7 @@ class WatchtowerWarning(UserWarning):
         self.message = message
         self.category = category
         self.context = context or {}
-        self.timestamp = datetime.utcnow()
+        self.timestamp = utc_now()
 
 
 class ConfigurationError(WatchtowerError):

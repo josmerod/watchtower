@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import Field
 
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 class PackageRegistry(str, Enum):
@@ -101,7 +102,7 @@ class PackageModel(TimestampedModel):
     created_at: datetime | None = Field(default=None, description="Package creation date")  # type: ignore[assignment]  # pydantic permits narrowing the base's datetime
     updated_at: datetime | None = Field(default=None, description="Last update date")
     published_at: datetime | None = Field(default=None, description="Latest version publish date")
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Size metrics
     size_bytes: int | None = Field(default=None, ge=0, description="Package size in bytes")

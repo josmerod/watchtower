@@ -18,6 +18,7 @@ import requests
 from src.config.settings import get_settings
 from src.etl.base import BaseETL
 from src.models.newsapi import NewsApiArticleModel, NewsApiMetricsModel
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 
@@ -312,7 +313,7 @@ class NewsApiETL(BaseETL[dict[str, Any], NewsApiArticleModel]):
         articles_data = [article.model_dump(mode="json") for article in data]
 
         # Generate timestamp
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
 
         # Save main file
         main_file = self.output_dir / f"newsapi_{timestamp}.json"
