@@ -1,0 +1,64 @@
+{
+  "id": 1147190,
+  "organo": {
+    "nivel1": "AUTONOMICA",
+    "nivel2": "COMUNITAT VALENCIANA",
+    "nivel3": "DIRECCIÓN GENERAL DE EMPLEO Y FORMACIÓN"
+  },
+  "sedeElectronica": null,
+  "codigoBDNS": "945629",
+  "fechaRecepcion": "2026-11-30",
+  "instrumentos": [
+    {
+      "descripcion": "SUBVENCIÓN Y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN "
+    }
+  ],
+  "tipoConvocatoria": "Concurrencia competitiva - canónica",
+  "presupuestoTotal": 16000000,
+  "mrr": false,
+  "descripcion": "RESOLUCIÓN de 30 de noviembre de 2026, de la dirección general de LABORA Servicio Valenciano de Empleo y Formación,  por la que se efectúa la convocatoria anticipada plurianual para los ejercicios 2027 y 2028 de las subvenciones destinadas a fomentar los",
+  "descripcionLeng": "RESOLUCIÓ de 30 de novembre de 2026, de la Direcció General de LABORA Servici Va",
+  "tiposBeneficiarios": [
+    {
+      "descripcion": "PERSONAS JURÍDICAS QUE NO DESARROLLAN ACTIVIDAD ECONÓMICA"
+    }
+  ],
+  "sectores": [
+    {
+      "descripcion": "Actividades relacionadas con el empleo",
+      "codigo": "78"
+    }
+  ],
+  "regiones": [
+    {
+      "descripcion": "ES52 - COMUNIDAD VALENCIANA"
+    }
+  ],
+  "descripcionFinalidad": "Fomento del Empleo",
+  "descripcionBasesReguladoras": "ORDEN 1/2023, de 27 de febrero, de la Conselleria de Economía Sostenible, Sectores Productivos, Comercio y Trabajo, por la que se establecen las bases regulador",
+  "urlBasesReguladoras": "https://dogv.gva.es/datos/2023/03/01/pdf/2023_2157.pdf",
+  "sePublicaDiarioOficial": true,
+  "abierto": false,
+  "fechaInicioSolicitud": "2027-01-19",
+  "fechaFinSolicitud": "2027-02-09",
+  "textInicio": null,
+  "textFin": null,
+  "ayudaEstado": null,
+  "urlAyudaEstado": null,
+  "fondos": [],
+  "reglamento": null,
+  "objetivos": [],
+  "sectoresProductos": [],
+  "documentos": [
+    {
+      "id": 1565559,
+      "descripcion": "Texto en castellano de la convocatoria",
+      "nombreFic": "I_EMPACE 2027-2028 corregida bis sin num aut_firmado.pdf",
+      "long": 396537,
+      "datMod": "2026-11-30",
+      "datPublicacion": "2026-11-30"
+    }
+  ],
+  "anuncios": [],
+  "advertencia": "La reutilización de los datos del Sistema Nacional de Publicidad de Subvenciones y Ayudas Públicas está sujeta a una serie de restricciones y consideraciones legales."
+}

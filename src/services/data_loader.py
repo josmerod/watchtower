@@ -402,6 +402,11 @@ SPANISH_AID_SOURCES_CONFIG = {
         "name": "GVA Oberta · Subvenciones concedidas",
         "territory": "comunidad_valenciana",
     },
+    "gva_convocatorias": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_gva_convocatorias_latest.json"),
+        "name": "BDNS · Convocatorias de la Generalitat Valenciana",
+        "territory": "comunidad_valenciana",
+    },
     "labora": {
         "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_labora_latest.json"),
         "name": "LABORA · Ayudas de fomento del empleo",
