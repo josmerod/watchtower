@@ -398,6 +398,9 @@ def test_every_term_of_an_event_page_is_accent_free():
         ({"venue": "Palau de la Música"}, "El Pla del Real"),
         ({"venue": "Loco Club"}, "Extramurs"),
         ({"venue": "Casa del Estudiante"}, "Algirós"),  # the hall of the UPV, on the campus of Vera as Nominatim places it
+        ({"venue": "Universitat Politècnica de València", "address": "Camí de Vera, s/n, 46022 València"}, "Algirós"),  # the campus wins over the street
+        ({"venue": "Campus de Vera - UPV"}, "Algirós"),
+        ({"address": "Camí de Vera, 14, 46020 València"}, "Benimaclet"),  # the neighbourhood of the street, north-west of the campus
         ({"city": "Alcoi"}, "Alcoi"),
         ({"city": "Paterna"}, "Paterna"),
         ({"city": "València", "address": "Calle Desconocida 5"}, ""),  # Valencia itself is no zone
@@ -417,6 +420,22 @@ def test_the_zone_values_are_consistent():
     # Every name a title can carry is a venue of the table, with one spelling of the zone
     assert all(name in zones.VENUE_ZONES for name in zones.TITLE_VENUES)
     assert "Poblats Marítimos" not in set(zones.VENUE_ZONES.values())
+
+
+def test_cami_de_vera_names_a_neighbourhood_of_benimaclet_and_the_campus_of_algiros():
+    """T-282, established on the map of OpenStreetMap on 2026-12-02: «Camí de Vera» crosses the edge of two districts. 855 m of it
+    run through the neighbourhood of that name, in Benimaclet (Nominatim's first answer for the street); the other 933 m run along
+    the campus of the UPV, which lies whole in la Carrasca, Algirós. Both zones are right for the street, so the neighbourhood keeps
+    its entry, and the campus is filed under Algirós by its venue before the street is read."""
+    assert zones.ZONES["cami de vera"] == zones.ZONES["cami vera"] == "Benimaclet"
+    assert zones.zone_of(address="Camí de Vera, s/n") == "Benimaclet"  # the street alone: the neighbourhood, as before
+    assert zones.zone_of(venue="Universitat Politècnica de València", address="Camí de Vera, s/n") == "Algirós"
+    assert zones.zone_of(venue="Aula Magna - Universidad Politécnica de Valencia") == "Algirós"
+    assert zones.zone_of(venue="ETSE - Campus de Vera") == "Algirós"
+    # The halls of the other campuses of the UPV say nothing: their city decides, as for any venue the table does not know.
+    assert zones.zone_of(venue="UPV - Campus de Gandia", city="Gandia") == "Gandia"
+    # The two centres stay where Nominatim put them: each inside its own district.
+    assert zones.ZONE_CENTROIDS["Algirós"] == (39.476272, -0.343653) and zones.ZONE_CENTROIDS["Benimaclet"] == (39.487148, -0.356623)
 
 
 def test_a_venue_the_title_names_places_the_event_and_says_so():
