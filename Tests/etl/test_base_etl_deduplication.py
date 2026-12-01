@@ -10,8 +10,8 @@ from src.etl.base import BaseETL, ETLMetrics
 from src.models.base import TimestampedModel
 
 
-class TestContentModel(TimestampedModel):
-    """Test content model for ETL integration tests."""
+class SampleContentModel(TimestampedModel):
+    """Sample content model for the ETL integration tests: a helper, not a test case (T-263)."""
 
     title: str
     description: str | None = None
@@ -19,8 +19,8 @@ class TestContentModel(TimestampedModel):
     url: str | None = None
 
 
-class TestDeduplicationETL(BaseETL[dict, TestContentModel]):
-    """Test ETL class for deduplication integration."""
+class SampleDeduplicationETL(BaseETL[dict, SampleContentModel]):
+    """Sample ETL for the deduplication integration: a helper, not a test case (T-263)."""
 
     def __init__(self, test_data: list[dict], **kwargs):
         super().__init__("test_deduplication_etl", **kwargs)
@@ -30,11 +30,11 @@ class TestDeduplicationETL(BaseETL[dict, TestContentModel]):
         """Extract test data."""
         return self.test_data
 
-    def transform(self, data: list[dict]) -> list[TestContentModel]:
+    def transform(self, data: list[dict]) -> list[SampleContentModel]:
         """Transform data into models."""
-        return [TestContentModel(**item) for item in data]
+        return [SampleContentModel(**item) for item in data]
 
-    def load(self, data: list[TestContentModel]) -> None:
+    def load(self, data: list[SampleContentModel]) -> None:
         """Load data to file (mock)."""
         # Convert to dict format for saving
         data_dict = [item.model_dump() for item in data]
@@ -73,7 +73,7 @@ class TestBaseETLDeduplication:
 
     def test_etl_init_with_deduplication_enabled(self):
         """Test ETL initialization with deduplication enabled."""
-        etl = TestDeduplicationETL(test_data=[])
+        etl = SampleDeduplicationETL(test_data=[])
 
         assert etl.enable_deduplication is True
         assert etl.deduplication_engine is not None
@@ -82,25 +82,25 @@ class TestBaseETLDeduplication:
 
     def test_etl_init_with_deduplication_disabled(self):
         """Test ETL initialization with deduplication disabled."""
-        etl = TestDeduplicationETL(test_data=[], enable_deduplication=False)
+        etl = SampleDeduplicationETL(test_data=[], enable_deduplication=False)
 
         assert etl.enable_deduplication is False
         assert etl.deduplication_engine is None
 
     def test_etl_init_with_custom_similarity_threshold(self):
         """Test ETL initialization with custom similarity threshold."""
-        etl = TestDeduplicationETL(test_data=[], title_similarity_threshold=0.9)
+        etl = SampleDeduplicationETL(test_data=[], title_similarity_threshold=0.9)
 
         assert etl.title_similarity_threshold == 0.9
         assert etl.deduplication_engine.title_similarity_threshold == 0.9
 
     def test_apply_deduplication_disabled(self):
         """Test that deduplication is skipped when disabled."""
-        etl = TestDeduplicationETL(test_data=[], enable_deduplication=False)
+        etl = SampleDeduplicationETL(test_data=[], enable_deduplication=False)
 
         data = [
-            TestContentModel(title="Item 1"),
-            TestContentModel(title="Item 1"),  # Duplicate
+            SampleContentModel(title="Item 1"),
+            SampleContentModel(title="Item 1"),  # Duplicate
         ]
 
         result = etl._apply_deduplication(data)
@@ -111,10 +111,10 @@ class TestBaseETLDeduplication:
 
     def test_apply_deduplication_no_engine(self):
         """Test that deduplication is skipped when no engine is available."""
-        etl = TestDeduplicationETL(test_data=[], enable_deduplication=False)
+        etl = SampleDeduplicationETL(test_data=[], enable_deduplication=False)
         etl.deduplication_engine = None  # Explicitly set to None
 
-        data = [TestContentModel(title="Item 1")]
+        data = [SampleContentModel(title="Item 1")]
         result = etl._apply_deduplication(data)
 
         # Should return original data unchanged
@@ -122,7 +122,7 @@ class TestBaseETLDeduplication:
 
     def test_apply_deduplication_empty_data(self):
         """Test deduplication with empty data."""
-        etl = TestDeduplicationETL(test_data=[])
+        etl = SampleDeduplicationETL(test_data=[])
 
         result = etl._apply_deduplication([])
         assert result == []
@@ -146,7 +146,7 @@ class TestBaseETLDeduplication:
             },
         ]
 
-        etl = TestDeduplicationETL(test_data=test_data)
+        etl = SampleDeduplicationETL(test_data=test_data)
 
         # Transform data first
         transformed = etl.transform(test_data)
@@ -165,13 +165,13 @@ class TestBaseETLDeduplication:
 
     def test_apply_deduplication_mixed_model_types(self):
         """Test deduplication with mixed model types (some not TimestampedModel)."""
-        etl = TestDeduplicationETL(test_data=[])
+        etl = SampleDeduplicationETL(test_data=[])
 
         # Mix of TimestampedModel and regular dict items with distinct titles
         mixed_data = [
-            TestContentModel(title="Quantum Computing Breakthrough"),
+            SampleContentModel(title="Quantum Computing Breakthrough"),
             {"title": "Unrelated Dictionary Item"},  # Not TimestampedModel
-            TestContentModel(title="Climate Change Research"),
+            SampleContentModel(title="Climate Change Research"),
         ]
 
         result = etl._apply_deduplication(mixed_data)
@@ -180,7 +180,7 @@ class TestBaseETLDeduplication:
         assert len(result) == len(mixed_data)
 
         # Check that TimestampedModel items were processed
-        model_items = [item for item in result if isinstance(item, TestContentModel)]
+        model_items = [item for item in result if isinstance(item, SampleContentModel)]
         dict_items = [item for item in result if isinstance(item, dict)]
 
         assert len(model_items) == 2
@@ -205,7 +205,7 @@ class TestBaseETLDeduplication:
             },
         ]
 
-        etl = TestDeduplicationETL(test_data=test_data, enable_deduplication=True)
+        etl = SampleDeduplicationETL(test_data=test_data, enable_deduplication=True)
 
         # Run the full ETL process
         metrics = etl.run()
@@ -243,7 +243,7 @@ class TestBaseETLDeduplication:
             {"title": "Item 1"},  # Would be duplicate if deduplication was enabled
         ]
 
-        etl = TestDeduplicationETL(test_data=test_data, enable_deduplication=False)
+        etl = SampleDeduplicationETL(test_data=test_data, enable_deduplication=False)
 
         # Run the full ETL process
         metrics = etl.run()
@@ -264,12 +264,12 @@ class TestBaseETLDeduplication:
 
     def test_deduplication_error_handling(self):
         """Test error handling during deduplication."""
-        etl = TestDeduplicationETL(test_data=[], enable_deduplication=True)
+        etl = SampleDeduplicationETL(test_data=[], enable_deduplication=True)
 
         # Create data that might cause deduplication edge-case issues
         problematic_data = [
-            TestContentModel(title="Normal Item"),
-            TestContentModel(title=""),  # Empty title — edge case for dedup
+            SampleContentModel(title="Normal Item"),
+            SampleContentModel(title=""),  # Empty title — edge case for dedup
         ]
 
         # Should not raise exceptions
@@ -286,7 +286,7 @@ class TestBaseETLDeduplication:
             {"title": "Unique Title"},
         ]
 
-        etl = TestDeduplicationETL(test_data=test_data)
+        etl = SampleDeduplicationETL(test_data=test_data)
 
         # Transform first to get initial transformed count
         transformed = etl.transform(test_data)
@@ -313,7 +313,7 @@ class TestBaseETLDeduplication:
             * 10
         )
 
-        etl = TestDeduplicationETL(test_data=test_data)
+        etl = SampleDeduplicationETL(test_data=test_data)
 
         # Run ETL with performance tracking
         metrics = etl.run()
@@ -332,7 +332,7 @@ class TestBaseETLDeduplication:
             {"title": "Item 1"},  # Duplicate
         ]
 
-        etl = TestDeduplicationETL(test_data=test_data, enable_checkpointing=True)
+        etl = SampleDeduplicationETL(test_data=test_data, enable_checkpointing=True)
 
         # Run with checkpointing enabled
         metrics = etl.run()

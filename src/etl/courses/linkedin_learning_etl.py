@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 
 from src.etl.base import BaseETL
 from src.models.course import LinkedInLearningCourseModel
+from src.utils.datetime_utils import utc_now
 
 # Class Central provider page for LinkedIn Learning
 BASE_URL = "https://www.classcentral.com/provider/linkedin-learning"
@@ -138,7 +139,7 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
 
         # Last run info
         last_run = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": utc_now().isoformat(),
             "courses_count": len(final_courses),
             "new_courses_added": len(courses_data),
             "duplicates_removed": len(all_courses) - len(final_courses),
@@ -318,7 +319,7 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
 
             # Provider — always LinkedIn Learning for this ETL
             course_data["provider"] = "LinkedIn Learning"
-            course_data["scraped_at"] = datetime.utcnow().isoformat()
+            course_data["scraped_at"] = utc_now().isoformat()
 
         except Exception as e:
             self.logger.error("Error extracting course info: %s", e)

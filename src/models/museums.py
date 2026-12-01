@@ -5,6 +5,7 @@ from pydantic import Field
 
 # Assuming TimestampedModel is defined in src.models.base
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 class VirtualMuseumModel(TimestampedModel):  # Ensure this class correctly inherits from the imported TimestampedModel
@@ -21,7 +22,7 @@ class VirtualMuseumModel(TimestampedModel):  # Ensure this class correctly inher
     latitude: float | None = None
     longitude: float | None = None
     data_source: str = "Wikidata"
-    retrieved_at: datetime = Field(default_factory=datetime.utcnow)
+    retrieved_at: datetime = Field(default_factory=utc_now)
 
     class Config:
         from_attributes = True

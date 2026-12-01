@@ -1,13 +1,41 @@
-"""The suite runs as if from a plain shell, even when a git hook started it."""
+"""The suite runs as if from a plain shell, even when a git hook started it, and leaves nothing behind: not under
+``data/`` or ``logs/`` of the checkout, not in the temporary folder of the session's logs."""
 
 import importlib.util
+import logging
 import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
+from src.config.settings import Settings
+
 CONFTEST = Path(__file__).resolve().parents[1] / "conftest.py"
+REPO_ROOT = CONFTEST.parent.parent
+
+# A session in miniature: the conftest by path, its logs sent elsewhere, one record to the file, then the exit.
+SESSION = r'''
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("root_conftest", sys.argv[1])
+conftest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(conftest)
+conftest._logs_elsewhere()
+folder = Path(os.environ["WATCHTOWER_LOGGING__FILE_PATH"])
+
+from src.utils.logging import get_logger
+
+get_logger("logs-elsewhere").warning("one record to the file")
+print("records in the file:", (folder / "watchtower.log").read_text(encoding="utf-8").count("one record to the file"))
+print("folder:", folder)
+'''
 
 
 @pytest.fixture(scope="module")
@@ -32,3 +60,68 @@ def test_the_repository_of_a_hook_does_not_reach_a_test(conftest: ModuleType) ->
 def test_this_session_runs_without_them(conftest: ModuleType) -> None:
     """Fails under a hook if ``pytest_configure`` stops dropping them."""
     assert sorted(set(os.environ) & set(conftest.REPO_ENV)) == []
+
+
+def test_the_logs_of_the_session_go_where_settings_reads_them(conftest: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Both variables carry a name ``Settings`` reads, and the folder is removed at exit once the log file is closed (T-241).
+
+    ``WATCHTOWER__LOGS_DIR`` matched no field: the prefix of ``Settings`` is ``WATCHTOWER_``, so ``logs_dir`` kept its
+    default under the checkout.
+    """
+    folder = tmp_path / "logs-of-the-session"
+    registered: list[tuple] = []
+    monkeypatch.setattr(conftest.tempfile, "mkdtemp", lambda prefix: str(folder))
+    monkeypatch.setattr(conftest.atexit, "register", lambda function, *args, **kwargs: registered.append((function, args, kwargs)))
+    for name in ("WATCHTOWER_LOGS_DIR", "WATCHTOWER_LOGGING__FILE_PATH"):
+        monkeypatch.delenv(name, raising=False)
+
+    conftest._logs_elsewhere()
+
+    assert os.environ["WATCHTOWER_LOGS_DIR"] == str(folder)
+    assert os.environ["WATCHTOWER_LOGGING__FILE_PATH"] == str(folder)
+    assert Path(Settings(_env_file=None, project_root=str(tmp_path)).logs_dir) == folder  # the variable reaches logs_dir
+
+    # atexit runs the last registered first: closing the file is registered after the removal, so it runs before it.
+    assert registered[-1] == (logging.shutdown, (), {})
+    assert registered[-2] == (shutil.rmtree, (str(folder),), {"ignore_errors": True})
+
+
+def test_an_empty_data_or_logs_of_the_checkout_is_left_behind(conftest: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The guard used to look only inside the two folders: an empty ``logs/`` in the checkout, the very thing of T-241, was invisible."""
+    monkeypatch.setattr(conftest, "REPO_ROOT", tmp_path)
+
+    assert conftest._tree() == frozenset()
+
+    (tmp_path / "logs").mkdir()
+    assert conftest._tree() == frozenset({"logs"})
+    assert conftest._left_behind(frozenset()) == ["logs"]
+
+    (tmp_path / "data" / "etl" / "output").mkdir(parents=True)
+    assert conftest._left_behind(frozenset()) == ["data", "data/etl", "data/etl/output", "logs"]
+    assert conftest._left_behind(frozenset({"logs"})) == ["data", "data/etl", "data/etl/output"]  # a logs/ from before the session is no leftover
+
+
+def test_the_folder_of_the_logs_is_gone_after_the_session(tmp_path: Path) -> None:
+    """A session that wrote to the log file leaves no ``watchtower-test-logs-*`` in the temporary folder.
+
+    The removal used to run before ``logging.shutdown`` closed the file, which on Windows keeps the folder:
+    one stayed behind per session, 533 when this was written.
+    """
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("WATCHTOWER_")}
+    environment["WATCHTOWER_PROJECT_ROOT"] = str(tmp_path / "root")  # nothing of the settings points at the checkout
+    environment["PYTHONPATH"] = str(REPO_ROOT)
+    process = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", SESSION, str(CONFTEST)],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+
+    assert process.returncode == 0, f"the session ended with {process.returncode}\nstdout:\n{process.stdout}\nstderr:\n{process.stderr}"
+    assert "records in the file: 1" in process.stdout, process.stdout  # the file was written, so it was open
+    folder = Path(next(line[len("folder: ") :] for line in process.stdout.splitlines() if line.startswith("folder: ")))
+    assert folder.name.startswith("watchtower-test-logs-"), folder
+    assert not folder.exists(), f"the folder of the logs stayed behind: {folder}"

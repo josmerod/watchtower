@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import Field
 
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 class WorkType(str, Enum):
@@ -73,7 +74,7 @@ class OpenAlexWorkModel(TimestampedModel):
     language: str | None = Field(default=None, description="Work language (ISO 639-1)")
 
     # Scrape timestamp
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Source database
     source: str = Field(default="openalex", description="Source database")
@@ -92,7 +93,7 @@ class OpenAlexWorkModel(TimestampedModel):
             Age in years or None.
         """
         if self.publication_year:
-            return datetime.utcnow().year - self.publication_year
+            return utc_now().year - self.publication_year
         return None
 
     @property
@@ -112,7 +113,7 @@ class OpenAlexWorkModel(TimestampedModel):
             Citations per year or None.
         """
         if self.publication_year and self.citations_count > 0:
-            age = max(1, datetime.utcnow().year - self.publication_year)
+            age = max(1, utc_now().year - self.publication_year)
             return self.citations_count / age
         return None
 
@@ -146,7 +147,7 @@ class OpenAlexAuthorModel(TimestampedModel):
     last_work_year: int | None = Field(default=None, description="Last publication year")
 
     # Scrape timestamp
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Identifiers
     original_id: str = Field(description="Original unique identifier")
@@ -185,7 +186,7 @@ class OpenAlexVenueModel(TimestampedModel):
     subjects: list[str] = Field(default_factory=list, description="Subject areas")
 
     # Scrape timestamp
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Identifiers
     original_id: str = Field(description="Original unique identifier")

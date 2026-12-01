@@ -16,6 +16,7 @@ from src.models.kaggle import (
     KaggleDatasetModel,
     KaggleMetricsModel,
 )
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 
@@ -169,7 +170,7 @@ class KaggleETL(BaseETL[dict[str, Any], KaggleDatasetModel]):
         items_data = [item.model_dump(mode="json") for item in data]
 
         # Generate timestamp
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
 
         # Save files
         main_file = self.output_dir / f"kaggle_{timestamp}.json"

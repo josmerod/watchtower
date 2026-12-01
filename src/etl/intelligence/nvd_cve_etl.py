@@ -13,6 +13,7 @@ from typing import Any
 from src.etl.base import BaseETL
 from src.etl.proxy_manager import ProxyManager
 from src.exceptions.etl import LoadError
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 CVES_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
@@ -180,7 +181,7 @@ class NVDEtl(BaseETL):
             self.logger.info("No NVD CVE data to load.")
             return
 
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
         output_file = self.output_dir / f"nvd_cve_{timestamp}.json"
         latest_file = self.output_dir / "nvd_cve_latest.json"
 

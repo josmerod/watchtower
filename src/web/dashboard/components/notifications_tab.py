@@ -10,6 +10,7 @@ from dash import Input, Output, State, callback_context, html
 
 from src.alerts import rules_store
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
+from src.utils.datetime_utils import utc_now
 from src.web.dashboard.visibility import is_public_request
 
 # Severity as the producers write it (``rules_store``) and as the dashboard says it; a level
@@ -586,12 +587,12 @@ def register_notifications_callbacks(app):
             manager = NotificationsManager()
 
             new_rule = {
-                "id": f"rule_{int(datetime.utcnow().timestamp())}",
+                "id": f"rule_{int(utc_now().timestamp())}",
                 "name": name or "Nueva regla de alerta",
                 "description": description or "",
                 "active": bool(is_active and is_active),
-                "created_at": datetime.utcnow().isoformat(),
-                "updated_at": datetime.utcnow().isoformat(),
+                "created_at": utc_now().isoformat(),
+                "updated_at": utc_now().isoformat(),
                 "conditions": [],
                 "notification_channels": [{"type": "browser", "value": True}],
             }

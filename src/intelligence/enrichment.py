@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from src.intelligence.llm_client import get_llm_client
 from src.models.base import AIEnhancedModel
+from src.utils.datetime_utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -85,5 +86,5 @@ class ContentEnricher:
             item.ai_summary = result.summary
             item.ai_tags = result.tags
             item.ai_insight = result.insight
-            item.ai_enriched_at = datetime.utcnow()
+            item.ai_enriched_at = utc_now()
             logger.debug(f"Enriched item: {getattr(item, 'title', 'unknown')}")

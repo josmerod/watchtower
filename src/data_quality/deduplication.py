@@ -17,6 +17,7 @@ from typing import Any, cast
 from pydantic import BaseModel
 
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -247,19 +248,19 @@ class DeduplicationEngine:
         # Some ETLs legitimately produce TimestampedModel subclasses with
         # created_at=None; treat them as current rather than letting a quality
         # scoring failure mark an otherwise successful ETL run as failed.
-        created_at = getattr(item, "created_at", None) or datetime.utcnow()
+        created_at = getattr(item, "created_at", None) or utc_now()
         if isinstance(created_at, str):
             try:
                 created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
             except (TypeError, ValueError):
-                created_at = datetime.utcnow()
+                created_at = utc_now()
 
-        # Normalize timezone-aware datetimes before subtracting from utcnow().
+        # Normalize timezone-aware datetimes before subtracting from utc_now().
         if getattr(created_at, "tzinfo", None) is not None:
             created_at = created_at.replace(tzinfo=None)
 
         # Calculate days since creation
-        days_old = (datetime.utcnow() - created_at).total_seconds() / (24 * 3600)
+        days_old = (utc_now() - created_at).total_seconds() / (24 * 3600)
 
         # Score decreases with age (1.0 for very new, 0.0 for very old)
         # Use 30 days as the half-life for recency scoring
@@ -607,7 +608,7 @@ class DeduplicationEngine:
         Returns:
             DeduplicationResult with duplicate groups and unique items.
         """
-        start_time = datetime.utcnow()
+        start_time = utc_now()
 
         # Reset statistics
         self.stats = {
@@ -693,7 +694,7 @@ class DeduplicationEngine:
                         break
 
         # Calculate processing time
-        processing_time = (datetime.utcnow() - start_time).total_seconds()
+        processing_time = (utc_now() - start_time).total_seconds()
         duplicates_removed = sum(len(group.duplicate_items) for group in duplicate_groups)
 
         logger.info(f"Deduplication completed: {len(content)} items -> {len(unique_items)} unique, {duplicates_removed} duplicates removed in {processing_time:.2f}s")

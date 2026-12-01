@@ -17,8 +17,8 @@ from src.data_quality.deduplication import DeduplicationEngine
 from src.models.base import TimestampedModel
 
 
-class TestContentItem(TimestampedModel):
-    """Test model for content items."""
+class SampleContentItem(TimestampedModel):
+    """Sample model for content items: a helper, not a test case (T-263)."""
 
     title: str | None = None
     description: str | None = None
@@ -85,12 +85,12 @@ class TestDeduplicationEngine:
         """Test content hash generation."""
         engine = DeduplicationEngine()
 
-        item1 = TestContentItem(
+        item1 = SampleContentItem(
             title="Test Title",
             description="Test Description",
             url="https://example.com/test",
         )
-        item2 = TestContentItem(
+        item2 = SampleContentItem(
             title="Test Title",
             description="Test Description",
             url="https://example.com/test",
@@ -104,7 +104,7 @@ class TestDeduplicationEngine:
         assert len(hash1) == 64  # SHA256 hex length
 
         # Different content should generate different hash
-        item3 = TestContentItem(title="Different Title")
+        item3 = SampleContentItem(title="Different Title")
         hash3 = engine._generate_content_hash(item3)
         assert hash1 != hash3
 
@@ -113,15 +113,15 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         # Known sources
-        arxiv_item = TestContentItem(source="arxiv")
+        arxiv_item = SampleContentItem(source="arxiv")
         assert engine._get_source_score(arxiv_item) >= 90
 
         # Unknown source should get default score
-        unknown_item = TestContentItem(source="unknown_source")
+        unknown_item = SampleContentItem(source="unknown_source")
         assert engine._get_source_score(unknown_item) == engine.source_reputation_scores["default"]
 
         # Source from URL
-        github_url_item = TestContentItem(url="https://github.com/user/repo", source=None)
+        github_url_item = SampleContentItem(url="https://github.com/user/repo", source=None)
         assert engine._get_source_score(github_url_item) >= 90
 
     def test_recency_scoring(self):
@@ -129,19 +129,19 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         # Very recent item
-        recent_item = TestContentItem(created_at=datetime.utcnow())
+        recent_item = SampleContentItem(created_at=datetime.utcnow())
         recent_score = engine._calculate_recency_score(recent_item)
         assert recent_score >= 0.9
 
         # Old item (30 days ago)
         old_date = datetime.utcnow() - timedelta(days=30)
-        old_item = TestContentItem(created_at=old_date)
+        old_item = SampleContentItem(created_at=old_date)
         old_score = engine._calculate_recency_score(old_item)
         assert old_score <= 0.1
 
         # Very old item should get score 0
         very_old_date = datetime.utcnow() - timedelta(days=100)
-        very_old_item = TestContentItem(created_at=very_old_date)
+        very_old_item = SampleContentItem(created_at=very_old_date)
         very_old_score = engine._calculate_recency_score(very_old_item)
         assert very_old_score == 0.0
 
@@ -150,7 +150,7 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         # Complete item with many fields
-        complete_item = TestContentItem(
+        complete_item = SampleContentItem(
             title="Test",
             description="Description",
             url="https://example.com",
@@ -162,7 +162,7 @@ class TestDeduplicationEngine:
         assert complete_score >= 0.5
 
         # Minimal item
-        minimal_item = TestContentItem(title="Test")
+        minimal_item = SampleContentItem(title="Test")
         minimal_score = engine._calculate_completeness_score(minimal_item)
         assert minimal_score <= 0.2
 
@@ -171,7 +171,7 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         # High-quality item
-        high_quality_item = TestContentItem(
+        high_quality_item = SampleContentItem(
             title="Important Research Paper",
             description="Comprehensive description",
             source="arxiv",
@@ -183,7 +183,7 @@ class TestDeduplicationEngine:
         assert high_score >= 80.0
 
         # Low-quality item
-        low_quality_item = TestContentItem(
+        low_quality_item = SampleContentItem(
             title="Brief note",
             created_at=datetime.utcnow() - timedelta(days=60),
             source="unknown_blog",
@@ -196,10 +196,10 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine(title_similarity_threshold=0.8)
 
         items = [
-            TestContentItem(title="Machine Learning in Healthcare"),
-            TestContentItem(title="Machine Learning for Healthcare"),  # Similar
-            TestContentItem(title="Quantum Computing Basics"),  # Different
-            TestContentItem(title="Machine Learning in Healthcare Review"),  # Similar
+            SampleContentItem(title="Machine Learning in Healthcare"),
+            SampleContentItem(title="Machine Learning for Healthcare"),  # Similar
+            SampleContentItem(title="Quantum Computing Basics"),  # Different
+            SampleContentItem(title="Machine Learning in Healthcare Review"),  # Similar
         ]
 
         duplicate_groups = engine._find_duplicates_by_title(items)
@@ -220,17 +220,17 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         items = [
-            TestContentItem(
+            SampleContentItem(
                 title="Same Content",
                 description="Same description",
                 url="https://example.com/same",
             ),
-            TestContentItem(
+            SampleContentItem(
                 title="Same Content",  # Same as above
                 description="Same description",
                 url="https://example.com/same",  # Same URL for identical content
             ),
-            TestContentItem(title="Different Content", description="Different description"),
+            SampleContentItem(title="Different Content", description="Different description"),
         ]
 
         duplicate_groups = engine._find_duplicates_by_content_hash(items)
@@ -244,12 +244,12 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         items = [
-            TestContentItem(title="First Article", url="https://example.com/article"),
-            TestContentItem(
+            SampleContentItem(title="First Article", url="https://example.com/article"),
+            SampleContentItem(
                 title="Second Article",
                 url="https://example.com/article",  # Same URL
             ),
-            TestContentItem(title="Third Article", url="https://example.com/different"),
+            SampleContentItem(title="Third Article", url="https://example.com/different"),
         ]
 
         duplicate_groups = engine._find_duplicates_by_url(items)
@@ -263,7 +263,7 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         # Create items with different quality scores
-        high_quality_item = TestContentItem(
+        high_quality_item = SampleContentItem(
             title="High Quality",
             source="arxiv",
             created_at=datetime.utcnow(),
@@ -271,7 +271,7 @@ class TestDeduplicationEngine:
         )
         high_quality_item.quality_score = 95.0
 
-        medium_quality_item = TestContentItem(
+        medium_quality_item = SampleContentItem(
             title="Medium Quality",
             source="unknown",
             created_at=datetime.utcnow() - timedelta(days=10),
@@ -279,7 +279,7 @@ class TestDeduplicationEngine:
         )
         medium_quality_item.quality_score = 75.0
 
-        low_quality_item = TestContentItem(title="Low Quality", created_at=datetime.utcnow() - timedelta(days=60))
+        low_quality_item = SampleContentItem(title="Low Quality", created_at=datetime.utcnow() - timedelta(days=60))
         low_quality_item.quality_score = 60.0
 
         duplicate_group = [low_quality_item, high_quality_item, medium_quality_item]
@@ -295,28 +295,28 @@ class TestDeduplicationEngine:
         # Create diverse test data
         items = [
             # Title similarity group - very similar titles
-            TestContentItem(title="Machine Learning Review", source="arxiv"),
-            TestContentItem(title="Machine Learning Review Paper", source="github"),
-            TestContentItem(title="Machine Learning Review", source="arxiv"),
-            TestContentItem(title="Machine Learning Review Paper", source="github"),
-            TestContentItem(title="Machine Learning Review Extra", source="techcrunch"),  # Similar enough (>0.8)
+            SampleContentItem(title="Machine Learning Review", source="arxiv"),
+            SampleContentItem(title="Machine Learning Review Paper", source="github"),
+            SampleContentItem(title="Machine Learning Review", source="arxiv"),
+            SampleContentItem(title="Machine Learning Review Paper", source="github"),
+            SampleContentItem(title="Machine Learning Review Extra", source="techcrunch"),  # Similar enough (>0.8)
             # Content hash group - exact same content
-            TestContentItem(
+            SampleContentItem(
                 title="Research Paper",
                 description="Detailed analysis of machine learning algorithms",
                 url="https://example.com/research",
             ),
-            TestContentItem(
+            SampleContentItem(
                 title="Research Paper",
                 description="Detailed analysis of machine learning algorithms",
                 url="https://example.com/research",  # Identical content
             ),
             # URL match group
-            TestContentItem(title="First Article", url="https://example.com/article1"),
-            TestContentItem(title="Second Article", url="https://example.com/article1"),
+            SampleContentItem(title="First Article", url="https://example.com/article1"),
+            SampleContentItem(title="Second Article", url="https://example.com/article1"),
             # Unique items - clearly different
-            TestContentItem(title="Quantum Computing Fundamentals"),
-            TestContentItem(title="Climate Change Analysis"),
+            SampleContentItem(title="Quantum Computing Fundamentals"),
+            SampleContentItem(title="Climate Change Analysis"),
         ]
 
         result = engine.find_duplicates(items)
@@ -339,9 +339,9 @@ class TestDeduplicationEngine:
         """Test merging of overlapping duplicate groups."""
         engine = DeduplicationEngine()
 
-        item1 = TestContentItem(title="Test A")
-        item2 = TestContentItem(title="Test A")  # Exact match to A
-        item3 = TestContentItem(title="Test A")  # Exact match to A
+        item1 = SampleContentItem(title="Test A")
+        item2 = SampleContentItem(title="Test A")  # Exact match to A
+        item3 = SampleContentItem(title="Test A")  # Exact match to A
 
         # Create groups that should merge: [item1, item2] and [item2, item3]
         groups = [[item1, item2], [item2, item3]]
@@ -374,7 +374,7 @@ class TestDeduplicationEngine:
         """Test handling of single item."""
         engine = DeduplicationEngine()
 
-        items = [TestContentItem(title="Single Item")]
+        items = [SampleContentItem(title="Single Item")]
         result = engine.find_duplicates(items)
 
         assert result.total_items == 1
@@ -402,16 +402,16 @@ class TestDeduplicationEngine:
 
         for i in range(2000):
             # Use UUIDs prefix to ensure titles are distinct and sorted distributively
-            items.append(TestContentItem(title=f"{uuid.uuid4()} Unique Item"))
+            items.append(SampleContentItem(title=f"{uuid.uuid4()} Unique Item"))
 
         # Add duplicate groups - use exact matches for better control
         for i in range(250):
             base_title = f"Duplicate Group {uuid.uuid4()}"
             items.extend(
                 [
-                    TestContentItem(title=base_title),
-                    TestContentItem(title=base_title),
-                    TestContentItem(title=base_title),
+                    SampleContentItem(title=base_title),
+                    SampleContentItem(title=base_title),
+                    SampleContentItem(title=base_title),
                 ]
             )
 
@@ -433,13 +433,13 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         items = [
-            TestContentItem(title="Similar Title 1"),
-            TestContentItem(title="Similar Title 2"),
-            TestContentItem(title="Same Content", description="Same"),
-            TestContentItem(title="Same Content", description="Same"),
-            TestContentItem(title="Same Content", description="Same"),  # Same title for hash match
-            TestContentItem(title="URL Test", url="https://example.com"),
-            TestContentItem(title="URL Test 2", url="https://example.com"),
+            SampleContentItem(title="Similar Title 1"),
+            SampleContentItem(title="Similar Title 2"),
+            SampleContentItem(title="Same Content", description="Same"),
+            SampleContentItem(title="Same Content", description="Same"),
+            SampleContentItem(title="Same Content", description="Same"),  # Same title for hash match
+            SampleContentItem(title="URL Test", url="https://example.com"),
+            SampleContentItem(title="URL Test 2", url="https://example.com"),
         ]
 
         result = engine.find_duplicates(items)
@@ -457,9 +457,9 @@ class TestDeduplicationEngine:
 
         # Test with malformed items (should not crash)
         items = [
-            TestContentItem(),  # Empty item
-            TestContentItem(title=""),  # Empty title
-            TestContentItem(title="Normal Item"),  # Normal item
+            SampleContentItem(),  # Empty item
+            SampleContentItem(title=""),  # Empty title
+            SampleContentItem(title="Normal Item"),  # Normal item
         ]
 
         # Should not raise exceptions
@@ -474,8 +474,8 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         items = [
-            TestContentItem(title="Item 1"),
-            TestContentItem(title="Item 2"),
+            SampleContentItem(title="Item 1"),
+            SampleContentItem(title="Item 2"),
         ]
 
         # Give items quality scores
@@ -505,12 +505,12 @@ class TestDeduplicationEngine:
         engine = DeduplicationEngine()
 
         # Item with minimal fields
-        minimal_item = TestContentItem(title="Minimal")
+        minimal_item = SampleContentItem(title="Minimal")
         score = engine._calculate_quality_score(minimal_item)
         assert 0.0 <= score <= 100.0
 
         # Item with all fields
-        complete_item = TestContentItem(
+        complete_item = SampleContentItem(
             title="Complete",
             description="Description",
             url="https://example.com",

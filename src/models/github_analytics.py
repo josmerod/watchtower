@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import Field
 
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 class TrendDirection(str, Enum):
@@ -70,7 +71,7 @@ class GithubRepoModel(TimestampedModel):
     created_at: datetime | None = Field(default=None, description="Repository creation date")  # type: ignore[assignment]  # pydantic permits narrowing the base's datetime
     updated_at: datetime | None = Field(default=None, description="Last update date")
     pushed_at: datetime | None = Field(default=None, description="Last push date")
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # License
     license_key: str | None = Field(default=None, description="License SPDX key")
@@ -105,7 +106,7 @@ class GithubRepoModel(TimestampedModel):
             Age in days or None.
         """
         if self.created_at:
-            delta = datetime.utcnow() - self.created_at
+            delta = utc_now() - self.created_at
             return delta.days
         return None
 

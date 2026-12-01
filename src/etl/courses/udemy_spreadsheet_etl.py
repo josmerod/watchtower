@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from src.etl.base import BaseETL
 from src.models.course import CourseModel
+from src.utils.datetime_utils import utc_now
 
 
 class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
@@ -53,7 +54,7 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
             url = f"https://www.udemy.com/course/{course_id}/" if course_id else f"https://www.udemy.com/courses/search/?q={title}"
 
             # Parse date if possible
-            scraped_at = datetime.utcnow()
+            scraped_at = utc_now()
             if date_added:
                 try:
                     scraped_at = datetime.strptime(str(date_added).strip(), "%Y-%m-%d")
@@ -61,7 +62,7 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
                     try:
                         scraped_at = datetime.strptime(str(date_added).strip(), "%m/%d/%Y")
                     except ValueError:
-                        pass  # keep utcnow
+                        pass  # keep utc_now()
 
             try:
                 # Use CourseModel to validate
