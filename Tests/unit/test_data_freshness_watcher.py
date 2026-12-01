@@ -482,3 +482,47 @@ def test_the_youtube_state_is_watched_by_its_age_alone(tmp_path):
 
     os.utime(path, (NOW - 8 * 24 * 3600, NOW - 8 * 24 * 3600))  # a week without one dated theme
     assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"
+
+
+def test_the_epic_free_offers_are_watched_on_the_rhythm_of_their_weekly_rotation(tmp_path):
+    """Epic's offers rotate on Thursdays at 16:00 UTC and the ETL rewrites its file after every run (T-157).
+
+    The age of the file says whether the ETL still writes, on a weekly rhythm's thresholds: four days without a
+    rewrite is stale while the offers on show may still be claimable, eight days is a whole rotation passed. The
+    age of the newest offer covers the worst case, an ETL that stopped right before a rotation.
+    """
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["epic_free"]
+    assert entry["path"] == "epic_free_games/output/epic_free_games_latest.json"
+    assert (entry["warn_hours"], entry["critical_hours"]) == (96, 192) and entry["content_date"] == "published"
+    path = tmp_path / entry["path"]
+
+    def status() -> str:
+        return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"]
+
+    # The week's offers, the newest one six days old, and the file rewritten a minute ago: on time.
+    _write_items(path, [_ago(6 * 24), _ago(7 * 24 + 2)], age_hours=1 / 60, field="published")
+    assert status() == "fresh"
+
+    # The ETL stopped right after a rotation, when its offers were new: four days later the age of the file
+    # says stale (the offers on show are four days old and may still be claimable); after eight days, a whole
+    # rotation passed, critical. The age of the offers alone would say nothing yet.
+    _write_items(path, [_ago(4 * 24)], age_hours=4 * 24, field="published")
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "stale" and record["age_hours"] == 96.0
+    _write_items(path, [_ago(8 * 24)], age_hours=8 * 24, field="published")
+    assert status() == "critical"
+
+    # The ETL stopped right before a rotation: a day later its file is young, but the offers it holds ended and
+    # a rotation was missed. The age of the file alone would wait three more days.
+    _write_items(path, [_ago(8 * 24)], age_hours=24, field="published")
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "stale" and record["age_hours"] == record["content_age_hours"] == 192.0
+
+    # The ETL runs but the mirror has given nothing new for two rotations.
+    _write_items(path, [_ago(14 * 24)], age_hours=1 / 60, field="published")
+    assert status() == "critical"
+
+    # No offer is live (the hour of a rotation): an empty file is judged by its age alone.
+    path.write_text("[]", encoding="utf-8")
+    os.utime(path, (NOW - 60, NOW - 60))
+    assert status() == "fresh"

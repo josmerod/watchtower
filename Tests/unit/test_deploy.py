@@ -790,6 +790,15 @@ def test_the_two_opt_in_keys_of_the_game_trackers_are_forwarded():
     assert game_keys <= _env_example_names()  # and .env.example tells the user which names to fill in
 
 
+def test_the_abtorrents_feed_address_is_forwarded():
+    """T-135: the ABTorrents ETL reads the address of a feed that carries the account's passkey; without it the ETL skips forever."""
+    read = _env_names_read_by_the_cycle()
+
+    assert "ABTORRENTS_RSS_URL" in read  # the cycle really reads the name
+    assert "ABTORRENTS_RSS_URL" in deploy.CONTAINER_ENV_KEYS  # so it travels to the container
+    assert "ABTORRENTS_RSS_URL" in _env_example_names()  # and .env.example tells the user which name to fill in
+
+
 def test_every_variable_the_cycle_reads_is_forwarded_or_waived():
     """A new ``os.getenv("X")`` in an ETL is invisible in production until its name is on the allowlist."""
     read = _env_names_read_by_the_cycle()

@@ -1,136 +1,209 @@
-"""Epic Games Free Games ETL
+"""Epic Games Store free games, read through the open JSON API of Free To Keep.
 
-Fetches Epic Games Store's free-game promotions from the public storefront
-API (no key required) and writes them in the unified scavenging record shape
-so the Scavenging tab picks the file up via its SCAVENGING_SOURCES config.
+Epic's own storefront is closed to a client without a browser. Measured on 2026-12-01: the GraphQL proxy the
+free-games page calls (``www.epicgames.com/store/backend/graphql-proxy``, which redirects to
+``store.epicgames.com/backend/graphql-proxy``) and the page itself answered a Cloudflare managed challenge
+(``Cf-Mitigated: challenge``, HTTP 403) to a plain client with a browser's user agent and headers as well as to
+one naming this tool; the catalog endpoint ``graphql.epicgames.com/graphql`` answered 404 "Gone"; and the REST
+host of the first version, ``store-site.ak.epicgames.com``, no longer resolves.
+
+So the offers come from Free To Keep (https://freetokeep.gg/feeds), a community site that aggregates the
+free-to-keep offers of several stores into a public JSON API: no key, no cookies, 60 requests a minute and
+answers cached for five minutes. Its own account of the data: "Offers are aggregated from public feeds and
+store pages, and they can be wrong, late or withdrawn." What the route gives, and what it does not:
+
+- the offers live right now on the PC store (``store=epic-pc``): when each one started, when it ends, its tags
+  and an image on Epic's CDN. The offers of the mobile apps (``store=epic``) are left out: they are another
+  programme, and they list one title twice.
+- no upcoming offer: the mirror lists what is live.
+- no Epic product address: ``url`` is the mirror's page, which carries the claim button. None is built from a
+  title, because a guessed address is a link to a 404 for every game whose slug differs from its title.
+
+One request a run. A refusal (any 4xx) is not asked again; a server error or a lost connection is, three
+attempts in all. A failed run exits 1 and leaves the previous file as it was. An answer with no live offer is
+a good run that writes an empty list: a game whose offer ended is not shown as free for two more hours. The
+credit the mirror asks for is the ``source`` of every record.
 
 Usage:
     uv run python src/etl/goldigging/epic_free_games_etl.py
 
 Output:
-    - data/epic_free_games/output/epic_free_games_latest.json
+    - data/epic_free_games/output/epic_free_games_latest.json (the Shopping + Scavenging tab reads it)
 """
 
 import json
-from datetime import datetime
+import os
+import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
+from src.utils.text import html_to_text
 
 logger = get_logger("EpicFreeGamesETL")
 
-API_URL = "https://store-site.ak.epicgames.com/api/v2/freeGamesPromotions"
-PARAMS = {"locale": "es-ES", "country": "ES"}
-HEADERS = {"User-Agent": "Mozilla/5.0 (WatchtowerBot)"}
+API_URL = "https://freetokeep.gg/api/v1/offers"
+PARAMS: dict[str, str | int] = {"store": "epic-pc", "limit": 50}  # the PC store alone; the limit is what one page of the mirror holds
+HEADERS = {"User-Agent": SCRAPER_BRANDED_USER_AGENT, "Accept": "application/json"}
+REQUEST_TIMEOUT = 30
+ATTEMPTS = 3
+RETRY_PAUSE_SECONDS = (2, 4)  # before the second and the third attempt
 OUTPUT_FILE = Path("data/epic_free_games/output/epic_free_games_latest.json")
 
-
-def _store_url(element: dict[str, Any]) -> str:
-    """Build the store page URL for a catalog element."""
-    slug = element.get("productSlug") or element.get("urlSlug")
-    if slug:
-        return f"https://store.epicgames.com/es-ES/p/{slug}"
-    return "https://store.epicgames.com/es-ES/free-games"
+# The tags the mirror puts on every Epic offer. They say nothing about the game.
+GENERIC_TAGS = frozenset({"Epic Games", "PC", "Game"})
 
 
-def _parse_date(date_str: str | None) -> str:
-    """Parse an Epic ISO date to a display-friendly ISO string."""
-    if not date_str:
+class EpicSourceError(Exception):
+    """The mirror could not be read: the run gives up and the previous file stays."""
+
+
+def offers_url() -> str:
+    """The address asked, with its parameters: nothing secret is in it, so a log may hold it."""
+    return f"{API_URL}?store={PARAMS['store']}&limit={PARAMS['limit']}"
+
+
+def _utc_iso(value: Any) -> str:
+    """A date of the mirror ("2026-11-26T16:00:00.000Z") as ISO 8601 in UTC, the same on every machine; "" without one."""
+    if not isinstance(value, str) or not value.strip():
         return ""
     try:
-        return datetime.fromisoformat(date_str.replace("Z", "+00:00")).astimezone().isoformat(timespec="minutes")
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError:
-        return date_str
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc).isoformat()
 
 
-def fetch_free_games(max_retries: int = 3) -> list[dict[str, Any]]:
-    """Fetch current and upcoming free-game promotions from Epic."""
-    payload = None
-    for attempt in range(max_retries):
-        try:
-            logger.info(f"Fetching Epic free games promotions from {API_URL}")
-            resp = requests.get(API_URL, params=PARAMS, headers=HEADERS, timeout=30)
-            resp.raise_for_status()
-            payload = resp.json()
-            break
-        except (requests.RequestException, ValueError) as e:
-            logger.warning(f"Attempt {attempt + 1}/{max_retries} failed: {e!s}")
-            if attempt < max_retries - 1:
-                continue
-            logger.error(f"Error fetching Epic free games after {max_retries} attempts: {e!s}")
-            return []
+def _shown(iso: str) -> str:
+    """An ISO date as the «Fecha» column of the tab shows one."""
+    return datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M UTC")
 
-    elements = ((payload or {}).get("data", {}).get("Catalog", {}).get("searchStore", {}) or {}).get("elements", [])
-    records: list[dict[str, Any]] = []
 
-    for element in elements:
-        title = element.get("title")
-        if not title:
-            continue
-        promotions = element.get("promotions") or {}
-        active = promotions.get("promotionalOffers") or []
-        upcoming = promotions.get("upcomingPromotionalOffers") or []
+def build_record(item: dict[str, Any], now_iso: str) -> dict[str, Any] | None:
+    """One offer in the display shape of the tab; None without a title or without the date it ends."""
+    title = html_to_text(item.get("title") if isinstance(item.get("title"), str) else None)
+    ends_at = _utc_iso(item.get("endsAt"))
+    if not title or not ends_at:
+        return None
+    published = _utc_iso(item.get("startsAt")) or _utc_iso(item.get("publishedAt")) or now_iso
 
-        # Flatten the nested offer windows (each is a list of offer dicts)
-        offers = [o for window in active for o in window] if active else [o for window in upcoming for o in window]
-        if not offers:
-            continue
+    parts = [f"Epic Games Store: gratis hasta {_shown(ends_at)}"]
+    original_price = item.get("originalPrice")
+    if original_price:
+        parts.append(f"Precio habitual: {html_to_text(str(original_price))}")
+    tags = [tag for tag in (html_to_text(entry) for entry in item.get("tags") or [] if isinstance(entry, str)) if tag and tag not in GENERIC_TAGS]
+    if tags:
+        parts.append("Etiquetas: " + ", ".join(tags))
 
-        status = "active" if active else "upcoming"
-        offer = offers[0]
-        start_date = _parse_date(offer.get("startDate"))
-        end_date = _parse_date(offer.get("endDate"))
-        is_upcoming = status == "upcoming"
+    return {
+        "title": title,
+        "link": str(item.get("url") or ""),
+        "published": published,
+        "summary": " · ".join(parts),
+        "category": "epic_free",
+        "source": "Epic Games Store (vía Free To Keep)",
+        "price": "Gratis",
+        "deal_type": "Juego",
+        "expires_at": ends_at,
+        "status": "active",
+        "offer_id": str(item.get("id") or ""),
+        "original_price": original_price,
+        "image": str(item.get("imageUrl") or ""),
+        "fetched_at": now_iso,
+    }
 
-        summary_parts = []
-        if is_upcoming:
-            summary_parts.append("UPCOMING — will be free soon")
-        if start_date:
-            summary_parts.append(f"From: {start_date}")
-        if end_date:
-            summary_parts.append(f"Until: {end_date} (then it is paid again)")
-        description = (element.get("description") or "").strip()
-        if description:
-            summary_parts.append(description[:200])
 
-        records.append(
-            {
-                "title": f"{title} — 100% off (Epic)" if is_upcoming else f"{title} — Free now (Epic)",
-                "link": _store_url(element),
-                "published": start_date or datetime.now().isoformat(timespec="minutes"),
-                "summary": " · ".join(summary_parts),
-                "category": "epic_free",
-                "source": "epic_games",
-                "price": "€0.00",
-                "deal_type": "Game",
-                "expires_at": end_date,
-                "status": status,
-                "fetched_at": datetime.now().isoformat(timespec="minutes"),
-            }
-        )
-
-    # Active promotions first, then upcoming
-    records.sort(key=lambda r: (r["status"] != "active", r.get("expires_at") or ""))
-    logger.info(f"Retrieved {len(records)} Epic free-game promotions")
+def build_records(payload: dict[str, Any], now_iso: str | None = None) -> list[dict[str, Any]]:
+    """The records of an answer, the offer that ends first on top; an answer with no live offer gives an empty list."""
+    stamp = now_iso or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    items = payload.get("items") if isinstance(payload, dict) else None
+    records = [record for item in items or [] if isinstance(item, dict) for record in (build_record(item, stamp),) if record]
+    records.sort(key=lambda record: (record["expires_at"], record["title"]))
     return records
 
 
-def main() -> None:
-    """Fetch Epic free games and persist them for the Scavenging tab."""
-    logger.info("Starting Epic Free Games ETL")
-    records = fetch_free_games()
-    if not records:
-        logger.warning("No Epic promotions retrieved — keeping any existing file untouched")
-        return
+def _read_payload(response: requests.Response) -> dict[str, Any]:
+    """The JSON of an answer, checked for the one thing the mirror promises: a list under ``items``."""
+    try:
+        payload = response.json()
+    except ValueError:
+        raise EpicSourceError(f"{offers_url()}: the answer is not JSON") from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        raise EpicSourceError(f"{offers_url()}: the answer holds no list of items")
+    return payload
 
+
+def fetch_payload() -> dict[str, Any]:
+    """Ask the mirror; a server error or a lost connection is asked again, a refusal is final.
+
+    EpicSourceError when the mirror refused, did not answer or answered something else. Its message names the
+    address asked and the status or the class of the failure, nothing of a response body.
+    """
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            response = requests.get(API_URL, params=PARAMS, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        except requests.RequestException as exc:
+            reason = f"no answer ({type(exc).__name__})"
+            final = False
+        else:
+            if response.status_code == 200:
+                return _read_payload(response)
+            reason = f"HTTP {response.status_code}"
+            final = 400 <= response.status_code < 500
+        if final:
+            raise EpicSourceError(f"{offers_url()}: {reason}")
+        if attempt < ATTEMPTS:
+            logger.warning(f"Epic free games: {reason}; asking again")
+            time.sleep(RETRY_PAUSE_SECONDS[attempt - 1])
+    raise EpicSourceError(f"{offers_url()}: {reason}, {ATTEMPTS} attempts")
+
+
+def fetch_free_games() -> list[dict[str, Any]]:
+    """The Epic offers live right now, the one that ends first on top; EpicSourceError when the mirror could not be read."""
+    return build_records(fetch_payload())
+
+
+def _save(records: list[dict[str, Any]], output_path: Path) -> None:
+    """Write the file in one step, so that a failed write leaves the previous file whole for the dashboard."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    partial_path = output_path.with_name(output_path.name + ".partial")
+    try:
+        partial_path.write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(partial_path, output_path)
+    except OSError:
+        partial_path.unlink(missing_ok=True)
+        raise
+
+
+def main() -> None:
+    """Read the offers once; the exit code tells the scheduler whether the file is fresh."""
+    logger.info("Starting Epic Free Games ETL")
+    try:
+        records = fetch_free_games()
+    except EpicSourceError as e:
+        # A source that refused or did not answer: a failed run, not a quiet one
+        logger.error(f"Epic Free Games ETL failed: {e}")
+        sys.exit(1)
+    except Exception as e:  # broad by design: whole-pipeline wrapper (fetch + parse)
+        logger.error(f"Epic Free Games ETL failed: {type(e).__name__}: {e}")
+        sys.exit(1)
+    if not records:
+        logger.warning("No Epic offer is live right now: an empty list is written, so none that ended is shown as free")
     output_path = Path(get_project_root()) / OUTPUT_FILE
-    ensure_directories([str(output_path.parent)])
-    output_path.write_text(json.dumps(records, indent=2, ensure_ascii=False), encoding="utf-8")
-    logger.info(f"Saved {len(records)} promotions to {output_path}")
+    try:
+        _save(records, output_path)
+    except OSError as e:
+        logger.error(f"Epic Free Games ETL failed: cannot write {output_path} ({type(e).__name__})")
+        sys.exit(1)
+    logger.info(f"Saved {len(records)} Epic offers to {output_path}")
 
 
 if __name__ == "__main__":

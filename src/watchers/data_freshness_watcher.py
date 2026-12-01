@@ -172,6 +172,22 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 26,
         "content_critical_hours": 168,
     },
+    # Epic's free games (Shopping + Scavenging, T-157). The ETL rewrites the file after every run, so its age only
+    # says whether the mirror was still read; the offers rotate on Thursdays at 16:00 UTC, so the newest offer
+    # ("published": when it became free) is a week old at most, plus the time until the next run. A file nothing
+    # rewrote for four days means the ETL stopped writing: stale while the offers on show may still be claimable,
+    # critical once a whole rotation has passed. The age of the newest offer covers the worst case, an ETL that
+    # stopped right before a rotation: stale a day after the rotation it missed, critical after two missed.
+    {
+        "key": "epic_free",
+        "label": "Epic free games (Free To Keep)",
+        "path": "epic_free_games/output/epic_free_games_latest.json",
+        "warn_hours": 96,
+        "critical_hours": 192,
+        "content_date": "published",
+        "content_warn_hours": 192,
+        "content_critical_hours": 336,
+    },
     # Knowledge Garden — Open Source Projects. Its file kept April data for seven months (T-204).
     # The site publishes one batch a day but skips two or three days every few weeks (40 such
     # gaps in the 518 days to 2026-11-28, three longer ones), so the age of the newest post
