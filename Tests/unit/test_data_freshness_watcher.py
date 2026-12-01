@@ -91,6 +91,20 @@ def test_registry_paths_are_registry_shaped():
         assert 0 < src["warn_hours"] < src["critical_hours"]
 
 
+def test_every_aid_file_is_registered():
+    """Each portal ETL of the Ayudas tab keeps its previous file when it reads nothing: only the registry's eye catches that."""
+    from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
+
+    registered = {entry["path"]: entry for entry in SOURCE_FILES}
+    missing = []
+    for key, config in SPANISH_AID_SOURCES_CONFIG.items():
+        rel = Path(config["path"]).as_posix().split("/data/")[-1]
+        if rel not in registered:
+            missing.append(key)
+    assert not missing, f"without an entry in SOURCE_FILES: {missing}"
+    assert len({entry["key"] for entry in SOURCE_FILES}) == len(SOURCE_FILES)  # one alert rule per source
+
+
 def test_watcher_writes_summary_and_state(tmp_path, monkeypatch):
     """Summary, state, and initial-alert event land under the injected tmp dirs."""
     watcher, _, _ = _run_check(tmp_path, monkeypatch, age_hours=30)

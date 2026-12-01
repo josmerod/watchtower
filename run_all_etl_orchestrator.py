@@ -116,9 +116,16 @@ ETL_SCRIPTS = [
     # Ecommerce: shoppy_etl.py removed (T-110) — it was a mock stub with no
     # __main__ that registered fake "Placeholder" data every cycle. The
     # shoppy.gg product models live on in src/models/ecommerce.py.
-    # Spanish Public Aid
-    "src/etl/spanish_public_aid/spanish_public_aid_etl.py",
-    "src/etl/spanish_public_aid/bdns_convocatorias_etl.py",  # BDNS API: fechas/cuantías reales (T-076)
+    # Spanish Public Aid (T-142): one keyless ETL per portal, each writing its own file under
+    # data/spanish_public_aid/output/ for the «Ayudas Públicas» tab and /api/v1/spanish-aid.
+    # BDNS answers slowly: the four ETLs that read it space their requests about a second apart.
+    "src/etl/spanish_public_aid/spanish_public_aid_etl.py",  # LABORA · calls with ABIERTO/CERRADO (the only source no portal covers)
+    "src/etl/spanish_public_aid/bdns_convocatorias_etl.py",  # España · newest state calls (BDNS API, T-076)
+    "src/etl/spanish_public_aid/bdns_concesiones_etl.py",  # España · newest state grants (BDNS API)
+    "src/etl/spanish_public_aid/gva_subvenciones_etl.py",  # Comunitat Valenciana · GVA Oberta grants (T-216)
+    "src/etl/spanish_public_aid/valencia_ayudas_etl.py",  # València · portal «en tramitación» + BDNS L462508
+    "src/etl/spanish_public_aid/godella_ayudas_etl.py",  # Godella · transparency portal API (calls + grants)
+    "src/etl/spanish_public_aid/burjassot_ayudas_etl.py",  # Burjassot · BDNS organ L01460787
     # 4chan
     "src/etl/fourchan/fourchan_generals_etl.py",
     # Expanded Phase 1. newsapi_etl.py and hashnode_etl.py are left out: neither

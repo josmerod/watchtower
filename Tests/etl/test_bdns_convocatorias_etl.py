@@ -1,55 +1,58 @@
-"""Tests for the BDNS convocatorias ETL (spec 09 M1).
+"""Tests for the España calls ETL: the state administration's newest calls from BDNS (``tipoAdministracion=C``).
 
-All tests are fixture-based — no network access. Fixtures under
-``Tests/etl/fixtures/`` were trimmed from real SNPSAP API payloads captured
-during the T-076 probe (2026-08-28).
+Fixtures under ``Tests/etl/fixtures/bdns_state_*.json`` are trimmed copies of real SNPSAP API answers
+(captured 2026-12-01). No network: the ETL's own ``get_json`` is patched.
 """
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 
-from src.etl.spanish_public_aid.bdns_convocatorias_etl import (
-    BDNS_PAGE_SIZE,
-    BdnsConvocatoriaModel,
-    BdnsConvocatoriasETL,
-    parse_bdns_date,
-)
+from src.config.settings import get_settings
+from src.etl.spanish_public_aid import _portal_base
+from src.etl.spanish_public_aid._portal_base import PortalRefusedError, parse_bdns_date, run_portal
+from src.etl.spanish_public_aid.bdns_convocatorias_etl import ESPANA_MAX_DETAILS, ESPANA_MAX_PAGES, ESPANA_SOURCE_NAME, BdnsConvocatoriasETL, fetch_espana_calls
+from src.models.spanish_public_aid import BDNS_ATTRIBUTION, AidKind, AidTerritory
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
-@pytest.fixture()
-def search_page_payload() -> dict:
-    """Load the trimmed search page fixture."""
-    with open(FIXTURES_DIR / "bdns_search_page.json", encoding="utf-8") as f:
-        return json.load(f)
+@pytest.fixture(autouse=True)
+def _isolated_data_root(tmp_path, monkeypatch):
+    """BaseETL resolves every path from the cached settings singleton: send them all to tmp_path."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+
+
+def _load(name: str):
+    with open(FIXTURES_DIR / name, encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 @pytest.fixture()
-def detail_payload() -> dict:
-    """Load the trimmed convocatoria detail fixture."""
-    with open(FIXTURES_DIR / "bdns_convocatoria_detail.json", encoding="utf-8") as f:
-        return json.load(f)
+def page() -> dict:
+    return _load("bdns_state_calls_page.json")
 
 
 @pytest.fixture()
-def etl_instance() -> BdnsConvocatoriasETL:
-    """Create an ETL instance for testing (no network in these tests)."""
-    return BdnsConvocatoriasETL()
+def detail() -> dict:
+    return _load("bdns_state_convocatoria_detail.json")
 
 
-def _response(payload: dict, status: int = 200) -> Mock:
-    """Build a fake requests.Response returning JSON."""
-    response = Mock()
-    response.status_code = status
-    response.headers = {"Content-Type": "application/json"}
-    response.raise_for_status.return_value = None
-    response.json.return_value = payload
-    return response
+@pytest.fixture()
+def etl() -> BdnsConvocatoriasETL:
+    instance = BdnsConvocatoriasETL()
+    instance.request_delay_seconds = 0
+    return instance
+
+
+def _answer(url: str, *, page: dict, detail: dict | None, params: dict | None = None) -> dict | None:
+    """The JSON BDNS answers for one request: the calls page, the detail of the first call, nothing else."""
+    if "busqueda" in url:
+        return page
+    return detail if (params or {}).get("numConv") == page["content"][0]["numeroConvocatoria"] else None  # 204 No Content
 
 
 class TestParseBdnsDate:
@@ -78,202 +81,120 @@ class TestParseBdnsDate:
         assert parse_bdns_date(date(2026, 8, 27)) == date(2026, 8, 27)
 
 
-class TestSearchParams:
-    """Search query must ask for dd/MM/yyyy dates (API requirement)."""
+class TestFetchEspanaCalls:
+    def test_real_page_gives_one_call_per_item(self, etl, page, detail):
+        with patch.object(etl, "get_json", side_effect=lambda url, **params: _answer(url, page=page, detail=detail, **params)):
+            records = fetch_espana_calls(etl)
 
-    def test_fecha_desde_format(self, etl_instance):
-        params = etl_instance._build_search_params(page=1)
-        assert params["fechaDesde"].count("/") == 2
-        day, month, year = params["fechaDesde"].split("/")
-        assert len(day) == 2 and len(month) == 2 and len(year) == 4
-        parsed = datetime.strptime(params["fechaDesde"], "%d/%m/%Y")
-        expected_window = date.today() - timedelta(days=14)
-        assert abs((parsed.date() - expected_window).days) <= 1
+        assert len(records) == len(page["content"])
+        assert {r["kind"] for r in records} == {AidKind.CALL.value}
+        assert {r["territory"] for r in records} == {AidTerritory.ESPANA.value}
+        assert {r["source_name"] for r in records} == {ESPANA_SOURCE_NAME}
 
-    def test_paging_and_order(self, etl_instance):
-        params = etl_instance._build_search_params(page=2)
-        assert params["page"] == 2
-        assert params["pageSize"] == BDNS_PAGE_SIZE
-        assert params["order"] == "fechaRecepcion"
-        assert params["direccion"] == "desc"  # codespell:ignore -- BDNS API query param
+    def test_the_first_call_carries_what_its_detail_publishes(self, etl, page, detail):
+        with patch.object(etl, "get_json", side_effect=lambda url, **params: _answer(url, page=page, detail=detail, **params)):
+            first = fetch_espana_calls(etl)[0]
 
+        assert first["bdns_id"] == "945631"
+        assert first["url"] == "https://www.pap.hacienda.gob.es/bdnstrans/GE/es/bdnstrans/convocatorias/945631"
+        assert first["title"].startswith("Resolución la presidenta del Instituto de las Mujeres")
+        assert first["organizing_body"] == "INSTITUTO DE LAS MUJERES"
+        assert first["region"] == "ES - ESPAÑA"
+        assert first["registered_date"] == date(2026, 11, 30)
+        assert first["opening_date"] == date(2026, 7, 13)
+        assert first["deadline_date"] == date(2026, 7, 24)
+        assert first["amount"] == 200000
+        assert first["summary"] == "Investigación, desarrollo e innovación"
+        # An ordinary call whose deadline is past: BDNS's "abierto" is False and the dates agree.
+        assert first["open_ended"] is False
+        assert first["open_for_applications"] is False
+        assert first["status"] == "Cerrada"
 
-class TestNormalizeItem:
-    """Raw list entries + details must map to the normalized spec-09 shape."""
+    def test_a_call_without_detail_keeps_what_the_list_publishes(self, etl, page, detail):
+        with patch.object(etl, "get_json", side_effect=lambda url, **params: _answer(url, page=page, detail=detail, **params)):
+            second = fetch_espana_calls(etl)[1]
 
-    def test_full_item_with_detail(self, etl_instance, search_page_payload, detail_payload):
-        raw = dict(search_page_payload["content"][0])
-        raw["_detail"] = detail_payload
+        assert second["bdns_id"] == "945615"
+        assert second["registered_date"] == date(2026, 11, 30)
+        assert second["organizing_body"] == "SUBSECRETARÍA DE VIVIENDA Y AGENDA URBANA"
+        assert second["deadline_date"] is None
+        assert second["amount"] is None
+        assert second["open_for_applications"] is None  # never guessed
+        assert second["status"] is None
 
-        model = etl_instance._normalize_item(raw)
+    def test_asks_bdns_for_the_state_administration_newest_first(self, etl, page, detail):
+        with patch.object(etl, "get_json", side_effect=lambda url, **params: _answer(url, page=page, detail=detail, **params)) as get_json:
+            fetch_espana_calls(etl)
 
-        assert isinstance(model, BdnsConvocatoriaModel)
-        assert model.bdns_id == "926783"
-        assert model.raw_ref == "bdns:926783"
-        assert "Fulleda" in model.title
-        assert model.url == "https://www.pap.hacienda.gob.es/bdnstrans/GE/es/bdnstrans/convocatorias/926783"
-        assert model.org == "DIPUTACIÓN PROVINCIAL DE LLEIDA"
-        assert model.org_level == "LOCAL"
-        assert model.scope == "ES513 - Lleida"
-        assert model.registered_date == date(2026, 8, 27)
-        assert model.deadline_date == date(2026, 12, 31)
-        assert model.opening_date == date(2026, 1, 1)
-        assert model.amounts.total_budget == pytest.approx(2400.76)
-        assert model.enriched is True
-        assert model.beneficiaries  # tiposBeneficiarios mapped
+        calls = [call for call in get_json.call_args_list if "busqueda" in call.args[0]]
+        assert len(calls) == 1  # a short page is the last one
+        assert calls[0].kwargs["params"] == {"page": 0, "pageSize": 50, "order": "fechaRecepcion", "direccion": "desc", "tipoAdministracion": "C"}  # codespell:ignore direccion
+        details = [call for call in get_json.call_args_list if "busqueda" not in call.args[0]]
+        assert [call.kwargs["params"] for call in details] == [{"numConv": item["numeroConvocatoria"], "vpd": "GE"} for item in page["content"]]  # newest first
 
-    def test_item_without_detail(self, etl_instance, search_page_payload):
-        raw = dict(search_page_payload["content"][1])
-        raw["_detail"] = None
+    def test_details_are_capped_to_the_newest_calls(self, etl, page, detail):
+        with (
+            patch("src.etl.spanish_public_aid.bdns_convocatorias_etl.ESPANA_MAX_DETAILS", 2),
+            patch.object(etl, "get_json", side_effect=lambda url, **params: _answer(url, page=page, detail=None, **params)) as get_json,
+        ):
+            records = fetch_espana_calls(etl)
 
-        model = etl_instance._normalize_item(raw)
+        assert [call.kwargs["params"]["numConv"] for call in get_json.call_args_list if "busqueda" not in call.args[0]] == ["945631", "945615"]
+        assert all(record["deadline_date"] is None for record in records)  # "No Content" is not an error
 
-        assert model is not None
-        assert model.enriched is False
-        assert model.deadline_date is None
-        assert model.amounts.total_budget is None
-        # scope falls back to the administration level
-        assert model.scope == raw["nivel1"]
-        assert model.registered_date == date(2026, 8, 27)
-        assert model.url.endswith(raw["numeroConvocatoria"])
+    def test_reads_the_next_page_only_while_the_last_one_was_full(self, etl, page):
+        item = page["content"][0]
+        with patch.object(_portal_base, "bdns_calls_page", side_effect=[[item] * 50, [item, item]]) as calls, patch.object(_portal_base, "bdns_call_detail", return_value={}) as detail:
+            records = fetch_espana_calls(etl)
 
-    def test_missing_title_or_id_dropped(self, etl_instance):
-        assert etl_instance._normalize_item({"_detail": None}) is None
-        assert etl_instance._normalize_item({"descripcion": "Sin código", "_detail": None}) is None
-        assert etl_instance._normalize_item({"numeroConvocatoria": "123", "_detail": None}) is None
+        assert [call.kwargs["page"] for call in calls.call_args_list] == [0, 1]
+        assert calls.call_args_list[0].kwargs["tipo_administracion"] == "C"
+        assert len(records) == 52
+        assert detail.call_count == ESPANA_MAX_DETAILS == 25
+        assert ESPANA_MAX_PAGES == 2
 
-    def test_missing_fields_tolerated(self, etl_instance):
-        model = etl_instance._normalize_item(
-            {
-                "numeroConvocatoria": "999",
-                "descripcion": "Ayuda mínima",
-                "_detail": {"descripcion": "Ayuda mínima", "codigoBDNS": "999", "regiones": None, "organo": None, "presupuestoTotal": "no-numérico"},
-            }
-        )
-        assert model is not None
-        assert model.scope == ""
-        assert model.org == ""
-        assert model.amounts.total_budget is None
-        assert model.beneficiaries == []
+    def test_a_short_first_page_stops_there(self, etl, page):
+        item = page["content"][0]
+        with patch.object(_portal_base, "bdns_calls_page", return_value=[item]) as calls, patch.object(_portal_base, "bdns_call_detail", return_value={}):
+            assert len(fetch_espana_calls(etl)) == 1
+        assert calls.call_count == 1
 
-
-class TestTransform:
-    """Transform must normalize, drop unusable items and sort newest first."""
-
-    def test_transform_sorts_newest_first(self, etl_instance, search_page_payload, detail_payload):
-        raws = []
-        for item in search_page_payload["content"]:
-            raw = dict(item)
-            raw["_detail"] = detail_payload if item["numeroConvocatoria"] == detail_payload["codigoBDNS"] else None
-            raws.append(raw)
-        raws.append({"_detail": None})  # unusable item
-
-        models = etl_instance.transform(raws)
-
-        assert len(models) == len(raws) - 1
-        registered = [m.registered_date for m in models]
-        assert registered == sorted(registered, reverse=True)
-        assert all(isinstance(m, BdnsConvocatoriaModel) for m in models)
-
-    def test_transform_empty(self, etl_instance):
-        assert etl_instance.transform([]) == []
+    def test_items_without_title_or_number_are_dropped(self, etl):
+        items = [{"numeroConvocatoria": "1", "descripcion": "Call"}, {"numeroConvocatoria": "", "descripcion": "No number"}, {"numeroConvocatoria": "3"}]
+        with patch.object(_portal_base, "bdns_calls_page", return_value=items), patch.object(_portal_base, "bdns_call_detail", return_value={}):
+            records = fetch_espana_calls(etl)
+        assert [record["bdns_id"] for record in records] == ["1"]
 
 
-class TestExtract:
-    """Extraction with a mocked HTTP session: paging, detail cap, resilience."""
+class TestRun:
+    def test_run_writes_the_latest_file_in_the_temp_root(self, etl, page, detail):
+        with patch.object(etl, "get_json", side_effect=lambda url, **params: _answer(url, page=page, detail=detail, **params)):
+            metrics = etl.run()
 
-    def test_extract_pages_and_enriches(self, etl_instance, search_page_payload, detail_payload):
-        page1 = dict(search_page_payload)
-        page1["last"] = True  # single page
+        assert metrics.records_loaded == len(page["content"])
+        assert etl.latest_file == Path(get_settings().project_root) / "data" / "spanish_public_aid" / "output" / "bdns_convocatorias_latest.json"
+        payload = json.loads(etl.latest_file.read_text(encoding="utf-8"))
+        assert payload["metadata"]["attribution"] == BDNS_ATTRIBUTION
+        assert payload["metadata"]["territory"] == "espana"
+        assert payload["metadata"]["counts"] == {"convocatoria": len(page["content"]), "concesion": 0}
+        first = next(item for item in payload["items"] if item["bdns_id"] == "945631")
+        assert first["deadline_date"] == "2026-07-24"
+        assert first["amount"] == 200000.0
+        assert first["published_date"] == "2026-11-30"  # what the freshness watcher ages
+        assert sorted(p.name for p in etl.latest_file.parent.glob("bdns_convocatorias_2*.json"))  # the stamped copy
 
-        def fake_get(url, params=None, timeout=None):
-            if "busqueda" in url:
-                return _response(page1)
-            if params and params.get("numConv") == detail_payload["codigoBDNS"]:
-                return _response(detail_payload)
-            raise ConnectionError("no detail for this one")
+    def test_a_refusal_fails_the_run_and_writes_nothing(self, etl):
+        with patch.object(etl, "get_json", side_effect=PortalRefusedError("HTTP 403")) as get_json:
+            assert run_portal(etl) == 1
+        assert get_json.call_count == 1  # a 4xx is never retried
+        assert not etl.latest_file.exists()
 
-        session = Mock()
-        session.get.side_effect = fake_get
-        etl_instance.session = session
-
-        with patch("src.etl.spanish_public_aid.bdns_convocatorias_etl.time.sleep"):
-            raws = etl_instance.extract()
-
-        assert len(raws) == len(search_page_payload["content"])
-        enriched = [r for r in raws if r.get("_detail")]
-        assert len(enriched) == 1
-        assert enriched[0]["_detail"]["codigoBDNS"] == detail_payload["codigoBDNS"]
-        # one search request + one detail request per list item
-        assert session.get.call_count == 1 + len(search_page_payload["content"])
-
-    def test_extract_stops_when_last_page(self, etl_instance, search_page_payload):
-        page1 = dict(search_page_payload, last=True)
-        session = Mock()
-        session.get.return_value = _response(page1)
-        etl_instance.session = session
-
-        with patch("src.etl.spanish_public_aid.bdns_convocatorias_etl.time.sleep"):
-            etl_instance.extract()
-
-        # must not fetch a second page when the API says last=True
-        assert session.get.call_count == 1 + len(search_page_payload["content"])
-
-    def test_extract_search_failure_returns_empty(self, etl_instance):
-        session = Mock()
-        session.get.side_effect = ConnectionError("boom")
-        etl_instance.session = session
-
-        with patch("src.etl.spanish_public_aid.bdns_convocatorias_etl.time.sleep"):
-            assert etl_instance.extract() == []
-
-    def test_extract_detail_failure_tolerated(self, etl_instance, search_page_payload):
-        page1 = dict(search_page_payload, last=True)
-        session = Mock()
-        session.get.side_effect = [_response(page1), ConnectionError("detail boom")]
-        etl_instance.session = session
-
-        with patch("src.etl.spanish_public_aid.bdns_convocatorias_etl.time.sleep"):
-            raws = etl_instance.extract()
-
-        assert len(raws) == len(search_page_payload["content"])
-        assert all(r.get("_detail") is None for r in raws)
-
-
-class TestLoad:
-    """Load must persist latest + stamped JSON plus stats to the output dir."""
-
-    def test_load_writes_latest_and_stats(self, etl_instance, search_page_payload, detail_payload, tmp_path):
-        etl_instance.output_dir = tmp_path
-        raw = dict(search_page_payload["content"][0])
-        raw["_detail"] = detail_payload
-        models = etl_instance.transform([raw])
-
-        etl_instance.load(models)
-
-        latest = tmp_path / "bdns_convocatorias_latest.json"
-        assert latest.exists()
-        items = json.loads(latest.read_text(encoding="utf-8"))
-        assert len(items) == 1
-        assert items[0]["bdns_id"] == "926783"
-        assert items[0]["raw_ref"] == "bdns:926783"
-        assert items[0]["deadline_date"] == "2026-12-31"
-        assert items[0]["amounts"]["total_budget"] == pytest.approx(2400.76)
-
-        stamped = list(tmp_path.glob("bdns_convocatorias_2*.json"))
-        assert len(stamped) == 1
-
-        stats = json.loads((tmp_path / "bdns_convocatorias_stats_latest.json").read_text(encoding="utf-8"))
-        assert stats["total_convocatorias"] == 1
-        assert stats["enriched_with_details"] == 1
-        assert stats["with_deadline"] == 1
-        assert stats["with_budget"] == 1
-
-    def test_load_empty_writes_nothing(self, etl_instance, tmp_path):
-        etl_instance.output_dir = tmp_path
-        etl_instance.load([])
-        assert not (tmp_path / "bdns_convocatorias_latest.json").exists()
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])
+    def test_an_empty_answer_keeps_the_previous_file(self, etl, page):
+        with patch.object(etl, "get_json", side_effect=lambda url, **params: _answer(url, page=page, detail=None, **params)):
+            etl.run()
+        before = etl.latest_file.read_text(encoding="utf-8")
+        empty = {"content": [], "last": True}
+        with patch.object(etl, "get_json", return_value=empty) as get_json:
+            assert run_portal(etl) == 0
+        assert get_json.call_count == 1
+        assert etl.latest_file.read_text(encoding="utf-8") == before

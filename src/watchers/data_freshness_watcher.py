@@ -172,6 +172,70 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Valencia events (Valencia Events tab, T-143), on the same rule: the thirteen agendas list new
     # events every day. A run in which no source gives an event fails and leaves the file as it was.
     {"key": "valencia_events", "label": "Valencia events (Valencia Events tab)", "path": "valencia_events/valencia_events.json", "warn_hours": 26, "critical_hours": 168, "content_date": "first_detected_at"},
+    # Spanish public aid (Ayudas Públicas tab, T-142/T-216): one file per portal, each written by its own
+    # ETL every cycle. A run that reads nothing keeps the previous file, so the file's age says whether the
+    # ETL still produces records. "published_date" is when a record entered its source (concession for a
+    # grant, registration for a call): it says whether the portal still publishes anything new.
+    {
+        "key": "spanish_aid_espana_convocatorias",
+        "label": "España · convocatorias (BDNS)",
+        "path": "spanish_public_aid/output/bdns_convocatorias_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
+    {
+        "key": "spanish_aid_espana_concesiones",
+        "label": "España · subvenciones concedidas (BDNS)",
+        "path": "spanish_public_aid/output/bdns_concesiones_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
+    # GVA Oberta publishes concessions about a month after their date (data updated 2026-11-28: newest
+    # concession 2026-10-30), so its items are a month old on a good day: stale after two months without
+    # a newer concession, critical after four.
+    {
+        "key": "spanish_aid_gva_oberta",
+        "label": "Comunitat Valenciana · subvenciones concedidas (GVA Oberta)",
+        "path": "spanish_public_aid/output/spanish_public_aid_comunidad_valenciana_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+        "content_warn_hours": 1440,
+        "content_critical_hours": 2880,
+    },
+    # LABORA publishes a handful of calls a year and no date: judged by the file's age only.
+    {"key": "spanish_aid_labora", "label": "Comunitat Valenciana · convocatorias (LABORA)", "path": "spanish_public_aid/output/spanish_public_aid_labora_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {
+        "key": "spanish_aid_valencia",
+        "label": "València · subvenciones (portal + BDNS)",
+        "path": "spanish_public_aid/output/spanish_public_aid_valencia_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
+    # Two town halls publish a few calls and grants a month: a month without any new record is stale.
+    {
+        "key": "spanish_aid_godella",
+        "label": "Godella · subvenciones",
+        "path": "spanish_public_aid/output/spanish_public_aid_godella_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+        "content_warn_hours": 720,
+        "content_critical_hours": 2160,
+    },
+    {
+        "key": "spanish_aid_burjassot",
+        "label": "Burjassot · subvenciones (BDNS)",
+        "path": "spanish_public_aid/output/spanish_public_aid_burjassot_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+        "content_warn_hours": 720,
+        "content_critical_hours": 2160,
+    },
 ]
 
 
