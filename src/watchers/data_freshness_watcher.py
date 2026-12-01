@@ -195,6 +195,9 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Valencia events (Valencia Events tab, T-143), on the same rule: the thirteen agendas list new
     # events every day. A run in which no source gives an event fails and leaves the file as it was.
     {"key": "valencia_events", "label": "Valencia events (Valencia Events tab)", "path": "valencia_events/valencia_events.json", "warn_hours": 26, "critical_hours": 168, "content_date": "first_detected_at"},
+    # YouTube (Videos tab). Rewritten after every theme whose fetch counts; the five main themes run every
+    # cycle, so the file's age only says whether YouTube is still answering at all.
+    {"key": "youtube_state", "label": "YouTube (goldigging)", "path": "youtube/etl_state.json", "warn_hours": 26, "critical_hours": 168},
 ]
 
 

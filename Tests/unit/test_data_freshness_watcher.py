@@ -460,3 +460,25 @@ def test_the_cinema_and_valencia_listings_are_watched_by_their_first_detection(t
         _write_items(tmp_path / path, [_ago(1)], age_hours=30, field="first_detected_at")
         record = assess_freshness([entries[key]], data_dir=tmp_path, now=NOW)["sources"][0]
         assert record["status"] == "stale" and record["age_hours"] == 30.0
+
+def test_the_youtube_state_is_watched_by_its_age_alone(tmp_path):
+    """The Videos tab dates its themes with data/youtube/etl_state.json, rewritten after every fetch that counts (T-174):
+    the file maps themes to dates, it is not a list of items, so only its age can say whether YouTube still answers."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["youtube_state"]
+    assert entry["path"] == "youtube/etl_state.json"
+    assert "content_date" not in entry
+
+    path = tmp_path / entry["path"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"themes": {"aa-dev": _ago(200)}}), encoding="utf-8")
+
+    os.utime(path, (NOW - 60, NOW - 60))  # rewritten a minute ago; the stamp inside is eight days old and says nothing
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "fresh"
+    assert "content_age_hours" not in record
+
+    os.utime(path, (NOW - 30 * 3600, NOW - 30 * 3600))  # a day and a quarter without one dated theme
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "stale"
+
+    os.utime(path, (NOW - 8 * 24 * 3600, NOW - 8 * 24 * 3600))  # a week without one dated theme
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"
