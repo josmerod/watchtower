@@ -333,6 +333,21 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_critical_hours": 168,
         "requires": "price_watch/products.json",
     },
+    # LinkedIn Learning (Learning tab, T-124), read through Class Central behind Cloudflare. The ETL rewrites its
+    # file only when it read at least one course, so a run that reads nothing (a challenge, a changed page) keeps
+    # the previous file: the file's age says whether the site is still read, a day missed / a week dead like the
+    # game trackers above. "scraped_at" is when a course was last seen on the site: a file restored from a backup
+    # is new on disk with old stamps.
+    {
+        "key": "linkedin_learning",
+        "label": "LinkedIn Learning (Class Central)",
+        "path": "linkedin_learning/linkedin_learning_courses.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "scraped_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
 ]
 
 

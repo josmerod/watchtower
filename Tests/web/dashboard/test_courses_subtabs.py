@@ -4,7 +4,8 @@ Pins which providers the tab offers, so a source that was removed on purpose
 (freeCodeCamp, HF Learn, DeepLearning.AI — the user judged them low quality)
 does not creep back with a copied config block, and that the Microsoft Learn
 catalog is offered as two subtabs, certifications and applied skills, each with
-its own search box and table callback. Fixtures only: the in-memory data is
+its own search box and table callback. LinkedIn Learning, read through Class
+Central, joined the bar after Udemy (T-124). Fixtures only: the in-memory data is
 stubbed and the loader is kept away from data/.
 """
 
@@ -17,7 +18,7 @@ from dash import Dash, html
 
 from src.web.dashboard.components import courses_tab
 
-EXPECTED_SUBTABS = ["🔎 Todos", "Coursera", "Udemy", "MS Certificaciones", "MS Applied Skills", "AWS Skill Builder", "GCP Skills Boost"]
+EXPECTED_SUBTABS = ["🔎 Todos", "Coursera", "Udemy", "LinkedIn Learning", "MS Certificaciones", "MS Applied Skills", "AWS Skill Builder", "GCP Skills Boost"]
 
 # Shaped like ms_applied_skills.json after load_ms_applied_skills_data():
 # the ETL copies the credential type into `category`.

@@ -133,3 +133,40 @@ def test_courses_watcher_end_to_end(tmp_path, monkeypatch):
 
     state = json.loads(watcher.state_file.read_text(encoding="utf-8"))
     assert state["providers"]["udemy"]["count"] == 3
+
+
+# --- LinkedIn Learning (T-124): Class Central's provider page, read by linkedin_learning_etl.py -------------
+LINKEDIN_V1 = [
+    {"title": "Excel: Advanced Formulas and Functions", "url": "https://www.classcentral.com/course/linkedin-learning-excel-advanced-formulas-2"},
+    {"title": "Communication Foundations", "url": "https://www.classcentral.com/course/linkedin-learning-communication-foundations-1"},
+]
+LINKEDIN_NEW_MATCH = {"title": "Building AI Agents with Python", "url": "https://www.classcentral.com/course/linkedin-learning-ai-agents-python-9"}
+
+
+def test_linkedin_learning_is_a_watched_provider_on_the_file_the_etl_writes():
+    assert COURSE_SOURCES["linkedin_learning"] == {"label": "LinkedIn Learning", "path": "linkedin_learning/linkedin_learning_courses.json"}
+
+
+def test_a_new_matching_linkedin_learning_course_emits_an_event_under_its_provider():
+    result = assess_new_courses({"linkedin_learning": list(LINKEDIN_V1)}, {"linkedin_learning": [*LINKEDIN_V1, LINKEDIN_NEW_MATCH]})
+
+    assert result["first_run"] is False
+    assert len(result["new_matching_courses"]) == 1
+    event = result["new_matching_courses"][0]
+    assert event["provider"] == "LinkedIn Learning" and event["provider_key"] == "linkedin_learning"
+    assert event["url"] == LINKEDIN_NEW_MATCH["url"]
+    assert event["matched_keywords"] == ["agent", "python", "ai"]
+    assert event["message"] == "nuevo curso de LinkedIn Learning que matchea keywords agent, python, ai"
+    assert result["state"]["providers"]["linkedin_learning"] == {"label": "LinkedIn Learning", "status": "ok", "count": 3}
+
+
+def test_linkedin_learning_catalog_is_read_from_its_own_folder(tmp_path):
+    folder = tmp_path / "linkedin_learning"
+    folder.mkdir()
+    (folder / "linkedin_learning_courses.json").write_text(json.dumps(LINKEDIN_V1), encoding="utf-8")
+
+    catalogs, missing = load_catalogs(tmp_path)
+
+    assert catalogs == {"linkedin_learning": LINKEDIN_V1}
+    assert "linkedin_learning" not in missing
+    assert set(missing) == set(COURSE_SOURCES) - {"linkedin_learning"}

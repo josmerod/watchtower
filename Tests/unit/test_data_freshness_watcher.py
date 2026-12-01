@@ -427,6 +427,28 @@ def test_a_source_keeps_the_common_thresholds_unless_it_sets_its_own(tmp_path):
     assert assess_freshness([{k: v for k, v in entry.items() if not k.startswith("content_") or k == "content_date"}], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "fresh"
 
 
+def test_linkedin_learning_is_watched_by_its_file_and_by_when_its_courses_were_last_seen(tmp_path):
+    """Class Central sits behind Cloudflare: a challenge or a changed page makes the ETL read nothing and keep its file (T-124)."""
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == "linkedin_learning"]
+    assert entry["path"] == "linkedin_learning/linkedin_learning_courses.json"
+    assert entry["content_date"] == "scraped_at"
+    assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)  # a day missed, a week dead: like the game trackers
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (26, 168)
+
+    def status(courses_age_hours, file_age_hours):
+        # The ETL writes "scraped_at" as str(datetime.utcnow()): a space, microseconds, no zone.
+        stamp = datetime.fromtimestamp(NOW - courses_age_hours * 3600, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+        _write_items(tmp_path / entry["path"], [stamp], age_hours=file_age_hours, field="scraped_at")
+        return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+
+    assert status(2, 2)["status"] == "fresh"
+    assert status(30, 30)["status"] == "stale"
+    dead = status(200, 200)  # the ETL stopped reading the site a week ago: its file kept the stamps of the last good run
+    assert dead["status"] == "critical" and dead["age_hours"] == 200
+    restored = status(200, 1)  # a file restored from a backup is new on disk with old stamps
+    assert restored["status"] == "critical" and restored["age_hours"] == 200
+
+
 def test_a_source_with_old_items_gets_a_high_rule_that_names_the_date(tmp_path, monkeypatch):
     from src.watchers import data_freshness_watcher as dfw
 

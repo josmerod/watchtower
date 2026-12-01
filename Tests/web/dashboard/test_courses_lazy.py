@@ -74,6 +74,7 @@ CONTROLLERS = [
     f"{GLOBAL}-page-info.children",
     "coursera-pagination-info.children",
     "udemy-pagination-info.children",
+    "linkedin-learning-page-info.children",
     f"{CERTS_TABLE}.children",
     f"{APPLIED_TABLE}.children",
     "aws-skills-page-info.children",
@@ -281,16 +282,17 @@ def test_the_layout_holds_shells_and_activation_stores_but_no_table(monkeypatch)
     _, layout = _app(monkeypatch)
 
     assert not [node for node in _walk(layout) if isinstance(node, dbc.Table)]
-    containers = [f"{prefix}-table-container" for prefix in ("coursera", "udemy", "aws-skills", "gcp-skills")] + [CERTS_TABLE, APPLIED_TABLE, f"{GLOBAL}-results"]
+    containers = [f"{prefix}-table-container" for prefix in ("coursera", "udemy", "linkedin-learning", "aws-skills", "gcp-skills")] + [CERTS_TABLE, APPLIED_TABLE, f"{GLOBAL}-results"]
     for container_id in containers:
         assert _texts(_by_id(layout, container_id)[0].children) == ["Cargando…"], container_id
 
     stores = {node.id: node for node in _walk(layout) if isinstance(node, dcc.Store)}
     prefixes = [prefix for _, prefix in courses_tab.COURSES_SUBTABS]
-    assert set(stores) == {f"{prefix}-activate" for prefix in prefixes} | {"courses-global-page", "coursera-page", "udemy-page", "aws-skills-page", "gcp-skills-page"}
+    page_stores = ["courses-global-page", "coursera-page", "udemy-page", "linkedin-learning-page", "aws-skills-page", "gcp-skills-page"]
+    assert set(stores) == {f"{prefix}-activate" for prefix in prefixes} | set(page_stores)
     assert all(stores[f"{prefix}-activate"].data == 0 for prefix in prefixes)  # nothing is activated before the dispatcher runs
     # A page store is empty until its controller has built a page: that is how a controller knows it has not run yet.
-    assert all(getattr(stores[page_id], "data", None) is None for page_id in ("courses-global-page", "coursera-page", "udemy-page", "aws-skills-page", "gcp-skills-page"))
+    assert all(getattr(stores[page_id], "data", None) is None for page_id in page_stores)
 
 
 def test_a_subtab_without_data_says_so_and_keeps_its_shell_hidden(monkeypatch):
@@ -324,7 +326,7 @@ def test_search_boxes_wait_for_a_pause_in_typing(monkeypatch):
     _, layout = _app(monkeypatch)
     boxes = {node.id for node in _walk(layout) if isinstance(node, dbc.Input) and node.id.endswith("search-input")} | {"courses-global-search"}
 
-    assert boxes == {"courses-global-search", "coursera-search-input", "udemy-search-input", CERTS, APPLIED, "aws-skills-search-input", "gcp-skills-search-input"}
+    assert boxes == {"courses-global-search", "coursera-search-input", "udemy-search-input", "linkedin-learning-search-input", CERTS, APPLIED, "aws-skills-search-input", "gcp-skills-search-input"}
     assert all(node.debounce == courses_tab.SEARCH_DEBOUNCE_MS for node in _walk(layout) if isinstance(node, dbc.Input) and node.id in boxes)
 
 

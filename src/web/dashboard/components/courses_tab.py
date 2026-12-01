@@ -36,10 +36,12 @@ UDEMY_DATA_PATH = get_data_path("udemy", "udemy_courses.json")
 MS_APPLIED_SKILLS_DATA_PATH = get_data_path("courses", "ms_applied_skills.json")
 AWS_SKILL_BUILDER_DATA_PATH = get_data_path("courses", "aws_skill_builder.json")
 GCP_SKILLS_BOOST_DATA_PATH = get_data_path("courses", "gcp_skills_boost.json")
+LINKEDIN_LEARNING_DATA_PATH = get_data_path("linkedin_learning", "linkedin_learning_courses.json")
 
 ALL_COURSES_DATA = {
     "coursera": pd.DataFrame(),
     "udemy": pd.DataFrame(),
+    "linkedin_learning": pd.DataFrame(),
     "ms_skills": pd.DataFrame(),
     "aws_skills": pd.DataFrame(),
     "gcp_skills": pd.DataFrame(),
@@ -47,6 +49,7 @@ ALL_COURSES_DATA = {
 COURSES_DATA_LOADED = {
     "coursera": False,
     "udemy": False,
+    "linkedin_learning": False,
     "ms_skills": False,
     "aws_skills": False,
     "gcp_skills": False,
@@ -93,6 +96,12 @@ MS_CREDENTIAL_KINDS = {
 _MS_TITLE_PREFIX = re.compile(r"^Microsoft (?:\w+ )?Certified: |^Microsoft Applied Skills: ")
 _MS_ROLE_ACRONYMS = {"ai": "AI", "devops": "DevOps", "ip": "IP"}
 
+# LinkedIn Learning as Class Central lists it (linkedin_learning_etl.py, T-124). The provider's name is the
+# subtab's label; the ids of its controls, pager and stores carry the prefix.
+LINKEDIN_LABEL = "LinkedIn Learning"
+LINKEDIN_PREFIX = "linkedin-learning"
+LINKEDIN_TAB_ID = f"tab-{LINKEDIN_PREFIX}"
+
 # The subtab bar. Its active_tab is read by one dispatcher that marks the open
 # subtab as activated; only that subtab's controller listens for it.
 COURSES_TABS_ID = "courses-main-tabs"
@@ -104,6 +113,7 @@ COURSES_SUBTABS: list[tuple[str, str]] = [
     (ALL_COURSES_TAB_ID, "courses-global"),
     ("tab-coursera", "coursera"),
     ("tab-udemy", "udemy"),
+    (LINKEDIN_TAB_ID, LINKEDIN_PREFIX),
     (MS_CREDENTIAL_KINDS["certs"]["tab_id"], MS_CREDENTIAL_KINDS["certs"]["search_id"]),
     (MS_CREDENTIAL_KINDS["applied"]["tab_id"], MS_CREDENTIAL_KINDS["applied"]["search_id"]),
     ("tab-aws-skills", "aws-skills"),
@@ -359,6 +369,82 @@ def load_gcp_skills_boost_data():
     print(f"Info (GCP Skills): Loaded {len(df)} items.")
 
 
+def _duration_es(value) -> str:
+    """A duration as Class Central writes it ("1 hour 35 minutes", "2-3 hours", "33 minutes"), units apart and in Spanish.
+
+    Anything else comes back as it came, and a blank as "N/A": the cell must never invent a length.
+    """
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return "N/A"
+    text = str(value).strip().lower()
+    hours = re.fullmatch(r"(\d+(?:-\d+)?)\s*hours?\s*(?:(\d+)\s*minutes?)?", text)
+    if hours:
+        hour, minutes = hours.groups()
+        return f"{hour} h" + (f" {minutes} min" if minutes else "")
+    minutes = re.fullmatch(r"(\d+)\s*minutes?", text)
+    if minutes:
+        return f"{minutes.group(1)} min"
+    return str(value)
+
+
+def _stars(rating) -> str:
+    """The stars Class Central fills (whole stars, one to five) as filled and empty stars; anything else reads "N/A"."""
+    try:
+        filled = int(float(rating))
+    except (TypeError, ValueError):
+        return "N/A"
+    if not 1 <= filled <= 5:
+        return "N/A"
+    return "★" * filled + "☆" * (5 - filled)
+
+
+def load_linkedin_learning_data():
+    global ALL_COURSES_DATA, COURSES_DATA_LOADED
+    file_path = LINKEDIN_LEARNING_DATA_PATH
+    if not file_exists(file_path):
+        print(f"Warning (LinkedIn Learning): File not found at {file_path}")
+        ALL_COURSES_DATA["linkedin_learning"] = pd.DataFrame()
+        COURSES_DATA_LOADED["linkedin_learning"] = True
+        return
+    try:
+        df = pd.read_json(file_path)
+    except Exception as e:
+        print(f"Error (LinkedIn Learning): Failed to load or parse {file_path}. Error: {e}")
+        ALL_COURSES_DATA["linkedin_learning"] = pd.DataFrame()
+        COURSES_DATA_LOADED["linkedin_learning"] = True
+        return
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        ALL_COURSES_DATA["linkedin_learning"] = pd.DataFrame()
+        COURSES_DATA_LOADED["linkedin_learning"] = True
+        return
+
+    for col in ("title", "url", "description", "subject", "duration", "rating", "is_free", "scraped_at"):
+        if col not in df.columns:
+            df[col] = None
+    # "scraped_at" is when the course was last seen on the site, in UTC without a zone. The ETL writes the
+    # newest first already; the sort only keeps it so, and never fails on a stamp it cannot read.
+    seen = pd.to_datetime(df["scraped_at"], errors="coerce", format="ISO8601")
+    order = seen.sort_values(ascending=False, na_position="last", kind="stable").index
+    df = df.loc[order]
+    frame = pd.DataFrame(
+        {
+            "title": df["title"],
+            "url": df["url"],
+            "description": df["description"],
+            "subject": df["subject"],
+            "duration": df["duration"],
+            "duration_es": df["duration"].map(_duration_es),
+            "rating": df["rating"],
+            "rating_stars": df["rating"].map(_stars),
+            "is_free": df["is_free"].map(lambda value: value is True or str(value).strip().lower() in ("true", "1")),
+        }
+    ).fillna("N/A")
+
+    ALL_COURSES_DATA["linkedin_learning"] = frame
+    COURSES_DATA_LOADED["linkedin_learning"] = True
+    print(f"Info (LinkedIn Learning): Loaded {len(frame)} courses.")
+
+
 def load_all_courses_data():
     global _COURSES_LOADED_AT
     # Allow a fresh reload when the previous one is older than the TTL
@@ -366,6 +452,7 @@ def load_all_courses_data():
         COURSES_DATA_LOADED[key] = False
     load_coursera_data()
     load_udemy_data()
+    load_linkedin_learning_data()
     load_ms_applied_skills_data()
     load_aws_skill_builder_data()
     load_gcp_skills_boost_data()
@@ -833,6 +920,69 @@ def render_gcp_skills_courses_sub_tab(df):
     return _cloud_sub_tab("gcp-skills", "Search by title or description...", "gcp-skills-language-dropdown", df, COURSES_DATA_LOADED["gcp_skills"], "GCP Skills Boost")
 
 
+# --- LinkedIn Learning (T-124) ---
+def _linkedin_table(df: pd.DataFrame) -> dbc.Table:
+    """The LinkedIn Learning table for the rows left in `df`: what Class Central knows about a course."""
+    header = [html.Thead(html.Tr([html.Th("Título"), html.Th("Tema"), html.Th("Duración"), html.Th("Valoración"), html.Th("Gratis")]))]
+    rows = [
+        html.Tr(
+            [
+                html.Td(html.A(row.get("title", "N/A"), href=row.get("url") or "#", target="_blank")),
+                html.Td(row.get("subject", "N/A")),
+                html.Td(row.get("duration_es", "N/A")),
+                html.Td(row.get("rating_stars", "N/A")),
+                html.Td("✅" if row.get("is_free") is True else "—"),
+            ]
+        )
+        for row in df.to_dict("records")
+    ]
+    return dbc.Table(header + [html.Tbody(rows)], bordered=True, hover=True, responsive=True, striped=True, size="sm", color="dark", className="table-responsive")
+
+
+def _filter_linkedin(df: pd.DataFrame, search_term, free_only: bool) -> pd.DataFrame:
+    """The LinkedIn Learning rows whose title, description or subject contain the term, and the free ones when only those are asked for."""
+    if search_term:
+        needle = str(search_term).lower()
+
+        def mentions(col: str) -> pd.Series:
+            return df[col].astype(str).str.lower().str.contains(needle, na=False, regex=False)
+
+        df = df[mentions("title") | mentions("description") | mentions("subject")]
+    if free_only:
+        df = df[df["is_free"] == True]  # noqa: E712 - the loader writes real booleans
+    return df
+
+
+def _linkedin_page(search_term, free_only: bool, page: int) -> dict:
+    return _frame_view(_filter_linkedin(ALL_COURSES_DATA["linkedin_learning"], search_term, free_only), page, _linkedin_table, CLOUD_PAGE_SIZE, "Sin resultados.")
+
+
+def render_linkedin_learning_sub_tab(df) -> html.Div:
+    """The LinkedIn Learning subtab: search, free-only box, pager and an empty table container its controller fills.
+
+    Without courses the same shell stays under a message that says why, hidden: the renderer refuses the subtab's
+    controller while one of its ids is missing from the page.
+    """
+    shell = [
+        dbc.Row(
+            [
+                dbc.Col(dbc.Input(id=f"{LINKEDIN_PREFIX}-search-input", placeholder=f"Buscar en {LINKEDIN_LABEL}…", debounce=SEARCH_DEBOUNCE_MS), md=8, className="mb-2"),
+                dbc.Col(dbc.Checkbox(id=f"{LINKEDIN_PREFIX}-free-only", label="Solo gratis", value=False), md=4, className="pt-2"),
+            ],
+            className="mt-3 mb-3",
+        ),
+        pagination_controls(LINKEDIN_PREFIX, page=0, total_pages=0, showing=0, total=0, id_prefix=LINKEDIN_PREFIX, info_id=f"{LINKEDIN_PREFIX}-page-info", label="Cargando…"),
+        html.Div(id=f"{LINKEDIN_PREFIX}-table-container", children=_loading(), style=TABLE_SCROLL_STYLE),
+        dcc.Store(id=f"{LINKEDIN_PREFIX}-page"),
+        _activate_store(LINKEDIN_PREFIX),
+    ]
+    if not COURSES_DATA_LOADED["linkedin_learning"]:
+        return _inactive(dbc.Alert(f"No se pudo cargar el catálogo de {LINKEDIN_LABEL}. Revisa los logs.", color="danger"), shell)
+    if df.empty:
+        return _inactive(dbc.Alert(f"Sin cursos de {LINKEDIN_LABEL} todavía.", color="info"), shell)
+    return html.Div(shell)
+
+
 def _cloud_view(frame: pd.DataFrame, search_term, language, page: int, table, empty_message: str, search_description: bool = False) -> dict:
     """One page of a cloud catalog after its search box and language filter: the rows and what its pager says."""
     df = frame
@@ -894,6 +1044,7 @@ def unified_catalog() -> list[dict]:
 
     _collect(ALL_COURSES_DATA.get("coursera"), "Coursera")
     _collect(ALL_COURSES_DATA.get("udemy"), "Udemy")
+    _collect(ALL_COURSES_DATA.get("linkedin_learning"), LINKEDIN_LABEL)
     ms_certs, ms_applied = split_ms_credentials(ALL_COURSES_DATA.get("ms_skills", pd.DataFrame()))
     _collect(_credentials_in_view(ms_certs, False), MS_CREDENTIAL_KINDS["certs"]["unified_provider"])
     _collect(_credentials_in_view(ms_applied, False), MS_CREDENTIAL_KINDS["applied"]["unified_provider"])
@@ -987,6 +1138,7 @@ def render_courses_tab():
                     dbc.Tab(label="🔎 Todos", tab_id=ALL_COURSES_TAB_ID, children=render_all_courses_sub_tab()),
                     dbc.Tab(label="Coursera", tab_id="tab-coursera", children=render_coursera_courses_sub_tab(ALL_COURSES_DATA["coursera"])),
                     dbc.Tab(label="Udemy", tab_id="tab-udemy", children=render_udemy_courses_sub_tab(ALL_COURSES_DATA["udemy"])),
+                    dbc.Tab(label=LINKEDIN_LABEL, tab_id=LINKEDIN_TAB_ID, children=render_linkedin_learning_sub_tab(ALL_COURSES_DATA["linkedin_learning"])),
                     *render_ms_credentials_tabs(),
                     dbc.Tab(label="AWS Skill Builder", tab_id="tab-aws-skills", children=render_aws_skills_courses_sub_tab(ALL_COURSES_DATA["aws_skills"])),
                     dbc.Tab(label="GCP Skills Boost", tab_id="tab-gcp-skills", children=render_gcp_skills_courses_sub_tab(ALL_COURSES_DATA["gcp_skills"])),
@@ -1194,6 +1346,9 @@ def register_courses_callbacks(app):
         label="Coursera",
     )
     _register_numbered_pager_controller(app, "udemy", [("udemy-search-input", "value"), ("udemy-language-dropdown", "value"), ("udemy-category-dropdown", "value")], _udemy_view, label="Udemy")
+    _register_pager_controller(
+        app, LINKEDIN_PREFIX, f"{LINKEDIN_PREFIX}-table-container", [(f"{LINKEDIN_PREFIX}-search-input", "value"), (f"{LINKEDIN_PREFIX}-free-only", "value")], _linkedin_page, label=LINKEDIN_LABEL, spanish=True
+    )
     for _kind in MS_CREDENTIAL_KINDS:
         _register_ms_credentials_callback(app, _kind)
     _register_pager_controller(app, "aws-skills", "aws-skills-table-container", [("aws-skills-search-input", "value"), ("aws-skills-language-dropdown", "value")], _aws_page, label="AWS Skill Builder")
