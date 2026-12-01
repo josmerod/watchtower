@@ -385,7 +385,7 @@ def test_opening_the_subtab_builds_the_popular_lists_of_both_sites(app):
     # The table headers are Spanish.
     assert [text for text in _visible(answer[f"{SEARCH}-results"]["children"]) if text in ("Título", "Sitio", "Fecha")] == ["Título", "Sitio", "Fecha"]
     assert "Title" not in _visible(answer[f"{SEARCH}-results"]["children"])
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Se muestran 4 de 4 · Página 1 de 1"
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 4 de 4 · Página 1 de 1"
     assert answer[f"{SEARCH}-prev"] == {"disabled": True} and answer[f"{SEARCH}-next"] == {"disabled": True}
     assert answer[STORE] == {"data": "Populares"}
     assert {button: answer[button] for button in BUTTONS.values()} == _fills("Populares")
@@ -434,7 +434,7 @@ def test_clicking_nuevos_rebuilds_the_rows_from_the_newest_lists(app):
     assert _squeeze(META["Protective grille for a bicycle speaker."]) in _squeeze(_text(rows[0]))
     # A model without a summary keeps the row short: nothing stands in for it.
     assert "de RIFT · publicado el 2026-12-01" in _text(rows[1]) and "AliExpress" not in _text(rows[1])
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Se muestran 2 de 2 · Página 1 de 1"
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 2 de 2 · Página 1 de 1"
     assert {button: answer[button] for button in BUTTONS.values()} == _fills("Nuevos")
 
     answer = _pick(app, "Populares", on_screen="Nuevos")

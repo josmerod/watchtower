@@ -1112,11 +1112,10 @@ def _kg_stl_view(source_keys: list[str], search_term: str = "", page: int = 1, v
 
 
 def _kg_stl_page_info(built: dict[str, Any]) -> str:
-    """Text of the pagination bar for a built page, in the words of the shared bar."""
+    """Text of the pagination bar for a built page: the one of every subtab of the garden, «Mostrando N de M · Página X de Y»."""
     if not built["total"]:
         return "Sin datos."
-    verb = "muestra" if built["showing"] == 1 else "muestran"
-    return f"Se {verb} {built['showing']} de {built['total']} · Página {built['page']} de {built['total_pages']}"
+    return _page_info(built)
 
 
 def _kg_list_of(component_id: Any, search_id: str) -> str | None:
