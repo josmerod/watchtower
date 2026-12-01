@@ -257,6 +257,16 @@ html body #valencia-results table th:nth-child(2),
 html body #valencia-results table td:nth-child(2) {
     min-width: 12rem;
 }
+/* The price a source prints in words: the tiers of a ticket, up to 77 characters at Loco Club. The text wraps at
+   its spaces when the column has no room and stops at three lines; the cell's tooltip holds it whole. Its box
+   paints nothing: the background outranks the blanket background of style.css by the id alone. */
+html body #valencia-results td .valencia-price-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    background-color: transparent !important;
+}
 
 /* «Para ti» (T-219): the chips of the choice, a category or a zone with its count; they wrap, and the chosen
    ones are filled with the accent, like the active button of the view switch. The fill outranks the blanket

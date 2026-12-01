@@ -249,6 +249,10 @@ NEW_NOTICE_LIMIT = 8
 # How long after its start an event may end and still be shown as one session (a night that ends past midnight).
 _SAME_SESSION = timedelta(hours=18)
 DESCRIPTION_LIMIT = 180
+# The price a source prints in words: up to this many characters it keeps its line like an amount («Anticipada:
+# 20€», «Entrada libre»); a longer one, the tiers of a ticket, wraps when the column has no room and stops at
+# three lines, the cell carrying it whole in its tooltip.
+PRICE_TEXT_ONE_LINE_CHARS = 24
 # The search box and the two dates of a custom range send their value once the user pauses for this many
 # milliseconds. Not True for the dates: a debounce of True sends when the field loses focus or gets Enter, and
 # the native calendar leaves the focus in the field, so the table waited for a click elsewhere.
@@ -796,7 +800,9 @@ def _price_cell(event: dict[str, Any]) -> Any:
         return html.Span(text, className="text-nowrap")
     info = str(event.get("price_info") or "").strip()
     if info:
-        return html.Span(info, className="text-nowrap small text-muted")
+        # A text, not an amount: a short one keeps its line; a long one wraps at its spaces when the column has no room and stops at three lines (valencia_events.css), the tooltip holding it whole
+        one_line = len(info) <= PRICE_TEXT_ONE_LINE_CHARS
+        return html.Span(info, className="valencia-price-text small text-muted" + (" text-nowrap" if one_line else ""), title=None if one_line else info)
     return html.Span("—", className="text-muted", title="La fuente no indica el precio")
 
 

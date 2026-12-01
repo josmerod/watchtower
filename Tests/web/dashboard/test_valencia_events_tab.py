@@ -345,6 +345,21 @@ def test_rows_carry_the_first_detection_for_the_script() -> None:
     assert "data-valencia-detected" not in _props(vet._event_cell({"title": "Viejo", "start_date": "28/11/2026"}))
 
 
+def test_a_long_price_text_wraps_and_stops_at_three_lines() -> None:
+    """A short price text («Anticipada: 20€», «Entrada libre») keeps its line like an amount. A long one («Anticipada: 10€ / Taquilla: 12€ / …», up to 77 characters at Loco Club) wraps at its spaces when the column is narrow: on one line it asked for 340 px and pushed the table past its width. It stops at three lines, the whole text in the tooltip of the cell."""
+
+    tiers = "Anticipada: 10€ / Taquilla: 12€ / Menores de 25 años: gratis / Socios: gratis"
+    long_cell = _props(vet._price_cell({"price_info": tiers}))
+    assert "text-nowrap" not in long_cell["className"] and "valencia-price-text" in long_cell["className"]
+    assert long_cell["title"] == tiers  # what the clamp leaves out stays one hover away
+    short_cell = _props(vet._price_cell({"price_info": "Anticipada: 20€"}))
+    assert "text-nowrap" in short_cell["className"] and "valencia-price-text" in short_cell["className"] and not short_cell.get("title"), "a short text keeps its line and needs no tooltip"
+    assert "text-nowrap" in _props(vet._price_cell({"price": 15, "price_max": 60}))["className"] and "text-nowrap" in _props(vet._price_cell({"price": 12.5}))["className"]
+    clamp = re.search(r"html body #valencia-results td \.valencia-price-text \{([^}]*)\}", MAP_CSS_PATH.read_text(encoding="utf-8"))
+    assert clamp is not None and "-webkit-line-clamp: 3" in clamp.group(1) and "overflow: hidden" in clamp.group(1), "three lines, then an ellipsis"
+    assert "background-color: transparent !important" in clamp.group(1), "a box of its own: it must not paint over the stripes of the table"
+
+
 def test_what_the_cells_say() -> None:
     assert _texts(vet._price_cell({"price": 0})) == "Gratis"
     assert _texts(vet._price_cell({"price": 12.5})) == "12,5 €"
