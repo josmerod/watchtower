@@ -5,7 +5,8 @@ Calendar grid: one ``article.mec-event-article`` tile per event with the day
 and month (``2 Dic``), the time (``19:30``), the title, the link and its labels
 (``Pop``, ``Party !``, ``Mercadillos``); and one JSON-LD Event block per event
 with the full start, the description and the price text (``Anticipada: 20€``,
-``Entrada libre``).
+``Entrada libre``). A link at the head of a description is dropped (see
+:func:`without_head_links`).
 
 The plugin writes the JSON-LD start one zone offset late: ``19:30`` on the
 tile is ``20:30:00+01:00`` in the data (two hours in summer), and after
@@ -20,6 +21,7 @@ data (verified 2026-12-01: 200, 453 KB, 60 events to May 2027).
 """
 
 import logging
+import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -41,6 +43,14 @@ FREE_TEXT = "Entrada libre"
 # The labels that say the event is not a concert; every other one is a music genre, and a rock club's
 # programme is music by construction: a band called "Talleres Molina" is no talk.
 CATEGORY_RULES = (("mercadillos", "ferias"), ("party !", "fiestas"))
+# The plugin puts the link of the artist's video between its doors-and-show line and the first word about the
+# event, and in the lists the link took most of the excerpt: a link that starts among the first characters of a
+# description is dropped (the record carries the page of the event); one further in is part of the text.
+HEAD_CHARS = 140
+_LINK = re.compile(r"https?://\S+")
+_WIDE_SPACE = re.compile(r"[ \t]{2,}")
+_SPACE_BEFORE_BREAK = re.compile(r"[ \t]+\n")
+_BLANK = re.compile(r"\n{2,}")
 
 
 def jsonld_events(soup: BeautifulSoup) -> dict[str, dict[str, Any]]:
@@ -88,6 +98,20 @@ def category_of(labels: list[str]) -> str:
     return next((category for label, category in CATEGORY_RULES if label in folded), "música")
 
 
+def without_head_links(text: str) -> str:
+    """The description without the links that start among its first ``HEAD_CHARS`` characters; the whitespace around a dropped link closes up."""
+    pieces: list[str] = []
+    kept_from = 0
+    for link in _LINK.finditer(text):
+        if link.start() >= HEAD_CHARS:
+            break
+        pieces.append(text[kept_from : link.start()])
+        kept_from = link.end()
+    pieces.append(text[kept_from:])
+    kept = _SPACE_BEFORE_BREAK.sub("\n", "".join(pieces))
+    return _WIDE_SPACE.sub(" ", _BLANK.sub("\n", kept)).strip()
+
+
 def parse(html: bytes) -> list[dict[str, Any]]:
     """Read the agenda tiles, dated with their JSON-LD block.
 
@@ -129,7 +153,7 @@ def parse(html: bytes) -> list[dict[str, Any]]:
                 date_text=text_of(tile.select_one(".mec-start-date-label")),
                 start_time=clock_text(text_of(tile.select_one(".mec-event-time"))),
                 category=category_of(labels),
-                description=html_to_text(str(node.get("description") or "")),
+                description=without_head_links(html_to_text(str(node.get("description") or ""))),
                 venue=VENUE,
                 city=CITY_VALENCIA,
                 price_info=price_info,

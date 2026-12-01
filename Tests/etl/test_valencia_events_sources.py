@@ -524,10 +524,28 @@ def test_loco_club_reads_the_tile_and_takes_the_price_from_the_json_ld():
     assert (nuki["start_date"], nuki["start_time"], nuki["date_text"]) == ("2026-12-02", "19:30", "2 Dic")
     assert (nuki["price_info"], nuki["is_free"]) == ("Anticipada: 20€", False)
     assert nuki["url"] == "https://lococlub.es/events/nuki/"
-    assert nuki["description"].startswith("APERTURA/DOORS 19:30 H. - CONCIERTO/SHOW 20:00 H.")
+    # The doors-and-show line stays (it says when the concert starts; the tile prints the doors); the link of the video after it goes (see below)
+    assert nuki["description"].startswith("APERTURA/DOORS 19:30 H. - CONCIERTO/SHOW 20:00 H. NUKI es un trío")
     assert nuki["venue"] == "Loco Club" and nuki["city"] == CITY_VALENCIA
     assert nuki["category"] == "música" and nuki["metadata"]["default_category"] == "música"  # a rock club's programme: "Talleres Molina" is a band, not a talk
     assert (nuki["metadata"]["event_id"], nuki["metadata"]["jsonld_start"]) == ("6628", "2026-12-02T20:30:00+01:00")
+
+
+def test_loco_club_drops_a_link_from_the_head_of_a_description_and_keeps_the_rest():
+    by_title = {record["title"]: record for record in loco_club.parse(_page("loco_club.html"))}
+    # The plugin puts the video's link between its doors-and-show line and the first word about the event: in the lists the link took most of the excerpt
+    assert "http" not in by_title["NUKI"]["description"] and "http" not in by_title["CIRCUIT A-BANDA + LA PREVIA: DUPLA + HOLISTIKS"]["description"]
+    assert by_title["CIRCUIT A-BANDA + LA PREVIA: DUPLA + HOLISTIKS"]["description"].startswith("APERTURA/DOORS 20:30 H. - CONCIERTO/SHOW 21:00 H. Concierto de DUPLA")
+    assert by_title["10ª FERIA DEL DISCO"]["description"] == "APERTURA 10:00 H. - CIERRE 20:00 H. 10ª edición de la FERIA DEL DISCO en Loco Club"  # no link: as the page prints it
+    # A link that starts among the first characters goes, whole; one further in is part of the text
+    head = "a" * 100 + " https://example.org/x " + "b" * 50
+    assert loco_club.without_head_links(head) == "a" * 100 + " " + "b" * 50
+    straddling = "a" * 120 + " https://" + "c" * 40 + " b"
+    assert loco_club.without_head_links(straddling) == "a" * 120 + " b"
+    further_in = "a" * 139 + " https://example.org/x " + "b" * 50
+    assert loco_club.without_head_links(further_in) == further_in
+    assert loco_club.without_head_links(" https://example.org/x \n NUKI es un trío") == "NUKI es un trío"
+    assert loco_club.without_head_links("APERTURA/DOORS 19:30 H.\nhttps://example.org/x\nNUKI es un trío") == "APERTURA/DOORS 19:30 H.\nNUKI es un trío"
 
 
 def test_loco_club_trusts_the_tile_when_the_json_ld_runs_past_midnight_or_into_summer_time():
