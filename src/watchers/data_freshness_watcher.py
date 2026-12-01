@@ -198,6 +198,13 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # YouTube (Videos tab). Rewritten after every theme whose fetch counts; the five main themes run every
     # cycle, so the file's age only says whether YouTube is still answering at all.
     {"key": "youtube_state", "label": "YouTube (goldigging)", "path": "youtube/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    # Skills & MCPs (T-141), the rankings of the tab by that name. Nine files, each rewritten on every cycle as
+    # long as its source answers, whatever the cadence the site republishes at. A refusal (403, 429, a Cloudflare
+    # challenge) or a changed page keeps the last good file, so a blocked source shows up here as an aging
+    # snapshot, like Trendshift above.
+    {"key": "skills_sh_trending", "label": "skills.sh Trending 24 h", "path": "skills_mcp/skills_sh_trending_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "skills_sh_hot", "label": "skills.sh Hot", "path": "skills_mcp/skills_sh_hot_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "skills_sh_all_time", "label": "skills.sh All time", "path": "skills_mcp/skills_sh_all_time_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
 ]
 
 

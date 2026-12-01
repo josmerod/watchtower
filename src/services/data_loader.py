@@ -259,6 +259,25 @@ GAMES_SOURCES_CONFIG = {
     },
 }
 
+# --- Skills & MCPs (T-141, 2026-12-01) ---
+# The rankings of the Skills & MCPs tab: one subtab per source, one key per file. skills.sh and Linkly have a
+# ranking per period, which their subtabs switch between with buttons. Every ETL rewrites its file on each cycle
+# as long as the source answers (none needs a key), and keeps the last good file when it does not.
+SKILLS_MCP_SOURCES_CONFIG = {
+    "skills_sh_trending": {
+        "path": get_data_path("skills_mcp", "skills_sh_trending_latest.json"),
+        "name": "skills.sh Trending (24 h)",
+    },
+    "skills_sh_hot": {
+        "path": get_data_path("skills_mcp", "skills_sh_hot_latest.json"),
+        "name": "skills.sh Hot",
+    },
+    "skills_sh_all_time": {
+        "path": get_data_path("skills_mcp", "skills_sh_all_time_latest.json"),
+        "name": "skills.sh All time",
+    },
+}
+
 BENCHMARKS_SOURCES_CONFIG = {
     "overall": {
         "path": get_data_path("benchmarks", "bridgebench_overall.json"),
