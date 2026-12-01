@@ -19,7 +19,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from src.etl.news.valencia_events.categories import UNKNOWN_CATEGORY, category_from_page, fold, normalise_category
+from src.etl.news.valencia_events.categories import AWARDS_CATEGORY, CATEGORIES, UNKNOWN_CATEGORY, category_from_page, fold, infer_category, normalise_category
 from src.etl.news.valencia_events.dates import MADRID, Moments, build_moments, date_from_iso, format_local, iso, parse_local_moment, parse_moment
 from src.etl.news.valencia_events.stamps import Stamps
 from src.etl.news.valencia_events.zones import venue_in_title, zone_of, zone_of_area
@@ -237,13 +237,16 @@ def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps,
         tags.append(PERMANENT_TAG)
 
     description = plain_description(event.get("description"), title)
-    category = normalise_category(_text(event.get("category")), title, description, default_category=_text(metadata.get("default_category")), url=url)
-    if category == UNKNOWN_CATEGORY:
-        # T-262: nothing says the kind; the page of the event is filed under one.
-        from_page = category_from_page(metadata.get("page_categories") or ())
-        if from_page:
-            category = from_page
-            metadata["category_basis"] = "page"
+    said = _text(event.get("category"))
+    category = normalise_category(said, title, description, default_category=_text(metadata.get("default_category")), url=url)
+    # T-262: nothing says the kind; the page of the event is filed under one. T-279: the page also beats the one pattern that
+    # goes by the words "premio" or "gala", which cannot tell an exhibition from a concert or a party. What the source itself
+    # says is never overruled.
+    by_words = category == AWARDS_CATEGORY and said not in CATEGORIES and infer_category(title, description) == AWARDS_CATEGORY
+    from_page = category_from_page(metadata.get("page_categories") or ()) if category == UNKNOWN_CATEGORY or by_words else ""
+    if from_page:
+        category = from_page
+        metadata["category_basis"] = "page"
 
     venue = _text(event.get("venue"))
     location = _text(metadata.get("location"))

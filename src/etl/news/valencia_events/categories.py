@@ -10,6 +10,11 @@ anything about takes the category its own page is filed under (T-262:
 :data:`PAGE_TERMS`, read by ``src/etl/news/valencia_events/pages.py``), then
 the default of its source (``metadata["default_category"]``) or ``otro``.
 
+An award ceremony or a gala is its own category (T-279): "premio" used to sit
+in the pattern of talks and workshops, and an award went there. It is the one
+pattern the page of the event beats: the page knows whether the "premio" is an
+exhibition, a concert or a party (``normalise_record``).
+
 "Gratuito" is not a category: whether an event is free is a price fact
 (``price == 0``), kept apart so that "solo gratis" combines with any category.
 """
@@ -19,8 +24,26 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-CATEGORIES: tuple[str, ...] = ("música", "teatro", "humor", "danza", "cine", "arte", "tech", "ferias", "infantil", "deporte", "fiestas", "gastronomía", "charlas y talleres", "visitas y rutas", "otro")
+CATEGORIES: tuple[str, ...] = (
+    "música",
+    "teatro",
+    "humor",
+    "danza",
+    "cine",
+    "arte",
+    "tech",
+    "ferias",
+    "infantil",
+    "deporte",
+    "fiestas",
+    "gastronomía",
+    "charlas y talleres",
+    "premios y galas",
+    "visitas y rutas",
+    "otro",
+)
 UNKNOWN_CATEGORY = "otro"
+AWARDS_CATEGORY = "premios y galas"
 
 # Category values the legacy sources emit (the keyword pass of ``process_valencia_events``).
 # A value missing here (``meetup``, ``eventbrite``, ``festival``, ``cultura``) says nothing: infer.
@@ -57,11 +80,31 @@ _PATTERNS: dict[str, str] = {
     "ferias": r"\b(feria|fira|salon|congreso|convenio|expo|summit|convencion|job fair)",  # codespell:ignore -- Spanish
     "fiestas": r"\b(fiesta|verbena|navidad|naviden|fallas?\b|nit de sant joan|noche de san juan|foguer|corpus|moros y cristianos|semana santa|nochevieja|ano nuevo|reyes|carnaval|halloween|disco|party|cumpleanos|social|language exchange|intercambio de idiomas)",
     "visitas y rutas": r"\b(visita|guiad|ruta|rutas|paseo|walks?\b|recorrido|excursion|tour|itinerario|monumento|catedral|torres|albufera|huerta|naturaleza|senderismo|bicicleta|en bici|patrimonio|cuevas|iglesia|basilica|convento|palacio|turistic|inmersiv|interpretacion|interpretacio|barraca|alqueria)",
-    "charlas y talleres": r"\b(taller|workshop|curso|formacion|conferenc|charla|seminario|jornada|jornades|coloquio|debate|ponencia|presentacion|encuentro|masterclass|webinar|talk|meetup|networking|dialogo|lectura|book club|poesia|literatura|premio|philosoph|filosof|founders|empren)",
+    "charlas y talleres": r"\b(taller|workshop|curso|formacion|conferenc|charla|seminario|jornada|jornades|coloquio|debate|ponencia|presentacion|encuentro|masterclass|webinar|talk|meetup|networking|dialogo|lectura|book club|poesia|literatura|philosoph|filosof|founders|empren)",
+    # T-279: the award words, out of the talks ("premio" also reads "premios"; "premi" and "premis" are Valencian). "gala" ends
+    # at a word boundary: "Galaxias" is no gala.
+    "premios y galas": r"\b(premio|premis\b|premi\b|premiacion|galardon|palmares|galas?\b|awards?\b)",
 }
 
-# In order of precedence: the first rule whose pattern matches wins.
-RULE_ORDER: tuple[str, ...] = ("tech", "cine", "danza", "humor", "música", "teatro", "arte", "gastronomía", "deporte", "infantil", "ferias", "fiestas", "visitas y rutas", "charlas y talleres")
+# In order of precedence: the first rule whose pattern matches wins. The awards come last: every other kind keeps winning
+# over them ("XXXII Premio de pintura" is "arte", "Fiestas de Nochevieja: cenas de gala" is "fiestas").
+RULE_ORDER: tuple[str, ...] = (
+    "tech",
+    "cine",
+    "danza",
+    "humor",
+    "música",
+    "teatro",
+    "arte",
+    "gastronomía",
+    "deporte",
+    "infantil",
+    "ferias",
+    "fiestas",
+    "visitas y rutas",
+    "charlas y talleres",
+    "premios y galas",
+)
 RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((category, re.compile(_PATTERNS[category])) for category in RULE_ORDER)
 
 # Meetup groups of València whose events are technology by nature.

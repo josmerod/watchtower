@@ -272,6 +272,31 @@ def test_the_category_the_words_suggest(title, description, expected):
 
 
 @pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Entrega de Premios XXI Concurso Creación Artística", "premios y galas"),  # the record of the UPV feed
+        ("Gran gala de fin de año", "premios y galas"),
+        ("Premi Ciutat de València", "premios y galas"),  # Valencian, singular
+        ("Els Premis de la Música", "premios y galas"),  # Valencian, plural
+        ("Palmarés y galardones del club", "premios y galas"),
+        ("Awards night: the best of the year", "premios y galas"),
+        ("XXXII Premio de pintura 'Ciutat d'Algemesí'", "arte"),  # the other patterns keep winning, as before T-279
+        ("Jornada de premiación", "charlas y talleres"),
+        ("Fiestas de Nochevieja: cenas de gala", "fiestas"),
+        ("La Música de las Galaxias", ""),  # "gala" ends at a word boundary: Galaxias is no gala, and no other word says a kind
+        ("Nada que diga nada", ""),
+    ],
+)
+def test_awards_and_galas_are_a_category_of_their_own(title, expected):
+    """T-279: "premio" no longer files an award under talks and workshops."""
+    assert "premio" not in categories._PATTERNS["charlas y talleres"]
+    assert categories.AWARDS_CATEGORY == "premios y galas" and categories.AWARDS_CATEGORY in CATEGORIES
+    assert categories.RULE_ORDER[-1] == categories.AWARDS_CATEGORY and "premios y galas" in categories._PATTERNS
+    assert infer_category(title) == expected
+    assert normalise_category("", title) == (expected or "otro")
+
+
+@pytest.mark.parametrize(
     ("said", "title", "expected"),
     [
         ("teatro", "Lo que sea", "teatro"),  # a value of the vocabulary is believed
@@ -319,6 +344,28 @@ def test_the_category_of_the_event_page_decides_only_a_record_that_would_be_otro
     assert (arts["category"], "category_basis" in arts["metadata"]) == ("música", False)  # the default of a source wins too
     spa = _normalise(title="Los mejores spas de València", metadata={"page_categories": ["Salud y bienestar"]})
     assert (spa["category"], "category_basis" in spa["metadata"]) == ("otro", False)
+
+
+def test_the_page_of_the_event_beats_the_awards_pattern_and_never_what_the_source_says():
+    """T-279: "premio" and "gala" cannot tell an exhibition from a concert or a party; the page of the event can."""
+    painting = _normalise(title="Entrega de premios del concurso", metadata={"page_categories": ["exposición", "en familia"]})
+    assert (painting["category"], painting["metadata"]["category_basis"]) == ("arte", "page")
+    party = _normalise(title="Gala de fin de año", metadata={"page_categories": ["fiestas y tradiciones"]})
+    assert party["category"] == "fiestas"
+    # No page, or a page that says nothing for the vocabulary: the words decide.
+    bare = _normalise(title="Entrega de premios del concurso")
+    assert (bare["category"], "category_basis" in bare["metadata"]) == ("premios y galas", False)
+    assert _normalise(title="Entrega de premios del concurso", metadata={"page_categories": ["Salud y bienestar"]})["category"] == "premios y galas"
+    # What the source itself said is believed over the page, as always.
+    said = _normalise(title="Entrega de premios del concurso", category="premios y galas", metadata={"page_categories": ["exposición"]})
+    assert (said["category"], "category_basis" in said["metadata"]) == ("premios y galas", False)
+    said_other = _normalise(title="Entrega de premios del concurso", category="teatro", metadata={"page_categories": ["exposición"]})
+    assert said_other["category"] == "teatro"
+    # The page still beats no other pattern (T-262): the award words alone open that door.
+    concert = _normalise(title="Concierto de Bunbury en València", metadata={"page_categories": ["exposición"]})
+    assert (concert["category"], "category_basis" in concert["metadata"]) == ("música", False)
+    painting = _normalise(title="XXXII Premio de pintura 'Ciutat d'Algemesí'", metadata={"page_categories": ["música"]})
+    assert (painting["category"], "category_basis" in painting["metadata"]) == ("arte", False)  # "pintura" decided, not "premio"
 
 
 def test_every_term_of_an_event_page_is_accent_free():
