@@ -82,8 +82,137 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "microsiervos", "label": "Microsiervos", "path": "microsiervos/output/microsiervos_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "spanish_tech", "label": "Spanish Tech (Xataka, Hipertextual, Genbeta)", "path": "news/spanish_tech_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "tldr", "label": "tldr.tech (Tech/AI/Data)", "path": "tldr/tldr_news.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
+    # Valencia local news (the News tab's Valencia local subtab and /api/v1/valencia-local, T-234). The ETL saves only when a run
+    # brings entries, so the age of the file says whether it wrote. Its 38 items on 2026-12-01 (through the public API) had a
+    # median gap of 2.5 h between them and a longest one of 74 h: the newest "published_at" is stale after five days without news
+    # and critical after two weeks.
+    {
+        "key": "valencia_local",
+        "label": "Valencia local (20minutos CV, Metro VLC)",
+        "path": "valencia_local/valencia_local_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_at",
+        "content_warn_hours": 120,
+        "content_critical_hours": 336,
+    },
     # Research
-    {"key": "arxiv", "label": "ArXiv papers", "path": "arxiv/arxiv_papers_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # T-234: ArXiv, all papers and its ten categories (the ArXiv Research tab). One ETL ("arxiv") writes the eleven files in the
+    # same run and keeps them as they were when a run brings nothing, so the age of a file says whether the run wrote. arXiv
+    # announces from Sunday to Thursday evening (US time) and skips holidays, and "published" is a paper's submission: the newest
+    # paper is about four and a half days old on the morning after a holiday Monday and twelve days at the end of its Christmas
+    # break (19 h old when the files of 2026-12-01 were written; 395 of their 564 papers were dated on a Monday, none on a Sunday).
+    # A week without a newer paper is stale (around Christmas that is the holiday, not a fault) and two weeks critical.
+    {
+        "key": "arxiv",
+        "label": "ArXiv papers",
+        "path": "arxiv/arxiv_papers_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_machine_learning",
+        "label": "ArXiv (aprendizaje automático)",
+        "path": "arxiv/arxiv_machine_learning_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_computer_vision",
+        "label": "ArXiv (visión artificial)",
+        "path": "arxiv/arxiv_computer_vision_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_nlp",
+        "label": "ArXiv (PLN)",
+        "path": "arxiv/arxiv_natural_language_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_neural_networks",
+        "label": "ArXiv (redes neuronales)",
+        "path": "arxiv/arxiv_neural_networks_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_robotics",
+        "label": "ArXiv (robótica)",
+        "path": "arxiv/arxiv_robotics_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_reinforcement_learning",
+        "label": "ArXiv (RL e IA)",
+        "path": "arxiv/arxiv_reinforcement_learning_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_security",
+        "label": "ArXiv (seguridad y privacidad)",
+        "path": "arxiv/arxiv_security_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_systems_cloud",
+        "label": "ArXiv (sistemas y nube)",
+        "path": "arxiv/arxiv_systems_cloud_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_quantum",
+        "label": "ArXiv (computación cuántica)",
+        "path": "arxiv/arxiv_quantum_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_data_engineering",
+        "label": "ArXiv (ingeniería de datos)",
+        "path": "arxiv/arxiv_data_engineering_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
     {"key": "hf_trending", "label": "HF Trending papers", "path": "arxiv/hf_daily_papers_latest.json", "warn_hours": 30, "critical_hours": 168},
     {"key": "reddit_unified", "label": "Reddit unified", "path": "reddit_unified/reddit_unified_latest.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "trends", "label": "Cross-source trends", "path": "analytics/trends/latest_trends.json", "warn_hours": 26, "critical_hours": 168},
@@ -122,6 +251,41 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Benchmarks (BridgeBench is known-flaky: site mid-V3 migration)
     {"key": "llm_leaderboard", "label": "LLM leaderboard", "path": "benchmarks/llm_leaderboard.json", "warn_hours": 72, "critical_hours": 336},
     {"key": "bridgebench", "label": "BridgeBench Elo", "path": "benchmarks/bridgebench_overall.json", "warn_hours": 336, "critical_hours": 1440},
+    # T-234: the five category rankings the Benchmarks tab and /api/v1/benchmarks serve next to the overall ranking. Nothing writes
+    # them any more: today's ETL saves only the overall ranking, and these five were last written on 2026-08-20 (24 models each),
+    # so they are critical from the first check on, which is the truth. No date in their items: judged by their age, on the
+    # overall ranking's thresholds.
+    {"key": "bridgebench_security", "label": "BridgeBench (seguridad)", "path": "benchmarks/bridgebench_security.json", "warn_hours": 336, "critical_hours": 1440},
+    {"key": "bridgebench_debugging", "label": "BridgeBench (depuración)", "path": "benchmarks/bridgebench_debugging.json", "warn_hours": 336, "critical_hours": 1440},
+    {"key": "bridgebench_refactoring", "label": "BridgeBench (refactorización)", "path": "benchmarks/bridgebench_refactoring.json", "warn_hours": 336, "critical_hours": 1440},
+    {"key": "bridgebench_hallucination", "label": "BridgeBench (alucinaciones)", "path": "benchmarks/bridgebench_hallucination.json", "warn_hours": 336, "critical_hours": 1440},
+    {"key": "bridgebench_reasoning", "label": "BridgeBench (razonamiento)", "path": "benchmarks/bridgebench_reasoning.json", "warn_hours": 336, "critical_hours": 1440},
+    # T-234: the five sources of /api/v1/expanded, none of which had an entry. Measured on 2026-12-01. GitHub Trending, the
+    # package registries and Kaggle rewrite their file on every run, so 26/168 says whether the run wrote; the dates in their
+    # items are a repository's creation or a release's, which age with the source and not with the ETL, so no "content_date".
+    # Stack Exchange rewrites its file every run too and dates every question by its last activity ("last_activity_at", 600 of
+    # 600 on the copy of 2026-07-22): a day without activity on the newest question is stale. OpenAlex keeps its previous file
+    # once its daily quota is spent (status "empty" on four cycles in a row on the copy), and one good run a day is its budget:
+    # stale after 36 h. Kaggle's ETL is a placeholder that writes one sample record; watched so that its file is not left out.
+    {"key": "github_analytics", "label": "GitHub Trending", "path": "github_analytics/output/github_analytics_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {
+        "key": "stackexchange",
+        "label": "Stack Exchange",
+        "path": "stackexchange/output/stackexchange_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "last_activity_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
+    {"key": "openalex", "label": "OpenAlex (investigación)", "path": "openalex/output/openalex_latest.json", "warn_hours": 36, "critical_hours": 168},
+    {"key": "package_registry", "label": "Registros de paquetes", "path": "package_registry/output/packages_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "kaggle", "label": "Kaggle (conjuntos de datos)", "path": "kaggle/output/kaggle_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # Replicate's explore page (served by /api/v1/ai-platforms; no tab reads it), T-234. The ETL saves only when a run brings
+    # models and stamps each with "fetched_at", its own run time, so the file is rewritten every cycle and its age says whether
+    # the page was read (through the public API, its 100 models carried the minute of one run). No date of the platform itself
+    # in the items, so no "content_date".
+    {"key": "replicate", "label": "Replicate (modelos)", "path": "ai_platforms/replicate_explore_latest.json", "warn_hours": 26, "critical_hours": 168},
     # Markets
     {"key": "coingecko", "label": "CoinGecko markets", "path": "markets/coingecko_latest.json", "warn_hours": 26, "critical_hours": 168},
     # Security

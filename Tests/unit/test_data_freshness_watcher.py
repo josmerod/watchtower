@@ -655,3 +655,161 @@ def test_the_latest_cves_of_nvd_are_watched_by_the_age_of_their_file_and_of_its_
     assert status()["status"] == "stale"
     _write_items(path, [nvd_stamp(200)], age_hours=200, field="published")
     assert status()["status"] == "critical"
+
+
+# --- T-234: the ArXiv categories, the BridgeBench categories, the expanded route, Replicate and Valencia local ---
+
+
+def _files_under_data(config: dict[str, dict]) -> dict[str, str]:
+    """Key → path under ``data/`` of every source of a ``*_SOURCES_CONFIG`` of src/services/data_loader.py."""
+    from src.utils.file_system import get_project_root
+
+    data_root = Path(get_project_root()) / "data"
+    return {key: Path(source["path"]).relative_to(data_root).as_posix() for key, source in config.items()}
+
+
+def _remaining_configurations() -> tuple[dict[str, dict], ...]:
+    """The configurations whose files the guards above did not cover, the aid files included as a check."""
+    from src.services.data_loader import (
+        AI_PLATFORMS_SOURCES_CONFIG,
+        ARXIV_SOURCES_CONFIG,
+        BENCHMARKS_SOURCES_CONFIG,
+        EXPANDED_SOURCES_CONFIG,
+        SPANISH_AID_SOURCES_CONFIG,
+        VALENCIA_LOCAL_SOURCES_CONFIG,
+    )
+
+    return (ARXIV_SOURCES_CONFIG, BENCHMARKS_SOURCES_CONFIG, EXPANDED_SOURCES_CONFIG, AI_PLATFORMS_SOURCES_CONFIG, SPANISH_AID_SOURCES_CONFIG, VALENCIA_LOCAL_SOURCES_CONFIG)
+
+
+def test_every_file_of_the_remaining_configurations_is_watched():
+    """T-234: the ten ArXiv categories, the five BridgeBench categories, the five sources of the expanded route, Replicate's explore page and
+    Valencia local news had no entry, so a file that stopped being written was silent. The aid files were registered by T-213; they are
+    listed here so that they stay so."""
+    registered = {entry["path"] for entry in SOURCE_FILES}
+    unread = [f"{key} ({rel})" for config in _remaining_configurations() for key, rel in _files_under_data(config).items() if rel not in registered]
+    assert unread == [], f"without an entry in SOURCE_FILES: {unread}"
+
+
+def test_the_new_content_dates_name_a_date_of_the_real_files():
+    """T-234: a "content_date" that no item of the real file carries would judge nothing. Reads a copy of the production ``data/`` named
+    by WATCHTOWER_REHEARSAL_DATA; without the variable, or without a file in the copy, that file is skipped."""
+    copy = os.environ.get("WATCHTOWER_REHEARSAL_DATA")
+    if not copy or not Path(copy).is_dir():
+        pytest.skip("WATCHTOWER_REHEARSAL_DATA does not name a copy of the real data/")
+    registered = {entry["path"]: entry for entry in SOURCE_FILES}
+    checked = []
+    for config in _remaining_configurations():
+        for key, rel in _files_under_data(config).items():
+            entry, path = registered.get(rel), Path(copy) / rel
+            if not entry or not entry.get("content_date") or not path.is_file():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            items = data if isinstance(data, list) else next((value for value in data.values() if isinstance(value, list)), [])
+            dated = [item for item in items if isinstance(item, dict) and _date_epoch(item.get(entry["content_date"])) is not None]
+            assert dated, f"{key}: no item of {rel} carries a readable {entry['content_date']!r}"
+            checked.append(f"{key} {len(dated)}/{len(items)}")
+    if not checked:
+        pytest.skip("none of the files is in the copy")
+    print(f"content dates checked in the real files: {checked}")
+
+
+def test_the_arxiv_files_are_watched_on_the_rhythm_of_arxiv_announcements(tmp_path):
+    """T-234: one ETL writes the eleven ArXiv files in the same run, so the age of a file says whether the run wrote. arXiv announces
+    from Sunday to Thursday evening (US time) and skips holidays: the newest paper ("published": its submission) is about four and a
+    half days old on the morning after a holiday Monday and twelve days at the end of its Christmas break, and it was 19 h old when
+    the files of 2026-12-01 were written. A week without a newer paper is stale (around Christmas that is the holiday, not a fault)
+    and two weeks critical."""
+    entries = {entry["key"]: entry for entry in SOURCE_FILES}
+    paths = {
+        "arxiv": "arxiv/arxiv_papers_latest.json",
+        "arxiv_machine_learning": "arxiv/arxiv_machine_learning_latest.json",
+        "arxiv_computer_vision": "arxiv/arxiv_computer_vision_latest.json",
+        "arxiv_nlp": "arxiv/arxiv_natural_language_latest.json",
+        "arxiv_neural_networks": "arxiv/arxiv_neural_networks_latest.json",
+        "arxiv_robotics": "arxiv/arxiv_robotics_latest.json",
+        "arxiv_reinforcement_learning": "arxiv/arxiv_reinforcement_learning_latest.json",
+        "arxiv_security": "arxiv/arxiv_security_latest.json",
+        "arxiv_systems_cloud": "arxiv/arxiv_systems_cloud_latest.json",
+        "arxiv_quantum": "arxiv/arxiv_quantum_latest.json",
+        "arxiv_data_engineering": "arxiv/arxiv_data_engineering_latest.json",
+    }
+    for key, path in paths.items():
+        entry = entries[key]
+        assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == (path, 26, 168, "published")
+        assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (168, 336)
+
+    def status(entry: dict, newest_hours: float, age_hours: float) -> str:
+        _write_items(tmp_path / entry["path"], [_ago(newest_hours)], age_hours=age_hours, field="published")
+        return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"]
+
+    entry = entries["arxiv_nlp"]
+    assert status(entry, 6 * 24, 2) == "fresh"  # the morning after a holiday Monday: the newest paper is from Thursday
+    assert status(entry, 8 * 24, 2) == "stale"  # a week without a newer paper
+    assert status(entry, 12 * 24, 2) == "stale"  # the end of the Christmas break: stale, which is the holiday, and never critical before two weeks
+    assert status(entry, 15 * 24, 2) == "critical"
+    assert status(entry, 1, 30) == "stale"  # the file a day and a quarter old: the run wrote nothing
+    assert status(entry, 1, 8 * 24) == "critical"
+
+    path = tmp_path / entry["path"]  # a category without papers this week is judged by its age alone
+    path.write_text("[]", encoding="utf-8")
+    os.utime(path, (NOW - 60, NOW - 60))
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "fresh" and "content_age_hours" not in record
+
+
+def test_the_benchmark_categories_are_judged_by_their_age(tmp_path):
+    """T-234: the five category rankings that the Benchmarks tab and /api/v1/benchmarks serve next to the overall ranking. Nothing writes
+    them any more and they were last written on 2026-08-20, so they are critical from the first check on, which is the truth. No date
+    in their items: the age of the file, on the overall ranking's thresholds."""
+    entries = {entry["key"]: entry for entry in SOURCE_FILES}
+    for category in ("security", "debugging", "refactoring", "hallucination", "reasoning"):
+        entry = entries[f"bridgebench_{category}"]
+        assert (entry["path"], entry["warn_hours"], entry["critical_hours"]) == (f"benchmarks/bridgebench_{category}.json", 336, 1440)
+        assert "content_date" not in entry
+
+    entry = entries["bridgebench_reasoning"]
+    for age, expected in ((300, "fresh"), (400, "stale"), (1500, "critical")):
+        _touch(tmp_path / entry["path"], age, now=NOW)
+        record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+        assert (record["status"], record["age_hours"]) == (expected, float(age))
+
+
+def test_the_research_and_listing_sources_are_watched_on_their_measured_gaps(tmp_path):
+    """T-234: the five sources of /api/v1/expanded, Replicate's explore page and Valencia local news, measured on 2026-12-01. GitHub Trending,
+    the package registries and Replicate rewrite their file on every run, and the dates in their items are a repository's creation or the
+    ETL's own fetch: the file's age alone. Stack Exchange dates its questions by their last activity, on a day's rule. OpenAlex keeps its
+    previous file once its daily quota is spent: stale after a day and a half. Valencia local news: median gap 2.5 h, longest 74 h."""
+    entries = {entry["key"]: entry for entry in SOURCE_FILES}
+    expected = {
+        "github_analytics": ("github_analytics/output/github_analytics_latest.json", 26, 168, None),
+        "stackexchange": ("stackexchange/output/stackexchange_latest.json", 26, 168, "last_activity_at"),
+        "openalex": ("openalex/output/openalex_latest.json", 36, 168, None),
+        "package_registry": ("package_registry/output/packages_latest.json", 26, 168, None),
+        "kaggle": ("kaggle/output/kaggle_latest.json", 26, 168, None),
+        "replicate": ("ai_platforms/replicate_explore_latest.json", 26, 168, None),
+        "valencia_local": ("valencia_local/valencia_local_latest.json", 26, 168, "published_at"),
+    }
+    for key, (path, warn, critical, field) in expected.items():
+        entry = entries[key]
+        assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry.get("content_date")) == (path, warn, critical, field)
+        assert ("content_warn_hours" in entry) == (field is not None)
+    assert (entries["stackexchange"]["content_warn_hours"], entries["stackexchange"]["content_critical_hours"]) == (26, 168)
+    assert (entries["valencia_local"]["content_warn_hours"], entries["valencia_local"]["content_critical_hours"]) == (120, 336)
+
+    # Stack Exchange: the file rewritten a minute ago, but its newest question had its last activity a day and a quarter ago.
+    _write_items(tmp_path / entries["stackexchange"]["path"], [_ago(30)], age_hours=1 / 60, field="last_activity_at")
+    record = assess_freshness([entries["stackexchange"]], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert (record["status"], record["content_age_hours"]) == ("stale", 30.0)
+
+    # OpenAlex: a file 30 h old is still fresh (one good run a day is its budget), 40 h is stale.
+    for age, expected_status in ((30, "fresh"), (40, "stale")):
+        _touch(tmp_path / entries["openalex"]["path"], age, now=NOW)
+        assert assess_freshness([entries["openalex"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == expected_status
+
+    # Valencia local: the newest item four days old is on time, five days is stale, two weeks critical; the file itself a month old, critical.
+    for newest, expected_status in ((4 * 24, "fresh"), (5 * 24 + 1, "stale"), (14 * 24 + 1, "critical")):
+        _write_items(tmp_path / entries["valencia_local"]["path"], [_ago(newest)], age_hours=1, field="published_at")
+        assert assess_freshness([entries["valencia_local"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == expected_status
+    _touch(tmp_path / entries["valencia_local"]["path"], 30, now=NOW)
+    assert assess_freshness([entries["valencia_local"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "stale"
