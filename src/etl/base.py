@@ -738,7 +738,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 runs[self.name] = run_summary | {"last_updated": datetime.utcnow().isoformat(timespec="seconds")}
                 existing["generated_at"] = datetime.utcnow().isoformat(timespec="seconds")
                 existing["runs"] = runs
-                agg_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+                agg_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
                 # Story 1.1: Save per-ETL metrics in data/metrics/{etl_name}/ pattern
                 etl_metrics_dir = metrics_dir / self.name
