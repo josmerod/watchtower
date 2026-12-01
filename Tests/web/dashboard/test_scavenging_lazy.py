@@ -233,7 +233,7 @@ def test_the_layout_holds_a_shell_per_source_and_neither_record_nor_table(root):
         assert _by_id(layout, f"{search_id}-data") == []  # the whole file no longer travels with the layout
         assert _by_id(layout, f"{search_id}-page")[0].data is None  # empty until the page is first built
         assert _by_id(layout, f"{search_id}-activate")[0].data == 0
-        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == "Loading…"
+        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == "Cargando…"
     assert _by_id(layout, SID_COURSES) == []  # no file yet, so no subtab
 
 
@@ -343,7 +343,7 @@ def test_a_subtab_is_built_when_it_is_first_opened_and_kept_afterwards(root):
     first = _fire(app, SID_B, activate=1, changed=f"{SID_B}-activate.data")
     assert _json_rows(first[f"{SID_B}-results.children"]) == tab.MAX_ITEMS_PER_TAB
     assert "Item 249" in _json_text(first[f"{SID_B}-results.children"]) and "Item 149" not in _json_text(first[f"{SID_B}-results.children"])
-    assert _json_text(first[f"{SID_B}-pager.children"]) == "← Prev Showing 100 of 250 · Page 1 of 3 Next →"
+    assert _json_text(first[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 100 de 250 · Página 1 de 3 Siguiente »"
     assert first[f"{SID_B}-page.data"] == 1
 
     # Back to a subtab that already has its table, with the stores as the page holds them: the dispatcher leaves
@@ -362,13 +362,13 @@ def test_next_prev_and_search_go_through_the_endpoint(root):
     second = _fire(app, SID_B, activate=1, page=1, clicks=(None, 1), changed=f"{SID_B}-next.n_clicks")
     assert "Item 149" in _json_text(second[f"{SID_B}-results.children"]) and "Item 249" not in _json_text(second[f"{SID_B}-results.children"])
     assert second[f"{SID_B}-page.data"] == 2
-    assert _json_text(second[f"{SID_B}-pager.children"]) == "← Prev Showing 100 of 250 · Page 2 of 3 Next →"
+    assert _json_text(second[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 100 de 250 · Página 2 de 3 Siguiente »"
 
     third = _fire(app, SID_B, activate=1, page=2, clicks=(None, 2), changed=f"{SID_B}-next.n_clicks")
     assert _json_rows(third[f"{SID_B}-results.children"]) == 50
     assert "Item 000" in _json_text(third[f"{SID_B}-results.children"])
     assert third[f"{SID_B}-page.data"] == 3
-    assert _json_text(third[f"{SID_B}-pager.children"]) == "← Prev Showing 50 of 250 · Page 3 of 3 Next →"
+    assert _json_text(third[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 50 de 250 · Página 3 de 3 Siguiente »"
 
     back = _fire(app, SID_B, activate=1, page=3, clicks=(1, 2), changed=f"{SID_B}-prev.n_clicks")
     assert back[f"{SID_B}-page.data"] == 2
@@ -377,12 +377,12 @@ def test_next_prev_and_search_go_through_the_endpoint(root):
     found = _fire(app, SID_B, term="Item 12", activate=1, page=3, clicks=(1, 2), changed=f"{SID_B}.value")
     assert found[f"{SID_B}-page.data"] == 1
     assert _json_rows(found[f"{SID_B}-results.children"]) == 10
-    assert "⛏️ Found 10 items matching 'Item 12'" in _json_text(found[f"{SID_B}-results.children"])
+    assert "⛏️ 10 resultados para «Item 12»" in _json_text(found[f"{SID_B}-results.children"])
     assert _json_prop(found[f"{SID_B}-pager.children"], "hidden") is True
 
     many = _fire(app, SID_B, term="summary", activate=1, page=1, clicks=(1, 2), changed=f"{SID_B}.value")
     assert many[f"{SID_B}-page.data"] == 1
-    assert _json_text(many[f"{SID_B}-pager.children"]) == "← Prev Showing 100 of 250 · Page 1 of 3 Next →"
+    assert _json_text(many[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 100 de 250 · Página 1 de 3 Siguiente »"
 
 
 def test_the_search_box_of_a_subtab_without_pages_works(root):
@@ -395,7 +395,7 @@ def test_the_search_box_of_a_subtab_without_pages_works(root):
 
     found = _fire(app, SID_A, term="Nyaa 003", activate=1, page=1, changed=f"{SID_A}.value")
     assert _json_rows(found[f"{SID_A}-results.children"]) == 1
-    assert "⛏️ Found 1 items matching 'Nyaa 003'" in _json_text(found[f"{SID_A}-results.children"])
+    assert "⛏️ 1 resultados para «Nyaa 003»" in _json_text(found[f"{SID_A}-results.children"])
     assert "Nyaa 002" not in _json_text(found[f"{SID_A}-results.children"])
     assert _json_prop(found[f"{SID_A}-pager.children"], "hidden") is True  # and the buttons are still in the page
 
@@ -439,7 +439,7 @@ def test_an_unreadable_file_shows_the_quiet_empty_state_and_no_loading_pager(tmp
     _open(app, "tab-scavenging-anime")
 
     built = _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
-    assert "No data loaded." in _json_text(built[f"{SID_A}-results.children"])
+    assert "Sin datos." in _json_text(built[f"{SID_A}-results.children"])
     assert "Loading" not in _json_text(built[f"{SID_A}-pager.children"])
     assert _json_prop(built[f"{SID_A}-pager.children"], "hidden") is True
     assert built[f"{SID_A}-page.data"] == 1
@@ -479,7 +479,7 @@ def test_without_a_live_file_the_tab_says_so(tmp_path, monkeypatch):
     _write(path, _records(3))
     monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(EPIC, path, "Epic free", paused=PAUSED_NOTE)])
 
-    assert "No scavenging data found" in _texts(tab.render_scavenging_tab()) and PAUSED_NOTE not in _texts(tab.render_scavenging_tab())
+    assert "No hay datos de ofertas" in _texts(tab.render_scavenging_tab()) and PAUSED_NOTE not in _texts(tab.render_scavenging_tab())
 
 
 def test_the_controllers_stay_idle_when_their_shells_arrive(root):

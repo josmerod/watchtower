@@ -216,7 +216,7 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
         "label": "Epic free",
         "category": "epic_free",
         # Its ETL left the orchestrator on 2026-08-19, so what it collected only gets older (T-157).
-        "paused": "Paused since 2026-08-19: the free-games ETL that fed this subtab no longer runs, so its last records are not shown.",
+        "paused": "En pausa desde el 2026-08-19: el ETL de juegos gratis que alimentaba esta subtab ya no se ejecuta, así que no se muestran sus últimos registros.",
         "paths": [
             get_data_path("epic_free_games", "output", "epic_free_games_latest.json"),
             get_data_path("scavenging", "epic_free_games.json"),  # deprecated fallback
@@ -306,7 +306,7 @@ MAX_ITEMS_PER_TAB = 100  # rows per page: the rest is reached with Prev / Next
 SEARCHABLE_FIELDS = ["title", "summary", "source", "seller", "deal_type", "category"]
 SCAVENGING_SEARCH_DEBOUNCE_MS = 400  # the search runs on the server now: wait for a pause in typing
 TABS_ID = "scavenging-main-tabs"
-LOADING = "Loading…"
+LOADING = "Cargando…"
 RESULTS_STYLE = {"maxHeight": "800px", "overflowY": "auto"}
 
 
@@ -326,21 +326,21 @@ def create_scavenging_table(items, search_term: str = ""):
     """
     columns = [
         {
-            "header": "Title / Resource",
+            "header": "Título / Recurso",
             "cell": lambda item: title_cell(
                 item,
                 search_term,
                 title_fields=("title",),
                 url_fields=("link", "url"),
-                subtitle=f"Source: {item['source']}" if item.get("source") else None,
+                subtitle=f"Fuente: {item['source']}" if item.get("source") else None,
             ),
         },
-        {"header": "Details", "cell": lambda item: _details_cell(item, search_term)},
-        {"header": "Price/Type", "cell": _scavenging_price_badges},
+        {"header": "Detalles", "cell": lambda item: _details_cell(item, search_term)},
+        {"header": "Precio/Tipo", "cell": _scavenging_price_badges},
         # The date of the entry: when an Audible release or a bundle launched, not the day it was read.
-        {"header": "Date", "cell": lambda item: str(format_article_date_shared(item)), "td_kwargs": {"className": "text-nowrap font-monospace small"}},
+        {"header": "Fecha", "cell": lambda item: str(format_article_date_shared(item)), "td_kwargs": {"className": "text-nowrap font-monospace small"}},
     ]
-    return render_items_table(items, columns, empty_message="No entries found matching your criteria.", wrap_scroll=False)
+    return render_items_table(items, columns, empty_message="No hay entradas que coincidan con tu búsqueda.", wrap_scroll=False)
 
 
 def _details_cell(item: dict[str, Any], search_term: str) -> html.Div:
@@ -412,7 +412,7 @@ def _shell(source: dict[str, Any]) -> html.Div:
         [
             dbc.Row(
                 dbc.Col(
-                    create_search_input(input_id=search_id, placeholder=f"Search in {source['label']}...", clear_button=True, debounce=SCAVENGING_SEARCH_DEBOUNCE_MS),
+                    create_search_input(input_id=search_id, placeholder=f"Buscar en {source['label']}…", clear_button=True, debounce=SCAVENGING_SEARCH_DEBOUNCE_MS),
                     width=True,
                 ),
                 className="mb-3 mt-3",
@@ -439,7 +439,7 @@ def render_scavenging_tab() -> html.Div:
     live = {source["key"]: source for source in _live_sources() if _resolve_source_file(source) is not None}
     if not live:
         # The title stays: a tab that is only an alert reads as a broken page.
-        return html.Div([html.H3("🛒 Shopping + Scavenging", className="mb-4"), dbc.Alert("No scavenging data found. Please run the ETL processes.", color="warning")], className="p-4")
+        return html.Div([html.H3("🛒 Shopping + Scavenging", className="mb-4"), dbc.Alert("No hay datos de ofertas todavía. Ejecuta los ETL.", color="warning")], className="p-4")
 
     entries = {**live, **{source["key"]: source for source in _paused_sources()}}
     subtabs = []
@@ -542,7 +542,7 @@ def register_scavenging_callbacks(app) -> None:
                 return _scavenging_page(records, search_term, trigger, current_page, search_id)
             except Exception as e:  # broad by design: the page must answer even when a record cannot be rendered
                 logger.error(f"Error updating scavenging results for {search_id}: {e}")
-                return dbc.Alert(f"Error updating results: {e}", color="danger"), dash.no_update, dash.no_update
+                return dbc.Alert(f"Error al actualizar los resultados: {e}", color="danger"), dash.no_update, dash.no_update
 
         @app.callback(
             Output(search_id, "value", allow_duplicate=True),
@@ -558,7 +558,7 @@ def register_scavenging_callbacks(app) -> None:
 def _scavenging_page(records: list[dict[str, Any]] | None, search_term: str | None, triggered_id: Any, current_page: int | None, search_id: str) -> tuple[Any, Any, Any]:
     """What one subtab shows after a trigger: the page of rows, its pager and the page number."""
     if not records:
-        return dbc.Alert("No data loaded.", color="info"), _pager(search_id, 1, 0), 1
+        return dbc.Alert("Sin datos.", color="info"), _pager(search_id, 1, 0), 1
 
     term = (search_term or "").strip()
     shown = filter_content(term, records, SEARCHABLE_FIELDS) if term else records
@@ -568,5 +568,5 @@ def _scavenging_page(records: list[dict[str, Any]] | None, search_term: str | No
 
     body = create_scavenging_table(page_items, search_term=term)
     if term:
-        body = html.Div([dbc.Alert(f"⛏️ Found {len(shown)} items matching '{term}'", color="success", className="mb-3"), body])
+        body = html.Div([dbc.Alert(f"⛏️ {len(shown)} resultados para «{term}»", color="success", className="mb-3"), body])
     return body, _pager(search_id, page, len(shown)), page

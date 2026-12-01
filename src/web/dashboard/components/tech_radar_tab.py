@@ -377,7 +377,7 @@ def _render_stack_eol_section() -> list:
     return [
         dbc.Card(
             [
-                dbc.CardHeader(html.H6("⏳ EOL & support cycles — endoflife.date", className="mb-0")),
+                dbc.CardHeader(html.H6("⏳ Fin de vida y ciclos de soporte — endoflife.date", className="mb-0")),
                 dbc.CardBody(html.Ul(rows, className="mb-0 list-unstyled")),
             ],
             className="mt-3 shadow-sm",
@@ -1161,7 +1161,7 @@ def _unified_category_options() -> list[dict[str, str]]:
 
 def render_tech_radar_tab() -> html.Div:
     """Render the Technology Radar tab: unified feed (TR-F3) + per-source columns."""
-    search = create_search_input("tech-radar-search", placeholder="Search tech radar…", clear_button=True)
+    search = create_search_input("tech-radar-search", placeholder="Buscar en el radar…", clear_button=True)
     refresh = create_refresh_button("tech-radar")
 
     # Build a responsive grid of source sections ("Por fuente"); sources with

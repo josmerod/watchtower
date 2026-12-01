@@ -476,5 +476,5 @@ def format_article_date(article: dict[str, Any]) -> str:
     """Formats the date for display."""
     parsed_dt = get_sortable_date(article)
     if parsed_dt == datetime.min.replace(tzinfo=timezone.utc):
-        return "Date N/A"
+        return "Sin fecha"
     return parsed_dt.strftime("%Y-%m-%d %H:%M UTC")

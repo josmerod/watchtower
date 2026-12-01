@@ -77,7 +77,7 @@ class TestRenderItemsTable:
 
     def test_empty_items_returns_alert(self):
         result = render_items_table([], self.COLUMNS)
-        assert "No entries found" in result.children
+        assert "No hay entradas" in result.children
 
     def test_renders_rows_and_headers(self):
         items = [{"title": "A", "url": "http://a", "source": "s1"}, {"title": "B", "source": "s2"}]

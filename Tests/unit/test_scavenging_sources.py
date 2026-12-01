@@ -213,7 +213,7 @@ def test_tab_empty_state_preserved(tmp_path, monkeypatch):
     """No resolvable files at all -> the tab keeps its title above the historical warning alert (T-148)."""
     _patch_sources(monkeypatch, [{"key": "anime", "label": "Anime", "category": "anime", "paths": [str(tmp_path / "nope" / "anime_rss_entries.json")]}])
     rendered = str(render_scavenging_tab())
-    assert "No scavenging data found" in rendered and "🛒 Shopping + Scavenging" in rendered
+    assert "No hay datos de ofertas" in rendered and "🛒 Shopping + Scavenging" in rendered
 
 
 def test_get_scavenging_data_unknown_key_returns_empty(tmp_path, monkeypatch, two_source_config):

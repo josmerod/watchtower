@@ -228,7 +228,7 @@ def _build_news_table(articles: list[dict[str, Any]], search_term: str | None = 
 
     return dbc.Table(
         [
-            html.Thead(html.Tr([html.Th("Title"), html.Th("Source"), html.Th("Date")])),
+            html.Thead(html.Tr([html.Th("Título"), html.Th("Fuente"), html.Th("Fecha")])),
             html.Tbody(table_body_rows),
         ],
         bordered=True,
@@ -440,7 +440,7 @@ def _render_news_results(source_keys: list[str], search_term: str | None = None)
 
     table = dbc.Table(
         [
-            html.Thead(html.Tr([html.Th("Title"), html.Th("Source"), html.Th("Date")])),
+            html.Thead(html.Tr([html.Th("Título"), html.Th("Fuente"), html.Th("Fecha")])),
             html.Tbody(table_body_rows),
         ],
         bordered=True,
@@ -489,7 +489,7 @@ def create_news_source_tab_content(source_keys, combined_name=None, with_paginat
                 # Search input
                 create_search_input(
                     input_id=tab_search_id,
-                    placeholder=f"Filter {source_display_name} by term...",
+                    placeholder=f"Buscar en {source_display_name}…",
                     clear_button=True,
                     debounce=NEWS_SEARCH_DEBOUNCE_MS,
                 ),
@@ -577,7 +577,7 @@ def _build_global_results_table(results: list[dict[str, Any]], search_term: str 
             "td_kwargs": {"style": {"width": "2rem"}},
         },
         {
-            "header": "Title",
+            "header": "Título",
             "cell": lambda a: html.Div(
                 [
                     title_cell(a, search_term or "", title_fields=("title", "name", "full_name")),
@@ -586,7 +586,7 @@ def _build_global_results_table(results: list[dict[str, Any]], search_term: str 
             ),
         },
         {"header": "Fuente", "cell": lambda a: a.get("source_display_name", "?")},
-        {"header": "Date", "cell": lambda a: format_article_date(a), "td_kwargs": {"className": "text-nowrap"}},
+        {"header": "Fecha", "cell": lambda a: format_article_date(a), "td_kwargs": {"className": "text-nowrap"}},
     ]
     return render_items_table(results, columns, empty_message="Sin resultados.", wrap_scroll=False)
 
@@ -868,7 +868,7 @@ def render_news_tab():
 
     return html.Div(
         [
-            html.H3("News Feed", className="mb-3"),
+            html.H3("News", className="mb-3"),
             html.Div(
                 [
                     html.Button(
@@ -879,7 +879,7 @@ def render_news_tab():
                         title="Marca los items mostrados como leido (persiste en este navegador)",
                     ),
                     html.Button(
-                        "🙈 Ocultar leídos: OFF",
+                        "🙈 Ocultar leídos: NO",
                         id="news-toggle-hide-read",
                         className="btn btn-sm btn-outline-secondary me-2 wt-toggle-hide-read",
                     ),

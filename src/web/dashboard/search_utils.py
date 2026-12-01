@@ -163,7 +163,7 @@ def highlight_segments(text: Any, query: str) -> list:
         return [clean]
 
 
-def create_search_input(input_id: str, placeholder: str = "Search...", clear_button: bool = True, debounce: bool | int = False):
+def create_search_input(input_id: str, placeholder: str = "Buscar…", clear_button: bool = True, debounce: bool | int = False):
     """Create a search input component with Bootstrap styling.
 
     Args:

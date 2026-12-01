@@ -303,7 +303,7 @@ def _toolbar() -> html.Div:
                 className=f"btn btn-sm btn-outline-secondary me-2 {MARK_READ_CLASS}",
                 title="Marca los elementos mostrados como leídos (persiste en este navegador)",
             ),
-            html.Button("🙈 Ocultar leídos: OFF", id="feeds-toggle-hide-read", className=f"btn btn-sm btn-outline-secondary me-2 {TOGGLE_HIDE_CLASS}"),
+            html.Button("🙈 Ocultar leídos: NO", id="feeds-toggle-hide-read", className=f"btn btn-sm btn-outline-secondary me-2 {TOGGLE_HIDE_CLASS}"),
             html.Span(id="feeds-read-count", className=f"text-muted small {READ_COUNT_CLASS}"),
         ],
         className="mb-2",

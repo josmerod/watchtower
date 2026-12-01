@@ -260,7 +260,7 @@ def test_the_default_view_lists_what_starts_in_the_next_seven_days() -> None:
     results = _find(layout, vet.RESULTS_ID)["children"]
     assert _listed(results) == _names("BALEJGC")  # by start: the hour today, then tomorrow...
     assert _flat(results[0]) == ["7 eventos", " · 3 gratis"]
-    assert _flat(_find(layout, vet.PAGER_ID)) == ["← Prev", "Mostrando 1–7 de 7 · Página 1 de 1", "Next →"]
+    assert _flat(_find(layout, vet.PAGER_ID)) == ["« Anterior", "Mostrando 1–7 de 7 · Página 1 de 1", "Siguiente »"]
     # The exhibition that began a month ago, the festival that began on Thursday, the undated one and what is over are not in it.
     assert not _under("week7") & set(_names("DIMK"))
     assert _find(layout, vet.RANGE_ROW_ID)["hidden"] is True

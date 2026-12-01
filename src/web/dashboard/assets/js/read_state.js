@@ -34,7 +34,7 @@
   }
 
   function toggleLabel(hide) {
-    return hide ? "Ocultar leidos: ON" : "Ocultar leidos: OFF";
+    return hide ? "Ocultar leídos: SÍ" : "Ocultar leídos: NO";
   }
 
   // One note per table, shown when the toggle hides every row of it: a bare header reads as a broken page (T-131).
@@ -122,7 +122,7 @@
         toggle.dataset.bound = "1";
         toggle.addEventListener("click", toggleHide);
       }
-      // The layout always renders the OFF label; the toggle outlives a page load.
+      // The layout always renders the «NO» label; the toggle outlives a page load.
       if (toggle.textContent !== label) {
         toggle.textContent = label;
       }
