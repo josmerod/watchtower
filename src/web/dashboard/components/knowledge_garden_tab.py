@@ -12,7 +12,7 @@ from dash import Input, Output, State, dcc, html
 
 # Import shared utilities
 # Import repository pattern (NEW)
-from src.repositories import BaseRepository
+from src.repositories import BaseRepository, CacheEntry
 from src.services.data_loader import (
     KNOWLEDGE_SOURCES_CONFIG,
     get_sortable_date,
@@ -50,6 +50,11 @@ def _kg_sort_key(article: dict) -> Any:
     return article["_kg_sort"] if "_kg_sort" in article else get_sortable_date(article)
 
 
+# Stamp of a file that is not there (T-249). No real (modification time, size) pair equals it, so the empty answer
+# cached under it ends the moment the file appears, as a loaded answer ends when its file is rewritten (T-197).
+_NO_FILE_STAMP = (-1, -1)
+
+
 class KnowledgeGardenRepository(BaseRepository[list[dict[str, Any]]]):
     """Repository for one knowledge garden source.
 
@@ -57,14 +62,21 @@ class KnowledgeGardenRepository(BaseRepository[list[dict[str, Any]]]):
     ``_kg_sort`` (the sort date) and ``source_display_name``. They are computed
     once per cache period here: the Podcasts source alone holds thousands of
     items, and parsing a date per item on every render cost ~0.4 s (T-136).
+
+    An optional source (``optional=True``, the ``optional`` key of its config
+    entry) has no file until its ETL produces one. ``get()`` answers an empty
+    list for it and logs one INFO line per cache period, where a missing file
+    of any other source is an error (T-249). A file that exists but cannot be
+    read is an error for both.
     """
 
-    def __init__(self, data_path: str, source_name: str = ""):
+    def __init__(self, data_path: str, source_name: str = "", optional: bool = False):
         """Initialize knowledge garden repository.
 
         Args:
             data_path: Path to knowledge data file
             source_name: Display source of an item that carries none
+            optional: A missing file is empty, not an error (T-249)
         """
         super().__init__(
             data_path=Path(data_path),
@@ -72,6 +84,36 @@ class KnowledgeGardenRepository(BaseRepository[list[dict[str, Any]]]):
             enable_cache=True,
         )
         self.source_name = source_name
+        self.optional = optional
+
+    def get(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+        """Read the source: the cached items, or the file.
+
+        An optional source whose file is not there yet answers an empty list,
+        cached like a loaded answer, so its line is written once per cache
+        period and not on every render (T-249).
+
+        Args:
+            force_refresh: Force reload from source
+
+        Returns:
+            The items, newest first; empty for an optional source with no file yet
+
+        Raises:
+            RepositoryError: If the file exists and cannot be read, or if it is
+                missing and the source is not optional
+        """
+        if not self.optional:
+            return super().get(force_refresh)
+        cached = self._cache
+        if not force_refresh and cached is not None and self._is_cached():
+            self._logger.debug(f"Cache hit for {self.data_path.name}")
+            return cached.data
+        if not self.data_path.exists():
+            self._logger.info(f"{self.source_name or self.data_path.stem}: no file yet (optional source, the ETL has not produced it): {self.data_path}")
+            self._cache = CacheEntry([], self.cache_ttl, _NO_FILE_STAMP)
+            return []
+        return super().get(force_refresh)  # the file is there: read it, and a failure is the error it always was
 
     def transform_data(self, raw_data: Any) -> list[dict[str, Any]]:
         """Transform JSON data into knowledge items, newest first.
@@ -105,7 +147,8 @@ class KnowledgeGardenRepository(BaseRepository[list[dict[str, Any]]]):
 
 # One repository per configured source, keyed like KNOWLEDGE_SOURCES_CONFIG: a
 # new source needs a config entry and a subtab, nothing else in this module.
-_repositories: dict[str, KnowledgeGardenRepository] = {key: KnowledgeGardenRepository(cfg["path"], cfg["name"]) for key, cfg in KNOWLEDGE_SOURCES_CONFIG.items()}
+# An entry with "optional": True makes its missing file empty instead of an error (T-249).
+_repositories: dict[str, KnowledgeGardenRepository] = {key: KnowledgeGardenRepository(cfg["path"], cfg["name"], cfg.get("optional", False)) for key, cfg in KNOWLEDGE_SOURCES_CONFIG.items()}
 
 
 # load_knowledge_from_file removed (unused/dead code)

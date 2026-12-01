@@ -17,12 +17,19 @@ One table is on the page at a time (T-168): a clientside prune drops the table
 of a subtab when it is left, since every Dash answer costs the renderer a pass
 over what is mounted, and coming back builds it again where it was.
 
+An optional source with no file yet loads as empty and says so once per cache
+period at INFO, where it used to be logged as an error (T-249): the XTeink
+posts, whose ETL has produced no file in production. A file that exists but
+cannot be read is still an error, and so is a missing file of any other source.
+
 Fixture-based like test_kg_card_view_toggle.py: the data loader is
 monkeypatched and the saved-items file is a temp file, so nothing reads
 data/ and nothing touches the network.
 """
 
 import json
+import logging
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +37,7 @@ import dash
 import pytest
 from dash import dcc, html
 
+from src.repositories import RepositoryError
 from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG
 from src.web.dashboard.components import knowledge_garden_tab as tab
 from src.web.dashboard.components import saved_items
@@ -563,6 +571,7 @@ def test_repositories_cover_every_configured_source():
     assert set(tab._repositories) == set(KNOWLEDGE_SOURCES_CONFIG)
     for key, repo in tab._repositories.items():
         assert (repo.data_path, repo.source_name) == (tab.Path(KNOWLEDGE_SOURCES_CONFIG[key]["path"]), KNOWLEDGE_SOURCES_CONFIG[key]["name"])
+        assert repo.optional is KNOWLEDGE_SOURCES_CONFIG[key].get("optional", False)  # T-249: the config entry says whether a missing file is an error
 
 
 def test_refresh_button_reaches_the_repositories(monkeypatch):
@@ -584,6 +593,109 @@ def test_a_broken_source_is_empty_instead_of_failing_the_others(monkeypatch, tmp
 
     assert data["broken"] == []
     assert [item["title"] for item in data["lesswrong"]] == ["Post 00"]
+
+
+# --- An optional source with no file yet is empty, not an error (T-249) ---
+
+NO_FILE_YET = "no file yet (optional source, the ETL has not produced it)"
+OPTIONAL_LOGGER = "KnowledgeGardenRepository"
+
+
+def _optional_repository(path):
+    return tab.KnowledgeGardenRepository(str(path), "Reddit XTeink", optional=True)
+
+
+def test_only_the_xteink_posts_are_an_optional_source():
+    assert [key for key, cfg in KNOWLEDGE_SOURCES_CONFIG.items() if cfg.get("optional")] == ["reddit_xteink"]
+    assert KNOWLEDGE_SOURCES_CONFIG["reddit_xteink"]["optional"] is True
+
+
+def test_an_optional_source_with_no_file_yet_is_empty_and_logs_one_info_line_per_cache_period(tmp_path, caplog):
+    path = tmp_path / "not_yet.json"
+    repo = _optional_repository(path)
+
+    with caplog.at_level(logging.ERROR):  # what the log shows at its usual level: nothing at all
+        assert repo.get() == []
+        assert repo.get() == []
+    assert caplog.records == []
+    caplog.clear()
+
+    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+        assert repo.get(force_refresh=True) == []  # Refresh starts a new cache period, so the line comes again
+        assert [record.getMessage() for record in caplog.records] == [f"Reddit XTeink: {NO_FILE_YET}: {path}"]
+        assert repo.get() == []  # within the cache period the empty answer is served from the cache, and nothing is logged
+        assert len(caplog.records) == 1
+        repo._cache.created_at -= timedelta(hours=2)  # the period is over
+        assert repo.get() == []
+        assert len(caplog.records) == 2  # once per cache period: the next one says it again
+    assert all(record.levelno == logging.INFO for record in caplog.records)
+
+
+def test_an_optional_source_whose_file_cannot_be_read_stays_an_error(tmp_path, caplog):
+    path = tmp_path / "broken.json"
+    path.write_text("{not json", encoding="utf-8")
+    repo = _optional_repository(path)
+
+    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
+        repo.get()
+
+    assert [record.levelname for record in caplog.records] == ["INFO", "ERROR"]  # "Loading data from", then the failure
+    assert caplog.records[-1].getMessage().startswith(f"Failed to load data from {path}: ")
+    assert NO_FILE_YET not in caplog.text
+
+
+def test_a_source_that_is_not_optional_keeps_logging_an_absent_file_as_an_error(tmp_path, caplog):
+    path = tmp_path / "missing.json"
+    repo = _repository(path)
+
+    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
+        repo.get()
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("INFO", f"Loading data from {path}"),
+        ("ERROR", f"Failed to load data from {path}: Data file not found: {path}"),
+    ]
+
+
+def test_an_optional_source_is_read_as_soon_as_its_file_appears(tmp_path, caplog):
+    path = tmp_path / "not_yet.json"
+    repo = _optional_repository(path)
+
+    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+        assert repo.get() == []  # the ETL has not produced the file yet
+        _write_source(path, [_ITEMS[0], _ITEMS[1]])
+        assert [item["title"] for item in repo.get()] == ["Post 01", "Post 00"]  # the empty answer ends with the file appearing, not an hour later (T-197)
+
+    assert [record.getMessage() for record in caplog.records] == [f"Reddit XTeink: {NO_FILE_YET}: {path}", f"Loading data from {path}"]
+
+
+def test_a_repository_without_a_name_names_the_file_in_the_line(tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+        assert tab.KnowledgeGardenRepository(str(tmp_path / "source.json"), optional=True).get() == []
+
+    assert [record.getMessage() for record in caplog.records] == [f"source: {NO_FILE_YET}: {tmp_path / 'source.json'}"]
+
+
+def test_the_garden_logs_an_absent_optional_source_as_info_not_error(monkeypatch, tmp_path, caplog):
+    """What ``_load_all_knowledge_data`` sees with the production config: the posts file is not there, the firmware one is."""
+    missing = tmp_path / "reddit_xteink_latest.json"
+    firmware = _write_source(tmp_path / "xteink_firmware_latest.json", [_ITEMS[0]])
+    monkeypatch.setattr(tab, "_repositories", {"reddit_xteink": _optional_repository(missing), "xteink_firmware": _repository(firmware, "XTeink Firmware")})
+
+    with caplog.at_level(logging.ERROR):
+        data = tab._load_all_knowledge_data()
+        data = tab._load_all_knowledge_data()  # opened again within the cache period
+    assert caplog.records == []  # no error for the optional source, from any logger
+    assert [item["title"] for item in data["reddit_xteink"]] == [] and [item["title"] for item in data["xteink_firmware"]] == ["Post 00"]
+
+    for repo in tab._repositories.values():  # a new cache period for both: every line is written again, once
+        repo.clear_cache()
+    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+        tab._load_all_knowledge_data()
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Reddit XTeink: {NO_FILE_YET}: {missing}",
+        f"Loading data from {firmware}",
+    ]
 
 
 def test_forced_get_bypasses_the_module_cache_and_says_so(monkeypatch):
