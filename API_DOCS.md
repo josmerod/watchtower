@@ -1,6 +1,6 @@
 # Watchtower API Documentation
 
-The Watchtower API is a read-only FastAPI service that serves the data collected by the ETL pipelines. It exposes 20 GET routes: 19 under `/api/v1` plus `/health`.
+The Watchtower API is a read-only FastAPI service that serves the data collected by the ETL pipelines. It exposes 21 GET routes: 20 under `/api/v1` plus `/health`.
 
 ## Running locally
 
@@ -26,6 +26,7 @@ The nine content routes (every route from `routers.py` except `/api/v1/benchmark
 | GET | `/api/v1/ai-platforms` | `source` (optional), `limit` (default 10000, range 1–10000) | AI platform model data | `src/api/routers.py` |
 | GET | `/api/v1/expanded` | `source` (optional), `limit` (default 10000, range 1–10000) | Expanded intelligence data (GitHub, StackExchange, OpenAlex, packages, Kaggle) | `src/api/routers.py` |
 | GET | `/api/v1/spanish-aid` | `source` (optional), `limit` (default 10000, range 1–10000) | Spanish public aid and subsidies | `src/api/routers.py` |
+| GET | `/api/v1/spanish-aid/records` | `territory`, `kind` (`convocatoria` or `concesion`), `source` (a portal key: `espana_convocatorias`, `espana_concesiones`, `gva_oberta`, `labora`, `valencia`, `godella`, `burjassot`), `open_only`, `q`, `limit` (default 500, range 1–5000) | The records of the seven public portals as stored, with their dates, amounts and beneficiaries, newest first | `src/api/public.py` |
 | GET | `/api/v1/cloud-updates` | `source` (optional), `limit` (default 10000, range 1–10000) | Cloud provider updates (AWS, GCP, CNCF, GitHub Blog) | `src/api/routers.py` |
 | GET | `/api/v1/valencia-local` | `source` (optional), `limit` (default 10000, range 1–10000) | Valencia local news and transport updates | `src/api/routers.py` |
 | GET | `/api/v1/sources` | None | Per data route, a `{source key: source name}` mapping | `src/api/routers.py` |

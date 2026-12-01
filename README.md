@@ -30,15 +30,15 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 
 ## Features
 
-### ETL Pipelines (23 Domains)
+### ETL Pipelines (24 Domains)
 -   **Research & Intelligence**: ArXiv papers, Hugging Face daily papers, AI platforms (Replicate, Ollama), LessWrong, NVD CVEs, OpenAlex, Kaggle, ADHD research
 -   **News & Social**: HackerNews, Reddit, TechCrunch, Lobste.rs, Medium, 4chan, and about 40 more feeds
 -   **Gaming**: Game deals, Humble Bundles, itch.io, IsThereAnyDeal, discounted gift cards, the Japanese eShop in yen and euros; Fanatical and IsThereAnyDeal need a key
 -   **Education**: AWS Skill Builder, Coursera, DeepLearning.AI, GCP Skills Boost, Microsoft Applied Skills, Pluralsight, Udemy
--   **Deals & E-commerce**: Epic free games, Lifetimo, Product Hunt, Gumroad, Audible releases, Humble Books, Viajeros Piratas
+-   **Deals & E-commerce**: Epic free games (through Free To Keep), Lifetimo, Product Hunt, Gumroad, Audible releases, Humble Books, Viajeros Piratas; ABTorrents only with the RSS address of the account (`ABTORRENTS_RSS_URL`)
 -   **Security & Markets**: CISA KEV, security news, OSV advisories, CoinGecko crypto quotes
--   **Benchmarks & Open Source**: LLM leaderboards and model feeds, GitHub trending, releases and end-of-life dates for a self-hosted stack, open-source projects, package registries, Stack Exchange, Hashnode, Substack, Trendshift
--   **Regional**: Spanish public aid (BDNS), Valencia events, the cinema listings of València and local news
+-   **Benchmarks & Open Source**: LLM leaderboards and model feeds, GitHub trending, releases and end-of-life dates for a self-hosted stack, open-source projects, package registries, Stack Exchange, Hashnode, Substack, Trendshift, 3D printing models (Printables, MakerWorld)
+-   **Regional**: Spanish public aid from seven portals (BDNS calls and grants, GVA grants, València, Burjassot, Godella, LABORA), Valencia events, the cinema listings of València and local news
 
 ### Watchers
 -   Extensible `BaseWatcher` system for continuous monitoring
@@ -50,7 +50,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 -   Tabs: News, Feeds, Knowledge Garden, Videos, Learning, 4chan Generals, Shopping + Scavenging, Valencia Events, Cine, Ayudas Públicas, ArXiv Research, Benchmarks, Markets, Security, Tech Radar, Games, Notifications, Metrics, Digest
 
 ### API
--   FastAPI service (port **45714**) with 20 GET routes: 19 under `/api/v1` plus `/health`
+-   FastAPI service (port **45714**) with 21 GET routes: 20 under `/api/v1` plus `/health`
 
 ## Tech Stack
 
@@ -63,7 +63,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 | **API** | FastAPI + Uvicorn |
 | **Web Scraping** | Playwright, BeautifulSoup4, feedparser, cloudscraper |
 | **Configuration** | Pydantic Settings with nested validation |
-| **Data Models** | 19 Pydantic model modules |
+| **Data Models** | 21 Pydantic model modules |
 | **Storage** | JSON files (timestamped, file-based) |
 | **Quality** | Ruff (lint/format), mypy (types, advisory), pytest (testing), pre-commit (hooks) |
 | **Containerization** | Docker + docker-compose |
@@ -74,7 +74,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 watchtower/
 ├── src/
 │   ├── config/              # Pydantic settings management
-│   ├── etl/                 # 23 ETL pipeline domains
+│   ├── etl/                 # 24 ETL pipeline domains
 │   │   ├── base.py          # BaseETL framework (Template Method)
 │   │   ├── circuit_breaker.py  # Failure isolation
 │   │   ├── proxy_manager.py    # IP rotation
@@ -87,7 +87,7 @@ watchtower/
 │   │   ├── security/        # CISA KEV, security news, OSV advisories
 │   │   ├── goldigging/      # Courses (Coursera, Pluralsight, etc.) and scavenging
 │   │   └── ...              # courses, deals, ecommerce, markets, spanish_public_aid, etc.
-│   ├── models/              # 19 Pydantic model modules
+│   ├── models/              # 21 Pydantic model modules
 │   ├── watchers/            # Event-driven monitoring
 │   ├── api/                 # FastAPI REST API (/api/v1, /health)
 │   ├── repositories/        # Cached data access for dashboard tabs
