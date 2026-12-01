@@ -133,6 +133,7 @@ name = "test-project"
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         )
 
+    @patch.dict("os.environ", {}, clear=True)  # an inherited WATCHTOWER_PROJECT_ROOT would win over the discovery this test is about
     def test_settings_project_root_discovery(self):
         """Test that a discovered project_root is applied to settings."""
 

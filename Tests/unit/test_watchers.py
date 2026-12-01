@@ -6,7 +6,9 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from src.watchers import base_watcher
 from src.watchers.base_watcher import BaseWatcher
 
 
@@ -29,6 +31,12 @@ class TestBaseWatcher(unittest.TestCase):
                 """Mock implementation."""
                 return old_value != new_value
 
+        # The constructor anchors to the project root and creates its folders there: pointed at the temporary
+        # directory, and with the folder helper neutralized (it resolves relative paths against the checkout's
+        # own root, as in Tests/unit/test_data_freshness_watcher.py), nothing stays under data/ (T-218).
+        for patcher in (patch.object(base_watcher, "get_project_root", return_value=self.test_dir), patch.object(base_watcher, "ensure_directories")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.test_watcher = TestWatcher(name="test_watcher", url="https://example.com", check_interval=60)
 
     def tearDown(self):

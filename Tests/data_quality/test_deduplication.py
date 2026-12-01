@@ -393,16 +393,19 @@ class TestDeduplicationEngine:
 
         engine = DeduplicationEngine()
 
-        # Create 10,000 items with some duplicates
+        # 2,750 items with some duplicates. The engine's cost grows close to quadratically (measured on
+        # 2026-12-01: 1.1 s for 1,375 items, 12.7 s for 5,500, 39.9 s for 11,000), so a quarter of the former
+        # 11,000 keeps this a guard against algorithmic blowups — one that took hours at 11,000 takes minutes
+        # here, far over the bound — at a fourth of the time out of every suite run (T-235).
         items = []
         import uuid
 
-        for i in range(8000):
+        for i in range(2000):
             # Use UUIDs prefix to ensure titles are distinct and sorted distributively
             items.append(TestContentItem(title=f"{uuid.uuid4()} Unique Item"))
 
         # Add duplicate groups - use exact matches for better control
-        for i in range(1000):
+        for i in range(250):
             base_title = f"Duplicate Group {uuid.uuid4()}"
             items.extend(
                 [
@@ -412,21 +415,18 @@ class TestDeduplicationEngine:
                 ]
             )
 
-        # Should complete within a generous bound — this guards against
-        # algorithmic blowups (a quadratic regression would take hours), not
-        # against machine speed: wall-clock varies ~30-50s for 11k items
-        # depending on load, so 30s was flaky on slower environments.
+        # A generous bound: on a loaded machine the run of 2,750 items takes a few seconds.
         start_time = time.time()
         result = engine.find_duplicates(items)
         end_time = time.time()
 
         processing_time = end_time - start_time
-        assert processing_time < 120.0, f"Processing took too long: {processing_time:.2f}s"
+        assert processing_time < 30.0, f"Processing took too long: {processing_time:.2f}s"
 
         # Should find duplicates (number may vary due to exact matching vs similarity)
-        assert len(result.duplicate_groups) >= 1000  # At least 1000 groups
-        assert result.duplicates_removed >= 2000  # At least 2000 duplicates
-        assert len(result.unique_items) <= 9000  # No more than 9000 unique items (8000 + 1000 originals)
+        assert len(result.duplicate_groups) >= 250  # At least 250 groups
+        assert result.duplicates_removed >= 500  # At least 500 duplicates
+        assert len(result.unique_items) <= 2250  # No more than 2250 unique items (2000 + 250 originals)
 
     def test_statistics_tracking(self):
         """Test that deduplication statistics are properly tracked."""

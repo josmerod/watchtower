@@ -358,6 +358,7 @@ class TestSpanishPublicAidETLIntegration:
             }
         ]
 
+        etl_instance.config.request_delay_seconds = 0  # the sources are mocked: no pause between them (T-235)
         result = etl_instance.extract()
 
         assert isinstance(result, list)
