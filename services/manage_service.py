@@ -179,21 +179,13 @@ class ServiceManager:
         print("INFO Installing Windows service with sc.exe...")
         print("WARNING  For better service management, consider installing NSSM from https://nssm.cc/")
 
-        script_path = self.project_root / "src" / "launcher" / "main.py"
+        # The committed wrapper finds the launcher from its own folder, so it is used as it is.
+        # Writing this checkout's path into it is how one machine's path reached the repository.
         wrapper_script = self.services_dir / "watchtower_service.bat"
-
-        # Create wrapper script
-        wrapper_content = f"""@echo off
-setlocal enabledelayedexpansion
-
-cd /d "%~dp0"
-uv run python "{script_path}" --mode production
-
-endlocal
-"""
-
-        with open(wrapper_script, "w") as f:
-            f.write(wrapper_content)
+        if not wrapper_script.is_file():
+            print(f"ERROR Wrapper script not found: {wrapper_script}")
+            print("Restore it from the repository, or install NSSM from https://nssm.cc/.")
+            sys.exit(1)
 
         try:
             # Create service
