@@ -291,7 +291,18 @@ class TestStackEolRules:
 
 def _price_row(platform, price, under=True, product_id="mx-keys-s", target=80.0, name="Logitech MX Keys S"):
     labels = {"amazon": "Amazon (camelcamelcamel)", "chollometro": "Chollometro", "shopmania": "ShopMania"}
-    return {"product_id": product_id, "name": name, "platform": platform, "platform_label": labels[platform], "price": price, "previous_price": price, "target_price": target, "currency": "EUR", "date": "2026-12-01", "under_target": under}
+    return {
+        "product_id": product_id,
+        "name": name,
+        "platform": platform,
+        "platform_label": labels[platform],
+        "price": price,
+        "previous_price": price,
+        "target_price": target,
+        "currency": "EUR",
+        "date": "2026-12-01",
+        "under_target": under,
+    }
 
 
 class TestBuildPriceRule:

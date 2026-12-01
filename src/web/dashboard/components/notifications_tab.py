@@ -142,7 +142,7 @@ def render_notifications_tab() -> dbc.Container:
                                         dbc.Row(
                                             [
                                                 dbc.Col(
-                                                    html.H5("📅 Últimas 24h", className="mb-0"),
+                                                    html.H5("📅 Últimas 24 h", className="mb-0"),
                                                     width="auto",
                                                 ),
                                                 dbc.Col(
@@ -455,7 +455,7 @@ def render_daily_summary_section(summary: WatcherEventsSummary) -> html.Div:
     if summary.total == 0:
         return html.Div(
             html.P(
-                f"Sin eventos en las últimas {summary.window_hours}h. Los watchers publicarán aquí sus cambios.",
+                f"Sin eventos en las últimas {summary.window_hours} h. Los vigilantes publicarán aquí sus cambios.",
                 className="text-muted mb-0",
             )
         )
@@ -464,7 +464,7 @@ def render_daily_summary_section(summary: WatcherEventsSummary) -> html.Div:
     headline = html.P(
         [
             html.Strong(str(summary.total)),
-            f" evento{plural} en las últimas {summary.window_hours}h",
+            f" evento{plural} en las últimas {summary.window_hours} h",
         ],
         className="mb-3",
     )
@@ -500,7 +500,7 @@ def render_daily_summary_section(summary: WatcherEventsSummary) -> html.Div:
         )
 
     breakdown = " · ".join(f"{watcher}: {count}" for watcher, count in summary.per_watcher.items())
-    footer = html.Small(f"Por watcher: {breakdown}", className="text-muted")
+    footer = html.Small(f"Por vigilante: {breakdown}", className="text-muted")
 
     return html.Div([headline, dbc.ListGroup(rows, className="mb-2"), footer])
 

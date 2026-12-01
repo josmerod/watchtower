@@ -68,7 +68,7 @@ def _post(app: dash.Dash, component_id: str, prop: str, inputs: dict[str, Any], 
 
 def _open_rules_list_through_the_endpoint() -> Any:
     """Call the callback that fills the rules list the way the browser does when the tab opens."""
-    list_inputs = {component: ("n_clicks", None) for component in ("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel")}
+    list_inputs = dict.fromkeys(("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel"), ("n_clicks", None))
     return _post(_app(), "rules-list-container", "children", list_inputs)
 
 
@@ -639,17 +639,17 @@ def _iter_ids(component: Any) -> Any:
 
 
 class TestDailySummarySection:
-    """The 'Últimas 24h' resumen of watcher events (T-083)."""
+    """The 'Últimas 24 h' resumen of watcher events (T-083); in Spanish since T-248: «24 h», «vigilantes»."""
 
     def test_zero_events_renders_calm_copy(self) -> None:
         """No events render a calm muted note, not an alarm."""
         texts = list(_iter_text(render_daily_summary_section(_daily_summary(groups=[]))))
-        assert any("Sin eventos en las últimas 24h" in t for t in texts)
+        assert any("Sin eventos en las últimas 24 h. Los vigilantes publicarán aquí sus cambios." in t for t in texts)
 
     def test_headline_counts_events(self) -> None:
         """The headline states the total for the window."""
         joined = "".join(_iter_text(render_daily_summary_section(_daily_summary())))
-        assert "3 eventos en las últimas 24h" in joined
+        assert "3 eventos en las últimas 24 h" in joined
 
     def test_singular_headline(self) -> None:
         """One event reads in singular."""
@@ -662,7 +662,7 @@ class TestDailySummarySection:
             message="Nuevo curso",
         )
         joined = "".join(_iter_text(render_daily_summary_section(_daily_summary(groups=[group]))))
-        assert "1 evento en las últimas 24h" in joined
+        assert "1 evento en las últimas 24 h" in joined
 
     def test_group_rows_show_badges_message_and_relative_time(self) -> None:
         """Each group row shows watcher, type, sample message, count and 'hace Xh'."""
@@ -677,7 +677,7 @@ class TestDailySummarySection:
     def test_per_watcher_footer(self) -> None:
         """The per-watcher breakdown is surfaced as a footer."""
         texts = list(_iter_text(render_daily_summary_section(_daily_summary())))
-        assert any(t.startswith("Por watcher:") for t in texts)
+        assert any(t.startswith("Por vigilante:") for t in texts)
         assert any("courses: 2" in t for t in texts)
         assert any("data_freshness: 1" in t for t in texts)
 

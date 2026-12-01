@@ -377,7 +377,7 @@ class TestMessages:
         app.layout = html.Div(id="root")
         tab.register_metrics_callbacks(app)
         callback = next(entry for entry in app._callback_list if "metrics-table-container" in entry["output"])
-        outputs = [dict(zip(("id", "property"), part.rsplit(".", 1))) for part in callback["output"][2:-2].split("...")]
+        outputs = [dict(zip(("id", "property"), part.rsplit(".", 1), strict=True)) for part in callback["output"][2:-2].split("...")]
         body = {
             "output": callback["output"],
             "outputs": outputs,
