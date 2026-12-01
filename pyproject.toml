@@ -6,7 +6,8 @@ authors = [
     { name = "Watchtower Team", email = "team@watchtower.dev" }
 ]
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11.5"
 keywords = ["data-collection", "monitoring", "etl", "web-scraping", "data-intelligence"]
 classifiers = [
@@ -120,6 +121,8 @@ dev = [
     "types-requests>=2.31",
     "types-python-dateutil>=2.9",
     "pytest-playwright>=0.9.0",
+    # Tests/unit/test_docker_context.py and test_launcher_cli.py read the compose file and the service units
+    "pyyaml>=6.0",
 ]
 
 # Ruff configuration.
