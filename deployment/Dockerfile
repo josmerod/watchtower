@@ -27,10 +27,21 @@ WORKDIR /app
 # Copy dependency files first to leverage cache
 COPY pyproject.toml uv.lock ./
 
-# Install dependencies
+# uv's contract for the build and for every `uv run` at run time — the three
+# supervisord programs and the orchestrator, which starts each ETL, the backup
+# and the retention step with `uv run python`. uv syncs the project before each
+# command it runs, so without the first variable every `uv run` would install
+# the dev tools into the running container again; the second keeps uv.lock as
+# shipped instead of re-resolving it.
+ENV UV_NO_DEV=1
+ENV UV_FROZEN=1
+
+# Install dependencies, without the dev group (pytest, ruff, mypy, pre-commit
+# and their trees: nothing the container runs imports them). The flags repeat
+# the two variables on purpose, so each step reads on its own.
 # --no-cache: uv would leave its cache (about 700 MB) in the image next to
 # the virtual environment it installs from it
-RUN uv sync --frozen --no-install-project --no-cache
+RUN uv sync --frozen --no-install-project --no-dev --no-cache
 
 # Install the browser for the Playwright-backed ETLs (chromium only to save space).
 # It belongs to the dependency layer: the browser build is fixed by the playwright
@@ -43,8 +54,10 @@ RUN .venv/bin/playwright install --with-deps chromium
 # Copy the rest of the application
 COPY . .
 
-# Install the project itself
-RUN uv sync --frozen --no-cache
+# Install the project itself, against the same dependency set. uv sync is exact
+# and its default selection includes the dev group: without --no-dev this step
+# would install the group again, one layer further down.
+RUN uv sync --frozen --no-dev --no-cache
 
 # Convert line endings for shell script
 RUN dos2unix run_all_etl.sh && chmod +x run_all_etl.sh
