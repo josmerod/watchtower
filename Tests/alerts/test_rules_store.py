@@ -44,6 +44,7 @@ class TestBuildFreshnessRule:
     def test_stale_rule_shape_and_message(self):
         rule = build_freshness_rule(_record(), now=NOW)
         assert rule["id"] == "data_freshness_t"
+        assert rule["name"] == "Frescura: Test"  # the card title in Notifications (T-248)
         assert rule["severity"] == "medium"
         assert rule["active"] is True
         expected_since = datetime.fromtimestamp(NOW - 30 * 3600, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
@@ -157,6 +158,19 @@ class TestSyncFreshnessRules:
         sync_freshness_rules(_summary(_record(key="other", label="Other")), rules_file=f, now=NOW)
         assert [r["id"] for r in load_rules(f)] == ["data_freshness_other"]
 
+    def test_old_english_name_is_renamed_in_place(self, tmp_path: Path):
+        """A store written before T-248 holds the English names: the next sync renames the rule, no duplicate appears."""
+        f = tmp_path / "rules.json"
+        legacy = build_freshness_rule(_record(), now=NOW)
+        legacy["name"] = "Freshness: Test"
+        upsert_rule(legacy, rules_file=f)
+
+        assert sync_freshness_rules(_summary(_record()), rules_file=f, now=NOW) == {"created": 0, "updated": 1, "unchanged": 0, "resolved": 0}
+
+        rules = load_rules(f)
+        assert [(rule["id"], rule["name"]) for rule in rules] == [("data_freshness_t", "Frescura: Test")]
+        assert sync_freshness_rules(_summary(_record()), rules_file=f, now=NOW) == {"created": 0, "updated": 0, "unchanged": 1, "resolved": 0}
+
 
 def _stack_match(repo="n8n-io/n8n", label="n8n", cve="CVE-2026-1234", product="n8n", ransomware="Known"):
     """Build one stack match group as produced by match_stack_to_kev."""
@@ -173,7 +187,7 @@ class TestBuildStackCveRule:
     def test_rule_shape_and_message(self):
         rule = build_stack_cve_rule("home-assistant/core", "home-assistant", "CVE-2026-1234", product="HASSIO", date_added="2026-08-20", ransomware="Known")
         assert rule["id"] == "stack_cve_home-assistant_core_cve-2026-1234"
-        assert rule["name"] == "Stack CVE: home-assistant"
+        assert rule["name"] == "CVE en tu stack: home-assistant"
         assert rule["description"] == "CVE CVE-2026-1234 explotado activamente afecta a home-assistant"
         assert rule["severity"] == "high"
         assert rule["source"] == "stack_cves" and rule["auto_managed"] is True and rule["active"] is True
@@ -242,6 +256,7 @@ class TestStackEolRules:
         assert counts["created"] == 1
         rule = load_rules(f)[0]
         assert rule["id"] == "stack_eol_debian"
+        assert rule["name"] == "Fin de soporte: Debian"
         assert rule["severity"] == "high"
         assert "30 días" in rule["description"]
 

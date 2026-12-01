@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import dash_bootstrap_components as dbc
@@ -10,6 +10,31 @@ from dash import Input, Output, State, callback_context, html
 
 from src.alerts import rules_store
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
+
+# Severity as the producers write it (``rules_store``) and as the dashboard says it; a level
+# missing here is shown as written, upper-cased as before.
+SEVERITY_ES = {"critical": "Crítica", "high": "Alta", "medium": "Media", "low": "Baja"}
+
+_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+
+def _format_created(value: Any) -> str:
+    """A rule's ``created_at`` as the dashboard writes dates: «25 nov 2026 06:10 UTC».
+
+    The tab stamps naive UTC; the producers stamp an offset. A value that is not an
+    ISO date is shown as it comes, and a rule without one reads «sin fecha».
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "sin fecha"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc)
+    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
+
 
 # Who keeps an ``auto_managed`` rule in step, by the ``source`` its producer writes
 # (see the ``sync_*_rules`` functions in rules_store). The tab names that manager
@@ -96,9 +121,9 @@ def render_notifications_tab() -> dbc.Container:
                 [
                     dbc.Col(
                         [
-                            html.H3("🔔 Alert Rules", className="mb-3"),
+                            html.H3("🔔 Reglas de alerta", className="mb-3"),
                             html.P(
-                                "Create and manage notification rules to get alerts for content you care about.",
+                                "Crea y gestiona reglas de alerta para recibir avisos del contenido que importa.",
                                 className="text-muted mb-4",
                             ),
                         ],
@@ -152,14 +177,14 @@ def render_notifications_tab() -> dbc.Container:
                     dbc.Col(
                         [
                             dbc.Button(
-                                "Create Alert Rule",
+                                "Crear regla de alerta",
                                 id="create-rule-btn",
                                 color="primary",
                                 className="me-2",
                                 n_clicks=0,
                             ),
                             dbc.Button(
-                                "Reload Rules",
+                                "Actualizar reglas",
                                 id="reload-rules-btn",
                                 color="secondary",
                                 outline=True,
@@ -196,17 +221,17 @@ def render_notifications_tab() -> dbc.Container:
             # Rule creation modal
             dbc.Modal(
                 [
-                    dbc.ModalHeader(dbc.ModalTitle("Create Alert Rule"), id="rule-modal-header"),
+                    dbc.ModalHeader(dbc.ModalTitle("Crear regla de alerta"), id="rule-modal-header"),
                     dbc.ModalBody(id="rule-modal-body"),
                     dbc.ModalFooter(
                         [
                             dbc.Button(
-                                "Cancel",
+                                "Cancelar",
                                 id="rule-modal-cancel",
                                 color="secondary",
                                 className="me-2",
                             ),
-                            dbc.Button("Save Rule", id="rule-modal-save", color="primary"),
+                            dbc.Button("Guardar regla", id="rule-modal-save", color="primary"),
                         ]
                     ),
                 ],
@@ -225,7 +250,7 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
         return dbc.Container(
             [
                 dbc.Alert(
-                    "No alert rules configured yet. Click 'Create Alert Rule' to get started.",
+                    "Todavía no hay reglas de alerta. Pulsa «Crear regla de alerta» para crear la primera.",
                     color="info",
                     className="mt-3",
                 ),
@@ -236,13 +261,13 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
     rules_cards = []
     for rule in rules:
         rule_id = rule.get("id", "unknown")
-        rule_name = rule.get("name", "Unnamed Rule")
+        rule_name = rule.get("name", "Regla sin nombre")
         rule_description = rule.get("description", "")
         is_active = rule.get("active", True)
         created_at = rule.get("created_at", "")
 
         status_badge = dbc.Badge(
-            "Active" if is_active else "Inactive",
+            "Activa" if is_active else "Desactivada",
             color="success" if is_active else "secondary",
             className="me-2",
         )
@@ -252,7 +277,7 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
         if severity:
             status_badges = [
                 status_badge,
-                dbc.Badge(severity.upper(), color="danger" if severity == "high" else "warning", className="ms-1"),
+                dbc.Badge(SEVERITY_ES.get(severity, severity.upper()), color="danger" if severity == "high" else "warning", className="ms-1"),
             ]
         else:
             status_badges = [status_badge]
@@ -279,7 +304,7 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
                 dbc.ButtonGroup(
                     [
                         dbc.Button(
-                            "Delete",
+                            "Eliminar",
                             id=f"delete-rule-{rule_id}",
                             color="danger",
                             outline=True,
@@ -287,7 +312,7 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
                             n_clicks=0,
                         ),
                         dbc.Button(
-                            "Enable" if not is_active else "Disable",
+                            "Activar" if not is_active else "Desactivar",
                             id=f"toggle-rule-{rule_id}",
                             color="success" if not is_active else "warning",
                             outline=True,
@@ -309,7 +334,7 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
                                     [
                                         html.H5(rule_name, className="mb-2"),
                                         html.P(
-                                            rule_description or "No description",
+                                            rule_description or "Sin descripción",
                                             className="text-muted mb-3",
                                         ),
                                     ],
@@ -328,8 +353,8 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
                             [
                                 html.Small(
                                     [
-                                        html.Strong("Created: "),
-                                        created_at[:19] if created_at else "Unknown",
+                                        html.Strong("Creada: "),
+                                        _format_created(created_at),
                                     ],
                                     className="text-muted",
                                 ),
@@ -352,15 +377,15 @@ def render_rule_form() -> dbc.Container:
     """Render the rule creation/editing form."""
     return dbc.Container(
         [
-            html.H4("Rule Details", className="mb-4"),
+            html.H4("Datos de la regla", className="mb-4"),
             dbc.Row(
                 [
                     dbc.Col(
                         [
-                            dbc.Label("Rule Name *"),
+                            dbc.Label("Nombre de la regla *"),
                             dbc.Input(
                                 id="rule-name-input",
-                                placeholder="Enter rule name",
+                                placeholder="Escribe el nombre de la regla",
                                 type="text",
                                 className="mb-3",
                             ),
@@ -373,10 +398,10 @@ def render_rule_form() -> dbc.Container:
                 [
                     dbc.Col(
                         [
-                            dbc.Label("Description"),
+                            dbc.Label("Descripción"),
                             dbc.Textarea(
                                 id="rule-description-input",
-                                placeholder="Describe what this rule monitors for",
+                                placeholder="Describe qué vigila esta regla",
                                 className="mb-3",
                                 rows=3,
                             ),
@@ -392,7 +417,7 @@ def render_rule_form() -> dbc.Container:
                             dbc.Checklist(
                                 id="rule-is-active",
                                 options=[
-                                    {"label": "Enable this rule", "value": True},
+                                    {"label": "Activar esta regla", "value": True},
                                 ],
                                 value=[True],
                                 className="mb-3",
@@ -403,9 +428,9 @@ def render_rule_form() -> dbc.Container:
                 ]
             ),
             html.Hr(),
-            html.H5("Basic Configuration", className="mb-3"),
+            html.H5("Configuración básica", className="mb-3"),
             html.P(
-                "This is a simplified form. The full implementation would include condition editors, notification channels, and quiet hours.",
+                "Este formulario es una versión simplificada. La versión completa incluirá editores de condiciones, canales de notificación y horarios de silencio.",
                 className="text-muted mb-3",
             ),
         ],
@@ -517,7 +542,7 @@ def register_notifications_callbacks(app):
     )
     def update_modal_header(create_clicks):
         """Update modal header."""
-        return dbc.ModalTitle("Create Alert Rule")
+        return dbc.ModalTitle("Crear regla de alerta")
 
     @app.callback(
         Output("rule-modal-body", "children"),
@@ -550,7 +575,7 @@ def register_notifications_callbacks(app):
 
             new_rule = {
                 "id": f"rule_{int(datetime.utcnow().timestamp())}",
-                "name": name or "New Alert Rule",
+                "name": name or "Nueva regla de alerta",
                 "description": description or "",
                 "active": bool(is_active and is_active),
                 "created_at": datetime.utcnow().isoformat(),
@@ -561,7 +586,7 @@ def register_notifications_callbacks(app):
 
             if manager.save_rule(new_rule):
                 return dbc.Alert(
-                    "Rule saved successfully!",
+                    "Regla guardada correctamente.",
                     color="success",
                     dismissable=True,
                     duration=3000,
@@ -569,7 +594,7 @@ def register_notifications_callbacks(app):
                 )
             else:
                 return dbc.Alert(
-                    "Error saving rule",
+                    "Error al guardar la regla",
                     color="danger",
                     dismissable=True,
                     duration=5000,
@@ -577,7 +602,7 @@ def register_notifications_callbacks(app):
                 )
         except Exception as e:
             return dbc.Alert(
-                f"Error saving rule: {e!s}",
+                f"Error al guardar la regla: {e!s}",
                 color="danger",
                 dismissable=True,
                 duration=5000,
@@ -601,7 +626,7 @@ def register_notifications_callbacks(app):
             return render_daily_summary_section(build_daily_summary())
         except Exception as e:
             return dbc.Alert(
-                f"Error loading the daily summary: {e!s}",
+                f"Error al cargar el resumen diario: {e!s}",
                 color="danger",
                 dismissable=True,
                 className="mb-0",
