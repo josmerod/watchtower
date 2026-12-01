@@ -654,6 +654,9 @@ def test_the_upv_block_is_read_as_it_is_written():
     assert upv.split_when("3 de diciembre de 2026, 23:00 – 4 de diciembre de 2026, 01:00") == (date(2026, 12, 3), date(2026, 12, 4), "23:00", "01:00")  # past midnight: the day is printed
     assert upv.split_when("3 de diciembre de 2026, 23:00 – 01:00") == (date(2026, 12, 3), None, "23:00", "")  # past midnight on one printed day: no end clock
     assert upv.split_when("16 de noviembre, 00:00 – 18 de noviembre de 2026, 23:59") == (date(2026, 11, 16), date(2026, 11, 18), "", "")  # not "day 0 and day 18", not 2025
+    # T-280: the span is read from the whole text by ``dates`` alone; the block no longer takes the clocks out first.
+    assert upv.parse_written_range("16 de noviembre, 00:00 – 18 de noviembre de 2026, 23:59") == (date(2026, 11, 16), date(2026, 11, 18))
+    assert upv.split_when("16 de noviembre, 00:00 – 18 de noviembre, 23:59") == (None, None, "", "")  # no year anywhere: no date is invented
     assert upv.split_when("el próximo martes") == (None, None, "", "")
     assert (upv.venue_of("UPV-Casa del Estudiante"), upv.venue_of("Casa del Estudiante"), upv.venue_of("UPV - Aula Magna"), upv.venue_of("")) == ("Casa del Estudiante", "Casa del Estudiante", "Aula Magna", "")
 

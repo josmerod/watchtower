@@ -41,10 +41,6 @@ DEFAULT_CATEGORY = "arte"
 CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
 _WHEN = "cuando"
 _WHERE = "donde"
-# The sides of a span, as the block prints them: "16 de noviembre, 00:00 - 18 de noviembre de 2026, 23:59" (an en dash, with
-# spaces around it). A dash inside a date ("16-18 de noviembre") or a clock ("10:00-14:00") has no spaces around it and keeps
-# the text whole.
-_SIDES = re.compile(r"\s+[–—-]\s+")
 _CLOCK = re.compile(r"\d{1,2}:\d{2}")
 # What the block prints for a span of whole days.
 _START_OF_DAY = time(0, 0)
@@ -71,14 +67,15 @@ def _after_label(strong: Tag, label: str) -> str:
 def split_when(when: str) -> tuple[date | None, date | None, str, str]:
     """Read the «Cuándo» of a block: ``(start, end, start_clock, end_clock)``.
 
-    The clocks go out before the dates are read: ``00:00 - 18 de noviembre`` (an
-    en dash between) reads as days 0 and 18 of the month otherwise (the
-    shared-month pattern of ``dates``), and the first day takes the year before. A span printed from the
-    start of a day to the end of another is a span of whole days: no clock.
+    The dates are read from the whole text, clocks included: ``16 de noviembre,
+    00:00 - 18 de noviembre de 2026, 23:59`` is the span 16 to 18 November
+    (``dates`` never reads the minutes of a clock as a day, T-280). A span
+    printed from the start of a day to the end of another is a span of whole
+    days: no clock.
     """
     text = " ".join(when.split())
     clocks = [parse_clock(clock) for clock in _CLOCK.findall(text)]
-    start, end = parse_written_range(" – ".join(_CLOCK.sub("", side).strip(" ,") for side in _SIDES.split(text)))
+    start, end = parse_written_range(text)
     first = next((clock for clock in clocks if clock), None)
     last = next((clock for clock in reversed(clocks) if clock), None)
     if first is None or (len(clocks) > 1 and first == _START_OF_DAY and last == _END_OF_DAY):

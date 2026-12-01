@@ -140,6 +140,25 @@ def test_a_day_that_does_not_exist_is_not_a_date():
     assert dates.parse_written_range("29 de febrero de 2028") == (date(2028, 2, 29), None)
 
 
+def test_a_run_of_days_never_starts_on_the_minutes_of_a_clock():
+    """T-280: a span with a clock on each side is two dates, not three.
+
+    The minutes of "00:00" used to open a run of days ("00 - 18 de noviembre de 2026"): that token, day 0,
+    was the first one with a year, so the real start took the year before, 2025.
+    """
+    text = "16 de noviembre, 00:00 – 18 de noviembre de 2026, 23:59"
+    assert dates.date_tokens(text) == [dates.DateToken(11, 16, None), dates.DateToken(11, 18, 2026)]
+    assert dates.resolve_years(dates.date_tokens(text)) == [date(2026, 11, 16), date(2026, 11, 18)]
+    assert dates.parse_written_range(text) == (date(2026, 11, 16), date(2026, 11, 18))
+    # The minutes of a clock on one day are no day either, glued to the hour or around a dash with spaces.
+    one_day = dates.DateToken(12, 3, 2026)
+    assert dates.date_tokens("3 de diciembre de 2026, 10:00-14:00") == [one_day]
+    assert dates.date_tokens("3 de diciembre de 2026, 10:00 - 14:00") == [one_day]
+    assert dates.date_tokens("3 de diciembre de 2026, 23:00 – 4 de diciembre de 2026, 01:00") == [one_day, dates.DateToken(12, 4, 2026)]
+    # The night that crosses the year: the end keeps its year and the start takes the year before.
+    assert dates.parse_written_range("31 de diciembre, 23:00 – 1 de enero de 2027, 01:00") == (date(2026, 12, 31), date(2027, 1, 1))
+
+
 # --- how long: a permanent offer is flagged, not dated on every day (T-219) ----------------------------
 
 
