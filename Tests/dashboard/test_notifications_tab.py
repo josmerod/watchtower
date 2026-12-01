@@ -1,8 +1,8 @@
 """Tests for the notifications tab functionality.
 
-Covers the live ``NotificationsManager`` / ``AlertRulesRepository`` API and the
-``_get_rule_id`` helper. Tests run against a temporary ``data/`` root so no real
-alert state is touched.
+Covers the live ``NotificationsManager`` API over the shared store, the rules
+list (managed rules, T-256) and the ``_get_rule_id`` helper. Tests run against a
+temporary project root so no real alert state is touched.
 """
 
 from datetime import datetime
@@ -10,9 +10,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
+import dash
+import dash_bootstrap_components as dbc
 import pytest
 
+from src.alerts import rules_store
 from src.services.watcher_events import EventGroup, WatcherEventsSummary
+from src.web.dashboard.components import notifications_tab
 from src.web.dashboard.components.notifications_tab import (
     NotificationsManager,
     _get_rule_id,
@@ -24,13 +28,35 @@ from src.web.dashboard.components.notifications_tab import (
 
 @pytest.fixture()
 def isolated_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Run with ``data/`` rooted inside a temp directory.
+    """Run with the project root inside a temp directory.
 
-    The notifications module resolves paths relative to the CWD (``Path("data/...")``),
-    so chdir into the temp root to keep tests hermetic.
+    The tab reads the store every producer writes, ``rules_store.default_rules_file()``,
+    under the project root the store's module resolves: that is patched here, so the
+    tab reads and writes ``<tmp_path>/data/alerts/rules.json`` and never the real one.
+    The working directory is sent somewhere else on purpose: it must not matter (T-255).
     """
-    monkeypatch.chdir(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(rules_store, "get_project_root", lambda: str(tmp_path))
     return tmp_path
+
+
+def _open_rules_list_through_the_endpoint() -> Any:
+    """Call the callback that fills the rules list the way the browser does when the tab opens."""
+    app = dash.Dash("test-notifications", external_stylesheets=[dbc.themes.BOOTSTRAP], suppress_callback_exceptions=True)
+    app.layout = dash.html.Div(id="root")
+    notifications_tab.register_notifications_callbacks(app)
+    body = {
+        "output": "rules-list-container.children",
+        "outputs": {"id": "rules-list-container", "property": "children"},
+        "inputs": [{"id": component, "property": "n_clicks", "value": None} for component in ("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel")],
+        "changedPropIds": [],
+        "state": [],
+    }
+    response = app.server.test_client().post("/_dash-update-component", json=body)
+    assert response.status_code == 200, response.get_data(as_text=True)[-500:]
+    return response.get_json()["response"]["rules-list-container"]["children"]
 
 
 class TestGetRuleId:
@@ -65,24 +91,50 @@ class TestGetRuleId:
 class TestNotificationsManager:
     """Tests for the live ``NotificationsManager``."""
 
-    def test_initialization(self, isolated_data_root: Path) -> None:
-        """Manager initializes with the shared rules path and ensures the data dir."""
+    def test_rules_file_is_the_store_every_producer_writes(self, isolated_data_root: Path) -> None:
+        """The tab reads the file the ETLs write, wherever the process was started from (T-255)."""
         manager = NotificationsManager()
-        assert manager.rules_file == Path("data/alerts/rules.json")
-        assert (isolated_data_root / "data" / "alerts").exists()
+
+        assert manager.rules_file == rules_store.default_rules_file() == isolated_data_root / "data" / "alerts" / "rules.json"
+        assert not (Path.cwd() / "data").exists()  # the cwd is another folder, and nothing was resolved against it
+
+    def test_opening_the_tab_creates_nothing(self, isolated_data_root: Path) -> None:
+        """Rendering the tab and filling its rules list create no folder and no file (T-255)."""
+        render_notifications_tab()
+
+        _open_rules_list_through_the_endpoint()
+
+        assert sorted(path.name for path in isolated_data_root.iterdir()) == ["elsewhere"]
+        assert not NotificationsManager().rules_file.parent.exists()
+
+    def test_saving_a_rule_creates_the_folder_and_the_file(self, isolated_data_root: Path) -> None:
+        """The folder and the file appear with the first rule written, not before (T-255)."""
+        manager = NotificationsManager()
+        assert not manager.rules_file.parent.exists()
+
+        assert manager.save_rule({"id": "rule-1", "name": "A", "active": True}) is True
+
+        assert manager.rules_file == isolated_data_root / "data" / "alerts" / "rules.json"
+        assert manager.rules_file.is_file()
+        assert [rule["id"] for rule in manager.load_rules()] == ["rule-1"]
 
     def test_load_rules_empty_when_no_file(self, isolated_data_root: Path) -> None:
-        """``load_rules`` returns an empty list when no rules file exists."""
+        """``load_rules`` returns an empty list when no rules file exists, and creates none."""
         manager = NotificationsManager()
         assert manager.load_rules() == []
+        assert not manager.rules_file.parent.exists()
+
+    def test_load_a_store_the_cwd_does_not_see(self, isolated_data_root: Path) -> None:
+        """A store written by a producer under the project root is the one the tab shows, cwd or not."""
+        rules_store.upsert_rule({"id": "price_x", "name": "Precio: X", "active": True, "auto_managed": True})
+
+        assert [rule["id"] for rule in NotificationsManager().load_rules()] == ["price_x"]
 
     def test_save_and_load_rule_roundtrip(self, isolated_data_root: Path) -> None:
-        """A rule written to the rules file is retrievable by the manager.
+        """A rule in the store file is read back by the manager.
 
-        ``AlertRulesRepository.save_rule`` currently references ``self.load_rules()``
-        which does not exist on the repository (only on ``NotificationsManager``),
-        so it raises and is swallowed to ``False``. We write the file directly to
-        exercise the read path that ``NotificationsManager.load_rules`` relies on.
+        The file is written directly, as a producer would, to exercise the read path
+        that ``NotificationsManager.load_rules`` relies on.
         """
         import json
 
@@ -93,8 +145,8 @@ class TestNotificationsManager:
             "conditions": [{"condition_type": "keyword_match", "value": "python"}],
             "active": True,
         }
-        # Write directly (mirrors the file contract save_rule targets).
         rules_file = isolated_data_root / "data" / "alerts" / "rules.json"
+        rules_file.parent.mkdir(parents=True)
         rules_file.write_text(json.dumps([rule]), encoding="utf-8")
 
         loaded = manager.load_rules()

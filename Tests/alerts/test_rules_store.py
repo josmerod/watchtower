@@ -106,6 +106,13 @@ class TestUpsertRule:
             upsert_rule(build_freshness_rule(_record(), now=NOW), rules_file=f)
         assert sorted(r["id"] for r in load_rules(f)) == ["data_freshness_t", "manual"]
 
+    def test_the_folder_comes_with_the_first_rule(self, tmp_path: Path):
+        """Reading a store that was never written creates nothing; the first rule written creates its folder (T-255)."""
+        f = tmp_path / "data" / "alerts" / "rules.json"
+        assert load_rules(f) == [] and not f.parent.exists()
+        assert upsert_rule({"id": "manual", "name": "Manual", "active": True}, rules_file=f) == "created"
+        assert f.is_file() and [r["id"] for r in load_rules(f)] == ["manual"]
+
 
 class TestResolveRule:
     """Resolve (clear) semantics."""

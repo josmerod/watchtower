@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import dash_bootstrap_components as dbc
@@ -33,13 +32,14 @@ def _get_rule_id(rule: Any) -> str:
 class NotificationsManager:
     """Manager for alert rules, delegating to the shared :mod:`src.alerts.rules_store`.
 
-    The store path is passed explicitly as a cwd-relative path (production runs
-    from the project root) so tests can isolate writes with ``monkeypatch.chdir``.
+    The store is the one every producer writes, ``rules_store.default_rules_file()``
+    under the project root, so the tab shows the rules the ETLs and the watchers
+    write wherever the dashboard was started from (T-255). Nothing is created
+    until a rule is written: the store makes its folder then.
     """
 
     def __init__(self):
-        self.rules_file = Path("data/alerts/rules.json")
-        self.rules_file.parent.mkdir(parents=True, exist_ok=True)
+        self.rules_file = rules_store.default_rules_file()
 
     def load_rules(self) -> list[dict[str, Any]]:
         """Load all alert rules from the shared store (empty when absent)."""
