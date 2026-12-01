@@ -56,6 +56,13 @@ def test_docs_page_renders():
     assert 'lang="es"' in response.get_data(as_text=True)
 
 
+def test_dashboard_page_declares_its_language():
+    """T-248: the dashboard speaks Spanish (T-233); its page says so, as the docs page does, for screen readers and browsers."""
+    page = dashboard_app.server.test_client().get("/").get_data(as_text=True)
+
+    assert '<html lang="es">' in page
+
+
 def test_table_lists_routes():
     assert _documented_routes()
     assert _curl_urls()

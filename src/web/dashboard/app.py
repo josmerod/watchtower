@@ -163,7 +163,7 @@ _LAYOUT_BUILD = _code_fingerprint()
 app.index_string = (
     """
 <!DOCTYPE html>
-<html>
+<html lang="es">
     <head>
         {%metas%}
         <meta name="wt-layout-build" content="{layout_build}">
