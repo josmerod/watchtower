@@ -339,7 +339,7 @@ def _source_cell(record: dict[str, Any]) -> html.Div:
 
 def build_aids_table(records: list[dict[str, Any]], term: str = "", today: date | None = None) -> Any:
     """The table of one page of aids; an alert when the page is empty."""
-    today = today or date.today()
+    today = today or _today()
     columns = [
         {"header": "Ayuda", "cell": lambda record: _aid_cell(record, term)},
         {"header": "Tipo", "cell": _kind_cell},
