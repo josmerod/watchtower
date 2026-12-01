@@ -46,13 +46,25 @@ def test_shoppy_mock_is_gone() -> None:
     assert not (REPO_ROOT / "src/etl/ecommerce/shoppy_etl.py").exists()
 
 
-def test_linkedin_learning_is_not_registered_without_a_consumer() -> None:
-    """It was listed by mistake on 2026-11-25: nothing reads its output (T-124).
+LINKEDIN_LEARNING = "src/etl/courses/linkedin_learning_etl.py"
 
-    Flip this test together with a consumer — a loader in courses_tab.py and
-    an entry in ``SOURCE_FILES`` of data_freshness_watcher.py — not before.
+
+def test_linkedin_learning_runs_now_that_its_output_is_read() -> None:
+    """It was listed by mistake on 2026-11-25 with nothing reading it, and left out (T-124).
+
+    Since then the Learning tab loads its catalog, the courses watcher diffs it and the freshness
+    watcher dates it, so it runs — before the courses watcher, which reads what it wrote.
     """
-    assert "src/etl/courses/linkedin_learning_etl.py" not in orch.ETL_SCRIPTS
+    assert LINKEDIN_LEARNING in orch.ETL_SCRIPTS
+    assert orch.ETL_SCRIPTS.index(LINKEDIN_LEARNING) < orch.ETL_SCRIPTS.index("src/watchers/courses_watcher.py")
+    # The consumers the entry depends on (the tab is read as text: importing it loads every catalog).
+    from src.watchers.courses_watcher import COURSE_SOURCES
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    assert COURSE_SOURCES["linkedin_learning"]["path"] == "linkedin_learning/linkedin_learning_courses.json"
+    assert any(entry["key"] == "linkedin_learning" and entry["path"] == "linkedin_learning/linkedin_learning_courses.json" for entry in SOURCE_FILES)
+    tab = (REPO_ROOT / "src/web/dashboard/components/courses_tab.py").read_text(encoding="utf-8")
+    assert 'get_data_path("linkedin_learning", "linkedin_learning_courses.json")' in tab and '"linkedin_learning"' in tab
 
 
 def test_rapidapi_mock_is_gone() -> None:

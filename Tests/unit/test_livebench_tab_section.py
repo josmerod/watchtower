@@ -72,17 +72,23 @@ class TestFormatters:
         assert tab._fmt_cost("x") == "—"
 
     def test_category_label(self):
-        assert tab._category_label("agentic_coding") == "Agentic Coding"
-        assert tab._category_label("overall") == "Overall"
+        assert tab._category_label("agentic_coding") == "Programación agéntica"
+        assert tab._category_label("overall") == "General"
+        assert tab._category_label("browser_use") == "Uso del navegador"
+
+    def test_a_category_the_map_does_not_know_keeps_a_readable_name(self):
+        """LiveBench renames its categories from one release to the next: one not named here is still shown, not dropped."""
+        assert tab._category_label("some_new_task") == "Some New Task"
 
 
 class TestBuildLivebenchTable:
     def test_table_renders_categories_models_and_cost(self):
         table = tab._build_livebench_table(FIXTURE_DATA["models"], FIXTURE_DATA["categories"])
         text = _component_text(table)
-        assert "Agentic Coding" in text
+        assert "Programación agéntica" in text
         assert "Claude Fable 5 Max Effort" in text
         assert "$1.439" in text
+        assert [node.children for node in _nodes(table) if type(node).__name__ == "Th"] == ["#", "Modelo", "General", "Razonamiento", "Programación", "Programación agéntica", "Coste / tarea"]
         assert "🥇" in text  # rank 1 medal
 
 
@@ -91,7 +97,7 @@ class TestRenderLivebenchSection:
         with patch.object(tab, "_load_livebench", return_value={}):
             section = tab._render_livebench_section()
         text = _component_text(section)
-        assert "No benchmark data yet" in text
+        assert "Aún no hay datos de benchmarks" in text
         assert "src.etl.benchmarks.livebench_etl" in text
 
     def test_with_data(self):
@@ -101,6 +107,16 @@ class TestRenderLivebenchSection:
         assert "2026-06-25" in text
         assert "Claude Fable 5 Max Effort" in text
         assert "livebench.ai" in text
+        for spanish in ("Modelos clasificados", "Versión", "Líder general · 83", "Última actualización: 2026-08-28"):
+            assert spanish in text, spanish
+
+    def test_a_file_without_a_release_shows_the_dash_not_the_word_none(self):
+        """The ETL writes ``"release": null`` when the page names none: the card says so with the tab's own dash."""
+        with patch.object(tab, "_load_livebench", return_value={**FIXTURE_DATA, "release": None}):
+            section = tab._render_livebench_section()
+        cards = [node.children for node in _nodes(section) if type(node).__name__ == "H6"]
+        assert "None" not in _component_text(section)
+        assert cards == ["2", "—", "Claude Fable 5 Max Effort"]  # ranked models, release, leader
 
 
 class TestRenderBenchmarksTab:
@@ -111,7 +127,7 @@ class TestRenderBenchmarksTab:
         with patch.object(tab, "_load_aa_data", return_value=(aa_models, {"fetched_at": "2026-08-28T00:00:00+00:00", "count": 1})), patch.object(tab, "_load_benchmark_category", return_value=bridgebench):
             rendered = tab.render_benchmarks_tab()
         text = _component_text(rendered)
-        for label in ("Community LLM Leaderboard", "LiveBench", "BridgeBench.ai", "Artificial Analysis"):
+        for label in ("Ranking comunitario de LLM", "LiveBench", "BridgeBench.ai", "Artificial Analysis"):
             assert label in text
         # Existing ids must stay intact (single callback pattern preserved).
         ids = _component_ids(rendered)
@@ -119,3 +135,34 @@ class TestRenderBenchmarksTab:
         assert "aa-llm-table-container" in ids
         assert "aa-llm-filter-open" in ids
         assert "benchmarks-source-tabs" in ids
+
+
+def _nodes(node):
+    """Every component and raw string of a tree; a single component child is walked like a list of one."""
+    yield node
+    children = getattr(node, "children", None)
+    if children is None:
+        return
+    for child in children if isinstance(children, (list, tuple)) else [children]:
+        yield from _nodes(child)
+
+
+def _texts(root) -> list[str]:
+    return [node for node in _nodes(root) if isinstance(node, str)]
+
+
+# --- The tab's words are Spanish (T-248) ---
+
+
+class TestTheTabSpeaksSpanish:
+    def test_the_table_headers_and_the_source_bar(self):
+        table = tab._build_livebench_table(FIXTURE_DATA["models"], FIXTURE_DATA["categories"])
+        assert [node.children for node in _nodes(table) if type(node).__name__ == "Th"] == ["#", "Modelo", "General", "Razonamiento", "Programación", "Programación agéntica", "Coste / tarea"]
+        with patch.object(tab, "_load_livebench", return_value={}):
+            bar = next(node for node in _nodes(tab.render_benchmarks_tab()) if getattr(node, "id", None) == "benchmarks-source-tabs")
+        assert [tab_.label for tab_ in bar.children] == ["🌐 Ranking comunitario", "🧪 LiveBench", "🆕 Modelos nuevos", "🏆 BridgeBench.ai", "📊 Artificial Analysis"]
+
+    def test_the_text_of_the_section(self):
+        with patch.object(tab, "_load_livebench", return_value=FIXTURE_DATA):
+            text = " ".join(_texts(tab._render_livebench_section()))
+        assert "Benchmark de LLM sin contaminación" in text and "🧪 LiveBench" in text

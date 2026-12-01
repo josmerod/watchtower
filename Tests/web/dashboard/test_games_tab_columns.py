@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import dash
 import pandas as pd
 import pytest
+from dash import html
 
 from src.web.dashboard.components import games_tab
 
@@ -93,7 +94,7 @@ def test_the_deals_table_has_no_dollar_zero_where_it_knows_nothing(fresh_games_d
 
     cells = _texts(_table(games_tab.render_deals_sub_tab(games_tab.ALL_GAMES_DATA["deals"], now=NOW)))
 
-    assert cells[:6] == ["Title", "Store", "New Price", "Old Price", "Discount", "Published"]
+    assert cells[:6] == ["Título", "Tienda", "Precio nuevo", "Precio anterior", "Descuento", "Publicado"]
     assert cells[6:12] == ["With a discount", "Steam", "€2.00", "€10.00", "80%", "2026-07-22"]  # 23:30 UTC is already the next day in Spain
     assert cells[12:18] == ["Without one", "Steam", "€2.00", "N/A", "N/A", "2026-07-01"]
     assert cells[18:24] == ["Undated", "Steam", "€2.00", "€10.00", "50%", "N/A"]
@@ -107,12 +108,12 @@ def test_bundles_count_their_games_and_share_one_timeline(monkeypatch: pytest.Mo
     frame = games_tab.ALL_GAMES_DATA["bundles"]
     assert frame["title"].tolist() == ["Humble choice", "Bundle of two", "Humble ended", "Old bundle"]  # newest end, else newest publication
     assert frame["game_count_numeric"].tolist() == [3, 2, 2, 0]
-    assert frame["store"].tolist() == ["Humble Bundle", "Various/Mixed", "Humble Bundle", "Various/Mixed"]
+    assert frame["store"].tolist() == ["Humble Bundle", "Varios", "Humble Bundle", "Varios"]
 
     cells = _texts(_table(games_tab.render_bundles_sub_tab(frame, now=NOW)))
-    assert cells[:5] == ["Title", "Store", "Price", "Games Count", "Expiry Date"]
+    assert cells[:5] == ["Título", "Tienda", "Precio", "Nº de juegos", "Caduca"]
     assert cells[5:10] == ["Humble choice", "Humble Bundle", "Pay what you want", "3", "2026-12-11"]
-    assert cells[10:15] == ["Bundle of two", "Various/Mixed", "€10.00", "2", "N/A"]  # the source gives no end date
+    assert cells[10:15] == ["Bundle of two", "Varios", "€10.00", "2", "N/A"]  # the source gives no end date
 
 
 def test_prices_wear_the_currency_of_their_source(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path) -> None:
@@ -131,7 +132,7 @@ def test_prices_wear_the_currency_of_their_source(monkeypatch: pytest.MonkeyPatc
     priced = _texts(games_tab.render_bundles_sub_tab(frame.loc[["Priced in dollars"]].reset_index(), now=NOW))
     euro = _texts(games_tab.render_bundles_sub_tab(frame.loc[["Euro bundle"]].reset_index(), now=NOW))
     assert priced[5:10] == ["Priced in dollars", "Humble Bundle", "$5.99", "1", "2026-12-08"]  # the date the page states
-    assert euro[5:10] == ["Euro bundle", "Various/Mixed", "€10.00", "1", "N/A"]
+    assert euro[5:10] == ["Euro bundle", "Varios", "€10.00", "1", "N/A"]
 
 
 def test_humble_rows_show_their_own_count_and_no_invented_date(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path) -> None:
@@ -166,7 +167,7 @@ def test_without_bundle_files_the_tab_says_so(monkeypatch: pytest.MonkeyPatch, f
     games_tab.load_bundles_data()
 
     assert games_tab.DATA_LOADED_SUCCESSFULLY["bundles"] is False
-    assert "No game bundles data" in " ".join(_texts(games_tab.render_bundles_sub_tab(games_tab.ALL_GAMES_DATA["bundles"])))
+    assert "Sin datos de packs" in " ".join(_texts(games_tab.render_bundles_sub_tab(games_tab.ALL_GAMES_DATA["bundles"])))
 
 
 def test_a_hundred_bundles_fit_in_the_table(fresh_games_data) -> None:
@@ -195,8 +196,8 @@ def test_giveaways_list_the_soonest_to_end_first(monkeypatch: pytest.MonkeyPatch
     games_tab.load_giveaways_data()
 
     assert _texts(games_tab.render_giveaways_sub_tab(games_tab.ALL_GAMES_DATA["giveaways"])) == [
-        "Game",
-        "Expires",
+        "Juego",
+        "Vence",
         "Vertical Drop Heroes HD on Fanatical",
         "2026-11-29",  # 23:59 UTC is already the next day in Spain
         "Dead Age 2 on GOG",
@@ -210,7 +211,7 @@ def test_no_giveaway_is_a_quiet_state_not_an_error(monkeypatch: pytest.MonkeyPat
     games_tab.load_giveaways_data()
 
     assert games_tab.DATA_LOADED_SUCCESSFULLY["giveaways"] is True
-    assert "No free game to claim right now." in _texts(games_tab.render_giveaways_sub_tab(games_tab.ALL_GAMES_DATA["giveaways"]))
+    assert "No hay ningún juego gratis para reclamar ahora mismo." in _texts(games_tab.render_giveaways_sub_tab(games_tab.ALL_GAMES_DATA["giveaways"]))
 
 
 # --- A source that went quiet says so (the July deals shown as current for four months) ---
@@ -225,8 +226,8 @@ def test_a_source_that_went_quiet_is_said_above_the_table(fresh_games_data) -> N
     rendered = games_tab.render_deals_sub_tab(_one_deal(pd.Timestamp("2026-07-22T04:16:43Z")), now=NOW)
 
     assert isinstance(rendered, list) and len(rendered) == 2
-    assert "Newest deal is from 2026-07-22 (128 days ago): the source has gone quiet." in _texts(rendered[0])[0]
-    assert _texts(rendered[1])[:6] == ["Title", "Store", "New Price", "Old Price", "Discount", "Published"]
+    assert "La oferta más reciente es del 2026-07-22 (hace 128 días): la fuente lleva tiempo sin novedades." in _texts(rendered[0])[0]
+    assert _texts(rendered[1])[:6] == ["Título", "Tienda", "Precio nuevo", "Precio anterior", "Descuento", "Publicado"]
 
 
 def test_a_live_source_gets_no_note(fresh_games_data) -> None:
@@ -286,7 +287,7 @@ def test_the_standalone_app_builds_without_a_single_file(clean_slate, monkeypatc
     assert isinstance(app, dash.Dash)
     assert set(games_tab.DATA_LOADED_SUCCESSFULLY) == set(KEYS)  # the loaders add "trending" to both dicts
     assert not any(games_tab.DATA_LOADED_SUCCESSFULLY.values())
-    assert "All game data files are missing. Please run the corresponding ETLs." in _texts(app.layout)
+    assert "Faltan todos los archivos de datos de juegos. Ejecuta los ETL correspondientes." in _texts(app.layout)
     printed = capsys.readouterr().out
     assert "Data for 'trending' not loaded or empty - 0 records." in printed
     assert "Check if" in printed and "itchio_trending.json" in printed
@@ -315,3 +316,83 @@ def test_the_metacritic_subtab_is_gone(clean_slate, monkeypatch: pytest.MonkeyPa
     assert "Reviews (Metacritic)" not in _texts(app.layout)
     assert "metacritic" not in games_tab.ALL_GAMES_DATA
     assert "metacritic" not in inspect.getsource(games_tab).lower()
+
+
+# --- The tab's chrome is Spanish (T-248) ---
+SPANISH_BAR = ["💰 Ofertas", "🎁 Juegos gratis", "📦 Packs", "🔥 Tendencias de Itch.io", "Nintendo eShop JP", "Tiendas de claves", "Tarjetas regalo"]
+ENGLISH_CELLS = ("Title", "Store", "New Price", "Old Price", "Published", "Games Count", "Expiry Date", "Game", "Expires", "Author", "Price", "Free", "Loading…")
+
+
+def _no_tracker_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No file of a tracker: a source without its key writes none, and nothing of them is looked up under data/."""
+    for tracker in games_tab.GAME_TRACKERS.values():
+        for repo in tracker["repos"].values():
+            monkeypatch.setattr(repo, "is_available", lambda: False)
+
+
+def _subtab_labels(layout) -> list[str]:
+    bar = next(node for node in _nodes(layout) if getattr(node, "id", None) == "games-sub-tabs")
+    return [tab.label for tab in bar.children]
+
+
+def _nodes(node):
+    yield node
+    children = getattr(node, "children", None)
+    for child in children if isinstance(children, (list, tuple)) else []:
+        yield from _nodes(child)
+
+
+def _every_source_under(tmp_path, trending=TRENDING) -> None:
+    files = (("deals.json", DEALS), ("giveaways.json", GIVEAWAYS), ("bundles.json", BUNDLES), ("humblebundles.json", HUMBLE), ("itchio_trending.json", trending))
+    for file_name, rows in files:
+        (tmp_path / file_name).write_text(json.dumps(rows), encoding="utf-8")
+
+
+def test_the_subtab_bar_and_every_table_speak_spanish(clean_slate, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """A name that is a source's proper name stays (Nintendo eShop JP, Itch.io); a common noun is translated."""
+    _sources_under(monkeypatch, tmp_path)
+    _no_tracker_file(monkeypatch)
+    _every_source_under(tmp_path, TRENDING + [{"title": "A free game", "link": "https://example.invalid/f", "author": "Studio", "price": 0}])
+    games_tab.load_all_games_data()
+
+    layout = games_tab.render_games_tab()
+    texts = _texts(layout)
+
+    assert _subtab_labels(layout) == SPANISH_BAR
+    assert [node.children for node in _nodes(layout) if isinstance(node, html.H3)] == ["Games"]  # the main tab's name, the one the user chose
+    for spanish in ("Título", "Tienda", "Precio nuevo", "Precio anterior", "Descuento", "Publicado", "Precio", "Nº de juegos", "Caduca", "Juego", "Vence", "Autor", "Gratis"):
+        assert spanish in texts, spanish
+    assert not [text for text in texts if text in ENGLISH_CELLS]
+
+
+def test_what_the_tab_says_without_data_is_spanish(clean_slate, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    _sources_under(monkeypatch, tmp_path)
+    _no_tracker_file(monkeypatch)
+    games_tab.load_all_games_data()
+    assert "Faltan todos los archivos de datos de juegos. Ejecuta los ETL correspondientes." in _texts(games_tab.render_games_tab())  # not one file
+
+    (tmp_path / "deals.json").write_text("{not json", encoding="utf-8")  # a file is there and nothing could be read
+    games_tab.load_all_games_data()
+    rendered = games_tab.render_games_tab()
+    assert "No se pudieron cargar los datos de juegos o no hay datos. Revisa la consola para más detalles." in _texts(rendered)
+    assert not [node for node in _nodes(rendered) if getattr(node, "id", None) == "games-sub-tabs"]  # nothing to show: no bar
+
+    (tmp_path / "giveaways.json").write_text("[]", encoding="utf-8")  # an empty giveaway file is a quiet state, not an error
+    games_tab.load_all_games_data()
+    texts = _texts(games_tab.render_games_tab())
+    assert "Sin datos de ofertas todavía o no se pudieron cargar." in texts
+    assert "No hay ningún juego gratis para reclamar ahora mismo." in texts
+    assert "Sin datos de packs todavía o no se pudieron cargar." in texts
+    assert "Sin datos de tendencias de Itch.io todavía o no se pudieron cargar." in texts
+    assert "No se pudieron cargar los datos de juegos o no hay datos" not in texts
+
+
+def test_a_bundle_source_that_went_quiet_is_said_above_the_table_in_spanish(fresh_games_data) -> None:
+    games_tab.DATA_LOADED_SUCCESSFULLY["bundles"] = True
+    frame = pd.DataFrame({"title": ["A bundle"], "published_date": [pd.Timestamp("2026-07-22T04:16:43Z")], "currency": ["EUR"], "game_count_numeric": [1], "expiry_date": [pd.NaT], "price_numeric": [1.0]})
+
+    rendered = games_tab.render_bundles_sub_tab(frame, now=NOW)
+
+    assert "El pack más reciente es del 2026-07-22 (hace 128 días): la fuente lleva tiempo sin novedades." in _texts(rendered[0])[0]
+    two_days = games_tab.render_deals_sub_tab(_one_deal(NOW - pd.Timedelta(days=2)), now=NOW)
+    assert "La oferta más reciente es del 2026-11-25 (hace 2 días): la fuente lleva tiempo sin novedades." in _texts(two_days[0])[0]
