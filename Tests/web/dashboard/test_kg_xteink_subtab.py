@@ -220,7 +220,7 @@ def _open(app, search: str | None = None) -> dict:
 def test_the_subtab_is_the_last_one_after_rss_feeds(app):
     labels = [definition["label"] for definition in tab.KNOWLEDGE_TAB_DEFINITIONS]
 
-    assert labels[-2:] == ["RSS Feeds", "XTeink"]
+    assert labels[-3:] == ["RSS Feeds", "XTeink", "Impresión 3D"]  # T-152: "Impresión 3D" closes the bar now; XTeink still follows RSS Feeds
     (definition,) = [definition for definition in tab.KNOWLEDGE_TAB_DEFINITIONS if definition["label"] == "XTeink"]
     assert definition["keys"] == ["reddit_xteink", "xteink_firmware"]
     layout = _json(app.layout)

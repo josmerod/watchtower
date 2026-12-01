@@ -7,7 +7,9 @@ Guards on `KNOWLEDGE_TAB_DEFINITIONS`:
 - every configured source must be reachable from a subtab: the API and the
   health dots list the whole config, so a config entry without a subtab would
   be an invisible source. A subtab with a period selector (Trendshift, T-224)
-  reaches one more source per period through its `"periods"` mapping;
+  reaches one more source per period through its `"periods"` mapping, and one
+  with list buttons ("Impresión 3D", T-152) one more pair per listing through
+  its `"lists"` mapping;
 - sources the user removed on purpose stay out of the garden.
 
 `Trendshift` left with T-127 (it stored a name, a link and "now" as the date)
@@ -26,6 +28,8 @@ def _subtab_keys():
     for tab in KNOWLEDGE_TAB_DEFINITIONS:
         keys.extend([tab["keys"]] if isinstance(tab["keys"], str) else tab["keys"])
         keys.extend(tab.get("periods", {}).values())
+        for sources in tab.get("lists", {}).values():
+            keys.extend(sources)
     return keys
 
 
