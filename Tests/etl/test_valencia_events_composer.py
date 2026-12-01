@@ -611,6 +611,7 @@ def test_a_page_without_a_pin_leaves_the_placing_to_the_geocoder(monkeypatch):
 
     (event,) = _stored(etl)
     assert (event["address"], event["venue"], event["zone"]) == ("Calle Corona, 36. 46003 València", "", "Ciutat Vella")  # the street is in the table of zones
+    assert (event["category"], event["metadata"]["category_basis"]) == ("arte", "page")  # T-262: the title says nothing, the page files it under "exposición"
     assert asked == ["Calle Corona, 36. 46003 València"] * 2  # the address, once more on an empty answer, as for any place
     assert (event["lat"], event["lon"], event["metadata"]["geo_basis"]) == (*ZONE_CENTROIDS["Ciutat Vella"], "zone")
 

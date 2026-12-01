@@ -191,6 +191,10 @@ def apply_page_facts(event: dict[str, Any], facts: PageFacts) -> tuple[float, fl
         metadata["page_area"] = facts.zone  # the «Zona» of the page; normalise_record reads it when nothing else gives a zone
     else:
         metadata.pop("page_area", None)
+    if facts.categories:
+        metadata["page_categories"] = list(facts.categories)  # the «Categoría» of the page; normalise_record reads them when nothing else says the kind
+    else:
+        metadata.pop("page_categories", None)
     event["metadata"] = metadata
     return (facts.lat, facts.lon) if facts.lat is not None and facts.lon is not None else None
 

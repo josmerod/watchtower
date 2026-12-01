@@ -107,12 +107,12 @@ def test_a_pin_out_of_range_is_no_pin():
 def test_what_the_page_says_completes_the_record_and_is_never_said_twice():
     """The address and the venue of the page fill what the listing left empty; an address that repeats the venue is dropped; the listing's own words win."""
     event: dict = {}
-    assert pages.apply_page_facts(event, PageFacts(address="FINCA EL RENEGADO S/N, 46315 Valencia", venue="Finca El Renegado S/N", lat=39.6, lon=-1.1, zone="Alrededores")) == (39.6, -1.1)
+    assert pages.apply_page_facts(event, PageFacts(address="FINCA EL RENEGADO S/N, 46315 Valencia", venue="Finca El Renegado S/N", lat=39.6, lon=-1.1, zone="Alrededores", categories=("exposición", "en familia"))) == (39.6, -1.1)
     assert (event["venue"], event.get("address", "")) == ("Finca El Renegado S/N", "")  # the map address was a name alone: said once, as the venue
-    assert event["metadata"] == {"venue_basis": "page", "page_area": "Alrededores"}
-    event = {"address": "C/ Mayor, 1, València", "metadata": {"page_area": "Centro histórico"}}
+    assert event["metadata"] == {"venue_basis": "page", "page_area": "Alrededores", "page_categories": ["exposición", "en familia"]}
+    event = {"address": "C/ Mayor, 1, València", "metadata": {"page_area": "Centro histórico", "page_categories": ["exposición"]}}
     assert pages.apply_page_facts(event, PageFacts(address="C/ Menor, 2, València", venue="Roig Arena")) is None
-    assert (event["address"], event["venue"], event["metadata"]) == ("C/ Mayor, 1, València", "Roig Arena", {"venue_basis": "page"})  # the page names no area any more: the old one goes
+    assert (event["address"], event["venue"], event["metadata"]) == ("C/ Mayor, 1, València", "Roig Arena", {"venue_basis": "page"})  # the page names no area nor category any more: the old ones go
 
 
 def test_a_page_that_is_not_an_event_page_gives_nothing():

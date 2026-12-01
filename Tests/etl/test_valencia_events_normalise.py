@@ -284,6 +284,28 @@ def test_every_category_pattern_is_accent_free():
         assert categories.fold(pattern) == pattern
 
 
+def test_the_category_of_the_event_page_decides_only_a_record_that_would_be_otro():
+    """T-262, measured on the real records of 2026-12-01: the terms of the page («Categoría») applied to every record moved 106 of 302,
+    many for the worse (a musical from teatro to música, a film cycle from cine to teatro); applied to the 19 that were "otro", 18 moved,
+    all for the better."""
+    assert categories.category_from_page(("exposición", "en familia")) == "arte"  # the first term the map knows, in the order of the page
+    assert categories.category_from_page(("música", "espectáculo")) == "música"
+    assert categories.category_from_page(("Salud y bienestar",)) == "" and categories.category_from_page(()) == ""  # a term that says nothing for the vocabulary
+    etno = _normalise(title="Disfruta de la programación de otoño e invierno de L'ETNO", metadata={"page_categories": ["exposición", "en familia"]})
+    assert (etno["category"], etno["metadata"]["category_basis"]) == ("arte", "page")
+    concert = _normalise(title="Concierto de Bunbury en València", metadata={"page_categories": ["exposición"]})
+    assert (concert["category"], "category_basis" in concert["metadata"]) == ("música", False)  # the words of the title win
+    arts = _normalise(title="Nada", metadata={"page_categories": ["exposición"], "default_category": "música"})
+    assert (arts["category"], "category_basis" in arts["metadata"]) == ("música", False)  # the default of a source wins too
+    spa = _normalise(title="Los mejores spas de València", metadata={"page_categories": ["Salud y bienestar"]})
+    assert (spa["category"], "category_basis" in spa["metadata"]) == ("otro", False)
+
+
+def test_every_term_of_an_event_page_is_accent_free():
+    for term in categories.PAGE_TERMS:
+        assert categories.fold(term) == term
+
+
 # --- where: the zone is read from tables, never guessed ---------------------------------------------
 
 
