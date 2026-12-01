@@ -82,14 +82,12 @@ class APIConfig(BaseModel):
     port: int = Field(default=8000, ge=1000, le=65535, description="API port")
     reload: bool = Field(default=False, description="Enable auto-reload in development")
     workers: int = Field(default=1, ge=1, le=32, description="Number of worker processes")
+    # T-115: the repository is public, so no address of any network is a default; the ones that were here moved to the
+    # user's own .env (WATCHTOWER_API__CORS_ORIGINS). The dashboard served from localhost or the public hostname calls the API.
     cors_origins: list[str] = Field(
         default=[
             "http://localhost:45714",
-            "http://127.0.0.1:45714",
-            "http://192.168.31.126:45714",
             "http://localhost:7780",
-            "http://127.0.0.1:7780",
-            "http://192.168.31.126:7780",
             "https://watchtower.josmerod.es",
         ],
         description="CORS allowed origins",

@@ -261,9 +261,11 @@ class TestTabStackSection:
         )
         layout = str(security_tab.render_security_tab())
         # OSV companion card + compact list row render in the 🧰 Tu stack area.
-        assert "OSV advisories (≥high): 1" in layout
+        assert "Avisos OSV (≥ alta): 1" in layout
         assert "https://osv.dev/vulnerability/GHSA-xwx6-jjhv-84p8" in layout
-        assert "fixed in 2.32.1" in layout
+        assert "corregido en 2.32.1" in layout
+        # The severity badge speaks Spanish too (the band the ETL wrote is "HIGH").
+        assert "Badge(children='Alta'" in layout
         # The KEV card is intact: calm KEV state still renders its own message.
         assert "0 CVEs explotados afectan a tu stack" in layout
 

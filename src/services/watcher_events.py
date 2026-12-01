@@ -132,6 +132,15 @@ def _preview(value: Any) -> str:
     return text
 
 
+# What the freshness watcher writes as ``old_value`` / ``new_value``, as the dashboard says it (T-248).
+_FRESHNESS_STATUS_ES = {"fresh": "fresca", "stale": "obsoleta", "critical": "crítica"}
+
+
+def _status(value: Any) -> str:
+    """A freshness status in Spanish; anything else as :func:`_preview` writes it."""
+    return _FRESHNESS_STATUS_ES.get(value, _preview(value)) if isinstance(value, str) else _preview(value)
+
+
 def _load_event(file_path: Path) -> dict[str, Any] | None:
     """Load one event JSON file.
 
@@ -172,7 +181,7 @@ def _event_message(event: dict[str, Any], fallback: str) -> str:
     if isinstance(label, str) and label.strip():
         age_hours = details.get("age_hours")
         age_note = f" ({age_hours:.0f} h sin datos)" if isinstance(age_hours, (int, float)) else ""
-        return f"{label}: {_preview(event.get('old_value'))} → {_preview(event.get('new_value'))}{age_note}"
+        return f"{label}: {_status(event.get('old_value'))} → {_status(event.get('new_value'))}{age_note}"
     old_value, new_value = event.get("old_value"), event.get("new_value")
     if old_value is None and new_value is None:
         return fallback

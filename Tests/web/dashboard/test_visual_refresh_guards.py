@@ -400,7 +400,9 @@ def test_the_overlay_navigation_of_the_phones_is_gone_with_its_script():
         props = node.get("props", {}) if isinstance(node, dict) else vars(node)
         return props.get("className", "")
 
-    hidden = [node for node in dashboard_app.app.layout.children if class_name(node) == "d-none"]
+    layout = dashboard_app.app.layout
+    layout = layout() if callable(layout) else layout  # a function since T-251: the page is drawn per request
+    hidden = [node for node in layout.children if class_name(node) == "d-none"]
     assert not hidden, f"a container nothing fills is back in the layout: {hidden}"
 
 def test_the_legacy_scripts_dash_never_served_are_gone():

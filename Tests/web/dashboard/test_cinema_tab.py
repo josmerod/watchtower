@@ -788,7 +788,8 @@ class TestWiring:
         from src.web.dashboard import app as dashboard_app
 
         assert dashboard_app._TAB_RENDERERS["tab-cinema"] is cinema_tab.render_cinema_tab
-        nav = next(component for component in walk(dashboard_app.app.layout) if isinstance(component, dbc.Tabs) and any(getattr(tab, "tab_id", None) == "tab-cinema" for tab in component.children))
+        layout = dashboard_app.app.layout
+        nav = next(component for component in walk(layout() if callable(layout) else layout) if isinstance(component, dbc.Tabs) and any(getattr(tab, "tab_id", None) == "tab-cinema" for tab in component.children))
         tab_ids = [tab.tab_id for tab in nav.children]
         assert tab_ids[tab_ids.index("tab-cinema") - 1] == "tab-valencia"
         assert next(tab for tab in nav.children if tab.tab_id == "tab-cinema").label == "🎬 Cine"

@@ -1,9 +1,10 @@
-"""Unit tests for the 🆕 Novedades changelog modal (T-089).
+"""Unit tests for the 🆕 Novedades changelog modal (T-089) and its notice of a new version (T-238).
 
 Covers three layers:
 - the repo-root ``changelog.json`` (parses, schema, newest-first ordering),
 - the component renderer (elements built, hidden data div carries the version,
-  modal starts closed, missing/invalid file renders nothing), and
+  modal starts closed, missing/invalid file renders nothing, the notice is hidden
+  next to the 🆕 button), and
 - callback registration (single guarded callback, prevent_initial_call).
 """
 
@@ -86,6 +87,7 @@ class TestRenderChangelogElements:
         assert "changelog-new-dot" in ids
         assert "changelog-modal" in ids
         assert "changelog-modal-close" in ids
+        assert "changelog-reload-button" in ids
 
     def test_hidden_data_div_carries_version(self):
         elements = render_changelog_elements()
@@ -121,6 +123,42 @@ class TestRenderChangelogElements:
         assert render_changelog_elements(path=incomplete) == []
 
 
+class TestNewVersionNotice:
+    """The notice «Hay una versión nueva · Recargar» (T-238): a fourth element, hidden, next to the 🆕 button.
+
+    ``assets/js/changelog_state.js`` shows it when the page in front is of another build than the server, and reloads on a click. The
+    element is only rendered — nothing here decides when: a page is never reloaded from a callback.
+    """
+
+    def _notice(self, elements):
+        notice = _find_by_id(elements, "changelog-reload-button")
+        assert notice is not None, "the notice must be rendered with the rest of the header"
+        return notice
+
+    def test_it_sits_right_after_the_novedades_button(self):
+        elements = render_changelog_elements()
+        positions = [getattr(e, "id", None) for e in elements]
+        assert positions == ["changelog-data", "changelog-open-button", "changelog-reload-button", "changelog-modal"]
+
+    def test_it_is_hidden_until_the_script_shows_it(self):
+        assert self._notice(render_changelog_elements()).style.get("display") == "none"
+
+    def test_it_wears_the_classes_the_header_already_has(self):
+        assert self._notice(render_changelog_elements()).className.split() == ["btn", "btn-sm", "btn-outline-light"]
+
+    def test_it_says_what_it_does_in_spanish(self):
+        notice = self._notice(render_changelog_elements())
+        assert [part if isinstance(part, str) else part.children for part in notice.children] == ["Hay una versión nueva · ", "Recargar"]
+        assert notice.title == "Recarga la página para verla"
+
+    def test_no_callback_can_fire_it(self):
+        """The reload is the script's: the button carries no ``n_clicks``, so nothing registers it as an Input."""
+        assert "n_clicks" not in self._notice(render_changelog_elements())
+
+    def test_without_a_changelog_there_is_no_notice_either(self, tmp_path):
+        assert render_changelog_elements(path=tmp_path / "missing.json") == []
+
+
 class TestRegisterCallbacks:
     """Callback registration follows the repo's anti-self-open pattern."""
 
@@ -131,7 +169,7 @@ class TestRegisterCallbacks:
         app.callback.assert_called_once()
         kwargs = app.callback.call_args.kwargs
         assert kwargs["prevent_initial_call"] is True
-        # Two Inputs: the 🆕 open button and the Cerrar button.
+        # Two Inputs: the 🆕 open button and the Cerrar button — the notice is not one of them.
         inputs = kwargs["inputs"] if "inputs" in kwargs else list(app.callback.call_args.args[1:])
         assert len(inputs) == 2
 

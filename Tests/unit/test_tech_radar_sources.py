@@ -149,7 +149,7 @@ def test_mentions_of_every_alias_count_with_the_technology_and_draw_one_bubble(t
     assert {tech: record["mentions"] for tech, record in records.items()} == {"agent": 2, "kubernetes": 3, "postgres": 2}
     assert records["kubernetes"]["ring"] == "Trial"  # three mentions together: apart, neither spelling reached the floor
     figure = tab._build_radar_figure(list(records.values())).to_plotly_json()
-    labels = [label for trace in figure["data"] for label in trace["text"]]
+    labels = [label for trace in figure["data"] if trace["mode"] == "markers" for label in trace["text"]]  # the bubbles; their names ride traces of their own
     assert sorted(labels) == ["agent", "kubernetes", "postgres"]  # one bubble each, under the canonical name
 
 

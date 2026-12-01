@@ -132,6 +132,7 @@ def build_freshness_rule(record: dict[str, Any], now: float | None = None) -> di
     Returns:
         Rule dict with a stable id, severity mapped from the freshness status,
         and a Spanish message: ``Fuente {label} sin datos desde {timestamp} ({hours}h)``.
+        The name is the card title in the Notifications tab (T-248).
     """
     now = time.time() if now is None else now
     name = str(record.get("label") or record.get("key") or "desconocida")
@@ -143,7 +144,7 @@ def build_freshness_rule(record: dict[str, Any], now: float | None = None) -> di
         message = f"Fuente {name} sin datos desde {last_data_at:%Y-%m-%d %H:%M} UTC ({age_hours:g}h)"
     return {
         "id": freshness_rule_id(str(record["key"])),
-        "name": f"Freshness: {name}",
+        "name": f"Frescura: {name}",
         "description": message,
         "severity": SEVERITY_BY_FRESHNESS.get(str(record.get("status")), "medium"),
         "status": record.get("status"),
@@ -269,7 +270,7 @@ def build_stack_cve_rule(repo_key: str, service_label: str, cve: str, product: s
     """
     return {
         "id": stack_cve_rule_id(repo_key, cve),
-        "name": f"Stack CVE: {service_label}",
+        "name": f"CVE en tu stack: {service_label}",
         "description": f"CVE {cve} explotado activamente afecta a {service_label}",
         "severity": "high",
         "status": "known-exploited",
@@ -377,7 +378,7 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
             state = "ya sin soporte" if days <= 0 else f"en {days:g} días"
             rule = {
                 "id": rule_id,
-                "name": f"EOL: {label}",
+                "name": f"Fin de soporte: {label}",
                 "description": f"{label} queda sin soporte {state} ({record.get('nearest_eol') or 'fecha desconocida'})",
                 "severity": "high",
                 "status": "eol-approaching",

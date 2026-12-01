@@ -99,7 +99,7 @@ def test_other_subtabs_do_not_get_citas_column(patched_data):
 
     texts = _texts(layout)
     assert "📝 Citas" not in texts
-    assert "Published Date" in texts
+    assert "Fecha de publicación" in texts
 
 
 def test_render_citation_cell_guards_bad_values():
@@ -132,15 +132,15 @@ def test_citation_cell_tooltip_is_source_aware():
     openalex_cell = tab.render_citation_cell({"citation_count": 5, "citation_source": "openalex", "citation_doi": "10.48550/arxiv.2608.26671"})
     assert "📝 5" in _texts(openalex_cell)
     assert _hrefs(openalex_cell) == ["https://doi.org/10.48550/arxiv.2608.26671"]
-    assert _title_attr(_anchor(openalex_cell)) == "OpenAlex citation count · matched by title · doi.org/10.48550/arxiv.2608.26671"
+    assert _title_attr(_anchor(openalex_cell)) == "Citas según OpenAlex · coincidencia por título · doi.org/10.48550/arxiv.2608.26671"
 
     # CrossRef provenance labels stay stable for the legacy sources
     doi_cell = tab.render_citation_cell({"citation_count": 7, "citation_source": "doi", "citation_doi": "10.1/x"})
-    assert _title_attr(_anchor(doi_cell)) == "CrossRef citation count · matched by DOI · doi.org/10.1/x"
+    assert _title_attr(_anchor(doi_cell)) == "Citas según CrossRef · coincidencia por DOI · doi.org/10.1/x"
     title_cell = tab.render_citation_cell({"citation_count": 8, "citation_source": "title"})
     assert "📝 8" in _texts(title_cell)
-    assert _title_attr(title_cell) == "CrossRef citation count · matched by title"
+    assert _title_attr(title_cell) == "Citas según CrossRef · coincidencia por título"
 
     # Unknown/absent source degrades to a generic label, never a crash
-    assert _title_attr(tab.render_citation_cell({"citation_count": 9, "citation_source": ""})) == "Citation count"
-    assert _title_attr(tab.render_citation_cell({"citation_count": 9})) == "Citation count"
+    assert _title_attr(tab.render_citation_cell({"citation_count": 9, "citation_source": ""})) == "Número de citas"
+    assert _title_attr(tab.render_citation_cell({"citation_count": 9})) == "Número de citas"

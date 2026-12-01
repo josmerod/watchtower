@@ -12,6 +12,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from src.services.watcher_events import _format_relative, build_daily_summary
 
 NOW = datetime(2026, 9, 3, 12, 0, 0)
@@ -230,8 +232,21 @@ class TestMessageDerivation:
         summary = build_daily_summary(events_root=tmp_path, now=NOW)
         message = summary.groups[0].message
         assert "Itch.io trending" in message
-        assert "stale → critical" in message
+        assert "obsoleta → crítica" in message  # the statuses in Spanish (T-248), not as the watcher writes them
         assert "(26 h sin datos)" in message
+
+    @pytest.mark.parametrize(
+        ("old_value", "new_value", "transition"),
+        [(None, "critical", "— → crítica"), ("fresh", "stale", "fresca → obsoleta"), ("ok", "degraded", "ok → degraded")],
+    )
+    def test_a_status_is_translated_only_when_it_is_one(self, tmp_path: Path, old_value: str | None, new_value: str, transition: str) -> None:
+        """The three freshness statuses read in Spanish; a value that is not one of them is shown as it comes."""
+        payload = {"type": "change_detected", "new_value": new_value, "details": {"label": "Una fuente"}}
+        if old_value is not None:
+            payload["old_value"] = old_value
+        _write_event(tmp_path, "data_freshness", NOW - timedelta(hours=1), payload=payload)
+
+        assert build_daily_summary(events_root=tmp_path, now=NOW).groups[0].message.startswith(f"Una fuente: {transition}")
 
     def test_generic_change_message_old_to_new(self, tmp_path: Path) -> None:
         """Events without details fall back to an old → new preview."""

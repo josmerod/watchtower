@@ -1,14 +1,14 @@
 import hashlib
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
-from dash.exceptions import CallbackException
-from flask import jsonify, redirect, render_template_string, request
+from dash.exceptions import CallbackException, PreventUpdate
+from flask import jsonify, redirect, request
 
 from src.web.dashboard.components.arxiv_research_tab import (
     register_arxiv_callbacks,
@@ -62,7 +62,7 @@ from src.web.dashboard.components.scavenging_tab import (
     register_scavenging_callbacks,
     render_scavenging_tab,
 )
-from src.web.dashboard.components.security_tab import render_security_tab
+from src.web.dashboard.components.security_tab import register_security_callbacks, render_security_tab
 from src.web.dashboard.components.shortcuts_tab import (
     get_shortcuts_data,
     register_shortcuts_callbacks,
@@ -108,6 +108,11 @@ from src.web.dashboard.components.videos_tab import (
     render_videos_tab,
 )
 from src.web.dashboard.health_monitor import HealthMonitor
+from src.web.dashboard.visibility import hidden_tabs
+
+# The API lives on its own hostname (T-121): the «Abrir la API» button, the docs page, the palette's meta tag and
+# the /api-docs redirect all read it here.
+PUBLIC_API_BASE = "https://watchtower-api.josmerod.es"
 
 # No external scripts needed — dbc handles Bootstrap behavior via React.
 # SortableJS removed (drag-drop modal was deleted). Bootstrap JS CDN removed (redundant with dbc).
@@ -158,12 +163,15 @@ _LAYOUT_BUILD = _code_fingerprint()
 app.index_string = (
     """
 <!DOCTYPE html>
-<html>
+<html lang="es">
     <head>
         {%metas%}
         <meta name="wt-layout-build" content="{layout_build}">
+        <!-- The hostname of the API (T-121): the search palette reads it, because on the public dashboard a relative
+             /api path is answered by the dashboard itself, with HTML. -->
+        <meta name="wt-api-base" content="{api_base}">
         <title>Watchtower Dashboard</title>
-        <meta name="description" content="Watchtower - Real-time Intelligence & Monitoring Platform">
+        <meta name="description" content="Watchtower: datos frescos, ofertas, investigación, eventos, benchmarks y salud de los ETL en un solo panel.">
         <link rel="icon" type="image/svg+xml" href="/assets/watchtower_icon.svg">
         {%css%}
         <!-- The sheet of the Videos tab (T-239): out of the automatic list too, linked here with a token cut from its bytes, after Dash's
@@ -194,190 +202,156 @@ app.index_string = (
         "{layout_build}",
         _LAYOUT_BUILD,
     )
+    .replace(
+        "{api_base}",
+        PUBLIC_API_BASE,
+    )
 )
 
-# Main layout with Tabs
-app.layout = dbc.Container(
-    [
-        # Hidden shortcuts payload for the Ctrl/Cmd+K command palette
-        # (see assets/js/command_palette.js; refreshed on page load)
-        html.Div(_palette_shortcuts_json(), id="palette-data", style={"display": "none"}),
-        # Skip to content link removed
-        # Hero header and operational summary
-        dbc.Row(
-            dbc.Col(
-                html.Div(
-                    [
-                        html.Div(
-                            [
-                                html.Div("Live intelligence console", className="dashboard-eyebrow"),
-                                html.H1("Watchtower Dashboard", className="dashboard-header-title"),
-                                html.P(
-                                    "Fresh feeds, deals, research, events, benchmarks, and ETL health in one place.",
-                                    className="dashboard-subtitle",
-                                ),
-                            ],
-                            className="dashboard-hero-copy",
-                        ),
-                        html.Div(
-                            [
-                                html.A("Open API", href="https://watchtower-api.josmerod.es/docs", className="btn btn-primary", target="_blank"),
-                                html.A("Docs", href="/docs", className="btn btn-outline-light", target="_self"),
-                                html.A("Health JSON", href="/health", className="btn btn-outline-light", target="_self"),
-                                *render_changelog_elements(),
-                            ],
-                            className="dashboard-hero-actions",
-                        ),
-                    ],
-                    className="dashboard-hero d-flex flex-column flex-lg-row justify-content-between align-items-lg-end gap-4",
-                ),
-                width=12,
+# The tabs of the navigation bar, in order. The bar is rebuilt per request: the private ones are left out when the
+# request comes through the public hostname (T-251, ``visibility.hidden_tabs``).
+_NAV_TABS: list[dbc.Tab] = [
+    dbc.Tab(label="News", tab_id="tab-news"),
+    # T-131 (2026-11-30): Hacker News, Indie Hackers, Medium, the Kagi feeds and Podcasts
+    dbc.Tab(label="Feeds", tab_id="tab-feeds"),
+    # Shortcuts tab hidden (user feedback 2026-08-27: "descartaría
+    # la tab de shortcuts, por el momento"). Code, callbacks and
+    # the Ctrl+K command palette stay — re-adding is a 2-line change
+    # (nav dbc.Tab + _TAB_RENDERERS entry).
+    dbc.Tab(label="🌱 Knowledge Garden", tab_id="tab-knowledge-garden"),
+    # Open Source moved to Knowledge Garden subtab
+    dbc.Tab(label="Videos", tab_id="tab-videos"),
+    # Removed Intelligence and AI Research tabs as per cleanup
+    dbc.Tab(label="Learning", tab_id="tab-courses"),
+    dbc.Tab(label="4chan Generals", tab_id="tab-4chan"),
+    # T-148 (2026-11-30): Product Hunt and what was the Deals tab are subtabs of it now
+    dbc.Tab(label="Shopping + Scavenging", tab_id="tab-scavenging"),
+    dbc.Tab(label="Valencia Events", tab_id="tab-valencia"),
+    dbc.Tab(label="🎬 Cine", tab_id="tab-cinema"),
+    dbc.Tab(label="🏛️ Ayudas Públicas", tab_id="tab-spanish-aid"),
+    dbc.Tab(label="📄 ArXiv Research", tab_id="tab-arxiv-research"),
+    dbc.Tab(label="🏆 Benchmarks", tab_id="tab-benchmarks"),
+    dbc.Tab(label="📈 Markets", tab_id="tab-markets"),
+    dbc.Tab(label="🛡️ Security", tab_id="tab-security"),
+    dbc.Tab(label="🛰️ Tech Radar", tab_id="tab-tech-radar"),
+    # T-141 (2026-12-01): the rankings of skills.sh, Linkly, Smithery, mcp.so, GitHub MCP and artifacta
+    dbc.Tab(label="🧩 Skills & MCPs", tab_id="tab-skills-mcp"),
+    dbc.Tab(label="🎮 Games", tab_id="tab-games"),
+    dbc.Tab(label="🏷️ Precios", tab_id="tab-price-watch"),
+    dbc.Tab(label="🔔 Notifications", tab_id="tab-notifications"),
+    dbc.Tab(label="📊 Metrics", tab_id="tab-metrics"),
+    dbc.Tab(label="📅 Digest", tab_id="tab-digest"),
+]
+
+# The rest of the page, the same for every request.
+_STATIC_LAYOUT: list = [
+    # Hidden shortcuts payload for the Ctrl/Cmd+K command palette
+    # (see assets/js/command_palette.js; refreshed on page load)
+    html.Div(_palette_shortcuts_json(), id="palette-data", style={"display": "none"}),
+    # Skip to content link removed
+    # Hero header and operational summary
+    dbc.Row(
+        dbc.Col(
+            html.Div(
+                [
+                    html.Div(
+                        [
+                            html.Div("Inteligencia en tiempo real", className="dashboard-eyebrow"),
+                            html.H1("Watchtower Dashboard", className="dashboard-header-title"),
+                            html.P(
+                                "Datos frescos, ofertas, investigación, eventos, benchmarks y salud de los ETL en un solo sitio.",
+                                className="dashboard-subtitle",
+                            ),
+                        ],
+                        className="dashboard-hero-copy",
+                    ),
+                    html.Div(
+                        [
+                            html.A("Abrir la API", href=f"{PUBLIC_API_BASE}/docs", className="btn btn-primary", target="_blank"),
+                            html.A("Documentación", href="/docs", className="btn btn-outline-light", target="_self"),
+                            html.A("Salud (JSON)", href="/health", className="btn btn-outline-light", target="_self"),
+                            *render_changelog_elements(),
+                        ],
+                        className="dashboard-hero-actions",
+                    ),
+                ],
+                className="dashboard-hero d-flex flex-column flex-lg-row justify-content-between align-items-lg-end gap-4",
             ),
-            className="dashboard-shell",
+            width=12,
         ),
-        dcc.Interval(id="ops-summary-refresh", interval=300000, n_intervals=0),
-        # Operational summary collapsed by default (user feedback 2026-08-27:
-        # no need to see it all the time) — toggle with the button above it
-        html.Div(
-            [
-                html.Button(
-                    [icon("chevron-right", "me-1", id="ops-summary-caret"), " Estado del sistema"],
-                    id="ops-summary-toggle",
-                    className="btn btn-sm btn-outline-secondary mb-2",
-                    n_clicks=0,
-                ),
-                dbc.Collapse(
-                    html.Div(id="ops-summary-cards", className="ops-summary-row"),
-                    id="ops-summary-collapse",
-                    is_open=False,
-                ),
-            ]
-        ),
-        # Dashboard content area
-        html.Div(id="dashboard-content", className="dashboard-content"),
-        # Navigation tabs
-        dbc.Row(
-            dbc.Col(
-                dbc.Tabs(
-                    id="dashboard-tabs",
-                    active_tab="tab-news",  # Set a default active tab
-                    className="desktop-nav-tabs",
-                    children=[
-                        dbc.Tab(
-                            label="News",
-                            tab_id="tab-news",
-                        ),
-                        # T-131 (2026-11-30): Hacker News, Indie Hackers, Medium, the Kagi feeds and Podcasts
-                        dbc.Tab(
-                            label="Feeds",
-                            tab_id="tab-feeds",
-                        ),
-                        # Shortcuts tab hidden (user feedback 2026-08-27: "descartaría
-                        # la tab de shortcuts, por el momento"). Code, callbacks and
-                        # the Ctrl+K command palette stay — re-adding is a 2-line change
-                        # (nav dbc.Tab + _TAB_RENDERERS entry).
-                        dbc.Tab(
-                            label="🌱 Knowledge Garden",
-                            tab_id="tab-knowledge-garden",
-                        ),
-                        # Open Source moved to Knowledge Garden subtab
-                        dbc.Tab(
-                            label="Videos",
-                            tab_id="tab-videos",
-                        ),
-                        # Removed Intelligence and AI Research tabs as per cleanup
-                        dbc.Tab(
-                            label="Learning",
-                            tab_id="tab-courses",
-                        ),
-                        dbc.Tab(
-                            label="4chan Generals",
-                            tab_id="tab-4chan",
-                        ),
-                        # T-148 (2026-11-30): Product Hunt and what was the Deals tab are subtabs of it now
-                        dbc.Tab(
-                            label="Shopping + Scavenging",
-                            tab_id="tab-scavenging",
-                        ),
-                        dbc.Tab(
-                            label="Valencia Events",
-                            tab_id="tab-valencia",
-                        ),
-                        dbc.Tab(
-                            label="🎬 Cine",
-                            tab_id="tab-cinema",
-                        ),
-                        dbc.Tab(
-                            label="🏛️ Ayudas Públicas",
-                            tab_id="tab-spanish-aid",
-                        ),
-                        dbc.Tab(
-                            label="📄 ArXiv Research",
-                            tab_id="tab-arxiv-research",
-                        ),
-                        dbc.Tab(
-                            label="🏆 Benchmarks",
-                            tab_id="tab-benchmarks",
-                        ),
-                        dbc.Tab(
-                            label="📈 Markets",
-                            tab_id="tab-markets",
-                        ),
-                        dbc.Tab(
-                            label="🛡️ Security",
-                            tab_id="tab-security",
-                        ),
-                        dbc.Tab(
-                            label="🛰️ Tech Radar",
-                            tab_id="tab-tech-radar",
-                        ),
-                        # T-141 (2026-12-01): the rankings of skills.sh, Linkly, Smithery, mcp.so, GitHub MCP and artifacta
-                        dbc.Tab(
-                            label="🧩 Skills & MCPs",
-                            tab_id="tab-skills-mcp",
-                        ),
-                        dbc.Tab(
-                            label="🎮 Games",
-                            tab_id="tab-games",
-                        ),
-                        dbc.Tab(
-                            label="🏷️ Precios",
-                            tab_id="tab-price-watch",
-                        ),
-                        dbc.Tab(
-                            label="🔔 Notifications",
-                            tab_id="tab-notifications",
-                        ),
-                        dbc.Tab(
-                            label="📊 Metrics",
-                            tab_id="tab-metrics",
-                        ),
-                        dbc.Tab(
-                            label="📅 Digest",
-                            tab_id="tab-digest",
-                        ),
-                    ],
+        className="dashboard-shell",
+    ),
+    dcc.Interval(id="ops-summary-refresh", interval=300000, n_intervals=0),
+    # Operational summary collapsed by default (user feedback 2026-08-27:
+    # no need to see it all the time) — toggle with the button above it
+    html.Div(
+        [
+            html.Button(
+                [icon("chevron-right", "me-1", id="ops-summary-caret"), " Estado del sistema"],
+                id="ops-summary-toggle",
+                className="btn btn-sm btn-outline-secondary mb-2",
+                n_clicks=0,
+            ),
+            dbc.Collapse(
+                html.Div(id="ops-summary-cards", className="ops-summary-row"),
+                id="ops-summary-collapse",
+                is_open=False,
+            ),
+        ]
+    ),
+    # Dashboard content area
+    html.Div(id="dashboard-content", className="dashboard-content"),
+]
+
+
+def _nav_tabs() -> list[dbc.Tab]:
+    """The tabs of the bar for the request being served: the private ones stay out of the public page (T-251)."""
+    hidden = hidden_tabs()
+    return [tab for tab in _NAV_TABS if tab.tab_id not in hidden]
+
+
+def _serve_layout() -> dbc.Container:
+    """The page, drawn on each request: the navigation bar depends on the name the dashboard was asked under.
+
+    Everything but the bar is shared (``_STATIC_LAYOUT``). Outside a request — a test that walks the layout —
+    every tab is there.
+    """
+    return dbc.Container(
+        [
+            *_STATIC_LAYOUT,
+            # Navigation tabs
+            dbc.Row(
+                dbc.Col(
+                    dbc.Tabs(
+                        id="dashboard-tabs",
+                        active_tab="tab-news",  # Set a default active tab
+                        className="desktop-nav-tabs",
+                        children=_nav_tabs(),
+                    )
                 )
-            )
-        ),
-        # Dynamic tab content container
-        dbc.Row(dbc.Col(html.Div(id="tab-content", className="mt-3"))),
-        # Hidden trigger for dynamic tab generation
-        html.Div(
-            [
-                html.Button(
-                    "Refresh Tabs",
-                    id="dynamic-tab-trigger-0",
-                    n_clicks=0,
-                    style={"display": "none"},
-                ),
-            ],
-            id="dynamic-tab-trigger-container",
-            style={"display": "none"},
-        ),
-    ],
-    fluid=True,
-)
+            ),
+            # Dynamic tab content container
+            dbc.Row(dbc.Col(html.Div(id="tab-content", className="mt-3"))),
+            # Hidden trigger for dynamic tab generation
+            html.Div(
+                [
+                    html.Button(
+                        "Actualizar pestañas",
+                        id="dynamic-tab-trigger-0",
+                        n_clicks=0,
+                        style={"display": "none"},
+                    ),
+                ],
+                id="dynamic-tab-trigger-container",
+                style={"display": "none"},
+            ),
+        ],
+        fluid=True,
+    )
+
+
+# Main layout with Tabs
+app.layout = _serve_layout
 
 # Expose enhanced health/metrics endpoints
 server = app.server
@@ -388,14 +362,13 @@ logger = logging.getLogger(__name__)
 health_monitor = HealthMonitor()
 
 
-WATCHTOWER_DOCS_HTML = """
-<!doctype html>
-<html lang="en">
+WATCHTOWER_DOCS_HTML = """<!doctype html>
+<html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Watchtower Docs</title>
-  <meta name="description" content="Public documentation for Watchtower, the data aggregation and monitoring platform.">
+  <title>Documentación de Watchtower</title>
+  <meta name="description" content="Documentación pública de Watchtower, la plataforma de agregación de datos y monitorización.">
   <link rel="icon" type="image/svg+xml" href="/assets/watchtower_icon.svg">
   <style>
     :root {
@@ -450,108 +423,111 @@ WATCHTOWER_DOCS_HTML = """
 <body>
   <main class="wrap">
     <header>
-      <div class="eyebrow">Watchtower public docs</div>
-      <h1>Data aggregation, monitoring, and intelligence feeds.</h1>
-      <p class="lead">Watchtower collects useful data from public sources, normalizes it into category feeds, exposes a JSON API, and renders a dashboard for browsing news, deals, courses, research, events, public aid, benchmarks, and more.</p>
+      <div class="eyebrow">Documentación pública de Watchtower</div>
+      <h1>Agregación de datos, monitorización y fuentes de inteligencia.</h1>
+      <p class="lead">Watchtower recoge datos de fuentes públicas, los normaliza en fuentes por categorías, ofrece una API JSON y dibuja un panel para consultar noticias, ofertas, cursos, investigación, eventos, ayudas públicas, benchmarks y más.</p>
       <div class="actions">
-        <a class="button" href="/">Open dashboard</a>
-        <a class="button secondary" href="https://watchtower-api.josmerod.es/docs">Interactive API docs</a>
-        <a class="button secondary" href="https://watchtower-api.josmerod.es/api/v1/sources">Source list JSON</a>
+        <a class="button" href="/">Abrir el panel</a>
+        <a class="button secondary" href="{api_base}/docs">Documentación interactiva de la API</a>
+        <a class="button secondary" href="{api_base}/api/v1/sources">Lista de fuentes en JSON</a>
       </div>
     </header>
 
     <section>
-      <h2>Public endpoints</h2>
+      <h2>Puntos de acceso públicos</h2>
       <div class="grid">
-        <div class="card"><strong>Dashboard</strong><a href="https://watchtower.josmerod.es">watchtower.josmerod.es</a><p>Human-facing Dash UI with tabs for each content area.</p></div>
-        <div class="card"><strong>API</strong><a href="https://watchtower-api.josmerod.es">watchtower-api.josmerod.es</a><p>FastAPI service serving normalized JSON feeds.</p></div>
-        <div class="card"><strong>Health</strong><a href="/health">/health</a><p>Dashboard health endpoint. API health is at <code>https://watchtower-api.josmerod.es/health</code>.</p></div>
-        <div class="card"><strong>Metrics</strong><a href="/metrics">/metrics</a><p>Dashboard-side ETL and source metrics where available.</p></div>
+        <div class="card"><strong>Panel</strong><a href="https://watchtower.josmerod.es">watchtower.josmerod.es</a><p>El panel, con una pestaña por cada área de contenido.</p></div>
+        <div class="card"><strong>API</strong><a href="{api_base}">watchtower-api.josmerod.es</a><p>Servicio FastAPI que sirve las fuentes normalizadas en JSON.</p></div>
+        <div class="card"><strong>Salud</strong><a href="/health">/health</a><p>Estado del panel. El de la API está en <code>{api_base}/health</code>.</p></div>
+        <div class="card"><strong>Métricas</strong><a href="/metrics">/metrics</a><p>Métricas de los ETL y de las fuentes que da el panel, cuando las hay.</p></div>
       </div>
     </section>
 
     <section>
-      <h2>How the system works</h2>
+      <h2>Cómo funciona</h2>
       <ol>
-        <li><strong>ETLs run on a schedule.</strong> Scripts fetch public feeds, APIs, and pages, then write normalized JSON files under Watchtower data directories.</li>
-        <li><strong>The API serves category feeds.</strong> FastAPI reads the generated files and exposes them under <code>/api/v1/*</code>.</li>
-        <li><strong>The dashboard renders the same data.</strong> The UI groups sources into tabs and adds search/filter/table views.</li>
-        <li><strong>Hermes crons consume the API.</strong> Daily and weekly summaries pull directly from the API host, not from the dashboard host.</li>
+        <li><strong>Los ETL corren según un plan.</strong> Cada script lee feeds, API y páginas públicas, y escribe JSON normalizado en las carpetas de datos de Watchtower.</li>
+        <li><strong>La API sirve las fuentes por categorías.</strong> FastAPI lee los ficheros generados y los ofrece bajo <code>/api/v1/*</code>.</li>
+        <li><strong>El panel pinta los mismos datos.</strong> La interfaz agrupa las fuentes en pestañas y añade búsqueda, filtros y vistas en tabla.</li>
+        <li><strong>Los cron de Hermes consumen la API.</strong> Los resúmenes diario y semanal leen del host de la API, no del del panel.</li>
       </ol>
-      <p class="note"><strong>Important:</strong> the dashboard host and API host are intentionally split. Use <code>watchtower.josmerod.es</code> for humans and <code>watchtower-api.josmerod.es</code> for integrations.</p>
+      <p class="note"><strong>Importante:</strong> el host del panel y el de la API están separados a propósito. Usa <code>watchtower.josmerod.es</code> para las personas y <code>watchtower-api.josmerod.es</code> para las integraciones.</p>
     </section>
 
     <section>
-      <h2>API quick start</h2>
-      <pre><code># Health
-curl -s https://watchtower-api.josmerod.es/health
+      <h2>Primeros pasos con la API</h2>
+      <pre><code># Salud
+curl -s {api_base}/health
 
-# Latest news item
-curl -s "https://watchtower-api.josmerod.es/api/v1/news?limit=1"
+# La última noticia
+curl -s "{api_base}/api/v1/news?limit=1"
 
-# Available source keys by category
-curl -s https://watchtower-api.josmerod.es/api/v1/sources
+# Las claves de fuente disponibles, por categoría
+curl -s {api_base}/api/v1/sources
 
-# Filter one category by source
-curl -s "https://watchtower-api.josmerod.es/api/v1/news?source=hackernews&amp;limit=5"</code></pre>
+# Filtrar una categoría por fuente
+curl -s "{api_base}/api/v1/news?source=hackernews&amp;limit=5"</code></pre>
     </section>
 
     <section>
-      <h2>Core API routes</h2>
+      <h2>Rutas principales de la API</h2>
       <table>
-        <thead><tr><th>Route</th><th>Use it for</th><th>Parameters</th></tr></thead>
+        <thead><tr><th>Ruta</th><th>Sirve para</th><th>Parámetros</th></tr></thead>
         <tbody>
-          <tr><td><code>/api/v1/news</code></td><td>Tech/news feeds such as Hacker News, TechCrunch, Ben's Bites, Product Hunt, and similar sources.</td><td><code>limit</code>, <code>source</code></td></tr>
-          <tr><td><code>/api/v1/knowledge-garden</code></td><td>Longer-lived knowledge items, open-source discoveries, references, and learning material.</td><td><code>limit</code>, <code>source</code></td></tr>
-          <tr><td><code>/api/v1/games</code></td><td>Game deals and free/discounted game opportunities.</td><td><code>limit</code>, <code>source</code></td></tr>
-          <tr><td><code>/api/v1/markets</code></td><td>Crypto market quotes (CoinGecko snapshot) for portfolio automations.</td><td><code>limit</code></td></tr>
-          <tr><td><code>/api/v1/radar</code></td><td>Merged technology-radar feed across all 23 sources, newest first.</td><td><code>limit</code></td></tr>
-          <tr><td><code>/api/v1/freshness</code></td><td>Data-freshness summary plus a <code>stale_sources</code> convenience list.</td><td>None</td></tr>
-          <tr><td><code>/api/v1/digest</code></td><td>Compiled weekly digest: hot terms, radar picks, movers.</td><td>None</td></tr>
-          <tr><td><code>/api/v1/security/kev</code></td><td>Actively-exploited CVEs (CISA KEV) plus matches against my self-hosted stack.</td><td><code>limit</code></td></tr>
-          <tr><td><code>/api/v1/valencia/events</code></td><td>Valencia events for calendar automations: an upcoming-days window or a date range, and one category.</td><td><code>days</code>, <code>from</code>, <code>to</code>, <code>category</code>, <code>limit</code></td></tr>
-          <tr><td><code>/api/v1/benchmarks</code></td><td>AI coding benchmark data.</td><td><code>source</code></td></tr>
-          <tr><td><code>/api/v1/sources</code></td><td>Machine-readable list of available source keys for filtering.</td><td>None</td></tr>
+          <tr><td><code>/api/v1/news</code></td><td>Feeds de tecnología y noticias como Hacker News, TechCrunch, Ben's Bites, Product Hunt y fuentes parecidas.</td><td><code>limit</code>, <code>source</code></td></tr>
+          <tr><td><code>/api/v1/knowledge-garden</code></td><td>Elementos de conocimiento que duran más: descubrimientos de código abierto, referencias y material de aprendizaje. Las fuentes juntas pasan de <code>limit</code>: sigue con <code>offset</code> hasta que una página salga más corta.</td><td><code>limit</code>, <code>offset</code>, <code>source</code></td></tr>
+          <tr><td><code>/api/v1/games</code></td><td>Ofertas de juegos y oportunidades gratis o con descuento.</td><td><code>limit</code>, <code>source</code></td></tr>
+          <tr><td><code>/api/v1/markets</code></td><td>Cotizaciones de criptomonedas (instantánea de CoinGecko) para automatizar carteras.</td><td><code>limit</code></td></tr>
+          <tr><td><code>/api/v1/radar</code></td><td>Fuente única del radar tecnológico con las 23 fuentes, la más reciente primero.</td><td><code>limit</code></td></tr>
+          <tr><td><code>/api/v1/freshness</code></td><td>Resumen de frescura de los datos y una lista de comodidad, <code>stale_sources</code>.</td><td>Ninguno</td></tr>
+          <tr><td><code>/api/v1/digest</code></td><td>Resumen semanal: términos calientes, picks del radar y los que más suben.</td><td>Ninguno</td></tr>
+          <tr><td><code>/api/v1/security/kev</code></td><td>CVE que se explotan activamente (CISA KEV) y sus coincidencias con mi stack autoalojado.</td><td><code>limit</code></td></tr>
+          <tr><td><code>/api/v1/valencia/events</code></td><td>Eventos de València para automatizar calendarios: una ventana de próximos días o un rango de fechas, y una categoría.</td><td><code>days</code>, <code>from</code>, <code>to</code>, <code>category</code>, <code>limit</code></td></tr>
+          <tr><td><code>/api/v1/benchmarks</code></td><td>Datos de benchmarks de programación con IA.</td><td><code>source</code></td></tr>
+          <tr><td><code>/api/v1/sources</code></td><td>Lista legible por máquina de las claves de fuente disponibles para filtrar.</td><td>Ninguno</td></tr>
         </tbody>
       </table>
-      <p>The full OpenAPI/Swagger reference is available at <a href="https://watchtower-api.josmerod.es/docs">watchtower-api.josmerod.es/docs</a>.</p>
+      <p>La referencia completa de OpenAPI/Swagger está en <a href="{api_base}/docs">watchtower-api.josmerod.es/docs</a>.</p>
     </section>
 
     <section>
-      <h2>Freshness and staleness model</h2>
-      <p>Watchtower data freshness depends on the ETL source. Most sources are refreshed by the scheduled ETL runner; browser-backed sources can fail if Playwright browser binaries or source-site access change. The API can be healthy while one source is stale, so check freshness per source rather than treating health as a complete data-quality signal.</p>
+      <h2>Modelo de frescura y caducidad</h2>
+      <p>La frescura de los datos de Watchtower depende de la fuente de cada ETL. La mayoría se renueva con el planificador; las fuentes que necesitan un navegador pueden fallar si cambian los binarios de Playwright o el acceso al sitio. La API puede estar sana mientras una fuente está caducada, así que comprueba la frescura fuente por fuente en lugar de tomar la salud como una señal completa de la calidad de los datos.</p>
       <div class="pillrow">
-        <span class="pill">API up ≠ every source fresh</span>
-        <span class="pill">Check item timestamps</span>
-        <span class="pill">Check <code>/api/v1/sources</code></span>
-        <span class="pill">Use dashboard <code>/metrics</code> when debugging</span>
+        <span class="pill">API arriba ≠ todas las fuentes frescas</span>
+        <span class="pill">Mira las marcas de tiempo de los elementos</span>
+        <span class="pill">Consulta <code>/api/v1/sources</code></span>
+        <span class="pill">Usa <code>/metrics</code> del panel al depurar</span>
       </div>
     </section>
 
     <section>
-      <h2>Common integration pattern</h2>
+      <h2>Patrón de integración habitual</h2>
       <pre><code>import requests
 
-base = "https://watchtower-api.josmerod.es/api/v1"
+base = "{api_base}/api/v1"
 items = requests.get(f"{base}/news", params={"limit": 10}, timeout=20).json()
 for item in items:
     print(item["published_at"], item["source"], item["title"])</code></pre>
     </section>
 
     <footer>
-      <p>Watchtower docs are served from the dashboard app at <code>/docs</code>. API OpenAPI docs are served by the API app at <code>watchtower-api.josmerod.es/docs</code>.</p>
+      <p>La documentación de Watchtower la sirve el propio panel en <code>/docs</code>. La documentación OpenAPI de la API la sirve la API en <code>watchtower-api.josmerod.es/docs</code>.</p>
     </footer>
   </main>
 </body>
 </html>
-"""
+""".replace(
+    "{api_base}",
+    PUBLIC_API_BASE,
+)
 
 
 @server.route("/docs")
 @server.route("/docs/")
 def docs():
-    """Public human-readable Watchtower documentation."""
-    return render_template_string(WATCHTOWER_DOCS_HTML)
+    """Documentación pública de Watchtower, en español (T-248); texto fijo, sin plantilla."""
+    return WATCHTOWER_DOCS_HTML
 
 
 _SRC_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + os.sep
@@ -595,7 +571,7 @@ def callback_request_refused(error: Exception):
 @server.route("/api-docs")
 def api_docs_redirect():
     """Convenience redirect to the public FastAPI Swagger UI."""
-    return redirect("https://watchtower-api.josmerod.es/docs", code=302)
+    return redirect(f"{PUBLIC_API_BASE}/docs", code=302)
 
 
 @server.route("/health")
@@ -624,7 +600,7 @@ def health():
             jsonify(
                 {
                     "status": "down",
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                     "version": "1.0.0",
                     "error": str(e),
                 }
@@ -664,7 +640,7 @@ def metrics():
         return (
             jsonify(
                 {
-                    "generated_at": datetime.utcnow().isoformat(),
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
                     "error": str(e),
                     "total_sources": 0,
                     "total_items": 0,
@@ -688,15 +664,15 @@ def metrics():
 def _format_uptime(seconds: float | None) -> str:
     """Human-friendly uptime for the dashboard summary strip."""
     if seconds is None:
-        return "unknown"
+        return "desconocido"
     minutes = int(seconds // 60)
     if minutes < 60:
-        return f"{minutes}m"
+        return f"{minutes} min"
     hours = minutes // 60
     if hours < 48:
-        return f"{hours}h {minutes % 60}m"
+        return f"{hours} h {minutes % 60} min"
     days = hours // 24
-    return f"{days}d {hours % 24}h"
+    return f"{days} d {hours % 24} h"
 
 
 def _summary_card(label: str, value, hint: str = "") -> dbc.Col:
@@ -751,7 +727,12 @@ def render_active_tab(active_tab):
     layout. That made `_dash-layout` ~720KB and forced the browser to hydrate
     the entire application before the user could interact. Keep the tab chrome
     in the initial layout and render only the selected content on demand.
+
+    A private tab asked for through the public hostname gets no answer (T-251): it is not in that page's bar, but
+    a request can name it all the same.
     """
+    if active_tab in hidden_tabs():
+        raise PreventUpdate
     renderer = _TAB_RENDERERS.get(active_tab or "tab-news", render_news_tab)
     return html.Div(renderer(), className="lazy-tab-content")
 
@@ -768,6 +749,11 @@ def toggle_ops_summary(n_clicks):
     return is_open, caret
 
 
+def _status_text(status: str) -> str:
+    """The status of the system as the card writes it (T-248); the pill keeps the English value for its class."""
+    return {"healthy": "sano", "ok": "sano", "degraded": "degradado", "down": "caído", "unknown": "desconocido"}.get(status, status)
+
+
 @app.callback(Output("ops-summary-cards", "children"), Input("ops-summary-refresh", "n_intervals"))
 def update_ops_summary(_n_intervals):
     """Refresh the top-of-dashboard health cards without requiring a page reload."""
@@ -781,17 +767,17 @@ def update_ops_summary(_n_intervals):
         total_runs = details.get("total_etl_runs", 0) or 0
         failed_runs = details.get("failed_runs", 0) or 0
 
-        status_value = html.Span(status, className=f"status-pill status-pill--{status}")
-        failed_hint = ", ".join(failed_sources[:3]) if failed_sources else "No failing sources reported"
+        status_value = html.Span(_status_text(status), className=f"status-pill status-pill--{status}")
+        failed_hint = ", ".join(failed_sources[:3]) if failed_sources else "Ninguna fuente con fallos"
         if len(failed_sources) > 3:
-            failed_hint += f" +{len(failed_sources) - 3} more"
+            failed_hint += f" +{len(failed_sources) - 3} más"
 
         return dbc.Row(
             [
-                _summary_card("System status", status_value, f"{failure_percentage:.1f}% source failure rate"),
-                _summary_card("ETL sources", total_runs, f"{failed_runs} failing / {len(degraded_sources)} degraded"),
-                _summary_card("Failed sources", len(failed_sources), failed_hint),
-                _summary_card("Dashboard uptime", _format_uptime(health_status.uptime_seconds), "Auto-refreshes every 5 minutes"),
+                _summary_card("Estado del sistema", status_value, f"{failure_percentage:.1f} % de las fuentes con fallo".replace(".", ",", 1)),
+                _summary_card("Fuentes ETL", total_runs, f"{failed_runs} con fallo / {len(degraded_sources)} degradadas"),
+                _summary_card("Fuentes con fallos", len(failed_sources), failed_hint),
+                _summary_card("Tiempo activo del dashboard", _format_uptime(health_status.uptime_seconds), "Se actualiza solo cada 5 minutos"),
             ],
             className="g-3",
         )
@@ -799,9 +785,9 @@ def update_ops_summary(_n_intervals):
         return dbc.Row(
             [
                 _summary_card(
-                    "System status",
-                    html.Span("down", className="status-pill status-pill--down"),
-                    f"Health summary failed: {exc}",
+                    "Estado del sistema",
+                    html.Span(_status_text("down"), className="status-pill status-pill--down"),
+                    f"El resumen de salud falló: {exc}",
                 )
             ],
             className="g-3",
@@ -832,6 +818,7 @@ register_digest_callbacks(app)
 register_changelog_callbacks(app)
 register_games_callbacks(app)
 register_price_watch_callbacks(app)
+register_security_callbacks(app)
 
 
 if __name__ == "__main__":

@@ -264,7 +264,7 @@ def render_shortcuts_tab():
         [
             dbc.Input(
                 id="search-shortcuts-input",
-                placeholder="Search shortcuts by name, URL, or description...",
+                placeholder="Buscar atajos por nombre, URL o descripción…",
                 type="text",
                 className="mb-3",
                 value="",

@@ -85,13 +85,11 @@ ETL_SCRIPTS = [
     # Youtube
     "src/etl/youtube_shorts_ocr_etl.py",
     # Courses
-    # linkedin_learning_etl.py is deliberately NOT listed: nothing reads its
-    # output yet (no loader in courses_tab.py, no freshness entry), so running
-    # it would only hit Class Central to write a file nobody shows (T-124).
     "src/etl/courses/udemy_spreadsheet_etl.py",
     "src/etl/courses/ms_applied_skills_etl.py",
     "src/etl/courses/aws_skill_builder_etl.py",
     "src/etl/courses/gcp_skills_boost_etl.py",
+    "src/etl/courses/linkedin_learning_etl.py",  # Class Central's LinkedIn Learning page (Playwright, keyless): feeds the Learning tab, the courses watcher and the freshness watcher (T-124)
     "src/watchers/courses_watcher.py",  # Diffs course catalogs, emits new_matching_course events (T-066); best after courses ETLs
     # Intelligence
     "src/etl/intelligence/nvd_cve_etl.py",

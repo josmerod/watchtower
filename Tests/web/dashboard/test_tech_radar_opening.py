@@ -243,7 +243,9 @@ def test_the_layout_already_shows_what_the_controller_paints_for_the_start(radar
     # The panel and the plot compared above are not the empty notices: the fixtures give them content.
     momentum = _flat(answered[MOMENTUM]["children"])
     assert "+200%" in momentum and "docker" in momentum
-    assert len(_plain(answered[PLOT]["figure"])["data"]) == 1  # kubernetes, named by two stories
+    traces = _plain(answered[PLOT]["figure"])["data"]
+    assert [trace["text"] for trace in traces if trace["mode"] == "markers"] == [["kubernetes"]]  # kubernetes, named by two stories: one bubble...
+    assert [trace["text"] for trace in traces if "text" in trace["mode"]] == [["kubernetes"]]  # ...and one trace that draws its name
 
 
 def test_the_feed_the_controller_paints_keeps_its_stars(radar):

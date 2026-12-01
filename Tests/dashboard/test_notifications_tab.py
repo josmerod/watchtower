@@ -1,36 +1,91 @@
 """Tests for the notifications tab functionality.
 
-Covers the live ``NotificationsManager`` / ``AlertRulesRepository`` API and the
-``_get_rule_id`` helper. Tests run against a temporary ``data/`` root so no real
-alert state is touched.
+Covers the live ``NotificationsManager`` API over the shared store, the rules
+list (managed rules, T-256) and the ``_get_rule_id`` helper. Tests run against a
+temporary project root so no real alert state is touched.
 """
 
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
+import dash
+import dash_bootstrap_components as dbc
 import pytest
 
+from src.alerts import rules_store
 from src.services.watcher_events import EventGroup, WatcherEventsSummary
+from src.web.dashboard.components import notifications_tab
 from src.web.dashboard.components.notifications_tab import (
     NotificationsManager,
     _get_rule_id,
     render_daily_summary_section,
     render_notifications_tab,
+    render_rule_form,
     render_rules_list,
 )
 
 
 @pytest.fixture()
 def isolated_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Run with ``data/`` rooted inside a temp directory.
+    """Run with the project root inside a temp directory.
 
-    The notifications module resolves paths relative to the CWD (``Path("data/...")``),
-    so chdir into the temp root to keep tests hermetic.
+    The tab reads the store every producer writes, ``rules_store.default_rules_file()``,
+    under the project root the store's module resolves: that is patched here, so the
+    tab reads and writes ``<tmp_path>/data/alerts/rules.json`` and never the real one.
+    The working directory is sent somewhere else on purpose: it must not matter (T-255).
     """
-    monkeypatch.chdir(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(rules_store, "get_project_root", lambda: str(tmp_path))
     return tmp_path
+
+
+def _app() -> dash.Dash:
+    """A bare Dash app with the tab's callbacks registered, to call them the way the browser does."""
+    app = dash.Dash("test-notifications", external_stylesheets=[dbc.themes.BOOTSTRAP], suppress_callback_exceptions=True)
+    app.layout = dash.html.Div(id="root")
+    notifications_tab.register_notifications_callbacks(app)
+    return app
+
+
+def _post(app: dash.Dash, component_id: str, prop: str, inputs: dict[str, Any], state: dict[str, Any] | None = None) -> Any:
+    """POST to ``/_dash-update-component`` for the callback that fills ``component_id.prop``; return its payload."""
+    body = {
+        "output": f"{component_id}.{prop}",
+        "outputs": {"id": component_id, "property": prop},
+        "inputs": [{"id": key, "property": key_prop, "value": value} for key, (key_prop, value) in inputs.items()],
+        "changedPropIds": [f"{key}.{key_prop}" for key, (key_prop, _) in inputs.items()][:1],
+        "state": [{"id": key, "property": key_prop, "value": value} for key, (key_prop, value) in (state or {}).items()],
+    }
+    response = app.server.test_client().post("/_dash-update-component", json=body)
+    assert response.status_code == 200, response.get_data(as_text=True)[-500:]
+    return response.get_json()["response"][component_id][prop]
+
+
+def _open_rules_list_through_the_endpoint() -> Any:
+    """Call the callback that fills the rules list the way the browser does when the tab opens."""
+    list_inputs = dict.fromkeys(("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel"), ("n_clicks", None))
+    return _post(_app(), "rules-list-container", "children", list_inputs)
+
+
+def _json_texts(node: Any) -> Any:
+    """Yield every text a component tree serialised by the endpoint shows, holds as placeholder or title, or offers as option."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        props = node.get("props", {})
+        for key in ("children", "placeholder", "title"):
+            yield from _json_texts(props.get(key))
+        for option in props.get("options") or []:
+            if isinstance(option, dict):
+                yield from _json_texts(option.get("label"))
+    elif isinstance(node, list):
+        for child in node:
+            yield from _json_texts(child)
 
 
 class TestGetRuleId:
@@ -65,24 +120,50 @@ class TestGetRuleId:
 class TestNotificationsManager:
     """Tests for the live ``NotificationsManager``."""
 
-    def test_initialization(self, isolated_data_root: Path) -> None:
-        """Manager initializes with the shared rules path and ensures the data dir."""
+    def test_rules_file_is_the_store_every_producer_writes(self, isolated_data_root: Path) -> None:
+        """The tab reads the file the ETLs write, wherever the process was started from (T-255)."""
         manager = NotificationsManager()
-        assert manager.rules_file == Path("data/alerts/rules.json")
-        assert (isolated_data_root / "data" / "alerts").exists()
+
+        assert manager.rules_file == rules_store.default_rules_file() == isolated_data_root / "data" / "alerts" / "rules.json"
+        assert not (Path.cwd() / "data").exists()  # the cwd is another folder, and nothing was resolved against it
+
+    def test_opening_the_tab_creates_nothing(self, isolated_data_root: Path) -> None:
+        """Rendering the tab and filling its rules list create no folder and no file (T-255)."""
+        render_notifications_tab()
+
+        _open_rules_list_through_the_endpoint()
+
+        assert sorted(path.name for path in isolated_data_root.iterdir()) == ["elsewhere"]
+        assert not NotificationsManager().rules_file.parent.exists()
+
+    def test_saving_a_rule_creates_the_folder_and_the_file(self, isolated_data_root: Path) -> None:
+        """The folder and the file appear with the first rule written, not before (T-255)."""
+        manager = NotificationsManager()
+        assert not manager.rules_file.parent.exists()
+
+        assert manager.save_rule({"id": "rule-1", "name": "A", "active": True}) is True
+
+        assert manager.rules_file == isolated_data_root / "data" / "alerts" / "rules.json"
+        assert manager.rules_file.is_file()
+        assert [rule["id"] for rule in manager.load_rules()] == ["rule-1"]
 
     def test_load_rules_empty_when_no_file(self, isolated_data_root: Path) -> None:
-        """``load_rules`` returns an empty list when no rules file exists."""
+        """``load_rules`` returns an empty list when no rules file exists, and creates none."""
         manager = NotificationsManager()
         assert manager.load_rules() == []
+        assert not manager.rules_file.parent.exists()
+
+    def test_load_a_store_the_cwd_does_not_see(self, isolated_data_root: Path) -> None:
+        """A store written by a producer under the project root is the one the tab shows, cwd or not."""
+        rules_store.upsert_rule({"id": "price_x", "name": "Precio: X", "active": True, "auto_managed": True})
+
+        assert [rule["id"] for rule in NotificationsManager().load_rules()] == ["price_x"]
 
     def test_save_and_load_rule_roundtrip(self, isolated_data_root: Path) -> None:
-        """A rule written to the rules file is retrievable by the manager.
+        """A rule in the store file is read back by the manager.
 
-        ``AlertRulesRepository.save_rule`` currently references ``self.load_rules()``
-        which does not exist on the repository (only on ``NotificationsManager``),
-        so it raises and is swallowed to ``False``. We write the file directly to
-        exercise the read path that ``NotificationsManager.load_rules`` relies on.
+        The file is written directly, as a producer would, to exercise the read path
+        that ``NotificationsManager.load_rules`` relies on.
         """
         import json
 
@@ -93,8 +174,8 @@ class TestNotificationsManager:
             "conditions": [{"condition_type": "keyword_match", "value": "python"}],
             "active": True,
         }
-        # Write directly (mirrors the file contract save_rule targets).
         rules_file = isolated_data_root / "data" / "alerts" / "rules.json"
+        rules_file.parent.mkdir(parents=True)
         rules_file.write_text(json.dumps([rule]), encoding="utf-8")
 
         loaded = manager.load_rules()
@@ -173,7 +254,7 @@ class TestRenderSeverityBadge:
 
     FRESHNESS_RULE: dict[str, Any] = {
         "id": "data_freshness_t",
-        "name": "Freshness: Test",
+        "name": "Frescura: Test",
         "description": "Fuente Test sin datos desde 2026-08-26 18:00 UTC (30h)",
         "severity": "high",
         "active": True,
@@ -182,21 +263,331 @@ class TestRenderSeverityBadge:
     def test_high_severity_badge_and_message_render(self) -> None:
         """A high-severity freshness rule shows its badge and message."""
         texts = list(_iter_text(render_rules_list([self.FRESHNESS_RULE])))
-        assert "HIGH" in texts
+        assert "Alta" in texts
         assert any("Fuente Test sin datos" in t for t in texts)
         assert any("(30h)" in t for t in texts)
 
     def test_medium_severity_badge(self) -> None:
-        """A medium-severity rule renders a MEDIUM badge."""
+        """A medium-severity rule renders a Media badge."""
         rule = {**self.FRESHNESS_RULE, "severity": "medium"}
-        assert "MEDIUM" in list(_iter_text(render_rules_list([rule])))
+        assert "Media" in list(_iter_text(render_rules_list([rule])))
 
     def test_rules_without_severity_render_without_badge(self) -> None:
         """Plain user rules keep the original rendering (no severity badge)."""
         texts = list(_iter_text(render_rules_list([{"id": "r1", "name": "Plain", "active": True}])))
-        assert "HIGH" not in texts
-        assert "MEDIUM" not in texts
-        assert "Active" in texts
+        assert "Alta" not in texts
+        assert "Media" not in texts
+        assert "Activa" in texts
+
+    @pytest.mark.parametrize(("severity", "label", "color"), [("high", "Alta", "danger"), ("medium", "Media", "warning"), ("critical", "Crítica", "warning")])
+    def test_severity_is_spanish_and_keeps_its_raw_value_for_the_colour(self, severity: str, label: str, color: str) -> None:
+        """The badge reads in Spanish; the colour still follows the raw value the producer wrote."""
+        badges = [component for component in _iter_components(render_rules_list([{**self.FRESHNESS_RULE, "severity": severity}])) if type(component).__name__ == "Badge"]
+
+        assert label in [badge.children for badge in badges]
+        assert color in [badge.color for badge in badges if badge.children == label]
+
+    def test_an_unknown_severity_shows_as_written(self) -> None:
+        """A level this tab does not know is shown as the producer wrote it, upper-cased as before."""
+        assert "SEVERE" in list(_iter_text(render_rules_list([{**self.FRESHNESS_RULE, "severity": "severe"}])))
+
+
+def _iter_components(component: Any) -> Any:
+    """Yield every component in a Dash component tree, depth first."""
+    yield component
+    children = getattr(component, "children", None)
+    if isinstance(children, (list, tuple)):
+        for child in children:
+            yield from _iter_components(child)
+    elif children is not None and not isinstance(children, str):
+        yield from _iter_components(children)
+
+
+def _iter_buttons(component: Any) -> Any:
+    """Yield ``(id, label)`` for every Delete / Disable button in a Dash component tree."""
+    comp_id = getattr(component, "id", None)
+    if isinstance(comp_id, str) and comp_id.startswith(("delete-rule-", "toggle-rule-")):
+        yield comp_id, "".join(_iter_text(component))
+    children = getattr(component, "children", None)
+    if children is None:
+        return
+    if isinstance(children, (list, tuple)):
+        for child in children:
+            yield from _iter_buttons(child)
+    else:
+        yield from _iter_buttons(children)
+
+
+def _json_button_ids(node: Any) -> set[str]:
+    """Ids of the Buttons in a component tree as the endpoint serialises it."""
+    if isinstance(node, dict):
+        props = node.get("props", {})
+        own = {props["id"]} if node.get("type") == "Button" and isinstance(props.get("id"), str) else set()
+        return own | _json_button_ids(props.get("children"))
+    if isinstance(node, list):
+        return set().union(*(_json_button_ids(child) for child in node)) if node else set()
+    return set()
+
+
+class TestRenderManagedRules:
+    """A rule a producer keeps in step each cycle cannot be deleted or disabled from here (T-256).
+
+    ``rules_store.sync_price_rules`` and its siblings recreate every managed rule on each
+    cycle, so a Delete or a Disable that worked on them would be undone minutes later. The
+    tab hides both buttons on ``auto_managed`` rules and says who manages them.
+    """
+
+    @staticmethod
+    def _managed(source: str) -> dict[str, Any]:
+        rule: dict[str, Any] = {"id": f"{source}_x", "name": "Managed", "active": True, "auto_managed": True, "source": source}
+        return rule
+
+    @pytest.mark.parametrize(
+        ("source", "mark"),
+        [
+            ("price_watch", "Gestionada por Precios"),
+            ("data_freshness", "Gestionada por el vigilante de frescura"),
+            ("stack_cves", "Gestionada por Security"),
+            ("stack_eol", "Gestionada por Tech Radar"),
+        ],
+    )
+    def test_managed_rule_hides_both_buttons_and_names_its_manager(self, source: str, mark: str) -> None:
+        card = render_rules_list([self._managed(source)])
+
+        texts = list(_iter_text(card))
+        assert list(_iter_buttons(card)) == []
+        assert mark in texts
+        assert "Managed" in texts  # only the buttons go: name, created line and the other badges stay
+        assert any(text.startswith("Creada") for text in texts)
+
+    def test_managed_rule_of_an_unknown_source_is_still_marked(self) -> None:
+        card = render_rules_list([self._managed("a_producer_added_later")])
+
+        assert list(_iter_buttons(card)) == []
+        assert "Gestionada automáticamente" in list(_iter_text(card))
+
+    def test_hand_made_rule_keeps_both_buttons_and_carries_no_mark(self) -> None:
+        card = render_rules_list([{"id": "rule_1", "name": "Mine", "active": True}])
+
+        assert [button_id for button_id, _ in _iter_buttons(card)] == ["delete-rule-rule_1", "toggle-rule-rule_1"]
+        assert "Mine" in list(_iter_text(card))
+        assert not any(text.startswith("Gestionada") for text in _iter_text(card))
+
+    def test_rule_flagged_as_not_managed_keeps_both_buttons(self) -> None:
+        """Only ``auto_managed`` decides: a rule that says it is not managed keeps its buttons."""
+        rule = {"id": "rule_1", "name": "Mine", "active": True, "auto_managed": False, "source": "price_watch"}
+
+        assert len(list(_iter_buttons(render_rules_list([rule])))) == 2
+
+    def test_the_list_the_tab_fills_hides_them_too(self, isolated_data_root: Path) -> None:
+        """The rules list the callback builds when the tab opens is the one with the buttons hidden."""
+        rules_store.upsert_rule(self._managed("price_watch"))
+        rules_store.upsert_rule({"id": "rule_1", "name": "Mine", "active": True})
+
+        listed = _open_rules_list_through_the_endpoint()
+
+        assert _json_button_ids(listed) == {"delete-rule-rule_1", "toggle-rule-rule_1"}
+
+
+# What the tab said before T-248. None of it may come back on the tab, on a card, on the form or in a message.
+ENGLISH_LEFT = (
+    "Alert Rules",
+    "Create Alert Rule",
+    "Reload Rules",
+    "Cancel",
+    "Save Rule",
+    "Rule Details",
+    "Rule Name",
+    "Description",
+    "Enter rule name",
+    "Describe what this rule monitors for",
+    "Enable this rule",
+    "Basic Configuration",
+    "This is a simplified form",
+    "No alert rules",
+    "Unnamed Rule",
+    "No description",
+    "Created:",
+    "Unknown",
+    "Delete",
+    "Disable",
+    "Enable",
+    "Active",
+    "Inactive",
+    "HIGH",
+    "MEDIUM",
+    "New Alert Rule",
+    "saved successfully",
+)
+
+
+def _assert_no_english(texts: list[str]) -> None:
+    """Fail naming the first text that still carries one of the former English strings as a whole word."""
+    joined = "\n".join(texts)
+    for word in ENGLISH_LEFT:
+        assert re.search(rf"(?<![A-Za-z]){re.escape(word)}(?![a-z])", joined) is None, f"English left: {word!r} in {texts}"
+
+
+def _option_labels(component: Any) -> list[str]:
+    """Every label a Checklist or Dropdown in a tree offers."""
+    return [option["label"] for item in _iter_components(component) for option in (getattr(item, "options", None) or []) if isinstance(option, dict) and "label" in option]
+
+
+def _placeholders_and_titles(component: Any) -> list[str]:
+    """Every placeholder and title the components of a tree carry."""
+    return [value for item in _iter_components(component) for value in (getattr(item, "placeholder", None), getattr(item, "title", None)) if isinstance(value, str)]
+
+
+class TestSpanishCopy:
+    """The tab speaks Spanish (T-248). A rule is feminine: activa, creada, desactivada."""
+
+    RULES: list[dict[str, Any]] = [
+        {"id": "rule_1", "name": "Cursos de Python", "description": "Avisa de un curso de Python", "active": True, "created_at": "2026-11-25T06:10:00"},
+        {"id": "rule_2", "name": "Apagada", "active": False},
+        {"id": "price_x", "name": "Precio: teclado", "active": True, "auto_managed": True, "source": "price_watch", "severity": "medium", "created_at": "2026-11-25T06:10:00+00:00"},
+    ]
+
+    def test_tab_header_and_buttons(self) -> None:
+        tab = render_notifications_tab()
+        texts = list(_iter_text(tab))
+
+        assert "🔔 Reglas de alerta" in texts
+        assert "Crear regla de alerta" in texts
+        assert "Actualizar reglas" in texts
+        assert "Cancelar" in texts
+        assert "Guardar regla" in texts
+        _assert_no_english(texts + _placeholders_and_titles(tab))
+
+    def test_rule_cards(self) -> None:
+        cards = render_rules_list(self.RULES)
+
+        assert list(_iter_buttons(cards)) == [
+            ("delete-rule-rule_1", "Eliminar"),
+            ("toggle-rule-rule_1", "Desactivar"),
+            ("delete-rule-rule_2", "Eliminar"),
+            ("toggle-rule-rule_2", "Activar"),
+        ]
+        texts = list(_iter_text(cards))
+        assert texts.count("Activa") == 2
+        assert "Desactivada" in texts
+        assert "Media" in texts
+        assert "Creada: " in texts
+        _assert_no_english(texts + _placeholders_and_titles(cards))
+
+    def test_card_defaults(self) -> None:
+        """A rule without name, description or date reads in Spanish, not with English placeholders."""
+        texts = list(_iter_text(render_rules_list([{"id": "rule_1"}])))
+
+        assert "Regla sin nombre" in texts
+        assert "Sin descripción" in texts
+        assert texts[texts.index("Creada: ") + 1] == "sin fecha"
+        _assert_no_english(texts)
+
+    @pytest.mark.parametrize(
+        ("created_at", "shown"),
+        [
+            ("2026-11-25T06:10:00", "25 nov 2026 06:10 UTC"),  # as this tab writes it (naive UTC)
+            ("2026-11-25T06:10:00+00:00", "25 nov 2026 06:10 UTC"),  # as the producers write it
+            ("2026-11-25T07:10:00+01:00", "25 nov 2026 06:10 UTC"),  # another offset is converted
+            ("2026-01-05T00:00:00+00:00", "5 ene 2026 00:00 UTC"),  # day without a leading zero
+            ("el otro día", "el otro día"),  # not a date: shown as it comes
+        ],
+    )
+    def test_created_date_in_spanish(self, created_at: str, shown: str) -> None:
+        """«Creada» follows the dashboard's date style: day without zero, month abbreviated in lower case, UTC time."""
+        texts = list(_iter_text(render_rules_list([{"id": "rule_1", "name": "X", "created_at": created_at}])))
+
+        assert texts[texts.index("Creada: ") + 1] == shown
+
+    def test_empty_list(self) -> None:
+        texts = list(_iter_text(render_rules_list([])))
+
+        assert "Todavía no hay reglas de alerta. Pulsa «Crear regla de alerta» para crear la primera." in texts
+        _assert_no_english(texts)
+
+    def test_form(self) -> None:
+        form = render_rule_form()
+        texts = list(_iter_text(form))
+        placeholders = [item.placeholder for item in _iter_components(form) if getattr(item, "placeholder", None)]
+        options = _option_labels(form)
+
+        assert "Datos de la regla" in texts
+        assert "Nombre de la regla *" in texts
+        assert "Descripción" in texts
+        assert "Configuración básica" in texts
+        assert options == ["Activar esta regla"]
+        assert placeholders == ["Escribe el nombre de la regla", "Describe qué vigila esta regla"]
+        _assert_no_english(texts + placeholders + options)
+
+    def test_modal_header_through_the_callback(self) -> None:
+        header = _post(_app(), "rule-modal-header", "children", {"create-rule-btn": ("n_clicks", 1)})
+
+        assert list(_json_texts(header)) == ["Crear regla de alerta"]
+
+    def test_form_through_the_callback(self) -> None:
+        body = _post(_app(), "rule-modal-body", "children", {"rule-modal": ("is_open", True)})
+        texts = list(_json_texts(body))
+
+        assert "Datos de la regla" in texts
+        assert "Escribe el nombre de la regla" in texts
+        _assert_no_english(texts)
+
+    def test_the_list_the_tab_fills(self, isolated_data_root: Path) -> None:
+        for rule in self.RULES:
+            rules_store.upsert_rule(rule)
+
+        _assert_no_english(list(_json_texts(_open_rules_list_through_the_endpoint())))
+
+    # The save callback declares three State inputs: a request must carry all of them, as the browser sends them.
+    SAVE_STATE: dict[str, Any] = {"rule-name-input": ("value", ""), "rule-description-input": ("value", ""), "rule-is-active": ("value", [True])}
+
+    def _save(self, **fields: str) -> Any:
+        state = {**self.SAVE_STATE, **{key: ("value", value) for key, value in fields.items()}}
+        return _post(_app(), "rule-save-status", "children", {"rule-modal-save": ("n_clicks", 1)}, state)
+
+    def test_saved_message_and_what_reaches_the_store(self, isolated_data_root: Path) -> None:
+        status = self._save(**{"rule-name-input": "Cursos de Go", "rule-description-input": "Avisa de un curso de Go"})
+
+        assert list(_json_texts(status)) == ["Regla guardada correctamente."]
+        stored = rules_store.load_rules()
+        assert [(rule["name"], rule["description"], rule["active"]) for rule in stored] == [("Cursos de Go", "Avisa de un curso de Go", True)]
+
+    def test_saved_message_when_the_name_is_left_empty(self, isolated_data_root: Path) -> None:
+        status = self._save()
+
+        assert "Regla guardada correctamente." in list(_json_texts(status))
+        assert [rule["name"] for rule in rules_store.load_rules()] == ["Nueva regla de alerta"]
+
+    def test_message_when_the_store_refuses_the_write(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        def refuse(*args: Any, **kwargs: Any) -> None:
+            raise OSError("no space left")
+
+        monkeypatch.setattr(rules_store, "upsert_rule", refuse)
+
+        status = self._save()
+
+        assert list(_json_texts(status)) == ["Error al guardar la regla"]
+
+    def test_message_when_saving_raises(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        class Broken:
+            def save_rule(self, rule: dict[str, Any]) -> bool:
+                raise RuntimeError("boom")
+
+        monkeypatch.setattr(notifications_tab, "NotificationsManager", Broken)
+
+        status = self._save()
+
+        assert list(_json_texts(status)) == ["Error al guardar la regla: boom"]
+
+    def test_message_when_the_daily_summary_fails(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        def broken() -> None:
+            raise RuntimeError("sin eventos")
+
+        monkeypatch.setattr(notifications_tab, "build_daily_summary", broken)
+
+        summary = _post(_app(), "daily-summary-container", "children", {"daily-summary-refresh-btn": ("n_clicks", None)})
+
+        assert list(_json_texts(summary)) == ["Error al cargar el resumen diario: sin eventos"]
 
 
 def _daily_summary(groups: list[EventGroup] | None = None) -> WatcherEventsSummary:
@@ -248,17 +639,17 @@ def _iter_ids(component: Any) -> Any:
 
 
 class TestDailySummarySection:
-    """The 'Últimas 24h' resumen of watcher events (T-083)."""
+    """The 'Últimas 24 h' resumen of watcher events (T-083); in Spanish since T-248: «24 h», «vigilantes»."""
 
     def test_zero_events_renders_calm_copy(self) -> None:
         """No events render a calm muted note, not an alarm."""
         texts = list(_iter_text(render_daily_summary_section(_daily_summary(groups=[]))))
-        assert any("Sin eventos en las últimas 24h" in t for t in texts)
+        assert any("Sin eventos en las últimas 24 h. Los vigilantes publicarán aquí sus cambios." in t for t in texts)
 
     def test_headline_counts_events(self) -> None:
         """The headline states the total for the window."""
         joined = "".join(_iter_text(render_daily_summary_section(_daily_summary())))
-        assert "3 eventos en las últimas 24h" in joined
+        assert "3 eventos en las últimas 24 h" in joined
 
     def test_singular_headline(self) -> None:
         """One event reads in singular."""
@@ -271,7 +662,7 @@ class TestDailySummarySection:
             message="Nuevo curso",
         )
         joined = "".join(_iter_text(render_daily_summary_section(_daily_summary(groups=[group]))))
-        assert "1 evento en las últimas 24h" in joined
+        assert "1 evento en las últimas 24 h" in joined
 
     def test_group_rows_show_badges_message_and_relative_time(self) -> None:
         """Each group row shows watcher, type, sample message, count and 'hace Xh'."""
@@ -286,7 +677,7 @@ class TestDailySummarySection:
     def test_per_watcher_footer(self) -> None:
         """The per-watcher breakdown is surfaced as a footer."""
         texts = list(_iter_text(render_daily_summary_section(_daily_summary())))
-        assert any(t.startswith("Por watcher:") for t in texts)
+        assert any(t.startswith("Por vigilante:") for t in texts)
         assert any("courses: 2" in t for t in texts)
         assert any("data_freshness: 1" in t for t in texts)
 

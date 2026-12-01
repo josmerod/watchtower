@@ -629,6 +629,12 @@ def test_fuente_lists_every_source_with_the_count_of_what_is_still_on() -> None:
     assert ("IVAM (3)", "ivam.es") in _pairs(vet._source_options(vet._live_events(SOURCED, NOW, include_permanent=True)))
     assert vet._source_label({"source": "lesarts.com"}) == "lesarts.com"  # a record without its label: the key stands
     assert vet._source_label({"source": "lesarts.com", "metadata": {"source_label": "Palau de les Arts"}}) == "Palau de les Arts"
+
+
+def test_the_upv_agenda_is_one_source_of_the_filter() -> None:
+    """T-264: the seventeenth source appears by the label the ETL keeps for it, and its events answer the filter."""
+    upv_events = [_event("Brilla con fuerza", 2, source="calum.upv.es/cultura", metadata={"source_label": "UPV · cultura y exposiciones"})]
+    assert _pairs(vet._source_options(vet._live_events(SOURCED + upv_events, NOW))) == [("Todas las fuentes", "all"), ("IVAM (2)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example"), ("UPV · cultura y exposiciones (1)", "calum.upv.es/cultura")]
     layout = vet.render_valencia_events_tab()
     # One option per key: the label most of its records carry (one fixture record says "Ajuntament").
     assert _find(layout, vet.SOURCE_ID)["value"] == "all" and _options(layout, vet.SOURCE_ID) == [("Todas las fuentes", "all"), ("fixture (11)", "fixture")]
@@ -1283,6 +1289,48 @@ def test_the_switch_of_the_views_keeps_its_labels_on_one_line_on_a_phone() -> No
     button = re.search(r"html body \.valencia-views \.btn \{([^}]*)\}", css)
     assert group is not None and "flex-wrap: wrap" in group.group(1), "the group breaks to a second row instead of squeezing its buttons"
     assert button is not None and "white-space: nowrap" in button.group(1) and "flex: 0 0 auto" in button.group(1), "a label never breaks and a button keeps its width"
+
+
+def test_the_first_view_is_the_block_where_most_events_lie_and_the_far_ones_are_said() -> None:
+    """T-265: one event in Sagunt shrank València to a corner of the map. The view fits the block that holds most of the points — a circle around the median point
+    that holds a fixed share of them, never smaller than a couple of kilometres nor larger than the city — and the points outside stay markers, said below the map."""
+    script = MAP_JS_PATH.read_text(encoding="utf-8")
+    assert "function mainBlock()" in script and "function median(" in script and "function distanceKm(" in script
+    for constant in ("BLOCK_SHARE", "BLOCK_MIN_KM", "BLOCK_MAX_KM"):
+        assert constant in script, constant
+    assert "mainBlock()" in script.split("function fitView()")[1].split("function ")[0], "the fit is the block, not every marker"
+    outside = _find(vet.render_valencia_events_tab(), vet.MAP_OUTSIDE_ID)  # under the map, hidden until the script has something to say
+    assert outside is not None and outside["hidden"] is True
+    assert f'"{vet.MAP_OUTSIDE_ID}"' in script and "fuera de esta vista" in script and "Ver todos" in script, "the script names the element it writes and speaks Spanish"
+    fit_all = script.split("function fitAll()")[1].split("\n  function ")[0]
+    assert "userMoved = true" in fit_all, "after «Ver todos» the view is the user's"
+    assert "ALL_MIN_ZOOM" in script and "setMinZoom(" in fit_all, "«Ver todos» lowers the floor of the map when a point in another town takes a wider view (on a phone, zoom 10 shows the city alone)"
+
+
+def test_a_point_the_page_of_its_event_pinned_is_an_exact_place() -> None:
+    """T-265: the pin of the event's page (``geo_basis`` "page") is where the source says the event is: a plain marker, never dashed, never counted approximate."""
+    pinned = dict(_event("Con su pin", 7, venue="Roig Arena", metadata={"geo_basis": "page"}), lat=39.449086, lon=-0.364269)
+    (point,) = [_props(item) for item in vet.map_points([pinned])]
+    assert (point["data-basis"], point["data-where"], point["data-lat"], point["data-lon"]) == ("page", "Roig Arena", "39.449086", "-0.364269")
+    assert "aproximado" not in _texts(vet.map_caption([pinned], vet.map_points([pinned])))
+    assert 'getAttribute("data-basis") === "zone"' in MAP_JS_PATH.read_text(encoding="utf-8")  # only the centre of a zone is dashed
+
+
+def test_on_a_phone_the_popup_of_a_marker_is_narrower_than_the_map_and_gets_room() -> None:
+    """T-265: on 390 px the popup was as wide as the map (314 of 314 px) and covered it. Its width follows the width of the map, its height its height, and the map
+    makes room when it opens."""
+    script = MAP_JS_PATH.read_text(encoding="utf-8")
+    assert "function popupOptions()" in script and "map.getSize()" in script, "the popup is sized after the map, not fixed"
+    for key in ("POPUP_MAX_WIDTH", "POPUP_WIDTH_SHARE", "maxHeight", "autoPanPadding"):
+        assert key in script, key
+    assert "popupOptions()" in script.split("function addMarker(")[1].split("function ")[0], "every marker binds a popup sized after the map"
+    assert "resizePopups()" in script.split('window.addEventListener("resize"')[1], "a map that changes size sizes its popups again"
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    selector = "html body .leaflet-popup.valencia-map-popup-wrapper .leaflet-popup-content {"
+    rule = css.index(selector)
+    before = css[css.rfind("@media (max-width: 767.98px)", 0, rule) : rule]
+    assert before.count("{") == before.count("}") + 1, "the rule stands inside the block of the phone, after the rule of the map's height"
+    assert "margin: 12px 14px" in css[rule : css.index("}", rule)], "on a phone the content of the popup keeps more of its width for the text"
 
 
 def test_on_a_phone_the_label_of_the_views_stands_above_the_buttons() -> None:

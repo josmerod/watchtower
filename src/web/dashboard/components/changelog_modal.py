@@ -1,12 +1,15 @@
 """🆕 Novedades modal: versioned changelog surfaced in the dashboard header (T-089).
 
-Reads the repo-root ``changelog.json`` once per layout render and builds three
+Reads the repo-root ``changelog.json`` once per layout render and builds four
 elements meant to be splatted into the header actions area of ``app.py``:
 
 - a hidden JSON holder div (``changelog-data``) carrying the current version,
   consumed by ``assets/js/changelog_state.js`` for the auto-open logic,
 - the header 🆕 button with its unread dot (shown by JS when a new version
-  has not been seen yet), and
+  has not been seen yet),
+- the notice «Hay una versión nueva · Recargar» (``changelog-reload-button``,
+  T-238), hidden here: the same script shows it while the page in front is of
+  another build than the server, and reloads on its click — never by itself, and
 - a ``dbc.Modal`` whose content is rendered SERVER-side at layout time.
 
 The modal never self-opens from a callback (known bug class in this repo —
@@ -91,15 +94,16 @@ def _render_entries(entries: list[Any]) -> list[Any]:
 
 
 def render_changelog_elements(path: Path | None = None) -> list[Any]:
-    """Build the hidden data div, header 🆕 button and modal.
+    """Build the hidden data div, header 🆕 button, the notice of a new version and the modal.
 
     Args:
         path: Override changelog path (tests); defaults to the repo-root file.
 
     Returns:
         ``[html.Div (changelog-data), html.Button (changelog-open-button),
-        dbc.Modal (changelog-modal)]`` — or ``[]`` when no valid changelog
-        exists, so callers can splat the result unconditionally.
+        html.Button (changelog-reload-button, hidden), dbc.Modal
+        (changelog-modal)]`` — or ``[]`` when no valid changelog exists, so
+        callers can splat the result unconditionally.
     """
     data = load_changelog(path)
     if not data:
@@ -136,6 +140,17 @@ def render_changelog_elements(path: Path | None = None) -> list[Any]:
         style={"position": "relative", "line-height": "1"},
     )
 
+    # T-238: hidden until assets/js/changelog_state.js finds the page in front of another build than the server.
+    # It carries no n_clicks: the script reloads on the click, and nothing can fire it from a callback.
+    reload_notice = html.Button(
+        ["Hay una versión nueva · ", html.Strong("Recargar")],
+        id="changelog-reload-button",
+        className="btn btn-sm btn-outline-light",
+        title="Recarga la página para verla",
+        type="button",
+        style={"display": "none"},
+    )
+
     modal = dbc.Modal(
         [
             dbc.ModalHeader(
@@ -159,7 +174,7 @@ def render_changelog_elements(path: Path | None = None) -> list[Any]:
         scrollable=True,
     )
 
-    return [hidden_data, open_button, modal]
+    return [hidden_data, open_button, reload_notice, modal]
 
 
 def _next_modal_state(triggered_id: Any, open_clicks: int | None, close_clicks: int | None) -> Any:

@@ -48,6 +48,7 @@ from src.etl.news.valencia_events.geocode import GEOCODE_CACHE_FILE, Geocoder, g
 from src.etl.news.valencia_events.http import PAGE_CHANGED_REASON, PageChangedError, SourceBlockedError, blocked_hosts, pause
 from src.etl.news.valencia_events.jsonld import jsonld_offers as _jsonld_offers
 from src.etl.news.valencia_events.normalise import normalise_record
+from src.etl.news.valencia_events.pages import PAGE_CACHE_FILE, PAGES_PER_RUN, PageReader, apply_page_facts
 from src.etl.news.valencia_events.sources import SOURCE_BY_KEY, SOURCES, Source, eventbrite, meetup, visitvalencia
 from src.etl.news.valencia_events.stamps import STAMPS_FILE, Stamps, load_stamps, save_stamps, update_stamps
 from src.etl.news.valencia_events.storage import write_text_atomic
@@ -580,17 +581,27 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         # One record per event and per session
         unique_events = self._merge_events(processed_events)
 
+        # The place the listing leaves out (T-265): the page of each event that has one, read once
+        # and remembered, a limited number per run
+        pages = PageReader(self.output_dir / PAGE_CACHE_FILE, logger=self.logger, budget=PAGES_PER_RUN)
+        pages.read(unique_events)
+        pages.save()
+        unread = f", {len(pages.failed)} could not be read" if pages.failed else ""
+        self.logger.info(f"Read {pages.asked} event page(s): {pages.placed} gave a place, {pages.asked - pages.placed} named none{unread}; {len(pages)} page(s) in the cache")
+
         # Complete and convert to models, then place each record (asked once per place, cached across runs)
         geocoder = Geocoder(self.output_dir / GEOCODE_CACHE_FILE, logger=self.logger)
         models = []
         bases: Counter[str] = Counter()
         for event in unique_events:
             source = SOURCE_BY_KEY.get(str(event.get("source") or ""))
+            facts = pages.facts(event.get("url"))
+            pin = apply_page_facts(event, facts) if facts is not None else None
             try:
                 fields = normalise_record(event, now=now, stamps=stamps, source_label=source.label if source else "")
                 if event.get("metadata", {}).get("carried_over"):
                     fields["last_seen_at"] = self._carried_seen.get(fields["event_id"], fields["last_seen_at"])
-                bases[geocode_fields(fields, geocoder)] += 1
+                bases[geocode_fields(fields, geocoder, pin=pin)] += 1
                 models.append(ValenciaEvent(**fields))
             except (ValueError, TypeError) as e:
                 self.logger.error(f"Failed to create model for event: {e}")
@@ -598,7 +609,7 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         geocoder.save()
         self.logger.info(
             f"Geocoded {sum(bases.values())} events: {bases['venue']} at their venue, {bases['address']} at their address, "
-            f"{bases['zone']} at the centre of their zone, {bases['none']} without coordinates; "
+            f"{bases['page']} at the pin of their page, {bases['zone']} at the centre of their zone, {bases['none']} without coordinates; "
             f"asked Nominatim for {geocoder.asked} place(s) ({len(geocoder)} in the cache)"
         )
 

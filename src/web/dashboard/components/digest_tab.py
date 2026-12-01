@@ -196,12 +196,12 @@ def _context_row(digest: dict[str, Any]) -> dbc.Row:
             [
                 html.H4(f"{courses.get('events_last_week', 0)}", className="text-primary mb-0"),
                 html.P(f"eventos de cursos en 7 días · {courses.get('total_events', 0)} totales", className="text-muted small mb-0"),
-                html.Small(f"Último check: {_fmt_dt(courses.get('last_check'))}", className="text-muted"),
+                html.Small(f"Última comprobación: {_fmt_dt(courses.get('last_check'))}", className="text-muted"),
             ],
             className="p-3",
         )
         if courses
-        else html.P("Watcher de cursos sin datos.", className="text-muted mb-0 p-3")
+        else html.P("Vigilante de cursos sin datos.", className="text-muted mb-0 p-3")
     )
 
     fresh_body = (
@@ -220,12 +220,12 @@ def _context_row(digest: dict[str, Any]) -> dbc.Row:
             className="p-3",
         )
         if freshness
-        else html.P("Watcher de frescura sin datos.", className="text-muted mb-0 p-3")
+        else html.P("Vigilante de frescura sin datos.", className="text-muted mb-0 p-3")
     )
 
     return dbc.Row(
         [
-            dbc.Col(_card("🎓 Cursos (watcher)", courses_body), xs=12, lg=6, className="mb-3"),
+            dbc.Col(_card("🎓 Cursos (vigilante)", courses_body), xs=12, lg=6, className="mb-3"),
             dbc.Col(_card("🩺 Frescura de datos", fresh_body), xs=12, lg=6, className="mb-3"),
         ],
         className="g-3",

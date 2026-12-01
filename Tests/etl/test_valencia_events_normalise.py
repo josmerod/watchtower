@@ -17,6 +17,7 @@ import pytest
 from src.etl.news.valencia_events import categories, dates, zones
 from src.etl.news.valencia_events.categories import CATEGORIES, infer_category, normalise_category
 from src.etl.news.valencia_events.normalise import event_id, event_moments, normalise_record, parse_price, plain_description
+from src.etl.news.valencia_events.sources import upv
 from src.etl.news.valencia_events.stamps import RETENTION_DAYS, load_stamps, save_stamps, update_stamps
 from src.etl.news.valencia_events.storage import write_text_atomic
 
@@ -284,6 +285,28 @@ def test_every_category_pattern_is_accent_free():
         assert categories.fold(pattern) == pattern
 
 
+def test_the_category_of_the_event_page_decides_only_a_record_that_would_be_otro():
+    """T-262, measured on the real records of 2026-12-01: the terms of the page («Categoría») applied to every record moved 106 of 302,
+    many for the worse (a musical from teatro to música, a film cycle from cine to teatro); applied to the 19 that were "otro", 18 moved,
+    all for the better."""
+    assert categories.category_from_page(("exposición", "en familia")) == "arte"  # the first term the map knows, in the order of the page
+    assert categories.category_from_page(("música", "espectáculo")) == "música"
+    assert categories.category_from_page(("Salud y bienestar",)) == "" and categories.category_from_page(()) == ""  # a term that says nothing for the vocabulary
+    etno = _normalise(title="Disfruta de la programación de otoño e invierno de L'ETNO", metadata={"page_categories": ["exposición", "en familia"]})
+    assert (etno["category"], etno["metadata"]["category_basis"]) == ("arte", "page")
+    concert = _normalise(title="Concierto de Bunbury en València", metadata={"page_categories": ["exposición"]})
+    assert (concert["category"], "category_basis" in concert["metadata"]) == ("música", False)  # the words of the title win
+    arts = _normalise(title="Nada", metadata={"page_categories": ["exposición"], "default_category": "música"})
+    assert (arts["category"], "category_basis" in arts["metadata"]) == ("música", False)  # the default of a source wins too
+    spa = _normalise(title="Los mejores spas de València", metadata={"page_categories": ["Salud y bienestar"]})
+    assert (spa["category"], "category_basis" in spa["metadata"]) == ("otro", False)
+
+
+def test_every_term_of_an_event_page_is_accent_free():
+    for term in categories.PAGE_TERMS:
+        assert categories.fold(term) == term
+
+
 # --- where: the zone is read from tables, never guessed ---------------------------------------------
 
 
@@ -308,6 +331,7 @@ def test_every_category_pattern_is_accent_free():
         ({"venue": "16 Toneladas"}, "Campanar"),  # Carrer de Ricard Micó, 3, as Nominatim named it on 2026-12-01
         ({"venue": "Palau de la Música"}, "El Pla del Real"),
         ({"venue": "Loco Club"}, "Extramurs"),
+        ({"venue": "Casa del Estudiante"}, "Algirós"),  # the hall of the UPV, on the campus of Vera as Nominatim places it
         ({"city": "Alcoi"}, "Alcoi"),
         ({"city": "Paterna"}, "Paterna"),
         ({"city": "València", "address": "Calle Desconocida 5"}, ""),  # Valencia itself is no zone
@@ -356,6 +380,19 @@ def test_a_venue_the_title_names_places_the_event_and_says_so():
 )
 def test_venues_named_in_a_title(title, expected):
     assert zones.venue_in_title(title) == expected
+
+
+def test_an_event_of_the_upv_feed_is_dated_placed_and_arts_by_default():
+    """T-264: the records of the feed (the fixture of 2026-12-01) through the normaliser: the block gives real moments, the venue gives the zone,
+    and a record whose words say nothing else is ``arte`` (the theme of the feed); the words win otherwise."""
+    span, day = (normalise_record(record, now=NOW, stamps={}, source_label=upv.LABEL) for record in upv.parse((Path(__file__).parent / "fixtures" / "valencia_events" / "upv_culture.xml").read_bytes()))
+    assert (span["source"], span["metadata"]["source_label"]) == (upv.SOURCE, upv.LABEL)  # the tab names the source by this label
+    assert (span["zone"], span["venue"], span["city"]) == ("Algirós", "Casa del Estudiante", "València")
+    assert (span["category"], "category_basis" in span["metadata"]) == ("arte", False)  # the default of the source, not a word of the title
+    assert (span["all_day"], span["start_at"], span["end_at"], span["start_local"], span["end_local"]) == (True, "2026-11-16T00:00:00+01:00", "2026-11-19T00:00:00+01:00", "lun 16/11/2026", "mié 18/11/2026")
+    assert (day["all_day"], day["start_at"], day["end_at"], day["start_local"]) == (False, "2026-11-09T17:31:00+01:00", "", "lun 09/11/2026 · 17:31")
+    concert = normalise_record({"title": "Concierto de la coral de la UPV", "source": upv.SOURCE, "url": "https://calum.upv.es/concierto-de-la-coral/", "start_date": "2026-12-10", "date_text": "10 de diciembre de 2026", "metadata": {"default_category": "arte"}}, now=NOW, stamps={})
+    assert concert["category"] == "música"  # a word of the title wins over the theme of the feed
 
 
 # --- identity and first detection ------------------------------------------------------------------

@@ -52,7 +52,15 @@ def test_docs_page_renders():
     response = dashboard_app.server.test_client().get("/docs")
 
     assert response.status_code == 200
-    assert "Core API routes" in response.get_data(as_text=True)
+    assert "Rutas principales de la API" in response.get_data(as_text=True)  # in Spanish since T-248
+    assert 'lang="es"' in response.get_data(as_text=True)
+
+
+def test_dashboard_page_declares_its_language():
+    """T-248: the dashboard speaks Spanish (T-233); its page says so, as the docs page does, for screen readers and browsers."""
+    page = dashboard_app.server.test_client().get("/").get_data(as_text=True)
+
+    assert '<html lang="es">' in page
 
 
 def test_table_lists_routes():

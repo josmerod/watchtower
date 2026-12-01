@@ -74,6 +74,7 @@ CONTROLLERS = [
     f"{GLOBAL}-page-info.children",
     "coursera-pagination-info.children",
     "udemy-pagination-info.children",
+    "linkedin-learning-page-info.children",
     f"{CERTS_TABLE}.children",
     f"{APPLIED_TABLE}.children",
     "aws-skills-page-info.children",
@@ -281,16 +282,17 @@ def test_the_layout_holds_shells_and_activation_stores_but_no_table(monkeypatch)
     _, layout = _app(monkeypatch)
 
     assert not [node for node in _walk(layout) if isinstance(node, dbc.Table)]
-    containers = [f"{prefix}-table-container" for prefix in ("coursera", "udemy", "aws-skills", "gcp-skills")] + [CERTS_TABLE, APPLIED_TABLE, f"{GLOBAL}-results"]
+    containers = [f"{prefix}-table-container" for prefix in ("coursera", "udemy", "linkedin-learning", "aws-skills", "gcp-skills")] + [CERTS_TABLE, APPLIED_TABLE, f"{GLOBAL}-results"]
     for container_id in containers:
         assert _texts(_by_id(layout, container_id)[0].children) == ["Cargando…"], container_id
 
     stores = {node.id: node for node in _walk(layout) if isinstance(node, dcc.Store)}
     prefixes = [prefix for _, prefix in courses_tab.COURSES_SUBTABS]
-    assert set(stores) == {f"{prefix}-activate" for prefix in prefixes} | {"courses-global-page", "coursera-page", "udemy-page", "aws-skills-page", "gcp-skills-page"}
+    page_stores = ["courses-global-page", "coursera-page", "udemy-page", "linkedin-learning-page", "aws-skills-page", "gcp-skills-page"]
+    assert set(stores) == {f"{prefix}-activate" for prefix in prefixes} | set(page_stores)
     assert all(stores[f"{prefix}-activate"].data == 0 for prefix in prefixes)  # nothing is activated before the dispatcher runs
     # A page store is empty until its controller has built a page: that is how a controller knows it has not run yet.
-    assert all(getattr(stores[page_id], "data", None) is None for page_id in ("courses-global-page", "coursera-page", "udemy-page", "aws-skills-page", "gcp-skills-page"))
+    assert all(getattr(stores[page_id], "data", None) is None for page_id in page_stores)
 
 
 def test_a_subtab_without_data_says_so_and_keeps_its_shell_hidden(monkeypatch):
@@ -299,13 +301,13 @@ def test_a_subtab_without_data_says_so_and_keeps_its_shell_hidden(monkeypatch):
 
     (udemy_tab,) = [node for node in _walk(layout) if isinstance(node, dbc.Tab) and node.tab_id == "tab-udemy"]
     message, hidden = udemy_tab.children.children
-    assert "No Udemy courses data currently available (file might be empty)." in message.children
+    assert "Sin cursos de Udemy todavía (el archivo puede estar vacío)." in message.children
     assert hidden.hidden is True
     assert {"udemy-table-container", "udemy-search-input", "udemy-page", "udemy-activate", "udemy-page-input", "udemy-next-btn", "udemy-pagination-info"} <= _ids(hidden)
 
     # Opened all the same, its controller answers an empty state into the hidden container
     page = _fire(app, "udemy-pagination-info.children", activate=1)
-    assert _text(page["udemy-table-container.children"]) == "No Udemy courses match your filters."
+    assert _text(page["udemy-table-container.children"]) == "Sin resultados."
 
 
 def test_a_catalog_that_failed_to_load_says_so_and_keeps_its_shell_hidden(monkeypatch):
@@ -315,7 +317,7 @@ def test_a_catalog_that_failed_to_load_says_so_and_keeps_its_shell_hidden(monkey
     (coursera_tab,) = [node for node in _walk(courses_tab.render_courses_tab()) if isinstance(node, dbc.Tab) and node.tab_id == "tab-coursera"]
 
     message, hidden = coursera_tab.children.children
-    assert message.color == "danger" and "failed to load" in message.children
+    assert message.color == "danger" and "No se pudieron cargar los cursos de Coursera. Revisa los logs." in message.children
     assert hidden.hidden is True and "coursera-table-container" in _ids(hidden)
 
 
@@ -324,7 +326,7 @@ def test_search_boxes_wait_for_a_pause_in_typing(monkeypatch):
     _, layout = _app(monkeypatch)
     boxes = {node.id for node in _walk(layout) if isinstance(node, dbc.Input) and node.id.endswith("search-input")} | {"courses-global-search"}
 
-    assert boxes == {"courses-global-search", "coursera-search-input", "udemy-search-input", CERTS, APPLIED, "aws-skills-search-input", "gcp-skills-search-input"}
+    assert boxes == {"courses-global-search", "coursera-search-input", "udemy-search-input", "linkedin-learning-search-input", CERTS, APPLIED, "aws-skills-search-input", "gcp-skills-search-input"}
     assert all(node.debounce == courses_tab.SEARCH_DEBOUNCE_MS for node in _walk(layout) if isinstance(node, dbc.Input) and node.id in boxes)
 
 
@@ -375,7 +377,7 @@ def test_activation_builds_the_first_page_of_each_subtab(monkeypatch):
     page = _fire(app, "coursera-pagination-info.children", activate=1)
     assert page["coursera-page.data"] == 1
     assert _rows(page["coursera-table-container.children"]) == courses_tab.PAGE_SIZE
-    assert _text(page["coursera-pagination-info.children"]) == f"Showing 1-{courses_tab.PAGE_SIZE} of {COURSERA_ROWS} courses"
+    assert _text(page["coursera-pagination-info.children"]) == f"Mostrando 1–{courses_tab.PAGE_SIZE} de {COURSERA_ROWS} cursos"
     assert page["coursera-total-pages.children"] == "8" and page["coursera-page-input.max"] == 8
     assert page["coursera-prev-btn.disabled"] is True and page["coursera-next-btn.disabled"] is False
 
@@ -446,7 +448,7 @@ def test_ms_subtabs_hide_retired_credentials_until_asked_for(monkeypatch):
     applied_marker = f"{APPLIED_TABLE}.children"
     built = _fire(app, applied_marker, {APPLIED: "AI-ENGINEER", f"{APPLIED}-retired": False}, activate=1)
     text = _text(built[applied_marker])
-    assert "Develop AI agents on Azure" in text and "Artificial Intelligence" in text and "AI Engineer" in text
+    assert "Develop AI agents on Azure" in text and "Artificial Intelligence" in text and "Ingeniero de IA" in text
 
 
 def test_the_ms_toggles_count_the_retired_credentials_of_their_own_kind(monkeypatch):

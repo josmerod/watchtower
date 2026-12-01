@@ -48,7 +48,10 @@ def _render(module_name: str, function_name: str):
     return renderer()
 
 
-EMPTY_STATE_MARKERS = ("No 4chan Data", "No game data", "All game data files are missing", "No videos", "wt-icon-video-off", "Could not load", "failed to load", "No data")
+# The empty states of the tabs still in English there; the games tab says «Faltan todos los archivos» since wave 7 (next tuple).
+EMPTY_STATE_MARKERS = ("No 4chan Data", "No videos", "wt-icon-video-off", "Could not load", "failed to load", "No data")
+# The same empty states in the tabs translated to Spanish (wave 7): 4chan says «Sin datos de 4chan».
+EMPTY_STATE_MARKERS_ES = ("No se pudo cargar", "No se pudieron cargar", "Faltan todos los archivos", "Sin datos de 4chan")
 
 
 @pytest.mark.parametrize("module_name,function_name,expected_fragments", RENDERERS, ids=[m for m, _, _ in RENDERERS])
@@ -61,7 +64,7 @@ def test_tab_renders(module_name, function_name, expected_fragments):
     layout = _render(module_name, function_name)
     assert layout is not None
     rendered = str(layout)
-    if any(marker in rendered for marker in EMPTY_STATE_MARKERS) and not any(f in rendered for f in expected_fragments):
+    if any(marker in rendered for marker in EMPTY_STATE_MARKERS + EMPTY_STATE_MARKERS_ES) and not any(f in rendered for f in expected_fragments):
         pytest.skip("no local data for this component — empty state rendered")
     for fragment in expected_fragments:
         assert fragment in rendered, f"{module_name}.{function_name} missing '{fragment}'"
