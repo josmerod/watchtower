@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import Any, cast
 
 import dash_bootstrap_components as dbc
-import pandas as pd
 from dash import Input, Output, dcc, html
 
 # dash_table's package __init__ is untyped ("# type: ignore"); the concrete
 # module carries the real stubs, so import DataTable from there.
 from dash.dash_table.DataTable import DataTable
+from dash.dash_table.Format import Format, Group, Scheme
 
 # Import repository pattern (NEW)
 from src.etl.fourchan.fourchan_generals_etl import DEFAULT_BOARDS
@@ -93,23 +93,65 @@ def load_4chan_data() -> list[dict[str, Any]]:
         return []
 
 
+# What each board is about, in the dashboard's language. The list of boards lives in the ETL module; a board
+# missing here (one added there later) shows what that module says, in English, after its dash.
+BOARD_DESCRIPTIONS_ES = {
+    "g": "Tecnología: hardware, software y programación",
+    "vg": "Hilos General de videojuegos: un hilo por juego",
+    "t": "Torrents y tecnología: compartición de archivos y técnica",
+    "pol": "Politically Incorrect: noticias y política",
+    "biz": "Negocios y finanzas: mercados, cripto y emprendimiento",
+    "sci": "Ciencia y matemáticas: investigación y estudio",
+    "tv": "Televisión y cine: series y películas",
+    "fit": "Fitness: entrenamiento y salud",
+    "mu": "Música: artistas, géneros y producción",
+    "v": "Videojuegos: conversación sobre juegos",
+    "k": "Armas: armas de fuego y material militar",
+    "o": "Automoción: coches y motos",
+    "diy": "Bricolaje: mejoras del hogar y proyectos maker",
+    "his": "Historia y humanidades: debate histórico",
+    "int": "Internacional: hilos General por país o cultura",
+}
+
+# The columns of a board's table: the ids are internal, the names are what the reader sees.
+COLUMN_NAMES = {
+    "activity": "Actividad (respuestas/h)",
+    "modified": "Última modificación",
+    "preview": "Vista previa del hilo",
+    "link": "Enlace al hilo",
+}
+PREVIEW_CHARS = 120
+MISSING = "—"
+
+
 def get_board_description(board: str) -> str:
-    """Get a description for a board (canonical list lives in the ETL module)."""
-    return DEFAULT_BOARDS.get(board, f"Board /{board}/")
+    """What a board is about: in Spanish when the board is known, else the ETL's description after its dash."""
+    spanish = BOARD_DESCRIPTIONS_ES.get(board)
+    if spanish:
+        return spanish
+    english = DEFAULT_BOARDS.get(board, f"Board /{board}/")
+    return english.split(" - ")[1] if " - " in english else english
 
 
-def _relative_date(unix_ts) -> str:
-    """Format a unix timestamp as a short relative date ('3h', '2d', '45m')."""
+def _count(n: int, singular: str, plural: str) -> str:
+    """«1 hilo», «4 hilos»."""
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def _relative_date(unix_ts: Any) -> str:
+    """Format a unix timestamp as a short relative time («ahora», «45 min», «3 h», «2 d»); «—» without a value."""
+    if unix_ts is None or unix_ts == "":
+        return MISSING
     try:
         delta = datetime.now() - datetime.fromtimestamp(int(unix_ts))
         seconds = int(delta.total_seconds())
         if seconds < 0:
-            return "now"
+            return "ahora"
         if seconds < 3600:
-            return f"{max(1, seconds // 60)}m"
+            return f"{max(1, seconds // 60)} min"
         if seconds < 86400:
-            return f"{seconds // 3600}h"
-        return f"{seconds // 86400}d"
+            return f"{seconds // 3600} h"
+        return f"{seconds // 86400} d"
     except (ValueError, TypeError, OSError):
         return str(unix_ts)
 
@@ -124,62 +166,60 @@ def _activity_score(thread: dict[str, Any]) -> float:
         return 0.0
 
 
+def _fmt_activity(value: float) -> str:
+    """An activity score with a comma decimal («0,30»), the way the table's numeric column shows it."""
+    return f"{value:.2f}".replace(".", ",")
+
+
+def _op_text(thread: dict[str, Any]) -> str:
+    return "" if thread.get("comment") is None else str(thread["comment"])
+
+
+def _op_preview(op_text: str) -> str:
+    """The first characters of the OP, an ellipsis when there is more (the tooltip holds it all)."""
+    if not op_text:
+        return MISSING
+    return f"{op_text[:PREVIEW_CHARS]}…" if len(op_text) > PREVIEW_CHARS else op_text
+
+
 def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
     """Create a table for a specific board's threads"""
     try:
         if not threads:
-            return dbc.Alert(
-                f"No active General threads detected for /{board}/ ({get_board_description(board).split(' - ')[1] if ' - ' in get_board_description(board) else 'this board'}).",
-                color="info",
-                className="alert-info",
+            return dbc.Alert(f"No se ha detectado ningún hilo General activo en /{board}/ ({get_board_description(board)}).", color="info", className="alert-info")
+
+        # Activity score column (replies/hour, spec FA4): the most active thread first
+        scored = sorted((dict(thread, activity=_activity_score(thread)) for thread in threads), key=lambda thread: thread["activity"], reverse=True)
+        rows: list[dict[str, Any]] = []
+        tooltips: list[dict[str, dict[str, str]]] = []
+        for thread in scored:
+            op_text = _op_text(thread)
+            url = str(thread.get("url") or "")
+            rows.append(
+                {
+                    "activity": thread["activity"],
+                    "modified": _relative_date(thread.get("last_modified")),
+                    "preview": _op_preview(op_text),
+                    "link": f"[Ver hilo]({url})",
+                }
             )
+            # The tooltip of the preview is the whole OP; the others say what the cell already says.
+            tooltips.append({"activity": {"value": _fmt_activity(thread["activity"])}, "modified": {"value": rows[-1]["modified"]}, "preview": {"value": op_text, "type": "markdown"}, "link": {"value": url}})
 
-        # Prepare data for dash_table
-        df = pd.DataFrame(threads)
-
-        # Activity score column (replies/hour, spec FA4)
-        if "replies" in df.columns:
-            df["Activity"] = df.apply(lambda row: _activity_score(row.to_dict()), axis=1)
-            # pandas stubs type to_dict("records") keys as Hashable; DataFrame columns are str here
-            threads = cast("list[dict[str, Any]]", df.to_dict("records"))
-            threads.sort(key=_activity_score, reverse=True)
-            df = pd.DataFrame(threads)
-
-        # Select and rename columns for display
-        display_columns = ["subject", "replies", "images", "last_modified", "comment", "url", "Activity"]
-        display_columns = [c for c in display_columns if c in df.columns]
-        display_df = df[display_columns].copy()
-
-        # Format the data
-        display_df["url"] = display_df["url"].apply(lambda x: f"[View Thread]({x})")
-        if "last_modified" in display_df.columns:
-            display_df["Last Modified"] = display_df["last_modified"].apply(_relative_date)
-        if "comment" in display_df.columns:
-            # OP preview in the table + full text in the tooltip
-            display_df["OP"] = display_df["comment"].apply(lambda c: f"{str(c)[:120]}…" if len(str(c)) > 120 else str(c))
-        drop = [c for c in ("last_modified", "comment", "subject", "replies", "images") if c in display_df.columns]
-        display_df = display_df.drop(columns=drop)
-
-        display_df.columns = [
-            {
-                "url": "Thread URL",
-                "OP": "OP (preview)",
-                "Last Modified": "Last Modified",
-                "Activity": "Activity (replies/h)",
-            }.get(col, col)
-            for col in display_df.columns
-        ]
-        # Stable column order
-        order = ["Subject", "Replies", "Images", "Activity (replies/h)", "Last Modified", "OP (preview)", "Thread URL"]
-        display_df = display_df[[c for c in order if c in display_df.columns]]
+        # The score stays a number (so the column sorts and the colours below apply) and shows a comma decimal.
+        activity_format = Format(precision=2, scheme=Scheme.fixed, group=Group.no, decimal_delimiter=",")
 
         # Create table with dark theme styling
         table = DataTable(
             id=f"4chan-table-{board}",
-            # pandas stubs type to_dict("records") keys as Hashable; column labels are str here
-            data=cast("list[dict[str | float | int, Any]]", display_df.to_dict("records")),
-            # "text" is not in the stub's presentation literals; Dash's frontend treats it as the default text rendering
-            columns=[{"name": col, "id": col, "type": "numeric" if col in ("Replies", "Images") else "text", "presentation": "markdown" if col == "Thread URL" else "text"} for col in display_df.columns],  # type: ignore[typeddict-item]
+            # The stubs type the rows with a wider key than str: hence the casts, as the table always took them
+            data=cast("list[dict[str | float | int, Any]]", rows),
+            columns=[
+                {"name": COLUMN_NAMES["activity"], "id": "activity", "type": "numeric", "format": activity_format.to_plotly_json()},
+                {"name": COLUMN_NAMES["modified"], "id": "modified", "type": "text"},
+                {"name": COLUMN_NAMES["preview"], "id": "preview", "type": "text"},
+                {"name": COLUMN_NAMES["link"], "id": "link", "type": "text", "presentation": "markdown"},
+            ],
             style_cell={
                 "textAlign": "left",
                 "padding": "12px 16px",
@@ -212,16 +252,22 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
                     "color": "#1E1E2E",
                 },
                 # Activity color coding (spec FA4)
-                {"if": {"filter_query": "{Activity (replies/h)} >= 20", "column_id": "Activity (replies/h)"}, "backgroundColor": "#1B4332", "color": "#95D5B2", "fontWeight": "600"},  # type: ignore[typeddict-unknown-key]
-                {"if": {"filter_query": "{Activity (replies/h)} >= 5 && {Activity (replies/h)} < 20", "column_id": "Activity (replies/h)"}, "backgroundColor": "#4A4E2B", "color": "#D8E48B"},  # type: ignore[typeddict-unknown-key]
+                {"if": {"filter_query": "{activity} >= 20", "column_id": "activity"}, "backgroundColor": "#1B4332", "color": "#95D5B2", "fontWeight": "600"},  # type: ignore[typeddict-unknown-key]
+                {"if": {"filter_query": "{activity} >= 5 && {activity} < 20", "column_id": "activity"}, "backgroundColor": "#4A4E2B", "color": "#D8E48B"},  # type: ignore[typeddict-unknown-key]
             ],
+            # The preview wraps, against the table's own stylesheet, which keeps every cell on one line: a one-line preview is a floor
+            # of 799 px, and with these headers (143 px wider than the English ones) the table measured 1369 px on a 1366 px page,
+            # the link column past the edge. Wrapping, it measures 1228 px in a 1231 px container. The floor keeps a phone's rows
+            # at four lines (113 px wide without it, ten lines). Measured in the browser; the whole OP is in the tooltip of the cell.
+            style_cell_conditional=[{"if": {"column_id": "preview"}, "whiteSpace": "normal", "minWidth": "240px"}],  # type: ignore[typeddict-unknown-key]
             sort_action="native",
-            sort_by=[{"column_id": "Activity (replies/h)", "direction": "desc"}] if "Activity (replies/h)" in display_df.columns else None,
+            sort_by=[{"column_id": "activity", "direction": "desc"}],
             filter_action="native",
+            filter_options={"placeholder_text": "Filtrar…"},  # the table's own placeholder is English
             page_action="native",
             page_current=0,
             page_size=10,
-            tooltip_data=[{column: {"value": str(value), "type": "markdown"} for column, value in row.items()} for row in display_df.to_dict("records")],
+            tooltip_data=cast("list[dict[str | float | int, Any]]", tooltips),
             css=[
                 {
                     "selector": ".dash-table-tooltip",
@@ -230,12 +276,11 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
             ],
         )
 
-        board_desc = get_board_description(board)
         return html.Div(
             [
-                html.H5(f"/{board}/ – {len(threads)} General threads", className="mb-2"),
+                html.H5(f"/{board}/ – {_count(len(scored), 'hilo', 'hilos')} General", className="mb-2"),
                 html.P(
-                    board_desc.split(" - ")[1] if " - " in board_desc else board_desc,
+                    get_board_description(board),
                     className="text-muted mb-3",
                     style={"fontSize": "0.9em"},
                 ),
@@ -246,7 +291,7 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
     except Exception as e:
         logger.error(f"Error creating board table for {board}: {e}")
         return dbc.Alert(
-            f"Error loading data for board /{board}/: {e!s}",
+            f"Error al crear la tabla del board /{board}/: {e!s}",
             color="danger",
             className="alert-danger",
         )
@@ -262,10 +307,10 @@ def render_fourchan_tab() -> html.Div:
                 [
                     dbc.Alert(
                         [
-                            html.H4("No 4chan Data Available", className="alert-heading"),
-                            html.P("No 4chan generals data found. Please run the FourChanGeneralsETL to generate the latest snapshot."),
+                            html.H4("Sin datos de 4chan todavía.", className="alert-heading"),
+                            html.P("No se han encontrado hilos General de 4chan. Ejecuta FourChanGeneralsETL para generar la última instantánea."),
                             html.Hr(),
-                            html.P(f"Expected data location: {DATA_FILE}", className="mb-0"),
+                            html.P(f"Ubicación esperada de los datos: {DATA_FILE}", className="mb-0"),
                         ],
                         color="warning",
                         className="alert-warning",
@@ -309,13 +354,13 @@ def render_fourchan_tab() -> html.Div:
                         dbc.Col(
                             [
                                 html.H2(
-                                    "📑 4chan – Active *General* Threads",
+                                    ["📑 4chan – Hilos ", html.Em("General"), " activos"],
                                     className="mb-3",
                                 ),
                                 html.P(
                                     [
-                                        f"Displaying {len(data)} active general threads across {len(boards)} boards. ",
-                                        "Boards are sorted by activity level (most active first).",
+                                        f"Mostrando {_count(len(data), 'hilo General activo', 'hilos General activos')} en {_count(len(boards), 'board', 'boards')}. ",
+                                        "Los boards van ordenados por nivel de actividad (los más activos primero).",
                                     ],
                                     className="text-muted",
                                 ),
@@ -324,11 +369,12 @@ def render_fourchan_tab() -> html.Div:
                     ],
                     className="mb-4",
                 ),
-                # Cross-board global search (spec FA1)
-                dcc.Input(
+                # Cross-board global search (spec FA1). dbc.Input is the <input> itself: dcc.Input puts the class on a
+                # wrapper and leaves a 211 px box inside it, which cut the placeholder after «boa».
+                dbc.Input(
                     id="4chan-global-search",
                     type="text",
-                    placeholder="🔎 Buscar en todos los boards (subject + OP)… ej. /dpt/, rust, homelab",
+                    placeholder="🔎 Buscar en todos los boards… (ej. /dpt/, rust, homelab)",
                     debounce=True,
                     className="form-control mb-2",
                 ),
@@ -354,7 +400,7 @@ def render_fourchan_tab() -> html.Div:
         return html.Div(
             [
                 dbc.Alert(
-                    f"Error loading 4chan generals tab: {e!s}",
+                    f"Error al cargar la pestaña de 4chan: {e!s}",
                     color="danger",
                     className="alert-danger",
                 )
@@ -382,28 +428,28 @@ def register_fourchan_callbacks(app):
             data = load_4chan_data()
             matches = [t for t in data if term in str(t.get("subject") or "").lower() or term in str(t.get("comment") or "").lower()]
             if not matches:
-                return dbc.Alert(f"Sin resultados para '{search_term}' en ningún board.", color="info")
+                return dbc.Alert(f"Sin resultados para «{search_term}» en ningún board.", color="info")
 
             matches.sort(key=_activity_score, reverse=True)
             columns = [
                 {"header": "Board", "cell": lambda t: dbc.Badge(f"/{t.get('board', '?')}/", color="secondary")},
                 {
-                    "header": "Subject",
+                    "header": "Título",
                     "cell": lambda t: html.A(
-                        str(t.get("subject") or "(sin subject)")[:100],
+                        str(t.get("subject") or "(sin título)")[:100],
                         href=t.get("url"),
                         target="_blank",
                         className="text-decoration-none",
                     ),
                 },
-                {"header": "Activity/h", "cell": lambda t: _activity_score(t)},
-                {"header": "Replies", "cell": lambda t: t.get("replies", 0)},
-                {"header": "Last Modified", "cell": lambda t: _relative_date(t.get("last_modified"))},
+                {"header": "Actividad (respuestas/h)", "cell": lambda t: _fmt_activity(_activity_score(t))},
+                {"header": "Respuestas", "cell": lambda t: t.get("replies", 0)},
+                {"header": "Última modificación", "cell": lambda t: _relative_date(t.get("last_modified"))},
             ]
             board_count = len({t.get("board") for t in matches})
             return html.Div(
                 [
-                    dbc.Alert(f"🔎 {len(matches)} threads en {board_count} boards para '{search_term}'", color="success", className="mb-2"),
+                    dbc.Alert(f"🔎 {_count(len(matches), 'hilo', 'hilos')} en {_count(board_count, 'board', 'boards')} para «{search_term}»", color="success", className="mb-2"),
                     render_items_table(matches[:50], columns, empty_message="Sin resultados.", wrap_scroll=False),
                 ]
             )

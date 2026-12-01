@@ -88,10 +88,11 @@ def test_the_charts_still_draw_their_data():
     """Taking the title out took nothing else: axes are named and the traces are there."""
     trends, errors = tab.create_time_series_chart(_runs()), tab.create_error_chart({"news": 3, "etl": 1})
 
-    assert [trace.name for trace in trends.data] == ["Runs", "Errors", "Avg duration (s)"]
-    assert trends.layout.yaxis.title.text == "Runs / Errors" and trends.layout.yaxis2.title.text == "Avg duration (s)"
+    assert [trace.name for trace in trends.data] == ["Ejecuciones", "Errores", "Duración media (s)"]
+    assert trends.layout.xaxis.title.text == "Fecha"
+    assert trends.layout.yaxis.title.text == "Ejecuciones / errores" and trends.layout.yaxis2.title.text == "Duración media (s)"
     assert list(errors.data[0].x) == ["news", "etl"] and list(errors.data[0].y) == [3, 1]
-    assert errors.layout.yaxis.title.text == "Error Count"
+    assert errors.layout.xaxis.title.text == "Fuente ETL" and errors.layout.yaxis.title.text == "Errores"
 
 
 # --- The cards name them ---
@@ -102,8 +103,8 @@ def test_each_chart_is_named_by_the_header_of_its_card():
     """The header of each chart's card holds a title, and comes before the graph."""
     layout = tab.render_metrics_tab()
 
-    assert "ETL Performance Trends" in _card_header_of(layout, TRENDS)
-    assert "Error Distribution" in _card_header_of(layout, ERRORS)
+    assert "Rendimiento de los ETL" in _card_header_of(layout, TRENDS)
+    assert "Distribución de errores" in _card_header_of(layout, ERRORS)
 
 
 @pytest.mark.usefixtures("no_data_root")
@@ -111,9 +112,9 @@ def test_the_headers_keep_what_the_figure_titles_said():
     """The period each chart covers was in the figure titles: it moved to the headers, word for word."""
     layout = tab.render_metrics_tab()
 
-    assert "Last 7 Days" in _card_header_of(layout, TRENDS)
+    assert "últimos 7 días" in _card_header_of(layout, TRENDS)
     error_header = _card_header_of(layout, ERRORS)
-    assert "Error count by source, last 24 hours" in error_header  # was "Error Count by Source (Last 24 Hours)" inside the figure
+    assert "Errores por fuente en las últimas 24 h" in error_header  # was "Error Count by Source (Last 24 Hours)" inside the figure
 
 
 @pytest.mark.usefixtures("no_data_root")
@@ -123,7 +124,7 @@ def test_the_error_chart_header_has_a_title_and_a_line_under_it():
     title, line = header.children
 
     assert isinstance(title, html.H5) and isinstance(line, html.Small)
-    assert "Error count by source, last 24 hours" in _texts(line)
+    assert "Errores por fuente en las últimas 24 h" in _texts(line)
 
 
 @pytest.mark.usefixtures("no_data_root")

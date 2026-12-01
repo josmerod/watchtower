@@ -78,12 +78,21 @@ def _fmt_usd(value: Any, compact: bool = True) -> str:
     return f"${amount:,.2f}"
 
 
+def _spanish_separators(text: str) -> str:
+    """Swap the separators of a number the way the dashboard writes them: comma decimal, dot thousands.
+
+    Prices and caps in dollars keep the format of the source (CoinGecko), as the glossary asks; a percentage or an amount
+    of coins is not a price, so it takes these.
+    """
+    return text.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
 def _fmt_pct(value: Any) -> str:
-    """Format a percentage with sign (None → em dash)."""
+    """Format a percentage with sign and comma decimal (None → em dash)."""
     if value is None:
         return "—"
     try:
-        return f"{float(value):+.2f}%"
+        return _spanish_separators(f"{float(value):+.2f}") + "%"
     except (TypeError, ValueError):
         return "—"
 
@@ -93,20 +102,20 @@ def _fmt_share(value: Any) -> str:
     if value is None:
         return "—"
     try:
-        return f"{float(value):.2f}%"
+        return _spanish_separators(f"{float(value):.2f}") + "%"
     except (TypeError, ValueError):
         return "—"
 
 
 def _fmt_amount(value: Any) -> str:
-    """Format a coin amount, trimming trailing zeros (0.50000000 → 0.5)."""
+    """Format a coin amount, trimming trailing zeros (0.50000000 → 0,5)."""
     if value is None:
         return "—"
     try:
         amount = float(value)
     except (TypeError, ValueError):
         return "—"
-    return f"{amount:,.8f}".rstrip("0").rstrip(".")
+    return _spanish_separators(f"{amount:,.8f}".rstrip("0").rstrip("."))
 
 
 def _fmt_price(value: Any) -> str:
@@ -166,16 +175,16 @@ def _render_summary_cards(coins: list[dict[str, Any]]) -> dbc.Row:
 
     return dbc.Row(
         [
-            card(_fmt_usd(total_cap), "Market Cap (top 50)"),
-            card(_fmt_share(btc_dominance), "BTC Dominance"),
+            card(_fmt_usd(total_cap), "Capitalización (top 50)"),
+            card(_fmt_share(btc_dominance), "Dominio de BTC"),
             card(
                 f"{best['symbol']} {_fmt_pct(best['change_24h_pct'])}" if best else "—",
-                "Mejor 24h",
+                "Mejor en 24 h",
                 extra="text-success",
             ),
             card(
                 f"{worst['symbol']} {_fmt_pct(worst['change_24h_pct'])}" if worst else "—",
-                "Peor 24h",
+                "Peor en 24 h",
                 extra="text-danger",
             ),
         ],
@@ -235,7 +244,7 @@ def _render_portfolio_content(holdings: list[dict[str, Any]], coins: list[dict[s
                 html.Th("Precio compra", className="text-end"),
                 html.Th("Precio actual", className="text-end"),
                 html.Th("Valor", className="text-end"),
-                html.Th("P/L %", className="text-end"),
+                html.Th("G/P %", className="text-end", title="Ganancia / pérdida"),  # «P/L» in English
                 html.Th("", style={"width": "2rem"}),
             ]
         )
@@ -411,7 +420,7 @@ def render_markets_tab() -> html.Div:
         },
         {"header": "#", "cell": lambda c: str(c.get("rank") or "—")},
         {
-            "header": "Coin",
+            "header": "Moneda",
             "cell": lambda c: html.Span(
                 [
                     html.Strong(c.get("name", "?")),
@@ -420,11 +429,11 @@ def render_markets_tab() -> html.Div:
             ),
         },
         {"header": "Precio", "cell": lambda c: _fmt_usd(c.get("price_usd"), compact=False)},
-        {"header": "24h", "cell": lambda c: _pct_cell(c, "change_24h_pct")},
-        {"header": "7d", "cell": lambda c: _pct_cell(c, "change_7d_pct")},
-        {"header": "Market Cap", "cell": lambda c: _fmt_usd(c.get("market_cap_usd"))},
-        {"header": "Volumen 24h", "cell": lambda c: _fmt_usd(c.get("volume_24h_usd"))},
-        {"header": "vs ATH", "cell": lambda c: _fmt_pct(c.get("ath_change_pct"))},
+        {"header": "24 h", "cell": lambda c: _pct_cell(c, "change_24h_pct")},
+        {"header": "7 d", "cell": lambda c: _pct_cell(c, "change_7d_pct")},
+        {"header": "Capitalización", "cell": lambda c: _fmt_usd(c.get("market_cap_usd"))},
+        {"header": "Volumen 24 h", "cell": lambda c: _fmt_usd(c.get("volume_24h_usd"))},
+        {"header": "vs máximos históricos", "cell": lambda c: _fmt_pct(c.get("ath_change_pct"))},
     ]
 
     return html.Div(
@@ -436,7 +445,7 @@ def render_markets_tab() -> html.Div:
                         className="mb-1",
                     ),
                     html.P(
-                        "Top 50 criptomonedas por capitalización — CoinGecko (keyless), refresco cada 2h con el orquestador.",
+                        "Top 50 criptomonedas por capitalización — CoinGecko (sin clave), refresco cada 2 h con el orquestador.",
                         className="text-muted mb-3",
                         style={"fontSize": "0.9rem"},
                     ),
@@ -444,7 +453,7 @@ def render_markets_tab() -> html.Div:
             ),
             _render_summary_cards(coins),
             _render_portfolio_section(coins),
-            render_items_table(coins, columns, empty_message="No market data yet. Run the CoinGecko ETL (`uv run python -m src.etl.markets.coingecko_etl`)."),
+            render_items_table(coins, columns, empty_message="Sin datos de mercados todavía. Ejecuta el ETL de CoinGecko (`uv run python -m src.etl.markets.coingecko_etl`)."),
         ]
     )
 

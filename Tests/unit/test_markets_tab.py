@@ -1,4 +1,7 @@
-"""Unit tests for the CoinGecko markets ETL + Markets tab (T-043)."""
+"""Unit tests for the CoinGecko markets ETL + Markets tab (T-043), and its language (T-248)."""
+
+import json
+import re
 
 from src.etl.markets import coingecko_etl
 from src.web.dashboard.components import markets_tab
@@ -46,6 +49,9 @@ def test_skips_coin_without_id(monkeypatch):
     assert len(coingecko_etl.fetch_markets()) == 1
 
 
+# ---------- numbers: the glossary (comma decimal, dot thousands), except dollars, which keep the format of the source ----------
+
+
 def test_fmt_usd_compact():
     assert markets_tab._fmt_usd(1602656104942) == "$1.60T"
     assert markets_tab._fmt_usd(30509341580) == "$30.51B"
@@ -54,14 +60,33 @@ def test_fmt_usd_compact():
 
 
 def test_fmt_pct_signed():
-    assert markets_tab._fmt_pct(2.105) == "+2.10%"  # float repr of 2.105 rounds down
-    assert markets_tab._fmt_pct(-1.2) == "-1.20%"
+    assert markets_tab._fmt_pct(2.105) == "+2,10%"  # float repr of 2.105 rounds down
+    assert markets_tab._fmt_pct(-1.2) == "-1,20%"
     assert markets_tab._fmt_pct(None) == "—"
 
 
 def test_fmt_share_has_no_sign():
-    assert markets_tab._fmt_share(67.364) == "67.36%"
+    assert markets_tab._fmt_share(67.364) == "67,36%"
     assert markets_tab._fmt_share(None) == "—"
+
+
+def test_only_dollars_keep_the_english_separators():
+    """A percentage or an amount of coins is not a price: it takes the dashboard's comma. Prices stay as CoinGecko gives them."""
+    assert markets_tab._fmt_amount(1234567.25) == "1.234.567,25"
+    assert markets_tab._fmt_pct(1234.5) == "+1234,50%"
+    assert markets_tab._fmt_share(56.1) == "56,10%"
+    assert markets_tab._fmt_price(43000.5) == "$43,000.50"
+    assert markets_tab._fmt_price(0.000021) == "$0.000021"
+    assert markets_tab._fmt_signed_usd(1234.5) == "+$1,234.50"
+
+
+def test_summary_cards_give_the_dominance_no_sign():
+    coins = [dict(_COIN, market_cap_usd=60), dict(_COIN, id="ethereum", symbol="ETH", name="Ethereum", market_cap_usd=40)]
+
+    texts = _texts(markets_tab._render_summary_cards(coins))
+
+    assert texts[:4] == ["$100.00", "Capitalización (top 50)", "60,00%", "Dominio de BTC"]  # a share, not a rise of 60%
+    assert [text for text in texts if text.startswith(("Mejor", "Peor"))] == ["Mejor en 24 h", "Peor en 24 h"]
 
 
 def _texts(node):
@@ -76,24 +101,66 @@ def _texts(node):
     return _texts(children) if children is not None else []
 
 
-def test_summary_cards_give_the_dominance_no_sign():
-    coins = [dict(_COIN, market_cap_usd=60), dict(_COIN, id="ethereum", symbol="ETH", name="Ethereum", market_cap_usd=40)]
+def _shown(node):
+    """What the tab shows: the children, and the props that show as text (a table header, a placeholder, a tooltip)."""
+    if isinstance(node, (str, int, float)):
+        return _texts(node)
+    if isinstance(node, (list, tuple)):
+        return [text for child in node for text in _shown(child)]
+    children = getattr(node, "children", None)
+    texts = _shown(children) if children is not None else []
+    for prop in ("header", "placeholder", "title"):
+        value = getattr(node, prop, None)
+        if value is not None:
+            texts.extend(_shown(value))
+    return texts
 
-    texts = _texts(markets_tab._render_summary_cards(coins))
 
-    assert texts[:4] == ["$100.00", "Market Cap (top 50)", "60.00%", "BTC Dominance"]  # a share, not a rise of 60%
+def _tab(tmp_path, monkeypatch, coins=None):
+    """The tab, its data (when given) under a temporary project root."""
+    if coins is not None:
+        data_dir = tmp_path / "data" / "markets"
+        data_dir.mkdir(parents=True)
+        (data_dir / "coingecko_latest.json").write_text(json.dumps(coins), encoding="utf-8")
+    monkeypatch.setattr(markets_tab, "get_project_root", lambda: str(tmp_path))
+    return markets_tab.render_markets_tab()
 
 
 def test_tab_renders_with_data(tmp_path, monkeypatch):
-    import json
+    layout = _tab(tmp_path, monkeypatch, [_COIN])
 
-    data_dir = tmp_path / "data" / "markets"
-    data_dir.mkdir(parents=True)
-    (data_dir / "coingecko_latest.json").write_text(json.dumps([_COIN]), encoding="utf-8")
-    monkeypatch.setattr(markets_tab, "get_project_root", lambda: str(tmp_path))
-    layout = markets_tab.render_markets_tab()
-    assert "Market Cap (top 50)" in str(layout)
+    assert "Capitalización (top 50)" in str(layout)
     assert "Bitcoin" in str(layout)
+
+
+# ---------- language (T-248): the glossary of wave 7 ----------
+
+ENGLISH_LEFT = ("Coin", "Market Cap", "Dominance", "ATH", "keyless", "No market data", "Run the", "24h", "7d", "P/L")  # not «CoinGecko»: a source name
+
+
+def test_the_table_headers_follow_the_glossary(tmp_path, monkeypatch):
+    shown = _shown(_tab(tmp_path, monkeypatch, [_COIN]))
+
+    wanted = ("Moneda", "Precio", "24 h", "7 d", "Capitalización", "Volumen 24 h", "vs máximos históricos")
+    english = ("Coin", "Market Cap", "BTC Dominance", "vs ATH", "24h", "7d")
+    assert list(wanted) == [text for text in shown if text in wanted + english]
+    assert "Top 50 criptomonedas por capitalización — CoinGecko (sin clave), refresco cada 2 h con el orquestador." in shown
+
+
+def test_nothing_in_english_is_left_with_or_without_data(tmp_path, monkeypatch):
+    """«Markets» is the name of the tab, and Bitcoin is a coin: names stay. The interface does not."""
+    for case, coins in (("with", [_COIN]), ("without", None)):
+        shown = _shown(_tab(tmp_path / case, monkeypatch, coins))
+
+        left = [word for word in ENGLISH_LEFT if any(re.search(rf"(?<![A-Za-z]){re.escape(word)}(?![A-Za-z])", text) for text in shown)]
+        assert left == [], f"{case} data: English left: {left}"
+
+
+def test_the_empty_state_is_in_spanish(tmp_path, monkeypatch):
+    shown = _shown(_tab(tmp_path, monkeypatch))
+
+    assert "Sin datos de mercados todavía. Ejecuta el ETL de CoinGecko (`uv run python -m src.etl.markets.coingecko_etl`)." in shown
+    assert [text for text in shown if text.startswith(("Capitalización", "Dominio", "Mejor", "Peor"))] == ["Capitalización (top 50)", "Dominio de BTC", "Mejor en 24 h", "Peor en 24 h"]
 
 
 def test_tab_registered_in_app():
