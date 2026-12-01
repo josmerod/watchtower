@@ -240,6 +240,7 @@ VENUE_ZONES: dict[str, str] = {
     "teatro olympia": "Ciutat Vella",  # Carrer de Sant Vicent Màrtir, 44
     "la nau": "Ciutat Vella",  # Centre Cultural La Nau, Carrer de la Universitat, 2
     "loco club": "Extramurs",  # Carrer d'Erudit Orellana, 12, la Petxina
+    "16 toneladas": "Campanar",  # Carrer de Ricard Micó, 3
     "escuelas pias": "Ciutat Vella",  # Calle Carniceros
     "santos juanes": "Ciutat Vella",  # Plaça del Mercat
     "bioparc": "Campanar",  # Avinguda de Pío Baroja, Sant Pau
@@ -299,6 +300,7 @@ TITLE_VENUES: dict[str, str] = {
     "teatro olympia": "Teatro Olympia",
     "la nau": "La Nau",
     "loco club": "Loco Club",
+    "16 toneladas": "16 Toneladas",
     "escuelas pias": "Escuelas Pías",
     "santos juanes": "Iglesia de los Santos Juanes",
     "bioparc": "Bioparc València",

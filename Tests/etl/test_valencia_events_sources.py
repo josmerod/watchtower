@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.etl.news.valencia_events import http
+from src.constants.etl import SCRAPER_BRANDED_USER_AGENT, SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news.valencia_events import dates, http
 from src.etl.news.valencia_events.records import CITY_VALENCIA
 from src.etl.news.valencia_events.sources import LEGACY_SOURCE_KEYS, SOURCE_BY_KEY, SOURCES
-from src.etl.news.valencia_events.sources import ayuntamiento, escalante, eventbrite, feriavalencia, filmoteca, ivam, larambleta, lesarts, meetup, meetup_tech, teatre_principal, visitvalencia, visitvalencia_monthly
+from src.etl.news.valencia_events.sources import ayuntamiento, escalante, eventbrite, feriavalencia, filmoteca, ivam, larambleta, lesarts, loco_club, meetup, meetup_tech, palau_musica, teatre_principal, toneladas, visitvalencia, visitvalencia_monthly
 
 FIXTURES = Path(__file__).parent / "fixtures" / "valencia_events"
 FETCH_DAY = date(2026, 11, 28)  # the day the fixture pages were read
@@ -42,10 +42,10 @@ def _assert_well_formed(records, source):
 # --- the registry ---------------------------------------------------------------------------------
 
 
-def test_the_registry_lists_thirteen_sources_with_unique_keys():
+def test_the_registry_lists_sixteen_sources_with_unique_keys():
     keys = [source.key for source in SOURCES]
-    assert len(keys) == 13
-    assert len(set(keys)) == 13
+    assert len(keys) == 16
+    assert len(set(keys)) == 16
     assert SOURCE_BY_KEY.keys() == set(keys)
 
 
@@ -77,6 +77,9 @@ def test_every_parser_emits_a_registered_source():
         ivam.parse_page(_page("ivam_actividades.html"), "activities"),
         ivam.parse_page(_page("ivam_exposiciones.html"), "exhibitions"),
         meetup_tech.parse(_page("meetup_tech.html")),
+        palau_musica.parse(_page("palau_musica.html")),
+        loco_club.parse(_page("loco_club.html")),
+        toneladas.parse(_page("toneladas.html"), FETCH_DAY),
     ]
     for records in parsed:
         assert {record["source"] for record in records} <= SOURCE_BY_KEY.keys()
@@ -453,3 +456,149 @@ def test_meetup_tech_is_in_valencia():
     assert meetup_tech.is_in_valencia("Madrid", "https://www.meetup.com/python-valencia/events/1/")
     assert not meetup_tech.is_in_valencia("Alicante", "https://www.meetup.com/alicante-devs/events/1/")
     assert not meetup_tech.is_in_valencia("", "")
+
+
+# --- the agendas added with T-219: one plain request each ----------------------------------------------
+
+
+def test_the_three_new_agendas_make_one_request_each_with_the_identifiable_user_agent(monkeypatch):
+    """The listing is read once, with the User-Agent that names the tool, and the body goes to the parser."""
+    pages = {palau_musica.LISTING_URL: _page("palau_musica.html"), loco_club.HOME_URL: _page("loco_club.html"), toneladas.LISTING_URL: _page("toneladas.html")}
+    seen: list[tuple[str, str]] = []
+
+    def _get(url, headers=None, timeout=None):
+        seen.append((url, headers["User-Agent"]))
+        return _Response(200, pages[url])
+
+    monkeypatch.setattr(http.requests, "get", _get)
+    assert [len(source.fetch(fetch_day=FETCH_DAY) if source is toneladas else source.fetch()) for source in (palau_musica, loco_club, toneladas)] == [5, 5, 7]
+    assert [url for url, _ in seen] == [palau_musica.LISTING_URL, loco_club.HOME_URL, toneladas.LISTING_URL]
+    assert all(agent == SCRAPER_BRANDED_USER_AGENT for _, agent in seen)
+    assert (palau_musica.SOURCE, loco_club.SOURCE, toneladas.SOURCE) == ("palauvalencia.com", "lococlub.es", "16toneladas.com")
+
+
+# --- Palau de la Música -------------------------------------------------------------------------------
+
+
+def test_palau_musica_reads_the_spanish_title_the_date_and_the_hour():
+    records = palau_musica.parse(_page("palau_musica.html"))
+    _assert_well_formed(records, palau_musica.SOURCE)
+    goldberg = records[0]
+    assert goldberg["title"] == "Variaciones Goldberg: el laberinto de la memoria"  # the first Spanish line; the page prints it in three languages
+    assert goldberg["description"] == "Xavier Torres, piano\nCambra al Palau (5)"  # the lines under it are the performers
+    assert (goldberg["start_date"], goldberg["start_time"], goldberg["end_date"], goldberg["date_text"]) == ("2026-12-02", "19:30", "", "02/12/2026")
+    assert goldberg["url"] == "https://palauvalencia.com/event?id=2798&mod=1795167301"
+    assert goldberg["venue"] == "Palau de la Música" and goldberg["city"] == CITY_VALENCIA
+    assert goldberg["price_info"] == "" and goldberg["is_free"] is None  # the cards print no price
+    assert goldberg["category"] == "música" and goldberg["metadata"]["default_category"] == "música"  # a concert hall says so by construction: the words of a title do not decide
+    assert goldberg["metadata"]["source_category"] == "cicle-cambra"
+
+
+def test_palau_musica_takes_its_categories_from_its_own_filters():
+    by_title = {record["title"]: record for record in palau_musica.parse(_page("palau_musica.html"))}
+    assert by_title["EL CASCANUECES Y EL REY DE LOS RATONES"]["category"] == "infantil"  # Palau Kids
+    assert by_title["VISUALS – BETACAM y Espíritu Sagrado"]["category"] == "cine"  # Mostra Cinema del Mediterrani
+    concert = by_title["Unión Musical Santa Cecilia de Caudete"]
+    assert concert["is_free"] is True and concert["metadata"]["source_category"] == "concerts-gratu-ts"  # the page files it under Conciertos Gratuitos
+    schubert = by_title["Sinfonía La Grande de Schubert"]
+    assert schubert["description"] == "FREIBURGER BAROCKORCHESTER\nFrancesca Pia Vitale, soprano\nPablo Heras-Casado, director"  # "<strong>Heras-Casado</strong>, director" is one line
+
+
+def test_palau_musica_skips_the_test_card_and_a_card_it_cannot_date():
+    page = _page("palau_musica.html")
+    records = palau_musica.parse(page)
+    assert [record["metadata"]["show_id"] for record in records] == ["2798", "2680", "2873", "2867", "2572"]  # 1237 is a test event dated 2030 whose "title" is a whole page
+    undated = page.replace(b'data-date="02/12/2026"', b'data-date=""')
+    assert undated != page and "Variaciones Goldberg: el laberinto de la memoria" not in [record["title"] for record in palau_musica.parse(undated)]
+
+
+# --- Loco Club ---------------------------------------------------------------------------------------
+
+
+def test_loco_club_reads_the_tile_and_takes_the_price_from_the_json_ld():
+    records = loco_club.parse(_page("loco_club.html"))
+    _assert_well_formed(records, loco_club.SOURCE)
+    assert [record["title"] for record in records] == ["NUKI", "10ª FERIA DEL DISCO", "CÍRCULO NOCHEBUENA", "FIESTA FIN DE AÑO NUEVOS ECOS: GLUU! + TEEN DWAYNE + LÚMINA + BADALL", "CIRCUIT A-BANDA + LA PREVIA: DUPLA + HOLISTIKS"]
+    nuki = records[0]
+    # The tile says 19:30 and so does the description ("APERTURA/DOORS 19:30 H."); the plugin's JSON-LD says 20:30:00+01:00
+    assert (nuki["start_date"], nuki["start_time"], nuki["date_text"]) == ("2026-12-02", "19:30", "2 Dic")
+    assert (nuki["price_info"], nuki["is_free"]) == ("Anticipada: 20€", False)
+    assert nuki["url"] == "https://lococlub.es/events/nuki/"
+    assert nuki["description"].startswith("APERTURA/DOORS 19:30 H. - CONCIERTO/SHOW 20:00 H.")
+    assert nuki["venue"] == "Loco Club" and nuki["city"] == CITY_VALENCIA
+    assert nuki["category"] == "música" and nuki["metadata"]["default_category"] == "música"  # a rock club's programme: "Talleres Molina" is a band, not a talk
+    assert (nuki["metadata"]["event_id"], nuki["metadata"]["jsonld_start"]) == ("6628", "2026-12-02T20:30:00+01:00")
+
+
+def test_loco_club_trusts_the_tile_when_the_json_ld_runs_past_midnight_or_into_summer_time():
+    by_title = {record["title"]: record for record in loco_club.parse(_page("loco_club.html"))}
+    # The tile says 24 Dic 23:55; the JSON-LD says 2026-12-25T00:55:00+01:00
+    nochebuena = by_title["CÍRCULO NOCHEBUENA"]
+    assert (nochebuena["start_date"], nochebuena["start_time"], nochebuena["end_date"]) == ("2026-12-24", "23:55", "")
+    # 1 Abr 20:30 on the tile, 22:30:00+02:00 in the JSON-LD
+    circuit = by_title["CIRCUIT A-BANDA + LA PREVIA: DUPLA + HOLISTIKS"]
+    assert (circuit["start_date"], circuit["start_time"], circuit["price_info"]) == ("2027-04-01", "20:30", "Anticipada: 15€")
+
+
+def test_loco_club_says_free_when_the_page_does_and_files_the_record_fair_under_fairs():
+    by_title = {record["title"]: record for record in loco_club.parse(_page("loco_club.html"))}
+    fair = by_title["10ª FERIA DEL DISCO"]
+    assert (fair["price_info"], fair["is_free"], fair["category"]) == ("Entrada libre", True, "ferias")  # its label says Mercadillos
+    assert fair["metadata"]["labels"] == ["Mercadillos"]
+    assert (by_title["CÍRCULO NOCHEBUENA"]["price_info"], by_title["CÍRCULO NOCHEBUENA"]["is_free"]) == ("Round 1: 15€ / Round 2: 17,50€ / Round 3: 20€", False)
+    party = by_title["FIESTA FIN DE AÑO NUEVOS ECOS: GLUU! + TEEN DWAYNE + LÚMINA + BADALL"]
+    assert (party["price_info"], party["is_free"]) == ("Gratis", True)  # a price of exactly zero
+    assert by_title["CÍRCULO NOCHEBUENA"]["metadata"]["labels"] == ["Party !"] and by_title["CÍRCULO NOCHEBUENA"]["category"] == "fiestas"  # its label says it is a party
+
+
+def test_loco_club_skips_a_tile_whose_json_ld_date_disagrees_with_it():
+    """The year comes from the JSON-LD date only when it is the tile's date or the day after."""
+    page = _page("loco_club.html")
+    moved = page.replace(b"2026-12-02T20:30:00+01:00", b"2026-12-20T20:30:00+01:00")
+    assert moved != page and "NUKI" not in [record["title"] for record in loco_club.parse(moved)]
+    without = page.replace(b'"@type": "Event"', b'"@type": "Exhibition"')
+    assert without != page and loco_club.parse(without) == []  # a tile without its block has no year: it is not dated
+
+
+# --- 16 Toneladas ------------------------------------------------------------------------------------
+
+
+def test_toneladas_reads_the_cards_and_dates_them_by_their_weekday():
+    records = toneladas.parse(_page("toneladas.html"), FETCH_DAY)
+    _assert_well_formed(records, toneladas.SOURCE)
+    assert [(record["title"], record["start_date"], record["start_time"]) for record in records] == [
+        ("THE NEW CLASSICS", "2026-12-01", "20:00"),  # a Tuesday in 2026
+        ("THE SADIES + TERRA LIGHTFOOT", "2026-12-02", "20:30"),
+        ("CERVATANA + EL DIABLO DE SHANGHAI", "2026-12-04", "22:00"),
+        ("#5 BIG DUCKTAIL´S PARTY WEEKEND: SÁBADO", "2026-12-12", ""),  # no hour on the card: all-day
+        ("TURIA BLUES RIVER 2ª EDICIÓN", "2027-01-03", "17:30"),  # January after December: the next year
+        ("IGNITE", "2027-01-14", ""),
+        ("DEA MATRONA", "2027-04-05", "21:00"),
+    ]
+    assert all(record["all_day"] == (record["start_time"] == "") for record in records)
+    assert all(record["venue"] == "16 Toneladas" and record["city"] == CITY_VALENCIA for record in records)
+    # whatever a band's name says: "APARTAMENTOS ACAPVLCO + TALLERES MOLINA" is a concert, not a workshop  # pragma: allowlist secret - a band's name, not an Artifactory password
+    assert all(record["category"] == "música" for record in records)
+
+
+def test_toneladas_prints_the_price_the_status_and_the_link():
+    by_title = {record["title"]: record for record in toneladas.parse(_page("toneladas.html"), FETCH_DAY)}
+    sadies = by_title["THE SADIES + TERRA LIGHTFOOT"]
+    assert sadies["url"] == "https://16toneladas.com/events/the-sadies-6-02-12-2026"
+    assert (sadies["price_info"], sadies["is_free"], sadies["metadata"]["status"]) == ("18€ / 22€", False, "")
+    assert (by_title["THE NEW CLASSICS"]["price_info"], by_title["THE NEW CLASSICS"]["is_free"]) == ("Entrada libre", True)
+    assert by_title["CERVATANA + EL DIABLO DE SHANGHAI"]["metadata"]["status"] == "Sold out"
+    assert (sadies["date_text"], sadies["metadata"]["weekday"]) == ("DIC · 02 · MIÉ · 20:30", "MIÉ")
+
+
+def test_toneladas_invents_no_year_for_a_weekday_that_fits_none():
+    """The card prints no year: it is the first of the fetch year and the two after in which the printed weekday falls on that date."""
+    assert dates.year_of_weekday(12, 1, 1, 2026) == 2026  # Tuesday 1 December 2026
+    assert dates.year_of_weekday(1, 3, 6, 2026) == 2027  # Sunday 3 January 2027
+    assert dates.year_of_weekday(2, 29, 1, 2026) == 2028  # a leap day: Tuesday 29 February 2028 (2026 and 2027 have none)
+    assert dates.year_of_weekday(12, 2, 0, 2026) is None  # 2 December is a Monday in none of 2026, 2027, 2028: the weekday printed is wrong
+    assert dates.year_of_weekday(2, 30, 0, 2026) is None  # not a date
+    assert dates.weekday_number("MAR") == 1 and dates.weekday_number("sáb") == 5 and dates.weekday_number("dic") is None  # a month is not a weekday
+    page = _page("toneladas.html").replace("MIÉ".encode(), b"LUN")  # "02 MIÉ" said to be a Monday
+    assert page != _page("toneladas.html") and "THE SADIES + TERRA LIGHTFOOT" not in [record["title"] for record in toneladas.parse(page, FETCH_DAY)]
+    assert toneladas.parse(b"<html><body>Programaci\xc3\xb3n</body></html>", FETCH_DAY) == []
