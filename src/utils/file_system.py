@@ -298,21 +298,6 @@ def read_json_file(file_path: str | Path):
         return json.load(f)
 
 
-def write_json_file(file_path: str | Path, data, indent: int | None = None) -> None:
-    """Write data to JSON file.
-
-    Args:
-        file_path: Path to JSON file.
-        data: Data to write.
-        indent: Indentation level.
-    """
-    import json
-
-    path = Path(file_path)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=indent, ensure_ascii=False)
-
-
 def backup_file(file_path: str | Path) -> Path:
     """Create a backup of a file.
 
