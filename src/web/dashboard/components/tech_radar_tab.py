@@ -358,12 +358,12 @@ def _render_stack_eol_section() -> list:
         symbol, _tier = eol_badge(product)
         if product.get("tracked") and product.get("nearest_eol"):
             days = product.get("days_to_eol")
-            horizon = f"{days}d" if days is not None and days >= 0 else (f"{-days}d ago" if days is not None else "")
-            detail = f"EOL {product['nearest_eol']}" + (f" ({horizon})" if horizon else "")
+            horizon = f"{days} d" if days is not None and days >= 0 else (f"hace {-days} d" if days is not None else "")
+            detail = f"fin de vida {product['nearest_eol']}" + (f" ({horizon})" if horizon else "")
         elif product.get("tracked"):
-            detail = "no EOL date published"
+            detail = "sin fecha de fin de vida publicada"
         else:
-            detail = "not tracked by endoflife.date"
+            detail = "endoflife.date no lo sigue"
         cycles = product.get("cycles") or []
         newest = str(cycles[0].get("latest_release") or cycles[0].get("cycle") or "") if cycles else ""
         rows.append(
@@ -812,7 +812,7 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
     fig = go.Figure()
     lowest = highest = 0.0
     if not records:
-        fig.add_annotation(x=0.5, y=0.5, xref="paper", yref="paper", text="No tech mentions detected yet — run the radar ETLs", showarrow=False)
+        fig.add_annotation(x=0.5, y=0.5, xref="paper", yref="paper", text="Todavía no hay menciones detectadas — ejecuta los ETL del radar", showarrow=False)
         fig.update_layout(**DARK_FIGURE, xaxis={"visible": False}, yaxis={"visible": False})
         return fig
 
@@ -1168,7 +1168,7 @@ def _render_momentum_panel(force_refresh: bool = False) -> dbc.Card:
                 className="small mb-0",
             )
         ]
-        footer = "Los snapshots timestamped de los ETLs del radar alimentan las medias semanales."
+        footer = "Las capturas fechadas de los ETL del radar alimentan las medias semanales."
     else:
         records = compute_momentum(weeks, series["counts"], series["coverage"])
         risers, fallers = _momentum_lists(records)
@@ -1305,7 +1305,7 @@ def render_tech_radar_tab() -> html.Div:
                         className="mb-1",
                     ),
                     html.P(
-                        "Latest trends and updates across Cloud, Generative AI, Artificial Intelligence, and Self-Hosting.",
+                        "Últimas tendencias y novedades sobre cloud, IA generativa, inteligencia artificial y self-hosting.",
                         className="text-muted mb-3",
                         style={"fontSize": "0.9rem"},
                     ),
