@@ -7,9 +7,11 @@ MCP Registry and the artifacta Top 100. Each ranking is a file under ``data/skil
 
 Like Feeds and the Knowledge Garden, the layout is a shell per subtab and each table is built when the subtab is
 opened (T-136, T-170): a dispatcher on the subtab bar marks the subtab opened and only its controller builds a
-page. skills.sh and Linkly publish a ranking per period: their subtabs switch between them with buttons, the way
-Trendshift does in the garden (T-224). Every subtab has a search box, a pager, a list/cards toggle and the
-garden's star (``kg_state.js``, through the helpers of ``knowledge_garden_tab``).
+page. Only the open subtab keeps its table (T-250), as in the garden (T-168): a clientside prune drops the page of a
+subtab when it is left, since every Dash answer costs the renderer a pass over what is mounted, and opening it again
+builds it where it was left. skills.sh and Linkly publish a ranking per period: their subtabs switch between them
+with buttons, the way Trendshift does in the garden (T-224). Every subtab has a search box, a pager, a list/cards
+toggle and the garden's star (``kg_state.js``, through the helpers of ``knowledge_garden_tab``).
 
 The files are read here and not through ``load_data_from_file``: that loader keeps one record per address, and a
 registry lists servers, not addresses (on 2026-12-01 five Smithery servers shared one homepage, two servers of
@@ -575,8 +577,8 @@ def _ranking_buttons(source: dict[str, Any]) -> dbc.ButtonGroup | None:
 def _shell(source: dict[str, Any]) -> html.Div:
     """What a subtab holds until it is opened: its ranking buttons, its search box, the view toggle, its pager and an empty results container.
 
-    Every id the controller takes is here from the start. The activate store is the exception: it lives in
-    ``_activate_stores``, outside the bar.
+    Every id the controller takes is here from the start, and it stays: only the results container is emptied when
+    the subtab is left (T-250). The activate store is the exception: it lives in ``_activate_stores``, outside the bar.
     """
     search_id = _search_id(source["source"])
     buttons = _ranking_buttons(source)
@@ -625,15 +627,12 @@ def render_skills_mcp_tab() -> html.Div:
 def _activation(active_tab: Any, marked: tuple[Any, ...] = ()) -> tuple[Any, ...]:
     """What the dispatcher writes to the activate stores: 1 for the subtab just opened, no_update for the others.
 
-    ``marked`` holds what those stores hold already, in the order of the subtabs. A subtab opened again is
-    left alone, so its controller is not woken for a page it already built.
+    ``marked`` holds what those stores hold already, in the order of the subtabs. It is not consulted: a subtab
+    opened again gets the 1 again, and its controller builds its page once more. The page it had was dropped when
+    it was left (T-250), and without that mark an emptied subtab would stay empty: a callback runs on every prop
+    update, its value changed or not, which is what wakes the controller.
     """
-    activation = []
-    for position, source in enumerate(SKILLS_MCP_SOURCES):
-        opening = _tab_id(source["source"]) == active_tab
-        already = position < len(marked) and bool(marked[position])
-        activation.append(1 if opening and not already else dash.no_update)
-    return tuple(activation)
+    return tuple(1 if _tab_id(source["source"]) == active_tab else dash.no_update for source in SKILLS_MCP_SOURCES)
 
 
 def _ranking_of(component_id: Any, search_id: str) -> str | None:
@@ -647,14 +646,14 @@ def _ranking_of(component_id: Any, search_id: str) -> str | None:
 def _trigger(triggered_id: Any, activated: Any, current_page: int | None, search_id: str, buttons: tuple[str, ...]) -> Any:
     """The id ``_page`` takes as its trigger, or None when the controller has nothing to build.
 
-    A subtab is built when the dispatcher first marks it and its page store is still empty. Afterwards only
-    its own controls count: being marked again changes nothing, and a button Dash inserted or rendered again
-    was not clicked.
+    A subtab is built whenever the dispatcher marks it: on its first opening, from page 1, and again each time it is
+    opened, at the page its store kept, because the page it had was dropped when it was left (T-250). Afterwards
+    only its own controls count, and a button Dash inserted or rendered again was not clicked.
     """
     if not activated:
         return None
     if triggered_id == f"{search_id}-activate":
-        return search_id if not current_page else None  # the first build starts at page 1
+        return triggered_id  # the activation keeps the page of the store, which is empty on the first build: page 1
     if not current_page:
         return None
     if triggered_id in (*buttons, f"{search_id}-view-toggle"):
@@ -665,7 +664,7 @@ def _trigger(triggered_id: Any, activated: Any, current_page: int | None, search
 
 
 def register_skills_mcp_callbacks(app: dash.Dash) -> None:
-    """Register the subtab dispatcher, one controller per source and the star toggle."""
+    """Register the subtab dispatcher, one controller per source, the prune that keeps one table on the page and the star toggle."""
     stores = [f"{_search_id(source['source'])}-activate" for source in SKILLS_MCP_SOURCES]
 
     @app.callback(
@@ -676,7 +675,7 @@ def register_skills_mcp_callbacks(app: dash.Dash) -> None:
         prevent_initial_call=False,
     )
     def open_subtab(active_tab, *marked):
-        """Mark the subtab the bar now shows, unless its store is marked already."""
+        """Mark the subtab the bar now shows, every time the bar changes."""
         return _activation(active_tab, marked)
 
     for source in SKILLS_MCP_SOURCES:
@@ -743,6 +742,27 @@ def register_skills_mcp_callbacks(app: dash.Dash) -> None:
         def clear_ranking_search(n_clicks):
             """The clear button of the search box, as every other subtab has it."""
             return "" if n_clicks else dash.no_update
+
+    # Leaving a subtab drops its page from the page (T-250), as in the garden (T-168). Every Dash answer costs the
+    # renderer a pass over the components mounted, and the pages of the subtabs left behind made each answer slower
+    # than the one before: one table on the page at a time keeps the cost of the first. A subtab opened again is
+    # built again by its controller, at the page, view and ranking its stores kept and with the term still in its
+    # search box. Only the results container is emptied: the shell (toolbar, pager, stores) stays, because the
+    # controller listens to its controls and Dash never runs a callback whose Input is not in the page. Clientside,
+    # so it costs no request; idle on insertion, when there is nothing to drop.
+    app.clientside_callback(
+        f"""
+        function(activeTab) {{
+            var tabIds = {json.dumps([_tab_id(source["source"]) for source in SKILLS_MCP_SOURCES])};
+            return tabIds.map(function(tabId) {{
+                return tabId === activeTab ? window.dash_clientside.no_update : [];
+            }});
+        }}
+        """,
+        [Output(f"{_search_id(source['source'])}-results", "children", allow_duplicate=True) for source in SKILLS_MCP_SOURCES],
+        Input(TABS_ID, "active_tab"),
+        prevent_initial_call=True,
+    )
 
     # Star clicks, sent by kg_state.js to this tab's request store (see knowledge_garden_tab.KG_SAVE_REQUEST_ID)
     @app.callback(
