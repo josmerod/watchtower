@@ -475,7 +475,7 @@ curl -s "{api_base}/api/v1/news?source=hackernews&amp;limit=5"</code></pre>
         <thead><tr><th>Ruta</th><th>Sirve para</th><th>Parámetros</th></tr></thead>
         <tbody>
           <tr><td><code>/api/v1/news</code></td><td>Feeds de tecnología y noticias como Hacker News, TechCrunch, Ben's Bites, Product Hunt y fuentes parecidas.</td><td><code>limit</code>, <code>source</code></td></tr>
-          <tr><td><code>/api/v1/knowledge-garden</code></td><td>Elementos de conocimiento que duran más: descubrimientos de código abierto, referencias y material de aprendizaje.</td><td><code>limit</code>, <code>source</code></td></tr>
+          <tr><td><code>/api/v1/knowledge-garden</code></td><td>Elementos de conocimiento que duran más: descubrimientos de código abierto, referencias y material de aprendizaje. Las fuentes juntas pasan de <code>limit</code>: sigue con <code>offset</code> hasta que una página salga más corta.</td><td><code>limit</code>, <code>offset</code>, <code>source</code></td></tr>
           <tr><td><code>/api/v1/games</code></td><td>Ofertas de juegos y oportunidades gratis o con descuento.</td><td><code>limit</code>, <code>source</code></td></tr>
           <tr><td><code>/api/v1/markets</code></td><td>Cotizaciones de criptomonedas (instantánea de CoinGecko) para automatizar carteras.</td><td><code>limit</code></td></tr>
           <tr><td><code>/api/v1/radar</code></td><td>Fuente única del radar tecnológico con las 23 fuentes, la más reciente primero.</td><td><code>limit</code></td></tr>

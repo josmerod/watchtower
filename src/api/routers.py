@@ -30,8 +30,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _load_and_process_items(config_dict: dict, source_filter: str | None = None, limit: int = 10000) -> list[UnifiedItem]:
-    """Helper to load items from config and convert to UnifiedItem."""
+def _load_and_process_items(config_dict: dict, source_filter: str | None = None, limit: int = 10000, offset: int = 0) -> list[UnifiedItem]:
+    """Helper to load items from config and convert to UnifiedItem.
+
+    The items come in the order of the configuration, source by source; ``limit`` caps the answer and ``offset``
+    skips the items a former page already delivered.
+    """
     items: list[UnifiedItem] = []
 
     sources_to_load: Collection[str] = config_dict.keys()
@@ -82,7 +86,10 @@ def _load_and_process_items(config_dict: dict, source_filter: str | None = None,
             seen.add(dedupe_key)
         unique_items.append(unified)
 
-    return unique_items[:limit] if limit > 0 else unique_items
+    # Page through the sources (T-246): capped at ``limit`` alone, a route stopped inside one of them and the rest
+    # of the configuration was reachable only with ``?source=``.
+    window = unique_items[offset:] if offset > 0 else unique_items
+    return window[:limit] if limit > 0 else window
 
 
 def _load_benchmarks(source_filter: str | None = None) -> dict:
@@ -120,10 +127,18 @@ async def get_news(source: str | None = Query(None, description="Filter by sourc
 
 
 @router.get("/knowledge-garden", response_model=list[UnifiedItem])
-async def get_knowledge(source: str | None = Query(None, description="Filter by source key (e.g. 'opensource')"), limit: int = Query(10000, ge=1, le=10000, description="Max items to return")):
-    """Get knowledge garden items."""
+async def get_knowledge(
+    source: str | None = Query(None, description="Filter by source key (e.g. 'opensource')"),
+    limit: int = Query(10000, ge=1, le=10000, description="Max items to return"),
+    offset: int = Query(0, ge=0, description="Items to skip: page through the whole garden until a page is shorter than limit"),
+):
+    """Get knowledge garden items.
+
+    The sources together hold more than ``limit`` items and they come in the order of the configuration: the
+    sources after the first page are reachable by raising ``offset`` by the length of the page (T-246).
+    """
     try:
-        return _load_and_process_items(KNOWLEDGE_SOURCES_CONFIG, source, limit)
+        return _load_and_process_items(KNOWLEDGE_SOURCES_CONFIG, source, limit, offset)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
         logger.error(f"Error fetching knowledge: {e}")
         raise HTTPException(status_code=500, detail=str(e)) from e
