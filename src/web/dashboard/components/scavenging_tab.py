@@ -23,6 +23,7 @@ the controller of that subtab reads its file and builds its page, and nothing
 is sent again when it is opened a second time.
 """
 
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -157,6 +158,17 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
         ],
     },
     {
+        # The key sorts right after audiobooks, so the feed sits next to it and Audible stays the subtab in view when
+        # the tab opens. Its ETL writes nothing without ABTORRENTS_RSS_URL, so without the variable there is no subtab (T-135).
+        # A tracker tells its torrents apart in the query string of their links (?id=), which the shared loader drops
+        # when it tells records apart: read without that step, or the subtab shows one torrent.
+        "key": "audiobooks_abtorrents",
+        "label": "ABTorrents",
+        "category": "abtorrents",
+        "dedupe": False,
+        "paths": [get_data_path("goldigging_scavenging", "output", "abtorrents_rss_entries.json")],
+    },
+    {
         "key": "courses",
         "label": "Courses",
         "category": "courses",
@@ -243,6 +255,21 @@ def _resolve_source_file(source: dict[str, Any]) -> Path | None:
     return None
 
 
+def _read_records(path: Path) -> list[dict[str, Any]]:
+    """The records of a file as they were written, duplicates included, for a source marked ``dedupe: False``.
+
+    The shared loader tells records apart by their link without its query string. That is right for a news feed
+    and wrong for a tracker, whose links differ only by ``?id=``: there it keeps one record out of a hundred.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if isinstance(data, dict):
+        data = next((data[key] for key in ("articles", "items", "models") if isinstance(data.get(key), list)), None)
+    return [record for record in data if isinstance(record, dict)] if isinstance(data, list) else []
+
+
 def discover_categories() -> dict[str, Path]:
     """Return a mapping of category key -> resolved JSON path, for the sources that have a file."""
     try:
@@ -269,7 +296,7 @@ def get_scavenging_data(category_key: str) -> list[dict[str, Any]]:
     if resolved is None:
         return []
 
-    records = load_data_from_file(str(resolved))
+    records = _read_records(resolved) if source.get("dedupe") is False else load_data_from_file(str(resolved))
     adapter = source.get("adapter")
     if adapter is not None:
         records = [adapter(record) for record in records]

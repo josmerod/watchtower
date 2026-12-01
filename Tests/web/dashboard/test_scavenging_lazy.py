@@ -491,6 +491,116 @@ def test_the_epic_subtab_says_sin_datos_when_the_mirror_lists_no_offer(tmp_path,
     assert "Sin datos." in _json_text(page[f"{SID_EPIC}-results.children"]) and _json_prop(page[f"{SID_EPIC}-pager.children"], "hidden") is True
 
 
+# ---------------------------------------------------------------------------
+# ABTorrents: the feed of a private tracker, as its ETL writes it (T-135)
+# ---------------------------------------------------------------------------
+
+ABTORRENTS = "audiobooks_abtorrents"
+SID_ABT = f"scavenging-search-{ABTORRENTS}"
+TAB_ABT = f"tab-scavenging-{ABTORRENTS}"
+ABTORRENTS_FEED = Path(__file__).resolve().parents[2] / "etl" / "fixtures" / "abtorrents_feed.xml"  # invented entries, a row of zeros as the passkey
+ABTORRENTS_URL = "https://abtorrents.example/rss.php?cat=14&passkey=" + "0" * 32
+
+
+def _abtorrents_records(body: bytes) -> list[dict]:
+    """What the ETL makes of a feed body: the records it would write, built here without a request."""
+    import feedparser
+
+    from src.etl.goldigging import abtorrents_etl
+
+    return abtorrents_etl.build_records(feedparser.parse(body), ABTORRENTS_URL)
+
+
+def _big_feed(count: int) -> bytes:
+    """A feed of ``count`` invented torrents, an hour apart, the last one the newest."""
+    from datetime import datetime, timedelta
+    from email.utils import format_datetime
+
+    items = "".join(
+        f'<item><title>Author - Book {n:03d} (2020) [MP3 - 64 kbps]</title><link>https://abtorrents.example/torrents.php?id={5000 + n}</link>'
+        f'<pubDate>{format_datetime(datetime(2026, 11, 1) + timedelta(hours=n))}</pubDate>'
+        f'<enclosure url="https://abtorrents.example/d/{n}.torrent" length="{1048576 * (n + 1)}" type="application/x-bittorrent"/></item>'
+        for n in range(count)
+    )
+    return f'<?xml version="1.0"?><rss version="2.0"><channel><title>ABTorrents</title><link>https://abtorrents.example/</link>{items}</channel></rss>'.encode()
+
+
+def _abtorrents_path(root: Path) -> Path:
+    return root / "goldigging_scavenging" / "output" / "abtorrents_rss_entries.json"
+
+
+def test_the_abtorrents_subtab_sits_next_to_audiobooks_and_shows_the_torrents(tmp_path, monkeypatch):
+    sources = [_real_source("audible", tmp_path / "audible" / "output" / "audible_releases_latest.json"), _real_source("audiobooks", tmp_path / "goldigging_scavenging" / "output" / "audiobooks_rss_entries.json")]
+    for source, records in zip(sources, (_records(5), _records(5, "Audiobook")), strict=True):
+        _write(Path(source["paths"][0]), records)
+    _write(_abtorrents_path(tmp_path), _abtorrents_records(ABTORRENTS_FEED.read_bytes()))
+    sources.append(_real_source(ABTORRENTS, _abtorrents_path(tmp_path)))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", sources)
+    app = _app()
+
+    bar = _by_id(tab.render_scavenging_tab(), TAB_BAR)[0]
+    assert [subtab.label for subtab in bar.children] == ["Audible", "Audiobooks", "ABTorrents"]  # right after «Audiobooks», as the bar sorts by key
+    assert bar.active_tab == "tab-scavenging-audible"  # and the subtab in view is still the first of the bar
+
+    _open(app, TAB_ABT)
+    page = _fire(app, SID_ABT, activate=1, changed=f"{SID_ABT}-activate.data")
+    results = page[f"{SID_ABT}-results.children"]
+    shown = _json_text(results)
+    assert _json_rows(results) == 4
+    assert "Author One - Novel One (2019) [MP3 - 64 kbps] - Narrator A" in shown and "Tamaño: 412,4 MB" in shown
+    assert "Joseph Conrad - El corazón de las tinieblas (1899) [M4B - 128 kbps]" in shown and "Tamaño: 7,0 GB · Unabridged, read in Spanish. Details" in shown
+    assert "2026-11-30 09:12 UTC" in shown and "2026-11-29 02:40 UTC" in shown  # the Fecha column, as the tab shows every date
+    assert "Fuente: abtorrents" in shown and "ABTORRENTS" in shown  # the source, and the category as the type badge
+    for header in ("Título / Recurso", "Detalles", "Precio/Tipo", "Fecha"):
+        assert header in shown  # the table of its siblings
+    serialized = json.dumps(page)
+    assert "0" * 32 not in serialized and "passkey=<passkey>" in serialized  # the links go to the page without the key
+
+
+def test_the_abtorrents_subtab_pages_and_searches_like_its_siblings(tmp_path, monkeypatch):
+    # Regression with it: the shared loader tells records apart by their link without ?…, so a feed whose links differ
+    # only by ``?id=`` showed one torrent. The source is read without that step (see test_scavenging_sources.py).
+    _write(_abtorrents_path(tmp_path), _abtorrents_records(_big_feed(120)))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(ABTORRENTS, _abtorrents_path(tmp_path))])
+    app = _app()
+    _open(app, TAB_ABT)
+
+    first = _fire(app, SID_ABT, activate=1, changed=f"{SID_ABT}-activate.data")
+    assert _json_rows(first[f"{SID_ABT}-results.children"]) == tab.MAX_ITEMS_PER_TAB
+    assert "Book 119" in _json_text(first[f"{SID_ABT}-results.children"]) and "Book 019" not in _json_text(first[f"{SID_ABT}-results.children"])  # newest first
+    assert _json_text(first[f"{SID_ABT}-pager.children"]) == "« Anterior Se muestran 100 de 120 · Página 1 de 2 Siguiente »"
+    assert first[f"{SID_ABT}-page.data"] == 1
+
+    second = _fire(app, SID_ABT, activate=1, page=1, clicks=(None, 1), changed=f"{SID_ABT}-next.n_clicks")
+    assert _json_rows(second[f"{SID_ABT}-results.children"]) == 20 and "Book 000" in _json_text(second[f"{SID_ABT}-results.children"])
+    assert second[f"{SID_ABT}-page.data"] == 2
+    assert _json_text(second[f"{SID_ABT}-pager.children"]) == "« Anterior Se muestran 20 de 120 · Página 2 de 2 Siguiente »"
+
+    # A search starts over on the first page: Book 110 to Book 119 (Book 011 does not contain "Book 11").
+    found = _fire(app, SID_ABT, term="Book 11", activate=1, page=2, clicks=(1, 1), changed=f"{SID_ABT}.value")
+    assert found[f"{SID_ABT}-page.data"] == 1
+    assert _json_rows(found[f"{SID_ABT}-results.children"]) == 10
+    assert "⛏️ 10 resultados para «Book 11»" in _json_text(found[f"{SID_ABT}-results.children"])
+    assert _json_prop(found[f"{SID_ABT}-pager.children"], "hidden") is True
+
+
+def test_the_abtorrents_subtab_is_absent_without_a_file_and_says_sin_datos_on_an_empty_one(tmp_path, monkeypatch):
+    """Without the variable the ETL skips and writes nothing: then there is no subtab, as for any source without a file."""
+    audible = tmp_path / "audible" / "output" / "audible_releases_latest.json"
+    _write(audible, _records(5))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(ABTORRENTS, _abtorrents_path(tmp_path)), _real_source("audible", audible)])
+
+    assert SID_ABT not in _ids(tab.render_scavenging_tab()) and [subtab.label for subtab in _by_id(tab.render_scavenging_tab(), TAB_BAR)[0].children] == ["Audible"]
+
+    _write(_abtorrents_path(tmp_path), [])
+    app = _app()
+    assert [subtab.label for subtab in _by_id(tab.render_scavenging_tab(), TAB_BAR)[0].children] == ["Audible", "ABTorrents"]
+    _open(app, TAB_ABT)
+    page = _fire(app, SID_ABT, activate=1, changed=f"{SID_ABT}-activate.data")
+
+    assert "Sin datos." in _json_text(page[f"{SID_ABT}-results.children"]) and _json_prop(page[f"{SID_ABT}-pager.children"], "hidden") is True
+
+
 def test_the_controllers_stay_idle_when_their_shells_arrive(root):
     # Everything the controller takes as an input is new at the same time as what it writes, so Dash shows it the
     # inserted components once: that is not a trigger, with or without the dispatcher having marked the subtab.

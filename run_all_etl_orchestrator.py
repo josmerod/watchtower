@@ -65,6 +65,7 @@ ETL_SCRIPTS = [
     "src/etl/goldigging/goldigging_pluralsight_courses.py",
     "src/etl/goldigging/goldigging_youtube_posts.py",
     "src/etl/goldigging/goldigging_scavenging_etl.py",
+    "src/etl/goldigging/abtorrents_etl.py",  # ABTorrents audiobooks feed; skips while ABTORRENTS_RSS_URL is unset (T-135)
     "src/etl/goldigging/goldigging_deeplearningai_courses.py",
     "src/etl/goldigging/gumroad_scraper_etl.py",
     "src/etl/goldigging/audible_releases_etl.py",

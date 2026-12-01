@@ -327,3 +327,44 @@ def test_every_category_the_rss_etl_fetches_has_its_subtab_and_anime_is_gone():
         (source,) = [source for source in sources if source["key"] == category]
         assert Path(source["paths"][0]).as_posix().endswith(f"/goldigging_scavenging/output/{category}_rss_entries.json"), category
     assert not any("paused" in source for source in sources)
+
+
+def test_the_abtorrents_entry_reads_the_file_its_etl_writes_and_sorts_next_to_audiobooks():
+    """T-135: one path, the file of the ETL; a key chosen so that the bar, which sorts by key, keeps it right after «Audiobooks»."""
+    (source,) = [source for source in scavenging_tab.SCAVENGING_SOURCES if source["label"] == "ABTorrents"]
+
+    assert source["category"] == "abtorrents" and source["key"] == "audiobooks_abtorrents" and source["dedupe"] is False
+    assert [Path(path).as_posix().endswith("/goldigging_scavenging/output/abtorrents_rss_entries.json") for path in source["paths"]] == [True]
+    assert [entry["key"] for entry in scavenging_tab.SCAVENGING_SOURCES if entry.get("dedupe") is False] == ["audiobooks_abtorrents"]  # the only source read without the shared deduplication
+    order = sorted(entry["key"] for entry in scavenging_tab.SCAVENGING_SOURCES)
+    assert order[order.index("audiobooks") + 1] == "audiobooks_abtorrents" and order[0] == "audible"  # «Audible» stays the subtab in view when the tab opens
+
+
+def test_a_tracker_whose_links_differ_only_by_query_is_read_without_the_shared_deduplication(tmp_path, monkeypatch):
+    """Regression (T-135). The shared loader tells records apart by their link without ``?…``: it kept one torrent out of a feed."""
+    path = _write_json(
+        tmp_path / "goldigging_scavenging" / "output" / "abtorrents_rss_entries.json",
+        [{"title": f"Book {n}", "link": f"https://example.com/torrents.php?action=download&id={n}", "published": "2026-11-30T09:12:00+00:00"} for n in (1, 2, 3)],
+    )
+    entry = {"key": "abtorrents", "label": "ABTorrents", "category": "abtorrents", "paths": [path]}
+
+    _patch_sources(monkeypatch, [entry])
+    assert [record["title"] for record in get_scavenging_data("abtorrents")] == ["Book 1"]  # what every other source gets from the loader
+
+    _patch_sources(monkeypatch, [{**entry, "dedupe": False}])
+    assert [record["title"] for record in get_scavenging_data("abtorrents")] == ["Book 1", "Book 2", "Book 3"]
+
+
+def test_a_source_read_without_deduplication_takes_the_shapes_the_loader_takes_and_nothing_from_a_broken_file(tmp_path, monkeypatch):
+    directory = tmp_path / "goldigging_scavenging" / "output"
+    (directory).mkdir(parents=True)
+    entry = {"key": "abtorrents", "label": "ABTorrents", "category": "abtorrents", "dedupe": False, "paths": [str(directory / "entries.json")]}
+    _patch_sources(monkeypatch, [entry])
+    path = Path(entry["paths"][0])
+
+    path.write_text('{"items": [{"title": "A"}, {"title": "B"}, "not a record"]}', encoding="utf-8")
+    assert [record["title"] for record in get_scavenging_data("abtorrents")] == ["A", "B"]
+    path.write_text('{"title": "x", "url": "y"}', encoding="utf-8")  # a single record as a dict: the loader keeps it, this reader has no use for it
+    assert get_scavenging_data("abtorrents") == []
+    path.write_text("{not json", encoding="utf-8")
+    assert get_scavenging_data("abtorrents") == []
