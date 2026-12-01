@@ -1,4 +1,4 @@
-/* "Nuevos desde tu última visita" for the Valencia Events tab (T-143).
+/* "Nuevos desde tu última visita" for the Valencia Events tab (T-143), and what the tab remembers (T-219).
  *
  * Same shape as kg_state.js (T-085), with one difference that matters: a visit
  * is an opening of THIS tab, not a page load. The moment the tab was last
@@ -16,15 +16,26 @@
  * #valencia-mark-seen hands "now" to the server, which answers with an empty
  * notice, and moves the baseline of this page, which removes the pills.
  *
+ * What the user chose for the tab and did not ask to forget (the switch of the
+ * permanent offers, "Mostrar ofertas permanentes") lives in localStorage too
+ * ("wt_valencia_prefs", a JSON object). The tab always renders with its opening
+ * state; when the tab is rendered and something remembered differs from it, the
+ * script hands the whole object over ONCE through the store #valencia-prefs, and
+ * the controller renders the remembered state in one call. The script writes the
+ * object when the user moves a control, never when the server does.
+ *
  * Purely client-side glue; re-applied after Dash re-renders (tab switches,
  * filters, pagination) through a debounced MutationObserver on the tab
  * content, see read_state.js for the same pattern.
  */
 (function () {
   var LAST_VISIT_KEY = "wt_valencia_last_visit";
+  var PREFS_KEY = "wt_valencia_prefs";
   var ANCHOR_ID = "valencia-new-box";
   var STORE_ID = "valencia-last-visit";
+  var PREFS_STORE_ID = "valencia-prefs";
   var MARK_SEEN_ID = "valencia-mark-seen";
+  var PERMANENT_ID = "valencia-show-permanent";
   var ROW_SEL = "[data-valencia-detected]";
   var BADGE_CLASS = "wt-valencia-new-badge";
   // The fill and the text are !important: the blanket rules of style.css are too, and an inline
@@ -39,6 +50,7 @@
   // The stamp of the previous visit, for the tab rendering now.
   var baseline = null;
   var pushes = 0;
+  var prefPushes = 0;
 
   function readStamp() {
     try {
@@ -74,10 +86,57 @@
     baseline = readStamp();
     if (baseline === null) {
       writeStamp(Date.now()); // First visit ever: nothing to compare with.
-      return;
+    } else {
+      push(baseline);
+      writeStamp(Date.now());
     }
-    push(baseline);
-    writeStamp(Date.now());
+    restorePrefs();
+  }
+
+  // --- what the tab remembers -----------------------------------------------------------------
+
+  function readPrefs() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function writePrefs(patch) {
+    try {
+      var next = {};
+      var current = readPrefs();
+      for (var key in current) {
+        if (Object.prototype.hasOwnProperty.call(current, key)) next[key] = current[key];
+      }
+      for (var name in patch) {
+        if (Object.prototype.hasOwnProperty.call(patch, name)) next[name] = patch[name];
+      }
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    } catch (e) {
+      /* No storage: this choice lasts until the page is reloaded. */
+    }
+  }
+
+  // Only what differs from the opening state is worth a call: the tab renders the offers hidden.
+  function restorePrefs() {
+    var prefs = readPrefs();
+    if (!prefs.show_permanent) return;
+    var setProps = window.dash_clientside && window.dash_clientside.set_props;
+    if (!setProps) return;
+    prefPushes += 1;
+    setProps(PREFS_STORE_ID, { data: { show_permanent: true, n: prefPushes } });
+  }
+
+  // The user moved a control the tab remembers. "change" comes from the user only: the server
+  // setting a prop through a callback does not fire it. The switch's checkbox carries a private
+  // id of its own, so it is found through the container that holds the tab's id.
+  function onPrefsChange(event) {
+    var input = event.target;
+    if (!input || !input.closest || !input.closest("#" + PERMANENT_ID)) return;
+    writePrefs({ show_permanent: !!input.checked });
   }
 
   function makePill() {
@@ -131,8 +190,9 @@
   }
 
   function init() {
-    // Delegated at the document: the button is inside the tab, re-created on every render.
+    // Delegated at the document: the controls are inside the tab, re-created on every render.
     document.addEventListener("click", onMarkSeen);
+    document.addEventListener("change", onPrefsChange);
     refresh();
     var target = document.getElementById("tab-content") || document.body;
     if (!target.dataset.wtValenciaObserved) {

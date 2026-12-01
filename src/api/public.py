@@ -340,7 +340,8 @@ def _valencia_day(event: dict[str, Any]) -> date | None:
 async def get_valencia_events(
     response: Response,
     days: int = Query(0, ge=0, le=365, description="Only events starting within N days from now (0 = all); ignored when `from` or `to` is given"),
-    limit: int = Query(200, ge=1, le=500, description="Max events to return"),
+    # 1000, not 500: the file held 564 events on 2026-11-30 and there is no offset, so a lower cap made the rest unreachable (T-219).
+    limit: int = Query(200, ge=1, le=1000, description="Max events to return; the file holds about 600"),
     category: Annotated[str | None, Query(description="Only this category, as the ETL names it (música, teatro, arte, tech, ferias, infantil, deporte, otro...); case and accents do not count")] = None,
     date_from: Annotated[date | None, Query(alias="from", description="First day of the window, YYYY-MM-DD; an event counts on its day in València's time")] = None,
     date_to: Annotated[date | None, Query(alias="to", description="Last day of the window, YYYY-MM-DD, inclusive")] = None,
@@ -348,7 +349,8 @@ async def get_valencia_events(
     """Get Valencia events (for calendar automations).
 
     Reads ``data/valencia_events/valencia_events.json`` and returns the events
-    as-is. With ``days > 0`` only events whose ``start_date`` falls from today
+    as-is, permanent offers included (``is_permanent`` says which they are,
+    T-219). With ``days > 0`` only events whose ``start_date`` falls from today
     (inclusive) up to N days from now are returned (events without a date are
     excluded from that filtered view only). ``from`` and ``to`` replace that
     window by a range of days (either end may be missing), and ``category``

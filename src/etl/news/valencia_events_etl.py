@@ -9,8 +9,9 @@ output file ``data/valencia_events/valencia_events.json``. A run:
 2. merges the raw records into one per event and per session
    (:meth:`ValenciaEventsETL.transform`), then completes each of them in one
    place (:func:`~src.etl.news.valencia_events.normalise.normalise_record`):
-   real datetimes with a zone, the category, the zone, the price as a number
-   and the moment the event was first detected;
+   real datetimes with a zone, the category, the zone, the price as a number,
+   the moment the event was first detected and whether it is a permanent
+   offer (T-219);
 3. writes the file atomically, and a small state file that remembers when each
    event was first seen (:meth:`ValenciaEventsETL.load`).
 
@@ -68,7 +69,8 @@ class ValenciaEvent(TimestampedModel):
     offset, ``start_local``/``end_local`` the readable Valencia form (T-178);
     ``price`` is a number, ``0`` when free and ``None`` when the source says
     nothing (never guessed); ``first_detected_at`` is the run that first saw
-    the event and survives every later run.
+    the event and survives every later run; ``is_permanent`` says it is an
+    offer that runs all year rather than a dated event (T-219).
     """
 
     title: str
@@ -105,6 +107,8 @@ class ValenciaEvent(TimestampedModel):
     first_detected_at: str = ""
     first_detected_local: str = ""
     last_seen_at: str = ""
+    # what it is: a permanent offer (a museum, a tour) rather than a dated event (T-219)
+    is_permanent: bool = False
 
 
 class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):

@@ -37,9 +37,6 @@ _PROGRAMME_RE = re.compile(r"programaci[oó]n", re.IGNORECASE)
 _AGENDA_RE = re.compile(r"\bagenda de actividades\b|\bactividades\b", re.IGNORECASE)
 # A "programación"/"actividades" entry this long is a container; any entry this long is not an event.
 _PROGRAMME_MIN_DAYS = 180
-# An entry that lasts the whole year is a permanent facility (a museum, a visit open all
-# year): it would sit on every day of the calendar, so it is left out.
-_PERMANENT_MIN_DAYS = 360
 
 CATEGORY_MAP = {
     "EXPOSICIONES": "arte",
@@ -90,9 +87,13 @@ def _start_date(entry: dict[str, Any]) -> date | None:
 
 
 def is_programme_container(title: str, start: date, end: date) -> bool:
-    """True for an entry that is not one event: a "Programación" of any length, a long "actividades" programme, or a permanent year-long facility."""
+    """True for an entry that is not one event: a "Programación" of any length, or a long "actividades" programme.
+
+    A museum or a visit open all year is an offer, not a container: the parser keeps it and
+    ``normalise_record`` flags it as permanent (T-219), so the tab can show it behind its switch.
+    """
     span_days = (end - start).days
-    if span_days >= _PERMANENT_MIN_DAYS or _PROGRAMME_RE.search(title):
+    if _PROGRAMME_RE.search(title):
         return True
     return span_days >= _PROGRAMME_MIN_DAYS and bool(_AGENDA_RE.search(title))
 
@@ -105,8 +106,8 @@ def parse(html: bytes) -> list[dict[str, Any]]:
 
     Returns:
         Raw records; empty when the page no longer embeds the array. The
-        programme and permanent entries are left out (see
-        :func:`is_programme_container`).
+        programme entries are left out (see :func:`is_programme_container`); a
+        facility open all year stays, flagged permanent by ``normalise_record``.
     """
     text = html.decode("utf-8", errors="replace")
     match = _EVENTS_RE.search(text)

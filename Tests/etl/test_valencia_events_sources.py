@@ -100,12 +100,21 @@ def test_ayuntamiento_reads_the_embedded_array_and_maps_its_categories():
     assert by_title["Feria de atracciones de Navidad"]["category"] == "ferias"
 
 
-def test_ayuntamiento_leaves_out_programmes_and_permanent_facilities():
-    """A year-long museum agenda is not an event: it would sit on every day of the calendar."""
+def test_ayuntamiento_leaves_out_programmes():
+    """A "programación" or a year-long "actividades" agenda is a container, not an event."""
     titles = {record["title"] for record in ayuntamiento.parse(_page("ayuntamiento_agenda.html"))}
     assert "Museo de Prehistoria de València - Actividades" not in titles
     assert not any("rogramaci" in title for title in titles)
     assert all(record["metadata"]["span_days"] < 180 for record in ayuntamiento.parse(_page("ayuntamiento_agenda.html")))
+
+
+def test_ayuntamiento_keeps_a_permanent_facility_for_the_tab_to_flag():
+    """A museum open all year is an offer, not a container (T-219): the parser keeps it and the normaliser flags it."""
+    year = (date(2026, 1, 1), date(2026, 12, 31))
+    assert ayuntamiento.is_programme_container("Museo de Història de València", *year) is False
+    assert ayuntamiento.is_programme_container("Escalante - Programación", date(2026, 1, 1), date(2026, 1, 2)) is True
+    assert ayuntamiento.is_programme_container("Bioparc - Agenda de actividades", date(2026, 1, 1), date(2026, 7, 1)) is True  # 180 days of "actividades"
+    assert ayuntamiento.is_programme_container("Taller de fin de semana", date(2026, 1, 1), date(2026, 1, 2)) is False
 
 
 def test_ayuntamiento_page_without_the_array_gives_nothing():

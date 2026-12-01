@@ -15,7 +15,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,11 +26,20 @@ from src.etl.news.valencia_events.zones import venue_in_title, zone_of
 from src.utils.text import html_to_text, plain_excerpt
 
 DESCRIPTION_LIMIT = 400
-# A record whose span covers the whole year is a permanent offering (a museum, a
-# nightly show), not a dated event: it is tagged so the tab can leave it out.
+# A record whose span is this long is a permanent offer (a museum, a tour, a show that runs all year), not a dated
+# event: it is flagged so the tab can hide it behind its switch (T-219). The span alone is not enough to tell an
+# offer from a long season: IVAM keeps its facilities open for 670 days and a theatre season runs 200. So the
+# boundary sits at the whole year, except on the tourist agenda of Visit València. That agenda prints a whole year
+# for every offer (a stadium tour, the tourist bus, a flamenco dinner) and lists its real temporary exhibitions
+# up to 165 days; the shortest offer that is not an exhibition ran 206 days (298 records read on 2026-11-30). The
+# boundary between the two, 180 days, catches every offer without catching an exhibition. A text that says so
+# ("todo el año", "permanente") is permanent whatever the span.
 PERMANENT_MIN_DAYS = 360
+PERMANENT_MIN_DAYS_BY_SOURCE = {"visitvalencia.com": 180, "visitvalencia.com/agenda-mensual": 180}
 PERMANENT_TAG = "permanente"
 ONLINE_TAG = "online"
+
+_PERMANENT_TEXT_RE = re.compile(r"\btodo el a[ñn]o\b|\btot l'any\b|\b(?:all|whole) year\b|\byear[- ]round\b|\bpermanente\b|\bpermanent\b", re.IGNORECASE)
 
 # "... gratuita en València", "Visitas gratuitas", "Entrance free": the title itself says so.
 _FREE_TITLE_RE = re.compile(r"\bgratuit[oa]s?\b|\bgratis\b|\b(?:entry|admission|entrance)\s+(?:is\s+)?free\b|\bfor free\b|\bfree (?:entry|admission)\b", re.IGNORECASE)
@@ -175,6 +184,27 @@ def _text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
+def is_permanent(source: str, start_day: date | None, last_day: date | None, date_text: str = "", title: str = "") -> bool:
+    """Whether a record is a permanent offer rather than a dated event (see :data:`PERMANENT_MIN_DAYS`).
+
+    Args:
+        source: The source key; the two agendas of Visit València are judged on a shorter span.
+        start_day: The first day, when the source gave one.
+        last_day: The last day, when the source gave one.
+        date_text: The dates as printed.
+        title: The title.
+
+    Returns:
+        True when the text says the offer is permanent, or when the span reaches the
+        boundary of the source; False without dates, which are never guessed.
+    """
+    if _PERMANENT_TEXT_RE.search(f"{date_text} {title}"):
+        return True
+    if start_day is None or last_day is None:
+        return False
+    return (last_day - start_day).days >= PERMANENT_MIN_DAYS_BY_SOURCE.get(source, PERMANENT_MIN_DAYS)
+
+
 def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps, source_label: str = "") -> dict[str, Any]:
     """Complete one processed record.
 
@@ -202,7 +232,8 @@ def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps,
     moments = event_moments(event)
     start_day = date_from_iso(start_date)
     last_day = date_from_iso(end_date) or start_day
-    if start_day is not None and last_day is not None and (last_day - start_day).days >= PERMANENT_MIN_DAYS and PERMANENT_TAG not in tags:
+    permanent = PERMANENT_TAG in tags or is_permanent(source, start_day, last_day, _text(event.get("date_text")), title)
+    if permanent and PERMANENT_TAG not in tags:
         tags.append(PERMANENT_TAG)
 
     description = plain_description(event.get("description"), title)
@@ -246,6 +277,7 @@ def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps,
         "venue": venue,
         "price_info": _text(event.get("price_info")),
         "is_free": price.is_free,
+        "is_permanent": permanent,
         "metadata": metadata,
         "event_id": identifier,
         "start_time": start_time if not moments.all_day else "",

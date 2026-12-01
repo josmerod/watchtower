@@ -403,6 +403,17 @@ def test_load_sorts_by_start_date_and_the_undated_go_last(monkeypatch):
     assert _titles(etl) == ["Diciembre", "Enero", "Próximamente"]
 
 
+def test_the_stored_events_carry_the_permanent_flag(monkeypatch):
+    """The file says which records are permanent offers (T-219): the API serves them all, the tab hides them behind its switch."""
+    etl = _etl()
+    _use(monkeypatch, _source("ok", [_raw("Museo", "2026-01-01", "ok", end_date=date(2026, 12, 31)), _raw("Concierto", "2026-12-10", "ok")]))
+    etl.load(etl.transform(etl.extract()))
+
+    by_title = {event["title"]: event for event in _stored(etl)}
+    assert by_title["Museo"]["is_permanent"] is True and "permanente" in by_title["Museo"]["tags"]
+    assert by_title["Concierto"]["is_permanent"] is False
+
+
 def test_the_registered_script_writes_the_file_the_tab_and_the_api_read(monkeypatch, tmp_path: Path):
     _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]))
     _etl().run()
