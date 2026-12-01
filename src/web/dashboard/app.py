@@ -85,6 +85,7 @@ def _palette_shortcuts_json() -> str:
 
 
 # Removed notifications tab import as per UI cleanup
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.spanish_public_aid_tab import (
     register_spanish_aid_callbacks,
     render_spanish_public_aid_tab,
@@ -235,7 +236,7 @@ app.layout = dbc.Container(
         html.Div(
             [
                 html.Button(
-                    [html.I(className="fas fa-chevron-right me-1", id="ops-summary-caret"), " Estado del sistema"],
+                    [icon("chevron-right", "me-1", id="ops-summary-caret"), " Estado del sistema"],
                     id="ops-summary-toggle",
                     className="btn btn-sm btn-outline-secondary mb-2",
                     n_clicks=0,
@@ -747,7 +748,7 @@ def render_active_tab(active_tab):
 def toggle_ops_summary(n_clicks):
     """Collapse/expand the operational summary (default collapsed)."""
     is_open = bool(n_clicks % 2)
-    caret = "fas fa-chevron-down me-1" if is_open else "fas fa-chevron-right me-1"
+    caret = "wt-icon wt-icon-chevron-right wt-caret-open me-1" if is_open else "wt-icon wt-icon-chevron-right me-1"  # the same drawing, turned (assets/css/icons.css)
     return is_open, caret
 
 

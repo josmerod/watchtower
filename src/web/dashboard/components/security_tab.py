@@ -25,6 +25,7 @@ from dash import html
 
 from src.etl.security.stack_cves import total_stack_matches
 from src.utils.file_system import get_project_root
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
 
 logger = logging.getLogger(__name__)
@@ -142,9 +143,9 @@ def _render_stack_section(stack_matches: list[dict[str, Any]]) -> list[Any]:
             dbc.Card(
                 dbc.CardBody(
                     [
-                        html.H5([html.I(className="fas fa-toolbox me-2"), "🧰 Tu stack"], className="small text-muted mb-1"),
+                        html.H5("🧰 Tu stack", className="small text-muted mb-1"),
                         html.P(
-                            [html.I(className="fas fa-check-circle me-2"), "0 CVEs explotados afectan a tu stack"],
+                            [icon("circle-check", "me-2"), "0 CVEs explotados afectan a tu stack"],
                             className="mb-0 text-success fw-bold",
                         ),
                     ]
@@ -182,7 +183,7 @@ def _render_stack_section(stack_matches: list[dict[str, Any]]) -> list[Any]:
         dbc.Card(
             dbc.CardBody(
                 [
-                    html.H5([html.I(className="fas fa-toolbox me-2"), "🧰 Tu stack"], className="small mb-1"),
+                    html.H5("🧰 Tu stack", className="small mb-1"),
                     html.H4(f"{total}", className="text-danger mb-0"),
                     html.P("CVEs explotados activamente afectan a tu stack", className="text-danger small mb-0"),
                 ]
@@ -193,7 +194,7 @@ def _render_stack_section(stack_matches: list[dict[str, Any]]) -> list[Any]:
         dbc.Card(
             dbc.CardBody(
                 [
-                    html.H6([html.I(className="fas fa-bolt me-2"), "CVEs que afectan a TU stack"], className="text-danger mb-2"),
+                    html.H6([icon("zap", "me-2"), "CVEs que afectan a TU stack"], className="text-danger mb-2"),
                     html.Div(rows),
                 ]
             ),
@@ -221,9 +222,9 @@ def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
             dbc.Card(
                 dbc.CardBody(
                     [
-                        html.H5([html.I(className="fas fa-shield-virus me-2"), "🛡️ OSV · Tu stack"], className="small text-muted mb-1"),
+                        html.H5("🛡️ OSV · Tu stack", className="small text-muted mb-1"),
                         html.P(
-                            [html.I(className="fas fa-check-circle me-2"), "OSV advisories (≥high): 0 — tu stack está en calma"],
+                            [icon("circle-check", "me-2"), "OSV advisories (≥high): 0 — tu stack está en calma"],
                             className="mb-0 text-success fw-bold",
                         ),
                     ]
@@ -264,7 +265,7 @@ def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
         dbc.Card(
             dbc.CardBody(
                 [
-                    html.H5([html.I(className="fas fa-shield-virus me-2"), "🛡️ OSV · Tu stack"], className="small mb-1"),
+                    html.H5("🛡️ OSV · Tu stack", className="small mb-1"),
                     html.H4(f"OSV advisories (≥high): {total}", className="text-warning mb-0"),
                     html.P("Avisos OSV/GHSA para los servicios de tu stack", className="text-warning small mb-0"),
                 ]
@@ -275,7 +276,7 @@ def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
         dbc.Card(
             dbc.CardBody(
                 [
-                    html.H6([html.I(className="fas fa-bug me-2"), "Avisos OSV (≥high) en TU stack"], className="text-warning mb-2"),
+                    html.H6([icon("bug", "me-2"), "Avisos OSV (≥high) en TU stack"], className="text-warning mb-2"),
                     html.Div(rows),
                 ]
             ),
@@ -317,7 +318,7 @@ def render_security_tab() -> html.Div:
             html.Div(
                 [
                     html.H3(
-                        [html.I(className="fas fa-shield-alt me-2 text-primary"), "Security"],
+                        [icon("shield", "me-2 text-primary"), "Security"],
                         className="mb-1",
                     ),
                     html.P(

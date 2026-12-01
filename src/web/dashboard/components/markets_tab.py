@@ -22,6 +22,7 @@ from dash import Input, Output, State, dcc, html
 
 from src.utils.file_system import get_project_root
 from src.web.dashboard.components import portfolio, saved_items
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
 from src.web.dashboard.utils import clicked_prop
 
@@ -212,7 +213,7 @@ def _render_portfolio_content(holdings: list[dict[str, Any]], coins: list[dict[s
     if not holdings:
         return dbc.Alert(
             [
-                html.I(className="fas fa-wallet me-2"),
+                icon("wallet", "me-2"),
                 "Tu cartera está vacía. ",
                 html.Span(
                     "Añade tu primera posición arriba (moneda, cantidad y precio medio de compra) y se valorará con los precios en vivo de la tabla.",
@@ -431,7 +432,7 @@ def render_markets_tab() -> html.Div:
             html.Div(
                 [
                     html.H3(
-                        [html.I(className="fas fa-chart-line me-2 text-primary"), "Markets"],
+                        [icon("chart-line", "me-2 text-primary"), "Markets"],
                         className="mb-1",
                     ),
                     html.P(

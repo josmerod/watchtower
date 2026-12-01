@@ -25,6 +25,7 @@ from src.services.data_loader import (
 from src.services.data_loader import (
     format_article_date as format_article_date_shared,
 )
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import (
     create_search_input,
 )
@@ -230,7 +231,7 @@ def _build_paper_rows(papers: list, show_citations: bool, trending_map: dict) ->
         if github_url:
             title_elements.append(
                 html.A(
-                    html.I(className="fab fa-github ms-2 text-dark"),
+                    icon("github", "ms-2 text-dark"),
                     href=github_url,
                     target="_blank",
                     title="View GitHub Repository",
@@ -431,14 +432,14 @@ def render_arxiv_research_tab():
     if not keys:
         return html.Div(
             [
-                html.H3([html.I(className="fas fa-graduation-cap me-2 text-primary"), "ArXiv Research"], className="mb-3"),
+                html.H3([icon("graduation-cap", "me-2 text-primary"), "ArXiv Research"], className="mb-3"),
                 dbc.Alert("No ArXiv sources are configured.", color="info"),
             ]
         )
     first = keys[0]
     return html.Div(
         [
-            html.H3([html.I(className="fas fa-graduation-cap me-2 text-primary"), "ArXiv Research"], className="mb-3"),
+            html.H3([icon("graduation-cap", "me-2 text-primary"), "ArXiv Research"], className="mb-3"),
             dbc.Tabs(
                 [dbc.Tab(label=ARXIV_SOURCES_CONFIG[key]["name"], tab_id=f"{ARXIV_TAB_ID_PREFIX}{key}") for key in keys],
                 id=ARXIV_TABS_ID,

@@ -15,6 +15,7 @@ from flask import has_request_context, request
 
 from src.etl.goldigging import channel_topics
 from src.web.dashboard.components.items_per_page_selector import register_items_per_page_callback
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate
 from src.web.dashboard.utils import get_data_path
 
@@ -763,10 +764,7 @@ def create_video_card(video):
     else:
         thumbnail = html.Div(
             [
-                html.I(
-                    className="fas fa-video",
-                    style={"fontSize": "2rem", "color": "#A37FFF"},
-                ),
+                icon("video", style={"fontSize": "2rem", "color": "#A37FFF"}),
                 html.Br(),
                 html.Span("Vídeo", style={"color": "#A37FFF"}),
                 preview_button,
@@ -1131,7 +1129,7 @@ def render_videos_tab():
                     dbc.CardBody(
                         [
                             html.Div(
-                                html.I(className="fas fa-video-slash text-muted", style={"fontSize": "3rem"}),
+                                icon("video-off", "text-muted", style={"fontSize": "3rem"}),
                                 className="text-center mb-3",
                             ),
                             html.H5("No hay datos de vídeos", className="text-center mb-2"),

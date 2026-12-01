@@ -36,6 +36,7 @@ from src.etl.github.stack_eol_etl import eol_badge
 from src.utils.file_system import get_project_root
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import TTLDataCache
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.utils import DARK_FIGURE
@@ -1175,7 +1176,7 @@ def render_tech_radar_tab() -> html.Div:
             html.Div(
                 [
                     html.H3(
-                        [html.I(className="fas fa-satellite-dish me-2 text-primary"), "Technology Radar"],
+                        [icon("satellite-dish", "me-2 text-primary"), "Technology Radar"],
                         className="mb-1",
                     ),
                     html.P(

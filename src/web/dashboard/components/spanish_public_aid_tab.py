@@ -17,6 +17,7 @@ from dash.dash_table.DataTable import DataTable
 
 # Import repository pattern (NEW)
 from src.repositories import BaseRepository
+from src.web.dashboard.components.shared.icons import icon
 
 # Import shared utilities
 from src.web.dashboard.utils import DARK_FIGURE, get_data_path, parse_date_universal
@@ -906,7 +907,7 @@ def render_spanish_public_aid_tab():
     return html.Div(
         [
             html.H3(
-                [html.I(className="fas fa-hand-holding-heart me-2 text-success"), "Ayudas Públicas"],
+                [icon("hand-heart", "me-2 text-success"), "Ayudas Públicas"],
                 className="mb-1",
             ),
             html.P(

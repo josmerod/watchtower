@@ -19,6 +19,7 @@ from dash.development.base_component import Component
 from dash.exceptions import PreventUpdate
 
 from src.utils.file_system import get_project_root
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.utils import only_inserted
 
@@ -257,7 +258,7 @@ def render_digest_tab() -> html.Div:
             html.Div(
                 [
                     html.H3(
-                        [html.I(className="fas fa-calendar-check me-2 text-primary"), "📅 Digest"],
+                        "📅 Digest",
                         className="mb-1",
                     ),
                     html.P(subtitle, className="text-muted mb-3", style={"fontSize": "0.9rem"}),

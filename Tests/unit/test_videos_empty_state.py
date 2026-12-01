@@ -68,7 +68,7 @@ def test_empty_state_says_the_orchestrator_runs_it_every_cycle(no_channels):
 
 def test_the_empty_state_keeps_the_marker_the_render_smoke_test_skips_on(no_channels):
     """Tests/unit/test_tab_render.py skips a tab that renders its empty state by this icon."""
-    assert any("video-slash" in str(getattr(node, "className", "")) for node in _walk(no_channels))
+    assert any("wt-icon-video-off" in str(getattr(node, "className", "")) for node in _walk(no_channels))
 
 
 def test_the_named_etl_exists_and_runs_every_cycle():
