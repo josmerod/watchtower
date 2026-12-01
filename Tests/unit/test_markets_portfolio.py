@@ -172,9 +172,9 @@ def test_compute_totals_empty():
 
 
 def test_fmt_amount_trims_zeros():
-    assert markets_tab._fmt_amount(0.5) == "0.5"
+    assert markets_tab._fmt_amount(0.5) == "0,5"  # an amount of coins takes the dashboard's comma; only dollars keep theirs
     assert markets_tab._fmt_amount(2) == "2"
-    assert markets_tab._fmt_amount(1234567.25) == "1,234,567.25"
+    assert markets_tab._fmt_amount(1234567.25) == "1.234.567,25"
     assert markets_tab._fmt_amount(None) == "—"
 
 
@@ -206,7 +206,7 @@ def test_portfolio_section_renders_with_data(tmp_path, monkeypatch):
     assert "markets-portfolio-add" in rendered
     assert "Bitcoin" in rendered  # dropdown option fed from the snapshot
     # existing table wiring intact
-    assert "Market Cap (top 50)" in rendered
+    assert "Capitalización (top 50)" in rendered
 
 
 def test_portfolio_section_renders_empty_state_without_data(tmp_path, monkeypatch):
@@ -227,7 +227,26 @@ def test_portfolio_content_renders_holdings_and_totals():
     assert "Precio actual" in rendered
     assert "Total (1 posición)" in rendered
     assert "$60,000" in rendered  # live price cell
-    assert "+50.00%" in rendered  # P/L (60000 vs 40000)
+    assert "+50,00%" in rendered  # G/P (60000 vs 40000)
+
+
+def _components(node, kind):
+    """Every component of a Dash tree whose class is named ``kind``, in document order."""
+    if isinstance(node, (list, tuple)):
+        return [found for child in node for found in _components(child, kind)]
+    found = [node] if type(node).__name__ == kind else []
+    children = getattr(node, "children", None)
+    return found + (_components(children, kind) if children is not None else [])
+
+
+def test_the_headers_of_the_holdings_table_are_in_spanish():
+    holdings = [{"coin_id": "bitcoin", "symbol": "BTC", "name": "Bitcoin", "amount": 1, "avg_buy_price": 40000}]
+
+    headers = _components(markets_tab._render_portfolio_content(holdings, [_COIN]), "Th")
+
+    assert [th.children for th in headers] == ["Moneda", "Cantidad", "Precio compra", "Precio actual", "Valor", "G/P %", ""]
+    (gain,) = [th for th in headers if getattr(th, "title", None)]  # a component carries only the props it was given
+    assert (gain.children, gain.title) == ("G/P %", "Ganancia / pérdida")  # «P/L» was English
 
 
 def test_portfolio_content_unknown_coin_shows_dash_but_keeps_row():
