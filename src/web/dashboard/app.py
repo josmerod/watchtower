@@ -64,6 +64,7 @@ from src.web.dashboard.components.shortcuts_tab import (
     register_shortcuts_callbacks,
     render_shortcuts_tab,
 )
+from src.web.dashboard.components.skills_mcp_tab import register_skills_mcp_callbacks, render_skills_mcp_tab
 
 
 def _palette_shortcuts_json() -> str:
@@ -325,6 +326,11 @@ app.layout = dbc.Container(
                         dbc.Tab(
                             label="🛰️ Tech Radar",
                             tab_id="tab-tech-radar",
+                        ),
+                        # T-141 (2026-12-01): the rankings of skills.sh, Linkly, Smithery, mcp.so, GitHub MCP and artifacta
+                        dbc.Tab(
+                            label="🧩 Skills & MCPs",
+                            tab_id="tab-skills-mcp",
                         ),
                         dbc.Tab(
                             label="🎮 Games",
@@ -720,6 +726,7 @@ _TAB_RENDERERS = {
     "tab-markets": render_markets_tab,
     "tab-security": render_security_tab,
     "tab-tech-radar": render_tech_radar_tab,
+    "tab-skills-mcp": render_skills_mcp_tab,
     "tab-games": render_games_tab,
     "tab-notifications": render_notifications_tab,
     "tab-metrics": render_metrics_tab,
@@ -808,6 +815,7 @@ register_cinema_callbacks(app)
 register_shortcuts_callbacks(app)
 register_benchmarks_callbacks(app)
 register_tech_radar_callbacks(app)
+register_skills_mcp_callbacks(app)
 register_markets_callbacks(app)
 register_notifications_callbacks(app)
 register_metrics_callbacks(app)

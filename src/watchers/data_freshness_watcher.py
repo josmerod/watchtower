@@ -300,6 +300,19 @@ SOURCE_FILES: list[dict[str, Any]] = [
     },
     # The posts of r/xteinkereader, r/XTEINK and r/xteinkHax on the same subtab, dated by the newest of them.
     {"key": "reddit_xteink", "label": "Reddit XTeink", "path": "reddit_unified/reddit_xteink_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    # Skills & MCPs (T-141), the rankings of the tab by that name. Nine files, each rewritten on every cycle as
+    # long as its source answers, whatever the cadence the site republishes at. A refusal (403, 429, a Cloudflare
+    # challenge) or a changed page keeps the last good file, so a blocked source shows up here as an aging
+    # snapshot, like Trendshift above.
+    {"key": "skills_sh_trending", "label": "skills.sh Trending 24 h", "path": "skills_mcp/skills_sh_trending_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "skills_sh_hot", "label": "skills.sh Hot", "path": "skills_mcp/skills_sh_hot_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "skills_sh_all_time", "label": "skills.sh All time", "path": "skills_mcp/skills_sh_all_time_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "linkly_best_skills", "label": "Linkly Best 100 skills", "path": "skills_mcp/linkly_best_skills_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "linkly_top_repos", "label": "Linkly top skill repositories", "path": "skills_mcp/linkly_top_repos_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "smithery_servers", "label": "Smithery servers by use count", "path": "skills_mcp/smithery_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "mcpso_top_servers", "label": "mcp.so Top 100 servers", "path": "skills_mcp/mcpso_top_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "github_mcp_registry", "label": "GitHub MCP Registry by stars", "path": "skills_mcp/github_mcp_registry_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "artifacta_top_servers", "label": "Artifacta Top 100 servers", "path": "skills_mcp/artifacta_top_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
 ]
 
 
