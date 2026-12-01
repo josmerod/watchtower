@@ -70,9 +70,7 @@ ETL_SCRIPTS = [
     "src/etl/goldigging/audible_releases_etl.py",
     "src/etl/goldigging/viajeros_piratas_etl.py",
     "src/etl/goldigging/humble_books_etl.py",
-    # BLOCKED: Epic's storefront API host (store-site.ak.epicgames.com) returns NXDOMAIN
-    # globally and the HTML page is bot-protected. ETL kept for when an endpoint returns.
-    # "src/etl/goldigging/epic_free_games_etl.py",
+    "src/etl/goldigging/epic_free_games_etl.py",  # Epic's free games of the week through Free To Keep's JSON API: Epic's own storefront answers a bot challenge (T-157)
     # Arxiv
     "src/etl/arxiv/arxiv_etl.py",
     "src/etl/arxiv/hf_daily_papers_etl.py",  # HF trending papers — PWC successor (old ETL deleted: API dead, 0 consumers)

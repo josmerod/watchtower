@@ -5,8 +5,9 @@ Sources are config-driven via SCAVENGING_SOURCES (mirroring the News tab
 pattern): each entry declares the canonical output file written by its
 goldigging ETL, plus a deprecated legacy fallback under data/scavenging/ so
 historical server data keeps rendering until each ETL's next run refreshes
-the canonical file. An entry that carries a ``paused`` note keeps its subtab
-and shows the note instead of records (T-157).
+the canonical file. Epic free reads the free games of the week through the
+JSON API of Free To Keep, the route that answers a client without a browser
+(T-157).
 
 Since T-148 (2026-11-30) the tab is «Shopping + Scavenging»: what used to be
 the Deals tab of its own (Lifetimo) is a subtab here, and so is Product Hunt,
@@ -215,8 +216,7 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
         "key": "epic_free",
         "label": "Epic free",
         "category": "epic_free",
-        # Its ETL left the orchestrator on 2026-08-19, so what it collected only gets older (T-157).
-        "paused": "En pausa desde el 2026-08-19: el ETL de juegos gratis que alimentaba esta subtab ya no se ejecuta, así que no se muestran sus últimos registros.",
+        # The offers of the week through Free To Keep's JSON API: Epic's own storefront answers a bot challenge (T-157).
         "paths": [
             get_data_path("epic_free_games", "output", "epic_free_games_latest.json"),
             get_data_path("scavenging", "epic_free_games.json"),  # deprecated fallback
@@ -243,16 +243,6 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
 # --- Data Loading ---
 
 
-def _live_sources() -> list[dict[str, Any]]:
-    """The configured sources that are not paused."""
-    return [source for source in SCAVENGING_SOURCES if not source.get("paused")]
-
-
-def _paused_sources() -> list[dict[str, Any]]:
-    """The configured sources that are paused, each with the note its subtab shows."""
-    return [source for source in SCAVENGING_SOURCES if source.get("paused")]
-
-
 def _resolve_source_file(source: dict[str, Any]) -> Path | None:
     """Return the first existing path for a source (canonical first, legacy fallback second)."""
     for raw_path in source["paths"]:
@@ -263,10 +253,10 @@ def _resolve_source_file(source: dict[str, Any]) -> Path | None:
 
 
 def discover_categories() -> dict[str, Path]:
-    """Return a mapping of category key -> resolved JSON path, for the sources that are not paused."""
+    """Return a mapping of category key -> resolved JSON path, for the sources that have a file."""
     try:
         categories: dict[str, Path] = {}
-        for source in _live_sources():
+        for source in SCAVENGING_SOURCES:
             resolved = _resolve_source_file(source)
             if resolved is not None:
                 categories[source["key"]] = resolved
@@ -279,8 +269,8 @@ def discover_categories() -> dict[str, Path]:
 
 
 def get_scavenging_data(category_key: str) -> list[dict[str, Any]]:
-    """Load data for a specific category, normalized for display; a paused source has none."""
-    source = next((s for s in _live_sources() if s["key"] == category_key), None)
+    """Load data for a specific category, normalized for display."""
+    source = next((s for s in SCAVENGING_SOURCES if s["key"] == category_key), None)
     if source is None:
         return []
 
@@ -426,28 +416,22 @@ def _shell(source: dict[str, Any]) -> html.Div:
 
 
 def _activate_stores() -> html.Div:
-    """The store the dispatcher marks, for every live source whether or not its subtab is on the page.
+    """The store the dispatcher marks, for every source whether or not its subtab is on the page.
 
     Dash refuses to run a callback while any of its Outputs is missing from the page. With only the stores of the
     subtabs rendered, the dispatcher never ran where a source had no file yet, and no subtab was built at all.
     """
-    return html.Div([dcc.Store(id=f"{_search_id(source['key'])}-activate", data=0) for source in _live_sources()], hidden=True)
+    return html.Div([dcc.Store(id=f"{_search_id(source['key'])}-activate", data=0) for source in SCAVENGING_SOURCES], hidden=True)
 
 
 def render_scavenging_tab() -> html.Div:
     """Render the Shopping + Scavenging tab layout: one shell per source, in key order, the first one open."""
-    live = {source["key"]: source for source in _live_sources() if _resolve_source_file(source) is not None}
-    if not live:
+    with_a_file = {source["key"]: source for source in SCAVENGING_SOURCES if _resolve_source_file(source) is not None}
+    if not with_a_file:
         # The title stays: a tab that is only an alert reads as a broken page.
         return html.Div([html.H3("🛒 Shopping + Scavenging", className="mb-4"), dbc.Alert("No hay datos de ofertas todavía. Ejecuta los ETL.", color="warning")], className="p-4")
 
-    entries = {**live, **{source["key"]: source for source in _paused_sources()}}
-    subtabs = []
-    for key in sorted(entries):
-        source = entries[key]
-        note = source.get("paused")
-        content = dbc.Alert(note, color="secondary", className="m-3") if note else _shell(source)
-        subtabs.append(dbc.Tab(label=source["label"], tab_id=_tab_id(key), children=content))
+    subtabs = [dbc.Tab(label=source["label"], tab_id=_tab_id(key), children=_shell(source)) for key, source in sorted(with_a_file.items())]
 
     return html.Div(
         [
@@ -466,11 +450,11 @@ IDLE = (dash.no_update, dash.no_update, dash.no_update)  # what a controller ans
 def _scavenging_activation(active_tab: Any, marked: tuple[Any, ...] = ()) -> tuple[Any, ...]:
     """What the dispatcher writes to the activate stores: 1 for the subtab just opened, no_update for the others.
 
-    ``marked`` holds what those stores hold already, in the order of the live sources. A subtab opened again is
+    ``marked`` holds what those stores hold already, in the order of the sources. A subtab opened again is
     left alone, so its controller is not woken for a page it already built.
     """
     activation = []
-    for position, source in enumerate(_live_sources()):
+    for position, source in enumerate(SCAVENGING_SOURCES):
         opening = _tab_id(source["key"]) == active_tab
         already = position < len(marked) and bool(marked[position])
         activation.append(1 if opening and not already else dash.no_update)
@@ -493,15 +477,15 @@ def _scavenging_trigger(triggered_id: Any, activated: Any, current_page: int | N
 
 
 def register_scavenging_callbacks(app) -> None:
-    """Register the subtab dispatcher, one controller per live source, and the clear buttons.
+    """Register the subtab dispatcher, one controller per source, and the clear buttons.
 
-    One controller per live source, registered whether or not its file exists yet: a subtab whose data shows up
-    after startup would otherwise have no search. A paused source gets none: its subtab only shows its note.
+    One controller per source, registered whether or not its file exists yet: a subtab whose data shows up
+    after startup would otherwise have no search.
     """
-    live = _live_sources()
-    if not live:
+    sources = SCAVENGING_SOURCES
+    if not sources:
         return
-    stores = [f"{_search_id(source['key'])}-activate" for source in live]
+    stores = [f"{_search_id(source['key'])}-activate" for source in sources]
 
     @app.callback(
         [Output(store, "data") for store in stores],
@@ -514,7 +498,7 @@ def register_scavenging_callbacks(app) -> None:
         """Mark the subtab the bar now shows, unless its store is marked already."""
         return _scavenging_activation(active_tab, marked)
 
-    for source in live:
+    for source in sources:
         key = source["key"]
         search_id = _search_id(key)
 

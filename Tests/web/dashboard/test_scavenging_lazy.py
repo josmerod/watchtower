@@ -1,4 +1,4 @@
-"""The Scavenging tab builds one subtab at a time, when it is opened (T-170), and its dead source says so (T-157).
+"""The Scavenging tab builds one subtab at a time, when it is opened (T-170).
 
 The tab used to render the first page of every source and put every file whole into a ``dcc.Store``: with the
 production sources the first response was 3.9 MB, for the one subtab in view. Now the layout holds a shell per
@@ -22,11 +22,10 @@ from dash import dcc
 
 import src.web.dashboard.components.scavenging_tab as tab
 
-ANIME, AUDIBLE, COURSES, EPIC = "anime", "audible", "courses", "epic_free"
+ANIME, AUDIBLE, COURSES = "anime", "audible", "courses"
 SID_A, SID_B = "scavenging-search-anime", "scavenging-search-audible"
 SID_COURSES = "scavenging-search-courses"
 TAB_BAR = "scavenging-main-tabs"
-PAUSED_NOTE = "No service: the endpoint closed."
 
 
 # ---------------------------------------------------------------------------
@@ -96,20 +95,6 @@ def root(tmp_path, monkeypatch) -> Path:
     _write(_canonical(tmp_path, AUDIBLE), _records(250))
     monkeypatch.setattr(
         tab, "SCAVENGING_SOURCES", [_config(ANIME, _canonical(tmp_path, ANIME), "Anime"), _config(COURSES, _canonical(tmp_path, COURSES), "Courses"), _config(AUDIBLE, _canonical(tmp_path, AUDIBLE), "Audible")]
-    )
-    return tmp_path
-
-
-@pytest.fixture
-def with_paused(tmp_path, monkeypatch) -> Path:
-    """anime and audible live; epic_free is paused, with the file its dead ETL left behind still on disk."""
-    _write(_canonical(tmp_path, ANIME), _records(5, "Nyaa"))
-    _write(_canonical(tmp_path, AUDIBLE), _records(5))
-    _write(_canonical(tmp_path, EPIC), _records(3, "Old game"))
-    monkeypatch.setattr(
-        tab,
-        "SCAVENGING_SOURCES",
-        [_config(ANIME, _canonical(tmp_path, ANIME), "Anime"), _config(AUDIBLE, _canonical(tmp_path, AUDIBLE), "Audible"), _config(EPIC, _canonical(tmp_path, EPIC), "Epic free", paused=PAUSED_NOTE)],
     )
     return tmp_path
 
@@ -445,41 +430,65 @@ def test_an_unreadable_file_shows_the_quiet_empty_state_and_no_loading_pager(tmp
     assert built[f"{SID_A}-page.data"] == 1
 
 
-# ---------------------------------------------------------------------------
-# A paused source: its subtab stays and says why it is empty
-# ---------------------------------------------------------------------------
+def test_without_any_file_the_tab_says_so_and_holds_no_bar(tmp_path, monkeypatch):
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(COURSES, _canonical(tmp_path, COURSES), "Courses")])
 
-
-def test_a_paused_source_keeps_its_subtab_with_a_line_saying_why_it_is_empty(with_paused):
     layout = tab.render_scavenging_tab()
-    bar = _by_id(layout, TAB_BAR)[0]
 
-    assert [subtab.tab_id for subtab in bar.children] == ["tab-scavenging-anime", "tab-scavenging-audible", "tab-scavenging-epic_free"]  # where its key sorts, as before
-    assert bar.children[-1].label == "Epic free"
-    assert _texts(bar.children[-1]) == PAUSED_NOTE
-    assert _tables(bar.children[-1]) == [] and "scavenging-search-epic_free" not in _ids(layout)  # no search box, no pager, no stores
-    assert "Old game" not in _texts(layout)
+    assert "No hay datos de ofertas todavía. Ejecuta los ETL." in _texts(layout) and "🛒 Shopping + Scavenging" in _texts(layout)
+    assert _by_id(layout, TAB_BAR) == [] and _by_id(layout, f"{SID_COURSES}-activate") == []  # nothing to open, so no dispatcher target either
 
 
-def test_a_paused_source_is_not_read_even_though_its_file_is_there(with_paused):
-    assert tab.get_scavenging_data(EPIC) == []
-    assert EPIC not in tab.discover_categories()
+# ---------------------------------------------------------------------------
+# Epic free: the offers of the week as its ETL writes them (T-157)
+# ---------------------------------------------------------------------------
+
+EPIC = "epic_free"
+SID_EPIC = f"scavenging-search-{EPIC}"
+EPIC_ANSWER = Path(__file__).resolve().parents[2] / "etl" / "fixtures" / "freetokeep_epic_pc_offers.json"  # the mirror's answer of 2026-12-01
 
 
-def test_a_paused_source_gets_no_controller_and_cannot_be_activated(with_paused):
+def _real_source(key: str, path: Path) -> dict:
+    """An entry of the real configuration, pointed at a file under tmp_path."""
+    (source,) = [source for source in tab.SCAVENGING_SOURCES if source["key"] == key]
+    return {**source, "paths": [str(path)]}
+
+
+def test_the_epic_subtab_shows_the_offers_of_the_week_and_when_they_end(tmp_path, monkeypatch):
+    """Built over the saved real answer: no note any more, a table with the three offers and their dates in Spanish."""
+    from src.etl.goldigging.epic_free_games_etl import build_records
+
+    path = tmp_path / "epic_free_games" / "output" / "epic_free_games_latest.json"
+    _write(path, build_records(json.loads(EPIC_ANSWER.read_text(encoding="utf-8")), now_iso="2026-12-01T03:00:00+00:00"))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(EPIC, path)])
     app = _app()
 
-    assert not any("scavenging-search-epic_free" in str(cb["output"]) for cb in app._callback_list)
-    assert tab._scavenging_activation("tab-scavenging-epic_free") == (dash.no_update, dash.no_update)
-    assert _open(app, "tab-scavenging-epic_free") == {}
+    bar = _by_id(tab.render_scavenging_tab(), TAB_BAR)[0]
+    assert [subtab.label for subtab in bar.children] == ["Epic free"] and _ids(bar.children[0]) >= {SID_EPIC, f"{SID_EPIC}-page", f"{SID_EPIC}-results"}  # a shell, not a note
+
+    _open(app, "tab-scavenging-epic_free")
+    page = _fire(app, SID_EPIC, activate=1, changed=f"{SID_EPIC}-activate.data")
+    shown = _json_text(page[f"{SID_EPIC}-results.children"])
+    assert _json_rows(page[f"{SID_EPIC}-results.children"]) == 3
+    assert "Bread and Fred" in shown and "Firestone – Idle Clicker Online RPG" in shown and "Contractor: The Clean Up Part II" in shown
+    assert shown.count("2026-12-03 16:00 UTC") == 2 and "Epic Games Store: gratis hasta 2026-12-02 10:00 UTC · Precio habitual: $3.99" in shown  # the end date, in the summary
+    assert shown.count("2026-11-26 16:00 UTC") == 2 and "2026-11-17 10:00 UTC" in shown  # the Fecha column: the day each offer opened
+    assert "Gratis" in shown and "JUEGO" in shown and "Fuente: Epic Games Store (vía Free To Keep)" in shown
+    assert "En pausa" not in shown
 
 
-def test_without_a_live_file_the_tab_says_so(tmp_path, monkeypatch):
-    path = tmp_path / EPIC / "output" / "latest.json"
-    _write(path, _records(3))
-    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(EPIC, path, "Epic free", paused=PAUSED_NOTE)])
+def test_the_epic_subtab_says_sin_datos_when_the_mirror_lists_no_offer(tmp_path, monkeypatch):
+    """A week with nothing to claim is a good run that writes an empty list: the subtab then says «Sin datos.»."""
+    path = tmp_path / "epic_free_games" / "output" / "epic_free_games_latest.json"
+    _write(path, [])
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(EPIC, path)])
+    app = _app()
 
-    assert "No hay datos de ofertas" in _texts(tab.render_scavenging_tab()) and PAUSED_NOTE not in _texts(tab.render_scavenging_tab())
+    assert _by_id(tab.render_scavenging_tab(), TAB_BAR)[0].children[0].label == "Epic free"
+    _open(app, "tab-scavenging-epic_free")
+    page = _fire(app, SID_EPIC, activate=1, changed=f"{SID_EPIC}-activate.data")
+
+    assert "Sin datos." in _json_text(page[f"{SID_EPIC}-results.children"]) and _json_prop(page[f"{SID_EPIC}-pager.children"], "hidden") is True
 
 
 def test_the_controllers_stay_idle_when_their_shells_arrive(root):
