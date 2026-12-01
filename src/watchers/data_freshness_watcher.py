@@ -210,6 +210,7 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "smithery_servers", "label": "Smithery servers by use count", "path": "skills_mcp/smithery_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     {"key": "mcpso_top_servers", "label": "mcp.so Top 100 servers", "path": "skills_mcp/mcpso_top_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     {"key": "github_mcp_registry", "label": "GitHub MCP Registry by stars", "path": "skills_mcp/github_mcp_registry_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "artifacta_top_servers", "label": "Artifacta Top 100 servers", "path": "skills_mcp/artifacta_top_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
 ]
 
 

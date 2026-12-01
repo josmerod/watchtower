@@ -296,6 +296,10 @@ SKILLS_MCP_SOURCES_CONFIG = {
         "path": get_data_path("skills_mcp", "github_mcp_registry_latest.json"),
         "name": "GitHub MCP Registry by stars",
     },
+    "artifacta_top_servers": {
+        "path": get_data_path("skills_mcp", "artifacta_top_servers_latest.json"),
+        "name": "Artifacta Top 100 servers",
+    },
 }
 
 BENCHMARKS_SOURCES_CONFIG = {

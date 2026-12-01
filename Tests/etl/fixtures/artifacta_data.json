@@ -1,0 +1,105 @@
+{
+ "schema_version": 1,
+ "generated_at": "2026-11-29T15:02:43Z",
+ "generated_by": "artifacta-regen-agent/gha",
+ "source": {
+  "registry": "registry.modelcontextprotocol.io",
+  "signals": [
+   "github_stars",
+   "npm_weekly_downloads",
+   "github_pushed_at"
+  ],
+  "substitutions": []
+ },
+ "stats": {
+  "registry_entries_seen": 40000,
+  "servers_considered": 39214,
+  "servers_ranked": 14152,
+  "duplicates_collapsed": 2107,
+  "npm_packages_fetched": 662,
+  "npm_packages_skipped": 4482
+ },
+ "weights": {
+  "stars": 0.6,
+  "downloads": 0.25,
+  "recency": 0.15,
+  "recency_half_life_days": 45
+ },
+ "servers": [
+  {
+   "rank": 1,
+   "name": "io.github.ChromeDevTools/chrome-devtools-mcp",
+   "display_name": "Chrome DevTools MCP",
+   "description": "MCP server for Chrome DevTools",
+   "repo": "ChromeDevTools/chrome-devtools-mcp",
+   "repo_url": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+   "stars": 59786,
+   "npm_package": "chrome-devtools-mcp",
+   "weekly_downloads": 2941333,
+   "pushed_at": "2026-11-29T03:06:01Z",
+   "days_since_push": 0,
+   "server_count": 1,
+   "score": 96.3
+  },
+  {
+   "rank": 2,
+   "name": "io.github.DeusData/codebase-memory-mcp",
+   "display_name": "Codebase Memory",
+   "description": "Codebase knowledge graph for AI agents — 162 languages, sub-ms queries, 99% fewer tokens.",
+   "repo": "DeusData/codebase-memory-mcp",
+   "repo_url": "https://github.com/DeusData/codebase-memory-mcp",
+   "stars": 49321,
+   "npm_package": "codebase-memory-mcp",
+   "weekly_downloads": 10783,
+   "pushed_at": "2026-11-29T05:14:35Z",
+   "days_since_push": 0,
+   "server_count": 1,
+   "score": 85.9
+  },
+  {
+   "rank": 3,
+   "name": "io.github.DayuanJiang/next-ai-drawio",
+   "display_name": "Next AI Draw.io",
+   "description": "draw.io diagrams your AI agent draws on a live browser canvas that you can also edit by hand",
+   "repo": "DayuanJiang/next-ai-draw-io",
+   "repo_url": "https://github.com/DayuanJiang/next-ai-draw-io",
+   "stars": 37240,
+   "npm_package": "@next-ai-drawio/mcp-server",
+   "weekly_downloads": 9135,
+   "pushed_at": "2026-11-29T06:37:50Z",
+   "days_since_push": 0,
+   "server_count": 1,
+   "score": 84.2
+  },
+  {
+   "rank": 4,
+   "name": "io.github.GLips/Figma-Context-MCP",
+   "display_name": "Figma-Context-MCP",
+   "description": "Give your coding agent access to your Figma data. Implement designs in any framework in one-shot.",
+   "repo": "GLips/Figma-Context-MCP",
+   "repo_url": "https://github.com/GLips/Figma-Context-MCP",
+   "stars": 16335,
+   "npm_package": "figma-developer-mcp",
+   "weekly_downloads": 126717,
+   "pushed_at": "2026-11-15T22:22:42Z",
+   "days_since_push": 13,
+   "server_count": 1,
+   "score": 81.7
+  },
+  {
+   "rank": 10,
+   "name": "com.browser-use/browser-use",
+   "display_name": "browser-use",
+   "description": "Browser agents and stealth cloud browsers for AI: run web tasks, fill forms, extract data.",
+   "repo": "browser-use/browser-use",
+   "repo_url": "https://github.com/browser-use/browser-use",
+   "stars": 122336,
+   "npm_package": null,
+   "weekly_downloads": null,
+   "pushed_at": "2026-11-28T04:47:43Z",
+   "days_since_push": 1,
+   "server_count": 1,
+   "score": 74.8
+  }
+ ]
+}

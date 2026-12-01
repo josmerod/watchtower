@@ -144,6 +144,7 @@ ETL_SCRIPTS = [
     "src/etl/skills_mcp/smithery_etl.py",  # Smithery registry: first 100 servers, by use count
     "src/etl/skills_mcp/mcpso_etl.py",  # mcp.so Top 100 servers (HTML + JSON-LD)
     "src/etl/skills_mcp/github_mcp_etl.py",  # github.com/mcp: the registry's first 30 servers by stars
+    "src/etl/skills_mcp/artifacta_etl.py",  # artifacta.io MCP leaderboard: Top 100 (JSON)
     # Benchmarks
     "src/etl/benchmarks/artificial_analysis_etl.py",
     "src/etl/benchmarks/bridgebench_etl.py",

@@ -482,3 +482,38 @@ def test_the_youtube_state_is_watched_by_its_age_alone(tmp_path):
 
     os.utime(path, (NOW - 8 * 24 * 3600, NOW - 8 * 24 * 3600))  # a week without one dated theme
     assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"
+
+
+# --- Skills & MCPs (T-141): nine rankings whose ETLs keep the last good file when the source refuses ---
+
+
+def test_every_file_the_skills_and_mcp_tab_reads_is_watched():
+    from src.services.data_loader import SKILLS_MCP_SOURCES_CONFIG
+    from src.utils.file_system import get_project_root
+
+    watched = {entry["path"] for entry in SOURCE_FILES}
+    data_root = Path(get_project_root()) / "data"
+    unread = sorted(f"{key} ({Path(source['path']).name})" for key, source in SKILLS_MCP_SOURCES_CONFIG.items() if Path(source["path"]).relative_to(data_root).as_posix() not in watched)
+
+    assert unread == []
+    assert len(SKILLS_MCP_SOURCES_CONFIG) == 9
+
+
+def test_the_skills_and_mcp_rankings_are_watched_by_the_age_of_their_file(tmp_path):
+    """Each ETL rewrites its file on every cycle whatever the cadence of its site (Linkly is daily, Artifacta every other day), so a day without a new snapshot means the page was not answered; the ranking's own age would only say that the site is quiet. The snapshot inside is dated like Trendshift's, as a second witness."""
+    entries = {entry["key"]: entry for entry in SOURCE_FILES}
+    for key in ("skills_sh_trending", "skills_sh_hot", "skills_sh_all_time", "linkly_best_skills", "linkly_top_repos", "smithery_servers", "mcpso_top_servers", "github_mcp_registry", "artifacta_top_servers"):
+        assert (entries[key]["path"], entries[key]["warn_hours"], entries[key]["critical_hours"], entries[key]["content_date"]) == (f"skills_mcp/{key}_latest.json", 26, 168, "snapshot_at")
+
+    # A source that stopped answering: its ETL leaves the file as it was, the file ages and the file's age decides.
+    entry = entries["mcpso_top_servers"]
+    _write_items(tmp_path / entry["path"], [_ago(1)], age_hours=30, field="snapshot_at")
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "stale" and record["age_hours"] == 30.0 and record["content_age_hours"] == 1.0
+
+    _write_items(tmp_path / entry["path"], [_ago(1)], age_hours=8 * 24, field="snapshot_at")
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"
+
+    # Rewritten a minute ago: the source answered this cycle.
+    _write_items(tmp_path / entry["path"], [_ago(1 / 60)], age_hours=1 / 60, field="snapshot_at")
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "fresh"
