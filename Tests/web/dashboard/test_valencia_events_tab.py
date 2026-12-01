@@ -329,10 +329,30 @@ def test_dates_are_the_readable_local_form() -> None:
     assert vet._when_text(EVENTS[11]) == "sáb 28/11/2026 · 23:00 – 04:00"  # a night that ends after midnight
     assert vet._when_text(EVENTS[3]) == "jue 29/10/2026 – 27/01/2027"
     assert vet._when_text(EVENTS[8]) == "N/A"  # without a date, the rule that always applied
-    # What began before today says so when it is listed, with its last day when the source gives one.
-    assert _flat(vet._when_cell(EVENTS[3], NOW)) == ["jue 29/10/2026 – 27/01/2027", " · en curso hasta 27/01/2027"]
-    assert _flat(vet._when_cell(EVENTS[12], NOW)) == ["jue 26/11/2026 – 30/11/2026", " · en curso hasta 30/11/2026"]
-    assert _flat(vet._when_cell(EVENTS[0], NOW)) == ["sáb 28/11/2026 · 20:00"]
+    # What began before today says so when it is listed, with its last day when the source gives one. The moment
+    # comes in parts that each keep one line, joined by a space: the text reads the same.
+    assert "".join(_flat(vet._when_cell(EVENTS[3], NOW))) == "jue 29/10/2026 – 27/01/2027 · en curso hasta 27/01/2027"
+    assert "".join(_flat(vet._when_cell(EVENTS[12], NOW))) == "jue 26/11/2026 – 30/11/2026 · en curso hasta 30/11/2026"
+    assert "".join(_flat(vet._when_cell(EVENTS[0], NOW))) == "sáb 28/11/2026 · 20:00"
+
+
+def test_the_moment_of_a_row_comes_in_parts_that_each_keep_one_line() -> None:
+    """The day, its hour and how long it runs: each part keeps its line, and the parts wrap between them only beside the calendar."""
+    assert vet._when_pieces(EVENTS[11]) == ["sáb 28/11/2026", "· 23:00", "– 04:00"]  # a night that ends after midnight
+    assert vet._when_pieces(EVENTS[2]) == ["mar 01/12/2026", "– 02/12/2026"]  # an all-day span
+    assert vet._when_pieces(EVENTS[0]) == ["sáb 28/11/2026", "· 20:00"]
+    assert vet._when_pieces(EVENTS[8]) == ["N/A"]
+    for event in (EVENTS[0], EVENTS[2], EVENTS[3], EVENTS[11]):
+        assert " ".join(vet._when_pieces(event)) == vet._when_text(event)
+    parts = [props for props in _walk(vet._when_cell(EVENTS[11], NOW)) if isinstance(props.get("children"), str) and props.get("className") == "valencia-when-part"]
+    assert [props["children"] for props in parts] == ["sáb 28/11/2026", "· 23:00", "– 04:00"]
+    assert any(props.get("className") == "valencia-when" for props in _walk(vet._when_cell(EVENTS[11], NOW))), "the parts sit in one wrapper, the one the stylesheet switches"
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    together = re.search(r"html body #valencia-results \.valencia-when,\s*html body #valencia-results \.valencia-when-part \{([^}]*)\}", css)
+    assert together is not None and "white-space: nowrap" in together.group(1), "in every view but one, the parts stay on one line"
+    beside = re.search(r"@media \(min-width: 992px\) \{\s*html body #valencia-cal-col:not\(\.d-none\) ~ #valencia-results-col \.valencia-when \{([^}]*)\}", css)
+    assert beside is not None and "white-space: normal" in beside.group(1), "from 992 px on, beside the calendar, they wrap between them"
+    assert "#valencia-cal-col:not(.d-none) ~ #valencia-results-col table td:nth-child(2)" in css and "min-width: 9rem" in css  # there the title keeps nine rem
 
 
 def test_rows_carry_the_first_detection_for_the_script() -> None:

@@ -248,14 +248,40 @@ html body .valencia-cal-label {
 /* The table next to the calendar, and on a phone, is narrower than the row: the column of the title keeps
    room to read it and the table scrolls sideways inside its wrapper before the title shrinks to a word a line.
    The star leads the table (T-219, «Para ti»), so the title is the second column: the star takes the width of
-   its button and none of that room. */
+   its button and none of that room; its cell keeps a hairline of the padding of the theme's cells. */
 html body #valencia-results table th:first-child,
 html body #valencia-results table td:first-child {
     width: 2.25rem;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
 }
 html body #valencia-results table th:nth-child(2),
 html body #valencia-results table td:nth-child(2) {
     min-width: 12rem;
+}
+/* The moment of a row comes in parts that each keep one line (``_when_pieces``): the day, its hour and how long
+   it runs stay together in every view but the one below. */
+html body #valencia-results .valencia-when,
+html body #valencia-results .valencia-when-part {
+    white-space: nowrap;
+}
+/* From 992 px on the calendar stands beside the list, which keeps seven columns of twelve: narrower than its
+   table. There every cell wraps at its spaces (the parts of a moment, the badges, a short price text) and the
+   title keeps nine rem, so from 1280 px on the table fits its column instead of scrolling sideways inside its
+   wrapper, «Categoría» out of sight until scrolled. Below 992 px the calendar stacks above the list and the table
+   keeps the rules above. The calendar column is a previous sibling of the list's, hidden in every other view. */
+@media (min-width: 992px) {
+    html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col .valencia-when {
+        white-space: normal;
+    }
+    html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col td .text-nowrap,
+    html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col td .badge {
+        white-space: normal !important;
+    }
+    html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col table th:nth-child(2),
+    html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col table td:nth-child(2) {
+        min-width: 9rem;
+    }
 }
 /* The price a source prints in words: the tiers of a ticket, up to 77 characters at Loco Club. The text wraps at
    its spaces when the column has no room and stops at three lines; the cell's tooltip holds it whole. Its box

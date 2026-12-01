@@ -769,8 +769,29 @@ def _ongoing_note(event: dict[str, Any], now: datetime) -> Any:
     return html.Span(" · en curso" + (f" hasta {last_day:%d/%m/%Y}" if last_day else ""), className="text-info")
 
 
+def _when_pieces(event: dict[str, Any]) -> list[str]:
+    """The moment of a row in two or three parts, each one line: the day, its hour, and how long it runs.
+
+    A night that ends after midnight gives the day, the hour after the middle dot and the end after the dash;
+    joined by a space they read as :func:`_when_text` writes them. Whether the parts wrap between them is the
+    stylesheet's (``valencia_events.css``, ``valencia-when``): never but beside the calendar, where the column
+    has no room.
+    """
+    day, dot, time = _when_text(event).partition(" · ")
+    if not dot:
+        day, dash, end = day.partition(" – ")
+        return [day, "– " + end] if dash else [day]
+    time, dash, end = time.partition(" – ")
+    return [day, "· " + time] + (["– " + end] if dash else [])
+
+
 def _when_cell(event: dict[str, Any], now: datetime) -> html.Div:
-    return html.Div([html.Span(_when_text(event), className="text-nowrap"), _ongoing_note(event, now)], className="small")
+    parts: list[Any] = []
+    for number, piece in enumerate(_when_pieces(event)):
+        if number:
+            parts.append(" ")
+        parts.append(html.Span(piece, className="valencia-when-part"))
+    return html.Div([html.Span(parts, className="valencia-when"), _ongoing_note(event, now)], className="small")
 
 
 def _where_cell(event: dict[str, Any], term: str = "") -> Any:
