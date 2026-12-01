@@ -380,3 +380,32 @@ def test_the_empty_page_notice_outranks_the_blanket_background():
     # Hidden with Bootstrap's own class, which no rule of the sheet may paint over.
     assert 'id="wt-video-empty-notice" class="wt-video-empty-notice d-none"' in js
     assert not [d for _, d in rules_of(VIDEOS_SHEET) if "display" in d], "a display rule of videos.css would beat d-none"
+
+
+# --- What the page no longer carries (T-232, T-236) ---
+
+def test_the_overlay_navigation_of_the_phones_is_gone_with_its_script():
+    """`mobile_navigation.js` built a full-screen list of the tabs behind a ☰ button, but it ran before Dash mounted the bar and never retried, and the
+    refresh then hid whatever it built. A phone navigates with the bar itself, a row that scrolls (T-206). The script, its rules and the hidden container
+    kept for it are gone (T-236); bringing an overlay back is a new decision, not a repair.
+    """
+    dashboard = ASSETS.parent
+    assert not (dashboard / "js" / "mobile_navigation.js").exists()
+    for sheet in (LEGACY_SHEET, LEGACY_MOBILE_SHEET, FINAL_SHEET):
+        assert "mobile-nav" not in sheet.read_text(encoding="utf-8"), sheet.name
+
+    from src.web.dashboard import app as dashboard_app
+
+    def class_name(node):
+        props = node.get("props", {}) if isinstance(node, dict) else vars(node)
+        return props.get("className", "")
+
+    hidden = [node for node in dashboard_app.app.layout.children if class_name(node) == "d-none"]
+    assert not hidden, f"a container nothing fills is back in the layout: {hidden}"
+
+def test_the_legacy_scripts_dash_never_served_are_gone():
+    """`legacy_assets/js/` held four scripts outside the folder Dash serves, with the bar of another era in one of them and a test pinning that bar (T-232)."""
+    dashboard = ASSETS.parent
+    assert not (dashboard / "legacy_assets").exists()
+    assert not list(dashboard.glob("**/tab_preferences*"))
+    assert not list((Path(get_project_root()) / "Tests").glob("**/test_tab_preferences_manager.py"))

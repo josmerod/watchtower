@@ -553,9 +553,8 @@ select:focus,
     box-shadow: none !important;
 }
 
-/* Hide legacy mobile overlay navigation; keep real tablist visible. */
-.mobile-nav-toggle,
-.mobile-nav-container,
+/* Hide the legacy mobile notices; keep the real tablist visible. The overlay navigation of the phones is gone too: it never appeared, and a
+   phone navigates with the bar itself (T-206, T-236). */
 .mobile-dashboard-notice,
 .mobile-tabs-info {
     display: none !important;

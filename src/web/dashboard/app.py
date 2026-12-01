@@ -247,16 +247,6 @@ app.layout = dbc.Container(
                 ),
             ]
         ),
-        # Header buttons container
-        html.Div(
-            className="d-none",  # Hidden container specifically for keeping mobile nav happy if it looks for header-buttons
-            children=[
-                # Removed shortcuts_sidebar and customize_tabs toggles
-            ],
-        ),
-        # Removed shortcuts sidebar
-        # Removed customize tabs modal and stores
-        # Mobile navigation will be inserted here by JavaScript
         # Dashboard content area
         html.Div(id="dashboard-content", className="dashboard-content"),
         # Navigation tabs
