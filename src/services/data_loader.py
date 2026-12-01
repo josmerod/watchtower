@@ -288,6 +288,10 @@ SKILLS_MCP_SOURCES_CONFIG = {
         "path": get_data_path("skills_mcp", "smithery_servers_latest.json"),
         "name": "Smithery servers by use count",
     },
+    "mcpso_top_servers": {
+        "path": get_data_path("skills_mcp", "mcpso_top_servers_latest.json"),
+        "name": "mcp.so Top 100 servers",
+    },
 }
 
 BENCHMARKS_SOURCES_CONFIG = {

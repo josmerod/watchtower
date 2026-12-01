@@ -142,6 +142,7 @@ ETL_SCRIPTS = [
     "src/etl/skills_mcp/skills_sh_etl.py",  # skills.sh: trending (24 h), hot and all time, one request each
     "src/etl/skills_mcp/linkly_etl.py",  # LinklyAI/best-skills: Best 100 skills and top skill repositories (CSV)
     "src/etl/skills_mcp/smithery_etl.py",  # Smithery registry: first 100 servers, by use count
+    "src/etl/skills_mcp/mcpso_etl.py",  # mcp.so Top 100 servers (HTML + JSON-LD)
     # Benchmarks
     "src/etl/benchmarks/artificial_analysis_etl.py",
     "src/etl/benchmarks/bridgebench_etl.py",
