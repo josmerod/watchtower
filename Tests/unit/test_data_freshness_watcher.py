@@ -624,3 +624,34 @@ def test_the_skills_and_mcp_rankings_are_watched_by_the_age_of_their_file(tmp_pa
     # Rewritten a minute ago: the source answered this cycle.
     _write_items(tmp_path / entry["path"], [_ago(1 / 60)], age_hours=1 / 60, field="snapshot_at")
     assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "fresh"
+
+
+def test_the_latest_cves_of_nvd_are_watched_by_the_age_of_their_file_and_of_its_newest_cve(tmp_path):
+    """T-261: the Security tab reads ``nvd_cve_latest.json``. The ETL rewrites it only when a run brings records, so the file's age says
+    whether the ETL saved anything (three empty cycles in a row were the finding of T-258); and the age of its newest CVE says whether what it
+    saved is the newest page, which is what the tab shows. NVD publishes dozens of CVEs a day, so both warn after a day, as a feed with
+    several items an hour does."""
+    entry = {src["key"]: src for src in SOURCE_FILES}["nvd_cve"]
+    assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == ("nvd_cve/output/nvd_cve_latest.json", 26, 168, "published")
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (26, 168)
+
+    def nvd_stamp(hours):
+        return datetime.fromtimestamp(NOW - hours * 3600, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000")  # the form NVD writes: no zone, UTC
+
+    def status():
+        return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+
+    path = tmp_path / entry["path"]
+    assert status()["status"] == "critical" and status()["exists"] is False  # never written: before the first run with records
+
+    _write_items(path, [nvd_stamp(1)], age_hours=1, field="published")  # rewritten an hour ago with a CVE published an hour ago
+    assert status()["status"] == "fresh"
+
+    _write_items(path, [nvd_stamp(72)], age_hours=0, field="published")  # rewritten just now, but its newest CVE is three days old
+    record = status()
+    assert (record["status"], record["age_hours"], record["content_age_hours"]) == ("stale", 72.0, 72.0)  # the page of the oldest CVEs of T-258
+
+    _write_items(path, [nvd_stamp(48)], age_hours=48, field="published")  # not rewritten for two days: the ETL brought nothing, cycle after cycle
+    assert status()["status"] == "stale"
+    _write_items(path, [nvd_stamp(200)], age_hours=200, field="published")
+    assert status()["status"] == "critical"

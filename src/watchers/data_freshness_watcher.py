@@ -333,6 +333,20 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_critical_hours": 168,
         "requires": "price_watch/products.json",
     },
+    # The page of the latest CVEs (Security tab, T-261). The ETL rewrites the file only when a run brings records, so the file's
+    # age says whether it saved anything (three empty cycles in a row was T-258's finding), and the publication date of the
+    # newest CVE says whether what it saved is the newest page, which is what the tab shows. NVD publishes dozens of CVEs a
+    # day: both warn after a day, as a feed with several items an hour does, and are critical after a week.
+    {
+        "key": "nvd_cve",
+        "label": "NVD (últimos CVE)",
+        "path": "nvd_cve/output/nvd_cve_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
 ]
 
 
