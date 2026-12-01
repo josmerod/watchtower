@@ -240,6 +240,7 @@ VENUE_ZONES: dict[str, str] = {
     "oceanografic": "Quatre Carreres",
     "la marina": "Poblats Marítims",  # La Marina de València, El Grao
     "casa de la mar": "Alboraia",  # Avinguda de Vicent Blasco Ibáñez, la Vera
+    "casa del estudiante": "Algirós",  # the Casa del Estudiante of the UPV, Campus de Vera (la Carrasca, Algirós; Nominatim, 2026-12-01)
     "roig arena": "Quatre Carreres",  # Carrer del Bomber Ramón Duart, 12
     "sala moon": "Jesús",  # Carrer de Sant Vicent Màrtir, 200
     "sala russafa": "Ruzafa",  # Carrer de Dènia

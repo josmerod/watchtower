@@ -26,7 +26,7 @@ from src.etl.news.valencia_events.categories import CATEGORIES
 from src.etl.news.valencia_events.geocode import GEOCODE_CACHE_FILE
 from src.etl.news.valencia_events.pages import PAGE_CACHE_FILE
 from src.etl.news.valencia_events.records import build_record
-from src.etl.news.valencia_events.sources import Source
+from src.etl.news.valencia_events.sources import Source, upv
 from src.etl.news.valencia_events.stamps import STAMPS_FILE
 from src.etl.news.valencia_events.storage import write_text_atomic
 from src.etl.news.valencia_events.zones import ZONE_CENTROIDS
@@ -687,6 +687,33 @@ def test_the_area_of_the_page_gives_a_zone_when_it_names_one_of_them(monkeypatch
     stored = {event["title"]: (event["zone"], event["metadata"].get("zone_basis"), event["metadata"]["geo_basis"]) for event in _stored(etl)}
     assert stored["Ruta por el centro"] == ("Ciutat Vella", "page", "page")
     assert stored["Ruta por las artes"] == ("", None, "page")  # the area covers Quatre Carreres and El Pla del Real: the event keeps "Sin zona"
+
+
+def test_the_events_of_the_upv_are_placed_by_the_campus_of_their_hall_and_their_page_is_never_read(monkeypatch):
+    """T-264: the hall of the feed ("Casa del Estudiante") is asked by the campus Nominatim knows, once for both; calum.upv.es is no host whose pages are read."""
+    calls = _pages(monkeypatch, {})
+    campus = {"lat": "39.4808517", "lon": "-0.3420311", "display_name": "Universitat Politècnica de València, la Carrasca, Algirós, València", "category": "amenity", "type": "university", "address": {"city": "Valencia"}}
+    asked: list[str] = []
+
+    def fake_get(url, **kwargs):
+        asked.append(kwargs["params"]["q"])
+        return _Answer([campus] if asked[-1] == "Universitat Politècnica de València, València" else [])
+
+    monkeypatch.setattr(geocode, "_get", fake_get)
+    records = upv.parse((FIXTURES / "upv_culture.xml").read_bytes())
+    _use(monkeypatch, Source(upv.SOURCE, upv.LABEL, (upv.FEED_URL,), lambda logger=None: records))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+
+    by_title = {event["title"]: event for event in _stored(etl)}
+    span, day = by_title["Brilla con fuerza para el día luz de la Voyager"], by_title["Entrega de Premios XXI Concurso Creación Artística"]
+    assert len(by_title) == 2 and calls == []  # "Cultura Coreana" is an article; no page of calum.upv.es is read
+    assert asked == ["Universitat Politècnica de València, València"]  # the hall by its campus, once for both events
+    for event in (span, day):
+        assert (event["source"], event["metadata"]["source_label"], event["venue"], event["zone"], event["lat"], event["lon"], event["metadata"]["geo_basis"]) == (upv.SOURCE, upv.LABEL, "Casa del Estudiante", "Algirós", 39.4808517, -0.3420311, "venue")
+    assert (span["start_at"], span["end_at"], span["all_day"]) == ("2026-11-16T00:00:00+01:00", "2026-11-19T00:00:00+01:00", True)
+    assert (day["start_at"], day["all_day"]) == ("2026-11-09T17:31:00+01:00", False)
+    assert (span["category"], day["category"]) == ("arte", "arte")  # the span by the theme of the feed; the award by a word of its body ("vicerrectora de Arte")
 
 
 # --- a source that goes silent -----------------------------------------------------------------------

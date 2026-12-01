@@ -18,7 +18,7 @@ from src.constants.etl import SCRAPER_BRANDED_USER_AGENT, SCRAPER_DEFAULT_USER_A
 from src.etl.news.valencia_events import dates, http
 from src.etl.news.valencia_events.records import CITY_VALENCIA
 from src.etl.news.valencia_events.sources import LEGACY_SOURCE_KEYS, SOURCE_BY_KEY, SOURCES
-from src.etl.news.valencia_events.sources import ayuntamiento, escalante, eventbrite, feriavalencia, filmoteca, ivam, larambleta, lesarts, loco_club, meetup, meetup_tech, palau_musica, teatre_principal, toneladas, visitvalencia, visitvalencia_monthly
+from src.etl.news.valencia_events.sources import ayuntamiento, escalante, eventbrite, feriavalencia, filmoteca, ivam, larambleta, lesarts, loco_club, meetup, meetup_tech, palau_musica, teatre_principal, toneladas, upv, visitvalencia, visitvalencia_monthly
 
 FIXTURES = Path(__file__).parent / "fixtures" / "valencia_events"
 FETCH_DAY = date(2026, 11, 28)  # the day the fixture pages were read
@@ -42,10 +42,10 @@ def _assert_well_formed(records, source):
 # --- the registry ---------------------------------------------------------------------------------
 
 
-def test_the_registry_lists_sixteen_sources_with_unique_keys():
+def test_the_registry_lists_seventeen_sources_with_unique_keys():
     keys = [source.key for source in SOURCES]
-    assert len(keys) == 16
-    assert len(set(keys)) == 16
+    assert len(keys) == 17
+    assert len(set(keys)) == 17
     assert SOURCE_BY_KEY.keys() == set(keys)
 
 
@@ -80,6 +80,7 @@ def test_every_parser_emits_a_registered_source():
         palau_musica.parse(_page("palau_musica.html")),
         loco_club.parse(_page("loco_club.html")),
         toneladas.parse(_page("toneladas.html"), FETCH_DAY),
+        upv.parse(_page("upv_culture.xml")),
     ]
     for records in parsed:
         assert {record["source"] for record in records} <= SOURCE_BY_KEY.keys()
@@ -620,3 +621,68 @@ def test_toneladas_invents_no_year_for_a_weekday_that_fits_none():
     page = _page("toneladas.html").replace("MIÉ".encode(), b"LUN")  # "02 MIÉ" said to be a Monday
     assert page != _page("toneladas.html") and "THE SADIES + TERRA LIGHTFOOT" not in [record["title"] for record in toneladas.parse(page, FETCH_DAY)]
     assert toneladas.parse(b"<html><body>Programaci\xc3\xb3n</body></html>", FETCH_DAY) == []
+
+
+# --- the culture agenda of the UPV (T-264): one request, the items that are events ---------------------
+
+
+def test_the_upv_feed_keeps_the_items_that_are_events_and_reads_the_block():
+    """The feed mixes articles and events: an item is an event when its body opens with «Cuándo/Dónde» (the fixture is the feed of 2026-12-01)."""
+    records = upv.parse(_page("upv_culture.xml"))
+    _assert_well_formed(records, upv.SOURCE)
+    assert [record["title"] for record in records] == ["Brilla con fuerza para el día luz de la Voyager", "Entrega de Premios XXI Concurso Creación Artística"]  # "Cultura Coreana" is an article
+    span, day = records
+    # 00:00 on a day to 23:59 on another is a span of whole days: the clocks are not hours of the event
+    assert (span["start_date"], span["end_date"], span["start_time"], span["end_time"], span["all_day"]) == ("2026-11-16", "2026-11-18", "", "", True)
+    assert span["date_text"] == "16 de noviembre, 00:00 – 18 de noviembre de 2026, 23:59"
+    assert (day["start_date"], day["end_date"], day["start_time"], day["end_time"], day["all_day"]) == ("2026-11-09", "", "17:31", "", False)
+    assert all(record["venue"] == "Casa del Estudiante" and record["city"] == CITY_VALENCIA for record in records)  # the prefix of the site goes: "UPV-Casa del Estudiante"
+    assert span["url"] == "https://calum.upv.es/brilla-con-fuerza-para-el-dia-luz-de-la-voyager/"
+    assert span["description"].startswith("El próximo 18 de noviembre, la Casa del Estudiante") and "Cuándo" not in span["description"]  # the block is not the description
+    assert span["metadata"] == {"default_category": "arte", "where": "UPV-Casa del Estudiante", "published": "Fri, 13 Nov 2026 17:27:00 +0000", "terms": ["Cultura y exposiciones", "Noticias"]}
+    assert day["metadata"]["terms"] == ["Concursos y premios", "Cultura y exposiciones"] and day["category"] == ""  # the feed names no category: the default of the source decides
+    assert upv.SOURCE == "calum.upv.es/cultura" and upv.LABEL == "UPV · cultura y exposiciones" and SOURCE_BY_KEY[upv.SOURCE].urls == (upv.FEED_URL,)
+
+
+def test_the_upv_block_is_read_as_it_is_written():
+    """The «Cuándo» of a block: a day with a clock, a span of days, a span with clocks on both sides; nothing is invented."""
+    assert upv.split_when("9 de noviembre de 2026, 17:31") == (date(2026, 11, 9), None, "17:31", "")
+    assert upv.split_when("3 de diciembre de 2026, 10:00-14:00") == (date(2026, 12, 3), None, "10:00", "14:00")  # a dash inside a clock keeps the text whole
+    assert upv.split_when("3 de diciembre de 2026, 10:00 - 14:00") == (date(2026, 12, 3), None, "10:00", "14:00")
+    assert upv.split_when("3 – 5 de diciembre de 2026") == (date(2026, 12, 3), date(2026, 12, 5), "", "")
+    assert upv.split_when("16–18 de noviembre de 2026") == (date(2026, 11, 16), date(2026, 11, 18), "", "")
+    assert upv.split_when("3 de diciembre de 2026, 23:00 – 4 de diciembre de 2026, 01:00") == (date(2026, 12, 3), date(2026, 12, 4), "23:00", "01:00")  # past midnight: the day is printed
+    assert upv.split_when("3 de diciembre de 2026, 23:00 – 01:00") == (date(2026, 12, 3), None, "23:00", "")  # past midnight on one printed day: no end clock
+    assert upv.split_when("16 de noviembre, 00:00 – 18 de noviembre de 2026, 23:59") == (date(2026, 11, 16), date(2026, 11, 18), "", "")  # not "day 0 and day 18", not 2025
+    assert upv.split_when("el próximo martes") == (None, None, "", "")
+    assert (upv.venue_of("UPV-Casa del Estudiante"), upv.venue_of("Casa del Estudiante"), upv.venue_of("UPV - Aula Magna"), upv.venue_of("")) == ("Casa del Estudiante", "Casa del Estudiante", "Aula Magna", "")
+
+
+def test_the_upv_feed_without_a_dated_item_is_an_empty_agenda_not_a_changed_page(monkeypatch):
+    """A feed shows its items and its items alone: none that is an event means nothing is published, not that the page moved."""
+    empty = b'<rss version="2.0"><channel><title>Cultura y exposiciones</title><item><title>An article</title><link>https://calum.upv.es/an-article/</link></item></channel></rss>'
+    assert upv.parse(empty) == []
+    _answer(monkeypatch, upv, page=empty)
+    assert upv.fetch() == []
+
+
+def test_a_body_that_is_not_the_upv_feed_is_a_changed_page():
+    with pytest.raises(http.PageChangedError):
+        upv.parse(_page("ayuntamiento_agenda.html"))
+    with pytest.raises(http.PageChangedError):
+        upv.parse(b"")
+    with pytest.raises(http.PageChangedError):
+        upv.parse(b"<html><body><h1>Mantenimiento</h1>")  # not even XML
+
+
+def test_the_upv_feed_is_read_once_with_the_identifiable_user_agent(monkeypatch):
+    """One GET of the feed, with the User-Agent that names the tool, and the body goes to the parser."""
+    seen: list[tuple[str, str]] = []
+
+    def _get(url, headers=None, timeout=None):
+        seen.append((url, headers["User-Agent"]))
+        return _Response(200, _page("upv_culture.xml"))
+
+    monkeypatch.setattr(http.requests, "get", _get)
+    assert len(upv.fetch()) == 2
+    assert seen == [(upv.FEED_URL, SCRAPER_BRANDED_USER_AGENT)]

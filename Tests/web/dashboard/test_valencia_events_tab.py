@@ -629,6 +629,12 @@ def test_fuente_lists_every_source_with_the_count_of_what_is_still_on() -> None:
     assert ("IVAM (3)", "ivam.es") in _pairs(vet._source_options(vet._live_events(SOURCED, NOW, include_permanent=True)))
     assert vet._source_label({"source": "lesarts.com"}) == "lesarts.com"  # a record without its label: the key stands
     assert vet._source_label({"source": "lesarts.com", "metadata": {"source_label": "Palau de les Arts"}}) == "Palau de les Arts"
+
+
+def test_the_upv_agenda_is_one_source_of_the_filter() -> None:
+    """T-264: the seventeenth source appears by the label the ETL keeps for it, and its events answer the filter."""
+    upv_events = [_event("Brilla con fuerza", 2, source="calum.upv.es/cultura", metadata={"source_label": "UPV · cultura y exposiciones"})]
+    assert _pairs(vet._source_options(vet._live_events(SOURCED + upv_events, NOW))) == [("Todas las fuentes", "all"), ("IVAM (2)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example"), ("UPV · cultura y exposiciones (1)", "calum.upv.es/cultura")]
     layout = vet.render_valencia_events_tab()
     # One option per key: the label most of its records carry (one fixture record says "Ajuntament").
     assert _find(layout, vet.SOURCE_ID)["value"] == "all" and _options(layout, vet.SOURCE_ID) == [("Todas las fuentes", "all"), ("fixture (11)", "fixture")]

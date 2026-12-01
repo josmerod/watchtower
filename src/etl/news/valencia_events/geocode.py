@@ -80,6 +80,7 @@ VENUE_PARENTS = {
     "teatre martin i soler": "Palau de les Arts",  # codespell:ignore -- venue name
     "teatre martin i soler - palau de les arts": "Palau de les Arts",  # codespell:ignore -- venue name
     "sala iturbi": "Palau de la Música",  # the hall of the Palau; the agenda of the Ayuntamiento prints "LUGAR: Sala Iturbi"
+    "casa del estudiante": "Universitat Politècnica de València",  # the UPV's hall; Nominatim knows the campus alone (asked 2026-12-01)
     "sala mutis": "La Rambleta",
     "sala gran": "La Rambleta",
     "sala altaboix": "La Rambleta",
