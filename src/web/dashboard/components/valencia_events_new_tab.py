@@ -23,11 +23,13 @@ the months, «Hoy» comes back to the current one. The month shown is kept in th
 store, and the view is remembered like the rest.
 
 «Mapa» is the events on a map, above the list (T-219): the ETL geocodes each record (``lat`` and
-``lon``, and ``metadata.geo_basis``: the venue, the address, or the centre of the zone when neither
-was found), the controller writes one hidden element per event with coordinates and the script
-``assets/js/valencia_map.js`` marks them with Leaflet, loaded from a CDN only when the view is
-shown. The markers follow the filters and the switch of the permanent offers, every page; when
-Leaflet or its tiles cannot load, the map gives way and the list stands alone.
+``lon``, and ``metadata.geo_basis``: the venue, the address, the pin of the event's own page (T-265),
+or the centre of the zone when none was found), the controller writes one hidden element per event
+with coordinates and the script ``assets/js/valencia_map.js`` marks them with Leaflet, loaded from a
+CDN only when the view is shown. The markers follow the filters and the switch of the permanent
+offers, every page; the first view fits the block where most of them lie and the line under the map
+counts the rest (T-265); when Leaflet or its tiles cannot load, the map gives way and the list
+stands alone.
 
 A permanent offer (a museum, a tour, a show that runs all year; ``is_permanent`` in the file) is
 an offer, not a dated event (T-219): it is hidden until the switch «Mostrar ofertas permanentes»
@@ -192,6 +194,7 @@ MAP_ID = "valencia-map"
 MAP_POINTS_ID = "valencia-map-points"
 MAP_CAPTION_ID = "valencia-map-caption"
 MAP_NOTICE_ID = "valencia-map-notice"
+MAP_OUTSIDE_ID = "valencia-map-outside"  # T-265: the line under the map that counts the points outside the first view; the script fills it
 # «Para ti» (T-219): the choice lives in the browser with the rest (``for_you`` of the preferences: the
 # categories, and the zones when the user narrowed them), the stars in data/garden/saved_items.json through
 # saved_items. A star is the garden's (T-136): a plain button kg_state.js flips, which writes the click into a
@@ -1250,9 +1253,10 @@ def map_points(ordered: list[dict[str, Any]]) -> list[html.Div]:
 
     The controller writes them into ``valencia-map-points``; the script reads the ``data-*`` attributes
     and builds the popup with them as text, never as mark-up: the titles come from other sites.
-    ``data-basis`` is what the ETL placed the event by: its venue, its address, or the centre of
-    its zone (``geo_basis`` "zone"), which the script draws dashed and the caption counts apart. A
-    record whose coordinates are not numbers in range gives no point: nothing is guessed.
+    ``data-basis`` is what the ETL placed the event by: its venue, its address, the pin of its own page
+    (``geo_basis`` "page", T-265), or the centre of its zone (``geo_basis`` "zone"), which the script
+    draws dashed and the caption counts apart. A record whose coordinates are not numbers in range
+    gives no point: nothing is guessed.
     """
     points: list[html.Div] = []
     for event in ordered:
@@ -1279,7 +1283,7 @@ def map_points(ordered: list[dict[str, Any]]) -> list[html.Div]:
         if _is_permanent(event):
             attributes["data-permanent"] = "1"
         basis = _metadata(event).get("geo_basis")
-        if basis in ("venue", "address", "zone"):
+        if basis in ("venue", "address", "page", "zone"):
             attributes["data-basis"] = basis
         points.append(html.Div(className="valencia-point", **attributes))
     return points
@@ -1774,6 +1778,7 @@ def _map_box() -> dbc.Col:
         [
             html.Div(id=MAP_CAPTION_ID, className="small text-muted mb-2"),
             html.Div(id=MAP_ID, className="valencia-map d-none"),
+            html.Div(id=MAP_OUTSIDE_ID, className="small text-muted mt-2", hidden=True),
             html.Div("El mapa no se ha podido cargar. La lista de abajo muestra los mismos eventos.", id=MAP_NOTICE_ID, className="small text-muted mb-2", hidden=True),
             html.Div(id=MAP_POINTS_ID, className="d-none"),
         ],

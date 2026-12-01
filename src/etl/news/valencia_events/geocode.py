@@ -79,6 +79,7 @@ VENUE_PARENTS = {
     "vestibul principal": "Palau de les Arts",
     "teatre martin i soler": "Palau de les Arts",  # codespell:ignore -- venue name
     "teatre martin i soler - palau de les arts": "Palau de les Arts",  # codespell:ignore -- venue name
+    "sala iturbi": "Palau de la Música",  # the hall of the Palau; the agenda of the Ayuntamiento prints "LUGAR: Sala Iturbi"
     "sala mutis": "La Rambleta",
     "sala gran": "La Rambleta",
     "sala altaboix": "La Rambleta",
@@ -246,6 +247,22 @@ def clean_address(address: str) -> str:
         if not kept or fold(part) != fold(kept[-1]):
             kept.append(part)
     return ", ".join(kept)
+
+
+# The abbreviations a street starts with, in the listings and on the map of an event page.
+_STREET_LEAD_RE = re.compile(r"^(?:[cv]/|av/|avda\b|cl\b|cr\b|ctra\b|autopista|autovia|ruta\b|(?:n|x|cv|v)-\d)")
+_CITY_WORDS = {"valencia", "valència"}
+
+
+def is_street(text: str) -> bool:
+    """Whether a text names a street, a square or a road ("Carrer de la Paz", "C/ Bomber Ramón Duart", "Plaça del Ajuntament", "V-15")."""
+    return bool(_STREET_WORDS.search(text)) or bool(_STREET_LEAD_RE.match(fold(text)))
+
+
+def is_region(text: str) -> bool:
+    """Whether a text names the country, the region or the city rather than a place in them."""
+    folded = fold(text)
+    return folded in _REGIONS or folded in _CITY_WORDS
 
 
 def _without_lead(name: str) -> str:
@@ -458,14 +475,19 @@ class Geocoder:
         return True
 
 
-def geocode_fields(fields: dict[str, Any], geocoder: Geocoder) -> str:
+def geocode_fields(fields: dict[str, Any], geocoder: Geocoder, pin: tuple[float, float] | None = None) -> str:
     """Set ``lat``, ``lon`` and ``metadata["geo_basis"]`` on the fields of one normalised record; return the basis.
 
-    An event online has no coordinates. Returns ``venue``, ``address``, ``zone`` or ``none``.
+    An event online has no coordinates. Returns ``venue``, ``address``, ``zone`` or ``none`` — or
+    ``page`` when the event's own page gave its pin (``pin``), which is used as it is: the source
+    says where the event is, so Nominatim is not asked.
     """
     metadata = dict(fields.get("metadata") or {})
     metadata.pop("geo_basis", None)
-    place = geocoder.locate(venue=str(fields.get("venue") or ""), address=str(fields.get("address") or ""), zone=str(fields.get("zone") or ""))
+    if pin is not None:
+        place = Place(float(pin[0]), float(pin[1]), "page")
+    else:
+        place = geocoder.locate(venue=str(fields.get("venue") or ""), address=str(fields.get("address") or ""), zone=str(fields.get("zone") or ""))
     fields["lat"], fields["lon"] = place.lat, place.lon
     if place.precision:
         metadata["geo_basis"] = place.precision

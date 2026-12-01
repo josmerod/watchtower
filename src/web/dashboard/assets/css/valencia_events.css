@@ -346,6 +346,11 @@ html body .valencia-map {
     html body .valencia-map {
         height: 320px;
     }
+    /* The popup of a marker takes at most four fifths of the width of the map (valencia_map.js): the margins of the
+       content of Leaflet give a little of theirs back, and the text keeps its room. */
+    html body .leaflet-popup.valencia-map-popup-wrapper .leaflet-popup-content {
+        margin: 12px 14px;
+    }
 }
 /* The tiles a little quieter, so that the markers of the categories stand out. */
 html body .valencia-map .leaflet-tile-pane img.leaflet-tile {
@@ -404,6 +409,22 @@ html body .valencia-map-popup-chip {
     align-items: center;
     gap: 0.3rem;
     font-size: 0.72rem;
+}
+/* The line under the map that counts the points outside the view (T-265): a sentence and a small button, on one line. */
+html body .valencia-map-outside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+}
+html body .valencia-map-outside .valencia-map-outside-all {
+    border-color: rgba(163, 127, 255, 0.45);
+    color: #d8ccff;
+}
+html body .valencia-map-outside .valencia-map-outside-all:hover {
+    background-color: #2d2b55;
+    border-color: #a37fff;
+    color: #f8fafc;
 }
 /* The legend under the caption: a dot and a name per category, the two marks of a marker after them. */
 html body .valencia-map-legend {

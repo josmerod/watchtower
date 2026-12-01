@@ -18,6 +18,13 @@ kept. In order:
    Visit València listings print no venue, but say where the event is in the
    title. :data:`TITLE_VENUES` lists the names looked for; the record then
    carries ``metadata["zone_basis"] = "title"`` so the tab can tell it apart.
+6. The area («Zona») the event page of Visit València prints, read from the
+   page (``src/etl/news/valencia_events/pages.py``), when the area is one
+   zone: "Centro histórico" is Ciutat Vella. The other areas of the page cover
+   several zones ("Ciudad de las Artes y Alameda", "Playa, Marina y Poblados
+   marítimos", "Ruzafa y Ensanche") and are not in :data:`ZONES`, so an event
+   whose page prints one of them keeps "Sin zona". The record then carries
+   ``metadata["zone_basis"] = "page"``.
 
 An event none of these places keeps ``""``: the tab shows it as "Sin zona"
 rather than guessing. A zone is the name of a district of
@@ -45,6 +52,7 @@ ZONES: dict[str, str] = {
     "ciutat vella": "Ciutat Vella",
     "ciudad vieja": "Ciutat Vella",
     "casco antiguo": "Ciutat Vella",
+    "centro historico": "Ciutat Vella",  # the «Zona» an event page of Visit València prints; rule 6
     "el carme": "El Carme",
     "el carmen": "El Carme",
     "la seu": "Ciutat Vella",
@@ -252,6 +260,7 @@ VENUE_ZONES: dict[str, str] = {
     "ateneo mercantil": "Ciutat Vella",  # Plaça de l'Ajuntament
     "atenea sky": "Ciutat Vella",  # Carrer de Moratín, 12
     "palau de la musica": "El Pla del Real",  # Passeig de l'Alameda
+    "sala iturbi": "El Pla del Real",  # the hall of the Palau de la Música; the agenda of the Ayuntamiento prints "LUGAR: Sala Iturbi"
     "palau de congressos": "Poblats de l'Oest",  # Avinguda de les Corts Valencianes, Beniferri
     "palacio de congresos": "Poblats de l'Oest",
     "cccc": "Ciutat Vella",  # Centre del Carme
@@ -357,6 +366,9 @@ STREET_ZONES: dict[str, str] = {
     "francisco martinez": "Benimaclet",
     "sanchis guarner": "Ruzafa",
     "landerer": "Ciutat Vella",
+    "bomber ramon duart": "Quatre Carreres",  # Roig Arena; its event page prints "C/ Bomber Ramón Duart, 12"
+    "carrer de la corona": "Ciutat Vella",  # L'ETNO; its page prints "Calle Corona, 36"
+    "calle corona": "Ciutat Vella",
 }
 
 # municipality → zone shown (the name when it differs)
@@ -605,6 +617,14 @@ def zone_of(*, venue: str = "", address: str = "", location: str = "", city: str
 def zone_label(zone: str | None) -> str:
     """Text shown for a zone: the zone itself, or "Sin zona" for an empty one."""
     return zone or NO_ZONE_LABEL
+
+
+def zone_of_area(area: str) -> str:
+    """The zone of the area («Zona») an event page prints (rule 6), or "" when the area spans zones or says nothing.
+
+    The area is read as a whole name, unlike an address: "Ruzafa y Ensanche" is not "Ruzafa".
+    """
+    return ZONES.get(fold(area).strip(), "")
 
 
 def zones_of(events: list[dict[str, Any]]) -> list[str]:

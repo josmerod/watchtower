@@ -18,8 +18,13 @@
  * clickable: laid out again on every zoom. A click opens a popup with the title (a link to the agenda), when,
  * where and the category, built as text: the titles come from other sites.
  *
- * The view is the points: it fits them on every change, until the user moves the map; from then on the view
- * stays, and follows the points again only when a change leaves none in sight (a filter on another town).
+ * The view is the block where most of the points lie (T-265): a circle around the median point that holds three points in
+ * four, never under 2 km nor over 12. The view fits that block on every change, until the user moves the map; the points
+ * outside stay markers, and the line under the map counts them with a way to see them all («Ver todos»). From then on
+ * the view stays, and follows the points again only when a change leaves none in sight (a filter on another town).
+ *
+ * The popup of a marker is sized after the map (T-265): on a phone it takes at most four fifths of the width of the map
+ * and three fifths of its height, and the map pans to make room when it opens.
  *
  * The map gives way when it cannot load: the script or the sheet fails or hangs, or no tile loads. The map
  * element hides, #valencia-map-notice says so, and the list below shows the same events: the tab degrades to
@@ -38,6 +43,7 @@
   var MAP_ID = "valencia-map";
   var POINTS_ID = "valencia-map-points";
   var NOTICE_ID = "valencia-map-notice";
+  var OUTSIDE_ID = "valencia-map-outside";
   var HIDDEN_CLASS = "d-none";
   var POINT_CLASS = "valencia-point";
   var DOT_CLASS = "valencia-map-dot";
@@ -56,9 +62,20 @@
   var CENTER = [39.4699, -0.3763]; // València
   var ZOOM = 12; // the city and its metropolitan area
   var MIN_ZOOM = 10; // the whole region, from more or less Sagunt to Cullera
+  var ALL_MIN_ZOOM = 6; // «Ver todos» may lower the floor of the map to this zoom, no further (half a country on a phone)
   var MAX_ZOOM = 18;
   var FIT_MAX_ZOOM = 14; // the closest a handful of points at one place bring the view
   var FIT_PADDING = 24; // px
+  var BLOCK_SHARE = 0.75; // the first view fits the block that holds this share of the points (T-265): three in four. On the real points of a week (2026-12-01), nine in ten made a block 6 km tall and a view at zoom 12 where the centre was a corner; three in four keeps the far tenth out, markers the line under the map counts
+  var BLOCK_MIN_KM = 2; // a block is never smaller: a handful of neighbours is seen in its city, not in its street
+  var BLOCK_MAX_KM = 12; // nor larger: a scattered set is seen as the city, not as the region
+  var POPUP_MAX_WIDTH = 280; // px of content, on a wide map
+  var POPUP_MIN_WIDTH = 180; // the narrowest the content gets on a small map, under the share
+  var POPUP_WIDTH_SHARE = 0.8; // on a narrow map the popup takes at most this share of its width, the margins of Leaflet (44 px) apart
+  var POPUP_HEIGHT_SHARE = 0.6; // and at most this share of the height of the map: what is longer scrolls inside
+  var POPUP_MIN_HEIGHT = 120; // px
+  var POPUP_PAN_PADDING = 12; // px the map keeps free around an open popup when it makes room for it
+  var ZOOM_CONTROL_WIDTH = 40; // px the zoom control takes in the top-left corner of the map, margins included: a popup keeps clear of it
   var MARKER_RADIUS = 7; // px, at every zoom: a circle marker keeps its size
   var MARKER_GAP = 16; // px between the centres of two markers: their edges never touch
   var FAN_STEPS = 300; // the turns of a spiral a displaced marker may try before it accepts its place
@@ -80,6 +97,7 @@
   var tileTimer = 0;
   var markers = []; // {marker, lat, lon}: the places as the ETL wrote them, the fan apart
   var rendered = ""; // the points on the map, as one string: what tells a change from a re-render
+  var lastOutside = -1; // the count the line under the map says, or -1 when the points changed
   var scheduled = false;
   var colors = {}; // read once per name from the probe
 
@@ -217,7 +235,7 @@
 
   function addMarker(point) {
     var marker = L.circleMarker([point.lat, point.lon], markerOptions(point));
-    marker.bindPopup(popupFor(point), { className: "valencia-map-popup-wrapper", minWidth: 220, maxWidth: 280 });
+    marker.bindPopup(popupFor(point), popupOptions());
     marker.on("popupopen", function () {
       marker.bringToFront();
     });
@@ -225,9 +243,37 @@
     markers.push({ marker: marker, lat: point.lat, lon: point.lon });
   }
 
+  // The popup of a marker follows the size of the map it opens on (T-265): on a phone the map is some 314 px wide, and a
+  // popup of 280 px plus its margins covered it whole. The content keeps at most a share of the width and of the height
+  // (what is longer scrolls inside), and autoPanPadding is the room the map makes, panning, when the popup opens: on the
+  // left, also the width of the zoom control, which stands in the top-left corner and is drawn over a popup.
+  function popupOptions() {
+    var size = map.getSize();
+    var maxWidth = Math.min(POPUP_MAX_WIDTH, Math.max(POPUP_MIN_WIDTH, Math.round(size.x * POPUP_WIDTH_SHARE) - 44));
+    return {
+      className: "valencia-map-popup-wrapper",
+      minWidth: Math.min(POPUP_MIN_WIDTH, maxWidth),
+      maxWidth: maxWidth,
+      maxHeight: Math.max(POPUP_MIN_HEIGHT, Math.round(size.y * POPUP_HEIGHT_SHARE)),
+      autoPanPadding: [POPUP_PAN_PADDING, POPUP_PAN_PADDING],
+      autoPanPaddingTopLeft: [POPUP_PAN_PADDING + ZOOM_CONTROL_WIDTH, POPUP_PAN_PADDING],
+    };
+  }
+
+  function resizePopups() {
+    // A popup keeps the options it was bound with: they are set again on the map's new size, and the open one closes
+    // (it would point at the wrong place of the map).
+    for (var i = 0; i < markers.length; i++) {
+      var popup = markers[i].marker.getPopup();
+      if (popup) popup.options = popupOptions();
+    }
+    map.closePopup();
+  }
+
   function clearMarkers() {
     for (var i = 0; i < markers.length; i++) map.removeLayer(markers[i].marker);
     markers = [];
+    lastOutside = -1;
   }
 
   // Markers that would sit on top of one another share a fan around the first of them: a marker takes its place
@@ -279,14 +325,111 @@
     return false;
   }
 
-  function fitView() {
-    var bounds = L.latLngBounds([[markers[0].lat, markers[0].lon]]);
-    for (var i = 1; i < markers.length; i++) bounds.extend([markers[i].lat, markers[i].lon]);
+  function median(values) {
+    var middle = Math.floor(values.length / 2);
+    return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+  }
+
+  function distanceKm(a, b) {
+    var toRad = Math.PI / 180;
+    var dlat = (b[0] - a[0]) * toRad;
+    var dlon = (b[1] - a[1]) * toRad;
+    var h = Math.sin(dlat / 2) * Math.sin(dlat / 2) + Math.cos(a[0] * toRad) * Math.cos(b[0] * toRad) * Math.sin(dlon / 2) * Math.sin(dlon / 2);
+    return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  }
+
+  // The block where most of the points lie (T-265): a circle around the median point (the middle of the latitudes and of
+  // the longitudes: a point or two far away do not move it) whose radius holds BLOCK_SHARE of the points, never smaller
+  // than BLOCK_MIN_KM nor larger than BLOCK_MAX_KM. The bounds are those of the points inside it. One event in Sagunt
+  // used to fit the view on the whole region and leave València a corner of the map; now it stays a marker outside the
+  // first view, and the line under the map says so.
+  function mainBlock() {
+    var lats = [];
+    var lons = [];
+    var i;
+    for (i = 0; i < markers.length; i++) {
+      lats.push(markers[i].lat);
+      lons.push(markers[i].lon);
+    }
+    lats.sort(function (a, b) {
+      return a - b;
+    });
+    lons.sort(function (a, b) {
+      return a - b;
+    });
+    var centre = [median(lats), median(lons)];
+    var points = [];
+    for (i = 0; i < markers.length; i++) points.push({ lat: markers[i].lat, lon: markers[i].lon, d: distanceKm(centre, [markers[i].lat, markers[i].lon]) });
+    var distances = points
+      .map(function (p) {
+        return p.d;
+      })
+      .sort(function (a, b) {
+        return a - b;
+      });
+    var radius = distances[Math.min(distances.length - 1, Math.floor(BLOCK_SHARE * distances.length))] || 0;
+    radius = Math.min(BLOCK_MAX_KM, Math.max(BLOCK_MIN_KM, radius));
+    var bounds = L.latLngBounds(centre, centre);
+    for (i = 0; i < points.length; i++) {
+      if (points[i].d <= radius) bounds.extend([points[i].lat, points[i].lon]);
+    }
+    return bounds;
+  }
+
+  function fitBounds(bounds) {
     fitting = true; // the move that follows is the script's
     map.fitBounds(bounds, { padding: [FIT_PADDING, FIT_PADDING], maxZoom: FIT_MAX_ZOOM, animate: false });
     setTimeout(function () {
       fitting = false;
     }, 0);
+  }
+
+  function fitView() {
+    fitBounds(mainBlock());
+    sayOutside();
+  }
+
+  // «Ver todos»: every point in the view, the region if it takes it; from then on the view is the user's.
+  // The floor of the map is MIN_ZOOM (the city and its region on a wide map); an event in another town (Xàtiva, Alcoi)
+  // needs a wider one, so «Ver todos» lowers the floor to the zoom that takes every point, never below ALL_MIN_ZOOM.
+  function fitAll() {
+    var bounds = L.latLngBounds([[markers[0].lat, markers[0].lon]]);
+    for (var i = 1; i < markers.length; i++) bounds.extend([markers[i].lat, markers[i].lon]);
+    userMoved = true;
+    map.setMinZoom(ALL_MIN_ZOOM);
+    var zoom = map.getBoundsZoom(bounds, false, [FIT_PADDING, FIT_PADDING]);
+    map.setMinZoom(Math.min(MIN_ZOOM, zoom));
+    fitBounds(bounds);
+    sayOutside();
+  }
+
+  // The line under the map: how many points the view leaves outside, and the way to see them. Built as text, like the popup.
+  // Written only when the count changes (lastOutside): the observer of the tab would read a rewrite as a change.
+  function sayOutside() {
+    var element = byId(OUTSIDE_ID);
+    if (!element) return;
+    var view = map.getBounds().pad(-0.02);
+    var outside = 0;
+    for (var i = 0; i < markers.length; i++) {
+      if (!view.contains([markers[i].lat, markers[i].lon])) outside += 1;
+    }
+    if (outside === lastOutside) return;
+    lastOutside = outside;
+    element.textContent = "";
+    if (!outside) {
+      element.hidden = true;
+      return;
+    }
+    var text = document.createElement("span");
+    text.textContent = outside === 1 ? "1 evento está fuera de esta vista." : outside + " eventos están fuera de esta vista.";
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm btn-outline-secondary ms-2 valencia-map-outside-all";
+    button.textContent = "Ver todos";
+    button.addEventListener("click", fitAll);
+    element.appendChild(text);
+    element.appendChild(button);
+    element.hidden = false;
   }
 
   // --- the tiles: a map without one tile is no map -----------------------------------------------------------------------
@@ -336,9 +479,11 @@
     map.on("zoomend", function () {
       if (!fitting) userMoved = true;
       fanOut();
+      sayOutside();
     });
     map.on("dragend", function () {
       userMoved = true;
+      sayOutside();
     });
     watchTiles();
     return map;
@@ -447,9 +592,11 @@
     }
     if (state !== "ready") return;
     var points = readPoints();
+    var outside = byId(OUTSIDE_ID);
     if (!points.length) {
       // Nothing to mark: the caption says it, the map stays out, the list is complete.
       if (notice && !notice.hidden) notice.hidden = true;
+      if (outside) outside.hidden = true;
       setHidden(container, true);
       if (map) clearMarkers();
       rendered = "";
@@ -470,6 +617,7 @@
       rendered = signature;
       fanOut();
       if (!userMoved || !anyInView()) fitView();
+      else sayOutside();
     }
   }
 
@@ -491,7 +639,10 @@
       new MutationObserver(scheduleRefresh).observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     }
     window.addEventListener("resize", function () {
-      if (map && columnShown()) map.invalidateSize();
+      if (!map || !columnShown()) return;
+      map.invalidateSize();
+      resizePopups();
+      sayOutside(); // the view is the same; what it holds is not
     });
   }
 

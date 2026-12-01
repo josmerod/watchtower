@@ -21,13 +21,15 @@ import requests
 from src.config.settings import get_settings
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import ETLError
-from src.etl.news.valencia_events import geocode, http
+from src.etl.news.valencia_events import geocode, http, pages
 from src.etl.news.valencia_events.categories import CATEGORIES
 from src.etl.news.valencia_events.geocode import GEOCODE_CACHE_FILE
+from src.etl.news.valencia_events.pages import PAGE_CACHE_FILE
 from src.etl.news.valencia_events.records import build_record
 from src.etl.news.valencia_events.sources import Source
 from src.etl.news.valencia_events.stamps import STAMPS_FILE
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.etl.news.valencia_events.zones import ZONE_CENTROIDS
 import src.etl.news.valencia_events_etl as composer
 from src.etl.news.valencia_events_etl import CARRY_OVER_DAYS, EVENTS_FILE, SOURCE_STATUS_FILE, ValenciaEventsETL
 
@@ -481,7 +483,7 @@ def test_a_run_places_the_records_asking_once_per_place_and_remembers(monkeypatc
     assert by_title["Sin sitio"]["lat"] is None and by_title["Sin sitio"]["lon"] is None and "geo_basis" not in by_title["Sin sitio"]["metadata"]  # no zone: no coordinates
     assert by_title["Online"]["lat"] is None and by_title["Online"]["zone"] == "Online"
     assert sorted(calls) == sorted(answers)
-    assert "Geocoded 5 events: 2 at their venue, 1 at their address, 0 at the centre of their zone, 2 without coordinates; asked Nominatim for 2 place(s) (2 in the cache)" in caplog.text
+    assert "Geocoded 5 events: 2 at their venue, 1 at their address, 0 at the pin of their page, 0 at the centre of their zone, 2 without coordinates; asked Nominatim for 2 place(s) (2 in the cache)" in caplog.text
     cache = json.loads((etl.output_dir / GEOCODE_CACHE_FILE).read_text(encoding="utf-8"))
     assert sorted(cache["places"]) == ["carrer del historiador chabas 5, valencia", "teatre talia, valencia"] and cache["version"] == 1
     # The next run places the same records from the cache and asks nobody.
@@ -542,6 +544,148 @@ def test_nothing_to_load_keeps_the_last_good_file(monkeypatch):
 
     etl.load([])
     assert (etl.output_dir / EVENTS_FILE).read_bytes() == before
+
+
+# --- the page of an event (T-265) ---------------------------------------------------------------------
+
+MONTHLY = "visitvalencia.com/agenda-mensual"
+FIXTURES = Path(__file__).parent / "fixtures" / "valencia_events"
+BUNBURY = "https://www.visitvalencia.com/agenda-valencia/concierto-de-bunbury-en-valencia"
+ETNO = "https://www.visitvalencia.com/agenda-valencia/disfruta-de-la-programacion-de-otono-e-invierno-de-letno"
+
+
+def _pages(monkeypatch, bodies: dict[str, bytes | Exception]) -> list[str]:
+    """Replace the page reader's HTTP by ``bodies``, by URL; pages do not wait. Returns the URLs asked."""
+    calls: list[str] = []
+
+    def fetch(url, **kwargs):
+        calls.append(url)
+        answer = bodies[url]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(pages, "fetch_page", fetch)
+    monkeypatch.setattr(pages, "pause", lambda: None)
+    return calls
+
+
+def _no_nominatim(monkeypatch) -> list[str]:
+    asked: list[str] = []
+    monkeypatch.setattr(geocode, "_get", lambda url, **kwargs: asked.append(kwargs["params"]["q"]) or _Answer())
+    return asked
+
+
+def test_an_event_without_a_place_takes_it_from_its_page_without_asking_nominatim(monkeypatch, caplog):
+    """The pin of the page places the event; its venue and address complete the record; one request for both sessions."""
+    caplog.set_level(logging.INFO)
+    calls = _pages(monkeypatch, {BUNBURY: (FIXTURES / "visitvalencia_event_page.html").read_bytes()})
+    asked = _no_nominatim(monkeypatch)
+    _use(monkeypatch, _source(MONTHLY, [_raw("Concierto de Bunbury en València", "2026-12-07", MONTHLY, BUNBURY), _raw("Otra sesión", "2026-12-08", MONTHLY, BUNBURY)]))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+
+    by_title = {event["title"]: event for event in _stored(etl)}
+    bunbury = by_title["Concierto de Bunbury en València"]
+    assert (bunbury["venue"], bunbury["address"], bunbury["zone"]) == ("Roig Arena", "C/ Bomber Ramón Duart, 12, València", "Quatre Carreres")
+    assert (bunbury["lat"], bunbury["lon"], bunbury["metadata"]["geo_basis"]) == (39.449086, -0.364269, "page")
+    assert (bunbury["metadata"]["venue_basis"], bunbury["metadata"]["address_basis"]) == ("page", "page")
+    assert (by_title["Otra sesión"]["lat"], by_title["Otra sesión"]["lon"]) == (39.449086, -0.364269)  # the other session of the same page
+    assert calls == [BUNBURY] and asked == []
+    assert "Read 1 event page(s): 1 gave a place, 0 named none; 1 page(s) in the cache" in caplog.text
+    assert list(json.loads((etl.output_dir / PAGE_CACHE_FILE).read_text(encoding="utf-8"))["pages"]) == [pages.canonical_url(BUNBURY)]
+
+    later = _etl()  # the next run asks nobody: the page is remembered
+    later.load(later.transform(later.extract()))
+    assert calls == [BUNBURY] and asked == []
+    assert {event["title"]: (event["lat"], event["metadata"].get("geo_basis")) for event in _stored(later)}["Concierto de Bunbury en València"] == (39.449086, "page")
+
+
+def test_a_page_without_a_pin_leaves_the_placing_to_the_geocoder(monkeypatch):
+    """No pin: the address the page gives is what Nominatim is asked for, once, and the centroid of the zone answers when it places nothing."""
+    _pages(monkeypatch, {ETNO: (FIXTURES / "visitvalencia_event_page_no_pin.html").read_bytes()})
+    asked = _no_nominatim(monkeypatch)
+    _use(monkeypatch, _source(MONTHLY, [_raw("Disfruta de la programación de otoño e invierno de L’ETNO", "2026-12-02", MONTHLY, ETNO, end_date=date(2026, 12, 30))]))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+
+    (event,) = _stored(etl)
+    assert (event["address"], event["venue"], event["zone"]) == ("Calle Corona, 36. 46003 València", "", "Ciutat Vella")  # the street is in the table of zones
+    assert asked == ["Calle Corona, 36. 46003 València"] * 2  # the address, once more on an empty answer, as for any place
+    assert (event["lat"], event["lon"], event["metadata"]["geo_basis"]) == (*ZONE_CENTROIDS["Ciutat Vella"], "zone")
+
+
+def test_a_run_reads_a_limited_number_of_pages_and_the_rest_in_the_next_run(monkeypatch):
+    body = (FIXTURES / "visitvalencia_event_page.html").read_bytes()
+    calls = _pages(monkeypatch, {BUNBURY: body, ETNO: body})
+    _no_nominatim(monkeypatch)
+    _use(monkeypatch, _source(MONTHLY, [_raw("Uno", "2026-12-07", MONTHLY, BUNBURY), _raw("Dos", "2026-12-08", MONTHLY, ETNO)]))
+    monkeypatch.setattr(composer, "PAGES_PER_RUN", 1)
+
+    first = _etl()
+    first.load(first.transform(first.extract()))
+    assert len(calls) == 1 and len(json.loads((first.output_dir / PAGE_CACHE_FILE).read_text(encoding="utf-8"))["pages"]) == 1
+    second = _etl()
+    second.load(second.transform(second.extract()))
+    assert len(calls) == 2
+    assert {event["title"]: event["metadata"].get("geo_basis") for event in _stored(second)} == {"Uno": "page", "Dos": "page"}
+
+
+def test_a_refused_event_page_does_not_fail_the_run_and_teaches_nothing(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING)
+    calls = _pages(monkeypatch, {BUNBURY: http.SourceBlockedError(BUNBURY, 429, "3600")})
+    asked = _no_nominatim(monkeypatch)
+    _use(monkeypatch, _source(MONTHLY, [_raw("Concierto", "2026-12-07", MONTHLY, BUNBURY)]))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))  # the run completes
+
+    (event,) = _stored(etl)
+    assert (event["venue"], event["lat"], event["lon"]) == ("", None, None)
+    assert calls == [BUNBURY] and asked == []
+    assert not (etl.output_dir / PAGE_CACHE_FILE).exists()
+    assert "visitvalencia.com answered HTTP 429 (Retry-After: 3600) for an event page" in caplog.text
+
+
+def test_the_pages_of_the_other_sources_are_never_read(monkeypatch):
+    """Only the agendas that have event pages are read: Visit València and the Ayuntamiento."""
+    calls = _pages(monkeypatch, {})
+    _no_nominatim(monkeypatch)
+    _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-07", "ok", BUNBURY), _raw("Otro", "2026-12-07", "ok")]))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+    assert calls == [] and not (etl.output_dir / PAGE_CACHE_FILE).exists()
+
+
+def test_an_event_of_the_ayuntamiento_takes_the_venue_of_its_page_and_is_placed_by_its_complex(monkeypatch):
+    """The agenda of the Ayuntamiento names no venue; its event page does ("LUGAR: Sala Iturbi"), a hall the geocoder knows by its complex."""
+    bsmv = "https://www.valencia.es/cas/agenda-de-la-ciudad/-/content/concierto-de-la-bsmv-ciclo-de-organo"
+    calls = _pages(monkeypatch, {bsmv: (FIXTURES / "ayuntamiento_event_page.html").read_bytes()})
+    asked = _no_nominatim(monkeypatch)
+    _use(monkeypatch, _source("valencia.es", [_raw("Concierto de la BSMV - 'Ciclo de órgano'", "2026-12-03", "valencia.es", bsmv)]))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+
+    (event,) = _stored(etl)
+    assert (event["venue"], event["zone"], event["metadata"]["venue_basis"]) == ("Sala Iturbi", "El Pla del Real", "page")
+    assert asked == ["Palau de la Música, València"] * 2 + ["Palau de la Música"] * 2  # by the complex the hall is in; an empty answer is asked once more, then the form without the city
+    assert calls == [bsmv] and (event["lat"], event["lon"]) == (ZONE_CENTROIDS["El Pla del Real"][0], ZONE_CENTROIDS["El Pla del Real"][1])  # nothing placed it: the centre of its zone
+
+
+def test_the_area_of_the_page_gives_a_zone_when_it_names_one_of_them(monkeypatch):
+    """Nothing in the tables places the event and the page has a pin: the «Zona» of the page is its zone when the area is one zone ("Centro histórico"), never when it spans several."""
+    template = (FIXTURES / "visitvalencia_event_page_no_pin.html").read_text(encoding="utf-8")
+    pin = '<script type="application/json" data-drupal-selector="drupal-settings-json">{"vv_components":{"simple_markers":[{"lat":39.4779,"lng":-0.3762}]}}</script>'
+    historic = template.replace("Calle Corona, 36. 46003 València.", "Carrer del Bandoler, 3. 46001 València.").replace("</body>", pin + "</body>")
+    arts = historic.replace("Centro histórico", "Ciudad de las Artes y Alameda")
+    _pages(monkeypatch, {ETNO: historic.encode(), BUNBURY: arts.encode()})
+    _no_nominatim(monkeypatch)
+    _use(monkeypatch, _source(MONTHLY, [_raw("Ruta por el centro", "2026-12-07", MONTHLY, ETNO), _raw("Ruta por las artes", "2026-12-08", MONTHLY, BUNBURY)]))
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+
+    stored = {event["title"]: (event["zone"], event["metadata"].get("zone_basis"), event["metadata"]["geo_basis"]) for event in _stored(etl)}
+    assert stored["Ruta por el centro"] == ("Ciutat Vella", "page", "page")
+    assert stored["Ruta por las artes"] == ("", None, "page")  # the area covers Quatre Carreres and El Pla del Real: the event keeps "Sin zona"
 
 
 # --- a source that goes silent -----------------------------------------------------------------------
