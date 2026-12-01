@@ -1,0 +1,290 @@
+{
+ "features": [
+  {
+   "name": "model_name",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "organization",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "license",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_lower",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_upper",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "variance",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "vote_count",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rank",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "category",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "leaderboard_publish_date",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  }
+ ],
+ "rows": [
+  {
+   "row_idx": 0,
+   "row": {
+    "model_name": "Gemini 4 Carbon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1538.8733656178997,
+    "rating_lower": 1529.316314120831,
+    "rating_upper": 1548.4304171149683,
+    "variance": 23.77670504381913,
+    "vote_count": 4255.0,
+    "rank": 1.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 1,
+   "row": {
+    "model_name": "Gemini 4 Argon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1527.6707454486746,
+    "rating_lower": 1522.6761688503434,
+    "rating_upper": 1532.6653220470062,
+    "variance": 6.493833869105634,
+    "vote_count": 28856.0,
+    "rank": 2.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 2,
+   "row": {
+    "model_name": "Gemini 4 Neon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1522.8896905416118,
+    "rating_lower": 1514.4615620110144,
+    "rating_upper": 1531.3178190722097,
+    "variance": 18.491243520720783,
+    "vote_count": 5611.0,
+    "rank": 3.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 26,
+   "row": {
+    "model_name": "Claude Fable 5.2 (Max)",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1477.2239486461922,
+    "rating_lower": 1468.8465947697787,
+    "rating_upper": 1485.6013025226061,
+    "variance": 18.26911630357741,
+    "vote_count": 5842.0,
+    "rank": 27.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 9,
+   "row": {
+    "model_name": "Claude Opus 4.6 (High)",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1501.5275016749329,
+    "rating_lower": 1498.2904732674674,
+    "rating_upper": 1504.7645300823979,
+    "variance": 2.7277014800442787,
+    "vote_count": 84109.0,
+    "rank": 10.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 11,
+   "row": {
+    "model_name": "Claude Opus 4.6",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1496.7892465167702,
+    "rating_lower": 1493.6227537139066,
+    "rating_upper": 1499.9557393196337,
+    "variance": 2.610122127711741,
+    "vote_count": 88895.0,
+    "rank": 12.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 65,
+   "row": {
+    "model_name": "NVIDIA-Nemotron-3-Ultra-550B-A55B (NVFP4)",
+    "organization": "nvidia",
+    "license": "OpenMDW-1.1",
+    "rating": 1445.5764533467532,
+    "rating_lower": 1438.68336281261,
+    "rating_upper": 1452.4695438808967,
+    "variance": 12.368920071700936,
+    "vote_count": 11354.0,
+    "rank": 66.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 27,
+   "row": {
+    "model_name": "Kimi K3 (Max)",
+    "organization": "moonshot",
+    "license": "Kimi K3 license",
+    "rating": 1474.7761478917705,
+    "rating_lower": 1470.635445102559,
+    "rating_upper": 1478.916850680982,
+    "variance": 4.463257420910034,
+    "vote_count": 45111.0,
+    "rank": 28.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 22,
+   "row": {
+    "model_name": "Gemini 3 Pro",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1479.731647527069,
+    "rating_lower": 1475.9579780316262,
+    "rating_upper": 1483.5053170225124,
+    "variance": 3.7070764325580483,
+    "vote_count": 41794.0,
+    "rank": 23.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 86,
+   "row": {
+    "model_name": "Grok 4.1 (Thinking)",
+    "organization": "xai",
+    "license": "Proprietary",
+    "rating": 1436.723524926444,
+    "rating_lower": 1433.575145365804,
+    "rating_upper": 1439.8719044870836,
+    "variance": 2.5803462487887256,
+    "vote_count": 65914.0,
+    "rank": 87.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 37,
+   "row": {
+    "model_name": "ERNIE 5.1",
+    "organization": "baidu",
+    "license": "Proprietary",
+    "rating": 1468.0453642514349,
+    "rating_lower": 1463.519835497963,
+    "rating_upper": 1472.5708930049063,
+    "variance": 5.331414822975576,
+    "vote_count": 38911.0,
+    "rank": 38.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 13,
+   "row": {
+    "model_name": "MiMo-V2.6-Pro",
+    "organization": "xiaomi",
+    "license": "MIT",
+    "rating": 1492.8697235495856,
+    "rating_lower": 1483.428202962361,
+    "rating_upper": 1502.3112441368098,
+    "variance": 23.20532775693721,
+    "vote_count": 4047.0,
+    "rank": 14.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  }
+ ],
+ "num_rows_total": 427,
+ "num_rows_per_page": 100,
+ "partial": false
+}

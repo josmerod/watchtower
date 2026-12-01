@@ -122,18 +122,18 @@ class TestRenderLivebenchSection:
 class TestRenderBenchmarksTab:
     def test_livebench_source_tab_is_registered(self):
         """The full tab must keep all sources and expose the LiveBench tab."""
-        aa_models = [{"name": "Model A", "creator": "X", "open_weights": True, "intelligence_index": 50.0}]
+        leaderboard = {"fetched_at": "2026-08-28T00:00:00+00:00", "count": 1, "models": [{"name": "Model A", "creator": "X", "open_weights": True, "intelligence_index": 50.0}]}
         bridgebench = [{"model": "Model A", "quality": 1.0, "vibe": 2.0}]
-        with patch.object(tab, "_load_aa_data", return_value=(aa_models, {"fetched_at": "2026-08-28T00:00:00+00:00", "count": 1})), patch.object(tab, "_load_benchmark_category", return_value=bridgebench):
+        with patch.object(tab, "_load_json_file", side_effect=lambda name: leaderboard if name == "model_leaderboard_latest.json" else {}), patch.object(tab, "_load_benchmark_category", return_value=bridgebench):
             rendered = tab.render_benchmarks_tab()
         text = _component_text(rendered)
-        for label in ("Ranking comunitario de LLM", "LiveBench", "BridgeBench.ai", "Artificial Analysis"):
+        for label in ("Ranking comunitario de LLM", "LiveBench", "BridgeBench.ai", "Ranking de modelos"):
             assert label in text
         # Existing ids must stay intact (single callback pattern preserved).
         ids = _component_ids(rendered)
         assert "benchmark-category-tabs" in ids
-        assert "aa-llm-table-container" in ids
-        assert "aa-llm-filter-open" in ids
+        assert "leaderboard-llm-body" in ids
+        assert "leaderboard-llm-filter-open" in ids
         assert "benchmarks-source-tabs" in ids
 
 
@@ -160,8 +160,7 @@ class TestTheTabSpeaksSpanish:
         assert [node.children for node in _nodes(table) if type(node).__name__ == "Th"] == ["#", "Modelo", "General", "Razonamiento", "Programación", "Programación agéntica", "Coste / tarea"]
         with patch.object(tab, "_load_livebench", return_value={}):
             bar = next(node for node in _nodes(tab.render_benchmarks_tab()) if getattr(node, "id", None) == "benchmarks-source-tabs")
-        assert [tab_.label for tab_ in bar.children] == ["🌐 Ranking comunitario", "🧪 LiveBench", "🆕 Modelos nuevos", "🏆 BridgeBench.ai", "📊 Artificial Analysis"]
-
+        assert [tab_.label for tab_ in bar.children] == ["🌐 Ranking comunitario", "🧪 LiveBench", "🆕 Modelos nuevos", "🏆 BridgeBench.ai", "📊 Ranking de modelos"]
     def test_the_text_of_the_section(self):
         with patch.object(tab, "_load_livebench", return_value=FIXTURE_DATA):
             text = " ".join(_texts(tab._render_livebench_section()))

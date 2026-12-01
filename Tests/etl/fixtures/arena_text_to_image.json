@@ -1,0 +1,205 @@
+{
+ "features": [
+  {
+   "name": "model_name",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "organization",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "license",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_lower",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_upper",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "variance",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "vote_count",
+   "type": {
+    "dtype": "int64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rank",
+   "type": {
+    "dtype": "int64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "category",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "leaderboard_publish_date",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  }
+ ],
+ "rows": [
+  {
+   "row_idx": 0,
+   "row": {
+    "model_name": "GPT-Image-2.5 Sunburst",
+    "organization": "openai",
+    "license": "Proprietary",
+    "rating": 1429.671621399849,
+    "rating_lower": 1425.1111945742143,
+    "rating_upper": 1434.2320482254836,
+    "variance": 5.413956989446525,
+    "vote_count": 83564,
+    "rank": 1,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-29"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 1,
+   "row": {
+    "model_name": "GPT-Image-2.6 Sunburst (Medium)",
+    "organization": "openai",
+    "license": "Proprietary",
+    "rating": 1413.8346881869543,
+    "rating_lower": 1406.8263564900137,
+    "rating_upper": 1420.8430198838948,
+    "variance": 12.78595332318742,
+    "vote_count": 17768,
+    "rank": 2,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-29"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 10,
+   "row": {
+    "model_name": "Seedream 5.5",
+    "organization": "bytedance",
+    "license": "Proprietary",
+    "rating": 1296.395342840122,
+    "rating_lower": 1288.3205925354935,
+    "rating_upper": 1304.470093144751,
+    "variance": 16.973133261473098,
+    "vote_count": 9209,
+    "rank": 11,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-29"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 18,
+   "row": {
+    "model_name": "Seedream 5.0 Pro",
+    "organization": "bytedance",
+    "license": "Proprietary",
+    "rating": 1247.4727234121888,
+    "rating_lower": 1243.9311866737476,
+    "rating_upper": 1251.0142601506298,
+    "variance": 3.265031087190373,
+    "vote_count": 122298,
+    "rank": 19,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-29"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 7,
+   "row": {
+    "model_name": "Grok Imagine Image 2.0",
+    "organization": "xai",
+    "license": "Proprietary",
+    "rating": 1317.5645843011534,
+    "rating_lower": 1310.1073211820637,
+    "rating_upper": 1325.0218474202431,
+    "variance": 14.47647256499465,
+    "vote_count": 9912,
+    "rank": 8,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-29"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 4,
+   "row": {
+    "model_name": "MAI-Image-2.7",
+    "organization": "microsoft-ai",
+    "license": "Proprietary",
+    "rating": 1377.9478675062096,
+    "rating_lower": 1369.5932344426421,
+    "rating_upper": 1386.302500569777,
+    "variance": 18.17015276874512,
+    "vote_count": 8358,
+    "rank": 5,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-29"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 32,
+   "row": {
+    "model_name": "FLUX.2 [max]",
+    "organization": "bfl",
+    "license": "Proprietary",
+    "rating": 1160.8578337261665,
+    "rating_lower": 1157.3012655882399,
+    "rating_upper": 1164.414401864093,
+    "variance": 3.292805548655811,
+    "vote_count": 120263,
+    "rank": 33,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-29"
+   },
+   "truncated_cells": []
+  }
+ ],
+ "num_rows_total": 88,
+ "num_rows_per_page": 100,
+ "partial": false
+}
