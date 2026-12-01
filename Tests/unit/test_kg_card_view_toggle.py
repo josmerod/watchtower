@@ -66,7 +66,7 @@ def test_list_view_renders_shared_table(patched_data):
     tables = _of_type(content, dbc.Table)
     assert len(tables) == 1
     texts = _texts(content)
-    assert "Title" in texts  # canonical table header stays stable
+    assert "Título" in texts  # canonical table header stays stable
     for item in _ITEMS:
         assert item["title"] in texts
 
@@ -97,7 +97,7 @@ def test_card_snippet_degrades_when_missing(patched_data):
 def test_cards_view_keeps_search_alert_and_star_buttons(patched_data):
     content, _page = tab.build_knowledge_table("lesswrong", search_term="zig", display_name="LessWrong", view="cards")
     texts = _texts(content)
-    assert "🌱 Found 1 items matching 'zig'" in texts  # search summary carried over
+    assert "🌱 1 resultados para «zig»" in texts  # search summary carried over
     stars = _stars(content)
     assert len(stars) == 1  # the save star keeps working in card view
 

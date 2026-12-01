@@ -346,7 +346,7 @@ def _render_saved_subtab() -> html.Div:
         for s in saved
     ]
     table = dbc.Table(
-        [html.Thead(html.Tr([html.Th(""), html.Th("Title"), html.Th("Source"), html.Th("Tab"), html.Th("Saved")]))] + [html.Tbody(rows)],
+        [html.Thead(html.Tr([html.Th(""), html.Th("Título"), html.Th("Fuente"), html.Th("Pestaña"), html.Th("Guardado")]))] + [html.Tbody(rows)],
         bordered=True,
         hover=True,
         striped=True,
@@ -389,7 +389,7 @@ def _plain_text(value: str) -> str:
 # renders as before.
 # The lines carry no link: the title stays the first link of the row, where
 # kg_state.js puts the NUEVO badge.
-_KG_PERIOD_LABELS = {"daily": "today", "weekly": "this week", "monthly": "this month", "yearly": "this year"}
+_KG_PERIOD_LABELS = {"daily": "hoy", "weekly": "esta semana", "monthly": "este mes", "yearly": "este año"}
 _KG_LINE_MAX_CHARS = 200
 _KG_TOPICS_SHOWN = 5
 # Sources whose every item is a repository.
@@ -399,6 +399,11 @@ _KG_REPOSITORY_SOURCES = frozenset({"opensourceprojects.dev"})
 def _is_count(value: Any) -> bool:
     """An integer that is not a boolean: what a count in a record looks like."""
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _n(value: int) -> str:
+    """A count as a line of the table writes it: the thousands apart with a dot, as Spanish does."""
+    return f"{value:,}".replace(",", ".")
 
 
 def _count(article: dict, *names: str) -> int | None:
@@ -418,20 +423,20 @@ def _topics(article: dict) -> str:
 
 
 def _repo_meta(article: dict) -> str:
-    """``#1 · 3,466 stars · +603 today · 116 forks · Rust``, with what the record has, in that order."""
+    """``#1 · ★ 3.466 · +603 hoy · 116 forks · Rust``, with what the record has, in that order."""
     stars = _count(article, "stars", "stars_count")
     if stars is None:
         return ""
     parts: list[str] = []
     if _is_count(article.get("rank")):
         parts.append(f"#{article['rank']}")
-    parts.append(f"{stars:,} stars")
+    parts.append(f"★ {_n(stars)}")
     gained = _count(article, "stars_gained")
     if gained is not None:
-        parts.append(f"+{gained:,} {_KG_PERIOD_LABELS.get(str(article.get('trend_period') or ''), 'in the period')}")
+        parts.append(f"+{_n(gained)} {_KG_PERIOD_LABELS.get(str(article.get('trend_period') or ''), 'en el periodo')}")
     forks = _count(article, "forks", "forks_count")
     if forks is not None:
-        parts.append(f"{forks:,} forks")
+        parts.append(f"{_n(forks)} forks")
     if article.get("language"):
         parts.append(str(article["language"]))
     topics = _topics(article)
@@ -476,7 +481,7 @@ def _knowledge_card(article: dict, search_term: str = "") -> dbc.Col:
     Mirrors the videos-tab card pattern (2-line clamped title, muted metadata)
     so both grids feel like the same design language.
     """
-    title = next((str(article.get(f)) for f in ("title", "name", "full_name") if article.get(f)), "No Title")
+    title = next((str(article.get(f)) for f in ("title", "name", "full_name") if article.get(f)), "Sin título")
     url = next((article.get(f) for f in ("url", "link", "html_url", "website") if article.get(f)), None)
     snippet = next((_plain_text(str(article.get(f))) for f in _KG_SNIPPET_FIELDS if article.get(f)), "")
     meta = _repo_meta(article)
@@ -556,20 +561,20 @@ def _knowledge_view(source_keys, search_term: str = "", display_name: str = "Kno
 
     empty: dict[str, Any] = {"showing": 0, "total": 0, "total_pages": 0}
     if not all_articles_for_tab:
-        return {**empty, "page": 1, "content": dbc.Alert(f"No knowledge items available for {display_name}.", color="info")}
+        return {**empty, "page": 1, "content": dbc.Alert(f"No hay datos de {display_name} todavía.", color="info")}
 
     if search_term:
         searchable_fields = ["title", "name", "full_name", "summary", "description", "source", "source_display_name"]
         all_articles_for_tab = filter_content(search_term, all_articles_for_tab, searchable_fields)
 
     if not all_articles_for_tab:
-        return {**empty, "page": 1, "content": dbc.Alert(f"No knowledge items matching '{search_term}'.", color="info")}
+        return {**empty, "page": 1, "content": dbc.Alert(f"No hay nada de {display_name} que coincida con «{search_term}».", color="info")}
 
     page_items, total_pages, page = paginate(all_articles_for_tab, page, MAX_ARTICLES_PER_SOURCE)
     # The items come from a cache every subtab shares: they are tagged on copies.
     page_items = [article if "source_display_name" in article else {**article, "source_display_name": article.get("source", display_name)} for article in page_items]
     built = {"page": page, "showing": len(page_items), "total": len(all_articles_for_tab), "total_pages": total_pages}
-    found_alert = dbc.Alert(f"🌱 Found {len(all_articles_for_tab)} items matching '{search_term}'", color="success", className="mb-3") if search_term else None
+    found_alert = dbc.Alert(f"🌱 {len(all_articles_for_tab)} resultados para «{search_term}»", color="success", className="mb-3") if search_term else None
 
     if view == "cards":
         # Card grid (spec 03 F2): same page slice as the list, premium cards
@@ -582,14 +587,14 @@ def _knowledge_view(source_keys, search_term: str = "", display_name: str = "Kno
                 "td_kwargs": {"style": {"width": "2rem"}},
             },
             {
-                "header": "Title",
+                "header": "Título",
                 "cell": lambda article: _knowledge_title_cell(article, search_term),
             },
-            {"header": "Source", "cell": lambda article: article.get("source_display_name", display_name)},
+            {"header": "Fuente", "cell": lambda article: article.get("source_display_name", display_name)},
             # On one line: with a title column as wide as this one, "2026-11-28" broke over "04:33 UTC"
-            {"header": "Date", "cell": lambda article: format_article_date(article), "td_kwargs": {"className": "text-nowrap"}},
+            {"header": "Fecha", "cell": lambda article: format_article_date(article), "td_kwargs": {"className": "text-nowrap"}},
         ]
-        body = render_items_table(page_items, columns, empty_message=f"No knowledge items matching '{search_term}'.", wrap_scroll=False)
+        body = render_items_table(page_items, columns, empty_message=f"No hay nada de {display_name} que coincida con «{search_term}».", wrap_scroll=False)
         _tag_rows_with_kg_dates(body, page_items)  # data-kg-date for NUEVO badges (T-085)
 
     if found_alert:
@@ -613,7 +618,7 @@ def _page_info(built: dict[str, Any]) -> str:
     """Text of the pagination bar for a built page."""
     if not built["total"]:
         return "Sin elementos."
-    return f"Showing {built['showing']} of {built['total']} · Page {built['page']} of {built['total_pages']}"
+    return f"Mostrando {built['showing']} de {built['total']} · Página {built['page']} de {built['total_pages']}"
 
 
 def _pending_dates(source_keys) -> html.Span:
@@ -654,7 +659,7 @@ def create_knowledge_source_tab_content(source_keys, combined_name=None):
                     dbc.Col(
                         create_search_input(
                             input_id=tab_search_id,
-                            placeholder=f"Filter {source_display_name} by term...",
+                            placeholder=f"Buscar en {source_display_name}…",
                             clear_button=True,
                             debounce=KG_SEARCH_DEBOUNCE_MS,
                         ),
@@ -671,7 +676,7 @@ def create_knowledge_source_tab_content(source_keys, combined_name=None):
                                 title="Alternar entre vista lista y tarjetas (spec 03 F2)",
                             ),
                             dbc.Button(
-                                "🔄 Refresh",
+                                "🔄 Actualizar",
                                 id=f"{tab_search_id}-refresh",
                                 color="secondary",
                                 size="sm",
@@ -778,6 +783,11 @@ def _kg_has_periods(tab_def: dict[str, Any]) -> bool:
     return bool(tab_def.get("periods"))
 
 
+def _kg_period_label(period: str) -> str:
+    """What a period button reads: the words of the figure line, capitalized ("Hoy", "Esta semana")."""
+    return _KG_PERIOD_LABELS.get(period, period).capitalize()
+
+
 def _kg_period_buttons(tab_def: dict[str, Any]) -> dbc.ButtonGroup | None:
     """The period buttons of a subtab that has periods, the first one filled; ``None`` for every other subtab.
 
@@ -787,7 +797,9 @@ def _kg_period_buttons(tab_def: dict[str, Any]) -> dbc.ButtonGroup | None:
     if not periods:
         return None
     prefix = f"{_knowledge_search_id(tab_def)}{_KG_PERIOD_BUTTON}"
-    return dbc.ButtonGroup([dbc.Button(period.capitalize(), id=f"{prefix}{period}", color="primary" if index == 0 else "secondary", size="sm", n_clicks=0) for index, period in enumerate(periods)], size="sm")
+    return dbc.ButtonGroup(
+        [dbc.Button(_kg_period_label(period), id=f"{prefix}{period}", color="primary" if index == 0 else "secondary", size="sm", n_clicks=0) for index, period in enumerate(periods)], size="sm"
+    )
 
 
 def _kg_add_period_selector(content: html.Div, tab_def: dict[str, Any]) -> None:
@@ -884,7 +896,7 @@ def _register_period_subtab_callbacks(app, tab_def: dict[str, Any]) -> None:
             )
         except Exception as e:
             logger.error(f"Error in knowledge controller for {label}: {e}")
-            return dbc.Alert(f"Error searching: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
+            return dbc.Alert(f"Error al buscar: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
 
     @app.callback(
         Output(search_id, "value", allow_duplicate=True),
@@ -950,7 +962,7 @@ def register_knowledge_garden_callbacks(app):
                 return built["content"], built["page"], view, KG_VIEW_TOGGLE_LABELS[view], _page_info(built), built["page"] <= 1, built["page"] >= built["total_pages"]
             except Exception as e:
                 logger.error(f"Error in knowledge controller for {label}: {e}")
-                return dbc.Alert(f"Error searching: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True
+                return dbc.Alert(f"Error al buscar: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True
 
         @app.callback(
             Output(search_id, "value", allow_duplicate=True),
@@ -1038,8 +1050,8 @@ def register_knowledge_garden_callbacks(app):
                             render_items_table(
                                 matches[:15],
                                 [
-                                    {"header": "Title", "cell": lambda a: _knowledge_title_cell(a, term)},
-                                    {"header": "Date", "cell": lambda a: format_article_date(a)},
+                                    {"header": "Título", "cell": lambda a: _knowledge_title_cell(a, term)},
+                                    {"header": "Fecha", "cell": lambda a: format_article_date(a)},
                                 ],
                                 empty_message="Sin resultados.",
                                 wrap_scroll=False,

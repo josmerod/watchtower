@@ -164,9 +164,9 @@ def pagination_controls(
             ``{"type": "{tab_slug}-page-btn", "dir": ...}`` ids are emitted,
             which a single callback can serve regardless of when the content
             mounts (videos-tab pattern).
-        info_id: Id of the "Se muestran …" line, for a callback that updates it
+        info_id: Id of the "Mostrando …" line, for a callback that updates it
             apart from the buttons.
-        label: Text shown instead of the "Se muestran …" line (e.g. while loading).
+        label: Text shown instead of the "Mostrando …" line (e.g. while loading).
 
     With ``label``, ``page=0`` and ``total_pages=0`` give two disabled buttons.
     """
@@ -177,8 +177,7 @@ def pagination_controls(
         prev_id = {"type": f"{tab_slug}-page-btn", "dir": "prev"}
         next_id = {"type": f"{tab_slug}-page-btn", "dir": "next"}
     info_kwargs: dict[str, Any] = {"id": info_id} if info_id else {}
-    verb = "muestra" if showing == 1 else "muestran"
-    info = label if label is not None else f"Se {verb} {showing} de {total} · Página {page} de {total_pages}"
+    info = label if label is not None else f"Mostrando {showing} de {total} · Página {page} de {total_pages}"
     return html.Div(
         [
             dbc.Button(

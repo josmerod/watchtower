@@ -96,9 +96,9 @@ def test_pager_names_the_page_and_disables_what_cannot_move():
     first = _pager(SID, 1, tab.MAX_ITEMS_PER_TAB + 1)
     last = _pager(SID, 2, tab.MAX_ITEMS_PER_TAB + 1)
 
-    assert _texts(first) == f"« Anterior Se muestran {tab.MAX_ITEMS_PER_TAB} de {tab.MAX_ITEMS_PER_TAB + 1} · Página 1 de 2 Siguiente »"
+    assert _texts(first) == f"« Anterior Mostrando {tab.MAX_ITEMS_PER_TAB} de {tab.MAX_ITEMS_PER_TAB + 1} · Página 1 de 2 Siguiente »"
     assert _by_id(first, f"{SID}-prev")[0].disabled is True and _by_id(first, f"{SID}-next")[0].disabled is False
-    assert _texts(last) == "« Anterior Se muestra 1 de 101 · Página 2 de 2 Siguiente »"
+    assert _texts(last) == "« Anterior Mostrando 1 de 101 · Página 2 de 2 Siguiente »"
     assert _by_id(last, f"{SID}-prev")[0].disabled is False and _by_id(last, f"{SID}-next")[0].disabled is True
 
 
@@ -108,7 +108,7 @@ def test_the_page_shows_its_slice_and_how_many_there_are():
     assert page == 3
     assert _rows(body) == 50
     assert "Item 200" in _texts(body) and "Item 249" in _texts(body) and "Item 199" not in _texts(body)
-    assert _texts(pager) == "« Anterior Se muestran 50 de 250 · Página 3 de 3 Siguiente »"
+    assert _texts(pager) == "« Anterior Mostrando 50 de 250 · Página 3 de 3 Siguiente »"
 
 
 def test_a_new_search_starts_on_the_first_page_with_only_the_matches():

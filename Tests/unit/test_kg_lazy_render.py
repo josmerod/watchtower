@@ -330,7 +330,7 @@ def test_controller_builds_the_table_on_first_activation(patched_data, monkeypat
     assert built[0]["page"] == 1 and built[0]["view"] == "list"
     assert len(_with_attribute(content, "data-kg-date")) == PAGE
     assert (page, view, toggle) == (1, "list", tab.KG_VIEW_TOGGLE_LABELS["list"])
-    assert (info, prev_disabled, next_disabled) == (f"Showing {PAGE} of 60 · Page 1 of 2", True, False)  # the loading bar is replaced
+    assert (info, prev_disabled, next_disabled) == (f"Mostrando {PAGE} de 60 · Página 1 de 2", True, False)  # the loading bar is replaced
 
 
 def test_controller_stays_idle_until_its_subtab_is_activated(patched_data, monkeypatch):
@@ -356,15 +356,15 @@ def test_controller_of_a_built_subtab_ignores_a_trigger_that_is_not_its_own(patc
 def test_pagination_bar_follows_the_page(patched_data, monkeypatch):
     # 60 items make two pages: page 2 shows the remaining 10.
     content, page, _view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, page=1, triggered=f"{LW_SEARCH}-next")
-    assert (page, len(_with_attribute(content, "data-kg-date")), info, prev_disabled, next_disabled) == (2, 10, "Showing 10 of 60 · Page 2 of 2", False, True)
-    assert _run_controller(monkeypatch, page=2, triggered=f"{LW_SEARCH}-prev")[4:] == (f"Showing {PAGE} of 60 · Page 1 of 2", True, False)
+    assert (page, len(_with_attribute(content, "data-kg-date")), info, prev_disabled, next_disabled) == (2, 10, "Mostrando 10 de 60 · Página 2 de 2", False, True)
+    assert _run_controller(monkeypatch, page=2, triggered=f"{LW_SEARCH}-prev")[4:] == (f"Mostrando {PAGE} de 60 · Página 1 de 2", True, False)
 
 
 def test_controller_of_an_empty_subtab_shows_an_empty_bar(patched_data, monkeypatch):
     content, page, _view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, search_id=GD_SEARCH)
 
     assert (page, info, prev_disabled, next_disabled) == (1, "Sin elementos.", True, True)
-    assert "No knowledge items available for Good Devs." in _texts(content)
+    assert "No hay datos de Good Devs todavía." in _texts(content)
 
 
 def test_controller_reports_an_error_in_place_of_the_table(patched_data, monkeypatch):
@@ -375,7 +375,7 @@ def test_controller_reports_an_error_in_place_of_the_table(patched_data, monkeyp
 
     content, page, view, toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch)
 
-    assert "Error searching: boom" in _texts(content)
+    assert "Error al buscar: boom" in _texts(content)
     assert (page, prev_disabled, next_disabled) == (1, True, True)  # no page to go to
     assert (view, toggle, info) == (dash.no_update, dash.no_update, dash.no_update)
 
@@ -393,7 +393,7 @@ def test_controller_searches_from_the_first_page(patched_data, monkeypatch):
     content, page, view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, page=4, view="cards", triggered=LW_SEARCH, search_term="  post 5  ")
 
     assert (page, view) == (1, "cards")
-    assert (info, prev_disabled, next_disabled) == ("Showing 10 of 10 · Page 1 of 1", True, True)  # the bar counts the filtered items
+    assert (info, prev_disabled, next_disabled) == ("Mostrando 10 de 10 · Página 1 de 1", True, True)  # the bar counts the filtered items
     cards = _with_attribute(content, "data-kg-date")
     assert len(cards) == 10  # Post 50 … Post 59
     assert all("Post 5" in _texts(card) for card in cards)

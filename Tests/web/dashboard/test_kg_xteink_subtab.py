@@ -227,7 +227,7 @@ def test_the_subtab_is_the_last_one_after_rss_feeds(app):
     (subtab,) = [item for item in _components(layout, "Tab") if item["props"].get("tab_id") == SUBTAB]
     assert subtab["props"]["label"] == "XTeink"
     (box,) = [item for item in _components(layout) if item["props"].get("id") == SEARCH]
-    assert box["props"]["placeholder"] == "Filter XTeink by term..."
+    assert box["props"]["placeholder"] == "Buscar en XTeink…"
     assert box["props"]["debounce"] == tab.KG_SEARCH_DEBOUNCE_MS
 
 
@@ -296,7 +296,7 @@ def test_opening_the_subtab_shows_posts_and_releases_newest_first(app):
 
     assert answer[f"{SEARCH}-page"] == {"data": 1}
     assert answer[f"{SEARCH}-view"] == {"data": "list"}
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Showing 6 of 6 · Page 1 of 1"
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 6 de 6 · Página 1 de 1"
     assert answer[f"{SEARCH}-prev"] == {"disabled": True}
     rows = _rows(results)
     assert [row["props"]["data-kg-date"] for row in rows] == NEWEST_FIRST_DATES
@@ -332,8 +332,8 @@ def test_a_search_looks_through_posts_and_releases(app):
 
     rows = _rows(answer[f"{SEARCH}-results"]["children"])
     assert [_concat(_links(row)[0]) for row in rows] == [POSTS[2]["title"], "1.6.5.7-cpr-vcodex"]
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Showing 2 of 2 · Page 1 of 1"
-    assert "🌱 Found 2 items matching 'vcodex'" in _text(answer[f"{SEARCH}-results"]["children"])
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 2 de 2 · Página 1 de 1"
+    assert "🌱 2 resultados para «vcodex»" in _text(answer[f"{SEARCH}-results"]["children"])
     assert ["".join(_visible(mark)) for mark in _components(rows[0], "Mark")] == ["VCodex"]  # what was typed is highlighted in both sources
     assert ["".join(_visible(mark)) for mark in _components(rows[1], "Mark")] == ["vcodex"]
 

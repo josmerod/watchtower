@@ -42,11 +42,11 @@ REPOS = [
     ("m-bain/whisperX", 18, "Python", 25950, 2613, 63, "WhisperX:  Automatic Speech Recognition with Word-level Timestamps (& Diarization)", SNAPSHOT),
 ]
 META = {
-    "trustno1-coder/VIctory-NVIDIA": "#1 · 3,466 stars · +603 today · 116 forks · Rust",
-    "openBitFun/OpenBitFun": "#5 · 4,252 stars · +117 today · 346 forks · Rust",
-    "CSJianYang/Industrial-Coder": "#11 · 725 stars · +101 today · 28 forks · Python",
-    "google-gemini/demolab": "#14 · 1,077 stars · +105 today · 25 forks",
-    "m-bain/whisperX": "#18 · 25,950 stars · +63 today · 2,613 forks · Python",
+    "trustno1-coder/VIctory-NVIDIA": "#1 · ★ 3.466 · +603 hoy · 116 forks · Rust",
+    "openBitFun/OpenBitFun": "#5 · ★ 4.252 · +117 hoy · 346 forks · Rust",
+    "CSJianYang/Industrial-Coder": "#11 · ★ 725 · +101 hoy · 28 forks · Python",
+    "google-gemini/demolab": "#14 · ★ 1.077 · +105 hoy · 25 forks",
+    "m-bain/whisperX": "#18 · ★ 25.950 · +63 hoy · 2.613 forks · Python",
 }
 # Newest sighting first; among equals, the order of the ranking.
 NEWEST_FIRST = ["m-bain/whisperX", "openBitFun/OpenBitFun", "CSJianYang/Industrial-Coder", "trustno1-coder/VIctory-NVIDIA", "google-gemini/demolab"]
@@ -269,7 +269,7 @@ def test_the_subtab_sits_between_substack_and_rss_feeds(app):
     (subtab,) = [item for item in _components(layout, "Tab") if item["props"].get("tab_id") == SUBTAB]
     assert subtab["props"]["label"] == "Trendshift"
     (box,) = [item for item in _components(layout) if item["props"].get("id") == SEARCH]
-    assert box["props"]["placeholder"] == "Filter Trendshift by term..."
+    assert box["props"]["placeholder"] == "Buscar en Trendshift…"
     assert box["props"]["debounce"] == tab.KG_SEARCH_DEBOUNCE_MS
 
 
@@ -335,7 +335,7 @@ def test_opening_the_subtab_builds_rows_with_description_language_and_stars(app)
 
     assert answer[f"{SEARCH}-page"] == {"data": 1}
     assert answer[f"{SEARCH}-view"] == {"data": "list"}
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Showing 5 of 5 · Page 1 of 1"
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 5 de 5 · Página 1 de 1"
     assert answer[f"{SEARCH}-prev"] == {"disabled": True}
     rows = _rows(results)
     assert [row["props"]["data-kg-date"] for row in rows] == NEWEST_FIRST_DATES
@@ -355,7 +355,7 @@ def test_a_repository_without_description_or_language_shows_no_empty_line(app):
     rows = _rows(_open(app)[f"{SEARCH}-results"]["children"])
 
     industrial = _text(rows[2])
-    assert "#11 · 725 stars · +101 today · 28 forks · Python" in industrial
+    assert "#11 · ★ 725 · +101 hoy · 28 forks · Python" in industrial
     assert industrial.split("28 forks · Python", 1)[1].strip().startswith("Trendshift")
     demolab = _text(rows[4])
     assert demolab.split("25 forks", 1)[1].strip().startswith("Skills, prompts")
@@ -417,10 +417,10 @@ def test_a_search_filters_by_description_and_highlights(app):
     rows = _rows(answer[f"{SEARCH}-results"]["children"])
     assert len(rows) == 1
     assert "m-bain/whisperX" in _text(rows[0])
-    assert "#18 · 25,950 stars · +63 today · 2,613 forks · Python" in _text(rows[0])
+    assert "#18 · ★ 25.950 · +63 hoy · 2.613 forks · Python" in _text(rows[0])
     marks = _components(rows[0], "Mark")
     assert ["".join(_visible(mark)) for mark in marks] == ["Speech"]
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Showing 1 of 1 · Page 1 of 1"
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 1 de 1 · Página 1 de 1"
 
 
 def test_a_long_description_is_cut_in_rows(records):
@@ -441,7 +441,7 @@ def test_the_garden_wide_search_shows_the_figures_too(app):
 
     text = _text(answer["kg-global-results"]["children"])
     assert "Trendshift" in text
-    assert "#18 · 25,950 stars · +63 today · 2,613 forks · Python" in text
+    assert "#18 · ★ 25.950 · +63 hoy · 2.613 forks · Python" in text
     assert "Automatic Speech Recognition" in text
 
 
@@ -476,7 +476,7 @@ def test_the_toolbar_opens_with_three_period_buttons_the_daily_one_filled(app):
     buttons = _components(group, "Button")
 
     assert [button["props"]["id"] for button in buttons] == list(BUTTONS.values())
-    assert ["".join(_visible(button)) for button in buttons] == ["Daily", "Weekly", "Monthly"]
+    assert ["".join(_visible(button)) for button in buttons] == ["Hoy", "Esta semana", "Este mes"]
     assert [button["props"]["color"] for button in buttons] == ["primary", "secondary", "secondary"]
     assert all(button["props"]["n_clicks"] == 0 for button in buttons)
     # The group opens the row of the search box…
@@ -511,8 +511,8 @@ def test_clicking_another_period_rebuilds_the_rows_from_that_ranking(app):
     assert answer[f"{SEARCH}-view"] == {"data": "list"}
     rows = _rows(answer[f"{SEARCH}-results"]["children"])
     assert _names(answer[f"{SEARCH}-results"]["children"]) == ["pingdotgg/t3code", "storytold/craft-anything"]
-    assert "#1 · 84,448 stars · +587 this week · 5,200 forks · TypeScript" in _text(rows[0])
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Showing 2 of 2 · Page 1 of 1"
+    assert "#1 · ★ 84.448 · +587 esta semana · 5.200 forks · TypeScript" in _text(rows[0])
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 2 de 2 · Página 1 de 1"
     assert answer[f"{SEARCH}-prev"] == {"disabled": True} and answer[f"{SEARCH}-next"] == {"disabled": True}
     assert {button: answer[button] for button in BUTTONS.values()} == _fills("weekly")
 
@@ -521,7 +521,7 @@ def test_clicking_another_period_rebuilds_the_rows_from_that_ranking(app):
     assert answer[PERIOD] == {"data": "monthly"}
     (row,) = _rows(answer[f"{SEARCH}-results"]["children"])
     assert _names(answer[f"{SEARCH}-results"]["children"]) == ["obra/superpowers"]
-    assert "#24 · 330,248 stars · +20,226 this month · 4,100 forks · Shell" in _text(row)
+    assert "#24 · ★ 330.248 · +20.226 este mes · 4.100 forks · Shell" in _text(row)
     assert {button: answer[button] for button in BUTTONS.values()} == _fills("monthly")
 
 
@@ -567,13 +567,13 @@ def test_every_other_control_keeps_the_period(app):
 
     (name,) = _names(found[f"{SEARCH}-results"]["children"])
     assert _squeeze(name) == "storytold/craft-anything"
-    assert "Found 1 items matching 'craft'" in _text(found[f"{SEARCH}-results"]["children"])
+    assert "1 resultados para «craft»" in _text(found[f"{SEARCH}-results"]["children"])
     assert found[PERIOD] == {"data": "weekly"}
     assert found[BUTTONS["weekly"]] == {"color": "primary"}
     # A term of a repository that is only on the daily ranking finds nothing on the weekly one.
     empty = _actuate(app, search="whisperx", page=1, period="weekly", changed=f"{SEARCH}.value")
     assert _rows(empty[f"{SEARCH}-results"]["children"]) == []
-    assert "No knowledge items matching 'whisperx'." in _text(empty[f"{SEARCH}-results"]["children"])
+    assert "No hay nada de Trendshift (semanal) que coincida con «whisperx»." in _text(empty[f"{SEARCH}-results"]["children"])
     refreshed = _actuate(app, clicks="refresh", page=1, period="weekly", search=None, changed=f"{SEARCH}-refresh.n_clicks")
     assert _names(refreshed[f"{SEARCH}-results"]["children"]) == ["pingdotgg/t3code", "storytold/craft-anything"]
     assert refreshed[PERIOD] == {"data": "weekly"}
@@ -587,7 +587,7 @@ def test_another_period_comes_in_the_view_on_screen_from_its_first_page(app):
 
     cards = _cards(answer[f"{SEARCH}-results"]["children"])
     assert len(cards) == 1
-    assert "obra/superpowers" in _text(cards[0]) and "+20,226 this month" in _text(cards[0])
+    assert "obra/superpowers" in _text(cards[0]) and "+20.226 este mes" in _text(cards[0])
     assert answer[f"{SEARCH}-view"] == {"data": "cards"}
     assert answer[f"{SEARCH}-view-toggle"]["children"] == tab.KG_VIEW_TOGGLE_LABELS["cards"]
 
@@ -600,7 +600,7 @@ def test_a_ranking_whose_file_is_not_there_yet_says_which_one(app, knowledge_dat
 
     assert answer[PERIOD] == {"data": "weekly"}
     assert answer[f"{SEARCH}-page-info"]["children"] == "Sin elementos."
-    assert "No knowledge items available for Trendshift (weekly)." in _text(answer[f"{SEARCH}-results"]["children"])
+    assert "No hay datos de Trendshift (semanal) todavía." in _text(answer[f"{SEARCH}-results"]["children"])
 
 
 def test_the_clear_button_still_empties_the_search(app):
@@ -618,12 +618,12 @@ def test_the_plan_treats_a_period_button_as_a_restart():
 def test_the_health_dots_and_the_garden_search_know_the_three_rankings(app):
     health = [item["props"]["title"].split(":")[0] for item in _components(_json(app.layout), "Span") if str(item["props"].get("title", "")).startswith("Trendshift")]
 
-    assert sorted(health) == ["Trendshift", "Trendshift (monthly)", "Trendshift (weekly)"]
+    assert sorted(health) == ["Trendshift", "Trendshift (mensual)", "Trendshift (semanal)"]
     search = _callback(app, "kg-global-results.children")
     answer = _post(app, search, {"kg-global-search-input.value": "craft-anything"}, ["kg-global-search-input.value"])
     headings = ["".join(_visible(item)).strip() for item in _components(answer["kg-global-results"]["children"], "H6")]
 
-    assert headings == ["Trendshift (weekly)"]  # the repository is only on the weekly ranking
+    assert headings == ["Trendshift (semanal)"]  # the repository is only on the weekly ranking
     assert _squeeze(_text(answer["kg-global-results"]["children"])).count("storytold/craft-anything") == 1
 
 
@@ -648,11 +648,11 @@ def test_a_repository_without_numbers_is_not_one(records):
 def test_the_period_of_the_trend_figure_is_named(records):
     weekly = {**records[0], "trend_period": "weekly", "stars_gained": 0}
 
-    assert tab._repo_meta(weekly) == "#1 · 3,466 stars · +0 this week · 116 forks · Rust"
-    assert tab._repo_meta({**records[0], "trend_period": "yearly"}) == "#1 · 3,466 stars · +603 this year · 116 forks · Rust"
-    assert tab._repo_meta({**records[0], "trend_period": "monthly"}) == "#1 · 3,466 stars · +603 this month · 116 forks · Rust"
-    assert tab._repo_meta({**records[0], "trend_period": None}) == "#1 · 3,466 stars · +603 in the period · 116 forks · Rust"
-    assert tab._repo_meta({**records[0], "rank": None, "stars_gained": None, "forks": None, "language": ""}) == "3,466 stars"
+    assert tab._repo_meta(weekly) == "#1 · ★ 3.466 · +0 esta semana · 116 forks · Rust"
+    assert tab._repo_meta({**records[0], "trend_period": "yearly"}) == "#1 · ★ 3.466 · +603 este año · 116 forks · Rust"
+    assert tab._repo_meta({**records[0], "trend_period": "monthly"}) == "#1 · ★ 3.466 · +603 este mes · 116 forks · Rust"
+    assert tab._repo_meta({**records[0], "trend_period": None}) == "#1 · ★ 3.466 · +603 en el periodo · 116 forks · Rust"
+    assert tab._repo_meta({**records[0], "rank": None, "stars_gained": None, "forks": None, "language": ""}) == "★ 3.466"
 
 
 def test_the_record_fixture_is_what_the_model_stores(records):
@@ -687,12 +687,12 @@ def _lines(cell) -> list:
 
 def test_an_opensource_record_shows_its_figures_once_github_answered():
     asked = _project(stars_count=3466, forks_count=116, language="JavaScript", topics=["knowledge-base", "note-taking", "self-hosted", "markdown", "notes", "electron"], github_checked_at="2026-11-28 05:47:00")
-    meta = "3,466 stars · 116 forks · JavaScript · knowledge-base, note-taking, self-hosted, markdown, notes…"
+    meta = "★ 3.466 · 116 forks · JavaScript · knowledge-base, note-taking, self-hosted, markdown, notes…"
 
     assert tab._is_repository(asked) is True and tab._repo_meta(asked) == meta
     assert [line.children for line in _lines(tab._knowledge_title_cell(asked, ""))] == [meta, "Build your personal knowledge base."]
-    assert tab._repo_meta({**asked, "topics": []}) == "3,466 stars · 116 forks · JavaScript"
-    assert tab._repo_meta({**asked, "language": None, "forks_count": None}) == "3,466 stars · knowledge-base, note-taking, self-hosted, markdown, notes…"
+    assert tab._repo_meta({**asked, "topics": []}) == "★ 3.466 · 116 forks · JavaScript"
+    assert tab._repo_meta({**asked, "language": None, "forks_count": None}) == "★ 3.466 · knowledge-base, note-taking, self-hosted, markdown, notes…"
     card = _text(tab._knowledge_card(asked, ""))
     assert meta in card and "Build your personal knowledge base." in card
 
@@ -718,8 +718,8 @@ def test_an_opensource_record_whose_description_repeats_its_title_gets_no_line()
 
 def test_the_sites_tags_are_not_shown_as_topics():
     # ``tags`` is what the site's listing says of a post; ``topics`` is what GitHub says of the repository.
-    assert tab._repo_meta(_project(stars_count=10, tags=["CLI", "AI"])) == "10 stars"
-    assert tab._repo_meta(_project(stars_count=10, topics=[7, " ", "cli"])) == "10 stars · cli"
+    assert tab._repo_meta(_project(stars_count=10, tags=["CLI", "AI"])) == "★ 10"
+    assert tab._repo_meta(_project(stars_count=10, topics=[7, " ", "cli"])) == "★ 10 · cli"
 
 
 def test_a_post_of_the_same_subtab_that_is_not_a_repository_is_unchanged():

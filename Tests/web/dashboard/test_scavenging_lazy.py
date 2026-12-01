@@ -343,7 +343,7 @@ def test_a_subtab_is_built_when_it_is_first_opened_and_kept_afterwards(root):
     first = _fire(app, SID_B, activate=1, changed=f"{SID_B}-activate.data")
     assert _json_rows(first[f"{SID_B}-results.children"]) == tab.MAX_ITEMS_PER_TAB
     assert "Item 249" in _json_text(first[f"{SID_B}-results.children"]) and "Item 149" not in _json_text(first[f"{SID_B}-results.children"])
-    assert _json_text(first[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 100 de 250 · Página 1 de 3 Siguiente »"
+    assert _json_text(first[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 100 de 250 · Página 1 de 3 Siguiente »"
     assert first[f"{SID_B}-page.data"] == 1
 
     # Back to a subtab that already has its table, with the stores as the page holds them: the dispatcher leaves
@@ -362,13 +362,13 @@ def test_next_prev_and_search_go_through_the_endpoint(root):
     second = _fire(app, SID_B, activate=1, page=1, clicks=(None, 1), changed=f"{SID_B}-next.n_clicks")
     assert "Item 149" in _json_text(second[f"{SID_B}-results.children"]) and "Item 249" not in _json_text(second[f"{SID_B}-results.children"])
     assert second[f"{SID_B}-page.data"] == 2
-    assert _json_text(second[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 100 de 250 · Página 2 de 3 Siguiente »"
+    assert _json_text(second[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 100 de 250 · Página 2 de 3 Siguiente »"
 
     third = _fire(app, SID_B, activate=1, page=2, clicks=(None, 2), changed=f"{SID_B}-next.n_clicks")
     assert _json_rows(third[f"{SID_B}-results.children"]) == 50
     assert "Item 000" in _json_text(third[f"{SID_B}-results.children"])
     assert third[f"{SID_B}-page.data"] == 3
-    assert _json_text(third[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 50 de 250 · Página 3 de 3 Siguiente »"
+    assert _json_text(third[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 50 de 250 · Página 3 de 3 Siguiente »"
 
     back = _fire(app, SID_B, activate=1, page=3, clicks=(1, 2), changed=f"{SID_B}-prev.n_clicks")
     assert back[f"{SID_B}-page.data"] == 2
@@ -382,7 +382,7 @@ def test_next_prev_and_search_go_through_the_endpoint(root):
 
     many = _fire(app, SID_B, term="summary", activate=1, page=1, clicks=(1, 2), changed=f"{SID_B}.value")
     assert many[f"{SID_B}-page.data"] == 1
-    assert _json_text(many[f"{SID_B}-pager.children"]) == "« Anterior Se muestran 100 de 250 · Página 1 de 3 Siguiente »"
+    assert _json_text(many[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 100 de 250 · Página 1 de 3 Siguiente »"
 
 
 def test_the_search_box_of_a_subtab_without_pages_works(root):
