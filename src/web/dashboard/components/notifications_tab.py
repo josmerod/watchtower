@@ -10,6 +10,7 @@ from dash import Input, Output, State, callback_context, html
 
 from src.alerts import rules_store
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
+from src.web.dashboard.visibility import is_public_request
 
 # Severity as the producers write it (``rules_store``) and as the dashboard says it; a level
 # missing here is shown as written, upper-cased as before.
@@ -45,6 +46,17 @@ MANAGED_RULE_SOURCES = {
     "stack_cves": "Security",
     "stack_eol": "Tech Radar",
 }
+
+# The rules whose producer is the private tab «Precios» (T-251): they name what the user watches and what
+# it costs. The public hostname lists the other rules; the store is the same and nothing is deleted.
+PRIVATE_RULE_SOURCES = frozenset({"price_watch"})
+
+
+def visible_rules(rules: list[Any]) -> list[Any]:
+    """The rules this request may see: under the public hostname those of the private tabs stay out (T-251)."""
+    if not is_public_request():
+        return rules
+    return [rule for rule in rules if not (isinstance(rule, dict) and rule.get("source") in PRIVATE_RULE_SOURCES)]
 
 
 def _get_rule_id(rule: Any) -> str:
@@ -521,7 +533,7 @@ def register_notifications_callbacks(app):
     def update_rules_list(reload_clicks, create_clicks, save_clicks, cancel_clicks):
         """Update the rules list display."""
         manager = NotificationsManager()
-        return render_rules_list(manager.load_rules())
+        return render_rules_list(visible_rules(manager.load_rules()))
 
     @app.callback(
         Output("rule-modal", "is_open"),
