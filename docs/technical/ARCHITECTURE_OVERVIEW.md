@@ -59,6 +59,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         return self.metrics
 ```
 
+`run()` adds retries, checkpointing, deduplication, a circuit breaker and the run summaries around these three calls. Two styles coexist under `src/etl/`: scripts that inherit `BaseETL`, directly or through an intermediate base such as `RSSFeedETL` or `PortalAidETL`, and plain modules with a `main()` that fetch, transform and write JSON with the helpers of `src/utils/file_system.py`. Only the scripts listed in `ETL_SCRIPTS` in `run_all_etl_orchestrator.py` run in production.
+
 ### 2. Event-Driven Architecture
 Watchers implement an event-driven pattern for continuous monitoring:
 
@@ -84,7 +86,7 @@ The ETL framework is built around the `BaseETL` abstract base class with the fol
 - **Metrics Collection**: Built-in performance tracking with `ETLMetrics`
 - **Checkpointing**: Resumable operations for long-running processes
 - **Retry Logic**: Exponential backoff for transient failures
-- **Batch Processing**: Memory-efficient processing of large datasets
+- **Batch Helper**: A `batch_size` and `process_in_batches`, which applies a function slice by slice
 - **Validation**: Pydantic model validation with detailed error reporting
 
 #### Specializations
@@ -122,7 +124,7 @@ The dashboard uses a modern tab-based architecture with Bootstrap styling:
 #### Key Components
 - **Main App** (`app.py`): Tab container and global configuration
 - **Tab Components** (`components/`): Modular UI components with individual callbacks
-- **Health APIs**: `/health` and `/metrics` endpoints for monitoring
+- **Health APIs**: The dashboard's own server answers `/health`, `/metrics`, `/docs`, `/api-docs` and `/layout-build`; the API has `/health` and `/api/v1/health`
 - **Asset Management**: CSS and static files in `assets/`
 
 #### Performance Patterns
@@ -136,22 +138,25 @@ The dashboard uses a modern tab-based architecture with Bootstrap styling:
 Centralized configuration using Pydantic Settings:
 
 #### Features
-- **Nested Configuration**: Component-specific config classes
-- **Environment Variables**: Support for `COMPONENT__SETTING` format
+- **Nested Configuration**: Seven component models under one `Settings` class
+- **Environment Variables**: `WATCHTOWER_<SETTING>` for a top-level value, `WATCHTOWER_<COMPONENT>__<SETTING>` for one inside a component
 - **Auto-discovery**: Automatic project root detection
-- **Type Validation**: Full Pydantic validation with custom validators
+- **Type Validation**: Pydantic validation, with a range on every bounded value
 - **Path Management**: Automatic conversion to absolute paths
 
 #### Configuration Hierarchy
 ```python
 Settings
-├── DatabaseConfig
 ├── LoggingConfig
-├── ETLConfig
 ├── ScrapingConfig
 ├── APIConfig
-└── Component-specific configs
+├── ETLConfig
+├── GoogleDriveConfig
+├── SpanishPublicAidConfig
+└── LLMConfig
 ```
+
+The [Configuration Guide](CONFIGURATION_GUIDE.md) lists every field with its default and the code that reads it.
 
 ### Data Models (`src/models/`)
 
@@ -162,13 +167,15 @@ Pydantic-based models provide type safety and validation:
 - **StatusModel**: Status tracking with contextual information
 - **ErrorModel**: Comprehensive error context and tracebacks
 - **PaginationModel**: Automatic pagination calculations
+- **PaginatedResponse**: A page of items with its pagination
 
 #### Domain Models
 Each data domain has specialized models:
-- **ArxivPaperModel**: Research papers with classification
-- **NewsArticleModel**: News articles with source attribution
-- **GameDealModel**: Game pricing and availability
-- **CourseModel**: Educational content with reviews
+- **AIResearchPaper** (`ai_research_model.py`): Research papers
+- **NewsArticleModel** (`news.py`): News articles with source attribution
+- **GitHubRepositoryModel** (`github.py`): Trending repositories
+- **SpanishPublicAidModel** (`spanish_public_aid.py`): Spanish public aid
+- **CourseModel** (`course.py`): Educational content
 
 ## Data Flow Architecture
 
@@ -200,75 +207,63 @@ Each data domain has specialized models:
 ### Optimization Strategies
 
 #### 1. Storage Optimization
-- **JSON Storage**: Optimized for read-heavy dashboard operations
+- **JSON Storage**: One file per source, read directly by the dashboard and the API
 - **File Structure**: Predictable paths for efficient data location
-- **Compression**: Optional gzip compression for large datasets
-- **Cleanup**: Automatic retention management for old files
+- **Latest File Pattern**: `*_latest.json` for the consumers, timestamped files for the history
+- **Cleanup**: `BaseETL` purges its timestamped artifacts older than `etl.cleanup_old_data_days` (90 by default); `run_backup.py` keeps seven daily archives of `data/` and `logs/`
 
 #### 2. Processing Optimization
-- **Batch Processing**: Configurable batch sizes for memory efficiency
-- **Parallel Execution**: Multiple ETLs run concurrently
-- **Lazy Loading**: Data loaded on-demand in dashboard components
-- **Caching**: Multiple cache layers for frequently accessed data
+- **Batch Helper**: `BaseETL` carries a `batch_size` (1000 by default) and a `process_in_batches` helper that applies a function to slices of that size and checkpoints after each slice; the records are already in memory
+- **Parallel Execution**: The orchestrator runs the ETL scripts in a pool of 4 workers
+- **Lazy Rendering**: A tab is rendered when it is selected, not at start-up
+- **Caching**: Each `BaseRepository` subclass serves its source from a cache for an hour; some tabs use `TTLDataCache` with a shorter TTL
+- **Politeness**: Most ETLs wait between requests (a `time.sleep` in 43 modules under `src/etl/`)
 
 #### 3. Memory Management
-- **Generator Patterns**: Memory-efficient iteration over large datasets
-- **Data Streaming**: Process data in chunks rather than loading entirely
-- **Garbage Collection**: Explicit cleanup of large objects
-- **Resource Pooling**: Reuse expensive resources like HTTP connections
+- **Slices, Not Streams**: `process_in_batches` walks a list that is already in memory, `batch_size` records at a time
+- **HTTP Sessions**: Ten modules under `src/`, five of them ETLs, reuse a `requests.Session` across their requests
 
-### Scalability Considerations
+### What Sets the Limits
 
-#### Horizontal Scaling
-- **ETL Distribution**: ETLs can run on separate machines
-- **Data Partitioning**: Large datasets split across multiple files
-- **API Rate Limiting**: Configurable rate limits to avoid throttling
-- **Load Balancing**: Dashboard can run behind load balancer
-
-#### Vertical Scaling
-- **Memory Tuning**: Configurable batch sizes and memory limits
-- **CPU Optimization**: Multi-threading for I/O-bound operations
-- **Disk Optimization**: SSD recommended for JSON file storage
-- **Network Optimization**: Connection pooling and keep-alive
+- One machine, one pool: the cycle is a process pool of 4 workers started by the container's scheduler, and a cycle takes about 47 minutes. A longer `ETL_SCRIPTS` list is a longer cycle.
+- Local JSON: there is no database and no queue, so the dashboard and the API read the files the ETLs wrote.
+- `--workers`: the orchestrator's only scaling knob. The production scripts pass 4.
+- Keys: a source that needs an API key runs keyless, or not at all, until the maintainer opts in.
 
 ## Security Architecture
 
 ### Data Protection
-- **Input Validation**: All external data validated with Pydantic
-- **SQL Injection Prevention**: Parameterized queries where applicable
-- **XSS Prevention**: Proper HTML escaping in dashboard components
-- **Path Traversal Protection**: Secure file path handling
+- **Input Validation**: The Pydantic models of `src/models/` validate the records of the ETLs that use them (`BaseETL.validate_data`). It is a convention, not something the framework enforces.
+- **XSS Prevention**: No component injects raw HTML (`dangerously_setInnerHTML` appears nowhere under `src/web/dashboard/`), so Dash escapes every value it renders.
+- **File Names**: `clean_filename` in `src/utils/file_system.py` strips the characters a file name cannot hold.
 
-### Authentication & Authorization
-- **API Key Management**: Secure storage of external API credentials
-- **Environment Variables**: Sensitive data in environment variables
-- **Access Control**: Dashboard access controls (when implemented)
-- **Audit Logging**: Comprehensive logging of all operations
+### Secrets
+- **API Keys**: Keys come from the environment or from `.env` (gitignored), and the container receives only the names on `CONTAINER_ENV_KEYS` in `deployment/deploy.py`.
+- **Public Repository**: No address, private hostname or credential goes into a tracked file, a commit, a PR or an issue; `detect-secrets` runs on every commit.
+- **No Login**: Neither the dashboard nor the API authenticates its readers. Do not put either in front of a network you do not trust.
 
 ### Error Handling
-- **Exception Hierarchy**: Custom exception classes with context
-- **Secure Error Messages**: No sensitive data in user-facing errors
-- **Logging**: Detailed internal logging for debugging
-- **Recovery**: Graceful degradation and automatic retry mechanisms
+- **Exception Hierarchy**: `src/exceptions/` defines `WatchtowerError` and its subclasses, each carrying an error code and a context dictionary.
+- **Recovery**: `BaseETL` retries (`max_retries`, `retry_delay`) and opens a circuit breaker after failures; `BaseWatcher.fetch_page` retries before it raises.
+- **Audit Trail**: At the end of a run `BaseETL` writes `run_summary_<timestamp>.json` and `run_summary_latest.json` under `data/<name>/output/`, then merges the run into `data/metrics/etl_runs_latest.json`; a watcher writes one file per event.
 
 ## Monitoring & Observability
 
 ### Health Monitoring
-- **Health Endpoints**: `/health` for basic service availability
-- **Metrics Endpoints**: `/metrics` for detailed system metrics
-- **ETL Metrics**: Success rates, execution times, error counts
-- **Dashboard Metrics**: Load times, user interactions, errors
+- **`/health`**: The API answers it at `/health` and `/api/v1/health`. The dashboard's own server answers it with a status, an uptime and the details behind them, cached for five minutes.
+- **`/metrics`**: Served by the dashboard's server: per-source ETL health, error rates, last run times and totals, cached for five minutes. The Metrics tab reads the same aggregate.
+- **ETL Metrics**: Each run ends with an `ETLMetrics` record: records extracted, transformed, loaded and failed, errors, warnings and duration.
+- **Data Freshness**: After every cycle `DataFreshnessWatcher` flags the sources that failed to refresh.
+- **Backups**: After each cycle `run_backup.py` archives `data/` and `logs/`, at most once a day.
 
 ### Logging Architecture
-- **Structured Logging**: JSON-formatted logs for parsing
-- **Component Loggers**: Separate loggers for each component
-- **Log Levels**: Configurable log levels per component
-- **Log Rotation**: Automatic log file rotation and cleanup
+- **Structured Logging**: `WATCHTOWER_LOGGING__STRUCTURED=true` logs JSON
+- **Component Loggers**: `get_logger(name)` per module, and `get_performance_logger` to time an operation
+- **Log Level**: One level for the whole process (`WATCHTOWER_LOGGING__LEVEL`)
+- **Log Rotation**: `logs/watchtower.log`, 10 MB per file, five backups
 
-### Performance Monitoring
-- **Execution Metrics**: ETL run times and resource usage
-- **Dashboard Performance**: Page load times and responsiveness
-- **Resource Monitoring**: Memory, CPU, and disk usage
-- **Error Tracking**: Exception rates and types
+### Limits Worth Knowing
+- The health routes describe the ETLs, not the machine: memory, CPU and disk are not watched by anything the container runs.
+- A `BaseETL` whose circuit breaker is open skips the run and exits with code 0, before any run summary is written: the trace is the warning `ETL <name> skipped due to open circuit breaker.` in the log and the `CircuitBreakerOpen` error in the metrics `run()` returns.
 
 This architecture provides a robust foundation for a scalable data intelligence platform while maintaining simplicity and developer productivity.
