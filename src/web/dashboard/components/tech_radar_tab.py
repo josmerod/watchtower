@@ -569,6 +569,10 @@ _NAME_SCALE = 1.23
 # zoom (2026-12-01, T-268): the figure is 926 px wide there, and the plot 744, as 79 px go to the y-axis title and labels
 # and 103 to the right margin and the colour bar.
 _COLUMN_PX = 186
+# The figure keeps this width, the one it has on a screen 1000 px across: on a narrower screen it scrolls sideways inside its
+# card, as a table does, instead of shrinking under names that keep their size (T-266: at 390 px the plot was 328 px wide
+# and 22 pairs of names lay on one another, in every engine).
+_FIGURE_MIN_WIDTH = 926
 _NAME_CLEARANCE = 7  # px of air between two names: rows are 92 px apart, so 6 is the most two big bubbles leave between a name under the upper one and a name over the lower one
 _BUBBLE_CLEARANCE = 2  # px of air between a name and a bubble: it must not touch the disc, and a name close to it reads all the same
 _OTHER = {"top": "bottom", "bottom": "top"}
@@ -913,7 +917,7 @@ def _render_radar_plot() -> dbc.Card:
     return dbc.Card(
         [
             dbc.CardHeader(html.H6("📡 Radar — Tecnologías detectadas en las últimas publicaciones", className="mb-0")),
-            dbc.CardBody(dcc.Graph(id="tech-radar-plot", figure=_build_radar_figure(records), style={"height": "560px"})),
+            dbc.CardBody(dcc.Graph(id="tech-radar-plot", figure=_build_radar_figure(records), style={"height": "560px", "minWidth": f"{_FIGURE_MIN_WIDTH}px"}), style={"overflowX": "auto"}),
             dbc.CardFooter(
                 html.Small(
                     f"{len(records)} tecnologías detectadas (diccionario curado v1, ≥2 menciones). Tamaño = menciones; color = numero de fuentes.",

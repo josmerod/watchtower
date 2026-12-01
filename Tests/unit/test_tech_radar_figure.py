@@ -398,6 +398,17 @@ def test_no_two_names_come_within_6_px_at_the_widths_of_the_walk(width, column):
     assert _strict_walk(_drawn(tab._build_radar_figure(_records(RADAR_1201)), column)) == []
 
 
+def test_the_plot_keeps_the_width_its_names_are_placed_for(monkeypatch):
+    """Below the narrowest width of the walk the columns shrink under names that keep their size: 22 pairs lay on one another at 390 px, in every
+    engine (T-266). The plot keeps the width of a 1000 px screen, four 186 px columns, and scrolls sideways inside its card."""
+    monkeypatch.setattr(tab, "_extract_tech_mentions", lambda *args, **kwargs: [RECORD])
+    card = tab._render_radar_plot()
+    plot = next(node for node in _walk(card) if getattr(node, "id", None) == "tech-radar-plot")
+    body = next(node for node in _walk(card) if isinstance(node, dbc.CardBody))
+    assert plot.style["minWidth"] == f"{tab._FIGURE_MIN_WIDTH}px" and body.style == {"overflowX": "auto"}
+    assert tab._FIGURE_MIN_WIDTH - 79 - 103 == tab._COLUMN_PX * len(tab._QUADRANT_ORDER)  # the plot gets its four columns: 926 − 182 = 744
+
+
 def test_the_way_out_that_slides_least_is_the_one_taken():
     """The sides come first and know nothing of the slide: on 2026-12-01 they kept «cloudflare» over its bubble, where it misses «home assistant»'s name
     by a hair, and the slide then cost 56 px, 44 of them «home assistant»'s, a name three times its bubble wide. Under its bubble the row clears with
