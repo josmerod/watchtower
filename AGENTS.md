@@ -69,22 +69,22 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 Counts were measured on 2026-12-01, after part 3 of wave 7; re-check before quoting them.
 
-- **ETL** (`src/etl/`, 26 subpackages, 202 modules). Two styles coexist:
-  - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 121 ETL scripts). The
+- **ETL** (`src/etl/`, 26 subpackages, 201 modules). Two styles coexist:
+  - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 120 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
     breaker skips the run silently (exit code 0); any other failure raises
     `ETLError`.
-  - **Plain module with `main()`** (the other 86 ETL scripts, the majority).
+  - **Plain module with `main()`** (the other 85 ETL scripts, the majority).
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (124 entries: 121 ETLs, 2 watchers and
+    `run_all_etl_orchestrator.py` (123 entries: 120 ETLs, 2 watchers and
     1 miner; 4 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 125 scripts. The launcher (`src/launcher/`) reads
+    the pool, so a cycle is 124 scripts. The launcher (`src/launcher/`) reads
     the same list at every cycle.
-- **Data models** (`src/models/`, 23 modules): Pydantic, built on the bases
+- **Data models** (`src/models/`, 24 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
   `BaseETL.validate_data()` validates against them, but nothing forces it:
   using the models is a convention, so keep to it.
@@ -312,7 +312,7 @@ Phrases the user uses to raise or lower the bar:
   last line is `REHEARSAL OK` or `REHEARSAL FAILED: …`, and it never touches the
   running container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (125 scripts,
+- Every deploy or container restart starts a **full ETL cycle** (124 scripts,
   4 workers) before the scheduler settles into its 2-hour rhythm. Do not
   restart casually, and deploy between cycles: one takes about 30 minutes, the
   first after a deploy a little more (the four YouTube groups fetch every
