@@ -998,7 +998,7 @@ def _build_livebench_table(models: list[dict[str, Any]], categories: list[str]) 
 
     return html.Div(
         dbc.Table(
-            [header, *rows],
+            [html.Thead(header), html.Tbody(rows)],
             bordered=True,
             hover=True,
             responsive=True,
@@ -1164,7 +1164,7 @@ def _build_new_models_table(new_models: list[dict[str, Any]]) -> html.Div:
 
     return html.Div(
         dbc.Table(
-            [header, *rows],
+            [html.Thead(header), html.Tbody(rows)],
             bordered=True,
             hover=True,
             responsive=True,

@@ -116,6 +116,16 @@ class TestBuildNewModelsTable:
         assert "—" in text  # missing completion price
         assert "2026-08-28" in text  # first_seen date
 
+    def test_the_rows_hang_from_a_body_under_a_header(self):
+        """T-296: the structure DataTables and a screen reader expect, like every other table of the tab."""
+        table = tab._build_new_models_table(FIXTURE_NEW_MODELS["new_models"])
+        names = [type(node).__name__ for node in _nodes(table)]
+        assert names.count("Thead") == 1 and names.count("Tbody") == 1
+        head = next(node for node in _nodes(table) if type(node).__name__ == "Thead")
+        body = next(node for node in _nodes(table) if type(node).__name__ == "Tbody")
+        assert type(head.children).__name__ == "Tr" and sum(type(node).__name__ == "Th" for node in _nodes(head)) == 6
+        assert len(body.children) == len(FIXTURE_NEW_MODELS["new_models"]) and all(type(row).__name__ == "Tr" for row in body.children)
+
 
 class TestRenderOpenRouterSection:
     def test_no_data_placeholder(self):
