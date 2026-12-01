@@ -11,6 +11,13 @@ again in the next cycle, and the theme's file stays as the previous fetch wrote 
 everyone (a premiere not yet live, members-only, private) and a channel that is gone are answers, not failures: they come
 back on every run. A channel is downloaded once per run, whether it sits under two themes or is listed twice under two
 spellings, and filed under each of its themes.
+
+The themes are also fetched a group at a time, one process per group (T-174): ``main(topics, state_file, due_only=True)``
+takes a group's themes and dates them in the group's own state file, ``data/youtube/etl_state/<group>/etl_state.json``, so
+two groups recording at the same time cannot lose what the other dated. ``theme_groups``, next to ``channels.json``, says
+which themes form a group. Several groups run at once because one process spends the run on one core: the time goes to
+yt-dlp's parsing of each watch page, not to the network, and its threads share that core. A run without ``topics`` is the
+single-process path: every theme, one state file.
 """
 
 import concurrent.futures
@@ -57,6 +64,8 @@ _RUN_START = time.monotonic()
 # ``src/utils/snapshot_retention.py``) and that neither the Videos tab nor the
 # search reads as a channel.
 STATE_FILE_NAME = "etl_state.json"
+# The folder that holds one such file per group of themes (T-174): ``etl_state/<group>/etl_state.json``.
+STATE_FOLDER_NAME = "etl_state"
 
 # What a theme's fetch may miss and still count as fetched for the day. A handle that is gone (404, no videos tab) gives
 # no listing on every run, so a share of the channels may be silent. Videos are another matter: YouTube's answer that it
@@ -618,9 +627,32 @@ def process_topic(topic: str, channels: list[str], published_after: str | None =
 # below takes the clock and the file as arguments, so it runs in a test without a network or a real ``data/``.
 
 
-def fetch_state_path() -> Path:
-    """``data/youtube/etl_state.json`` under the project root: the state lives with the output it dates."""
-    return Path(get_project_root()) / BASE_OUTPUT_DIR / STATE_FILE_NAME
+def fetch_state_path(state_file: str = STATE_FILE_NAME) -> Path:
+    """The state file under ``data/youtube/``: the single-process one by default, a group's own otherwise.
+
+    Args:
+        state_file: The file's path relative to ``data/youtube/``.
+
+    Returns:
+        ``<project root>/data/youtube/<state_file>``: the state lives with the output it dates.
+    """
+    return Path(get_project_root()) / BASE_OUTPUT_DIR / state_file
+
+
+def group_state_file(group: str) -> str:
+    """The state file of a group of themes (T-174), relative to ``data/youtube/``: ``etl_state/<group>/etl_state.json``.
+
+    Named like the single-process file, so snapshot retention protects it by name wherever it sits. In a folder of its own,
+    so that no two groups write one file, and in a folder nothing else reads: no theme directory for the Videos tab, no
+    video file for the search.
+
+    Args:
+        group: The group's name, as ``theme_groups.GROUPS`` keys it.
+
+    Returns:
+        What to give ``main`` as ``state_file``.
+    """
+    return f"{STATE_FOLDER_NAME}/{group}/{STATE_FILE_NAME}"
 
 
 def read_fetch_state(path: Path) -> dict[str, str]:
@@ -726,12 +758,19 @@ def run_order(themes: list[str], state: dict[str, str]) -> list[str]:
     return [theme for theme in themes if channel_topics.is_main_theme(theme)] + waiting
 
 
-def main(topics: list[str] | None = None) -> None:
+def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, due_only: bool = False) -> None:
     """Main function to fetch and process YouTube channel videos by topic.
 
     Without ``topics`` every theme of ``channels.json`` is considered and each decides by its last complete fetch: the
     main themes are fetched, a theme fetched earlier the same UTC day is skipped and keeps the file it has. Themes
-    named in ``topics`` are fetched whatever the state says, in the order given: naming one is asking for it.
+    named in ``topics`` are fetched whatever the state says, in the order given: naming one is asking for it. With
+    ``due_only`` the named themes decide by their last fetch instead, as in a run without ``topics``: that is a group's
+    run, over the group's own ``state_file`` (T-174).
+
+    Args:
+        topics: The themes this run may fetch; every theme of ``channels.json`` when None or empty.
+        state_file: The state file that dates the themes of this run, relative to ``data/youtube/``.
+        due_only: Fetch each named theme only when it is due by its last complete fetch.
     """
     logger.info("Iniciando proceso ETL de canales de YouTube")
     started = time.monotonic()
@@ -746,14 +785,14 @@ def main(topics: list[str] | None = None) -> None:
         # Define date range for videos
         published_after = (datetime.now() - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat()
 
-        # If topics is None or empty, process all topics
-        explicit = bool(topics)
-        requested = list(dict.fromkeys(topics or [])) if explicit else list(CHANNEL_TOPICS)
+        # A theme named by name is asked for, unless the run only wants what is due (a group's run); no name means every theme
+        force = bool(topics) and not due_only
+        requested = list(dict.fromkeys(topics or [])) if topics else list(CHANNEL_TOPICS)
 
-        state_path = fetch_state_path()
+        state_path = fetch_state_path(state_file)
         # A theme the file no longer lists is dropped from the state as soon as the file is written again.
         state = {theme: when for theme, when in read_fetch_state(state_path).items() if theme in CHANNEL_TOPICS}
-        order = requested if explicit else run_order(requested, state)
+        order = requested if force else run_order(requested, state)
         fetched, complete_count, skipped = 0, 0, 0
 
         # Process each theme in turn
@@ -761,7 +800,7 @@ def main(topics: list[str] | None = None) -> None:
             if topic not in CHANNEL_TOPICS:
                 logger.warning(f"Tema no reconocido: {topic}")
                 continue
-            if not explicit and not theme_is_due(topic, state, datetime.now(timezone.utc)):
+            if not force and not theme_is_due(topic, state, datetime.now(timezone.utc)):
                 skipped += 1
                 logger.info(f"Tema {topic}: descargado por última vez el {state[topic]} UTC, al día, se omite")
                 continue
