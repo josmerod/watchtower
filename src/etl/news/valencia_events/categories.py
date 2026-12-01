@@ -6,8 +6,9 @@ category is ``tech``. The legacy sources only carry hints (``exposición``,
 ``tecnología``, ``meetup``) or nothing, and the Visit València listings name no
 category at all: those are inferred from the title, then from the description,
 with the first rule of :data:`RULES` that matches. A record nothing says
-anything about takes the default of its source (``metadata["default_category"]``)
-or ``otro``.
+anything about takes the category its own page is filed under (T-262:
+:data:`PAGE_TERMS`, read by ``src/etl/news/valencia_events/pages.py``), then
+the default of its source (``metadata["default_category"]``) or ``otro``.
 
 "Gratuito" is not a category: whether an event is free is a price fact
 (``price == 0``), kept apart so that "solo gratis" combines with any category.
@@ -15,7 +16,7 @@ or ``otro``.
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 CATEGORIES: tuple[str, ...] = ("música", "teatro", "humor", "danza", "cine", "arte", "tech", "ferias", "infantil", "deporte", "fiestas", "gastronomía", "charlas y talleres", "visitas y rutas", "otro")
@@ -90,6 +91,33 @@ def fold(text: str) -> str:
 
 # The hints folded: the lookup folds what the source said.
 _HINT_TABLE: dict[str, str] = {fold(hint): category for hint, category in HINT_MAP.items()}
+
+# The terms the event page of Visit València is filed under («Categoría»), folded, → the vocabulary. They decide a record
+# only when nothing else does (T-262): measured on the 302 records with a page of 2026-12-01, applied to every record they
+# moved 106, many for the worse (a musical from teatro to música, a film cycle from cine to teatro, a visit from visitas y
+# rutas to arte); applied to the 19 that were "otro", they moved 18, all for the better. The terms that say nothing for
+# the vocabulary ("Salud y bienestar", "Shopping") are left out.
+PAGE_TERMS: dict[str, str] = {
+    "musica": "música",
+    "espectaculo": "teatro",
+    "exposicion": "arte",
+    "gastronomia": "gastronomía",
+    "deporte": "deporte",
+    "navidad": "fiestas",
+    "en familia": "infantil",
+    "fiestas y tradiciones": "fiestas",
+    "naturaleza": "visitas y rutas",
+    "festival urbano": "fiestas",
+}
+
+
+def category_from_page(terms: Sequence[str]) -> str:
+    """The category of the first term of an event page the map knows, in the order of the page; "" when none is."""
+    for term in terms:
+        category = PAGE_TERMS.get(fold(term).strip())
+        if category:
+            return category
+    return ""
 
 
 def infer_category(title: str, description: str = "") -> str:

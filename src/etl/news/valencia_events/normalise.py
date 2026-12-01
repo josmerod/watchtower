@@ -19,10 +19,10 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from src.etl.news.valencia_events.categories import fold, normalise_category
+from src.etl.news.valencia_events.categories import UNKNOWN_CATEGORY, category_from_page, fold, normalise_category
 from src.etl.news.valencia_events.dates import MADRID, Moments, build_moments, date_from_iso, format_local, iso, parse_local_moment, parse_moment
 from src.etl.news.valencia_events.stamps import Stamps
-from src.etl.news.valencia_events.zones import venue_in_title, zone_of
+from src.etl.news.valencia_events.zones import venue_in_title, zone_of, zone_of_area
 from src.utils.text import html_to_text, plain_excerpt
 
 DESCRIPTION_LIMIT = 400
@@ -238,6 +238,12 @@ def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps,
 
     description = plain_description(event.get("description"), title)
     category = normalise_category(_text(event.get("category")), title, description, default_category=_text(metadata.get("default_category")), url=url)
+    if category == UNKNOWN_CATEGORY:
+        # T-262: nothing says the kind; the page of the event is filed under one.
+        from_page = category_from_page(metadata.get("page_categories") or ())
+        if from_page:
+            category = from_page
+            metadata["category_basis"] = "page"
 
     venue = _text(event.get("venue"))
     location = _text(metadata.get("location"))
@@ -252,6 +258,10 @@ def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps,
             if not venue:
                 venue = named
                 metadata["venue_basis"] = "title"
+    if not zone and not online:
+        zone = zone_of_area(_text(metadata.get("page_area")))  # rule 6: the area the event page prints, when it is one zone
+        if zone:
+            metadata["zone_basis"] = "page"
 
     price = parse_price(event.get("price_info"), event.get("is_free"))
     if price.price is None and price.is_free is not False and _FREE_TITLE_RE.search(title):

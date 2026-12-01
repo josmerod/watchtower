@@ -8,7 +8,8 @@ none needs an API key.
 
 :data:`SOURCES` is the order the composer asks them in. The three legacy
 sources come first, unchanged, so the records the tab had before are still
-there; the rest came with T-143 and, at the end, with T-219.
+there; the rest came with T-143, with T-219 and, at the end, with T-264 (the
+culture feed of the UPV).
 """
 
 import logging
@@ -32,6 +33,7 @@ from src.etl.news.valencia_events.sources import (
     palau_musica,
     teatre_principal,
     toneladas,
+    upv,
     visitvalencia,
     visitvalencia_monthly,
 )
@@ -106,6 +108,7 @@ SOURCES: tuple[Source, ...] = (
     Source(palau_musica.SOURCE, palau_musica.LABEL, (palau_musica.LISTING_URL,), palau_musica.fetch),
     Source(loco_club.SOURCE, loco_club.LABEL, (loco_club.HOME_URL,), loco_club.fetch),
     Source(toneladas.SOURCE, toneladas.LABEL, (toneladas.LISTING_URL,), toneladas.fetch),
+    Source(upv.SOURCE, upv.LABEL, (upv.FEED_URL,), upv.fetch),
 )
 
 SOURCE_BY_KEY: dict[str, Source] = {source.key: source for source in SOURCES}
