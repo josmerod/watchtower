@@ -125,15 +125,16 @@ class RedditOAuthClient:
         *,
         user_agent: str | None = None,
         http: Any = requests,
-        sleeper: Callable[[float], None] = time.sleep,
-        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._client_id = client_id
         self._client_secret = client_secret
         self.user_agent = user_agent or build_user_agent(client_id)
         self._http = http
-        self._sleep = sleeper
-        self._clock = clock
+        # Looked up here, not as a default value: a test that replaces time.sleep before the run is heard.
+        self._sleep = sleeper if sleeper is not None else time.sleep
+        self._clock = clock if clock is not None else time.monotonic
         self._token: str | None = None
         self._token_expires_at = 0.0
         self._token_lifetime = DEFAULT_TOKEN_LIFETIME_SECONDS - TOKEN_EXPIRY_MARGIN_SECONDS

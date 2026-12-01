@@ -1,11 +1,13 @@
 """Unified Reddit ETL Module.
 
 Centralized ETL for fetching posts from multiple relevant subreddits.
-Supports both RSS feeds and JSON endpoints with comprehensive error handling.
+With the user's Reddit app (``REDDIT_CLIENT_ID`` and ``REDDIT_CLIENT_SECRET``, T-260) every group is read
+through the JSON API first and through its RSS feed when the API refuses; without the app, through RSS only.
 """
 
 import json
 import os
+import re
 import shutil
 import time
 from datetime import datetime, timezone
@@ -15,6 +17,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news.reddit_oauth import RedditOAuthClient, RedditOAuthError, client_from_env
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
@@ -26,6 +29,8 @@ STATE_FILE = os.path.join(get_project_root(), "data/reddit_unified/etl_state.jso
 # a 404 with an empty feed), and a minute of back-off after each of the 39
 # cost 38 minutes per cycle for no posts (server, 2026-11-17 to 2026-11-27).
 EMPTY_FEEDS_BEFORE_STOPPING = 3
+# Pages of 100 at most from the JSON API for the groups that page through their history (T-260).
+JSON_MAX_PAGES = 3
 
 
 # Only the subreddits something reads (T-154): until 2026-11-30 there were 39,
@@ -37,13 +42,19 @@ EMPTY_FEEDS_BEFORE_STOPPING = 3
 # All RSS since 2026-08-27: reddit's non-OAuth JSON API (hot.json) started
 # returning 403 from both the home and Unraid server IPs; the RSS feeds worked
 # from both until 2026-11-17, when they started being refused from the server
-# too. The JSON fetcher is kept for a future OAuth migration.
+# too. Since T-260 the JSON API is read through the user's OAuth "script" app
+# (src/etl/news/reddit_oauth.py) when REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET
+# are set, group by group, and a group the API refuses goes through its RSS
+# feed as before. ``type`` stays: "rss" is the path without the app and the
+# fallback, "json" the keyless fetcher Reddit refuses, which no group uses.
 class _SubredditConfig(TypedDict, total=False):
     """Per-subreddit feed wiring (rss vs json + dashboard category).
 
-    ``pagination`` is only present on the few JSON feeds that page through
-    history, hence ``total=False``; ``type`` and ``category`` are always set
-    on every entry in practice.
+    ``pagination`` is only present on the groups that page through their
+    history (the HypeURLs account posts in bursts): with the app the JSON API
+    follows its cursor up to ``JSON_MAX_PAGES`` pages and stops at the
+    checkpoint of the last run. ``type`` and ``category`` are always set on
+    every entry in practice.
     """
 
     type: str
@@ -239,15 +250,105 @@ def fetch_subreddit_json(subreddit: str, limit: int = 25, use_pagination: bool =
     return posts
 
 
+# The markdown of a self post, as plain text: the marks the feed would not show either. Each pattern is
+# applied in turn by ``_markdown_to_text``; the order is its own (a strong mark before a bullet, an
+# emphasis last, so "*one*" at the start of a line is a word and "* one" a bullet).
+_MARKDOWN_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MARKDOWN_CODE = re.compile(r"`([^`\n]*)`")
+_MARKDOWN_STRONG = re.compile(r"\*\*|(?<!\w)__|__(?!\w)")
+_MARKDOWN_LINE_MARK = re.compile(r"^[ \t]{0,3}(?:#{1,6}[ \t]|>[ \t]?|[-*+][ \t])", re.MULTILINE)
+_MARKDOWN_EMPHASIS = re.compile(r"(?<!\w)[_*](?=\S)(.*?)(?<=\S)[_*](?!\w)", re.DOTALL)
+
+
+def _markdown_to_text(value: Any) -> str:
+    """A ``selftext``, which is markdown, as the plain text the RSS path gets from the feed's rendering of it."""
+    text = value if isinstance(value, str) else ""
+    text = text.replace("```", "")  # a fenced block keeps its lines, not its fence
+    text = _MARKDOWN_IMAGE.sub(r"\1", text)  # an image shows what it says of itself
+    text = _MARKDOWN_LINK.sub(r"\1", text)  # a link keeps its label
+    text = _MARKDOWN_CODE.sub(r"\1", text)
+    text = _MARKDOWN_STRONG.sub("", text)
+    text = _MARKDOWN_LINE_MARK.sub("", text)  # the mark of a heading, a quote or a bullet at the start of a line
+    text = _MARKDOWN_EMPHASIS.sub(r"\1", text)
+    return html_to_text(text)  # the entities and the whitespace, as for the feed
+
+
+def map_json_post(data: dict[str, Any], subreddit: str) -> dict[str, Any]:
+    """One link of a listing (its ``data``) as the record the RSS path writes for the same post.
+
+    The keys of the RSS record come first, in its order, so a reader finds them
+    where it did; then what only the API tells.
+
+    - ``url`` is the post's own page, the link of the feed's entry: never the
+      outbound link, which the API puts in its own ``url``. The saved stars and
+      the dedupe hang on it.
+    - ``published`` is ``created_utc`` as the feed dates it: ISO, UTC, to the
+      second.
+    - ``summary`` is the text of a self post as plain text; a link post has
+      none (the feed keeps its "submitted by ... [link] [comments]" table
+      there).
+    - ``author`` is ``/u/<name>`` as the feed names it, or "Anonymous" when the
+      account is gone; a deleted account keeps the API's ``[deleted]``.
+    - ``id``, ``score``, ``upvote_ratio`` and ``num_comments`` are what the
+      Tech Radar's community pulse reads.
+    """
+    created = data.get("created_utc")
+    published = datetime.fromtimestamp(created, tz=timezone.utc).isoformat() if isinstance(created, (int, float)) and not isinstance(created, bool) else ""
+    author = str(data.get("author") or "").strip()
+    permalink = str(data.get("permalink") or "")
+    return {
+        "subreddit": subreddit,
+        "title": html_to_text(str(data.get("title") or "")) or "No title",
+        "url": f"https://www.reddit.com{permalink}" if permalink else "",
+        "published": published,
+        "summary": _markdown_to_text(data.get("selftext")),
+        "author": f"/u/{author}" if author else "Anonymous",
+        "fetch_method": "json",
+        "id": str(data.get("name") or ""),
+        "score": data.get("score", 0),
+        "upvote_ratio": data.get("upvote_ratio"),
+        "num_comments": data.get("num_comments", 0),
+    }
+
+
+def fetch_subreddit_oauth(client: RedditOAuthClient, subreddit: str, *, max_pages: int = 1, stop_at: str | None = None) -> list[dict[str, Any]]:
+    """The newest posts of r/<subreddit> through the user's app, shaped like the records of the RSS path.
+
+    Args:
+        client: The app's client; one token per run (see ``reddit_oauth``).
+        max_pages: Pages of 100 at most, for the groups that page through their history.
+        stop_at: The fullname of the newest post the last run knew: the page that holds it is the last.
+
+    Raises:
+        RedditOAuthError: The API could not be read for the group. The caller
+            falls back to RSS; the message names no credential.
+    """
+    children = client.fetch_new(subreddit, max_pages=max_pages, stop_at=stop_at)
+    posts = [map_json_post(child, subreddit) for child in children]
+    logger.info(f"Fetched {len(posts)} posts from r/{subreddit} via the JSON API (up to {max_pages} page(s))")
+    return posts
+
+
 def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
     """Fetch posts from all configured subreddits.
 
-    A run stops early when ``EMPTY_FEEDS_BEFORE_STOPPING`` feeds in a row give
-    nothing: the rest would only wait on Reddit for the same answer. The
-    caller keeps the previous files either way (see ``save_reddit_data``).
+    With the user's Reddit app every group is read through the JSON API first,
+    and through its RSS feed when the API cannot be read for it (a refused
+    token, a 403, a network failure); without the app, through RSS only, as
+    before.
+
+    A run stops early when ``EMPTY_FEEDS_BEFORE_STOPPING`` groups in a row give
+    nothing, whichever path was tried: the rest would only wait on Reddit for
+    the same answer. The caller keeps the previous files either way (see
+    ``save_reddit_data``).
     """
     all_posts = {}
     state = load_state()
+    # None without the app's credentials: the run is the RSS run.
+    oauth = client_from_env()
+    # (group, why) for every group the API could not be read for: one warning at the end of the run.
+    fell_back: list[tuple[str, str]] = []
     # Adaptive pacing state shared with fetch_subreddit_rss via the stats dict
     feed_delay = 3.0
     feed_stats: dict[str, Any] = {"rate_limited": False}
@@ -255,7 +356,18 @@ def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
 
     for subreddit, config in SUBREDDITS_CONFIG.items():
         try:
-            if config["type"] == "rss":
+            if oauth is not None:
+                pages = JSON_MAX_PAGES if config.get("pagination") else 1
+                try:
+                    posts = fetch_subreddit_oauth(oauth, subreddit, max_pages=pages, stop_at=state.get(subreddit) if pages > 1 else None)
+                except RedditOAuthError as exc:
+                    fell_back.append((subreddit, str(exc).removeprefix(f"r/{subreddit}: ")))
+                    posts = fetch_subreddit_rss(subreddit, stats=feed_stats)
+                else:
+                    # Checkpoint the newest post of a group that pages, as the keyless fetcher did
+                    if pages > 1 and posts and posts[0].get("id"):
+                        state[subreddit] = posts[0]["id"]
+            elif config["type"] == "rss":
                 posts = fetch_subreddit_rss(subreddit, stats=feed_stats)
             else:  # json
                 use_pagination = config.get("pagination", False)
@@ -299,6 +411,13 @@ def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
             logger.error(f"Error processing r/{subreddit}: {e}")
             all_posts[subreddit] = []
 
+    if fell_back:
+        # One warning for the run: the groups that went to RSS, grouped by why (the message names no credential)
+        by_reason: dict[str, list[str]] = {}
+        for name, reason in fell_back:
+            by_reason.setdefault(reason, []).append(f"r/{name}")
+        detail = "; ".join(f"{reason} ({', '.join(names)})" for reason, names in by_reason.items())
+        logger.warning(f"The JSON API could not be read for {len(fell_back)} group(s), fetched through RSS instead: {detail}")
     save_state(state)
     return all_posts
 
