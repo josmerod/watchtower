@@ -16,10 +16,15 @@ dependency-free API against that shared file:
 * :func:`sync_stack_eol_rules` — map the EOL ETL's product cycles onto rules:
   every stack product whose support ends within 90 days (or already past)
   gets a HIGH rule; products back in the clear get resolved (T-092).
+* :func:`sync_price_rules` — map the price watch's snapshot onto rules: every
+  watched product whose best price is at or under its target gets a rule (one
+  per product, whatever how many platforms are under); products back above
+  their target, or gone from the user's list, get resolved (T-145).
 
 Rules managed by the freshness sync are namespaced with
-``FRESHNESS_RULE_PREFIX`` and stack-CVE rules with ``STACK_CVE_RULE_PREFIX``,
-so manually-created user rules are never touched.
+``FRESHNESS_RULE_PREFIX``, stack-CVE rules with ``STACK_CVE_RULE_PREFIX`` and
+price-watch rules with ``PRICE_RULE_PREFIX``, so manually-created user rules
+are never touched.
 """
 
 from __future__ import annotations
@@ -46,6 +51,10 @@ STACK_CVE_RULE_PREFIX = "stack_cve_"
 # Stable id prefix for EOL rules (T-092) — stack products whose support cycle
 # ends within the alert horizon.
 STACK_EOL_RULE_PREFIX = "stack_eol_"
+
+# Stable id prefix for price-watch rules (T-145) — one per product of the
+# user's list whose best price is at or under its target.
+PRICE_RULE_PREFIX = "price_"
 
 # Days-to-EOL at which a product gets its Notifications rule (aligned with the
 # dashboard's 🔴 badge tier).
@@ -385,6 +394,104 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
     # Products back inside the support window (or no longer emitting days) resolve.
     for rule in load_rules(rules_file):
         if isinstance(rule, dict) and str(rule.get("id", "")).startswith(STACK_EOL_RULE_PREFIX) and rule.get("id") not in managed_ids:
+            if resolve_rule(str(rule["id"]), rules_file=rules_file):
+                counts["resolved"] += 1
+
+    return counts
+
+
+def price_rule_id(product_id: str) -> str:
+    """Return the stable rule id for one product of the price watch (its slug in the user's list)."""
+    return f"{PRICE_RULE_PREFIX}{product_id}"
+
+
+def format_amount(value: float, currency: str) -> str:
+    """A price as the Spanish dashboard writes it: ``29,99 €``, ``1.234,56 €``, ``25,59 USD``."""
+    text = f"{value:,.2f}".replace(",", "\xa0").replace(".", ",").replace("\xa0", ".")
+    return f"{text} €" if currency == "EUR" else f"{text} {currency}".strip()
+
+
+def _is_price(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def build_price_rule(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Build the alert rule of one watched product from its snapshot rows.
+
+    Args:
+        rows: The snapshot rows of one product, one per platform.
+
+    Returns:
+        The rule naming the cheapest of the platforms at or under the target and,
+        after a semicolon, the other platforms under it too; None when no price
+        is under the target. Its id (``price_<product id>``) is what makes the
+        alert fire once per product: while the product stays under target the
+        rule is upserted unchanged, and it resolves the moment no price is.
+    """
+    under = [row for row in rows if isinstance(row, dict) and row.get("under_target") and _is_price(row.get("price"))]
+    if not under:
+        return None
+    best = min(under, key=lambda row: float(row["price"]))
+    currency = str(best.get("currency") or "EUR")
+    label = str(best.get("platform_label") or best.get("platform") or "")
+    target = float(best["target_price"]) if _is_price(best.get("target_price")) else float(best["price"])
+    description = f"{best.get('name')} a {format_amount(float(best['price']), currency)} en {label} (objetivo {format_amount(target, currency)})"
+    others = [str(row.get("platform_label") or row.get("platform")) for row in sorted(under, key=lambda row: float(row["price"])) if row is not best]
+    if others:
+        description += f"; también en {', '.join(others)}"
+    return {
+        "id": price_rule_id(str(best.get("product_id") or "")),
+        "name": f"Precio: {best.get('name')}",
+        "description": description,
+        "severity": "medium",
+        "status": "under-target",
+        "source": "price_watch",
+        "source_key": str(best.get("product_id") or ""),
+        "platform": best.get("platform"),
+        "price": best["price"],
+        "target_price": best.get("target_price"),
+        "date": best.get("date"),
+        "currency": currency,
+        "active": True,
+        "auto_managed": True,
+    }
+
+
+def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None) -> dict[str, int]:
+    """Sync the price watch's snapshot onto the shared alert-rule store.
+
+    Every product with a price at or under its target gets its rule upserted
+    (idempotent, keyed by ``price_<product id>``); a product back above its
+    target, or absent from ``rows`` because it left the user's list, gets its
+    rule resolved (removed). Manually-created, freshness and stack rules are
+    untouched — cleanup only touches the ``price_`` namespace.
+
+    Args:
+        rows: The snapshot's ``rows`` (``data/price_watch/price_watch_latest.json``).
+        rules_file: Alert-rule store to write (defaults to ``data/alerts/rules.json``).
+
+    Returns:
+        Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``.
+    """
+    counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+    managed_ids: set[str] = set()
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("product_id"):
+            grouped.setdefault(str(row["product_id"]), []).append(row)
+
+    for product_id, product_rows in grouped.items():
+        rule = build_price_rule(product_rows)
+        if rule is None:
+            if resolve_rule(price_rule_id(product_id), rules_file=rules_file):
+                counts["resolved"] += 1
+            continue
+        managed_ids.add(str(rule["id"]))
+        counts[upsert_rule(rule, rules_file=rules_file)] += 1
+
+    # Products that left the list resolve their rule (their history file stays).
+    for rule in load_rules(rules_file):
+        if isinstance(rule, dict) and str(rule.get("id", "")).startswith(PRICE_RULE_PREFIX) and rule.get("id") not in managed_ids:
             if resolve_rule(str(rule["id"]), rules_file=rules_file):
                 counts["resolved"] += 1
 

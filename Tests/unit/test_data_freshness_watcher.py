@@ -81,6 +81,28 @@ def test_missing_file_is_critical(tmp_path):
     assert rec["status"] == "critical" and rec["exists"] is False and rec["age_hours"] is None
 
 
+def test_a_source_that_requires_an_opt_in_file_is_left_out_until_it_exists(tmp_path):
+    """The price watch: without the user's list its ETL writes nothing, and a missing file must not alarm."""
+    entry = {**_registry("price_watch/price_watch_latest.json")[0], "requires": "price_watch/products.json"}
+
+    summary = assess_freshness([entry], data_dir=tmp_path)
+    assert summary["sources"] == [] and summary["counts"] == {"fresh": 0, "stale": 0, "critical": 0}
+
+    (tmp_path / "price_watch").mkdir()
+    (tmp_path / "price_watch" / "products.json").write_text("{}", encoding="utf-8")
+    summary = assess_freshness([entry], data_dir=tmp_path)
+    assert summary["counts"] == {"fresh": 0, "stale": 0, "critical": 1}  # the list is there and nothing was read yet
+
+    _touch(tmp_path / "price_watch" / "price_watch_latest.json", 1)
+    assert assess_freshness([entry], data_dir=tmp_path)["sources"][0]["status"] == "fresh"
+
+
+def test_the_price_watch_is_registered_and_requires_the_products_list():
+    entry = next(source for source in SOURCE_FILES if source["key"] == "price_watch")
+    assert entry["path"] == "price_watch/price_watch_latest.json" and entry["requires"] == "price_watch/products.json"
+    assert entry["content_date"] == "checked_at"
+
+
 def test_counts_and_checked_at(tmp_path):
     rel = "a.json"
     _touch(tmp_path / rel, 2)
@@ -319,7 +341,12 @@ def test_every_file_the_garden_and_the_feeds_read_is_watched():
 
     watched = {entry["path"] for entry in SOURCE_FILES}
     data_root = Path(get_project_root()) / "data"
-    unread = sorted(f"{key} ({Path(source['path']).name})" for config in (KNOWLEDGE_SOURCES_CONFIG, FEEDS_SOURCES_CONFIG) for key, source in config.items() if Path(source["path"]).relative_to(data_root).as_posix() not in watched)
+    unread = sorted(
+        f"{key} ({Path(source['path']).name})"
+        for config in (KNOWLEDGE_SOURCES_CONFIG, FEEDS_SOURCES_CONFIG)
+        for key, source in config.items()
+        if Path(source["path"]).relative_to(data_root).as_posix() not in watched
+    )
 
     assert unread == []
 
@@ -475,6 +502,7 @@ def test_the_cinema_and_valencia_listings_are_watched_by_their_first_detection(t
         record = assess_freshness([entries[key]], data_dir=tmp_path, now=NOW)["sources"][0]
         assert record["status"] == "stale" and record["age_hours"] == 30.0
 
+
 def test_the_youtube_state_is_watched_by_its_age_alone(tmp_path):
     """The Videos tab dates its themes with data/youtube/etl_state.json, rewritten after every fetch that counts (T-174):
     the file maps themes to dates, it is not a list of items, so only its age can say whether YouTube still answers."""
@@ -540,3 +568,38 @@ def test_the_epic_free_offers_are_watched_on_the_rhythm_of_their_weekly_rotation
     path.write_text("[]", encoding="utf-8")
     os.utime(path, (NOW - 60, NOW - 60))
     assert status() == "fresh"
+
+
+# --- Skills & MCPs (T-141): nine rankings whose ETLs keep the last good file when the source refuses ---
+
+
+def test_every_file_the_skills_and_mcp_tab_reads_is_watched():
+    from src.services.data_loader import SKILLS_MCP_SOURCES_CONFIG
+    from src.utils.file_system import get_project_root
+
+    watched = {entry["path"] for entry in SOURCE_FILES}
+    data_root = Path(get_project_root()) / "data"
+    unread = sorted(f"{key} ({Path(source['path']).name})" for key, source in SKILLS_MCP_SOURCES_CONFIG.items() if Path(source["path"]).relative_to(data_root).as_posix() not in watched)
+
+    assert unread == []
+    assert len(SKILLS_MCP_SOURCES_CONFIG) == 9
+
+
+def test_the_skills_and_mcp_rankings_are_watched_by_the_age_of_their_file(tmp_path):
+    """Each ETL rewrites its file on every cycle whatever the cadence of its site (Linkly is daily, Artifacta every other day), so a day without a new snapshot means the page was not answered; the ranking's own age would only say that the site is quiet. The snapshot inside is dated like Trendshift's, as a second witness."""
+    entries = {entry["key"]: entry for entry in SOURCE_FILES}
+    for key in ("skills_sh_trending", "skills_sh_hot", "skills_sh_all_time", "linkly_best_skills", "linkly_top_repos", "smithery_servers", "mcpso_top_servers", "github_mcp_registry", "artifacta_top_servers"):
+        assert (entries[key]["path"], entries[key]["warn_hours"], entries[key]["critical_hours"], entries[key]["content_date"]) == (f"skills_mcp/{key}_latest.json", 26, 168, "snapshot_at")
+
+    # A source that stopped answering: its ETL leaves the file as it was, the file ages and the file's age decides.
+    entry = entries["mcpso_top_servers"]
+    _write_items(tmp_path / entry["path"], [_ago(1)], age_hours=30, field="snapshot_at")
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "stale" and record["age_hours"] == 30.0 and record["content_age_hours"] == 1.0
+
+    _write_items(tmp_path / entry["path"], [_ago(1)], age_hours=8 * 24, field="snapshot_at")
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"
+
+    # Rewritten a minute ago: the source answered this cycle.
+    _write_items(tmp_path / entry["path"], [_ago(1 / 60)], age_hours=1 / 60, field="snapshot_at")
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "fresh"

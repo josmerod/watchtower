@@ -147,6 +147,13 @@ ETL_SCRIPTS = [
     "src/etl/github/trendshift_etl.py",  # T-134: trendshift.io daily ranking, one record per repository
     "src/etl/stl/printables_etl.py",  # T-152: Printables, most popular and newest models — Garden "Impresión 3D"
     "src/etl/stl/makerworld_etl.py",  # T-152: MakerWorld, most popular and newest models — Garden "Impresión 3D"
+    # Skills & MCPs (T-141): keyless rankings, one file per ranking under data/skills_mcp/
+    "src/etl/skills_mcp/skills_sh_etl.py",  # skills.sh: trending (24 h), hot and all time, one request each
+    "src/etl/skills_mcp/linkly_etl.py",  # LinklyAI/best-skills: Best 100 skills and top skill repositories (CSV)
+    "src/etl/skills_mcp/smithery_etl.py",  # Smithery registry: first 100 servers, by use count
+    "src/etl/skills_mcp/mcpso_etl.py",  # mcp.so Top 100 servers (HTML + JSON-LD)
+    "src/etl/skills_mcp/github_mcp_etl.py",  # github.com/mcp: the registry's first 30 servers by stars
+    "src/etl/skills_mcp/artifacta_etl.py",  # artifacta.io MCP leaderboard: Top 100 (JSON)
     # Benchmarks
     "src/etl/benchmarks/artificial_analysis_etl.py",
     "src/etl/benchmarks/bridgebench_etl.py",
@@ -154,6 +161,9 @@ ETL_SCRIPTS = [
     "src/etl/benchmarks/livebench_etl.py",  # LiveBench leaderboard via browserless (T-069)
     "src/etl/benchmarks/openrouter_models_etl.py",  # OpenRouter new-models feed, keyless (T-071)
     "src/etl/rss_feeds/rss_feed_etl.py",
+    # Price watch (Precios tab, T-145): the user's products on Chollometro, Amazon through camelcamelcamel and
+    # ShopMania; skips with one line while data/price_watch/products.json is absent.
+    "src/etl/price_watch/price_watch_etl.py",
 ]
 
 

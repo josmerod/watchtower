@@ -65,31 +65,31 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-01; re-check before quoting them.
+Counts were measured on 2026-12-01, after part 2 of wave 6; re-check before quoting them.
 
-- **ETL** (`src/etl/`, 24 subpackages, 171 modules). Two styles coexist:
-  - **`BaseETL[I, O]`** (`src/etl/base.py`, 33 of the 109 ETL scripts). The
+- **ETL** (`src/etl/`, 26 subpackages, 189 modules). Two styles coexist:
+  - **`BaseETL[I, O]`** (`src/etl/base.py`, 33 of the 116 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
     breaker skips the run silently (exit code 0); any other failure raises
     `ETLError`.
-  - **Plain module with `main()`** (the other 76 ETL scripts, the majority).
+  - **Plain module with `main()`** (the other 83 ETL scripts, the majority).
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (112 entries: 109 ETLs, 2 watchers and
+    `run_all_etl_orchestrator.py` (119 entries: 116 ETLs, 2 watchers and
     1 miner; 4 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 113 scripts.
-- **Data models** (`src/models/`, 21 modules): Pydantic, built on the bases
+    the pool, so a cycle is 120 scripts.
+- **Data models** (`src/models/`, 23 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
   `BaseETL.validate_data()` validates against them, but nothing forces it:
   using the models is a convention, so keep to it.
 - **Watchers** (`src/watchers/`, 4 subclasses of `BaseWatcher`): implement
   `extract_value()` and `has_changed()`; state lives in
   `data/watchers/<name>/`.
-- **Dashboard** (`src/web/dashboard/`): Dash + Bootstrap, 19 registered tabs
-  (20 tab modules) in `components/`. **Use the Single Callback Pattern** — one
+- **Dashboard** (`src/web/dashboard/`): Dash + Bootstrap, 21 registered tabs
+  (22 tab modules) in `components/`. **Use the Single Callback Pattern** — one
   callback per output component, `prevent_initial_call=True` — to avoid
   callback conflicts.
   Components must look premium and stay minimalist and responsive. Seven tabs
@@ -300,7 +300,7 @@ Phrases the user uses to raise or lower the bar:
   first: build the archive on the server under a throwaway tag and boot a
   disposable container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (113 scripts,
+- Every deploy or container restart starts a **full ETL cycle** (120 scripts,
   4 workers) before the scheduler settles into its 2-hour rhythm. Do not
   restart casually, and deploy between cycles: one takes about 47 minutes and
   the next starts 2 hours after it ends.

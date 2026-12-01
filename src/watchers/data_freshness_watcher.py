@@ -19,6 +19,10 @@ every 2 h whose newest item is from 2024-05), so the sources registered with
 ``content_date`` are also judged by the age of their newest item: a week without
 anything new is stale, a month is critical.
 
+An entry with ``requires`` names a file under ``data/`` that decides whether the
+source exists at all (the price watch and the user's products list): while that
+file is absent the entry is left out of the assessment.
+
 Usage:
     uv run python -m src.watchers.data_freshness_watcher
 """
@@ -300,6 +304,35 @@ SOURCE_FILES: list[dict[str, Any]] = [
     },
     # The posts of r/xteinkereader, r/XTEINK and r/xteinkHax on the same subtab, dated by the newest of them.
     {"key": "reddit_xteink", "label": "Reddit XTeink", "path": "reddit_unified/reddit_xteink_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    # Skills & MCPs (T-141), the rankings of the tab by that name. Nine files, each rewritten on every cycle as
+    # long as its source answers, whatever the cadence the site republishes at. A refusal (403, 429, a Cloudflare
+    # challenge) or a changed page keeps the last good file, so a blocked source shows up here as an aging
+    # snapshot, like Trendshift above.
+    {"key": "skills_sh_trending", "label": "skills.sh Trending 24 h", "path": "skills_mcp/skills_sh_trending_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "skills_sh_hot", "label": "skills.sh Hot", "path": "skills_mcp/skills_sh_hot_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "skills_sh_all_time", "label": "skills.sh All time", "path": "skills_mcp/skills_sh_all_time_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "linkly_best_skills", "label": "Linkly Best 100 skills", "path": "skills_mcp/linkly_best_skills_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "linkly_top_repos", "label": "Linkly top skill repositories", "path": "skills_mcp/linkly_top_repos_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "smithery_servers", "label": "Smithery servers by use count", "path": "skills_mcp/smithery_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "mcpso_top_servers", "label": "mcp.so Top 100 servers", "path": "skills_mcp/mcpso_top_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "github_mcp_registry", "label": "GitHub MCP Registry by stars", "path": "skills_mcp/github_mcp_registry_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "artifacta_top_servers", "label": "Artifacta Top 100 servers", "path": "skills_mcp/artifacta_top_servers_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    # Price watch (Precios tab, T-145). An opt-in: the user's list under data/price_watch/products.json decides
+    # whether there is anything to read, and without it the ETL writes nothing — so "requires" leaves the source
+    # out of the assessment until the list is there. Chollometro is read every cycle, so the file is rewritten
+    # each time; a daily platform stamps "checked_at" per row, and a file restored from a backup is new on disk
+    # with old rows, so the newest stamp says when a price was really read.
+    {
+        "key": "price_watch",
+        "label": "Precios (seguimiento de precios)",
+        "path": "price_watch/price_watch_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "checked_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+        "requires": "price_watch/products.json",
+    },
 ]
 
 
@@ -380,6 +413,9 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
     records: list[dict[str, Any]] = []
     for src in source_files or SOURCE_FILES:
         path = root / src["path"]
+        if src.get("requires") and not (root / src["requires"]).exists():
+            # An opt-in source (the price watch needs the user's list): nothing watches it until that file is there.
+            continue
         record: dict[str, Any] = {
             "key": src["key"],
             "label": src["label"],

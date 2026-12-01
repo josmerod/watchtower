@@ -1,0 +1,8 @@
+rank,repo,stars,stars_1d,pushed_at,skills_tracked,topics,rank_change_7d
+1,mattpocock/skills,336417,829,2026-11-30,55,,0
+2,obra/superpowers,330807,929,2026-11-28,15,ai|brainstorming|coding|obra|sdlc|skills|superpowers|subagent-driven-development,0
+3,affaan-m/ECC,313691,680,2026-11-30,281,ai-agents|anthropic|claude|claude-code|developer-tools|llm|mcp|productivity,0
+4,anthropics/skills,202814,484,2026-11-16,18,agent-skills,0
+5,DietrichGebert/ponytail,202270,815,2026-11-22,6,agent-skills|ai-agents|claude|claude-code|claude-code-plugin|cursor-rules|developer-tools|llm|prompt-engineering|yagni,0
+6,anthropics/claude-code,157645,133,2026-11-30,,,0
+8,Graphify-Labs/graphify,155452,,2026-11-30,1,claude-code|graphrag|knowledge-graph|codex|openclaw|skills|antigravity|gemini|leiden|rag,new
