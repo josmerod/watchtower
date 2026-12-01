@@ -62,7 +62,7 @@ from src.web.dashboard.components.scavenging_tab import (
     register_scavenging_callbacks,
     render_scavenging_tab,
 )
-from src.web.dashboard.components.security_tab import render_security_tab
+from src.web.dashboard.components.security_tab import register_security_callbacks, render_security_tab
 from src.web.dashboard.components.shortcuts_tab import (
     get_shortcuts_data,
     register_shortcuts_callbacks,
@@ -832,6 +832,7 @@ register_digest_callbacks(app)
 register_changelog_callbacks(app)
 register_games_callbacks(app)
 register_price_watch_callbacks(app)
+register_security_callbacks(app)
 
 
 if __name__ == "__main__":
