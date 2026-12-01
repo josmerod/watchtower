@@ -12,7 +12,11 @@ The rules every portal keeps live here, once:
   file stays as it was;
 * a network failure or a 5xx gets one more attempt, then the run fails the same way;
 * an empty result writes nothing (exit 0): the freshness watcher is what flags the stale file;
-* every portal has its own circuit breaker, so one dead portal never silences the others.
+* every portal has its own circuit breaker, so one dead portal never silences the others;
+* every portal is its own ETL for ``BaseETL`` (T-242): name ``spanish_public_aid_<portal>``, so each has its
+  own run summary under ``data/spanish_public_aid_<portal>/output/`` and its own key in the metrics, while
+  the records of the seven stay together under ``data/spanish_public_aid/output/``, where every reader
+  opens them. The first cycle after that change creates the seven new folders.
 
 BDNS (Base de Datos Nacional de Subvenciones) is the structured source behind most of these
 portals — Burjassot and València publish links into it, the state portal routes to it — so the
@@ -28,7 +32,7 @@ import json
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import requests
 from pydantic import ValidationError
@@ -40,8 +44,19 @@ from src.exceptions.etl import ETLError
 from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel
 from src.utils.logging import get_logger
 
-# Every portal ETL shares the subpackage's data directory (sibling convention).
+# Every portal ETL shares the subpackage's data directory (sibling convention): the records of the
+# seven portals live together under data/spanish_public_aid/.
 AID_ETL_NAME = "spanish_public_aid"
+
+
+def portal_etl_name(portal: str) -> str:
+    """The ``BaseETL`` name of a portal: the aid name and the portal, spelled as the loader's key.
+
+    A name is also a folder (``data/<name>/`` and ``data/metrics/<name>/``), so the colon of the
+    circuit-breaker key is not an option here.
+    """
+    return f"{AID_ETL_NAME}_{portal.replace('-', '_')}"
+
 
 # --- Politeness / volume knobs ---
 PORTAL_USER_AGENT = SCRAPER_BRANDED_USER_AGENT
@@ -144,22 +159,40 @@ def sort_aids(records: list[PortalAidModel]) -> list[PortalAidModel]:
 
 
 class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
-    """Base of the per-portal ETLs: polite HTTP, no retry on refusal, one output file per portal."""
+    """Base of the per-portal ETLs: polite HTTP, no retry on refusal, one output file and one ETL name per portal."""
 
     portal: str = ""  # short portal id; also names its circuit-breaker folder
     file_stem: str = ""  # output file stem, e.g. "spanish_public_aid_godella"
     territory: AidTerritory
     source_name: str = ""
     attribution: str | None = None
+    records_dir: Path  # the shared folder of the records; output_dir is this portal's own folder of run summaries
 
     def __init__(self) -> None:
-        super().__init__(name=AID_ETL_NAME, enable_checkpointing=False, max_retries=0, retry_delay=0, enable_deduplication=False)
+        super().__init__(name=portal_etl_name(self.portal), enable_checkpointing=False, max_retries=0, retry_delay=0, enable_deduplication=False)
         self.logger = get_logger(f"ETL.{AID_ETL_NAME}.{self.portal}")
-        self.circuit_breaker = CircuitBreaker(etl_name=f"{AID_ETL_NAME}:{self.portal}", base_path=self.data_dir / "circuit_breakers" / self.portal)
+        shared_dir = Path(cast("str", self.settings.project_root)) / "data" / AID_ETL_NAME
+        self.records_dir = shared_dir / "output"
+        self.records_dir.mkdir(parents=True, exist_ok=True)
+        self.circuit_breaker = CircuitBreaker(etl_name=f"{AID_ETL_NAME}:{self.portal}", base_path=shared_dir / "circuit_breakers" / self.portal)
         self.request_delay_seconds = PORTAL_REQUEST_DELAY_SECONDS
         self._last_request_at = 0.0
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": PORTAL_USER_AGENT, "Accept-Language": "es-ES,es;q=0.9,en;q=0.6"})
+
+    def _purge_old_artifacts(self) -> None:
+        """Purge this portal's own folder, then the shared records folder, on BaseETL's rule.
+
+        BaseETL purges ``output_dir``, which holds this portal's run summaries only; its timestamped
+        record files sit in ``records_dir`` next to the six other portals', so the same purge runs
+        there (seven portals purging one folder on the same rule is what one ETL did before T-242).
+        """
+        super()._purge_old_artifacts()
+        summaries_dir, self.output_dir = self.output_dir, self.records_dir
+        try:
+            super()._purge_old_artifacts()
+        finally:
+            self.output_dir = summaries_dir
 
     # --- HTTP ---
 
@@ -224,7 +257,7 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
     @property
     def latest_file(self) -> Path:
         """The file consumers read."""
-        return self.output_dir / f"{self.file_stem}_latest.json"
+        return self.records_dir / f"{self.file_stem}_latest.json"
 
     def build_metadata(self, records: list[PortalAidModel]) -> dict[str, Any]:
         """Metadata block written next to the items."""
@@ -245,7 +278,7 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
             return
         payload = {"metadata": self.build_metadata(data), "items": [model.model_dump(mode="json") for model in data]}
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        for target in (self.output_dir / f"{self.file_stem}_{timestamp}.json", self.latest_file):
+        for target in (self.records_dir / f"{self.file_stem}_{timestamp}.json", self.latest_file):
             with open(target, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle, ensure_ascii=False, indent=2)
         self.logger.info("Saved %s %s records to %s", len(data), self.portal, self.latest_file)
