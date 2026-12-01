@@ -1311,7 +1311,26 @@ def test_the_first_view_is_the_block_where_most_events_lie_and_the_far_ones_are_
     assert f'"{vet.MAP_OUTSIDE_ID}"' in script and "fuera de esta vista" in script and "Ver todos" in script, "the script names the element it writes and speaks Spanish"
     fit_all = script.split("function fitAll()")[1].split("\n  function ")[0]
     assert "userMoved = true" in fit_all, "after «Ver todos» the view is the user's"
-    assert "ALL_MIN_ZOOM" in script and "setMinZoom(" in fit_all, "«Ver todos» lowers the floor of the map when a point in another town takes a wider view (on a phone, zoom 10 shows the city alone)"
+    assert "fitBounds(" in fit_all, "«Ver todos» fits through the one function of the map, which lowers its floor when a point in another town takes a wider view"
+
+
+def test_every_fit_of_the_map_lowers_the_floor_and_puts_it_back() -> None:
+    """T-284: Leaflet clamps the zoom of a fit to the floor of the map (getBoundsZoom, then setView), so a set of points wider than the floor lets see was cut
+    short; only «Ver todos» lowered the floor, inside fitAll. Now one function fits every view: it lowers the floor to ALL_MIN_ZOOM for the call, and the
+    floor is MIN_ZOOM afterwards, or the zoom of the fit when that is wider (never below ALL_MIN_ZOOM). The floor is written into map.options, never with
+    setMinZoom: a higher floor set through Leaflet zooms the map back up at once."""
+    script = MAP_JS_PATH.read_text(encoding="utf-8")
+    assert script.count("map.fitBounds(") == 1 and "setMinZoom(" not in script, "one fitBounds of the map, in one function; no floor through Leaflet"
+    fit = script.split("function fitBounds(bounds)")[1].split("\n  function ")[0]
+    before_the_fit = fit.split("map.fitBounds(")[0]
+    assert "map.options.minZoom = ALL_MIN_ZOOM" in before_the_fit, "the floor is lowered for the call"
+    assert "map.getBoundsZoom(bounds, false, [FIT_PADDING * 2, FIT_PADDING * 2])" in before_the_fit, "the zoom of the bounds, read with the padding the fit hands Leaflet: both sides"
+    assert "map.options.minZoom = Math.min(MIN_ZOOM, zoom)" in before_the_fit, "and back before the fit runs: its clamp is the zoom it computed"
+    assert "animate: false" in fit and "fitting = true" in fit and 'map.fire("zoomlevelschange")' in fit.split("map.fitBounds(")[1], "the zoom control learns the floor"
+    for caller in ("fitView", "fitAll"):
+        body = script.split(f"function {caller}()")[1].split("\n  function ")[0]
+        assert "fitBounds(" in body, f"{caller} fits through the one function"
+        assert not ("map.fitBounds(" in body or "minZoom" in body or "getBoundsZoom" in body), f"{caller} leaves the floor to that function"
 
 
 def test_a_point_the_page_of_its_event_pinned_is_an_exact_place() -> None:

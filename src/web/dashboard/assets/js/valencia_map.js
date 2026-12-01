@@ -22,6 +22,8 @@
  * four, never under 2 km nor over 12. The view fits that block on every change, until the user moves the map; the points
  * outside stay markers, and the line under the map counts them with a way to see them all («Ver todos»). From then on
  * the view stays, and follows the points again only when a change leaves none in sight (a filter on another town).
+ * Every fit goes through one function that lowers the floor of the map for the call and sets it afterwards to the zoom
+ * of the fit (T-284): Leaflet keeps a fit above that floor, so a wider set of points was cut short.
  *
  * The popup of a marker is sized after the map (T-265): on a phone it takes at most four fifths of the width of the map
  * and three fifths of its height, and the map pans to make room when it opens.
@@ -383,12 +385,24 @@
     return bounds;
   }
 
+  // The one fitBounds of this map (T-284). Leaflet keeps a fit above the floor of the map: the zoom it picks is clamped to minZoom
+  // twice (getBoundsZoom, then setView), so a set of points wider than the floor lets see was cut short, and «Ver todos» stayed short
+  // until its own code lowered the floor. Every fit goes through here. The floor is lowered to ALL_MIN_ZOOM for the call, the zoom
+  // that takes the bounds is read as the fit reads it (Leaflet hands getBoundsZoom the padding of both sides), and the floor becomes
+  // that zoom when it is wider than MIN_ZOOM, and MIN_ZOOM otherwise: the map cannot zoom out past what it shows, and a view inside
+  // the city keeps its floor. The floor is written into map.options: a higher floor set through setMinZoom zooms the map back up
+  // at once, which is the same trap the other way round.
   function fitBounds(bounds) {
+    var before = map.options.minZoom;
+    map.options.minZoom = ALL_MIN_ZOOM;
+    var zoom = map.getBoundsZoom(bounds, false, [FIT_PADDING * 2, FIT_PADDING * 2]);
+    map.options.minZoom = Math.min(MIN_ZOOM, zoom);
     fitting = true; // the move that follows is the script's
     map.fitBounds(bounds, { padding: [FIT_PADDING, FIT_PADDING], maxZoom: FIT_MAX_ZOOM, animate: false });
     setTimeout(function () {
       fitting = false;
     }, 0);
+    if (map.options.minZoom !== before) map.fire("zoomlevelschange"); // what setMinZoom would tell the zoom control, without its zoom
   }
 
   function fitView() {
@@ -396,16 +410,11 @@
     sayOutside();
   }
 
-  // «Ver todos»: every point in the view, the region if it takes it; from then on the view is the user's.
-  // The floor of the map is MIN_ZOOM (the city and its region on a wide map); an event in another town (Xàtiva, Alcoi)
-  // needs a wider one, so «Ver todos» lowers the floor to the zoom that takes every point, never below ALL_MIN_ZOOM.
+  // «Ver todos»: every point in the view, the region if it takes it; from then on the view is the user's. The floor follows the fit.
   function fitAll() {
     var bounds = L.latLngBounds([[markers[0].lat, markers[0].lon]]);
     for (var i = 1; i < markers.length; i++) bounds.extend([markers[i].lat, markers[i].lon]);
     userMoved = true;
-    map.setMinZoom(ALL_MIN_ZOOM);
-    var zoom = map.getBoundsZoom(bounds, false, [FIT_PADDING, FIT_PADDING]);
-    map.setMinZoom(Math.min(MIN_ZOOM, zoom));
     fitBounds(bounds);
     sayOutside();
   }
