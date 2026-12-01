@@ -5,12 +5,19 @@ Fixture-based only: no network, no real ``data/`` (the project root is sent to t
 
 import inspect
 import json
-from datetime import date
+import os
+import sys
+import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 import requests
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from src.config.settings import get_settings
 from src.etl import spanish_public_aid
@@ -219,6 +226,85 @@ class TestPipeline:
         failing.logger.error = Mock()
         assert run_portal(failing) == 1
         assert run_portal(Mock()) == 0
+
+
+class OtherPortal(FakePortal):
+    """A second portal, to run next to the first."""
+
+    portal = "other"
+    file_stem = "spanish_public_aid_other"
+
+
+class TestOneNamePerPortal:
+    """T-242: the seven portal ETLs shared the name "spanish_public_aid", so each run overwrote the summary of the six others and the
+    metrics counted them as one ETL. Each has its own name now; the records stay in the shared folder every reader opens, and the
+    circuit breakers keep their key and their state file."""
+
+    def test_the_name_is_the_aid_name_and_the_portal(self):
+        etl = FakePortal()
+        root = Path(get_settings().project_root)
+        assert etl.name == "spanish_public_aid_fake"
+        assert etl.output_dir == root / "data" / "spanish_public_aid_fake" / "output"  # its own run summaries
+        assert etl.records_dir == root / "data" / "spanish_public_aid" / "output"  # the records, where every reader opens them
+        assert etl.latest_file == etl.records_dir / "spanish_public_aid_fake_latest.json"
+        assert (etl.circuit_breaker.etl_name, etl.circuit_breaker.state_file) == ("spanish_public_aid:fake", root / "data" / "spanish_public_aid" / "circuit_breakers" / "fake" / "circuit_breaker.json")
+
+    def test_the_seven_portals_have_seven_distinct_names(self):
+        names = {name: getattr(spanish_public_aid, name)().name for name in spanish_public_aid.__all__}
+        assert sorted(names.values()) == [
+            "spanish_public_aid_burjassot",
+            "spanish_public_aid_espana_concesiones",
+            "spanish_public_aid_espana_convocatorias",
+            "spanish_public_aid_godella",
+            "spanish_public_aid_gva_oberta",
+            "spanish_public_aid_labora",
+            "spanish_public_aid_valencia",
+        ]
+
+    def test_each_run_writes_its_own_summary_and_its_own_key_in_the_metrics(self):
+        quiet, busy = FakePortal(), OtherPortal()
+        quiet.extracted, busy.extracted = [], [_call("c")]
+        quiet.run()
+        busy.run()
+
+        def summary(etl: PortalAidETL) -> dict:
+            return json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+
+        assert (summary(quiet)["etl_name"], summary(quiet)["status"]) == ("spanish_public_aid_fake", "empty")
+        assert (summary(busy)["etl_name"], summary(busy)["status"]) == ("spanish_public_aid_other", "ok")
+        aggregate = json.loads((Path(get_settings().project_root) / "data" / "metrics" / "etl_runs_latest.json").read_text(encoding="utf-8"))
+        assert {"spanish_public_aid_fake", "spanish_public_aid_other"} <= set(aggregate["runs"])
+        assert "spanish_public_aid" not in aggregate["runs"]
+        assert [path.name for path in busy.records_dir.glob("*_latest.json")] == ["spanish_public_aid_other_latest.json"]  # the busy one wrote where every reader looks; the quiet one wrote nothing
+
+    def test_the_empty_run_trail_of_the_cycle_sees_each_portal_apart(self, tmp_path, monkeypatch):
+        """The orchestrator names the runs of a cycle that ended without records (T-214) from data/<name>/output/run_summary_latest.json:
+        with one summary per portal, a quiet portal is named next to a busy one instead of being overwritten by it."""
+        import run_all_etl_orchestrator as orch
+
+        monkeypatch.chdir(tmp_path)  # the summaries are read under data/ of the working directory, which is the project root here
+        quiet, busy = FakePortal(), OtherPortal()
+        quiet.extracted, busy.extracted = [], [_call("c")]
+        quiet.run()
+        busy.run()
+        assert orch.report_empty_runs(datetime.utcnow() - timedelta(hours=1)) == [("spanish_public_aid_fake", 1)]
+
+    def test_the_purge_reaches_the_summaries_and_the_shared_records(self):
+        """BaseETL purges its own folder after a run that loaded records; the timestamped records of this portal sit in the shared
+        folder, so the purge runs there too, on the same rule: older than the retention, never a *_latest*."""
+        etl = FakePortal()
+        old = time.time() - 100 * 86400
+        stale_record = etl.records_dir / "spanish_public_aid_fake_20260101_000000.json"
+        stale_summary = etl.output_dir / "run_summary_20260101_000000.json"
+        kept_record = etl.records_dir / "spanish_public_aid_fake_latest.json"
+        for path in (stale_record, stale_summary, kept_record):
+            path.write_text("{}", encoding="utf-8")
+            os.utime(path, (old, old))
+        etl.extracted = [_call("c")]
+        etl.run()
+        assert not stale_record.exists() and not stale_summary.exists()
+        assert kept_record.exists() and json.loads(kept_record.read_text(encoding="utf-8"))["items"]  # rewritten by the run, never purged
+        assert etl.output_dir == Path(get_settings().project_root) / "data" / "spanish_public_aid_fake" / "output"  # the purge left it where it was
 
 
 class TestBdnsRecords:
