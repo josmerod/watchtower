@@ -90,9 +90,8 @@ class LaboraAidsETL(PortalAidETL):
 
     def __init__(self) -> None:
         super().__init__()
-        # Kept from the former multi-source ETL: the shared settings block still exists.
-        self.config = self.settings.spanish_public_aid
-        self.request_delay_seconds = float(getattr(self.config, "request_delay_seconds", self.request_delay_seconds))
+        # LABORA waits 2 s between requests (the portals wait 1 s): WATCHTOWER_SPANISH_PUBLIC_AID__REQUEST_DELAY_SECONDS changes it.
+        self.request_delay_seconds = float(self.settings.spanish_public_aid.request_delay_seconds)
 
     def extract(self) -> list[dict[str, Any]]:
         """Read last year's page, the current one's and the next one's."""
