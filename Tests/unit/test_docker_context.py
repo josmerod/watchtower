@@ -11,6 +11,7 @@ from a checkout cannot.
 import posixpath
 import re
 import shlex
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -308,3 +309,39 @@ def test_compose_sets_no_secrets_mount_and_no_dead_network():
     service = _service()
     assert all("secrets" not in volume for volume in service["volumes"])
     assert "networks" not in service, "deploy.py starts the container on the default bridge"
+
+
+# ---------------------------------------------------------------------------
+# One recipe: the unused ones are gone, and nothing that runs names them
+# ---------------------------------------------------------------------------
+
+# The recipes deleted with the root Dockerfile. Each built a different image
+# from a different file list; the root Dockerfile copied secrets/ into the image.
+DELETED_RECIPES = ("Dockerfile.dev", "docker-compose.dev.yml", "docker-compose.enhanced.yml")
+# Where a deleted recipe would still be read: code, CI and tests. History and
+# the task documents (docs/archive, the board, the feedback notebook) may name it.
+CODE_PATHS = ("src", "services", "deployment", ".github", "Tests")
+THIS_TEST = "Tests/unit/test_docker_context.py"
+
+
+def _git(*args: str) -> str:
+    """``git`` in the checkout; ``git grep`` finding nothing is not an error."""
+    result = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8")
+    assert result.returncode in (0, 1), result.stderr
+    return result.stdout
+
+
+def test_only_the_one_recipe_is_tracked():
+    """``deployment/Dockerfile`` and ``docker-compose.yml`` are the only image recipes in the tree."""
+    tracked = _git("ls-files").splitlines()
+    names = {path: path.rsplit("/", 1)[-1] for path in tracked}
+    dockerfiles = [path for path, name in names.items() if name.startswith("Dockerfile") and not name.endswith(".dockerignore")]
+    compose = [path for path, name in names.items() if name.startswith(("docker-compose", "compose.")) and name.endswith((".yml", ".yaml"))]
+    assert dockerfiles == ["deployment/Dockerfile"], dockerfiles
+    assert compose == ["docker-compose.yml"], compose
+
+
+def test_no_code_names_a_deleted_recipe():
+    """No script, CI job or test still points at a recipe that was deleted."""
+    found = _git("grep", "-l", *(f"-e{name}" for name in DELETED_RECIPES), "--", *CODE_PATHS, f":(exclude){THIS_TEST}")
+    assert found.strip() == "", f"these files still name a deleted recipe:\n{found}"

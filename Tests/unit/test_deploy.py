@@ -38,9 +38,9 @@ DELIBERATELY_NOT_SHIPPED: set[str] = set()
 # Repo-root files the code names but the container must or need not have.
 # .env: deploy.py loads it here for the Unraid credentials. The file never
 # ships — only the names in CONTAINER_ENV_KEYS travel, through --env-file.
-# docker-compose*.yml: src/launcher starts compose on a developer's
-# machine; the production path is deploy.py.
-NOT_SHIPPED_ROOT_FILES = {".env", "docker-compose.yml", "docker-compose.dev.yml"}
+# docker-compose.yml: src/launcher starts compose on a developer's machine,
+# with the recipe the deploy archive builds; the production path is deploy.py.
+NOT_SHIPPED_ROOT_FILES = {".env", "docker-compose.yml"}
 
 SETTINGS = deploy.DeploySettings(server_ip="unraid.invalid", username="root", password=None, browserless_endpoint="ws://unraid.invalid:3000")
 ENV_FILE = deploy.CONTAINER_ENV_VOLUME

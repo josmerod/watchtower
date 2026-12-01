@@ -108,24 +108,6 @@ class WatchtowerCLI:
 
         self._run_launcher(env, args.background)
 
-    def run_docker_dev(self, args):
-        """Run using Docker Compose in development mode."""
-        print("Starting Watchtower with Docker Compose (Development)")
-        print("Building and running in containers")
-        print("=" * 60)
-
-        compose_file = self.project_root / "docker-compose.dev.yml"
-
-        cmd = ["podman-compose", "-f", str(compose_file), "up"]
-        if args.build:
-            cmd.append("--build")
-
-        try:
-            subprocess.run(cmd, cwd=self.project_root, check=True)
-        except subprocess.CalledProcessError as e:
-            print(f"Podman Compose failed: {e}")
-            sys.exit(1)
-
     def run_docker_prod(self, args):
         """Run using Podman Compose in production mode."""
         print("Starting Watchtower with Podman Compose (Production)")
@@ -151,21 +133,17 @@ class WatchtowerCLI:
         """Stop Podman containers."""
         print("Stopping Watchtower Podman containers...")
 
-        compose_files = [
-            self.project_root / "docker-compose.yml",
-            self.project_root / "docker-compose.dev.yml",
-        ]
+        compose_file = self.project_root / "docker-compose.yml"
 
-        for compose_file in compose_files:
-            if compose_file.exists():
-                try:
-                    subprocess.run(
-                        ["podman-compose", "-f", str(compose_file), "down"],
-                        cwd=self.project_root,
-                        check=True,
-                    )
-                except subprocess.CalledProcessError:
-                    pass  # Ignore errors if containers aren't running
+        if compose_file.exists():
+            try:
+                subprocess.run(
+                    ["podman-compose", "-f", str(compose_file), "down"],
+                    cwd=self.project_root,
+                    check=True,
+                )
+            except subprocess.CalledProcessError:
+                pass  # Ignore errors if containers aren't running
 
         print("Docker containers stopped")
 
@@ -314,10 +292,7 @@ Examples:
   # Dashboard only mode
   python src/launcher/cli.py dashboard --port 8080
 
-  # Podman development deployment
-  python src/launcher/cli.py podman-dev --build
-
-  # Production Podman deployment
+  # Podman Compose: the production container on this machine
   python src/launcher/cli.py podman-prod --build
 
   # Service management
@@ -379,13 +354,8 @@ Examples:
         )
         dashboard_parser.set_defaults(func=self.run_dashboard_only)
 
-        # Podman development
-        docker_dev_parser = subparsers.add_parser("podman-dev", help="Podman development mode")
-        docker_dev_parser.add_argument("--build", action="store_true", help="Build images before starting")
-        docker_dev_parser.set_defaults(func=self.run_docker_dev)
-
-        # Podman production
-        docker_prod_parser = subparsers.add_parser("podman-prod", help="Podman production mode")
+        # Podman Compose: the production container, built from the checkout
+        docker_prod_parser = subparsers.add_parser("podman-prod", help="Start the container with Podman Compose")
         docker_prod_parser.add_argument("--build", action="store_true", help="Build images before starting")
         docker_prod_parser.set_defaults(func=self.run_docker_prod)
 
