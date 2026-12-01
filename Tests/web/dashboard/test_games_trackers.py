@@ -1,6 +1,6 @@
 """The Games tab's three price trackers (T-139, T-140 and T-225): lazy subtabs with a minimum-discount filter.
 
-``Nintendo eShop JP``, ``Key Shops`` and ``Gift Cards`` are shells until they are opened: nothing of their files is
+``Nintendo eShop JP``, ``Tiendas de claves`` and ``Tarjetas regalo`` are shells until they are opened: nothing of their files is
 read when the tab renders, and their controllers run for the request that opens a subtab or changes one of its
 filters. The callbacks are called the way the browser calls them, POST /_dash-update-component through Flask's
 test client, so ``dash.ctx`` is Dash's own. Every table shows the base price beside the sale price and a discount
@@ -252,11 +252,13 @@ def test_the_bar_opens_on_deals_and_ends_with_three_shells(root, monkeypatch) ->
     bar = _by_id(layout, BAR)[0]
     assert bar.active_tab == "subtab-deals"  # set in the layout: unset, the bar sets it on mount and that fires the controllers
     assert [tab.tab_id for tab in bar.children] == EXISTING_TABS + list(TRACKER_TABS.values())
-    assert [tab.label for tab in bar.children][len(EXISTING_TABS) :] == ["Nintendo eShop JP", "Key Shops", "Gift Cards"]
+    assert [tab.label for tab in bar.children][len(EXISTING_TABS) :] == ["Nintendo eShop JP", "Tiendas de claves", "Tarjetas regalo"]
     for key in TRACKER_TABS:
-        assert _shown(_by_id(layout, f"{_ident(key)}-content")[0]) == ["Loading…"]  # its controller has not run yet
+        assert _shown(_by_id(layout, f"{_ident(key)}-content")[0]) == ["Cargando…"]  # its controller has not run yet
         discount_filter = _by_id(layout, f"{_ident(key)}-min-discount")[0]
         assert [option["value"] for option in discount_filter.options] == [0, 10, 25, 50, 70, 75, 90]
+        assert [option["label"] for option in discount_filter.options] == ["Cualquier descuento"] + [f"{percent} % de descuento o más" for percent in (10, 25, 50, 70, 75, 90)]
+        assert _by_id(layout, f"{_ident(key)}-platform")[0].placeholder == "Todas las plataformas"
         assert discount_filter.value == DEFAULT_DISCOUNTS[key]  # where the filter starts
         assert discount_filter.value in [option["value"] for option in discount_filter.options]  # a value outside the options would show nothing
         region_filter = _by_id(layout, f"{_ident(key)}-region")
@@ -295,8 +297,8 @@ def test_with_only_a_tracker_file_the_tab_shows_its_subtabs(tmp_path, monkeypatc
 
     texts = _shown(layout)
     assert "games-sub-tabs" in _ids(layout)
-    assert "All game data files are missing" not in texts and "Could not load game data" not in texts
-    assert "No game deals data currently available or failed to load." in texts  # the eager subtabs say what they could not load
+    assert "Faltan todos los archivos" not in texts and "No se pudieron cargar los datos de juegos" not in texts
+    assert "Sin datos de ofertas todavía o no se pudieron cargar." in texts  # the eager subtabs say what they could not load
 
 
 def test_with_only_the_file_of_a_keyed_source_the_tab_shows_its_subtabs_too(tmp_path, monkeypatch) -> None:
@@ -306,7 +308,7 @@ def test_with_only_the_file_of_a_keyed_source_the_tab_shows_its_subtabs_too(tmp_
     layout = games_tab.render_games_tab()
 
     assert "games-sub-tabs" in _ids(layout)
-    assert "All game data files are missing" not in _shown(layout)
+    assert "Faltan todos los archivos" not in _shown(layout)
 
 
 # --- Opening a tracker subtab ---
@@ -314,9 +316,9 @@ def test_opening_the_eshop_subtab_shows_the_euros_next_to_the_yen(root) -> None:
     response = _open(_app(), "eshop_jp", **_any_discount("eshop_jp"))
 
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
-    assert _shown(content[0]) == ["3 titles on sale · best discount first"]
+    assert _shown(content[0]) == ["3 títulos en oferta · los mayores descuentos primero"]
     table = _of_type(content[1], "Table")[0]
-    assert _shown(table["props"]["children"][0]) == ["Title", "Platform", "Base price", "Sale price", "Discount", "Ends"]
+    assert _shown(table["props"]["children"][0]) == ["Título", "Plataforma", "Precio base", "Precio de oferta", "Descuento", "Termina"]
     # At the ECB rate of 2026-11-27 (0.0057205 euro a yen): 4,100 yen is 23.45 euro, 1,230 is 7.04
     assert _rows(table) == [
         [OVERCOOKED, "Nintendo Switch", "23,45 € (4.100 ¥)", "7,04 € (1.230 ¥)", "70%", "2026-12-02"],
@@ -330,7 +332,7 @@ def test_opening_the_eshop_subtab_shows_the_euros_next_to_the_yen(root) -> None:
     ]
     # The note states the rate and its day, as every record carries them
     assert _shown(content[2]) == [
-        "Prices in yen (¥) as the Japanese store lists them, and in euros at the ECB reference rate of 2026-11-27 (1 € = 174,81 ¥, Frankfurter). A sale ends at midnight in Japan."
+        "Precios en yenes (¥) tal como los lista la tienda japonesa, y en euros al tipo de referencia del BCE del 2026-11-27 (1 € = 174,81 ¥, Frankfurter). Una oferta termina a medianoche en Japón."
     ]
     assert {option["value"] for option in response[f"{_ident('eshop_jp')}-platform"]["options"]} == {"Nintendo Switch", "Nintendo Switch 2", "Nintendo Switch 2 Edition"}
     assert response[f"{_ident('eshop_jp')}-rendered"]["data"] is True
@@ -344,13 +346,23 @@ def test_eshop_records_without_euros_show_the_yen_alone(root) -> None:
 
     table = _of_type(content[1], "Table")[0]
     assert _rows(table)[0] == [OVERCOOKED, "Nintendo Switch", "¥4,100", "¥1,230", "70%", "2026-12-02"]
-    assert _shown(content[2]) == ["Prices in yen (¥) as the Japanese store lists them. A sale ends at midnight in Japan."]
+    assert _shown(content[2]) == ["Precios en yenes (¥) tal como los lista la tienda japonesa. Una oferta termina a medianoche en Japón."]
+
+
+def test_the_yen_note_names_the_publisher_of_the_rate_or_leaves_it_out() -> None:
+    """The ETL names the ECB; a file naming another publisher, or nobody, still reads as one sentence."""
+    def note(source: object) -> str:
+        return games_tab._eshop_note(pd.DataFrame({"fx_rate": [0.0057205], "fx_rate_date": ["2026-11-27"], "fx_rate_source": [source]}))
+
+    assert note("ecb") == "Precios en yenes (¥) tal como los lista la tienda japonesa, y en euros al tipo de referencia del BCE del 2026-11-27 (1 € = 174,81 ¥, Frankfurter). Una oferta termina a medianoche en Japón."
+    assert note("fed") == "Precios en yenes (¥) tal como los lista la tienda japonesa, y en euros al tipo de referencia del Fed del 2026-11-27 (1 € = 174,81 ¥, Frankfurter). Una oferta termina a medianoche en Japón."
+    assert note(None) == "Precios en yenes (¥) tal como los lista la tienda japonesa, y en euros al tipo de referencia del 2026-11-27 (1 € = 174,81 ¥, Frankfurter). Una oferta termina a medianoche en Japón."
 
 
 def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
     table = _of_type(_open(_app(), "key_shops", **_any_discount("key_shops"))[f"{_ident('key_shops')}-content"]["children"][1], "Table")[0]
 
-    assert _shown(table["props"]["children"][0]) == ["Title", "Shop", "Platform", "Store", "Region", "Base price", "Sale price", "Discount", "Ends"]
+    assert _shown(table["props"]["children"][0]) == ["Título", "Tienda", "Plataforma", "Canjear en", "Región", "Precio base", "Precio de oferta", "Descuento", "Termina"]
     first = _of_type(table, "Tbody")[0]["props"]["children"][0]["props"]["children"]
     assert [(cell["type"], _shown(cell), cell["props"].get("className")) for cell in first[5:7]] == [("Td", ["€13.00"], "text-nowrap"), ("Td", ["€0.99"], "fw-bold text-nowrap")]
     # Only the title wraps: a date or a price broke over two lines ("2026-11-" over "28") and every row was two lines tall
@@ -368,8 +380,8 @@ def test_the_gift_card_table_shows_the_face_value_beside_the_price(root) -> None
     content = _open(_app(), "gift_cards", **_any_discount("gift_cards"), **_every_region("gift_cards"))[f"{_ident('gift_cards')}-content"]["children"]
     table = _of_type(content[1], "Table")[0]
 
-    assert _shown(content[0]) == ["8 gift cards under their face value · best discount first"]
-    assert _shown(table["props"]["children"][0]) == ["Card", "Shop", "Platform", "Region", "Face value", "Price", "Discount"]
+    assert _shown(content[0]) == ["8 tarjetas regalo por debajo de su valor facial · los mayores descuentos primero"]
+    assert _shown(table["props"]["children"][0]) == ["Tarjeta", "Tienda", "Plataforma", "Región", "Valor facial", "Precio", "Descuento"]
     rows = _rows(table)
     assert rows[0] == ["Tarjeta Playstation Network 80 EUR (ES) PSN Key SPAIN", "Eneba", "PlayStation Store", "Spain", "€80.00", "€67.97", "15%"]
     assert ["Tarjeta Nintendo eShop 50€", "Instant Gaming", "Nintendo eShop", "Europe", "€50.00", "€45.39", "9%"] in rows
@@ -391,7 +403,7 @@ def test_a_hundred_rows_fit_and_the_line_says_so(root) -> None:
 
     content = _open(_app(), "eshop_jp", **_any_discount("eshop_jp"))[f"{_ident('eshop_jp')}-content"]["children"]
 
-    assert _shown(content[0]) == ["120 titles on sale · best discount first, showing 100"]
+    assert _shown(content[0]) == ["120 títulos en oferta · los mayores descuentos primero, se muestran 100"]
     assert len(_rows(_of_type(content[1], "Table")[0])) == 100
 
 
@@ -399,9 +411,9 @@ def test_a_hundred_rows_fit_and_the_line_says_so(root) -> None:
 @pytest.mark.parametrize(
     ("key", "line", "shown"),
     [
-        ("eshop_jp", "1 of 3 titles on sale · at 50% off or more · best discount first", ["70%"]),  # only Overcooked! is at 50% or more
-        ("key_shops", "2 of 3 deals · at 70% off or more · best discount first", ["92%", "84%"]),
-        ("gift_cards", "4 of 8 gift cards under their face value · at 10% off or more · 3 de Europa ocultas · best discount first", ["15%", "15%", "15%", "13%"]),  # the cards of Spain at 10% or more
+        ("eshop_jp", "1 de 3 títulos en oferta · con 50 % de descuento o más · los mayores descuentos primero", ["70%"]),  # only Overcooked! is at 50% or more
+        ("key_shops", "2 de 3 ofertas · con 70 % de descuento o más · los mayores descuentos primero", ["92%", "84%"]),
+        ("gift_cards", "4 de 8 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · 3 de Europa ocultas · los mayores descuentos primero", ["15%", "15%", "15%", "13%"]),  # the cards of Spain at 10% or more
     ],
 )
 def test_each_subtab_opens_at_its_own_minimum_discount(root, key, line, shown) -> None:
@@ -412,7 +424,7 @@ def test_each_subtab_opens_at_its_own_minimum_discount(root, key, line, shown) -
     content = response[f"{ident}-content"]["children"]
     assert _shown(content[0]) == [line]
     table = _of_type(content[1], "Table")[0]
-    column = _shown(table["props"]["children"][0]).index("Discount")
+    column = _shown(table["props"]["children"][0]).index("Descuento")
     assert [row[column] for row in _rows(table)] == shown  # the best discount first, down to the default
     assert f"{ident}-min-discount" not in response  # the controller never writes a filter: the default is not pushed back
 
@@ -420,13 +432,13 @@ def test_each_subtab_opens_at_its_own_minimum_discount(root, key, line, shown) -
 def test_the_filter_can_be_lowered_to_any_discount_and_a_reload_starts_over(root) -> None:
     """The default is where the filter starts, not a floor: it stays where the user puts it, and a reload starts again at it."""
     app = _app()
-    for key, count in (("eshop_jp", "3 titles on sale"), ("key_shops", "3 deals"), ("gift_cards", "8 gift cards under their face value")):
+    for key, count in (("eshop_jp", "3 títulos en oferta"), ("key_shops", "3 ofertas"), ("gift_cards", "8 tarjetas regalo por debajo de su valor facial")):
         ident = _ident(key)
 
         response = _call(app, key, {BAR: TRACKER_TABS[key], **_any_discount(key), **_every_region(key)}, [f"{ident}-min-discount.value"], rendered=True)
 
         content = response[f"{ident}-content"]["children"]
-        assert _shown(content[0]) == [f"{count} · best discount first"]  # no "at N% off or more": the user asked for every row
+        assert _shown(content[0]) == [f"{count} · los mayores descuentos primero"]  # no "con N % de descuento o más": the user asked for every row
         assert f"{ident}-min-discount" not in response
         assert _by_id(games_tab.render_games_tab(), f"{ident}-min-discount")[0].value == DEFAULT_DISCOUNTS[key]  # the layout is built again on reload
     assert {key: tracker["default_discount"] for key, tracker in games_tab.GAME_TRACKERS.items()} == DEFAULT_DISCOUNTS  # and no callback moved a default
@@ -436,7 +448,7 @@ def test_the_minimum_discount_filter_narrows_the_table(root) -> None:
     response = _call(_app(), "key_shops", {BAR: "subtab-key-shops", f"{_ident('key_shops')}-min-discount": 90}, [f"{_ident('key_shops')}-min-discount.value"], rendered=True)
     content = response[f"{_ident('key_shops')}-content"]["children"]
 
-    assert _shown(content[0]) == ["1 of 3 deals · at 90% off or more · best discount first"]
+    assert _shown(content[0]) == ["1 de 3 ofertas · con 90 % de descuento o más · los mayores descuentos primero"]
     assert _rows(_of_type(content[1], "Table")[0]) == [["Syberia 2", "Instant Gaming", "PC & Mac", "Steam", "N/A", "€13.00", "€0.99", "92%", "2026-11-28"]]
 
 
@@ -444,7 +456,7 @@ def test_the_platform_filter_narrows_the_table(root) -> None:
     response = _call(_app(), "eshop_jp", {BAR: "subtab-eshop-jp", f"{_ident('eshop_jp')}-platform": "Nintendo Switch 2", **_any_discount("eshop_jp")}, [f"{_ident('eshop_jp')}-platform.value"], rendered=True)
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
 
-    assert _shown(content[0]) == ["1 of 3 titles on sale · on Nintendo Switch 2 · best discount first"]
+    assert _shown(content[0]) == ["1 de 3 títulos en oferta · en Nintendo Switch 2 · los mayores descuentos primero"]
     assert _rows(_of_type(content[1], "Table")[0]) == [["モンスターハンターワイルズ", "Nintendo Switch 2", "28,55 € (4.990 ¥)", "21,41 € (3.742 ¥)", "25%", "2027-01-07"]]
 
 
@@ -453,7 +465,7 @@ def test_both_filters_together_and_nothing_left(root) -> None:
     response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Nintendo eShop", f"{ident}-min-discount": 10, **_every_region("gift_cards")}, [f"{ident}-min-discount.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
 
-    assert _shown(content[0]) == ["2 of 8 gift cards under their face value · at 10% off or more · on Nintendo eShop · best discount first"]
+    assert _shown(content[0]) == ["2 de 8 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · en Nintendo eShop · los mayores descuentos primero"]
     assert _rows(_of_type(content[1], "Table")[0]) == [
         ["Tarjeta Nintendo eShop 100 EUR Key SPAIN", "Eneba", "Nintendo eShop", "Spain", "€100.00", "€84.99", "15%"],
         ["Tarjeta Nintendo eShop 15 EUR Key EUROPE", "Eneba", "Nintendo eShop", "Europe", "€15.00", "€13.49", "10%"],
@@ -461,8 +473,8 @@ def test_both_filters_together_and_nothing_left(root) -> None:
 
     response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Xbox Live", **_every_region("gift_cards")}, [f"{ident}-platform.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
-    assert _shown(content[0]) == ["0 of 8 gift cards under their face value · at 10% off or more · on Xbox Live · best discount first"]  # the discount it starts at
-    assert _shown(content[1]) == ["No row matches these filters."]  # the alert, not a table
+    assert _shown(content[0]) == ["0 de 8 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · en Xbox Live · los mayores descuentos primero"]  # the discount it starts at
+    assert _shown(content[1]) == ["Ninguna fila coincide con estos filtros."]  # the alert, not a table
     assert _of_type(content[1], "Table") == []
 
 
@@ -478,7 +490,7 @@ def test_the_gift_cards_open_on_spain_and_the_line_says_what_is_hidden(root) -> 
     response = _open(_app(), "gift_cards")
 
     line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
-    assert line == ["4 of 8 gift cards under their face value · at 10% off or more · 3 de Europa ocultas · best discount first"]
+    assert line == ["4 de 8 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · 3 de Europa ocultas · los mayores descuentos primero"]
     assert {row[3] for row in rows} == {"Spain"}  # the Region column: no card of Europe on screen
     assert f"{ident}-region" not in response  # the controller never writes a filter: the default is not pushed back
 
@@ -490,12 +502,12 @@ def test_europe_stays_one_pick_away_and_says_what_it_hides(root) -> None:
 
     response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "europe", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
     line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
-    assert line == ["3 of 8 gift cards under their face value · 5 de España ocultas · best discount first"]
+    assert line == ["3 de 8 tarjetas regalo por debajo de su valor facial · 5 de España ocultas · los mayores descuentos primero"]
     assert {row[3] for row in rows} == {"Europe"}
 
     response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "all", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
     line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
-    assert line == ["8 gift cards under their face value · best discount first"]  # every region: nothing hidden, nothing said
+    assert line == ["8 tarjetas regalo por debajo de su valor facial · los mayores descuentos primero"]  # every region: nothing hidden, nothing said
     assert {row[3] for row in rows} == {"Spain", "Europe"}
 
 
@@ -509,7 +521,7 @@ def test_one_hidden_card_and_a_card_of_another_region_are_counted_alike(root) ->
 
     line, rows = _gift_card_rows(_open(_app(), "gift_cards")[f"{ident}-content"]["children"])
 
-    assert line == ["4 of 7 gift cards under their face value · at 10% off or more · 1 de Europa oculta y 1 de otras regiones oculta · best discount first"]
+    assert line == ["4 de 7 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · 1 de Europa oculta y 1 de otras regiones oculta · los mayores descuentos primero"]
     assert {row[3] for row in rows} == {"Spain"}  # the global card, at 20% off, is hidden as well and counted
 
 
@@ -527,16 +539,16 @@ def test_a_file_that_cannot_be_read_says_so(root) -> None:
 
     response = _open(_app(), "gift_cards")
 
-    assert _shown(response[f"{ident}-content"]["children"]) == ["No gift card data currently available or failed to load."]
+    assert _shown(response[f"{ident}-content"]["children"]) == ["No se pudieron cargar los datos de tarjetas regalo, o no hay datos todavía."]
     assert response[f"{ident}-rendered"]["data"] is False  # the next visit asks again: the file may have come
     assert f"{ident}-platform" not in response
 
 
 # --- The key shops: one file per source, merged ---
 KEY_SHOP_NOTE = [  # the note when only Instant Gaming is there, as on a machine without either key
-    "On screen: Instant Gaming (the selection of the day). ",
-    "The discount is computed from the regular price and the sale price. ",
-    "Instant Gaming needs no key; Fanatical and IsThereAnyDeal appear once their keys are set.",
+    "En pantalla: Instant Gaming (la selección del día). ",
+    "El descuento se calcula a partir del precio normal y el de oferta. ",
+    "Instant Gaming no necesita clave; Fanatical e IsThereAnyDeal aparecen cuando se configuran sus claves.",
 ]
 
 
@@ -546,7 +558,7 @@ def test_the_deals_of_every_key_shop_source_share_one_table_sorted_by_discount(r
     response = _open(_app(), "key_shops", **_any_discount("key_shops"))
     content = response[f"{_ident('key_shops')}-content"]["children"]
 
-    assert _shown(content[0]) == ["8 deals · best discount first"]
+    assert _shown(content[0]) == ["8 ofertas · los mayores descuentos primero"]
     table = _of_type(content[1], "Table")[0]
     assert _rows(table) == [  # both sources, the best discount first: a deal at 12% off comes after one at 58%
         ["Cosmic Voyager Bundle", "Fanatical", "PC & Mac", "Steam", "N/A", "€29.99", "€1.99", "93%", "2026-12-01"],
@@ -559,7 +571,7 @@ def test_the_deals_of_every_key_shop_source_share_one_table_sorted_by_discount(r
         ["Football Manager 2023", "Fanatical", "PC", "Steam", "N/A", "€44.99", "€39.59", "12%", "2026-12-08"],
     ]
     assert _shown(content[2]) == [
-        "On screen: Instant Gaming (the selection of the day), Fanatical (the deals on trend). ",
+        "En pantalla: Instant Gaming (la selección del día), Fanatical (las ofertas en tendencia). ",
         KEY_SHOP_NOTE[1],
         KEY_SHOP_NOTE[2],
     ]
@@ -573,12 +585,12 @@ def test_the_filters_of_the_key_shops_reach_every_source(root) -> None:
 
     response = _open(_app(), "key_shops")  # the default: 70% off or more
     content = response[f"{ident}-content"]["children"]
-    assert _shown(content[0]) == ["5 of 8 deals · at 70% off or more · best discount first"]
+    assert _shown(content[0]) == ["5 de 8 ofertas · con 70 % de descuento o más · los mayores descuentos primero"]
     assert [row[1] for row in _rows(_of_type(content[1], "Table")[0])] == ["Fanatical", "Instant Gaming", "Instant Gaming", "Fanatical", "Fanatical"]
 
     response = _call(_app(), "key_shops", {BAR: "subtab-key-shops", f"{ident}-platform": "Nintendo Switch", **_any_discount("key_shops")}, [f"{ident}-platform.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
-    assert _shown(content[0]) == ["1 of 8 deals · on Nintendo Switch · best discount first"]
+    assert _shown(content[0]) == ["1 de 8 ofertas · en Nintendo Switch · los mayores descuentos primero"]
     assert [row[:2] for row in _rows(_of_type(content[1], "Table")[0])] == [["Puzzle Quest Collection", "Fanatical"]]
 
 
@@ -590,7 +602,7 @@ def test_the_deals_is_there_anydeal_compares_join_the_table_and_it_gets_the_cred
     response = _open(_app(), "key_shops", **_any_discount("key_shops"))
     content = response[f"{_ident('key_shops')}-content"]["children"]
 
-    assert _shown(content[0]) == ["13 deals · best discount first"]  # 3 of Instant Gaming, 5 of Fanatical, 5 of the stores IsThereAnyDeal compares
+    assert _shown(content[0]) == ["13 ofertas · los mayores descuentos primero"]  # 3 of Instant Gaming, 5 of Fanatical, 5 of the stores IsThereAnyDeal compares
     assert [tuple(row[i] for i in (0, 1, 7, 8)) for row in _rows(_of_type(content[1], "Table")[0])] == [  # title, shop, discount, ends
         ("Cosmic Voyager Bundle", "Fanatical", "93%", "2026-12-01"),
         ("Syberia 2", "Instant Gaming", "92%", "2026-11-28"),
@@ -607,10 +619,10 @@ def test_the_deals_is_there_anydeal_compares_join_the_table_and_it_gets_the_cred
         ("Football Manager 2023", "Fanatical", "12%", "2026-12-08"),
     ]
     assert _shown(content[2]) == [
-        "On screen: Instant Gaming (the selection of the day), Fanatical (the deals on trend), the stores IsThereAnyDeal compares. ",
+        "En pantalla: Instant Gaming (la selección del día), Fanatical (las ofertas en tendencia), las tiendas que compara IsThereAnyDeal. ",
         KEY_SHOP_NOTE[1],
         KEY_SHOP_NOTE[2],
-        " Prices compared by ",
+        " Precios comparados por ",
         "IsThereAnyDeal",
         ".",
     ]
@@ -627,8 +639,8 @@ def test_itad_alone_still_shows_the_subtab_and_the_credit(tmp_path, monkeypatch)
     assert "games-sub-tabs" in _ids(games_tab.render_games_tab())
     content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
 
-    assert _shown(content[0]) == ["5 deals · best discount first"]
-    assert _shown(content[2])[:1] == ["On screen: the stores IsThereAnyDeal compares. "]
+    assert _shown(content[0]) == ["5 ofertas · los mayores descuentos primero"]
+    assert _shown(content[2])[:1] == ["En pantalla: las tiendas que compara IsThereAnyDeal. "]
     assert _links(content[2]) == ["https://isthereanydeal.com"]
 
 
@@ -638,7 +650,7 @@ def test_a_source_without_its_key_is_not_missed(root, caplog) -> None:
         response = _open(_app(), "key_shops", **_any_discount("key_shops"))
     content = response[f"{_ident('key_shops')}-content"]["children"]
 
-    assert _shown(content[0]) == ["3 deals · best discount first"]
+    assert _shown(content[0]) == ["3 ofertas · los mayores descuentos primero"]
     assert {row[1] for row in _rows(_of_type(content[1], "Table")[0])} == {"Instant Gaming"}
     assert _shown(content[2]) == KEY_SHOP_NOTE
     assert "fanatical_deals.json" not in caplog.text  # not a word about a file that was never meant to be there
@@ -653,14 +665,14 @@ def test_a_source_file_that_cannot_be_read_is_left_out_while_the_others_are_show
     with caplog.at_level("ERROR"):
         content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
 
-    assert _shown(content[0]) == ["5 deals · best discount first"]  # what could be read is shown
+    assert _shown(content[0]) == ["5 ofertas · los mayores descuentos primero"]  # what could be read is shown
     assert {row[1] for row in _rows(_of_type(content[1], "Table")[0])} == {"Fanatical"}
     assert "key_shop_deals.json" in caplog.text  # and the file that could not says so
 
     (root / "key_shop_deals.json").write_text(json.dumps(RECORDS["key_shops"](), ensure_ascii=False), encoding="utf-8")
     (root / "fanatical_deals.json").write_text("{not json", encoding="utf-8")
     content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
-    assert _shown(content[0]) == ["3 deals · best discount first"]  # the other way round
+    assert _shown(content[0]) == ["3 ofertas · los mayores descuentos primero"]  # the other way round
 
 
 def test_when_no_key_shop_file_can_be_read_the_subtab_says_so(tmp_path, monkeypatch) -> None:
@@ -671,7 +683,7 @@ def test_when_no_key_shop_file_can_be_read_the_subtab_says_so(tmp_path, monkeypa
 
     response = _open(_app(), "key_shops")
 
-    assert _shown(response[f"{ident}-content"]["children"]) == ["No key shop data currently available or failed to load."]
+    assert _shown(response[f"{ident}-content"]["children"]) == ["No se pudieron cargar los datos de tiendas de claves, o no hay datos todavía."]
     assert response[f"{ident}-rendered"]["data"] is False
 
 
@@ -682,7 +694,7 @@ def test_an_empty_file_is_a_quiet_state_not_an_error(tmp_path, monkeypatch) -> N
 
     response = _open(_app(), "key_shops")
 
-    assert _shown(response[f"{ident}-content"]["children"]) == ["No key shop has a deal right now.", *games_tab.GAME_TRACKERS["key_shops"]["note"](pd.DataFrame())]
+    assert _shown(response[f"{ident}-content"]["children"]) == ["Ninguna tienda de claves tiene ofertas ahora mismo.", *games_tab.GAME_TRACKERS["key_shops"]["note"](pd.DataFrame())]
     assert response[f"{ident}-platform"]["options"] == []
     assert response[f"{ident}-rendered"]["data"] is True
 

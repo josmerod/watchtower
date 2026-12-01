@@ -50,7 +50,7 @@ def _render(module_name: str, function_name: str):
 
 EMPTY_STATE_MARKERS = ("No 4chan Data", "No game data", "All game data files are missing", "No videos", "wt-icon-video-off", "Could not load", "failed to load", "No data")
 # The same empty states in the tabs translated to Spanish (wave 7).
-EMPTY_STATE_MARKERS_ES = ("No se pudo cargar", "No se pudieron cargar")
+EMPTY_STATE_MARKERS_ES = ("No se pudo cargar", "No se pudieron cargar", "Faltan todos los archivos")
 
 
 @pytest.mark.parametrize("module_name,function_name,expected_fragments", RENDERERS, ids=[m for m, _, _ in RENDERERS])

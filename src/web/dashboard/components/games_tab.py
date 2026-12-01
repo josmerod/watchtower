@@ -79,7 +79,7 @@ DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 # repository keeps no price history of its own, and a flag a source states (Fanatical's "best-ever",
 # IsThereAnyDeal's "at its lowest price ever") is left out of the records rather than repeated.
 TRACKER_ROWS = 100  # the best discounts first
-_RATE_PUBLISHERS = {"ecb": "ECB"}
+_RATE_PUBLISHERS = {"ecb": "BCE"}  # as the note of the eShop JP subtab names the publisher of the rate, in Spanish
 
 
 def _spanish_number(amount: float, decimals: int = 2) -> str:
@@ -100,75 +100,82 @@ def _eshop_note(frame: pd.DataFrame) -> str:
 
     A file written before a rate was ever read, or while the rate API was down with none kept, holds yen only.
     """
-    text = "Prices in yen (¥) as the Japanese store lists them"
+    text = "Precios en yenes (¥) tal como los lista la tienda japonesa"
     rate, day = _frame_value(frame, "fx_rate"), _frame_value(frame, "fx_rate_date")
     if rate and day:
-        publisher = _RATE_PUBLISHERS.get(_frame_value(frame, "fx_rate_source"), "reference")
-        text += f", and in euros at the {publisher} reference rate of {day} (1 € = {_spanish_number(1 / float(rate))} ¥, Frankfurter)"
-    return text + ". A sale ends at midnight in Japan."
+        source = _frame_value(frame, "fx_rate_source")
+        # A publisher the tab does not know is still named, by its id; a file that names none gets no "del …"
+        publisher = _RATE_PUBLISHERS.get(source, str(source).strip().capitalize()) if source else ""
+        text += f", y en euros al tipo de referencia {f'del {publisher} ' if publisher else ''}del {day} (1 € = {_spanish_number(1 / float(rate))} ¥, Frankfurter)"
+    return text + ". Una oferta termina a medianoche en Japón."
 
 
-# How the note of the Key Shops subtab names the sources whose records are on screen, by the deal type each
+# How the note of the Tiendas de claves subtab names the sources whose records are on screen, by the deal type each
 # source writes. A source that needs a key the user has not set writes no file, so it is absent from the records.
-_KEY_SHOP_SOURCES = {"daily_deal": "Instant Gaming (the selection of the day)", "trending_deal": "Fanatical (the deals on trend)", "best_price": "the stores IsThereAnyDeal compares"}
+_KEY_SHOP_SOURCES = {"daily_deal": "Instant Gaming (la selección del día)", "trending_deal": "Fanatical (las ofertas en tendencia)", "best_price": "las tiendas que compara IsThereAnyDeal"}
 _ITAD_URL = "https://isthereanydeal.com"
 
 
 def _key_shops_note(frame: pd.DataFrame) -> list[Any]:
-    """The note of the Key Shops subtab: which sources are on screen, and which ones appear only with a key.
+    """The note of the Tiendas de claves subtab: which sources are on screen, and which ones appear only with a key.
 
     The sentence names the sources found in the records, so it never promises a shop whose file is not there.
     """
     kinds = set(frame["deal_type"].dropna().astype(str)) if "deal_type" in frame.columns else set()
     on_screen = [text for kind, text in _KEY_SHOP_SOURCES.items() if kind in kinds]
-    children: list[Any] = [f"On screen: {', '.join(on_screen)}. "] if on_screen else []
-    children.append("The discount is computed from the regular price and the sale price. ")
-    children.append("Instant Gaming needs no key; Fanatical and IsThereAnyDeal appear once their keys are set.")
+    children: list[Any] = [f"En pantalla: {', '.join(on_screen)}. "] if on_screen else []
+    children.append("El descuento se calcula a partir del precio normal y el de oferta. ")
+    children.append("Instant Gaming no necesita clave; Fanatical e IsThereAnyDeal aparecen cuando se configuran sus claves.")
     if "best_price" in kinds:
-        children += [" Prices compared by ", html.A("IsThereAnyDeal", href=_ITAD_URL, target="_blank"), "."]  # its terms ask for the credit
+        children += [" Precios comparados por ", html.A("IsThereAnyDeal", href=_ITAD_URL, target="_blank"), "."]  # its terms ask for the credit
     return children
 
 
+# ``name`` is what a message calls a tracker when its data could not be read, ``what`` what its counts line counts,
+# and ``columns`` the headers of its table: the tab's words, in Spanish. ``default_discount`` and ``default_region``
+# are documented above.
 GAME_TRACKERS: dict[str, dict[str, Any]] = {
     "eshop_jp": {
         "file": "eshop_jp_deals.json",
         "name": "eShop JP",
-        "what": "titles on sale",
-        "empty": "No title is on sale at the Japanese eShop right now.",
+        "what": "títulos en oferta",
+        "empty": "Ningún título está en oferta ahora mismo en la eShop japonesa.",
         "default_discount": 50,
         "note": _eshop_note,  # a function of the frame: the rate and its day are in the records
-        "columns": (("title", "Title"), ("platform", "Platform"), ("base_price", "Base price"), ("sale_price", "Sale price"), ("discount_pct", "Discount"), ("sale_end", "Ends")),
+        "columns": (("title", "Título"), ("platform", "Plataforma"), ("base_price", "Precio base"), ("sale_price", "Precio de oferta"), ("discount_pct", "Descuento"), ("sale_end", "Termina")),
     },
     "key_shops": {
         "file": "key_shop_deals.json",
         "more_files": ("fanatical_deals.json", "isthereanydeal_deals.json"),  # one file per source that needs a key: there only once the user opts in
-        "name": "key shop",
-        "what": "deals",
-        "empty": "No key shop has a deal right now.",
+        "name": "tiendas de claves",
+        "what": "ofertas",
+        "empty": "Ninguna tienda de claves tiene ofertas ahora mismo.",
         "default_discount": 70,
         "note": _key_shops_note,  # a function of the frame: which sources are in the records
+        # ``shop`` is the key shop that sells, ``store`` the store the key is redeemed on (Steam, EA App): two names
+        # so the two columns do not read alike
         "columns": (
-            ("title", "Title"),
-            ("shop", "Shop"),
-            ("platform", "Platform"),
-            ("store", "Store"),
-            ("region", "Region"),
-            ("base_price", "Base price"),
-            ("sale_price", "Sale price"),
-            ("discount_pct", "Discount"),
-            ("sale_end", "Ends"),
+            ("title", "Título"),
+            ("shop", "Tienda"),
+            ("platform", "Plataforma"),
+            ("store", "Canjear en"),
+            ("region", "Región"),
+            ("base_price", "Precio base"),
+            ("sale_price", "Precio de oferta"),
+            ("discount_pct", "Descuento"),
+            ("sale_end", "Termina"),
         ),
     },
     "gift_cards": {
         "file": "gift_card_deals.json",
-        "name": "gift card",
-        "what": "gift cards under their face value",
-        "empty": "No gift card is under its face value right now.",
+        "name": "tarjetas regalo",
+        "what": "tarjetas regalo por debajo de su valor facial",
+        "empty": "Ninguna tarjeta regalo está por debajo de su valor facial ahora mismo.",
         "default_discount": 10,
         "regions": (("España", "spain"), ("Europa", "europe")),  # its region filter offers these two and every region
         "default_region": "spain",
-        "note": "The base price of a gift card is what it is worth. Check that the region of a card matches your account before buying it.",
-        "columns": (("title", "Card"), ("shop", "Shop"), ("platform", "Platform"), ("region", "Region"), ("base_price", "Face value"), ("sale_price", "Price"), ("discount_pct", "Discount")),
+        "note": "El precio base de una tarjeta regalo es lo que vale. Comprueba que la región de la tarjeta sea la de tu cuenta antes de comprarla.",
+        "columns": (("title", "Tarjeta"), ("shop", "Tienda"), ("platform", "Plataforma"), ("region", "Región"), ("base_price", "Valor facial"), ("sale_price", "Precio"), ("discount_pct", "Descuento")),
     },
 }
 for _key, _tracker in GAME_TRACKERS.items():
@@ -374,7 +381,7 @@ def load_bundles_data():
     file_paths_with_store = [
         (
             get_data_path("games", "bundles.json"),
-            "Various/Mixed",  # Default store if not specified in data
+            "Varios",  # Default store if not specified in data: the tab's word, so it is Spanish
             "EUR",  # IsThereAnyDeal serves the ES/EUR feed
         ),
         (get_data_path("games", "humblebundles.json"), "Humble Bundle", "USD"),
@@ -663,11 +670,12 @@ def _bundle_price(row) -> str:
     return words if words and words.lower() not in {"none", "nan", "n/a"} else "N/A"
 
 
-def _quiet_source_note(frame, date_col: str, what: str, now=None):
+def _quiet_source_note(frame, date_col: str, subject: str, now=None):
     """A line for above a table when the source's newest item is two days old or more.
 
     The deals of July 2026 were shown as current for four months: every row carried its own date, nothing said
     that the source had gone quiet. ``None`` while the newest item is recent or no item is dated.
+    ``subject`` names the newest item in Spanish, with its article ("El pack más reciente").
     """
     if frame.empty or date_col not in frame.columns:
         return None
@@ -678,13 +686,13 @@ def _quiet_source_note(frame, date_col: str, what: str, now=None):
     if age_days < 2:
         return None
     shown = newest.tz_convert(ZoneInfo("Europe/Madrid")).strftime("%Y-%m-%d")
-    return html.Div(f"⚠ Newest {what} is from {shown} ({age_days} days ago): the source has gone quiet.", className="text-warning small mt-3 mb-0")
+    return html.Div(f"⚠ {subject} es del {shown} (hace {age_days} días): la fuente lleva tiempo sin novedades.", className="text-warning small mt-3 mb-0")
 
 
 def render_bundles_sub_tab(df, now=None):
     if not DATA_LOADED_SUCCESSFULLY.get("bundles", False) or df.empty:
         return dbc.Alert(
-            "No game bundles data currently available or failed to load.",
+            "Sin datos de packs todavía o no se pudieron cargar.",
             color="info",
             className="mt-3 alert-info",
         )
@@ -693,11 +701,11 @@ def render_bundles_sub_tab(df, now=None):
         html.Thead(
             html.Tr(
                 [
-                    html.Th("Title"),
-                    html.Th("Store"),
-                    html.Th("Price"),
-                    html.Th("Games Count"),
-                    html.Th("Expiry Date"),
+                    html.Th("Título"),
+                    html.Th("Tienda"),
+                    html.Th("Precio"),
+                    html.Th("Nº de juegos"),
+                    html.Th("Caduca"),
                 ]
             )
         )
@@ -735,14 +743,14 @@ def render_bundles_sub_tab(df, now=None):
     )
     # IsThereAnyDeal dates its bundles by publication (Humble's rows have no such date): the note is about that source
     euro_rows = df[df["currency"] == "EUR"] if "currency" in df.columns else df
-    note = _quiet_source_note(euro_rows, "published_date", "bundle", now)
+    note = _quiet_source_note(euro_rows, "published_date", "El pack más reciente", now)
     return [note, table] if note is not None else table
 
 
 def render_deals_sub_tab(df, now=None):
     if not DATA_LOADED_SUCCESSFULLY.get("deals", False) or df.empty:
         return dbc.Alert(
-            "No game deals data currently available or failed to load.",
+            "Sin datos de ofertas todavía o no se pudieron cargar.",
             color="info",
             className="mt-3 alert-info",
         )
@@ -751,12 +759,12 @@ def render_deals_sub_tab(df, now=None):
         html.Thead(
             html.Tr(
                 [
-                    html.Th("Title"),
-                    html.Th("Store"),
-                    html.Th("New Price"),
-                    html.Th("Old Price"),
-                    html.Th("Discount"),
-                    html.Th("Published"),
+                    html.Th("Título"),
+                    html.Th("Tienda"),
+                    html.Th("Precio nuevo"),
+                    html.Th("Precio anterior"),
+                    html.Th("Descuento"),
+                    html.Th("Publicado"),
                 ]
             )
         )
@@ -793,15 +801,15 @@ def render_deals_sub_tab(df, now=None):
         color="dark",
         className="table-responsive mt-3",
     )
-    note = _quiet_source_note(df, "published_date", "deal", now)
+    note = _quiet_source_note(df, "published_date", "La oferta más reciente", now)
     return [note, table] if note is not None else table
 
 
 def render_giveaways_sub_tab(df):
     if not DATA_LOADED_SUCCESSFULLY.get("giveaways", False):
-        return dbc.Alert("Could not read the giveaways.", color="info", className="mt-3 alert-info")
+        return dbc.Alert("No se pudieron leer los juegos gratis.", color="info", className="mt-3 alert-info")
     if df.empty:
-        return dbc.Alert("No free game to claim right now.", color="info", className="mt-3 alert-info")
+        return dbc.Alert("No hay ningún juego gratis para reclamar ahora mismo.", color="info", className="mt-3 alert-info")
 
     rows = [
         html.Tr(
@@ -813,7 +821,7 @@ def render_giveaways_sub_tab(df):
         for row in df.head(50).to_dict("records")
     ]
     return dbc.Table(
-        [html.Thead(html.Tr([html.Th("Game"), html.Th("Expires")])), html.Tbody(rows)],
+        [html.Thead(html.Tr([html.Th("Juego"), html.Th("Vence")])), html.Tbody(rows)],
         bordered=True,
         hover=True,
         responsive=True,
@@ -827,7 +835,7 @@ def render_giveaways_sub_tab(df):
 def render_trending_sub_tab(df):
     if not DATA_LOADED_SUCCESSFULLY.get("trending", False) or df.empty:
         return dbc.Alert(
-            "No trending Itch.io data currently available or failed to load.",
+            "Sin datos de tendencias de Itch.io todavía o no se pudieron cargar.",
             color="info",
             className="mt-3 alert-info",
         )
@@ -836,9 +844,9 @@ def render_trending_sub_tab(df):
         html.Thead(
             html.Tr(
                 [
-                    html.Th("Title"),
-                    html.Th("Author"),
-                    html.Th("Price"),
+                    html.Th("Título"),
+                    html.Th("Autor"),
+                    html.Th("Precio"),
                     # No reliable date for trending games, so not included
                 ]
             )
@@ -846,7 +854,7 @@ def render_trending_sub_tab(df):
     ]
     table_body_rows = []
     for row in df.head(50).to_dict("records"):
-        price_display = "Free" if row.get("price_numeric", -1) == 0.0 else (f"${row.get('price_numeric', 0.0):.2f}" if pd.notna(row.get("price_numeric")) else "N/A")
+        price_display = "Gratis" if row.get("price_numeric", -1) == 0.0 else (f"${row.get('price_numeric', 0.0):.2f}" if pd.notna(row.get("price_numeric")) else "N/A")
         table_body_rows.append(
             html.Tr(
                 [
@@ -889,14 +897,14 @@ def render_tracker_sub_tab(key: str) -> list:
         dbc.Col(
             dcc.Dropdown(
                 id=f"{ident}-min-discount",
-                options=[{"label": "Any discount", "value": 0}] + [{"label": f"{percent}% off or more", "value": percent} for percent in _TRACKER_DISCOUNTS],
+                options=[{"label": "Cualquier descuento", "value": 0}] + [{"label": f"{percent} % de descuento o más", "value": percent} for percent in _TRACKER_DISCOUNTS],
                 value=tracker["default_discount"],  # where the filter starts; nothing writes this value afterwards
                 clearable=False,
             ),
             md=3,
             className="mb-2",
         ),
-        dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Every platform", clearable=True), md=3, className="mb-2"),
+        dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Todas las plataformas", clearable=True), md=3, className="mb-2"),
     ]
     if "regions" in tracker:  # only the gift cards: a card is worth something to an account of its own region
         filters.append(
@@ -913,7 +921,7 @@ def render_tracker_sub_tab(key: str) -> list:
         )
     return [
         dbc.Row(filters, className="mt-3 mb-3"),
-        html.Div(id=f"{ident}-content", children=html.P("Loading…", className="text-muted mt-3 mb-0")),
+        html.Div(id=f"{ident}-content", children=html.P("Cargando…", className="text-muted mt-3 mb-0")),
         # Set by the controller: it tells a later visit that the table on screen is the one the filters ask for
         dcc.Store(id=f"{ident}-rendered", data=False),
     ]
@@ -1024,17 +1032,17 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
     if frame.empty:
         return [dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note_paragraph]
     rows = _filter_tracker(frame, min_discount, platform, region)
-    context = [f"{len(rows)} of {len(frame)} {tracker['what']}" if len(rows) != len(frame) else f"{len(frame)} {tracker['what']}"]
+    context = [f"{len(rows)} de {len(frame)} {tracker['what']}" if len(rows) != len(frame) else f"{len(frame)} {tracker['what']}"]
     if min_discount:
-        context.append(f"at {int(min_discount)}% off or more")
+        context.append(f"con {int(min_discount)} % de descuento o más")
     if platform:
-        context.append(f"on {platform}")
+        context.append(f"en {platform}")
     if "regions" in tracker:
         context += _hidden_by_region(frame, tracker["regions"], region)  # the line says what the region filter hides
-    context.append("best discount first" + (f", showing {TRACKER_ROWS}" if len(rows) > TRACKER_ROWS else ""))
+    context.append("los mayores descuentos primero" + (f", se muestran {TRACKER_ROWS}" if len(rows) > TRACKER_ROWS else ""))
     line = html.P(" · ".join(context), className="text-muted small mt-3 mb-0")
     if rows.empty:
-        return [line, dbc.Alert("No row matches these filters.", color="info", className="mt-3 alert-info"), note_paragraph]
+        return [line, dbc.Alert("Ninguna fila coincide con estos filtros.", color="info", className="mt-3 alert-info"), note_paragraph]
     columns = tracker["columns"]
     table = dbc.Table(
         [
@@ -1066,7 +1074,7 @@ def _tracker_controller(key: str):
         frame = _tracker_frame(key)
         if frame is None:
             # Not marked as rendered: the next visit asks again, and shows the table once the file is there
-            return dbc.Alert(f"No {tracker['name']} data currently available or failed to load.", color="info", className="mt-3 alert-info"), dash.no_update, False
+            return dbc.Alert(f"No se pudieron cargar los datos de {tracker['name']}, o no hay datos todavía.", color="info", className="mt-3 alert-info"), dash.no_update, False
         platforms = frame["platform"].value_counts().index.tolist() if "platform" in frame.columns else []
         options = [{"label": str(name), "value": str(name)} for name in platforms]  # the most frequent first
         return render_tracker_content(key, frame, min_discount, platform, region), options, True
@@ -1132,7 +1140,7 @@ def render_games_tab():
                     [
                         html.H3("Games", className="mb-3"),
                         dbc.Alert(
-                            "All game data files are missing. Please run the corresponding ETLs.",
+                            "Faltan todos los archivos de datos de juegos. Ejecuta los ETL correspondientes.",
                             color="danger",
                             className="alert-danger",
                         ),
@@ -1142,7 +1150,7 @@ def render_games_tab():
                 [
                     html.H3("Games", className="mb-3"),
                     dbc.Alert(
-                        "Could not load game data or no data is available. Check the console for more details.",
+                        "No se pudieron cargar los datos de juegos o no hay datos. Revisa la consola para más detalles.",
                         color="warning",
                         className="alert-warning",
                     ),
@@ -1151,6 +1159,8 @@ def render_games_tab():
 
     return html.Div(
         [
+            # "Games" is the main tab's name, the one the user chose (T-248); the subtabs are Spanish, and a name that
+            # is a source's proper name stays (Nintendo eShop JP, Itch.io)
             html.H3("Games", className="mb-3"),
             dbc.Tabs(
                 id="games-sub-tabs",
@@ -1158,29 +1168,29 @@ def render_games_tab():
                 active_tab="subtab-deals",
                 children=[
                     dbc.Tab(
-                        label="💰 Deals",
+                        label="💰 Ofertas",
                         tab_id="subtab-deals",
                         children=render_deals_sub_tab(ALL_GAMES_DATA["deals"]),
                     ),
                     dbc.Tab(
-                        label="🎁 Giveaways",
+                        label="🎁 Juegos gratis",
                         tab_id="subtab-giveaways",
                         children=render_giveaways_sub_tab(ALL_GAMES_DATA["giveaways"]),
                     ),
                     dbc.Tab(
-                        label="📦 Bundles",
+                        label="📦 Packs",
                         tab_id="subtab-bundles",
                         children=render_bundles_sub_tab(ALL_GAMES_DATA["bundles"]),
                     ),
                     dbc.Tab(
-                        label="🔥 Itch.io Trending",
+                        label="🔥 Tendencias de Itch.io",
                         tab_id="subtab-trending",
                         children=render_trending_sub_tab(ALL_GAMES_DATA["trending"]),
                     ),
                     # The trackers are shells here; register_games_callbacks fills them when they are opened
                     dbc.Tab(label="Nintendo eShop JP", tab_id="subtab-eshop-jp", children=render_tracker_sub_tab("eshop_jp")),
-                    dbc.Tab(label="Key Shops", tab_id="subtab-key-shops", children=render_tracker_sub_tab("key_shops")),
-                    dbc.Tab(label="Gift Cards", tab_id="subtab-gift-cards", children=render_tracker_sub_tab("gift_cards")),
+                    dbc.Tab(label="Tiendas de claves", tab_id="subtab-key-shops", children=render_tracker_sub_tab("key_shops")),
+                    dbc.Tab(label="Tarjetas regalo", tab_id="subtab-gift-cards", children=render_tracker_sub_tab("gift_cards")),
                 ],
             ),
         ]
