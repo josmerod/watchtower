@@ -131,7 +131,7 @@ def build_freshness_rule(record: dict[str, Any], now: float | None = None) -> di
 
     Returns:
         Rule dict with a stable id, severity mapped from the freshness status,
-        and a Spanish message: ``Fuente {label} sin datos desde {timestamp} ({hours}h)``.
+        and a Spanish message: ``Fuente {label} sin datos desde {timestamp} ({hours} h)``.
         The name is the card title in the Notifications tab (T-248).
     """
     now = time.time() if now is None else now
@@ -141,7 +141,7 @@ def build_freshness_rule(record: dict[str, Any], now: float | None = None) -> di
         message = f"Fuente {name} sin datos (archivo ausente)"
     else:
         last_data_at = datetime.fromtimestamp(now - age_hours * 3600, tz=timezone.utc)
-        message = f"Fuente {name} sin datos desde {last_data_at:%Y-%m-%d %H:%M} UTC ({age_hours:g}h)"
+        message = f"Fuente {name} sin datos desde {last_data_at:%Y-%m-%d %H:%M} UTC ({age_hours:g} h)"
     return {
         "id": freshness_rule_id(str(record["key"])),
         "name": f"Frescura: {name}",

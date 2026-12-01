@@ -48,12 +48,12 @@ class TestBuildFreshnessRule:
         assert rule["severity"] == "medium"
         assert rule["active"] is True
         expected_since = datetime.fromtimestamp(NOW - 30 * 3600, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
-        assert rule["description"] == f"Fuente Test sin datos desde {expected_since} UTC (30h)"
+        assert rule["description"] == f"Fuente Test sin datos desde {expected_since} UTC (30 h)"
 
     def test_critical_rule_is_high(self):
         rule = build_freshness_rule(_record(status="critical", age_hours=200.0), now=NOW)
         assert rule["severity"] == "high"
-        assert rule["description"].endswith("(200h)")
+        assert rule["description"].endswith("(200 h)")
 
     def test_missing_file_rule(self):
         rule = build_freshness_rule(_record(status="critical", age_hours=None, exists=False), now=NOW)
@@ -98,7 +98,7 @@ class TestUpsertRule:
         after = load_rules(f)
         assert len(after) == 1
         assert after[0]["created_at"] == before["created_at"]
-        assert after[0]["description"].endswith("(31h)")
+        assert after[0]["description"].endswith("(31 h)")
 
     def test_upsert_never_duplicates_and_keeps_manual_rules(self, tmp_path: Path):
         f = tmp_path / "rules.json"

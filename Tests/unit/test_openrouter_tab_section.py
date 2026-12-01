@@ -192,12 +192,51 @@ class TestRenderBenchmarksTab:
 # --- The tab's words are Spanish (T-248) ---
 SPANISH_SOURCES = ["🌐 Ranking comunitario", "🧪 LiveBench", "🆕 Modelos nuevos", "🏆 BridgeBench.ai", "📊 Artificial Analysis"]
 SPANISH_HEADERS = {
-    "#", "Modelo", "Organización", "Licencia", "Proveedor", "Entrada $/M tok", "Salida $/M tok", "Ctx. máx.", "Modalidades",
-    "General", "Razonamiento", "Programación", "Programación agéntica", "Coste / tarea",
-    "Calidad", "Vibe", "Cob.", "Seg.", "Depur.", "Refac.", "Aluc.", "Razon.", "UI", "BS", "Veloc.", "Puntuación",
-    "Creador", "Tipo", "Inteligencia", "Matemáticas", "MMLU-Pro", "GPQA", "Precio entrada", "Precio salida", "Velocidad", "TTFT",
-    "ELO de la arena", "Votos", "Puesto en calidad", "Puesto en alineación",
-    "ID", "Contexto", "$/Mtok entrada", "$/Mtok salida", "Fecha", "MT-bench", "MMLU",
+    "#",
+    "Modelo",
+    "Organización",
+    "Licencia",
+    "Proveedor",
+    "Entrada $/M tok",
+    "Salida $/M tok",
+    "Ctx. máx.",
+    "Modalidades",
+    "General",
+    "Razonamiento",
+    "Programación",
+    "Programación agéntica",
+    "Coste / tarea",
+    "Seg.",
+    "Razon.",
+    "Front End",
+    "Back End",
+    "1 intento",
+    "Confianza",
+    "Efic.",
+    "Veloc.",
+    "Coste",
+    "Puntuación",
+    "Creador",
+    "Tipo",
+    "Inteligencia",
+    "Matemáticas",
+    "MMLU-Pro",
+    "GPQA",
+    "Precio entrada",
+    "Precio salida",
+    "Velocidad",
+    "TTFT",
+    "ELO de la arena",
+    "Votos",
+    "Puesto en calidad",
+    "Puesto en alineación",
+    "ID",
+    "Contexto",
+    "$/Mtok entrada",
+    "$/Mtok salida",
+    "Fecha",
+    "MT-bench",
+    "MMLU",
 }
 
 
@@ -247,8 +286,17 @@ class TestTheTabSpeaksSpanish:
             assert spanish in " ".join(_texts(llm)), spanish
         dropdowns = [node for node in _nodes(llm) if type(node).__name__ == "Dropdown"]
         assert [option["label"] for dropdown in dropdowns for option in dropdown.options] == [
-            "Todos los modelos", "Pesos abiertos", "Propietarios",
-            "Inteligencia", "Programación", "Matemáticas", "MMLU-Pro", "Precio de entrada ($/1M)", "Precio de salida ($/1M)", "Velocidad (tokens/s)", "Nombre",
+            "Todos los modelos",
+            "Pesos abiertos",
+            "Propietarios",
+            "Inteligencia",
+            "Programación",
+            "Matemáticas",
+            "MMLU-Pro",
+            "Precio de entrada ($/1M)",
+            "Precio de salida ($/1M)",
+            "Velocidad (tokens/s)",
+            "Nombre",
         ]
         assert "🎨 Arena de modelos de imagen" in " ".join(_texts(image)) and "Líder de la arena" in " ".join(_texts(image))
         with patch.object(tab, "_load_aa_data", return_value=([], {})):
@@ -259,37 +307,93 @@ class TestTheTabSpeaksSpanish:
         assert "Arena de modelos de imagen: sin datos" in image_no_data
 
     def test_the_bridgebench_tables(self):
-        for key in ("quality", "coverage", "security", "debugging", "refactoring", "hallucination", "reasoning", "speed", "score", "model"):
-            assert tab.COLUMN_LABELS[key] not in {"Quality", "Cov", "Sec", "Debug", "Refac", "Hall", "Reason", "Speed", "Score", "Model"}
-        assert {tab.COLUMN_LABELS[key] for key in ("vibe", "ui", "bs", "rank")} == {"Vibe", "UI", "BS", "#"}  # the source's own metric names
-        assert [config["label"] for config in tab.BENCHMARK_CATEGORIES.values()] == ["🏆 General", "🔒 Seguridad", "🐛 Depuración", "♻️ Refactorización", "🎭 Alucinaciones", "🧠 Razonamiento"]
-        assert all(config["description"].isascii() is False for config in tab.BENCHMARK_CATEGORIES.values())  # every description has its ñ, á or ó: none is English
-        rows = [{"rank": 1, "model": "Model A", "quality": 90.5, "vibe": 80, "coverage": "70%", "security": 60, "debugging": 55, "refactoring": 50, "hallucination": 40, "reasoning": 30, "ui": 20, "speed": "1.2x"}, {"rank": 4, "model": "Model B", "quality": 10.0}]
-        assert _headers(tab._build_table(rows, "overall")) == ["#", "Modelo", "Calidad", "Vibe", "Cob.", "Seg.", "Depur.", "Refac.", "Aluc.", "Razon.", "UI", "Veloc."]  # the overall table has no BS column
+        """V3 (T-047): the overall table carries the global score and the nine axes; two category rankings remain; no V2 column is left."""
+        for key in ("overall", "reasoning", "security", "trustworthiness", "efficiency", "speed", "cost", "score", "model"):
+            assert tab.COLUMN_LABELS[key] not in {"Overall", "Reason", "Sec", "Trust", "Effic", "Speed", "Cost", "Score", "Model"}
+        assert {tab.COLUMN_LABELS[key] for key in ("frontend", "backend", "rank")} == {"Front End", "Back End", "#"}  # the source's own axis names
+        assert not {"quality", "vibe", "coverage", "debugging", "refactoring", "hallucination", "ui", "bs"} & set(tab.COLUMN_LABELS)  # V2 went with its page
+        assert [config["label"] for config in tab.BENCHMARK_CATEGORIES.values()] == ["🏆 General", "🔒 Seguridad", "🧠 Razonamiento"]
+        assert all(config["description"].isascii() is False for config in tab.BENCHMARK_CATEGORIES.values())  # every description carries a Spanish accent: none was left in English
+        rows = [
+            {
+                "rank": 1,
+                "model": "Model A",
+                "overall": 760,
+                "reasoning": 920,
+                "frontend": 700,
+                "backend": 650,
+                "one_shot": 610,
+                "security": 650,
+                "trustworthiness": 720,
+                "efficiency": 590,
+                "speed": 380,
+                "cost": 440,
+            },
+            {
+                "rank": 4,
+                "model": "Model B",
+                "overall": 647,
+                "reasoning": 880,
+                "frontend": 500,
+                "backend": 480,
+                "one_shot": 450,
+                "security": 200,
+                "trustworthiness": 400,
+                "efficiency": 300,
+                "speed": 260,
+                "cost": 580,
+            },
+        ]
+        assert _headers(tab._build_table(rows, "overall")) == ["#", "Modelo", "General", "Razon.", "Front End", "Back End", "1 intento", "Seg.", "Confianza", "Efic.", "Veloc.", "Coste"]
         assert _headers(tab._build_table(rows, "security")) == ["#", "Modelo", "Puntuación"]
         assert _texts(tab._build_table([], "security")) == ["Sin datos."]
+        # the colour is relative to the column: the best of it green, the worst red, whatever the scale of the site
+        # the colour is relative to the column, and it is a class: the sheets paint every cell one colour with !important, so an inline colour never showed
+        assert [tab._score_cell(v, True, (647, 760)).className for v in ("760", "728", "693", "647")] == ["wt-score wt-score-top", "wt-score wt-score-high", "wt-score wt-score-mid", "wt-score wt-score-low"]
+        assert getattr(tab._score_cell("760", True), "className", None) is None and tab._score_cell("760", True).style == {"textAlign": "center"}  # without a scale, printed as it is
         with patch.object(tab, "_load_benchmark_category", return_value=[]):
             missing = " ".join(_texts(tab._build_category_tab("security")))
         assert "🔒 Seguridad: sin datos" in missing and "Ejecuta el ETL para generarlo" in missing
 
     def test_the_bridgebench_section(self):
-        rows = [{"rank": 1, "model": "Model A", "quality": 90.5, "vibe": 70}, {"rank": 2, "model": "Model B", "quality": 80.0, "vibe": 95}]
+        rows = [{"rank": 1, "model": "Model A", "overall": 760, "frontend": 700}, {"rank": 2, "model": "Model B", "overall": 728, "frontend": 800}]
         with patch.object(tab, "_load_benchmark_category", return_value=rows):
             section = tab._render_bridgebench_section()
         text = " ".join(_texts(section))
-        for spanish in ("🏆 Benchmarks de programación con IA", "Modelos clasificados", "Líder en calidad", "Líder en vibe", "Fuente", "Benchmarks de programación con IA", "90.5 pts", "95 pts"):
+        for spanish in ("🏆 Benchmarks de programación con IA", "Modelos clasificados", "Líder general", "Líder en Front End", "Fuente", "Benchmarks de programación con IA", "760 pts", "800 pts"):
             assert spanish in text, spanish
-        assert [node.label for node in next(node for node in _nodes(section) if getattr(node, "id", None) == "benchmark-category-tabs").children] == ["🏆 General", "🔒 Seguridad", "🐛 Depuración", "♻️ Refactorización", "🎭 Alucinaciones", "🧠 Razonamiento"]
+        assert [node.label for node in next(node for node in _nodes(section) if getattr(node, "id", None) == "benchmark-category-tabs").children] == ["🏆 General", "🔒 Seguridad", "🧠 Razonamiento"]
 
     def test_the_community_leaderboard(self):
-        data = {"scores": [{"rank": 1, "model": "Model A", "mt_bench": 9.1, "mmlu": 80.0, "organization": "Org", "license": "MIT"}], "pricing": [{"model": "Model A", "provider": "P", "input_cents_per_million_tokens": 100, "output_cents_per_million_tokens": 200, "max_input_tokens": 4096, "input_modalities": ["text"]}], "fetched_at": "2026-12-01T10:00:00+00:00", "scores_source_file": "llm_leaderboard_scores.csv"}
+        data = {
+            "scores": [{"rank": 1, "model": "Model A", "mt_bench": 9.1, "mmlu": 80.0, "organization": "Org", "license": "MIT"}],
+            "pricing": [{"model": "Model A", "provider": "P", "input_cents_per_million_tokens": 100, "output_cents_per_million_tokens": 200, "max_input_tokens": 4096, "input_modalities": ["text"]}],
+            "fetched_at": "2026-12-01T10:00:00+00:00",
+            "scores_source_file": "llm_leaderboard_scores.csv",
+        }
         with patch.object(tab, "_load_community_leaderboard", return_value=data):
             section = tab._render_community_leaderboard_section()
         text = " ".join(_texts(section))
-        for spanish in ("🌐 Ranking comunitario de LLM", "Puntuaciones de LMArena", "Última actualización: 2026-12-01", "Modelos con puntuación", "Modelos con precio", "Copia de las puntuaciones", "Organización", "Licencia", "Entrada $/M tok", "Salida $/M tok", "Ctx. máx.", "Modalidades"):
+        for spanish in (
+            "🌐 Ranking comunitario de LLM",
+            "Puntuaciones de LMArena",
+            "Última actualización: 2026-12-01",
+            "Modelos con puntuación",
+            "Modelos con precio",
+            "Copia de las puntuaciones",
+            "Organización",
+            "Licencia",
+            "Entrada $/M tok",
+            "Salida $/M tok",
+            "Ctx. máx.",
+            "Modalidades",
+        ):
             assert spanish in text, spanish
         # The names of the two subtabs are props of the tab components, not text of the tree.
-        assert [node.label for node in next(node for node in _nodes(section) if getattr(node, "id", None) == "community-leaderboard-tabs").children] == ["🏆 Puntuaciones MT-bench / MMLU", "💵 Precios por proveedor"]
+        assert [node.label for node in next(node for node in _nodes(section) if getattr(node, "id", None) == "community-leaderboard-tabs").children] == [
+            "🏆 Puntuaciones MT-bench / MMLU",
+            "💵 Precios por proveedor",
+        ]
         with patch.object(tab, "_load_community_leaderboard", return_value={}):
             no_data = " ".join(_texts(tab._render_community_leaderboard_section()))
         assert "Aún no hay datos de benchmarks" in no_data and "Ejecuta el ETL para rellenarlo" in no_data
@@ -323,7 +427,9 @@ class TestTheTabSpeaksSpanish:
         tmp_path.joinpath("benchmarks").mkdir()
         livebench = {"release": "2026-06-25", "models": [{"rank": 1, "model": "Model A", "overall": 83.0}]}
         tmp_path.joinpath("benchmarks", "livebench_latest.json").write_text(json_module.dumps(livebench), encoding="utf-8")
-        tmp_path.joinpath("benchmarks", "bridgebench_overall.json").write_text(json_module.dumps({"fetched_at": "2026-08-28T00:00:00+00:00", "models": [{"rank": 1, "model": "Model A", "score": 90.5}]}), encoding="utf-8")
+        tmp_path.joinpath("benchmarks", "bridgebench_overall.json").write_text(
+            json_module.dumps({"fetched_at": "2026-08-28T00:00:00+00:00", "models": [{"rank": 1, "model": "Model A", "score": 90.5}]}), encoding="utf-8"
+        )
         tmp_path.joinpath("benchmarks", "openrouter_models_latest.json").write_text(json_module.dumps(FIXTURE_NEW_MODELS), encoding="utf-8")
         assert tab._load_livebench()["release"] == "2026-06-25"
         assert tab._load_benchmark_category("overall") == [{"rank": 1, "model": "Model A", "score": 90.5}]

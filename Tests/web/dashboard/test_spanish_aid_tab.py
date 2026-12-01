@@ -129,7 +129,7 @@ LOAD = tab.load_aid_records  # before the autouse fixture stands in for it
 
 
 def _status() -> dict[str, dict]:
-    """How ``load_aid_records`` reports the seven files when only ``WITH_DATA`` have records."""
+    """How ``load_aid_records`` reports the eight files when only ``WITH_DATA`` have records."""
     return {
         key: {
             "name": entry["name"],
@@ -345,7 +345,7 @@ def test_the_default_view_lists_the_open_calls_first_and_the_grants_after() -> N
 
 
 def test_the_stat_cards_count_over_every_record() -> None:
-    assert _cards(tab.render_spanish_public_aid_tab()) == [("4", "Convocatorias abiertas"), ("4", "Subvenciones concedidas"), ("202.400,76 €", "Importe concedido"), ("3 de 7", "Portales con datos")]
+    assert _cards(tab.render_spanish_public_aid_tab()) == [("4", "Convocatorias abiertas"), ("4", "Subvenciones concedidas"), ("202.400,76 €", "Importe concedido"), ("3 de 8", "Portales con datos")]
 
 
 @pytest.mark.parametrize(

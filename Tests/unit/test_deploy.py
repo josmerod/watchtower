@@ -799,6 +799,16 @@ def test_the_abtorrents_feed_address_is_forwarded():
     assert "ABTORRENTS_RSS_URL" in _env_example_names()  # and .env.example tells the user which name to fill in
 
 
+def test_the_reddit_app_and_the_openalex_key_are_forwarded():
+    """T-260 and T-259: the Reddit ETLs read the JSON API only with the user's script app and OpenAlex sends the user's key; both are the user's to opt into."""
+    names = {"REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET", "REDDIT_USER_AGENT", "OPENALEX_API_KEY"}
+    read = _env_names_read_by_the_cycle()
+
+    assert names <= read  # the cycle really reads the four names
+    assert names <= set(deploy.CONTAINER_ENV_KEYS)  # so they travel to the container
+    assert names <= _env_example_names()  # and .env.example tells the user which names to fill in
+
+
 def test_every_variable_the_cycle_reads_is_forwarded_or_waived():
     """A new ``os.getenv("X")`` in an ETL is invisible in production until its name is on the allowlist."""
     read = _env_names_read_by_the_cycle()

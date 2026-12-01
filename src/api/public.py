@@ -45,6 +45,7 @@ AID_SOURCES: list[dict[str, str]] = [
     {"key": "espana_convocatorias", "file": "bdns_convocatorias_latest.json", "territory": "espana"},
     {"key": "espana_concesiones", "file": "bdns_concesiones_latest.json", "territory": "espana"},
     {"key": "gva_oberta", "file": "spanish_public_aid_comunidad_valenciana_latest.json", "territory": "comunidad_valenciana"},
+    {"key": "gva_convocatorias", "file": "spanish_public_aid_gva_convocatorias_latest.json", "territory": "comunidad_valenciana"},
     {"key": "labora", "file": "spanish_public_aid_labora_latest.json", "territory": "comunidad_valenciana"},
     {"key": "valencia", "file": "spanish_public_aid_valencia_latest.json", "territory": "valencia"},
     {"key": "godella", "file": "spanish_public_aid_godella_latest.json", "territory": "godella"},
@@ -420,14 +421,14 @@ async def get_spanish_aid_records(
     response: Response,
     territory: Annotated[AidTerritory | None, Query(description="Only this territory")] = None,
     kind: Annotated[AidKind | None, Query(description="Only calls (convocatoria) or only granted subsidies (concesion)")] = None,
-    source: Annotated[str | None, Query(description="Only this portal file, by its key (espana_convocatorias, espana_concesiones, gva_oberta, labora, valencia, godella, burjassot)")] = None,
+    source: Annotated[str | None, Query(description="Only this portal file, by its key (espana_convocatorias, espana_concesiones, gva_oberta, gva_convocatorias, labora, valencia, godella, burjassot)")] = None,
     open_only: Annotated[bool, Query(description="Only the calls whose source says applications are open")] = False,
     q: Annotated[str | None, Query(description="Free text over the title, beneficiary, body, place and source; accents do not count and every word must appear")] = None,
     limit: int = Query(500, ge=1, le=5000, description="Max records to return"),
 ):
     """Get the calls and the granted subsidies the Spanish public portals publish (T-142, T-216).
 
-    Reads the seven files under ``data/spanish_public_aid/output/`` — one per portal, from Burjassot to the
+    Reads the eight files under ``data/spanish_public_aid/output/`` — one per portal, from Burjassot to the
     state-wide BDNS — and returns the records as stored, each with ``source`` (the key of its portal file),
     newest first by the day the record entered its source (``published_date``: the concession of a grant, the
     registration of a call), the undated ones last. ``/spanish-aid`` maps the same files onto the generic item

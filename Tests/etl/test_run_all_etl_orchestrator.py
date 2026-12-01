@@ -246,3 +246,14 @@ def test_backup_outcome_reaches_the_cycle_log(tmp_path: Path, monkeypatch: pytes
 
     assert orch.run_backup(tmp_path / "backup.log") is ok
     assert expected in capsys.readouterr().out
+
+
+def test_youtube_runs_by_group_and_the_single_script_is_unlisted() -> None:
+    """T-174: one process per group of themes, each with the 4500 s limit; the single-process script stays runnable by hand."""
+    from src.etl.goldigging import theme_groups
+
+    groups = [f"src/etl/goldigging/goldigging_youtube_{group}.py" for group in theme_groups.GROUPS]
+    assert [s for s in orch.ETL_SCRIPTS if "goldigging_youtube_" in s] == groups  # in registry order, in place of the single script
+    assert "src/etl/goldigging/goldigging_youtube_posts.py" not in orch.ETL_SCRIPTS  # listed next to the groups, it would fetch every theme a second time
+    slow = (REPO_ROOT / "run_all_etl_orchestrator.py").read_text(encoding="utf-8").split("slow_etls = {", 1)[1].split("}", 1)[0]
+    assert all(f'"{Path(s).name}"' in slow for s in groups), "a group killed at 1800 s never reaches its own 45-minute deadline"

@@ -1,0 +1,126 @@
+{
+  "content": [
+    {
+      "id": 1147190,
+      "mrr": false,
+      "numeroConvocatoria": "945629",
+      "descripcion": "RESOLUCIÓN de 30 de noviembre de 2026, de la dirección general de LABORA Servicio Valenciano de Empleo y Formación,  por la que se efectúa la convocatoria anticipada plurianual para los ejercicios 2027 y 2028 de las subvenciones destinadas a fomentar los",
+      "descripcionLeng": "RESOLUCIÓ de 30 de novembre de 2026, de la Direcció General de LABORA Servici Valencià d’Ocupació i Formació, per la qual s’efectua la convocatòria anticipada plurianual per als exercicis 2027 i 2028 de les subvencions destinades a fomentar els acords ter",
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "DIRECCIÓN GENERAL DE EMPLEO Y FORMACIÓN",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147171,
+      "mrr": false,
+      "numeroConvocatoria": "945610",
+      "descripcion": "RESOLUCIÓN del Secretario Autonómico de Empleo de concesión de una subvención nominativa a la Federación de Cooperativas de Servicios y Transportes de la Comunitat Valenciana, para la financiación de la estructura representativa de las federaciones",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "SECRETARIA AUTONÓMICA DE EMPLEO",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147152,
+      "mrr": false,
+      "numeroConvocatoria": "945591",
+      "descripcion": "Ferias de tomates",
+      "descripcionLeng": "Fires de tomaques",
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "SECRETARÍA AUTONÓMICA DE AGRICULTURA, AGUA, GANADERÍA Y PESCA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147148,
+      "mrr": false,
+      "numeroConvocatoria": "945587",
+      "descripcion": "Programa de apoyo a internacionalización y promoción del sector citrícola",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "SECRETARÍA AUTONÓMICA DE AGRICULTURA, AGUA, GANADERÍA Y PESCA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147110,
+      "mrr": false,
+      "numeroConvocatoria": "945549",
+      "descripcion": "Subvención nominativa para la realización de un programa de actividades destinado a disminuir el impacto ambiental en la ganadería en la Comunitat Valenciana en el ejercicio 2026",
+      "descripcionLeng": "Subvenció nominativa per a la realització d’un programa d’activitats destinat a disminuir l’impacte ambiental en la ramaderia a la Comunitat Valenciana en l’exercici 2026",
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "SECRETARÍA AUTONÓMICA DE AGRICULTURA, AGUA, GANADERÍA Y PESCA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147109,
+      "mrr": false,
+      "numeroConvocatoria": "945548",
+      "descripcion": "Subvención nominativa a AMURVAL para el estudio de la mejora de la calidad de la leche para incrementar la rentabilidad de las explotaciones 2026",
+      "descripcionLeng": "Subvenció nominativa a AMURVAL per a l’estudi de la millora de la qualitat de la llet per a incrementar la rendibilitat de les explotacions 2026",
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "SECRETARÍA AUTONÓMICA DE AGRICULTURA, AGUA, GANADERÍA Y PESCA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147083,
+      "mrr": false,
+      "numeroConvocatoria": "945522",
+      "descripcion": "Ferias de tomates",
+      "descripcionLeng": "Fires de tomaques",
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "SECRETARÍA AUTONÓMICA DE AGRICULTURA, AGUA, GANADERÍA Y PESCA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147077,
+      "mrr": false,
+      "numeroConvocatoria": "945516",
+      "descripcion": "Ferias de tomates",
+      "descripcionLeng": "Fires de tomaques",
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "AUTONOMICA",
+      "nivel2": "COMUNITAT VALENCIANA",
+      "nivel3": "SECRETARÍA AUTONÓMICA DE AGRICULTURA, AGUA, GANADERÍA Y PESCA",
+      "codigoInvente": null
+    }
+  ],
+  "pageable": {
+    "sort": {
+      "sorted": true,
+      "unsorted": false,
+      "empty": false
+    },
+    "pageNumber": 0,
+    "pageSize": 50,
+    "offset": 0,
+    "unpaged": false,
+    "paged": true
+  },
+  "last": false,
+  "totalElements": 11135,
+  "totalPages": 223,
+  "first": true,
+  "sort": {
+    "sorted": true,
+    "unsorted": false,
+    "empty": false
+  },
+  "numberOfElements": 8,
+  "size": 50,
+  "number": 0,
+  "empty": false,
+  "advertencia": "La reutilización de los datos del Sistema Nacional de Publicidad de Subvenciones y Ayudas Públicas está sujeta a una serie de restricciones y consideraciones legales."
+}

@@ -10,7 +10,8 @@ Optionally enriches the top papers with citation counts. OpenAlex is the
 primary source: unlike CrossRef it indexes arXiv preprints, and most
 trending papers are arXiv-only (the HF API exposes no DOIs and arXiv DOIs
 10.48550/* are DataCite-registered, so CrossRef DOI lookups miss them).
-Lookup goes through OpenAlex title search (keyless, polite pool via mailto)
+Lookup goes through OpenAlex title search (the API key of the environment, when
+the user set one — T-259 —, else keyless; ``OPENALEX_MAILTO`` is sent either way)
 with a strict token-containment matcher (verified live: correct matches
 score >= 0.9, noise hits score well below), falling back to CrossRef
 bibliographic title search when OpenAlex finds nothing or mismatches.
@@ -41,6 +42,7 @@ import requests
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
+from src.utils.openalex_auth import openalex_auth_headers
 from src.utils.retry import with_retry
 
 logger = get_logger("HFDailyPapersETL")
@@ -57,7 +59,7 @@ CITATION_CACHE_FILENAME = "hf_paper_citations.json"
 CITATION_TITLE_MATCH_THRESHOLD = 0.9
 _TITLE_STOPWORDS = frozenset({"a", "an", "the", "of", "for", "in", "on", "to", "and", "with", "from", "at", "by", "is", "are", "as", "its"})
 
-# --- OpenAlex (primary — keyless, indexes arXiv preprints) -------------------
+# --- OpenAlex (primary — indexes arXiv preprints; the API key is optional, T-259) ---
 
 OPENALEX_API_BASE = "https://api.openalex.org/works"
 OPENALEX_MAILTO_ENV = "OPENALEX_MAILTO"
@@ -180,13 +182,15 @@ def _openalex_get(params: str) -> dict[str, Any] | None:
     """GET an OpenAlex works endpoint fragment and return its JSON, or None on any failure.
 
     ``params`` is appended to ``OPENALEX_API_BASE`` and must already be
-    URL-encoded. The mailto query parameter keeps us in the polite pool.
+    URL-encoded. The mailto query parameter is still sent. The API key, when
+    the environment has one, goes in a header (T-259): this function logs the
+    URL of a failed lookup, and the key must not be in it.
     """
     url = f"{OPENALEX_API_BASE}{params}"
     separator = "&" if "?" in params else "?"
     url = f"{url}{separator}mailto={_openalex_mailto()}"
     try:
-        response = requests.get(url, headers={"User-Agent": f"{SCRAPER_DEFAULT_USER_AGENT} (mailto:{_openalex_mailto()})"}, timeout=OPENALEX_TIMEOUT_SECONDS)
+        response = requests.get(url, headers={"User-Agent": f"{SCRAPER_DEFAULT_USER_AGENT} (mailto:{_openalex_mailto()})", **openalex_auth_headers()}, timeout=OPENALEX_TIMEOUT_SECONDS)
         response.raise_for_status()
         payload = response.json()
         return payload if isinstance(payload, dict) else None

@@ -10,11 +10,18 @@ yt-dlp never runs here: ``get_channel_videos_by_id`` is replaced by a function t
 calls, and the tests of the levels under it hand in a fake ``YoutubeDL``. Everything is written under ``tmp_path``, which
 stands in for the project root, so no test reads or writes a ``data/`` folder. The real ``channels.json`` is read where a
 test says so: it is a tracked config file.
+
+The themes are also fetched a group at a time, one process per group (T-174): ``main(topics, state_file, due_only=True)``
+takes a group's themes and dates them in the group's own state file. Two such runs are started as real processes over one
+temporary root, with the real file code, to show that two groups recording at the same time lose nothing.
 """
 
 import json
 import logging
+import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from collections import Counter
@@ -25,9 +32,11 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 import src.etl.goldigging.goldigging_youtube_posts as etl
-from src.etl.goldigging import channel_topics
+from src.etl.goldigging import channel_topics, theme_groups
 from src.services.content_search import VIDEOS_GLOB
 from src.utils import snapshot_retention
+
+REPO_ROOT = Path(etl.__file__).resolve().parents[3]
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 STAMP_NOW = "2026-11-30T12:00:00+00:00"
@@ -80,6 +89,11 @@ def _previous_fetch(project: Path, theme: str, *videos: dict) -> None:
     folder = project / "data" / "youtube" / theme
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "youtube_videos.json").write_text(json.dumps(list(videos)), encoding="utf-8")
+
+
+def _real_topics() -> dict:
+    """The real ``channels.json``, whatever table the fixture pinned the loader to: read as the dashboard reads it, in UTF-8."""
+    return json.loads(channel_topics.CHANNELS_JSON.read_text(encoding="utf-8"))
 
 
 class FakeYouTube:
@@ -220,17 +234,19 @@ def test_every_theme_of_the_real_file_lists_channels_and_its_ids_are_well_formed
 
 
 def test_every_channel_of_the_real_file_is_downloaded_once_per_run(monkeypatch):
-    """255 entries, 249 handles on 2026-11-30: the five that sit under two themes are not downloaded twice."""
-    topics = channel_topics.load_channel_topics()
-    fake = FakeYouTube({handle: etl.ChannelFetch([_video(f"{handle} one")]) for topic in topics.values() for handle in topic["channels"]})
+    """228 entries, 222 handles on 2026-12-01 (255 and 249 before T-247): the handles that sit under more than one theme are not downloaded twice."""
+    topics = _real_topics()
+    entries = sum(len(topic["channels"]) for topic in topics.values())
+    handles = {handle for topic in topics.values() for handle in topic["channels"]}
+    assert len(handles) < entries  # some handles sit under more than one theme, or under two spellings
+    fake = FakeYouTube({handle: etl.ChannelFetch([_video(f"{handle} one")]) for handle in handles})
     monkeypatch.setattr(etl, "get_channel_videos_by_id", fake)
 
     for theme, topic in topics.items():
         results = etl.fetch_channels(topic["channels"])
         assert [result.videos[0]["title"] for result in results] == [f"{handle} one" for handle in topic["channels"]], theme
 
-    entries = sum(len(topic["channels"]) for topic in topics.values())
-    assert set(fake.downloads.values()) == {1} and sum(fake.downloads.values()) < entries  # some handles sit under two themes
+    assert set(fake.downloads) == handles and set(fake.downloads.values()) == {1}  # every handle once, whatever it costs
 
 
 # ---------------------------------------------------------------------------
@@ -894,3 +910,256 @@ def test_when_the_budget_runs_out_the_themes_left_are_neither_fetched_nor_dated(
 
     assert "aa-dev" in _state(project) and set(_state(project)) == {"aa-dev"}
     assert not fake.downloads["chill-only"] and not fake.downloads["anime-only"]
+
+
+# ---------------------------------------------------------------------------
+# A group of themes: one process, one state file (T-174)
+#
+# One process spends the run on one core (the time goes to yt-dlp's parsing, not to the network), so the themes are fetched by
+# several processes at once, one per group. A group's run is ``main(topics, state_file, due_only=True)``: it takes the group's
+# themes, each decides by its last fetch as in a run without topics, and what it dates goes to the group's own file.
+# ---------------------------------------------------------------------------
+
+GROUP_FILE = etl.group_state_file("main_1")
+
+
+def _group_state(project: Path, state_file: str = GROUP_FILE) -> dict:
+    return etl.read_fetch_state(project / "data" / "youtube" / state_file)
+
+
+def test_the_state_file_of_a_group_is_protected_from_retention_and_is_no_theme(project):
+    """The name is what retention protects, wherever the file sits; under any other name the file would be flagged as a stray."""
+    assert GROUP_FILE == "etl_state/main_1/etl_state.json"
+    path = etl.fetch_state_path(GROUP_FILE)
+    assert path == project / "data" / "youtube" / "etl_state" / "main_1" / "etl_state.json"
+    assert not PurePosixPath("youtube/etl_state/main_1/etl_state.json").match(VIDEOS_GLOB)  # the search reads youtube/*/youtube_videos.json
+
+    etl.write_fetch_state(path, {"aa-dev": STAMP_NOW})
+    older = path.with_name("aa-dev_20260101_000000.json")
+    older.write_text("x", encoding="utf-8")
+    path.with_name("aa-dev_20260102_000000.json").write_text("x", encoding="utf-8")
+
+    marked = {action.path for action in snapshot_retention.plan_prune(project / "data", keep_last=1)}
+    report = snapshot_retention.run_retention(project / "data", keep_last=1, dry_run=True)
+
+    assert marked == {older}  # retention works in the group's folder as anywhere else: it keeps the newest snapshot and takes the older one...
+    assert report.skipped_unparseable == 0  # ...and the state next to them is neither pruned nor flagged: protected by name
+
+    stray = project / "data" / "youtube" / "etl_state_main_1.json"
+    stray.write_text("{}", encoding="utf-8")
+    report = snapshot_retention.run_retention(project / "data", keep_last=1, dry_run=True)
+    assert report.skipped_unparseable == 1  # a state file under another name has no timestamp: counted as a stray on every pass
+
+
+def test_a_group_run_fetches_its_themes_and_dates_them_in_its_own_file(project, youtube):
+    etl.main(["aa-dev", "zz-chill"], state_file=GROUP_FILE, due_only=True)
+
+    assert youtube.downloads == Counter({handle: 1 for handle in ("shared", "dev-only", "chill-only")})  # its themes alone, each channel once
+    assert _titles(project, "aa-dev") == ["dev-only one", "shared one"] and _titles(project, "zz-chill") == ["chill-only one", "shared one"]
+    assert _group_state(project) == {"aa-dev": STAMP_NOW, "zz-chill": STAMP_NOW}
+    assert not etl.fetch_state_path().exists()  # the single-process file is not touched by a group
+    assert not (project / "data" / "youtube" / "aa-economics").exists()
+
+
+def test_a_group_run_leaves_a_theme_that_is_up_to_date_alone(project, youtube):
+    """The cadence of a run without topics, over the group's themes: a daily theme fetched earlier today is skipped."""
+    etl.write_fetch_state(etl.fetch_state_path(GROUP_FILE), {"zz-chill": EARLIER_TODAY})
+
+    etl.main(["aa-dev", "zz-chill"], state_file=GROUP_FILE, due_only=True)
+
+    assert youtube.downloads == Counter({handle: 1 for handle in ("shared", "dev-only")})
+    assert _group_state(project) == {"aa-dev": STAMP_NOW, "zz-chill": EARLIER_TODAY}
+
+
+def test_a_day_later_the_daily_themes_of_a_group_are_fetched_again(project, youtube):
+    etl.write_fetch_state(etl.fetch_state_path(GROUP_FILE), {"zz-chill": YESTERDAY, "zz-anime": YESTERDAY})
+
+    etl.main(["zz-chill", "zz-anime"], state_file=GROUP_FILE, due_only=True)
+
+    assert youtube.downloads == Counter({handle: 1 for handle in ("chill-only", "anime-only", "shared")})
+    assert _group_state(project) == {"zz-chill": STAMP_NOW, "zz-anime": STAMP_NOW}
+
+
+def test_a_theme_the_file_no_longer_lists_leaves_the_state_of_its_group_too(project, youtube):
+    etl.write_fetch_state(etl.fetch_state_path(GROUP_FILE), {"aa-dev": EARLIER_TODAY, "zz-retired": YESTERDAY})
+
+    etl.main(["aa-dev"], state_file=GROUP_FILE, due_only=True)
+
+    assert _group_state(project) == {"aa-dev": STAMP_NOW}
+
+
+def test_themes_named_without_due_only_are_still_forced_into_the_state_file_given(project, youtube):
+    """Naming a theme is asking for it: the command line keeps that, whichever state file it names."""
+    etl.write_fetch_state(etl.fetch_state_path(GROUP_FILE), {"zz-anime": EARLIER_TODAY})
+
+    etl.main(["zz-anime"], state_file=GROUP_FILE)
+
+    assert youtube.downloads == {"anime-only": 1} and _group_state(project) == {"zz-anime": STAMP_NOW}
+
+
+def test_a_theme_the_budget_cuts_in_a_group_run_is_dated_in_no_file(project, monkeypatch):
+    """The deadline counts from the process's start in a group as in any run: the theme it cuts is not dated and nothing after it starts."""
+    monkeypatch.setattr(etl, "_RUN_START", time.monotonic())  # registered, so that the clock is put back when the test ends
+
+    def run_out_of_time(handle, published_after=None):
+        if handle == "dev-only":
+            etl._RUN_START = time.monotonic() - etl.RUN_DEADLINE_SECONDS - 1  # plain assignment: this runs in a worker
+        return etl.ChannelFetch([_video(f"{handle} one")])
+
+    fake = FakeYouTube({handle: run_out_of_time for handle in MAIN_CHANNELS | DAILY_CHANNELS})
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", fake)
+
+    etl.main(["aa-dev", "aa-economics"], state_file=GROUP_FILE, due_only=True)
+
+    assert set(fake.downloads) == {"shared", "dev-only"}  # cut inside its first theme; the second never started
+    assert _group_state(project) == {} and not (project / "data" / "youtube" / "aa-dev" / "youtube_videos.json").exists()
+
+
+# Two group runs as real processes over one temporary root: the real read, the real write, the real replace, at the same time.
+# Each process waits, at its first channel, until every other one has started: both have read their state before either writes.
+GROUP_WORKER = '''
+import json
+import sys
+import time
+from pathlib import Path
+
+root, state_file, themes, name, expected, markers = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4], json.loads(sys.argv[5]), Path(sys.argv[6])
+
+import src.utils.file_system as file_system
+
+file_system.get_file_system_manager().project_root = Path(root)
+
+from src.etl.goldigging import channel_topics
+
+channel_topics.load_channel_topics = lambda: json.loads(sys.argv[7])
+channel_topics._read_topics.cache_clear()
+
+import src.etl.goldigging.goldigging_youtube_posts as etl
+
+
+def answer(handle, published_after=None):
+    (markers / f"{name}.started").write_text(handle, encoding="utf-8")
+    deadline = time.monotonic() + 120
+    while not all((markers / other).exists() for other in expected):
+        if time.monotonic() > deadline:
+            raise SystemExit(f"{name}: the other run never started")
+        time.sleep(0.02)
+    return etl.ChannelFetch([
+        {"title": f"{handle} one", "url": f"https://www.youtube.com/watch?v=aaaaaaaaaaa", "channel": "fixture", "published_at": "2026-11-29T12:00:00Z", "description": "", "views": 1, "length": 60, "thumbnail": "", "metadata": {"api_source": "yt_dlp", "processed_at": "2026-11-29T12:00:00"}}
+    ])
+
+
+etl.get_channel_videos_by_id = answer
+etl.main(topics=themes, state_file=state_file, due_only=True)
+'''
+
+
+def _run_groups_at_the_same_time(project: Path, *runs: tuple[str, str, list[str]]) -> list[subprocess.CompletedProcess]:
+    """One process per ``(name, state file, themes)``, started together; what each printed is kept for the failure message."""
+    markers = project / "markers"
+    markers.mkdir()
+    expected = [f"{name}.started" for name, _, _ in runs]
+    environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT), "WATCHTOWER_PROJECT_ROOT": str(project), "PYTHONIOENCODING": "utf-8"}
+    processes = [
+        subprocess.Popen([sys.executable, "-c", GROUP_WORKER, str(project), state_file, json.dumps(themes), name, json.dumps(expected), str(markers), json.dumps(THEMES)], cwd=REPO_ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        for name, state_file, themes in runs
+    ]
+    results = []
+    for process in processes:
+        stdout, stderr = process.communicate(timeout=240)
+        results.append(subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr))
+    for result in results:
+        assert result.returncode == 0, f"exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr[-3000:]}"
+    return results
+
+
+def test_two_groups_recording_at_the_same_time_each_keep_their_own_record(tmp_path):
+    """Two processes, one temporary root, the real file code: what each group fetched is dated in its group's file, none of it lost."""
+    _run_groups_at_the_same_time(tmp_path, ("dev", etl.group_state_file("main_1"), ["aa-dev"]), ("eco", etl.group_state_file("main_2"), ["aa-economics"]))
+
+    first, second = _group_state(tmp_path, etl.group_state_file("main_1")), _group_state(tmp_path, etl.group_state_file("main_2"))
+    assert set(first) == {"aa-dev"} and set(second) == {"aa-economics"}
+    assert all(etl._utc_moment(when) is not None for when in (*first.values(), *second.values()))
+    assert sorted(_titles(tmp_path, "aa-dev")) == ["dev-only one", "shared one"] and _titles(tmp_path, "aa-economics") == ["eco-only one"]  # same date for every video: channel order
+    assert not (tmp_path / "data" / "youtube" / "etl_state.json").exists()
+
+
+def test_two_runs_that_share_one_state_file_lose_a_record_which_is_why_each_group_has_its_own(tmp_path):
+    """Both read the empty state, both fetch, both write the whole state: the second write replaces the first, and one theme is dated by nothing.
+
+    Both themes were fetched and their files written; it is the dating that is lost, so the theme is fetched again next cycle
+    for nothing. As long as the single file has no lock, this is what sharing it costs.
+    """
+    _run_groups_at_the_same_time(tmp_path, ("dev", "etl_state.json", ["aa-dev"]), ("eco", "etl_state.json", ["aa-economics"]))
+
+    assert _titles(tmp_path, "aa-dev") and _titles(tmp_path, "aa-economics")
+    assert len(etl.read_fetch_state(etl.fetch_state_path())) == 1  # one of the two, whichever wrote last
+
+
+def test_over_two_days_the_groups_together_fetch_what_one_process_would(monkeypatch):
+    """The real channels.json, the real groups, a YouTube that answers for every handle.
+
+    Over three rounds (first day, the same day again, the next day) the themes the groups fetch together are the themes
+    ``theme_is_due`` names over every group's state merged, which is the state one process would hold; and the merged state
+    after each round is what one process would have written. Cutting the themes by groups changes nothing about the cadence.
+    """
+    topics = _real_topics()
+    assert theme_groups.coverage_problems(topics) == []
+    monkeypatch.setattr(etl, "CHANNEL_TOPICS", topics)
+    monkeypatch.setattr(channel_topics, "load_channel_topics", lambda: topics)
+    channel_topics._read_topics.cache_clear()
+    handles = {handle for topic in topics.values() for handle in topic["channels"]}
+    fake = FakeYouTube({handle: etl.ChannelFetch([_video(f"{handle} one")]) for handle in handles})
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", fake)
+
+    def frozen(day: datetime):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return day.astimezone(tz) if tz is not None else day.replace(tzinfo=None)
+
+        return Clock
+
+    def run_groups() -> Counter:
+        """Every group as its entry script runs it; how many times each handle was then downloaded."""
+        downloaded = Counter()
+        for group, themes in theme_groups.GROUPS.items():
+            fake.downloads.clear()
+            etl.main(topics=list(themes), state_file=etl.group_state_file(group), due_only=True)
+            assert set(fake.downloads) <= {handle for theme in themes for handle in topics[theme]["channels"]}  # a group fetches its themes' channels alone
+            downloaded.update(fake.downloads)
+        return downloaded
+
+    def merged_state() -> dict[str, str]:
+        state: dict[str, str] = {}
+        for group in theme_groups.GROUPS:
+            state.update(etl.read_fetch_state(etl.fetch_state_path(etl.group_state_file(group))))
+        return state
+
+    def due(clock) -> set[str]:
+        return {theme for theme in topics if etl.theme_is_due(theme, merged_state(), clock.now(timezone.utc))}
+
+    # A handle under themes of two groups is downloaded once per group: each process has its own cache.
+    def expected_downloads(groups: list[str]) -> Counter:
+        counts: Counter = Counter()
+        for name in groups:
+            counts.update({handle for theme in theme_groups.GROUPS[name] for handle in topics[theme]["channels"]})
+        return counts
+
+    main_groups = [group for group in theme_groups.GROUPS if group.startswith(theme_groups.MAIN_GROUP_PREFIX)]
+    main = {theme for theme in topics if channel_topics.is_main_theme(theme)}
+    assert theme_groups.coverage_problems() == [] and 0 < len(main_groups) < len(theme_groups.GROUPS) and 0 < len(main) < len(topics)
+
+    assert due(_FrozenDatetime) == set(topics)  # nothing dated yet: everything is due, and everything is fetched
+    assert run_groups() == expected_downloads(list(theme_groups.GROUPS))
+    assert merged_state() == {theme: STAMP_NOW for theme in topics}
+
+    assert due(_FrozenDatetime) == main  # the same day: the daily themes are up to date in their own group's file, and no group fetches them
+    assert run_groups() == expected_downloads(main_groups)
+    assert merged_state() == {theme: STAMP_NOW for theme in topics}
+
+    monkeypatch.setattr(etl, "datetime", frozen(NOW + timedelta(days=1)))
+    assert due(etl.datetime) == set(topics)  # the next day: everything again, dated by the group that fetched it
+    assert run_groups() == expected_downloads(list(theme_groups.GROUPS))
+    assert merged_state() == {theme: (NOW + timedelta(days=1)).isoformat(timespec="seconds") for theme in topics}
+    assert not etl.fetch_state_path().exists()  # the single-process file is never written by a group

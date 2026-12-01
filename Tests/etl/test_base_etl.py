@@ -232,6 +232,21 @@ def test_etl_log_summary_on_failure(caplog):
     assert "Simulated load error" in log_output_fail  # Check for original error
 
 
+def test_a_failed_run_still_writes_its_row_in_the_metrics(tmp_path):
+    """Until the 2026-12-01 the aggregate was written without ``default=str``: the datetime of the run's verdict broke the dump on every
+    failed run ("Object of type datetime is not JSON serializable"), so Metrics kept the previous success and the per-ETL file was never reached."""
+    etl_fail = SimpleTestETL(name="fail_metrics_etl")
+    etl_fail.load_error = True
+    with pytest.raises(ETLError):
+        etl_fail.run()
+
+    metrics_dir = Path(tmp_path) / "data" / "metrics"
+    row = json.loads((metrics_dir / "etl_runs_latest.json").read_text(encoding="utf-8"))["runs"]["fail_metrics_etl"]
+    assert row["success"] is False and row["error_count"] >= 1
+    latest = json.loads((metrics_dir / "fail_metrics_etl" / "latest_metrics.json").read_text(encoding="utf-8"))
+    assert latest["is_successful"] is False
+
+
 def test_actual_simpleetl_save_as_json():
     """SimpleETL.load() writes a timestamped JSON file to its output dir."""
     import json as _json

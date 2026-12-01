@@ -1,5 +1,6 @@
-"""Unit tests for the HF daily papers ETL (T-040 — PWC successor, T-058 — CrossRef citations, T-079 — OpenAlex primary)."""
+"""Unit tests for the HF daily papers ETL (T-040 — PWC successor, T-058 — CrossRef citations, T-079 — OpenAlex primary, T-259 — the OpenAlex API key)."""
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -451,3 +452,99 @@ def test_main_survives_enrichment_failure(monkeypatch):
 
     hf_etl.main()  # must not raise — papers still saved without counts
     assert saved["n"] == 1
+
+
+# --- T-259: the OpenAlex API key, through the shared helper (fixtures only) ---
+
+OPENALEX_KEY = "oa-key-not-a-real-one"
+OPTUNA = "Optuna: A Next Generation Hyperparameter Optimization Framework"
+
+
+def test_the_openalex_key_reaches_the_lookup_as_a_bearer_header(monkeypatch):
+    monkeypatch.setenv("OPENALEX_API_KEY", OPENALEX_KEY)
+    captured = []
+
+    def fake_get(url, **kwargs):
+        captured.append((url, kwargs))
+        return _FakeResponse(_openalex_payload(_openalex_item("Optuna", 8021, "https://doi.org/10.1145/3292500.3330701")))
+
+    monkeypatch.setattr(hf_etl.requests, "get", fake_get)
+    result = hf_etl.fetch_citation_from_openalex(OPTUNA)
+
+    assert result["citation_source"] == "openalex"
+    ((url, kwargs),) = captured
+    assert kwargs["headers"]["Authorization"] == f"Bearer {OPENALEX_KEY}"
+    assert "api_key" not in url and OPENALEX_KEY not in url  # one way to send it, and it is not the URL this function logs
+    assert "mailto=" in url  # the contact travels as before
+
+
+def test_without_the_openalex_key_the_lookup_carries_no_authorization(monkeypatch):
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    captured = []
+
+    def fake_get(url, **kwargs):
+        captured.append((url, kwargs))
+        return _FakeResponse(_openalex_payload(_openalex_item("Optuna", 8021)))
+
+    monkeypatch.setattr(hf_etl.requests, "get", fake_get)
+    hf_etl.fetch_citation_from_openalex(OPTUNA)
+
+    ((url, kwargs),) = captured
+    assert set(kwargs["headers"]) == {"User-Agent"}  # no Authorization, no key anywhere
+    assert "api_key" not in url
+
+
+def test_the_crossref_fallback_never_carries_the_openalex_key(monkeypatch):
+    monkeypatch.setenv("OPENALEX_API_KEY", OPENALEX_KEY)
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        if "api.openalex.org" in url:
+            return _FakeResponse(_openalex_payload())  # OpenAlex finds nothing: CrossRef answers
+        return _FakeResponse({"status": "ok", "message": {"items": [_crossref_item("Optuna", 8021)]}})
+
+    monkeypatch.setattr(hf_etl.requests, "get", fake_get)
+    record = _paper(OPTUNA)
+    hf_etl.enrich_with_citations([record], {}, openalex_fetcher=hf_etl.fetch_citation_from_openalex, doi_fetcher=hf_etl.fetch_citation_by_doi, title_fetcher=hf_etl.fetch_citation_by_title, sleep_fn=lambda s: None)
+
+    assert record["citation_source"] == "title"  # the fallback to CrossRef stays
+    ((openalex_url, openalex_kwargs), (crossref_url, crossref_kwargs)) = calls
+    assert "api.openalex.org" in openalex_url and openalex_kwargs["headers"]["Authorization"] == f"Bearer {OPENALEX_KEY}"
+    assert "api.crossref.org" in crossref_url and "Authorization" not in crossref_kwargs["headers"]
+
+
+def test_the_log_line_of_a_failed_lookup_holds_no_key(monkeypatch, caplog):
+    """``_openalex_get`` logs the URL of a failed lookup at DEBUG: the key must not be in it."""
+    monkeypatch.setenv("OPENALEX_API_KEY", OPENALEX_KEY)
+
+    def failing_get(url, **kwargs):
+        raise hf_etl.requests.RequestException(f"down for {url}")
+
+    monkeypatch.setattr(hf_etl.requests, "get", failing_get)
+    with caplog.at_level(logging.DEBUG, logger="HFDailyPapersETL"):
+        assert hf_etl.fetch_citation_from_openalex(OPTUNA) is None
+
+    assert "OpenAlex lookup failed" in caplog.text
+    assert OPENALEX_KEY not in caplog.text
+
+
+def test_a_429_from_openalex_leaves_the_field_absent_and_tries_crossref(monkeypatch):
+    """A rate-limited OpenAlex (429) is today's behaviour, with or without a key: no count from it, and CrossRef is still asked."""
+    monkeypatch.setenv("OPENALEX_API_KEY", OPENALEX_KEY)
+    asked = []
+
+    def fake_get(url, **kwargs):
+        asked.append(url)
+        if "api.openalex.org" in url:
+            raise hf_etl.requests.HTTPError("429 Client Error: Too Many Requests for url: " + url)
+        return _FakeResponse({"status": "ok", "message": {"items": []}})  # CrossRef has nothing either
+
+    monkeypatch.setattr(hf_etl.requests, "get", fake_get)
+    record = _paper(OPTUNA)
+
+    cache = hf_etl.enrich_with_citations([record], {}, openalex_fetcher=hf_etl.fetch_citation_from_openalex, doi_fetcher=hf_etl.fetch_citation_by_doi, title_fetcher=hf_etl.fetch_citation_by_title, sleep_fn=lambda s: None)
+
+    assert "citation_count" not in record and "citation_source" not in record
+    assert cache == {}
+    assert [url.split("/")[2] for url in asked] == ["api.openalex.org", "api.crossref.org"]  # paced between the two, no sleep waited here

@@ -52,6 +52,9 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "kdnuggets", "label": "KDnuggets", "path": "kdnuggets/kdnuggets.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "cloud_updates", "label": "Cloud Updates", "path": "cloud_updates/cloud_updates_latest.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "selfhosted", "label": "Self-Hosted (selfh.st + LS.io)", "path": "selfhosted/selfhosted_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # By its age alone: the Reddit ETL rewrites SelfHosted_latest.json only when r/SelfHosted's own feed gives posts, so the age of the
+    # file is the time since that feed last answered, which is what the pulse is; its posts ("published") are minutes to an hour old
+    # whenever it is written. The combined Reddit file, under Research below, carries the date window.
     {"key": "reddit_pulse", "label": "Reddit pulse (r/SelfHosted)", "path": "reddit_unified/SelfHosted_latest.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "infoq", "label": "InfoQ", "path": "infoq/infoq_news.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "thenewstack", "label": "The New Stack", "path": "thenewstack/thenewstack_news.json", "warn_hours": 26, "critical_hours": 168},
@@ -82,10 +85,152 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "microsiervos", "label": "Microsiervos", "path": "microsiervos/output/microsiervos_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "spanish_tech", "label": "Spanish Tech (Xataka, Hipertextual, Genbeta)", "path": "news/spanish_tech_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "tldr", "label": "tldr.tech (Tech/AI/Data)", "path": "tldr/tldr_news.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
+    # Valencia local news (the News tab's Valencia local subtab and /api/v1/valencia-local, T-234). The ETL saves only when a run
+    # brings entries, so the age of the file says whether it wrote. Its 38 items on 2026-12-01 (through the public API) had a
+    # median gap of 2.5 h between them and a longest one of 74 h: the newest "published_at" is stale after five days without news
+    # and critical after two weeks.
+    {
+        "key": "valencia_local",
+        "label": "Valencia local (20minutos CV, Metro VLC)",
+        "path": "valencia_local/valencia_local_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_at",
+        "content_warn_hours": 120,
+        "content_critical_hours": 336,
+    },
     # Research
-    {"key": "arxiv", "label": "ArXiv papers", "path": "arxiv/arxiv_papers_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # T-234: ArXiv, all papers and its ten categories (the ArXiv Research tab). One ETL ("arxiv") writes the eleven files in the
+    # same run and keeps them as they were when a run brings nothing, so the age of a file says whether the run wrote. arXiv
+    # announces from Sunday to Thursday evening (US time) and skips holidays, and "published" is a paper's submission: the newest
+    # paper is about four and a half days old on the morning after a holiday Monday and twelve days at the end of its Christmas
+    # break (19 h old when the files of 2026-12-01 were written; 395 of their 564 papers were dated on a Monday, none on a Sunday).
+    # A week without a newer paper is stale (around Christmas that is the holiday, not a fault) and two weeks critical.
+    {
+        "key": "arxiv",
+        "label": "ArXiv papers",
+        "path": "arxiv/arxiv_papers_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_machine_learning",
+        "label": "ArXiv (aprendizaje automático)",
+        "path": "arxiv/arxiv_machine_learning_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_computer_vision",
+        "label": "ArXiv (visión artificial)",
+        "path": "arxiv/arxiv_computer_vision_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_nlp",
+        "label": "ArXiv (PLN)",
+        "path": "arxiv/arxiv_natural_language_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_neural_networks",
+        "label": "ArXiv (redes neuronales)",
+        "path": "arxiv/arxiv_neural_networks_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_robotics",
+        "label": "ArXiv (robótica)",
+        "path": "arxiv/arxiv_robotics_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_reinforcement_learning",
+        "label": "ArXiv (RL e IA)",
+        "path": "arxiv/arxiv_reinforcement_learning_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_security",
+        "label": "ArXiv (seguridad y privacidad)",
+        "path": "arxiv/arxiv_security_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_systems_cloud",
+        "label": "ArXiv (sistemas y nube)",
+        "path": "arxiv/arxiv_systems_cloud_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_quantum",
+        "label": "ArXiv (computación cuántica)",
+        "path": "arxiv/arxiv_quantum_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    {
+        "key": "arxiv_data_engineering",
+        "label": "ArXiv (ingeniería de datos)",
+        "path": "arxiv/arxiv_data_engineering_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
     {"key": "hf_trending", "label": "HF Trending papers", "path": "arxiv/hf_daily_papers_latest.json", "warn_hours": 30, "critical_hours": 168},
-    {"key": "reddit_unified", "label": "Reddit unified", "path": "reddit_unified/reddit_unified_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # The union of the fifteen Reddit feeds (the Reddit category entries are judged by their newest entry since T-213). The ETL rewrites
+    # this file only when at least seven feeds answer, so its age says whether Reddit answers at all; and its newest post says whether
+    # what answered is new: on healthy runs it was 9 min old (2026-08-27) and about an hour old (production, 2026-11-17, read through
+    # /api/v1/freshness), so a day without a newer post across all of Reddit is stale and a week critical.
+    {
+        "key": "reddit_unified",
+        "label": "Reddit unified",
+        "path": "reddit_unified/reddit_unified_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
     {"key": "trends", "label": "Cross-source trends", "path": "analytics/trends/latest_trends.json", "warn_hours": 26, "critical_hours": 168},
     # Knowledge Garden. The ETL keeps the last good file when trendshift.io answers nothing, so a
     # blocked site shows up here as an aging snapshot.
@@ -119,9 +264,52 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "reddit_opensource", "label": "Reddit Open Source", "path": "reddit_unified/reddit_opensource_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "reddit_tech", "label": "Reddit Tech", "path": "reddit_unified/reddit_tech_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "hypeurls", "label": "HypeURLs", "path": "reddit_unified/reddit_news_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
-    # Benchmarks (BridgeBench is known-flaky: site mid-V3 migration)
+    {"key": "homelab", "label": "Reddit homelab", "path": "reddit_unified/homelab_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    # Benchmarks. BridgeBench (T-047) rewrites its file after every cycle in which it reads the leaderboard, so its age says whether
+    # the ETL still writes (as every per-cycle file); "generated_at" is when each model was last read, and guards the day the file
+    # is rewritten without a fresh read: stale after a week, critical after two.
     {"key": "llm_leaderboard", "label": "LLM leaderboard", "path": "benchmarks/llm_leaderboard.json", "warn_hours": 72, "critical_hours": 336},
-    {"key": "bridgebench", "label": "BridgeBench Elo", "path": "benchmarks/bridgebench_overall.json", "warn_hours": 336, "critical_hours": 1440},
+    {
+        "key": "bridgebench",
+        "label": "BridgeBench · clasificación de modelos",
+        "path": "benchmarks/bridgebench_overall.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "generated_at",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    # T-234, then T-047: the two category rankings the V3 ETL writes next to the overall one, every cycle it reads (security and
+    # reasoning; debugging, refactoring and hallucination went with V2). No date in their items: the age of the file, on the
+    # overall ranking's thresholds.
+    {"key": "bridgebench_security", "label": "BridgeBench (seguridad)", "path": "benchmarks/bridgebench_security.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "bridgebench_reasoning", "label": "BridgeBench (razonamiento)", "path": "benchmarks/bridgebench_reasoning.json", "warn_hours": 26, "critical_hours": 168},
+    # T-234: the five sources of /api/v1/expanded, none of which had an entry. Measured on 2026-12-01. GitHub Trending, the
+    # package registries and Kaggle rewrite their file on every run, so 26/168 says whether the run wrote; the dates in their
+    # items are a repository's creation or a release's, which age with the source and not with the ETL, so no "content_date".
+    # Stack Exchange rewrites its file every run too and dates every question by its last activity ("last_activity_at", 600 of
+    # 600 on the copy of 2026-07-22): a day without activity on the newest question is stale. OpenAlex keeps its previous file
+    # once its daily quota is spent (status "empty" on four cycles in a row on the copy), and one good run a day is its budget:
+    # stale after 36 h. Kaggle's ETL is a placeholder that writes one sample record; watched so that its file is not left out.
+    {"key": "github_analytics", "label": "GitHub Trending", "path": "github_analytics/output/github_analytics_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {
+        "key": "stackexchange",
+        "label": "Stack Exchange",
+        "path": "stackexchange/output/stackexchange_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "last_activity_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
+    {"key": "openalex", "label": "OpenAlex (investigación)", "path": "openalex/output/openalex_latest.json", "warn_hours": 36, "critical_hours": 168},
+    {"key": "package_registry", "label": "Registros de paquetes", "path": "package_registry/output/packages_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "kaggle", "label": "Kaggle (conjuntos de datos)", "path": "kaggle/output/kaggle_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # Replicate's explore page (served by /api/v1/ai-platforms; no tab reads it), T-234. The ETL saves only when a run brings
+    # models and stamps each with "fetched_at", its own run time, so the file is rewritten every cycle and its age says whether
+    # the page was read (through the public API, its 100 models carried the minute of one run). No date of the platform itself
+    # in the items, so no "content_date".
+    {"key": "replicate", "label": "Replicate (modelos)", "path": "ai_platforms/replicate_explore_latest.json", "warn_hours": 26, "critical_hours": 168},
     # Markets
     {"key": "coingecko", "label": "CoinGecko markets", "path": "markets/coingecko_latest.json", "warn_hours": 26, "critical_hours": 168},
     # Security
@@ -255,6 +443,17 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 1440,
         "content_critical_hours": 2880,
     },
+    # The Generalitat's calls (T-245) come from BDNS, which registers them on working days (measured 2026-12-01: the newest 100
+    # were registered from 2026-11-11 to 2026-11-30, none on a weekend). The defaults judge the content: stale after a week
+    # without a newer call, critical after a month.
+    {
+        "key": "spanish_aid_gva_convocatorias",
+        "label": "Comunitat Valenciana · convocatorias (BDNS)",
+        "path": "spanish_public_aid/output/spanish_public_aid_gva_convocatorias_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
     # LABORA publishes a handful of calls a year and no date: judged by the file's age only.
     {"key": "spanish_aid_labora", "label": "Comunitat Valenciana · convocatorias (LABORA)", "path": "spanish_public_aid/output/spanish_public_aid_labora_latest.json", "warn_hours": 26, "critical_hours": 168},
     {
@@ -286,9 +485,12 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 720,
         "content_critical_hours": 2160,
     },
-    # YouTube (Videos tab). Rewritten after every theme whose fetch counts; the five main themes run every
-    # cycle, so the file's age only says whether YouTube is still answering at all.
-    {"key": "youtube_state", "label": "YouTube (goldigging)", "path": "youtube/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    # YouTube (Videos tab), by group (T-174): each group's state file is rewritten after every fetch that counts. The main
+    # groups run every cycle, so their age says whether YouTube is still answering; the daily groups once a day.
+    {"key": "youtube_state_main_1", "label": "YouTube (goldigging) main 1", "path": "youtube/etl_state/main_1/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "youtube_state_main_2", "label": "YouTube (goldigging) main 2", "path": "youtube/etl_state/main_2/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "youtube_state_daily_1", "label": "YouTube (goldigging) daily 1", "path": "youtube/etl_state/daily_1/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "youtube_state_daily_2", "label": "YouTube (goldigging) daily 2", "path": "youtube/etl_state/daily_2/etl_state.json", "warn_hours": 26, "critical_hours": 168},
     # XTeink firmware releases (Knowledge Garden, T-133). The ETL rewrites its file on every run and fails as a whole
     # when one of its three sources is refused, so the age of the file says whether it ran; the age of its newest
     # release says whether the firmwares publish. A few times a month between them: a month without one is stale.
