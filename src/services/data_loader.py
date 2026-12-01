@@ -292,6 +292,10 @@ SKILLS_MCP_SOURCES_CONFIG = {
         "path": get_data_path("skills_mcp", "mcpso_top_servers_latest.json"),
         "name": "mcp.so Top 100 servers",
     },
+    "github_mcp_registry": {
+        "path": get_data_path("skills_mcp", "github_mcp_registry_latest.json"),
+        "name": "GitHub MCP Registry by stars",
+    },
 }
 
 BENCHMARKS_SOURCES_CONFIG = {
