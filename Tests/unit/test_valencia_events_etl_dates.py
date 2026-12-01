@@ -17,7 +17,7 @@ import pytest
 import requests
 
 from src.config.settings import get_settings
-from src.etl.news.valencia_events import http
+from src.etl.news.valencia_events import geocode, http
 from src.etl.news.valencia_events_etl import (
     ValenciaEvent,
     ValenciaEventsETL,
@@ -27,10 +27,22 @@ from src.etl.news.valencia_events_etl import (
 )
 
 
+class _Nothing:
+    """What Nominatim answers when it places nothing: a 200 with an empty list."""
+
+    status_code = 200
+    headers: dict = {}
+
+    def json(self):
+        return []
+
+
 @pytest.fixture(autouse=True)
 def _isolated_data_root(tmp_path, monkeypatch):
-    """The folders BaseETL creates when it starts go to tmp_path, never to the data/ of the checkout."""
+    """The folders BaseETL creates when it starts go to tmp_path, never to the data/ of the checkout; Nominatim is never asked."""
     monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    monkeypatch.setattr(geocode, "_pause", lambda seconds: None)
+    monkeypatch.setattr(geocode, "_get", lambda url, **kwargs: _Nothing())  # the zone is the fallback of every record
 
 
 class _BytesResponse:

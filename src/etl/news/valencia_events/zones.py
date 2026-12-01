@@ -23,6 +23,12 @@ An event none of these places keeps ``""``: the tab shows it as "Sin zona"
 rather than guessing. A zone is the name of a district of
 València, or of one of its neighbourhoods when that is the name people use
 (Ruzafa, El Carme, El Cabanyal, the villages of the outer "Poblats").
+
+:data:`ZONE_CENTROIDS` gives every zone a point (latitude, longitude): the
+centre of the district, the neighbourhood or the municipality, asked once to
+the same service in December 2026. The map of the tab places an event there
+when Nominatim places neither its venue nor its address
+(``src/etl/news/valencia_events/geocode.py``).
 """
 
 import re
@@ -234,6 +240,7 @@ VENUE_ZONES: dict[str, str] = {
     "teatro olympia": "Ciutat Vella",  # Carrer de Sant Vicent Màrtir, 44
     "la nau": "Ciutat Vella",  # Centre Cultural La Nau, Carrer de la Universitat, 2
     "loco club": "Extramurs",  # Carrer d'Erudit Orellana, 12, la Petxina
+    "16 toneladas": "Campanar",  # Carrer de Ricard Micó, 3
     "escuelas pias": "Ciutat Vella",  # Calle Carniceros
     "santos juanes": "Ciutat Vella",  # Plaça del Mercat
     "bioparc": "Campanar",  # Avinguda de Pío Baroja, Sant Pau
@@ -293,6 +300,7 @@ TITLE_VENUES: dict[str, str] = {
     "teatro olympia": "Teatro Olympia",
     "la nau": "La Nau",
     "loco club": "Loco Club",
+    "16 toneladas": "16 Toneladas",
     "escuelas pias": "Escuelas Pías",
     "santos juanes": "Iglesia de los Santos Juanes",
     "bioparc": "Bioparc València",
@@ -407,6 +415,101 @@ MUNICIPALITIES: dict[str, str] = {
     "denia": "Dénia",
     "oliva": "Oliva",
 }
+
+# zone → (latitude, longitude) of its centre: where an event falls back when Nominatim places neither
+# its venue nor its address (T-219, geocode.py). Asked once through the public Nominatim service on
+# 2026-12-01, bounded to the Valencian Community: the centre of the district, the neighbourhood or
+# the municipality as OpenStreetMap draws it. Every zone :func:`zone_of` can name is here.
+ZONE_CENTROIDS: dict[str, tuple[float, float]] = {
+    "Alacant": (38.343637, -0.488171),
+    "Albal": (39.395644, -0.415082),
+    "Albalat dels Sorells": (39.543695, -0.346191),
+    "Alboraia": (39.501012, -0.349958),
+    "Alcoi": (38.698235, -0.474762),
+    "Aldaia": (39.460098, -0.480580),
+    "Alfafar": (39.420075, -0.389136),
+    "Algirós": (39.476272, -0.343653),
+    "Alzira": (39.151212, -0.434656),
+    "Benetússer": (39.422893, -0.397478),
+    "Benicalap": (39.495018, -0.392138),
+    "Benifaió": (39.285409, -0.426264),
+    "Benifaraig": (39.529551, -0.385721),
+    "Beniferri": (39.494976, -0.405815),
+    "Benimaclet": (39.487148, -0.356623),
+    "Benimàmet": (39.500183, -0.418858),
+    "Beteró": (39.472000, -0.335846),
+    "Bonrepòs i Mirambell": (39.517498, -0.365577),
+    "Burjassot": (39.509060, -0.410858),
+    "Camins al Grau": (39.463058, -0.348065),
+    "Campanar": (39.481442, -0.394697),
+    "Carcaixent": (39.120965, -0.447281),
+    "Carpesa": (39.517033, -0.378020),
+    "Castellar-l'Oliveral": (39.429691, -0.363347),
+    "Castelló de la Plana": (39.986035, -0.037735),
+    "Catarroja": (39.403375, -0.402876),
+    "Ciutat Vella": (39.474622, -0.376545),
+    "Cullera": (39.164722, -0.254231),
+    "Dénia": (38.840838, 0.106110),
+    "Eixample": (39.464361, -0.369397),
+    "El Cabanyal": (39.471989, -0.328680),
+    "El Carme": (39.478221, -0.381001),
+    "El Grao": (39.460874, -0.335739),
+    "El Palmar": (39.311598, -0.317681),
+    "El Perellonet": (39.307980, -0.297175),
+    "El Pla del Real": (39.475566, -0.360298),
+    "El Puig": (39.588782, -0.306257),
+    "El Saler": (39.383193, -0.332889),
+    "Extramurs": (39.470861, -0.388172),
+    "Foios": (39.538154, -0.356140),
+    "Gandia": (38.967593, -0.180342),
+    "Godella": (39.518428, -0.410317),
+    "Jesús": (39.448110, -0.390259),
+    "L'Olivereta": (39.468930, -0.405034),
+    "La Malva-rosa": (39.480272, -0.328482),
+    "La Saïdia": (39.486572, -0.375187),
+    "Manises": (39.492989, -0.462143),
+    "Massamagrell": (39.570400, -0.330210),
+    "Massanassa": (39.410856, -0.400085),
+    "Meliana": (39.528475, -0.348861),
+    "Mislata": (39.475144, -0.417913),
+    "Montcada": (39.545048, -0.394101),
+    "Natzaret": (39.450054, -0.333603),
+    "Oliva": (38.920244, -0.120898),
+    "Ontinyent": (38.820852, -0.609993),
+    "Paiporta": (39.427972, -0.418425),
+    "Paterna": (39.525942, -0.473302),
+    "Patraix": (39.459053, -0.400805),
+    "Picanya": (39.435397, -0.435878),
+    "Picassent": (39.363519, -0.461179),
+    "Pinedo": (39.421716, -0.338337),
+    "Poblats de l'Oest": (39.497118, -0.412336),
+    "Poblats del Nord": (39.517553, -0.384271),
+    "Poblats del Sud": (39.428266, -0.358199),
+    "Poblats Marítims": (39.464360, -0.332079),
+    "Poble Nou": (39.506391, -0.384176),
+    "Port de Sagunt": (39.663173, -0.220858),
+    "Puçol": (39.617223, -0.302827),
+    "Quart de Poblet": (39.482725, -0.443885),
+    "Quatre Carreres": (39.446813, -0.359423),
+    "Rascanya": (39.495468, -0.369428),
+    "Rocafort": (39.530057, -0.410938),
+    "Ruzafa": (39.462278, -0.372071),
+    "Sagunt": (39.679292, -0.278645),
+    "Sedaví": (39.424712, -0.383458),
+    "Silla": (39.363205, -0.411262),
+    "Sueca": (39.202560, -0.311165),
+    "Tavernes Blanques": (39.506429, -0.362599),
+    "Torrent": (39.436668, -0.465621),
+    "Vinalesa": (39.537576, -0.370668),
+    "Xirivella": (39.465572, -0.430783),
+    "Xàtiva": (38.988085, -0.520043),
+}
+_MUNICIPALITY_NAMES = {name.casefold() for name in MUNICIPALITIES.values()}
+
+
+def is_municipality(zone: str) -> bool:
+    """Whether a zone is another municipality ("Paterna", "Sagunt") and not a district of València."""
+    return zone.casefold() in _MUNICIPALITY_NAMES
 
 
 def fold(text: str) -> str:
