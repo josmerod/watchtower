@@ -2,6 +2,8 @@
 
 This guide covers development of interactive dashboard components for the Watchtower platform using Dash and Bootstrap.
 
+> The short procedure is the `dashboard-tab` skill (`.agents/skills/dashboard-tab/SKILL.md`), which `AGENTS.md` names for any new tab, and where the two differ the skill wins. Every tab is lazy: `app.py` renders it when it is selected. The skill's rule for callbacks is `prevent_initial_call=True`, with the layout drawing the default view itself, so that nothing re-renders a table the layout just drew (what a controller without the flag did in News and the Knowledge Garden: 62 and 16 requests on open). The example below is the long walkthrough of the same pieces and still fills an empty container through `prevent_initial_call=False`, which fires once more when the tab is inserted.
+
 ## Dashboard Architecture Overview
 
 The Watchtower dashboard uses a modern tab-based architecture built on Dash with Bootstrap styling. Each tab is a self-contained component with its own data loading, filtering, and callback logic.
