@@ -22,6 +22,7 @@ from src.services.data_loader import (
     format_article_date,
     get_item_dedupe_key,
     load_data_from_file,
+    source_dedupe_rule,
 )
 
 # Configure logging
@@ -75,11 +76,22 @@ def _load_and_process_items(config_dict: dict, source_filter: str | None = None,
 
     # Remove duplicates across combined sources before applying the response limit.
     # Keep first-seen item, preserving source order and source-specific recency order.
+    # The per-source "dedupe" option (T-244) is followed here as it is in load_data_from_file above.
+    rules = {key: source_dedupe_rule(config_dict[key]) for key in sources_to_load}
     seen = set()
     unique_items: list[UnifiedItem] = []
     # separate name from the raw-dict `item` loop above so each keeps its true type
     for unified in items:
-        dedupe_key = get_item_dedupe_key(unified.model_dump())
+        rule = rules.get(unified.category or "")
+        if rule is False:
+            # A source whose records are not told apart by their address keeps every record; its addresses still
+            # count for the sources after it.
+            dedupe_key = get_item_dedupe_key(unified.model_dump())
+            if dedupe_key:
+                seen.add(dedupe_key)
+            unique_items.append(unified)
+            continue
+        dedupe_key = get_item_dedupe_key(unified.model_dump(), keep_query=rule == "keep_query")
         if dedupe_key and dedupe_key in seen:
             continue
         if dedupe_key:

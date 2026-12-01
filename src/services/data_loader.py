@@ -42,6 +42,7 @@ NEWS_SOURCES_CONFIG = {
     "hackernews": {
         "path": get_data_path("hackernews", "hackernews.json"),
         "name": "Hacker News",
+        "dedupe": "keep_query",  # its Ask and Show posts live at news.ycombinator.com/item?id=... (T-244)
     },
     "medium_genai": {
         "path": get_data_path("medium_genai", "medium_genai.json"),
@@ -171,6 +172,7 @@ KNOWLEDGE_SOURCES_CONFIG = {
     "gooddevs": {
         "path": get_data_path("gooddevs", "gooddevs_latest.json"),
         "name": "Good Devs",
+        "dedupe": "keep_query",  # links that differ only by an access token are different articles (T-244)
     },
     "podcasts": {
         "path": get_data_path("podcasts", "podcasts_latest.json"),
@@ -183,6 +185,7 @@ KNOWLEDGE_SOURCES_CONFIG = {
     "hackernews_ask": {
         "path": get_data_path("hackernews_ask", "hackernews_ask_latest.json"),
         "name": "HN Ask",
+        "dedupe": "keep_query",  # every post at news.ycombinator.com/item?id=... : 22 posts kept as one (T-244)
     },
     "reddit_tech": {
         "path": get_data_path("reddit_unified", "reddit_tech_latest.json"),
@@ -277,18 +280,22 @@ SKILLS_MCP_SOURCES_CONFIG = {
     "skills_sh_trending": {
         "path": get_data_path("skills_mcp", "skills_sh_trending_latest.json"),
         "name": "skills.sh Trending (24 h)",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
     },
     "skills_sh_hot": {
         "path": get_data_path("skills_mcp", "skills_sh_hot_latest.json"),
         "name": "skills.sh Hot",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
     },
     "skills_sh_all_time": {
         "path": get_data_path("skills_mcp", "skills_sh_all_time_latest.json"),
         "name": "skills.sh All time",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
     },
     "linkly_best_skills": {
         "path": get_data_path("skills_mcp", "linkly_best_skills_latest.json"),
         "name": "Linkly Best 100 skills",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
         "credit": "Best Skills by Linkly AI",
         "credit_url": "https://github.com/LinklyAI/best-skills",
         "license": "CC BY 4.0",
@@ -297,6 +304,7 @@ SKILLS_MCP_SOURCES_CONFIG = {
     "linkly_top_repos": {
         "path": get_data_path("skills_mcp", "linkly_top_repos_latest.json"),
         "name": "Linkly Top skill repositories",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
         "credit": "Best Skills by Linkly AI",
         "credit_url": "https://github.com/LinklyAI/best-skills",
         "license": "CC BY 4.0",
@@ -305,18 +313,22 @@ SKILLS_MCP_SOURCES_CONFIG = {
     "smithery_servers": {
         "path": get_data_path("skills_mcp", "smithery_servers_latest.json"),
         "name": "Smithery servers by use count",
+        "dedupe": False,  # a ranking lists servers, not addresses: two servers of one repository, one address (T-244)
     },
     "mcpso_top_servers": {
         "path": get_data_path("skills_mcp", "mcpso_top_servers_latest.json"),
         "name": "mcp.so Top 100 servers",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
     },
     "github_mcp_registry": {
         "path": get_data_path("skills_mcp", "github_mcp_registry_latest.json"),
         "name": "GitHub MCP Registry by stars",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
     },
     "artifacta_top_servers": {
         "path": get_data_path("skills_mcp", "artifacta_top_servers_latest.json"),
         "name": "Artifacta Top 100 servers",
+        "dedupe": False,  # a ranking lists servers, not addresses (T-244)
     },
 }
 
@@ -396,11 +408,13 @@ SPANISH_AID_SOURCES_CONFIG = {
         "path": get_data_path("spanish_public_aid", "output", "bdns_concesiones_latest.json"),
         "name": "BDNS · Subvenciones concedidas por la Administración del Estado",
         "territory": "espana",
+        "dedupe": False,  # a grant's address is its call's page, shared by every grant of that call (T-244)
     },
     "gva_oberta": {
         "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_comunidad_valenciana_latest.json"),
         "name": "GVA Oberta · Subvenciones concedidas",
         "territory": "comunidad_valenciana",
+        "dedupe": False,  # each grant has an id of its own; several share the address of their call and beneficiary (T-244)
     },
     "labora": {
         "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_labora_latest.json"),
@@ -411,16 +425,19 @@ SPANISH_AID_SOURCES_CONFIG = {
         "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_valencia_latest.json"),
         "name": "Ajuntament de València · Subvenciones",
         "territory": "valencia",
+        "dedupe": False,  # each record has an id of its own; a grant shares the address of its call (T-244)
     },
     "godella": {
         "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_godella_latest.json"),
         "name": "Ajuntament de Godella · Subvenciones",
         "territory": "godella",
+        "dedupe": False,  # each record has an id of its own; the grants of a notice share its address (T-244)
     },
     "burjassot": {
         "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_burjassot_latest.json"),
         "name": "Ajuntament de Burjassot · Subvenciones (BDNS)",
         "territory": "burjassot",
+        "dedupe": False,  # each record has an id of its own; a grant shares the address of its call (T-244)
     },
 }
 
@@ -445,49 +462,90 @@ VALENCIA_LOCAL_SOURCES_CONFIG = {
 # --- Shared Logic ---
 
 
-def _normalize_dedupe_text(value: Any) -> str:
-    """Normalize text/URLs for lightweight display-time deduplication."""
+def _normalize_dedupe_text(value: Any, keep_query: bool = False) -> str:
+    """Normalize text/URLs for lightweight display-time deduplication.
+
+    A ``#fragment`` never tells two pages apart. Neither does the ``?query`` by default: ``utm_source`` and
+    friends are one page under many addresses. ``keep_query`` keeps it, for the sources whose records differ
+    only by it (``item?id=``).
+    """
     if value is None:
         return ""
 
     normalized = str(value).strip().lower()
     normalized = re.sub(r"^https?://(www\.)?", "", normalized)
-    normalized = re.sub(r"[#?].*$", "", normalized)
+    normalized = re.sub(r"#.*$" if keep_query else r"[#?].*$", "", normalized)
     normalized = normalized.rstrip("/")
     normalized = re.sub(r"\s+", " ", normalized)
     return normalized
 
 
-def get_item_dedupe_key(item: dict[str, Any]) -> tuple[str, str] | None:
+def get_item_dedupe_key(item: dict[str, Any], keep_query: bool = False) -> tuple[str, str] | None:
     """Return a stable key for exact/near-exact duplicate feed items.
 
     Prefer URL because titles can legitimately repeat in sources such as travel deals.
-    Fall back to title only when there is no URL-like field.
+    Fall back to title only when there is no URL-like field. ``keep_query`` keeps the
+    query string in the key (see ``_normalize_dedupe_text``).
     """
-    url = _normalize_dedupe_text(item.get("url") or item.get("link") or item.get("html_url") or item.get("website"))
+    url = _normalize_dedupe_text(item.get("url") or item.get("link") or item.get("html_url") or item.get("website"), keep_query)
     if url:
         return ("url", url)
 
-    title = _normalize_dedupe_text(item.get("title") or item.get("name") or item.get("full_name") or item.get("model"))
+    title = _normalize_dedupe_text(item.get("title") or item.get("name") or item.get("full_name") or item.get("model"), keep_query)
     if title:
         return ("title", title)
 
     return None
 
 
-def deduplicate_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+# The per-source rule of the ``*_SOURCES_CONFIG`` registries, key "dedupe" (T-244), measured on the production
+# copy of 2026-12-01:
+#   absent        -> the common rule of ``deduplicate_items``: one record per address, ``?...`` and ``#...`` left out
+#   "keep_query"  -> the same rule with the query string kept, for the sources whose records differ only by it:
+#                    HN Ask kept 1 of its 22 posts (news.ycombinator.com/item?id=...), HN 148 of 150, Good Devs lost
+#                    13 links that differ by an access token
+#   False         -> no dedupe at all, the records as written, for the sources whose identity is not their address:
+#                    BDNS concessions kept 1 of 100 and Godella 5 of 543 (a call's page is the address of every grant
+#                    it funded; each record has an id of its own), the Skills rankings 96 of 100 (a registry lists
+#                    servers, not addresses)
+DedupeRule = bool | str | None  # None: the common rule; True: the common rule whatever the registry says
+
+
+def source_dedupe_rule(source: dict[str, Any]) -> bool | str | None:
+    """The ``dedupe`` option of one registry entry, validated: the common rule when it is absent or says something else."""
+    rule = source.get("dedupe")
+    return rule if rule is False or rule == "keep_query" else None
+
+
+def registered_dedupe_rule(file_path: str) -> bool | str | None:
+    """The ``dedupe`` option of the registered source whose file is ``file_path``; the common rule when no source registers it.
+
+    Every ``*_SOURCES_CONFIG`` of this module is searched by file, so the tabs that pass a path and nothing
+    else follow the option without a change, and a registry added later is honoured just the same.
+    """
+    target = os.path.normcase(os.path.abspath(file_path))
+    for name, value in list(globals().items()):
+        if name.endswith("_SOURCES_CONFIG") and isinstance(value, dict):
+            for source in value.values():
+                if isinstance(source, dict) and "path" in source and os.path.normcase(os.path.abspath(source["path"])) == target:
+                    return source_dedupe_rule(source)
+    return None
+
+
+def deduplicate_items(items: list[dict[str, Any]], keep_query: bool = False) -> list[dict[str, Any]]:
     """Remove duplicate feed items while preserving first-seen order.
 
     This is intentionally conservative: URL matches are removed across the board;
     title-only matches are only used when an item has no URL at all. That avoids
-    collapsing legitimate repeated titles with different links/prices.
+    collapsing legitimate repeated titles with different links/prices. ``keep_query``
+    keeps the query string in a link's identity (see ``_normalize_dedupe_text``).
     """
     seen: set[tuple[str, str]] = set()
     deduped: list[dict[str, Any]] = []
     removed = 0
 
     for item in items:
-        key = get_item_dedupe_key(item)
+        key = get_item_dedupe_key(item, keep_query)
         if key and key in seen:
             removed += 1
             continue
@@ -501,8 +559,18 @@ def deduplicate_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return deduped
 
 
-def load_data_from_file(file_path: str) -> list[dict[str, Any]]:
-    """Loads items from a JSON file, handling various formats."""
+def load_data_from_file(file_path: str, dedupe: DedupeRule = None) -> list[dict[str, Any]]:
+    """Loads items from a JSON file, handling various formats.
+
+    ``dedupe`` decides what happens to duplicate records: ``None`` (the default) follows the ``dedupe`` option of
+    the source registered for this file, which is the common rule for a file no source registers; ``"keep_query"``
+    applies the common rule keeping the query string; ``False`` returns the records as written.
+    """
+    rule: DedupeRule = registered_dedupe_rule(file_path) if dedupe is None else dedupe
+
+    def deduped(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return records if rule is False else deduplicate_items(records, keep_query=rule == "keep_query")
+
     try:
         if not os.path.exists(file_path):
             # logger.warning(f"File not found: {file_path}")
@@ -514,11 +582,11 @@ def load_data_from_file(file_path: str) -> list[dict[str, Any]]:
         # Ensure data is a list of records
         if isinstance(data, dict):
             if "articles" in data and isinstance(data["articles"], list):
-                return deduplicate_items(data["articles"])
+                return deduped(data["articles"])
             elif "items" in data and isinstance(data["items"], list):
-                return deduplicate_items(data["items"])
+                return deduped(data["items"])
             elif "models" in data and isinstance(data["models"], list):
-                return deduplicate_items(data["models"])
+                return deduped(data["models"])
             # Single item heuristic
             elif all(k in data for k in ["title", "url"]):
                 return [data]
@@ -526,7 +594,7 @@ def load_data_from_file(file_path: str) -> list[dict[str, Any]]:
                 logger.warning(f"Data in {file_path} is a dict but not a recognized list structure.")
                 return []
         elif isinstance(data, list):
-            return deduplicate_items(data)
+            return deduped(data)
         else:
             logger.warning(f"Data in {file_path} is not a list or dict. Type: {type(data)}")
             return []
