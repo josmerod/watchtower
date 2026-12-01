@@ -6,11 +6,13 @@ Covers:
 - Scavenging ETL: ${VAR} environment-token expansion for feed URLs
 """
 
+import logging
 from datetime import datetime, timedelta
 
 import pytest
 
-from src.etl.goldigging.goldigging_scavenging_etl import _expand_env_tokens
+import src.etl.goldigging.goldigging_scavenging_etl as scavenging_etl
+from src.etl.goldigging.goldigging_scavenging_etl import _expand_env_tokens, _public_url
 from src.web.dashboard.components.news_tab import NEWS_TAB_DEFINITIONS, _search_id_for_tab
 from src.web.dashboard.components.shortcuts_tab import _normalize_shortcuts_dict, _normalize_url
 from src.web.dashboard.components.valencia_events_new_tab import _is_upcoming_event, _parse_event_date
@@ -59,8 +61,10 @@ class TestNewsSearchIds:
 
     def test_definitions_exist(self):
         # 16 tras quitar freeCodeCamp, Kagi USA y Kagi World (T-126) y mudar Lobsters a
-        # Knowledge Garden (T-130), ambos el 2026-11-26
-        assert len(NEWS_TAB_DEFINITIONS) >= 16
+        # Knowledge Garden (T-130), ambos el 2026-11-26; 15 al juntar FutureTools y Ben's
+        # Bites en «AI News» (T-129) y 11 al mudar los feeds a la pestaña Feeds (T-131),
+        # ambos el 2026-11-30
+        assert len(NEWS_TAB_DEFINITIONS) >= 11
 
     def test_search_id_for_single_source(self):
         tab = {"label": "Lobsters", "keys": "lobsters", "id": "lobsters"}
@@ -110,6 +114,44 @@ class TestScavengingEnvTokens:
         expanded, missing = _expand_env_tokens("https://nyaa.si/?page=rss")
         assert expanded == "https://nyaa.si/?page=rss"
         assert missing == []
+
+
+class TestScavengingFeedLog:
+    """Once expanded, the feed address is the account (found on 2026-12-01): the log shows host and path only."""
+
+    FEED = "https://iptorrents.com/t.rss?u=${IPT_USER_ID};tp=${IPT_PASSKEY};60;download"
+
+    def test_public_url_drops_what_identifies_the_account(self):
+        assert _public_url("https://iptorrents.com/t.rss?u=12345;tp=abc;60;download") == "https://iptorrents.com/t.rss"
+        user_info = "https://user:secret@tracker.example:8443/a/b?x=1#frag"  # pragma: allowlist secret  (an invented address on an example host)
+        assert _public_url(user_info) == "https://tracker.example:8443/a/b"
+        assert _public_url("https://nyaa.si/?page=rss") == "https://nyaa.si/"
+        assert _public_url("https://[broken/a") == "<feed>"
+
+    def test_the_log_of_a_category_never_carries_the_expanded_feed(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setenv("IPT_USER_ID", "12345")
+        monkeypatch.setenv("IPT_PASSKEY", "abc")
+        monkeypatch.setattr(scavenging_etl, "get_project_root", lambda: tmp_path)
+        monkeypatch.setattr(scavenging_etl, "fetch_rss_entries", lambda url: [{"title": "Course", "link": "https://example.test/t/1", "published": "", "summary": "s"}])
+
+        with caplog.at_level(logging.INFO, logger="ScavengingETL"):
+            scavenging_etl.process_category("courses", {"ipt": {"type": "rss", "url": self.FEED}})
+
+        assert "Fetching courses/ipt -> https://iptorrents.com/t.rss" in caplog.text
+        assert "u=12345" not in caplog.text and "tp=abc" not in caplog.text
+
+    def test_a_failed_fetch_logs_the_class_of_the_error_only(self, monkeypatch, caplog):
+        def refuse(url):
+            raise OSError(f"cannot read {url}")
+
+        monkeypatch.setattr(scavenging_etl.feedparser, "parse", refuse)
+
+        with caplog.at_level(logging.ERROR, logger="ScavengingETL"):
+            entries = scavenging_etl.fetch_rss_entries("https://tracker.example/t.rss?u=12345;tp=abc")
+
+        assert entries == []
+        assert "Failed fetching https://tracker.example/t.rss: OSError" in caplog.text
+        assert "tp=abc" not in caplog.text
 
 
 class TestShortcutsHelpers:

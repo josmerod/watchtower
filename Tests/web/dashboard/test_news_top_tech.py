@@ -311,9 +311,9 @@ class TestTopTechLayoutSmoke:
         # Grepped by Tests/unit/test_tab_render.py
         for legacy in ("news-global-search-input", "news-mark-all-read", "news-global-results", "news-source-tabs-main", "news-export-download", "news-toggle-hide-read", "news-read-count"):
             assert legacy in ids, f"legacy id lost: {legacy}"
-        # Other subtabs keep their generic controller wiring
-        assert "news-search-hackernews" in ids
-        assert "news-search-hackernews-results" in ids
+        # Other subtabs keep their generic controller wiring (Hacker News moved to the Feeds tab, T-131)
+        assert "news-search-kagi_business" in ids
+        assert "news-search-kagi_business-results" in ids
         assert "news-mark-all-read" in rendered
 
     def test_single_controller_owns_results(self):

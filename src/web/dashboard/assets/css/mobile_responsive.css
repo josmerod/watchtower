@@ -78,69 +78,6 @@
     .desktop-only {
         display: none !important;
     }
-
-    /* Mobile navigation container */
-    .mobile-nav-container {
-        display: none !important;
-        position: fixed !important;
-        top: 0 !important;
-        left: 0 !important;
-        width: 100% !important;
-        height: 100% !important;
-        background-color: var(--primary-bg) !important;
-        z-index: 9999 !important;
-        overflow-y: auto !important;
-    }
-
-    .mobile-nav-container.show {
-        display: block !important;
-    }
-
-    /* Mobile navigation header */
-    .mobile-nav-header {
-        display: flex !important;
-        justify-content: space-between !important;
-        align-items: center !important;
-        padding: 1rem !important;
-        border-bottom: 1px solid var(--border-color) !important;
-        background-color: var(--secondary-bg) !important;
-    }
-
-    /* Mobile navigation list */
-    .mobile-nav-list {
-        list-style: none !important;
-        padding: 0 !important;
-        margin: 0 !important;
-    }
-
-    .mobile-nav-item {
-        display: block !important;
-        width: 100% !important;
-        border-bottom: 1px solid var(--border-color) !important;
-    }
-
-    .mobile-nav-link {
-        display: block !important;
-        padding: 1rem !important;
-        color: var(--text-primary) !important;
-        text-decoration: none !important;
-        font-size: 1rem !important;
-        min-height: 44px !important;
-        line-height: 44px !important;
-        transition: background-color 0.3s ease !important;
-    }
-
-    .mobile-nav-link:hover {
-        background-color: var(--tertiary-bg) !important;
-        text-decoration: none !important;
-        color: var(--accent-color) !important;
-    }
-
-    .mobile-nav-link.active {
-        background-color: var(--accent-color) !important;
-        color: var(--primary-bg) !important;
-        font-weight: 600 !important;
-    }
 }
 
 /* ==========================================================================
@@ -269,7 +206,6 @@
 
 /* Hide mobile filter elements on desktop */
 @media (min-width: 769px) {
-    .mobile-nav-toggle,
     .mobile-filter-toggle {
         display: none !important;
     }
@@ -420,8 +356,6 @@
 
 /* Reduce motion on mobile for better performance */
 @media (prefers-reduced-motion: reduce) {
-    .mobile-nav-container,
-    .mobile-nav-link,
     .mobile-filter-section,
     .mobile-filter-toggle {
         transition: none !important;
@@ -449,7 +383,6 @@
 
 @media (max-width: 768px) {
     /* Focus indicators */
-    .mobile-nav-link:focus,
     .mobile-filter-toggle:focus,
     .btn:focus,
     .form-control:focus,

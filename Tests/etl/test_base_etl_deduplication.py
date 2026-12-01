@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from src.config.settings import get_settings
 from src.data_quality.deduplication import DeduplicationEngine
 from src.etl.base import BaseETL, ETLMetrics
 from src.models.base import TimestampedModel
@@ -50,6 +51,21 @@ class TestDeduplicationETL(BaseETL[dict, TestContentModel]):
         }
 
         output_file.write_text(json.dumps(output_data, indent=2, default=str), encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_root(tmp_path, monkeypatch):
+    """Isolate every BaseETL write into pytest's tmp_path, as Tests/etl/test_base_etl.py does since T-108 (T-218).
+
+    BaseETL resolves its directories, its checkpoints and its run summaries from the cached
+    settings singleton; patching ``project_root`` on it reroutes every one of those writes. The
+    circuit-breaker state of the isolated root is cleared before each test so that a failure in one
+    cannot skip the next.
+    """
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    for cb_file in (tmp_path / "data").glob("*/circuit_breaker.json"):
+        cb_file.unlink(missing_ok=True)
+    yield
 
 
 class TestBaseETLDeduplication:

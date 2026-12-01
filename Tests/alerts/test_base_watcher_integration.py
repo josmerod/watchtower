@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.watchers import base_watcher
 from src.watchers.base_watcher import BaseWatcher
 
 
@@ -36,6 +37,9 @@ class TestBaseWatcherIntegration:
     def mock_watcher(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         """Create a mock BaseWatcher isolated in a temporary data root."""
         monkeypatch.chdir(tmp_path)
+        # The constructor anchors its folders to the project root and creates them there (T-218): that root is tmp_path.
+        monkeypatch.setattr(base_watcher, "get_project_root", lambda: tmp_path)
+        monkeypatch.setattr(base_watcher, "ensure_directories", lambda directories: None)
         watcher = MockWatcher(
             name="test_watcher",
             url="https://example.com/test",

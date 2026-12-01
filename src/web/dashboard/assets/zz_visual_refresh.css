@@ -256,6 +256,7 @@ a:not(.btn):focus {
     background: var(--wt-page) !important;
     box-shadow: none !important;
     scrollbar-width: thin !important;
+    scrollbar-color: var(--wt-accent) var(--wt-page) !important;
     -webkit-overflow-scrolling: touch;
 }
 
@@ -293,6 +294,30 @@ a:not(.btn):focus {
 
 #dashboard-tabs.desktop-nav-tabs::-webkit-scrollbar {
     display: none;
+}
+
+/* The bars of subtabs wrap the same way (T-206). News holds 12 tabs, the garden
+   14 and the days of Cine 31: on one line each bar scrolled, and what did not
+   fit was simply not there for the eye, with no arrow to say so. From a tablet
+   up they wrap, so every tab is in view; on a phone they stay one scrollable
+   row, without its scrollbar, like the main bar. None of them is sticky, so a
+   taller bar covers nothing. The selector carries the class, the role and the
+   id it leaves out: with less it would not outrank the tablist rule above. */
+.nav-tabs[role="tablist"]:not(#dashboard-tabs) {
+    flex-wrap: wrap !important;
+    overflow-x: hidden !important;
+}
+
+@media (max-width: 768px) {
+    .nav-tabs[role="tablist"]:not(#dashboard-tabs) {
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        scrollbar-width: none !important;
+    }
+
+    .nav-tabs[role="tablist"]:not(#dashboard-tabs)::-webkit-scrollbar {
+        display: none;
+    }
 }
 
 /* The legacy mobile sheet (css/mobile_responsive.css) parks every tab link
@@ -528,9 +553,8 @@ select:focus,
     box-shadow: none !important;
 }
 
-/* Hide legacy mobile overlay navigation; keep real tablist visible. */
-.mobile-nav-toggle,
-.mobile-nav-container,
+/* Hide the legacy mobile notices; keep the real tablist visible. The overlay navigation of the phones is gone too: it never appeared, and a
+   phone navigates with the bar itself (T-206, T-236). */
 .mobile-dashboard-notice,
 .mobile-tabs-info {
     display: none !important;
@@ -743,5 +767,18 @@ html body .btn-outline-primary:not(.table):not(.alert):not(.card):not(.nav-tabs)
     .cinema-card .cinema-name {
         flex-basis: 100%;
         padding-bottom: 2px;
+    }
+}
+
+/* The marker of a film row takes the accent, as its chips do. And the legacy
+   mobile sheet indents a checkbox label 2 rem on a phone, which left
+   «Estrenos de la semana» hanging under its box. */
+.cinema-film > summary::marker {
+    color: var(--wt-accent);
+}
+
+@media (max-width: 768px) {
+    #cinema-results .form-check-label {
+        padding-left: 0.75rem !important;
     }
 }

@@ -101,7 +101,6 @@ class ETLScheduler:
                 "src/etl/news/news_get_gooddevs.py",
                 "src/etl/news/news_get_podcasts.py",
                 "src/etl/news/news_get_newsapi.py",
-                "src/etl/news/news_get_producthunt.py",
                 "src/etl/news/news_get_indiehackers.py",
                 "src/etl/news/news_get_hackernews_ask.py",
                 "src/etl/news/news_get_meneame.py",
@@ -139,9 +138,7 @@ class ETLScheduler:
                 "src/etl/games/games_get_deals.py",
                 "src/etl/games/games_get_humblebundles.py",
                 "src/etl/games/games_get_itchio_trending.py",
-                "src/etl/games/games_get_gog_rss.py",
                 "src/etl/games/games_get_isthereanydeal_api.py",
-                "src/etl/games/games_get_metacritic_rss.py",
             ],
             "watchers": [
                 "src/watchers/ms_skills_watcher.py",

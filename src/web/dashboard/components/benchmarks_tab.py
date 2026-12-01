@@ -21,6 +21,8 @@ from typing import Any, TypedDict
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 
+from src.web.dashboard.components.shared.icons import icon
+
 logger = logging.getLogger(__name__)
 
 # ── Project Root ──────────────────────────────────────────────
@@ -966,7 +968,7 @@ def _render_community_leaderboard_section() -> html.Div:
                 html.H4("🌐 Community LLM Leaderboard", className="mb-1", style={"fontWeight": "700"}),
                 html.Div(
                     [
-                        html.I(className="fas fa-database me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
+                        icon("database", "me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
                         html.H5("No benchmark data yet", className="mt-2"),
                         html.P(
                             [
@@ -1114,7 +1116,7 @@ def _render_livebench_section() -> html.Div:
                 html.H4("🧪 LiveBench", className="mb-1", style={"fontWeight": "700"}),
                 html.Div(
                     [
-                        html.I(className="fas fa-database me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
+                        icon("database", "me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
                         html.H5("No benchmark data yet", className="mt-2"),
                         html.P(
                             [
@@ -1274,7 +1276,7 @@ def _render_openrouter_new_models_section() -> html.Div:
                 html.H4("🆕 New Models", className="mb-1", style={"fontWeight": "700"}),
                 html.Div(
                     [
-                        html.I(className="fas fa-database me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
+                        icon("database", "me-2", style={"fontSize": "2rem", "color": "#6c757d"}),
                         html.H5("No benchmark data yet", className="mt-2"),
                         html.P(
                             [
@@ -1318,7 +1320,7 @@ def _render_openrouter_new_models_section() -> html.Div:
     else:
         body = html.Div(
             [
-                html.I(className="fas fa-seedling me-2", style={"fontSize": "1.5rem", "color": "#28a745"}),
+                icon("sprout", "me-2", style={"fontSize": "1.5rem", "color": "#28a745"}),
                 html.H5("No new models since the baseline", className="mt-2 mb-1"),
                 html.P(
                     [

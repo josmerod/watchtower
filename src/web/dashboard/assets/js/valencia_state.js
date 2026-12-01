@@ -1,4 +1,4 @@
-/* "Nuevos desde tu última visita" for the Valencia Events tab (T-143).
+/* "Nuevos desde tu última visita" for the Valencia Events tab (T-143), and what the tab remembers (T-219).
  *
  * Same shape as kg_state.js (T-085), with one difference that matters: a visit
  * is an opening of THIS tab, not a page load. The moment the tab was last
@@ -16,16 +16,35 @@
  * #valencia-mark-seen hands "now" to the server, which answers with an empty
  * notice, and moves the baseline of this page, which removes the pills.
  *
+ * What the user chose for the tab and did not ask to forget (the switch of the
+ * permanent offers, "Mostrar ofertas permanentes", and the page size, "Por
+ * página") lives in localStorage too ("wt_valencia_prefs", a JSON object). The
+ * tab always renders with its opening state; when the tab is rendered and
+ * something remembered differs from it, the script hands the whole object over
+ * ONCE through the store #valencia-prefs, and the controller renders the
+ * remembered state in one call. The script writes the object when the user
+ * moves a control, never when the server does.
+ *
  * Purely client-side glue; re-applied after Dash re-renders (tab switches,
  * filters, pagination) through a debounced MutationObserver on the tab
  * content, see read_state.js for the same pattern.
+ *
+ * The script also serves the «Hoy en València» block of the Digest tab: a
+ * link that carries data-wt-open-tab="tab-valencia" selects that tab in the
+ * dashboard's bar (T-219).
  */
 (function () {
   var LAST_VISIT_KEY = "wt_valencia_last_visit";
+  var PREFS_KEY = "wt_valencia_prefs";
   var ANCHOR_ID = "valencia-new-box";
   var STORE_ID = "valencia-last-visit";
+  var PREFS_STORE_ID = "valencia-prefs";
   var MARK_SEEN_ID = "valencia-mark-seen";
+  var PERMANENT_ID = "valencia-show-permanent";
+  var PER_PAGE_ID = "valencia-per-page";
+  var DEFAULT_PER_PAGE = 25; // what the tab renders with; any other size is worth restoring
   var ROW_SEL = "[data-valencia-detected]";
+  var OPEN_TAB_ATTR = "data-wt-open-tab";
   var BADGE_CLASS = "wt-valencia-new-badge";
   // The fill and the text are !important: the blanket rules of style.css are too, and an inline
   // style they outrank leaves the pill as bare text.
@@ -39,6 +58,7 @@
   // The stamp of the previous visit, for the tab rendering now.
   var baseline = null;
   var pushes = 0;
+  var prefPushes = 0;
 
   function readStamp() {
     try {
@@ -74,10 +94,68 @@
     baseline = readStamp();
     if (baseline === null) {
       writeStamp(Date.now()); // First visit ever: nothing to compare with.
-      return;
+    } else {
+      push(baseline);
+      writeStamp(Date.now());
     }
-    push(baseline);
-    writeStamp(Date.now());
+    restorePrefs();
+  }
+
+  // --- what the tab remembers -----------------------------------------------------------------
+
+  function readPrefs() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function writePrefs(patch) {
+    try {
+      var next = {};
+      var current = readPrefs();
+      for (var key in current) {
+        if (Object.prototype.hasOwnProperty.call(current, key)) next[key] = current[key];
+      }
+      for (var name in patch) {
+        if (Object.prototype.hasOwnProperty.call(patch, name)) next[name] = patch[name];
+      }
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    } catch (e) {
+      /* No storage: this choice lasts until the page is reloaded. */
+    }
+  }
+
+  // Only what differs from the opening state is worth a call: the tab renders the offers
+  // hidden and 25 per page. Both choices travel in one object, so one call restores both.
+  function restorePrefs() {
+    var prefs = readPrefs();
+    var data = {};
+    if (prefs.show_permanent === true) data.show_permanent = true;
+    var size = Number(prefs.per_page);
+    if (prefs.per_page !== undefined && isFinite(size) && size !== DEFAULT_PER_PAGE) data.per_page = size;
+    if (!Object.keys(data).length) return;
+    var setProps = window.dash_clientside && window.dash_clientside.set_props;
+    if (!setProps) return;
+    data.n = ++prefPushes; // a value the server has not seen yet, even when the choices repeat
+    setProps(PREFS_STORE_ID, { data: data });
+  }
+
+  // The user moved a control the tab remembers. "change" comes from the user only: the server
+  // setting a prop through a callback does not fire it. The switch's checkbox carries a private
+  // id of its own, so it is found through the container that holds the tab's id; the select of
+  // the page size carries the tab's id itself.
+  function onPrefsChange(event) {
+    var input = event.target;
+    if (!input || !input.closest) return;
+    if (input.closest("#" + PERMANENT_ID)) {
+      writePrefs({ show_permanent: !!input.checked });
+    } else if (input.id === PER_PAGE_ID || input.closest("#" + PER_PAGE_ID)) {
+      var size = Number(input.value);
+      if (isFinite(size)) writePrefs({ per_page: size });
+    }
   }
 
   function makePill() {
@@ -116,6 +194,20 @@
     applyNewBadges();
   }
 
+  // A link that opens the tab from elsewhere (the «Hoy en València» block of the Digest, T-219):
+  // the link carries data-wt-open-tab="<tab id>", and the dashboard's tab bar is told to select it.
+  // A plain <a href="#"> keeps working without the script: the tab is one click away in the bar.
+  function onOpenTab(event) {
+    var target = event.target;
+    var link = target && target.closest ? target.closest("[" + OPEN_TAB_ATTR + "]") : null;
+    if (!link) return;
+    event.preventDefault();
+    var setProps = window.dash_clientside && window.dash_clientside.set_props;
+    var tab = link.getAttribute(OPEN_TAB_ATTR);
+    if (!setProps || !tab) return;
+    setProps("dashboard-tabs", { active_tab: tab });
+  }
+
   function refresh() {
     openVisit();
     applyNewBadges();
@@ -131,8 +223,10 @@
   }
 
   function init() {
-    // Delegated at the document: the button is inside the tab, re-created on every render.
+    // Delegated at the document: the controls are inside the tab, re-created on every render.
     document.addEventListener("click", onMarkSeen);
+    document.addEventListener("click", onOpenTab);
+    document.addEventListener("change", onPrefsChange);
     refresh();
     var target = document.getElementById("tab-content") || document.body;
     if (!target.dataset.wtValenciaObserved) {

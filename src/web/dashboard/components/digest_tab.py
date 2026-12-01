@@ -5,6 +5,10 @@ Renders ``data/insights/digest_latest.json`` written by
 articles and crypto market movers, plus optional context blocks (courses
 watcher events, data freshness). Every section degrades to an empty state
 when its data is missing — the tab never crashes on a partial digest.
+
+One block does not come from the digest file: «Hoy en València» (T-219), the
+daily summary of the Valencia Events tab, read from the events file and built
+by that tab's own functions, with a link that opens the tab.
 """
 
 import json
@@ -19,12 +23,16 @@ from dash.development.base_component import Component
 from dash.exceptions import PreventUpdate
 
 from src.utils.file_system import get_project_root
+from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.utils import only_inserted
 
 logger = logging.getLogger(__name__)
 
 DATA_FILE = "insights/digest_latest.json"
+# The events of the Valencia Events tab, read for the «Hoy en València» block.
+VALENCIA_EVENTS_FILE = "valencia_events/valencia_events.json"
 
 
 def _load_digest() -> dict[str, Any]:
@@ -38,6 +46,16 @@ def _load_digest() -> dict[str, Any]:
     except (OSError, ValueError) as e:
         logger.warning(f"Unreadable digest file {path}: {e}")
         return {}
+
+
+def _load_valencia_events() -> list[dict[str, Any]]:
+    """The events of the Valencia Events tab (empty when the file is absent or unreadable)."""
+    path = Path(get_project_root()) / "data" / VALENCIA_EVENTS_FILE
+    try:
+        events = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [event for event in events if isinstance(event, dict)] if isinstance(events, list) else []
 
 
 def _fmt_pct(value: Any) -> str:
@@ -214,8 +232,36 @@ def _context_row(digest: dict[str, Any]) -> dbc.Row:
     )
 
 
+def _valencia_block() -> dbc.Row:
+    """«Hoy en València» (T-219): the daily summary of the Valencia Events tab, and the link that opens it.
+
+    The summary is the one of the tab's strip, built by the tab's own functions: what starts today
+    and in the next seven days, by category, what is new, and the first events of the day. The
+    permanent offers stay hidden: the switch that shows them lives in the tab.
+    """
+    events = _load_valencia_events()
+    # A data-* wildcard prop: valid at runtime, absent from Dash's generated stubs.
+    open_tab: dict[str, Any] = {"data-wt-open-tab": valencia_tab.VALENCIA_TAB_ID}
+    link = html.A(
+        [html.Span("Abrir Valencia Events "), icon("chevron-right", "ms-1")],
+        href="#",
+        className="text-info text-decoration-none small",
+        title="Abrir la pestaña de Valencia Events",
+        **open_tab,
+    )
+    if events:
+        now = valencia_tab._now()  # the clock of the tab, in Valencia time
+        summary = valencia_tab.daily_summary(events, now=now)
+        body: Any = html.Div([html.Div(valencia_tab.today_body(summary, now=now), className="p-3"), html.Div(link, className="px-3 pb-3")])
+        badge = str(len(summary["today"]))
+    else:
+        body = html.Div([html.P("Todavía no hay eventos de València.", className="text-muted mb-2 p-3 pb-0"), html.Div(link, className="px-3 pb-3")])
+        badge = None
+    return dbc.Row(dbc.Col(_card("Hoy en València", body, badge_text=badge, color="info"), xs=12, className="mb-3"), className="g-3")
+
+
 def _render_content(digest: dict[str, Any]) -> list[Any]:
-    """Build the tab body (three main cards + context row + footer)."""
+    """Build the tab body (three main cards + context row + «Hoy en València» + footer)."""
     if not digest:
         return [
             dbc.Alert(
@@ -225,7 +271,8 @@ def _render_content(digest: dict[str, Any]) -> list[Any]:
                 ],
                 color="secondary",
                 className="mt-2",
-            )
+            ),
+            _valencia_block(),  # read from the events file: there without a digest too
         ]
     period = digest.get("period") or {}
     footer = html.P(
@@ -242,6 +289,7 @@ def _render_content(digest: dict[str, Any]) -> list[Any]:
             className="g-3",
         ),
         _context_row(digest),
+        _valencia_block(),
         footer,
     ]
 
@@ -257,7 +305,7 @@ def render_digest_tab() -> html.Div:
             html.Div(
                 [
                     html.H3(
-                        [html.I(className="fas fa-calendar-check me-2 text-primary"), "📅 Digest"],
+                        "📅 Digest",
                         className="mb-1",
                     ),
                     html.P(subtitle, className="text-muted mb-3", style={"fontSize": "0.9rem"}),

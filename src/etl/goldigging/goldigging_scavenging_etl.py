@@ -4,6 +4,7 @@ import re
 from datetime import timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import feedparser
 import pandas as pd
@@ -36,6 +37,21 @@ def _expand_env_tokens(url: str) -> tuple[str, list[str]]:
     missing = [name for name in _ENV_TOKEN.findall(url) if not os.environ.get(name)]
     expanded = _ENV_TOKEN.sub(lambda m: os.environ.get(m.group(1), m.group(0)), url)
     return expanded, missing
+
+
+def _public_url(url: str) -> str:
+    """The URL as a log line may show it: scheme, host, port and path.
+
+    A tracker tells its feed apart by the account in the query (``?u=…&p=…``), so the expanded URL is
+    a credential: on 2026-12-01 it was still written whole to the log on every cycle. The user info, the
+    query and the fragment are left out; an address that does not parse shows as ``<feed>``.
+    """
+    try:
+        parts = urlsplit(url)
+        port = f":{parts.port}" if parts.port else ""
+        return f"{parts.scheme}://{parts.hostname or ''}{port}{parts.path}"
+    except ValueError:
+        return "<feed>"
 
 
 def load_config() -> dict[str, Any]:
@@ -72,7 +88,7 @@ def fetch_rss_entries(url: str) -> list[dict[str, Any]]:
     try:
         feed = feedparser.parse(url)
         if feed.bozo:
-            logger.warning(f"Malformed feed at {url}: {feed.bozo_exception}")
+            logger.warning(f"Malformed feed at {_public_url(url)}: {feed.bozo_exception}")
         for entry in feed.entries:
             items.append(
                 {
@@ -83,7 +99,8 @@ def fetch_rss_entries(url: str) -> list[dict[str, Any]]:
                 }
             )
     except Exception as e:  # broad by design: feedparser network fetch + parse of external feed
-        logger.error(f"Failed fetching {url}: {e}")
+        # The class only: the message of a network error quotes the address it was given.
+        logger.error(f"Failed fetching {_public_url(url)}: {type(e).__name__}")
     return items
 
 
@@ -102,7 +119,7 @@ def process_category(category: str, sources: dict[str, dict[str, str]]) -> None:
         if missing_env:
             logger.warning(f"Skipping source {source_name} in category {category}: missing env vars {missing_env} (set them in .env, e.g. IPT_USER_ID / IPT_PASSKEY)")
             continue
-        logger.info(f"Fetching {category}/{source_name} -> {url}")
+        logger.info(f"Fetching {category}/{source_name} -> {_public_url(url)}")
         entries = fetch_rss_entries(url)
         for item in entries:
             item.update(

@@ -2,8 +2,21 @@
 
 from __future__ import annotations
 
+import pytest
+
+from src.config.settings import get_settings
 from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
 from src.models.course import LinkedInLearningCourseModel
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_root(tmp_path, monkeypatch):
+    """BaseETL creates data/<name>/checkpoints and /output under the cached settings' project root as soon as it is built (T-218).
+
+    That root is tmp_path here, as in Tests/etl/test_base_etl.py (T-108), so building one in a test leaves nothing under the checkout.
+    """
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    yield
 
 
 def test_transform_validates_course_data() -> None:

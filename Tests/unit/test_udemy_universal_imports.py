@@ -20,6 +20,7 @@ on: a Windows checkout has colorama, which is how that gap reached CI.
 
 import importlib
 import importlib.util
+import os
 import pkgutil
 import sys
 from pathlib import Path
@@ -51,7 +52,19 @@ pytestmark = pytest.mark.skipif(not PACKAGE_DIR.is_dir(), reason="src/miners/ude
 
 
 @pytest.fixture(scope="module")
-def udemy_package():
+def miner_cwd(tmp_path_factory):
+    """The miner opens logs/duce-<date>.log relative to the working directory when it is imported (T-218).
+
+    Imports happen under a temporary working directory, so the checkout's logs/ stays as it was.
+    """
+    previous = os.getcwd()
+    os.chdir(tmp_path_factory.mktemp("miner"))
+    yield
+    os.chdir(previous)
+
+
+@pytest.fixture(scope="module")
+def udemy_package(miner_cwd):
     """Import the hyphen-named miner package under a synthetic module name.
 
     Yields:

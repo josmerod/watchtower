@@ -3,8 +3,11 @@
 Three ETLs share ``games_tracker_common``: the sales of the Japanese eShop (``games_get_eshop_jp``), the daily
 selection of a key shop (``games_get_key_shops``) and the gift cards sold under their face value
 (``games_get_gift_cards``). The fixtures under fixtures/ are the pages and the API answer the sites really
-returned on 2026-11-28, trimmed to a few entries. Nothing here reaches the network: ``Site`` answers from the
-fixtures, and every file goes to tmp_path, never data/.
+returned, trimmed to a few entries. Nothing here reaches the network: ``Site`` answers from the fixtures, and
+every file goes to tmp_path, never data/.
+
+The eShop JP records carry their euros next to the yen, at the ECB reference rate ``exchange_rates`` reads
+once per run and keeps on disk; the rate answer is a fixture too.
 """
 
 import json
@@ -17,14 +20,17 @@ from pathlib import Path
 import pytest
 import requests
 
+from src.etl.games import exchange_rates as rates
 from src.etl.games import games_get_eshop_jp as eshop
 from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_key_shops as keys
 from src.etl.games import games_tracker_common as common
+from src.models.price_tracker import ExchangeRate
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NOW = "2026-11-28T06:00:00+00:00"
 LATER = "2026-11-28T08:00:00+00:00"
+RATE_DAY = "2026-11-27"  # the Friday before the run: the ECB publishes no rate on weekends
 
 # The three titles of the eShop fixtures, in the order the listing shows them
 IDS = "70010000102604,70010000038868,70010000113450"
@@ -41,11 +47,15 @@ class Site:
         self.calls: list[str] = []
         self.pages: dict[str, str] = {}
         self.refused: str | None = None  # the address that answers 403
+        self.down: str | None = None  # the address that does not answer at all
 
-    def fetch(self, url: str) -> str:
+    def fetch(self, url: str, pause: float = 1.0) -> str:
+        """What fetch_page returns; the pause before the request is not waited for here."""
         self.calls.append(url)
         if url == self.refused:
             raise common.SourceRefused(f"{url}: HTTP 403")
+        if url == self.down:
+            raise common.SourceError(f"{url}: no answer (ConnectionError)")
         assert url in self.pages, f"nothing mapped for {url}"
         return self.pages[url]
 
@@ -72,10 +82,11 @@ def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 
 def wire(monkeypatch: pytest.MonkeyPatch, site: Site, now: str) -> None:
-    """Point the three ETLs at *site* and at a fixed clock."""
+    """Point the three ETLs and the rate reader at *site* and at a fixed clock."""
     for etl in (eshop, cards, keys):
         monkeypatch.setattr(etl, "fetch_page", site.fetch)
         monkeypatch.setattr(etl, "utc_now_iso", lambda: now)
+    monkeypatch.setattr(rates, "fetch_page", site.fetch)
 
 
 # --- Shared helpers ---
@@ -198,6 +209,7 @@ def eshop_site() -> Site:
     site = Site()
     site.pages[listing(1)] = fixture("eshop_jp_sale_listing.html")
     site.pages[price_call(IDS)] = fixture("eshop_jp_price_api.json")
+    site.pages[rates.RATE_URL] = fixture("frankfurter_ecb_jpy_eur.json")
     return site
 
 
@@ -277,7 +289,7 @@ def test_the_run_reads_every_page_once_and_prices_in_batches(monkeypatch: pytest
 
     eshop.main()
 
-    assert site.calls == [listing(1), listing(2), price_call(first_half), price_call(second_half)]
+    assert site.calls == [listing(1), listing(2), price_call(first_half), price_call(second_half), rates.RATE_URL]  # the rate once the store was read
     records = _records(root, eshop.OUTPUT_NAME)
     assert [(r["title"], r["discount_pct"]) for r in records] == [("Overcooked!® - オーバークック 王国のフルコース", 70), ("モンスターハンターワイルズ", 25), ("スーパーボンバーマン コレクション Nintendo Switch 2 Edition", 20)]
     assert all(r["first_detected_at"] == NOW == r["last_seen_at"] for r in records)
@@ -294,7 +306,7 @@ def test_the_run_stops_at_the_first_empty_page(monkeypatch: pytest.MonkeyPatch, 
 
     eshop.main()
 
-    assert site.calls == [listing(1), listing(2), price_call(IDS)]
+    assert site.calls == [listing(1), listing(2), price_call(IDS), rates.RATE_URL]
 
 
 def test_first_detected_at_survives_the_next_run(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -322,6 +334,7 @@ def test_a_sale_listing_without_titles_keeps_the_last_file(monkeypatch: pytest.M
         eshop.main()  # not a failed run: the exit code is 0
 
     assert "No games on sale to record" in caplog.text
+    assert rates.RATE_URL not in site.calls  # nothing to convert: the rate API is not asked
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"nsuid": "70010000038868", "title": "the previous file"}]
     assert not list(previous.parent.glob("*.partial"))
 
@@ -337,8 +350,124 @@ def test_a_refused_store_fails_the_run_and_keeps_the_last_file(monkeypatch: pyte
         eshop.main()
 
     assert excinfo.value.code == 1  # the scheduler counts a refused store as failed
-    assert site.calls == [listing(1)]  # it stops there: no second page, no retry
+    assert site.calls == [listing(1)]  # it stops there: no second page, no retry, no rate either
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"nsuid": "70010000038868", "title": "the previous file"}]
+
+
+# --- My Nintendo Store JP: the euros next to the yen ---
+def kept_rate(root: Path) -> dict | None:
+    """The rate the last run kept on disk, or None when none was."""
+    path = root / "data" / "games" / f"{rates.RATE_NAME}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def test_every_record_carries_its_euros_and_the_rate_they_come_from(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    wire(monkeypatch, site, NOW)
+
+    eshop.main()
+
+    assert site.calls.count(rates.RATE_URL) == 1  # asked once per run
+    records = {r["title"]: r for r in _records(root, eshop.OUTPUT_NAME)}
+    overcooked = records["Overcooked!® - オーバークック 王国のフルコース"]
+    # At the ECB rate of 2026-11-27 (0.0057205 euro a yen) 1,230 yen is 7.036215 euro: 7.04, rounded half up
+    assert (overcooked["sale_price"], overcooked["sale_price_eur"], overcooked["base_price"], overcooked["base_price_eur"]) == (1230, 7.04, 4100, 23.45)
+    assert (overcooked["fx_rate"], overcooked["fx_rate_date"], overcooked["fx_rate_source"]) == (0.0057205, "2026-11-27", "ecb")
+    assert all(r["fx_rate"] == 0.0057205 and r["fx_rate_date"] == RATE_DAY for r in records.values())  # one rate for the whole file
+    assert kept_rate(root) == {"base": "JPY", "quote": "EUR", "rate": 0.0057205, "date": RATE_DAY, "source": "ecb", "fetched_at": NOW}
+
+
+def test_while_the_rate_api_is_down_the_run_converts_with_the_rate_it_kept(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    wire(monkeypatch, site, NOW)
+    eshop.main()  # this run reads the rate and keeps it
+    site.refused = rates.RATE_URL  # the next run finds the API refusing
+    wire(monkeypatch, site, LATER)
+
+    with caplog.at_level(logging.WARNING):
+        eshop.main()  # not a failed run: the exit code is 0
+
+    assert f"exchange rate: {rates.RATE_URL}: HTTP 403; converting with the ecb rate of 2026-11-27 kept on disk" in caplog.text
+    records = _records(root, eshop.OUTPUT_NAME)
+    assert all(r["last_seen_at"] == LATER and r["fx_rate"] == 0.0057205 and r["fx_rate_date"] == RATE_DAY and r["sale_price_eur"] is not None for r in records)
+    assert kept_rate(root)["fetched_at"] == NOW  # a refused API never overwrites the last good rate
+
+
+def test_until_a_rate_has_been_read_the_prices_stay_in_yen(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.down = rates.RATE_URL
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING):
+        eshop.main()  # not a failed run either: the store was read
+
+    assert f"exchange rate: {rates.RATE_URL}: no answer (ConnectionError), and no rate kept on disk: prices stay in yen" in caplog.text
+    records = _records(root, eshop.OUTPUT_NAME)
+    assert len(records) == 3
+    assert all(r["sale_price_eur"] is None and r["fx_rate"] is None and r["fx_rate_date"] is None and r["fx_rate_source"] is None for r in records)
+    assert kept_rate(root) is None
+
+
+def test_a_kept_rate_that_cannot_be_read_counts_as_none(root: Path) -> None:
+    path = root / "data" / "games" / f"{rates.RATE_NAME}.json"
+    assert rates.load_rate() is None  # nothing kept yet
+
+    path.write_text("{not json", encoding="utf-8")
+    assert rates.load_rate() is None
+
+    path.write_text('{"base": "JPY", "quote": "EUR", "rate": -1, "date": "2026-11-27", "source": "ecb", "fetched_at": "%s"}' % NOW, encoding="utf-8")
+    assert rates.load_rate() is None  # a file that is not a rate is no rate
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"amount": 1.0, "base": "JPY", "date": "2026-11-27", "rates": {"EUR": 0.0057205}},  # v1: /latest?from=JPY&to=EUR
+        {"amount": 100.0, "base": "JPY", "date": "2026-11-27", "rates": {"EUR": 0.57205}},  # v1 asks for an amount: the rate is still for one yen
+        {"date": "2026-11-27", "base": "JPY", "quote": "EUR", "rate": 0.0057205},  # v2: what the fixture holds
+    ],
+)
+def test_both_documented_answer_shapes_read_as_the_same_rate(payload) -> None:
+    rate = rates.parse_rate(payload, NOW)
+
+    assert (rate.base, rate.quote, rate.date, rate.source, rate.fetched_at) == ("JPY", "EUR", "2026-11-27", "ecb", NOW)
+    assert rate.rate == pytest.approx(0.0057205)
+
+
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [
+        ([], "not an object"),
+        ({"base": "JPY", "date": "2026-11-27"}, "Input should be a valid number"),  # no rate in the answer
+        ({"date": "2026-11-27", "base": "JPY", "quote": "EUR", "rate": 0}, "Input should be greater than 0"),
+        ({"date": "2026-11-27", "base": "JPY", "quote": "EUR", "rate": "cheap"}, "Input should be a valid number"),
+        ({"date": "2026-11-27", "base": "yen", "quote": "EUR", "rate": 0.0057205}, "not an ISO 4217 currency code"),
+        ({"date": "20261127", "base": "JPY", "quote": "EUR", "rate": 0.0057205}, "not a day written YYYY-MM-DD"),
+        ({"date": "2026-02-30", "base": "JPY", "quote": "EUR", "rate": 0.0057205}, "day is out of range"),
+        ({"date": "2026-11-29", "base": "JPY", "quote": "EUR", "rate": 0.0057205}, "after it was read"),  # the run is on the 28th
+        ({"date": "2026-11-27", "base": "EUR", "quote": "EUR", "rate": 0.0057205}, "two different currencies"),
+        ({"amount": 1.0, "base": "JPY", "date": "2026-11-27", "rates": {"USD": 0.0066}}, "Input should be a valid number"),  # v1 without the euro
+        ({"amount": 0, "base": "JPY", "date": "2026-11-27", "rates": {"EUR": 0.0057205}}, "Input should be a valid number"),
+    ],
+)
+def test_an_answer_that_is_not_a_rate_is_refused(payload, reason) -> None:
+    with pytest.raises(ValueError, match=reason):
+        rates.parse_rate(payload, NOW)
+
+
+def test_a_kept_rate_needs_the_offset_of_its_moment() -> None:
+    with pytest.raises(ValueError, match="no UTC offset"):
+        ExchangeRate(base="JPY", quote="EUR", rate=0.0057205, date=RATE_DAY, source="ecb", fetched_at="2026-11-28T06:00:00")
+
+
+def test_euros_are_rounded_half_up_to_the_cent() -> None:
+    rate = ExchangeRate(base="JPY", quote="EUR", rate=0.01, date=RATE_DAY, source="ecb", fetched_at=NOW)
+
+    assert (rates.to_eur(150, rate), rates.to_eur(149, rate), rates.to_eur(None, rate)) == (1.5, 1.49, None)
+    assert rates.to_eur(1.5, rate) == 0.02  # 0.015 on paper; round(0.015, 2) says 0.01
 
 
 # --- Gift cards ---

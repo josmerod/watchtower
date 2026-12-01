@@ -188,7 +188,7 @@ Get-EventLog -LogName Application -Source WatchtowerPlatform
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `WATCHTOWER_MODE` | development | Execution mode (development/production/etl_only/dashboard_only) |
-| `WATCHTOWER_ETL_INTERVAL` | 3600 | ETL execution interval in seconds |
+| `WATCHTOWER_ETL_INTERVAL` | 7200 | Pause in seconds between the end of one ETL cycle and the start of the next (`deployment/etl_scheduler.py`); a cycle takes about 47 minutes |
 | `WATCHTOWER_DASHBOARD_PORT` | 7780 | Dashboard port |
 | `WATCHTOWER_LOG_LEVEL` | INFO | Logging level (DEBUG/INFO/WARNING/ERROR) |
 | `WATCHTOWER_HOT_RELOAD` | false | Enable hot reload (development mode only) |

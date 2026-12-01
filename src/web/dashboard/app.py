@@ -27,14 +27,11 @@ from src.web.dashboard.components.courses_tab import (
     register_courses_callbacks,
     render_courses_tab,
 )
-from src.web.dashboard.components.deals_tab import (
-    register_deals_callbacks,
-    render_deals_tab,
-)
 from src.web.dashboard.components.digest_tab import (
     register_digest_callbacks,
     render_digest_tab,
 )
+from src.web.dashboard.components.feeds_tab import register_feeds_callbacks, render_feeds_tab
 from src.web.dashboard.components.fourchan_tab import (
     register_fourchan_callbacks,
     render_fourchan_tab,
@@ -88,6 +85,7 @@ def _palette_shortcuts_json() -> str:
 
 
 # Removed notifications tab import as per UI cleanup
+from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.spanish_public_aid_tab import (
     register_spanish_aid_callbacks,
     render_spanish_public_aid_tab,
@@ -114,7 +112,8 @@ app = dash.Dash(
     __name__,
     external_stylesheets=[dbc.themes.BOOTSTRAP],
     suppress_callback_exceptions=True,
-    assets_ignore=r"zz_visual_refresh\.css$",  # the index links that sheet itself, once (T-205)
+    # The index links both sheets itself, each once: the final one by hand since T-205, the one of the Videos tab since T-239.
+    assets_ignore=r"(zz_visual_refresh|videos)\.css$",
 )
 
 # Set app title for browser tab and configure metadata
@@ -130,16 +129,41 @@ def _asset_version(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
 
 
+def _code_fingerprint() -> str:
+    """Token that follows the code the dashboard runs on (T-191).
+
+    A page keeps the layout and the callbacks it was loaded with: after a deploy, a tab left open asks for callbacks that no longer exist and answers
+    nothing until someone reloads it. The page carries this token in a meta tag and ``/layout-build`` serves the one of the process, so a hidden,
+    idle page that sees them differ reloads itself (``changelog_state.js``). It is cut from every module, script and stylesheet under ``src/``: from
+    the content and not from the modification time, so that two processes of one deploy agree.
+    """
+    root = Path(__file__).resolve().parents[2]
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_file() and path.suffix in {".py", ".js", ".css"}:
+            digest.update(path.relative_to(root).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+_LAYOUT_BUILD = _code_fingerprint()
+
+
 # Add meta tags for better branding
-app.index_string = """
+app.index_string = (
+    """
 <!DOCTYPE html>
 <html>
     <head>
         {%metas%}
+        <meta name="wt-layout-build" content="{layout_build}">
         <title>Watchtower Dashboard</title>
         <meta name="description" content="Watchtower - Real-time Intelligence & Monitoring Platform">
         <link rel="icon" type="image/svg+xml" href="/assets/watchtower_icon.svg">
         {%css%}
+        <!-- The sheet of the Videos tab (T-239): out of the automatic list too, linked here with a token cut from its bytes, after Dash's
+             own sheets and before the final one, which must still win by order. -->
+        <link rel="stylesheet" href="/assets/css/videos.css?v={videos_version}">
         <!-- Final visual overrides: must load after Dash auto-assets and legacy mobile CSS. The sheet stays out of the
              automatic list above (assets_ignore) and this is its only link: loaded twice, the page fetched two copies. -->
         <link rel="stylesheet" href="/assets/zz_visual_refresh.css?v={visual_refresh_version}">
@@ -154,8 +178,17 @@ app.index_string = """
     </body>
 </html>
 """.replace(
-    "{visual_refresh_version}",
-    _asset_version(Path(app.config.assets_folder, "zz_visual_refresh.css")),
+        "{visual_refresh_version}",
+        _asset_version(Path(app.config.assets_folder, "zz_visual_refresh.css")),
+    )
+    .replace(
+        "{videos_version}",
+        _asset_version(Path(app.config.assets_folder, "css", "videos.css")),
+    )
+    .replace(
+        "{layout_build}",
+        _LAYOUT_BUILD,
+    )
 )
 
 # Main layout with Tabs
@@ -203,7 +236,7 @@ app.layout = dbc.Container(
         html.Div(
             [
                 html.Button(
-                    [html.I(className="fas fa-chevron-right me-1", id="ops-summary-caret"), " Estado del sistema"],
+                    [icon("chevron-right", "me-1", id="ops-summary-caret"), " Estado del sistema"],
                     id="ops-summary-toggle",
                     className="btn btn-sm btn-outline-secondary mb-2",
                     n_clicks=0,
@@ -215,16 +248,6 @@ app.layout = dbc.Container(
                 ),
             ]
         ),
-        # Header buttons container
-        html.Div(
-            className="d-none",  # Hidden container specifically for keeping mobile nav happy if it looks for header-buttons
-            children=[
-                # Removed shortcuts_sidebar and customize_tabs toggles
-            ],
-        ),
-        # Removed shortcuts sidebar
-        # Removed customize tabs modal and stores
-        # Mobile navigation will be inserted here by JavaScript
         # Dashboard content area
         html.Div(id="dashboard-content", className="dashboard-content"),
         # Navigation tabs
@@ -238,6 +261,11 @@ app.layout = dbc.Container(
                         dbc.Tab(
                             label="News",
                             tab_id="tab-news",
+                        ),
+                        # T-131 (2026-11-30): Hacker News, Indie Hackers, Medium, the Kagi feeds and Podcasts
+                        dbc.Tab(
+                            label="Feeds",
+                            tab_id="tab-feeds",
                         ),
                         # Shortcuts tab hidden (user feedback 2026-08-27: "descartaría
                         # la tab de shortcuts, por el momento"). Code, callbacks and
@@ -261,8 +289,9 @@ app.layout = dbc.Container(
                             label="4chan Generals",
                             tab_id="tab-4chan",
                         ),
+                        # T-148 (2026-11-30): Product Hunt and what was the Deals tab are subtabs of it now
                         dbc.Tab(
-                            label="Scavenging",
+                            label="Shopping + Scavenging",
                             tab_id="tab-scavenging",
                         ),
                         dbc.Tab(
@@ -280,10 +309,6 @@ app.layout = dbc.Container(
                         dbc.Tab(
                             label="📄 ArXiv Research",
                             tab_id="tab-arxiv-research",
-                        ),
-                        dbc.Tab(
-                            label="🏷️ Deals",
-                            tab_id="tab-deals",
                         ),
                         dbc.Tab(
                             label="🏆 Benchmarks",
@@ -594,6 +619,12 @@ def health():
         )
 
 
+@server.route("/layout-build")
+def layout_build():
+    """The build the process runs on: a page drawn from another one reloads itself once it is hidden and idle (T-191)."""
+    return jsonify({"build": _LAYOUT_BUILD})
+
+
 @server.route("/metrics")
 def metrics():
     """Enhanced metrics endpoint with comprehensive ETL metrics and caching."""
@@ -673,6 +704,7 @@ def _summary_card(label: str, value, hint: str = "") -> dbc.Col:
 
 _TAB_RENDERERS = {
     "tab-news": render_news_tab,
+    "tab-feeds": render_feeds_tab,
     # "tab-shortcuts" hidden (user feedback 2026-08-27) — renderer kept imported
     # so re-enabling is trivial; register_shortcuts_callbacks stays harmless.
     "tab-knowledge-garden": render_knowledge_garden_tab,
@@ -684,7 +716,6 @@ _TAB_RENDERERS = {
     "tab-cinema": render_cinema_tab,
     "tab-spanish-aid": render_spanish_public_aid_tab,
     "tab-arxiv-research": render_arxiv_research_tab,
-    "tab-deals": render_deals_tab,
     "tab-benchmarks": render_benchmarks_tab,
     "tab-markets": render_markets_tab,
     "tab-security": render_security_tab,
@@ -717,7 +748,7 @@ def render_active_tab(active_tab):
 def toggle_ops_summary(n_clicks):
     """Collapse/expand the operational summary (default collapsed)."""
     is_open = bool(n_clicks % 2)
-    caret = "fas fa-chevron-down me-1" if is_open else "fas fa-chevron-right me-1"
+    caret = "wt-icon wt-icon-chevron-right wt-caret-open me-1" if is_open else "wt-icon wt-icon-chevron-right me-1"  # the same drawing, turned (assets/css/icons.css)
     return is_open, caret
 
 
@@ -769,12 +800,12 @@ register_spanish_aid_callbacks(app)
 register_arxiv_callbacks(app)
 
 register_news_search_callbacks(app)
+register_feeds_callbacks(app)
 register_knowledge_garden_callbacks(app)
 register_scavenging_callbacks(app)
 register_valencia_events_callbacks(app)
 register_cinema_callbacks(app)
 register_shortcuts_callbacks(app)
-register_deals_callbacks(app)
 register_benchmarks_callbacks(app)
 register_tech_radar_callbacks(app)
 register_markets_callbacks(app)

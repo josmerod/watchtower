@@ -55,6 +55,18 @@ class CinemaSession(TimestampedModel):
     Every field is what the listing that published the session says. ``price``
     stays ``None`` and ``original_title`` stays empty until a source prints
     them: neither is guessed.
+
+    ``release_date`` is the one field a session takes from another page than
+    its own listing. FilmAffinity publishes the Spanish release date of every
+    film on release, on one page. The date reaches a session of FilmAffinity
+    by the movie id of its film page. A session that gets no date that way,
+    from FilmAffinity or from a source that publishes none (Cine Tívoli, Cines
+    Babel, the Filmoteca), takes the date of the film on release listed under
+    exactly the same title, only while the films on release have one date
+    under that title. The rest keep "": no date is read off the sessions,
+    because the first day a cinema lists a film is not the day it was
+    released. A cinema takes a film weeks late, and a film institute shows
+    films from decades ago, so "new here" is not "new".
     """
 
     title: str = Field(description="Film title as the listing prints it, without the version or format suffixes")
@@ -63,6 +75,7 @@ class CinemaSession(TimestampedModel):
     date: str = Field(description="Screening day as YYYY-MM-DD")
     time: str = Field(description="Start time as HH:MM")
     source: str = Field(description="Site the session was read from")
+    release_date: str = Field(default="", description="Release date in Spain as YYYY-MM-DD, the one FilmAffinity publishes; empty when no source publishes one")
     original_title: str = Field(default="", description="Original title when the listing gives one")
     address: str = Field(default="", description="Street or venue when the listing gives one")
     version: str = Field(default="", description="VOSE, VOS, VO, DOB, or empty when the listing prints none")
@@ -117,6 +130,19 @@ class CinemaSession(TimestampedModel):
         """A price is a positive amount; anything else is a parsing error."""
         if value is not None and value < 0:
             raise ValueError("must not be negative")
+        return value
+
+    @field_validator("release_date")
+    @classmethod
+    def _real_day_or_none(cls, value: str) -> str:
+        """A release date is a real calendar day in ISO form, or empty: no date is better than a wrong one."""
+        if value:
+            if not ISO_DAY.fullmatch(value):
+                raise ValueError("must be YYYY-MM-DD or empty")
+            try:
+                date.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError("must be YYYY-MM-DD or empty") from exc
         return value
 
     @model_validator(mode="before")

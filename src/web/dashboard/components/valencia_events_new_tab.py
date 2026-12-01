@@ -11,7 +11,16 @@ of T-143 and later, the rule of :func:`_format_event_date` for the older ones.
 the script keeps the moment the tab was last opened in ``localStorage`` (``wt_valencia_last_visit``)
 and hands it to the server through the ``valencia-last-visit`` store; the server answers with the
 events first detected after it. Rows carry ``data-valencia-detected`` so the script can badge them.
-The labels are in Spanish.
+
+«Hoy en València», the strip at the top, says what starts today and in the next seven days, counted
+by category, marks «NUEVO» what the ETL first saw in the last day, and lists the first events of
+the day; the Digest tab repeats it in a block with a link here (T-219).
+
+A permanent offer (a museum, a tour, a show that runs all year; ``is_permanent`` in the file) is
+an offer, not a dated event (T-219): it is hidden until the switch «Mostrar ofertas permanentes»
+shows it, and the switch is remembered. What the browser remembers lives in ``localStorage``
+(``wt_valencia_prefs``) and reaches the server through the ``valencia-prefs`` store, one call for
+every remembered choice. The labels are in Spanish.
 """
 
 import json
@@ -111,6 +120,7 @@ TO_ID = "valencia-to"
 RANGE_ROW_ID = "valencia-range-row"
 CATEGORY_ID = "valencia-category"
 ZONE_ID = "valencia-zone"
+SOURCE_ID = "valencia-source"
 FREE_ID = "valencia-free"
 ONLY_NEW_ID = "valencia-only-new"
 ONGOING_ID = "valencia-ongoing"
@@ -126,6 +136,18 @@ NEW_BOX_ID = "valencia-new-box"
 NOTICE_ID = "valencia-new-notice"
 SHOW_ALL_ID = "valencia-new-show-all"
 MARK_SEEN_ID = "valencia-mark-seen"
+# The permanent offers and what the browser remembers about the tab.
+SHOW_PERMANENT_ID = "valencia-show-permanent"
+PREFS_ID = "valencia-prefs"
+STATS_ID = "valencia-stats"
+ICS_BUTTON_ID = "valencia-ics-export-btn"
+ICS_PAYLOAD_ID = "valencia-ics-events"
+# «Hoy en València»: the strip at the top of the tab (T-219). Its body follows the permanent switch, so the
+# controller re-renders it; its header, with the button, is rendered once with the tab.
+STRIP_ID = "valencia-today-body"
+TODAY_ID = "valencia-today-view"
+# The tab as the dashboard names it: the link of the Digest block opens it (valencia_state.js).
+VALENCIA_TAB_ID = "tab-valencia"
 
 # The period choices; the value is what the select holds.
 DEFAULT_PERIOD = "week7"
@@ -151,6 +173,13 @@ DEFAULT_PER_PAGE = 25
 ALL = "all"
 NO_ZONE = "(sin zona)"
 FREE_VALUE, NEW_VALUE, ONGOING_VALUE = "free", "new", "ongoing"
+PERMANENT_VALUE = "permanent"
+# The tag the file carried before the flag existed (T-219).
+PERMANENT_TAG = "permanente"
+# What the status line says of an agenda that did not answer, by the status the ETL writes; one it does
+# not know (an older file) reads as the generic "no data". An empty agenda answered: it is said apart, as information.
+_SILENT_REASONS = (("failed", "no se pudo leer"), ("blocked", "rechazó la petición"), ("", "sin datos de"))
+_EMPTY_REASON = "sin eventos publicados"
 # Events listed by the "Nuevos desde tu ultima visita" notice; the rest is behind its button.
 NEW_NOTICE_LIMIT = 8
 # How long after its start an event may end and still be shown as one session (a night that ends past midnight).
@@ -169,13 +198,21 @@ DEFAULT_CONTROLS: dict[str, Any] = {
     TO_ID: None,
     CATEGORY_ID: ALL,
     ZONE_ID: ALL,
+    SOURCE_ID: ALL,
     FREE_ID: [],
     ONLY_NEW_ID: [],
     ONGOING_ID: [],
     SORT_ID: DEFAULT_SORT,
+    SHOW_PERMANENT_ID: [],
 }
 # The filters the "see the new ones in the table" button applies: every date, only the new ones, newest first.
 NEW_VIEW_CONTROLS: dict[str, Any] = {**DEFAULT_CONTROLS, PERIOD_ID: "all", ONLY_NEW_ID: [NEW_VALUE], SORT_ID: "newest"}
+# The filters the «Ver hoy» button of the strip applies: today, every other filter as the tab opens.
+TODAY_VIEW_CONTROLS: dict[str, Any] = {**DEFAULT_CONTROLS, PERIOD_ID: "today"}
+# What the strip marks «NUEVO»: the ETL first saw the event less than this ago ("published since the previous day").
+NEW_FOR_A_DAY = timedelta(hours=24)
+STRIP_TITLES = 5  # how many events the strip lists before saying how many more
+_WEEKDAYS_LONG = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
 _CATEGORY_COLORS = {
     "música": "success",
@@ -359,6 +396,21 @@ def _zone(event: dict[str, Any]) -> str:
     return str(event.get("zone") or "").strip() or NO_ZONE
 
 
+def _source(event: dict[str, Any]) -> str:
+    """The key the ETL stores as ``source`` ("ivam.es"); "" when the record carries none."""
+    return str(event.get("source") or "").strip()
+
+
+def _source_label(event: dict[str, Any]) -> str:
+    """The human name of the source ("IVAM"), as the ETL keeps it in the metadata; the key when the record has no label."""
+    return str(_metadata(event).get("source_label") or "").strip() or _source(event)
+
+
+def _is_permanent(event: dict[str, Any]) -> bool:
+    """Whether the ETL flags the event as a permanent offer; a file written before T-219 carries the tag instead."""
+    return bool(event.get("is_permanent")) or PERMANENT_TAG in [str(tag) for tag in (event.get("tags") or [])]
+
+
 def _price(event: dict[str, Any]) -> float | None:
     """The price as a number: 0 when it is free, None when no source states one."""
     price = event.get("price")
@@ -427,10 +479,12 @@ def apply_filters(
     include_ongoing: bool = False,
     category: str = ALL,
     zone: str = ALL,
+    source: str = ALL,
     free_only: bool = False,
     new_only: bool = False,
     last_visit: datetime | None = None,
     term: str = "",
+    include_permanent: bool = False,
 ) -> list[dict[str, Any]]:
     """The events the filters let through, in the order of the file (see :func:`sort_events`).
 
@@ -438,6 +492,7 @@ def apply_filters(
     and is still on (an exhibition, a festival) is kept only with ``include_ongoing``; one
     that is over is never kept. An event without a date fits no window: it is kept only when
     the window has no last day ("Todas las fechas", or a custom range open at the end).
+    A permanent offer is kept only with ``include_permanent`` (T-219).
 
     Args:
         events: Raw event dictionaries from the repository.
@@ -448,10 +503,12 @@ def apply_filters(
         include_ongoing: Keep what began before the window and is still on.
         category: One category, or ``ALL``.
         zone: One zone, ``NO_ZONE`` or ``ALL``.
+        source: The key of one source (``event["source"]``), or ``ALL``.
         free_only: Keep the free events only.
         new_only: Keep the events first detected after ``last_visit``.
         last_visit: The moment of the previous visit, aware.
         term: The search term.
+        include_permanent: Keep the permanent offers too.
 
     Returns:
         The matching events.
@@ -461,6 +518,8 @@ def apply_filters(
     fresh = {id(event) for event in new_since(events, last_visit, now)} if new_only else set()
     kept = []
     for event in events:
+        if not include_permanent and _is_permanent(event):
+            continue
         start = _start(event)
         if start is None:
             # Without a date it fits no window: "Todas las fechas" only.
@@ -475,6 +534,8 @@ def apply_filters(
         if category != ALL and _category(event) != category:
             continue
         if zone != ALL and _zone(event) != zone:
+            continue
+        if source != ALL and _source(event) != source:
             continue
         if free_only and _price(event) != 0:
             continue
@@ -606,6 +667,12 @@ def _event_cell(event: dict[str, Any], term: str = "") -> html.Div:
     labels: list[Any] = []
     if metadata.get("carried_over"):
         labels.append(dbc.Badge("sin confirmar", color="secondary", pill=True, className="me-1", title="Su agenda no respondió en la última ejecución: dato de la anterior."))
+    if _is_permanent(event):
+        labels.append(
+            dbc.Badge(
+                "oferta permanente", color="secondary", pill=True, className="me-1", title="Un museo, una visita o un espectáculo que se repite todo el año: se muestra solo con «Mostrar ofertas permanentes»."
+            )
+        )
     source = str(metadata.get("source_label") or event.get("source") or "").strip()
     if source:
         labels.append(html.Span(f"Fuente: {source}", className="small text-muted"))
@@ -768,24 +835,57 @@ def _join(parts: list[Any], separator: str) -> list[Any]:
 
 
 def _source_status_note() -> Any:
-    """Which agendas answered in the last run, in one muted line; nothing when the ETL wrote no status."""
+    """Which agendas answered in the last run and why the others did not, in one muted line; nothing without a status file.
+
+    The ETL writes ``failed`` (the page no longer shows its listing, or the network), ``blocked``
+    (the host refused) and ``empty`` (the listing is there and lists nothing, T-219); the line
+    repeats the reason, and the ``detail`` of the ETL is the tooltip of the agenda.
+    """
     status = load_sources_status()
     sources = [source for source in status.get("sources", []) if isinstance(source, dict)] if isinstance(status.get("sources"), list) else []
     if not sources:
         return ""
-    silent = [str(source.get("label") or "?") for source in sources if source.get("status") != "ok"]
-    text = f"{len(sources) - len(silent)} de {len(sources)} agendas respondieron"
+    silent: dict[str, list[dict[str, Any]]] = {reason: [] for _, reason in _SILENT_REASONS}
+    empty: list[dict[str, Any]] = []
+    answered = 0
+    for source in sources:
+        state = str(source.get("status") or "")
+        if state == "ok":
+            answered += 1
+        elif state == "empty":
+            answered += 1  # it answered: nothing is published, which is no failure
+            empty.append(source)
+        else:
+            reason = next((reason for known, reason in _SILENT_REASONS if known == state), _SILENT_REASONS[-1][1])
+            silent[reason].append(source)
+
+    def _name(source: dict[str, Any]) -> html.Span:
+        detail = str(source.get("detail") or "").strip()
+        return html.Span(str(source.get("label") or "?"), title=detail) if detail else html.Span(str(source.get("label") or "?"))
+
+    def _group(reason: str, agendas: list[dict[str, Any]], tone: str) -> html.Span:
+        return html.Span([f"{reason}: ", *_join([_name(source) for source in agendas], ", ")], className=tone)
+
+    text = f"{answered} de {len(sources)} agendas respondieron"
     updated = _parse_event_moment(status.get("updated_at"))
     if updated is not None:
         text += f" · datos del {format_local_short(_aware(updated))}"
-    if silent:
-        return html.Div([text, " · ", html.Span("sin datos de: " + ", ".join(silent), className="text-warning")], className="small")
-    return html.Div(text, className="small text-muted")
+    groups = [_group(reason, silent[reason], "text-warning") for _, reason in _SILENT_REASONS if silent[reason]]
+    if empty:
+        groups.append(_group(_EMPTY_REASON, empty, "text-muted"))
+    if not groups:
+        return html.Div(text, className="small text-muted")
+    return html.Div(_join([text, *groups], " · "), className="small")
 
 
-def _stat_cards(events: list[dict[str, Any]], now: datetime) -> dbc.Row:
+def _live_events(events: list[dict[str, Any]], now: datetime, include_permanent: bool = False) -> list[dict[str, Any]]:
+    """Every event still on, permanent offers only when they are shown."""
+    return [event for event in events if not _is_past(event, now) and (include_permanent or not _is_permanent(event))]
+
+
+def _stat_cards(events: list[dict[str, Any]], now: datetime, include_permanent: bool = False) -> dbc.Row:
     """Four counts over every event still on, whatever the filters say."""
-    live = [event for event in events if not _is_past(event, now)]
+    live = _live_events(events, now, include_permanent)
     prices = [_price(event) for event in live]
     any_price = any(price is not None for price in prices)
     saturday = _window("weekend", now.date(), None, None)[0]
@@ -828,16 +928,47 @@ def _options_with_counts(counter: Counter, everything: str, *, last: str = "") -
     return [{"label": everything, "value": ALL}] + [{"label": f"{name} ({count})", "value": name} for name, count in by_count]
 
 
-def _filters_bar(events: list[dict[str, Any]], now: datetime) -> html.Div:
-    """Search, dates, order, page size, category, zone, the three switches and the clear button."""
-    live = [event for event in events if not _is_past(event, now)]
+def _category_options(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return _options_with_counts(Counter(_category(event) for event in events), "Todas las categorías")
+
+
+def _zone_options(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return _options_with_counts(Counter(_zone(event) for event in events), "Todas las zonas", last=NO_ZONE)
+
+
+def _source_options(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``"Todas las fuentes"``, then every source by its label with its count, the most frequent first.
+
+    The value is the key the ETL stores (``event["source"]``), stable; the label is the name the
+    ETL keeps in the metadata, the most frequent one a key carries (a source renamed mid-file).
+    """
+    counts: dict[str, Counter[str]] = {}
+    for event in events:
+        key = _source(event)
+        if key:
+            counts.setdefault(key, Counter())[_source_label(event)] += 1
+    by_count = sorted(counts.items(), key=lambda item: (-sum(item[1].values()), _fold(item[1].most_common(1)[0][0])))
+    return [{"label": "Todas las fuentes", "value": ALL}] + [{"label": f"{labels.most_common(1)[0][0]} ({sum(labels.values())})", "value": key} for key, labels in by_count]
+
+
+def _filters_bar(events: list[dict[str, Any]], now: datetime, include_permanent: bool = False) -> html.Div:
+    """Search, dates, order, page size, category, zone, source, the four switches and the clear button.
+
+    The counts of the options follow the permanent switch: an offer that is hidden counts nowhere.
+    """
+    live = _live_events(events, now, include_permanent)
     today = now.date()
     search = create_search_input(SEARCH_ID, placeholder="Nombre, lugar, categoría… (vale sin tildes)", debounce=DEBOUNCE_MS)
     search.className = ""  # inside the bar the row sets the spacing, not the group
     label = "small text-muted mb-1"
     switches = [
         dbc.Checklist(id=control_id, options=[{"label": text, "value": value}], value=[], switch=True, className="mb-0")
-        for control_id, text, value in ((FREE_ID, "Solo gratis", FREE_VALUE), (ONLY_NEW_ID, "Solo los nuevos desde mi última visita", NEW_VALUE), (ONGOING_ID, "Incluir lo que ya ha empezado", ONGOING_VALUE))
+        for control_id, text, value in (
+            (FREE_ID, "Solo gratis", FREE_VALUE),
+            (ONLY_NEW_ID, "Solo los nuevos desde mi última visita", NEW_VALUE),
+            (ONGOING_ID, "Incluir lo que ya ha empezado", ONGOING_VALUE),
+            (SHOW_PERMANENT_ID, "Mostrar ofertas permanentes", PERMANENT_VALUE),
+        )
     ]
     return html.Div(
         [
@@ -854,12 +985,19 @@ def _filters_bar(events: list[dict[str, Any]], now: datetime) -> html.Div:
             html.Div(
                 dbc.Row([dbc.Col(_date_input(FROM_ID, "Desde", today), xs=6, md=3), dbc.Col(_date_input(TO_ID, "Hasta", today), xs=6, md=3)], className="g-3"), id=RANGE_ROW_ID, hidden=True, className="mb-2"
             ),
+            # The three selects with counts, then the switches next to the button that clears the filters.
             dbc.Row(
                 [
-                    dbc.Col(_select(CATEGORY_ID, "Categoría", _options_with_counts(Counter(_category(event) for event in live), "Todas las categorías"), ALL), xs=12, md=4),
-                    dbc.Col(_select(ZONE_ID, "Zona", _options_with_counts(Counter(_zone(event) for event in live), "Todas las zonas", last=NO_ZONE), ALL), xs=12, md=4),
-                    dbc.Col(html.Div(switches, className="d-flex flex-column gap-1 pt-1 h-100"), xs=12, md=3),
-                    dbc.Col(dbc.Button("Limpiar filtros", id=CLEAR_ID, color="outline-secondary", size="sm"), xs=12, md=1, className="d-flex align-items-end"),
+                    dbc.Col(_select(CATEGORY_ID, "Categoría", _category_options(live), ALL), xs=12, md=4),
+                    dbc.Col(_select(ZONE_ID, "Zona", _zone_options(live), ALL), xs=12, sm=6, md=4),
+                    dbc.Col(_select(SOURCE_ID, "Fuente", _source_options(live), ALL), xs=12, sm=6, md=4),
+                ],
+                className="g-3 mb-2",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(html.Div(switches, className="d-flex flex-column gap-1"), xs=12, md=10),
+                    dbc.Col(dbc.Button("Limpiar filtros", id=CLEAR_ID, color="outline-secondary", size="sm"), xs=12, md=2, className="d-flex align-items-end"),
                 ],
                 className="g-3",
             ),
@@ -868,13 +1006,26 @@ def _filters_bar(events: list[dict[str, Any]], now: datetime) -> html.Div:
     )
 
 
+def _ics_button(count: int) -> dbc.Button:
+    """The .ics export (T-068). The button stays in the page even with nothing to export: the controller writes its label."""
+    return dbc.Button(
+        f"⬇ .ics ({count})",
+        id=ICS_BUTTON_ID,
+        color="outline-secondary",
+        size="sm",
+        className="mb-3",
+        disabled=count == 0,
+        title="Descargar los eventos desde hoy como archivo de calendario (.ics)",
+    )
+
+
 def _header(ics_events: list[dict[str, Any]], ics_payload: str, *, with_payload: bool = True) -> dbc.Row:
-    """Title, and the clientside .ics export (T-068): a hidden payload Div when there is data, the button when there is something to export."""
+    """Title, and the clientside .ics export (T-068): a hidden payload Div and the button, both only when there is data."""
     return dbc.Row(
         [
             dbc.Col(
                 [
-                    html.H2("🌆 Eventos en València", className="mb-1"),
+                    html.H2("🌆 Valencia Events", className="mb-1"),
                     html.P("Qué hacer en València los próximos días, reunido de agendas públicas: música, teatro, arte, tech, ferias, deporte y más.", className="text-muted mb-0"),
                 ],
                 md=8,
@@ -882,21 +1033,7 @@ def _header(ics_events: list[dict[str, Any]], ics_payload: str, *, with_payload:
             dbc.Col(
                 [
                     # data-* wildcard props are valid at runtime but absent from Dash's generated stubs
-                    *([html.Div(id="valencia-ics-events", hidden=True, **{"data-events": ics_payload})] if with_payload else []),  # type: ignore[arg-type]
-                    *(
-                        [
-                            dbc.Button(
-                                f"⬇ .ics ({len(ics_events)})",
-                                id="valencia-ics-export-btn",
-                                color="outline-secondary",
-                                size="sm",
-                                className="mb-3",
-                                title="Descargar los eventos desde hoy como archivo de calendario (.ics)",
-                            )
-                        ]
-                        if ics_events
-                        else []
-                    ),
+                    *([html.Div(id=ICS_PAYLOAD_ID, hidden=True, **{"data-events": ics_payload}), _ics_button(len(ics_events))] if with_payload else []),  # type: ignore[arg-type]
                 ],
                 width="auto",
                 className="d-flex align-items-end ms-md-auto",
@@ -938,7 +1075,7 @@ def _per_page(value: Any) -> int:
     return number if number in PER_PAGE_OPTIONS else DEFAULT_PER_PAGE
 
 
-def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, Any], last_visit: datetime | None, page: int, per_page: int) -> tuple[list[Any], Any, int]:
+def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, Any], last_visit: datetime | None, page: int, per_page: int, include_permanent: bool = False) -> tuple[list[Any], Any, int]:
     """What the results area shows for one set of filters: the count and the page, the pager, the page number."""
     only_new = NEW_VALUE in (controls[ONLY_NEW_ID] or [])
     matched = apply_filters(
@@ -950,10 +1087,12 @@ def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, An
         include_ongoing=ONGOING_VALUE in (controls[ONGOING_ID] or []),
         category=controls[CATEGORY_ID] or ALL,
         zone=controls[ZONE_ID] or ALL,
+        source=controls[SOURCE_ID] or ALL,
         free_only=FREE_VALUE in (controls[FREE_ID] or []),
         new_only=only_new,
         last_visit=last_visit,
         term=str(controls[SEARCH_ID] or ""),
+        include_permanent=include_permanent,
     )
     first_day = _window(controls[PERIOD_ID] or DEFAULT_PERIOD, now.date(), controls[FROM_ID], controls[TO_ID])[0]
     ordered = sort_events(matched, controls[SORT_ID] or DEFAULT_SORT, first_day=first_day, now=now)
@@ -971,8 +1110,145 @@ def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, An
     return results, pagination_controls("valencia", page, total_pages, len(page_items), len(ordered), id_prefix="valencia", label=label), page
 
 
+# --- «Hoy en València» (T-219): the strip at the top of the tab, and the block of the Digest ----------------------------------------
+
+
+def _is_new_for_a_day(event: dict[str, Any], now: datetime) -> bool:
+    """Whether the ETL first saw the event less than a day ago: what the strip marks «NUEVO»."""
+    detected = _first_detected(event)
+    return detected is not None and now - detected < NEW_FOR_A_DAY
+
+
+def _category_counts(events: list[dict[str, Any]]) -> list[tuple[str, int]]:
+    """``(category, count)`` of the events, the most frequent first."""
+    return sorted(Counter(_category(event) for event in events).items(), key=lambda item: (-item[1], _fold(item[0])))
+
+
+def daily_summary(events: list[dict[str, Any]], *, now: datetime, include_permanent: bool = False) -> dict[str, Any]:
+    """What the strip and the Digest block show: what starts today, what starts in the next seven days, and what is new.
+
+    "Today" and "the week" are the windows of the tab: an event is in it when it *starts* in it
+    (what began earlier is the «Incluir lo que ya ha empezado» filter); what is over is never in it.
+
+    Args:
+        events: Raw event dictionaries from the repository.
+        now: The current moment, aware.
+        include_permanent: Count the permanent offers too.
+
+    Returns:
+        ``today`` (by the clock), ``week`` (in the order of the file), ``new`` (among the week,
+        seen by the ETL less than :data:`NEW_FOR_A_DAY` ago) and the two ``*_by_category``
+        counts of :func:`_category_counts`.
+    """
+    today = sort_events(apply_filters(events, now=now, period="today", include_permanent=include_permanent), "start", first_day=now.date(), now=now)
+    week = apply_filters(events, now=now, period="week7", include_permanent=include_permanent)
+    return {
+        "today": today,
+        "week": week,
+        "new": [event for event in week if _is_new_for_a_day(event, now)],
+        "today_by_category": _category_counts(today),
+        "week_by_category": _category_counts(week),
+    }
+
+
+def _figure(count: int, label: str, counts: list[tuple[str, int]]) -> html.Div:
+    """``3 eventos hoy``: the number, its label, and one chip per category with its count."""
+    singular = label.replace("eventos", "evento") if count == 1 else label
+    chips = html.Div([html.Span(f"{name} {number}", className="valencia-chip") for name, number in counts], className="valencia-chips")
+    return html.Div([html.Div([html.Span(str(count), className="valencia-count"), html.Span(f" {singular}", className="valencia-figure-label")], className="valencia-figure"), chips if counts else None])
+
+
+def _clock_text(event: dict[str, Any]) -> str:
+    """``12:00``, or ``todo el día`` for an event the source dates without a clock (``start_at``, what the ETL wrote)."""
+    start = _start(event)
+    return start.strftime("%H:%M") if start is not None and start.time() != time(0, 0) else "todo el día"
+
+
+def _new_badge() -> html.Span:
+    """The pill of an event the ETL first saw in the last day; valencia_state.js gives the visits' pills the same class."""
+    return html.Span("NUEVO", className="wt-valencia-new-badge", title="Detectado por el ETL en las últimas 24 horas")
+
+
+def _strip_line(event: dict[str, Any], now: datetime, *, with_day: bool) -> html.Li:
+    """One event of the list: the clock (or the day when nothing starts today), «NUEVO», the title, the place, the price."""
+    url = str(event.get("url") or "")
+    title = str(event.get("title") or "Sin título")
+    parts: list[Any] = [
+        html.Span(_when_text(event) if with_day else _clock_text(event), className="text-nowrap"),
+        _new_badge() if _is_new_for_a_day(event, now) else None,
+        html.A(title, href=url, target="_blank", rel="noopener", className="text-info text-decoration-none") if url else html.Span(title),
+    ]
+    venue = str(event.get("venue") or "").strip()
+    if venue:
+        parts.append(html.Span(venue, className="text-muted"))
+    price = _price(event)
+    if price == 0:
+        parts.append(dbc.Badge("Gratis", color="success", pill=True, className="small"))
+    elif price is not None:
+        parts.append(html.Span(_format_amount(price, str(event.get("currency") or "EUR")), className="text-muted"))
+    return html.Li(_join(parts, " · "), className="valencia-today-item")
+
+
+def today_body(summary: dict[str, Any], *, now: datetime) -> html.Div:
+    """The content of the strip, shared with the Digest block: two counts by category, how many are new, the first events of the day.
+
+    When nothing starts today, the list shows what starts next in the week, with its day.
+    """
+    today, week, fresh = summary["today"], summary["week"], summary["new"]
+    pool = today if today else sort_events(week, "start", first_day=now.date(), now=now)
+    lines: list[Any] = [_strip_line(event, now, with_day=not today) for event in pool[:STRIP_TITLES]]
+    more = len(pool) - STRIP_TITLES
+    if more > 0:
+        lines.append(html.Li(f"… y {more} más", className="text-muted"))
+    if fresh:
+        new_line: Any = html.Span(f"{len(fresh)} {'nuevo' if len(fresh) == 1 else 'nuevos'} desde ayer", className="valencia-new-count", title="Detectados por el ETL en las últimas 24 horas")
+    else:
+        new_line = html.Span("ninguno nuevo desde ayer", className="text-muted")
+    return html.Div(
+        [
+            dbc.Row(
+                [
+                    dbc.Col(_figure(len(today), "eventos hoy", summary["today_by_category"]), xs=12, lg=5),
+                    dbc.Col(_figure(len(week), "en los próximos 7 días", summary["week_by_category"]), xs=12, lg=7),
+                ],
+                className="g-3",
+            ),
+            html.Div(new_line, className="small mt-2"),
+            html.Ul(lines, className="valencia-today-list mb-0") if lines else html.Div("Nada empieza en los próximos siete días.", className="text-muted mt-2 mb-0"),
+        ]
+    )
+
+
+def _today_strip(events: list[dict[str, Any]], now: datetime) -> html.Div:
+    """«Hoy en València» at the top of the tab: its header with the «Ver hoy» button (rendered once), and its body (re-rendered by the controller)."""
+    return html.Div(
+        [
+            # The day under the title, the button at the right: the header holds on one row down to 320 px.
+            html.Div(
+                [
+                    html.Div(
+                        [
+                            html.Div([html.Span("📅 ", className="me-1"), html.Strong("Hoy en València")]),
+                            html.Div(f"{_WEEKDAYS_LONG[now.weekday()]} {now:%d/%m/%Y}", className="text-muted small"),
+                        ]
+                    ),
+                    dbc.Button("Ver hoy", id=TODAY_ID, color="outline-secondary", size="sm", className="ms-auto text-nowrap", title="Ver en la tabla los eventos que empiezan hoy"),
+                ],
+                className="d-flex align-items-center gap-2 mb-2",
+            ),
+            html.Div(today_body(daily_summary(events, now=now), now=now), id=STRIP_ID),
+        ],
+        className="valencia-today border rounded-3 p-3 mb-3",
+    )
+
+
 def render_valencia_events_tab() -> html.Div:
-    """Return the default view of the tab; called every time it is selected."""
+    """Return the default view of the tab; called every time it is selected.
+
+    Rendered with the opening state: permanent offers hidden, 25 per page. When the browser
+    remembers otherwise, ``valencia_state.js`` hands it over through ``valencia-prefs`` and the
+    controller renders the remembered state.
+    """
     try:
         events = sort_events_by_start(load_valencia_events())
         now = _now()
@@ -985,13 +1261,15 @@ def render_valencia_events_tab() -> html.Div:
             [
                 _header(ics_events, ics_payload),
                 _source_status_note(),
+                _today_strip(events, now),
                 _new_visit_box(),
-                _stat_cards(events, now),
+                html.Div(_stat_cards(events, now), id=STATS_ID),
                 _filters_bar(events, now),
                 html.Div(results, id=RESULTS_ID),
                 html.Div(pager, id=PAGER_ID),
                 dcc.Store(id=PAGE_STORE_ID, data=page),
                 dcc.Store(id=LAST_VISIT_ID),
+                dcc.Store(id=PREFS_ID),
             ],
             className="p-4",
         )
@@ -1007,7 +1285,23 @@ def _visit_stamp(data: Any) -> datetime | None:
     return _aware(moment) if moment is not None else None
 
 
-def _plan(triggered: Any, prev_clicks: Any, next_clicks: Any, clear_clicks: Any, show_all_clicks: Any, search_clear: Any, current_page: Any) -> tuple[int, dict[str, Any] | None]:
+def _remembered(data: Any) -> dict[str, Any]:
+    """What valencia_state.js hands over through the preferences store: ``{"show_permanent": bool, "per_page": int, "n": n}``.
+
+    Only the keys that are present are remembered, and a page size that is not one of the choices
+    (or is the default) is not: an empty dict means "nothing to restore".
+    """
+    if not isinstance(data, dict):
+        return {}
+    remembered: dict[str, Any] = {}
+    if "show_permanent" in data:
+        remembered["show_permanent"] = bool(data["show_permanent"])
+    if "per_page" in data and (size := _per_page(data["per_page"])) != DEFAULT_PER_PAGE:
+        remembered["per_page"] = size
+    return remembered
+
+
+def _plan(triggered: Any, prev_clicks: Any, next_clicks: Any, clear_clicks: Any, show_all_clicks: Any, today_clicks: Any, search_clear: Any, current_page: Any) -> tuple[int, dict[str, Any] | None]:
     """The page to show and, when a button asks for it, the filters to apply.
 
     Raises:
@@ -1028,13 +1322,35 @@ def _plan(triggered: Any, prev_clicks: Any, next_clicks: Any, clear_clicks: Any,
         if not show_all_clicks:
             raise PreventUpdate
         return 1, dict(NEW_VIEW_CONTROLS)
+    if triggered == TODAY_ID:
+        if not today_clicks:
+            raise PreventUpdate
+        return 1, dict(TODAY_VIEW_CONTROLS)
     if triggered == SEARCH_CLEAR_ID and not search_clear:
         raise PreventUpdate
     return 1, None  # any filter changed: back to the first page
 
 
+def _side_panels(events: list[dict[str, Any]], now: datetime, include_permanent: bool) -> tuple[dbc.Row, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """What depends on whether the permanent offers are shown and on nothing else: the cards and the counts of the three selects."""
+    live = _live_events(events, now, include_permanent)
+    return _stat_cards(events, now, include_permanent), _category_options(live), _zone_options(live), _source_options(live)
+
+
+def _ics_state(events: list[dict[str, Any]], now: datetime, include_permanent: bool) -> tuple[str, str]:
+    """The label of the .ics button and the payload it exports, for the offers shown or hidden."""
+    exportable = _exportable_upcoming_events(events, now, include_permanent=include_permanent)
+    return f"⬇ .ics ({len(exportable)})", json.dumps(_build_ics_payload(exportable), ensure_ascii=False, separators=(",", ":"))
+
+
 def register_valencia_events_callbacks(app: Dash) -> None:
-    """Wire the tab: one controller for the table and the filters, one callback for the "new since your last visit" notice."""
+    """Wire the tab: one controller for the table and the filters, one callback for the "new since your last visit" notice.
+
+    The controller also answers the preferences store (one call for every choice the browser remembers:
+    the permanent switch and the page size) and, when the permanent offers are shown or hidden,
+    re-renders what depends on it: the strip, the cards, the counts of the selects and the .ics
+    export. The «Ver hoy» button of the strip sets the filters of the table.
+    """
 
     @app.callback(
         Output(RESULTS_ID, "children"),
@@ -1047,10 +1363,20 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         Output(RANGE_ROW_ID, "hidden"),
         Output(CATEGORY_ID, "value"),
         Output(ZONE_ID, "value"),
+        Output(SOURCE_ID, "value"),
         Output(FREE_ID, "value"),
         Output(ONLY_NEW_ID, "value"),
         Output(ONGOING_ID, "value"),
         Output(SORT_ID, "value"),
+        Output(SHOW_PERMANENT_ID, "value"),
+        Output(PER_PAGE_ID, "value"),
+        Output(STATS_ID, "children"),
+        Output(CATEGORY_ID, "options"),
+        Output(ZONE_ID, "options"),
+        Output(SOURCE_ID, "options"),
+        Output(ICS_BUTTON_ID, "children"),
+        Output(ICS_PAYLOAD_ID, "data-events"),
+        Output(STRIP_ID, "children"),
         Input(SEARCH_ID, "value"),
         Input(SEARCH_CLEAR_ID, "n_clicks"),
         Input(PERIOD_ID, "value"),
@@ -1058,55 +1384,125 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         Input(TO_ID, "value"),
         Input(CATEGORY_ID, "value"),
         Input(ZONE_ID, "value"),
+        Input(SOURCE_ID, "value"),
         Input(FREE_ID, "value"),
         Input(ONLY_NEW_ID, "value"),
         Input(ONGOING_ID, "value"),
         Input(SORT_ID, "value"),
+        Input(SHOW_PERMANENT_ID, "value"),
+        Input(PREFS_ID, "data"),
         Input(PER_PAGE_ID, "value"),
         Input(PREV_ID, "n_clicks"),
         Input(NEXT_ID, "n_clicks"),
         Input(CLEAR_ID, "n_clicks"),
         Input(SHOW_ALL_ID, "n_clicks"),
+        Input(TODAY_ID, "n_clicks"),
         State(PAGE_STORE_ID, "data"),
         State(LAST_VISIT_ID, "data"),
         prevent_initial_call=True,
     )
     def update_results(
-        search, search_clear, period, date_from, date_to, category, zone, free, only_new, ongoing, sort_by, per_page, prev_clicks, next_clicks, clear_clicks, show_all_clicks, current_page, last_visit
+        search,
+        search_clear,
+        period,
+        date_from,
+        date_to,
+        category,
+        zone,
+        source,
+        free,
+        only_new,
+        ongoing,
+        sort_by,
+        show_permanent,
+        prefs,
+        per_page,
+        prev_clicks,
+        next_clicks,
+        clear_clicks,
+        show_all_clicks,
+        today_clicks,
+        current_page,
+        last_visit,
     ):
-        """Rebuild the results for the filters as they stand. ``Limpiar filtros`` and the notice's button also reset the controls."""
+        """Rebuild the results for the filters as they stand. ``Limpiar filtros`` and the notice's button also reset the controls.
+
+        The switch of the permanent offers and the page size are preferences, not filters:
+        ``Limpiar filtros`` leaves them, and the preferences store sets both.
+        """
         unchanged = dash.no_update
         # The "x" of the search box empties the term; the box itself holds it still.
         search_cleared = dash.ctx.triggered_id == SEARCH_CLEAR_ID
+        triggered = dash.ctx.triggered_id
+        shown_switch = list(show_permanent or [])
+        size = _per_page(per_page)
+        remembered = _remembered(prefs)  # what the browser hands over through the preferences store
         try:
-            page, new_controls = _plan(dash.ctx.triggered_id, prev_clicks, next_clicks, clear_clicks, show_all_clicks, search_clear, current_page)
-            controls = (
-                new_controls
-                if new_controls is not None
-                else {
+            page, new_controls = _plan(triggered, prev_clicks, next_clicks, clear_clicks, show_all_clicks, today_clicks, search_clear, current_page)
+            if triggered == PREFS_ID:
+                if not remembered:
+                    raise PreventUpdate  # nothing remembered that differs from the opening state
+                page = 1
+                # The filters are as they stand; only what the browser remembers changes.
+                shown_switch = [PERMANENT_VALUE] if remembered.get("show_permanent") else []
+                size = remembered.get("per_page", size)
+            if new_controls is not None:
+                controls = {**new_controls, SHOW_PERMANENT_ID: shown_switch}
+            elif triggered == PREFS_ID:
+                controls = {
+                    **DEFAULT_CONTROLS,
                     SEARCH_ID: "" if search_cleared else (search or ""),
                     PERIOD_ID: period or DEFAULT_PERIOD,
                     FROM_ID: date_from,
                     TO_ID: date_to,
                     CATEGORY_ID: category or ALL,
                     ZONE_ID: zone or ALL,
+                    SOURCE_ID: source or ALL,
                     FREE_ID: list(free or []),
                     ONLY_NEW_ID: list(only_new or []),
                     ONGOING_ID: list(ongoing or []),
                     SORT_ID: sort_by or DEFAULT_SORT,
+                    SHOW_PERMANENT_ID: shown_switch,
                 }
-            )
-            results, pager, page = _view(load_valencia_events(), now=_now(), controls=controls, last_visit=_visit_stamp(last_visit), page=page, per_page=_per_page(per_page))
+            else:
+                controls = {
+                    SEARCH_ID: "" if search_cleared else (search or ""),
+                    PERIOD_ID: period or DEFAULT_PERIOD,
+                    FROM_ID: date_from,
+                    TO_ID: date_to,
+                    CATEGORY_ID: category or ALL,
+                    ZONE_ID: zone or ALL,
+                    SOURCE_ID: source or ALL,
+                    FREE_ID: list(free or []),
+                    ONLY_NEW_ID: list(only_new or []),
+                    ONGOING_ID: list(ongoing or []),
+                    SORT_ID: sort_by or DEFAULT_SORT,
+                    SHOW_PERMANENT_ID: shown_switch,
+                }
+            events = load_valencia_events()
+            now = _now()
+            include_permanent = PERMANENT_VALUE in controls[SHOW_PERMANENT_ID]
+            results, pager, page = _view(events, now=now, controls=controls, last_visit=_visit_stamp(last_visit), page=page, per_page=size, include_permanent=include_permanent)
+            # What depends on the switch is re-rendered only when the switch moved: the browser holds the rest.
+            if triggered in (SHOW_PERMANENT_ID, PREFS_ID):
+                stats, category_options, zone_options, source_options = _side_panels(events, now, include_permanent)
+                button, payload = _ics_state(events, now, include_permanent)
+                strip = today_body(daily_summary(events, now=now, include_permanent=include_permanent), now=now)
+                panels: tuple[Any, ...] = (stats, category_options, zone_options, source_options, button, payload, strip)
+            else:
+                panels = (unchanged,) * 7
         except PreventUpdate:
             raise
         except Exception as exc:  # show the failure in the tab instead of breaking the app
             logger.exception("Valencia events: the results could not be rebuilt")
-            return (_error_alert("actualizar la lista de eventos", exc), *([unchanged] * 13))
-        # A filter change leaves the controls as they are; the two buttons set them back.
-        shown = [unchanged] * 10 if new_controls is None else [controls[key] for key in (SEARCH_ID, PERIOD_ID, FROM_ID, TO_ID, CATEGORY_ID, ZONE_ID, FREE_ID, ONLY_NEW_ID, ONGOING_ID, SORT_ID)]
+            return (_error_alert("actualizar la lista de eventos", exc), *([unchanged] * 23))
+        # A filter change leaves the controls as they are; the two buttons set them back, the preferences store sets the switch and the page size.
+        shown = [unchanged] * 11 if new_controls is None else [controls[key] for key in (SEARCH_ID, PERIOD_ID, FROM_ID, TO_ID, CATEGORY_ID, ZONE_ID, SOURCE_ID, FREE_ID, ONLY_NEW_ID, ONGOING_ID, SORT_ID)]
         if search_cleared:
             shown[0] = ""
-        return results, pager, page, *shown[:4], controls[PERIOD_ID] != "custom", *shown[4:]
+        switch = controls[SHOW_PERMANENT_ID] if triggered == PREFS_ID and "show_permanent" in remembered else unchanged
+        size_out = size if triggered == PREFS_ID and "per_page" in remembered else unchanged
+        return results, pager, page, *shown[:4], controls[PERIOD_ID] != "custom", *shown[4:], switch, size_out, *panels
 
     @app.callback(
         Output(NOTICE_ID, "children"),
@@ -1131,16 +1527,19 @@ def register_valencia_events_callbacks(app: Dash) -> None:
 # --- the clientside .ics export (T-068) -------------------------------------------------------------
 
 
-def _exportable_upcoming_events(events: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+def _exportable_upcoming_events(events: list[dict[str, Any]], now: datetime, include_permanent: bool = False) -> list[dict[str, Any]]:
     """Return the events eligible for the .ics export: parseable start date today or later.
 
     Whatever the filters of the tab show, the calendar export keeps every
     future event ("from today", no upper cutoff). Events whose start_date
-    cannot be parsed are skipped (they cannot become VEVENTs).
+    cannot be parsed are skipped (they cannot become VEVENTs), and so are the
+    permanent offers while the switch hides them (a year-long entry would sit
+    on every day of the calendar, T-219).
 
     Args:
         events: Raw event dictionaries from the repository.
         now: Reference datetime; events dated before its day are excluded.
+        include_permanent: Export the permanent offers too.
 
     Returns:
         List of event dictionaries, original order preserved.
@@ -1149,6 +1548,8 @@ def _exportable_upcoming_events(events: list[dict[str, Any]], now: datetime) -> 
     today = now.date()
     exportable: list[dict[str, Any]] = []
     for event in events:
+        if not include_permanent and _is_permanent(event):
+            continue
         parsed = _parse_event_date(str(event.get("start_date") or ""))
         if parsed is not None and parsed.date() >= today:
             exportable.append(event)

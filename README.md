@@ -22,35 +22,35 @@ Watchtower automates data collection from news sites, research platforms, game s
 
 Watchtower is an integrated solution for automated data acquisition, processing, and monitoring:
 
--   **Automated Data Collection**: 22 ETL domains (98 scripts in the ETL orchestrator's list) scraping data from ArXiv, GitHub, Reddit, game stores, course platforms, AI platforms, security feeds, and more.
+-   **Automated Data Collection**: 23 ETL domains (100 scripts in the ETL orchestrator's list) scraping data from ArXiv, GitHub, Reddit, game stores, course platforms, AI platforms, security feeds, and more.
 -   **Change Detection**: Event-driven watchers monitor web pages for content changes with state persistence.
--   **Interactive Dashboard**: Modern Dash-based interface with 18 tabs, Bootstrap styling, and real-time data loading.
+-   **Interactive Dashboard**: Modern Dash-based interface with 19 tabs, Bootstrap styling, and real-time data loading.
 -   **JSON API**: A read-only FastAPI service serving the collected feeds under `/api/v1`.
 -   **Resilience**: `BaseETL` bundles circuit breakers, proxy rotation, retry logic, and checkpointing.
 
 ## Features
 
-### ETL Pipelines (23 Domains)
+### ETL Pipelines (24 Domains)
 -   **Research & Intelligence**: ArXiv papers, Hugging Face daily papers, AI platforms (Replicate, Ollama), LessWrong, NVD CVEs, OpenAlex, Kaggle, ADHD research
 -   **News & Social**: HackerNews, Reddit, TechCrunch, Lobste.rs, Medium, 4chan, and about 40 more feeds
--   **Gaming**: Game deals, GOG, Humble Bundles, itch.io, IsThereAnyDeal, Metacritic
+-   **Gaming**: Game deals, Humble Bundles, itch.io, IsThereAnyDeal, discounted gift cards, the Japanese eShop in yen and euros; Fanatical and IsThereAnyDeal need a key
 -   **Education**: AWS Skill Builder, Coursera, DeepLearning.AI, GCP Skills Boost, Microsoft Applied Skills, Pluralsight, Udemy
--   **Deals & E-commerce**: Lifetimo, Gumroad, Audible releases, Humble Books, Viajeros Piratas
+-   **Deals & E-commerce**: Epic free games (through Free To Keep), Lifetimo, Product Hunt, Gumroad, Audible releases, Humble Books, Viajeros Piratas; ABTorrents only with the RSS address of the account (`ABTORRENTS_RSS_URL`)
 -   **Security & Markets**: CISA KEV, security news, OSV advisories, CoinGecko crypto quotes
--   **Benchmarks & Open Source**: LLM leaderboards and model feeds, GitHub trending, releases and end-of-life dates for a self-hosted stack, open-source projects, package registries, Stack Exchange, Hashnode, Substack, Trendshift
--   **Regional**: Spanish public aid (BDNS), Valencia events and local news
+-   **Benchmarks & Open Source**: LLM leaderboards and model feeds, GitHub trending, releases and end-of-life dates for a self-hosted stack, open-source projects, package registries, Stack Exchange, Hashnode, Substack, Trendshift, 3D printing models (Printables, MakerWorld)
+-   **Regional**: Spanish public aid from seven portals (BDNS calls and grants, GVA grants, València, Burjassot, Godella, LABORA), Valencia events, the cinema listings of València and local news
 
 ### Watchers
 -   Extensible `BaseWatcher` system for continuous monitoring
 -   Four watchers today: `ArxivWatcher`, `MSAppliedSkillsWatcher`, `CoursesWatcher`, `DataFreshnessWatcher`
 -   JSON state persistence and event logging
 
-### Dashboard (18 Tabs)
+### Dashboard (19 Tabs)
 -   **Dash** (port **7780**) with Bootstrap styling
--   Tabs: News, Knowledge Garden, Videos, Learning, 4chan Generals, Scavenging, Valencia Events, Ayudas Públicas, ArXiv Research, Deals, Benchmarks, Markets, Security, Tech Radar, Games, Notifications, Metrics, Digest
+-   Tabs: News, Feeds, Knowledge Garden, Videos, Learning, 4chan Generals, Shopping + Scavenging, Valencia Events, Cine, Ayudas Públicas, ArXiv Research, Benchmarks, Markets, Security, Tech Radar, Games, Notifications, Metrics, Digest
 
 ### API
--   FastAPI service (port **45714**) with 20 GET routes: 19 under `/api/v1` plus `/health`
+-   FastAPI service (port **45714**) with 21 GET routes: 20 under `/api/v1` plus `/health`
 
 ## Tech Stack
 
@@ -63,7 +63,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 | **API** | FastAPI + Uvicorn |
 | **Web Scraping** | Playwright, BeautifulSoup4, feedparser, cloudscraper |
 | **Configuration** | Pydantic Settings with nested validation |
-| **Data Models** | 19 Pydantic model modules |
+| **Data Models** | 21 Pydantic model modules |
 | **Storage** | JSON files (timestamped, file-based) |
 | **Quality** | Ruff (lint/format), mypy (types, advisory), pytest (testing), pre-commit (hooks) |
 | **Containerization** | Docker + docker-compose |
@@ -74,7 +74,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 watchtower/
 ├── src/
 │   ├── config/              # Pydantic settings management
-│   ├── etl/                 # 23 ETL pipeline domains
+│   ├── etl/                 # 24 ETL pipeline domains
 │   │   ├── base.py          # BaseETL framework (Template Method)
 │   │   ├── circuit_breaker.py  # Failure isolation
 │   │   ├── proxy_manager.py    # IP rotation
@@ -87,7 +87,7 @@ watchtower/
 │   │   ├── security/        # CISA KEV, security news, OSV advisories
 │   │   ├── goldigging/      # Courses (Coursera, Pluralsight, etc.) and scavenging
 │   │   └── ...              # courses, deals, ecommerce, markets, spanish_public_aid, etc.
-│   ├── models/              # 19 Pydantic model modules
+│   ├── models/              # 21 Pydantic model modules
 │   ├── watchers/            # Event-driven monitoring
 │   ├── api/                 # FastAPI REST API (/api/v1, /health)
 │   ├── repositories/        # Cached data access for dashboard tabs

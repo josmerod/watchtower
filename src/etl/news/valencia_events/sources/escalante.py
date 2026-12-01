@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup, Tag
 
 from src.etl.news.valencia_events.dates import parse_written_range
 from src.etl.news.valencia_events.dom import text_of
-from src.etl.news.valencia_events.http import fetch_page
+from src.etl.news.valencia_events.http import fetch_page, or_page_changed
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
 
 LISTING_URL = "https://escalantecentreteatral.dival.es/programacion/temporada-actual"
@@ -69,6 +69,6 @@ def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the season page once and return its shows."""
     log = logger or logging.getLogger(__name__)
     log.info(f"Fetching Escalante season from {LISTING_URL}")
-    records = parse(fetch_page(LISTING_URL))
+    records = or_page_changed(parse(fetch_page(LISTING_URL)), LISTING_URL, "div.item_espec_grid")
     log.info(f"Retrieved {len(records)} shows from Escalante")
     return records

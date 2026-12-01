@@ -8,6 +8,7 @@ from dash import ALL, Input, Output, State, dcc, html
 
 from src.services.data_loader import (
     CLOUD_UPDATES_SOURCES_CONFIG,
+    FEEDS_SOURCES_CONFIG,
     NEWS_SOURCES_CONFIG,
     VALENCIA_LOCAL_SOURCES_CONFIG,
     get_sortable_date,
@@ -35,6 +36,10 @@ _ALL_NEWS_SOURCES = {
     **CLOUD_UPDATES_SOURCES_CONFIG,
     **VALENCIA_LOCAL_SOURCES_CONFIG,
 }
+# What the "🔎 Global" search of this tab covers. The feeds that have a tab of their own since T-131
+# (2026-11-30) stay in _ALL_NEWS_SOURCES — their per-source lookups and the CSV export need them — and
+# are searched there.
+_NEWS_SEARCH_SOURCES = {key: config for key, config in _ALL_NEWS_SOURCES.items() if key not in FEEDS_SOURCES_CONFIG}
 from src.web.dashboard.search_utils import (
     create_search_input,
     filter_content,
@@ -131,21 +136,20 @@ NEWS_TAB_DEFINITIONS: list[_NewsTabDef] = [
     # Google AI Blog, KDnuggets y Cloud Updates viven SOLO en Tech Radar (spec 13 M3):
     # su contenido sigue encontrable vía "🔎 Global" y el radar los muestra con más contexto.
     # Lobsters se mudó a Knowledge Garden (T-130, 2026-11-26).
+    # Hacker News, Indie Hackers, Medium, Medium GenAI, Kagi Science y Kagi Gaming
+    # viven en la pestaña Feeds (T-131, 2026-11-30) y siguen en
+    # NEWS_SOURCES_CONFIG, que la API sirve como noticias.
     {
-        "label": "FutureTools & Ben's Bites",
+        # Two sources under a name of their own since T-129 (2026-11-30); each row shows its source.
+        "label": "AI News",
         "keys": ["futuretools", "bensbites"],
         "id": "ft-bb",
     },
-    {"label": "Hacker News", "keys": "hackernews", "id": "hn"},
     {"label": "tldr.tech", "keys": "tldr", "id": "tldr"},
-    {"label": "Medium GenAI", "keys": "medium_genai", "id": "med_genai"},
     {"label": "Meneame General", "keys": "meneame_general", "id": "men_gen"},
     {"label": "Meneame Tech", "keys": "meneame_tecnologia", "id": "men_tec"},
-    {"label": "Indie Hackers", "keys": "indiehackers", "id": "ih"},
     # Kagi RSS feeds as individual tabs (usa and world were dropped on 2026-11-26, T-126)
     {"label": "Kagi Business", "keys": "kagi_business", "id": "kagi_business"},
-    {"label": "Kagi Science", "keys": "kagi_science", "id": "kagi_science"},
-    {"label": "Kagi Gaming", "keys": "kagi_gaming", "id": "kagi_gaming"},
     {"label": "Kagi Europe", "keys": "kagi_europe", "id": "kagi_europe"},
     {"label": "Kagi Spain", "keys": "kagi_spain", "id": "kagi_spain"},
     {"label": "Microsiervos", "keys": "microsiervos", "id": "microsiervos"},
@@ -224,7 +228,7 @@ def _build_news_table(articles: list[dict[str, Any]], search_term: str | None = 
 
     return dbc.Table(
         [
-            html.Thead(html.Tr([html.Th("Title"), html.Th("Source"), html.Th("Date")])),
+            html.Thead(html.Tr([html.Th("Título"), html.Th("Fuente"), html.Th("Fecha")])),
             html.Tbody(table_body_rows),
         ],
         bordered=True,
@@ -311,21 +315,74 @@ def format_article_date(article):
 # Removed create_article_card function as it's no longer needed for table view
 
 
-def _stale_source_notes(source_keys: str | list[str]) -> list[str]:
-    """One line for each source of a subtab whose newest item is ``STALE_SOURCE_DAYS`` old or more."""
+def stale_source_notes(source_keys: str | list[str], sources: dict[str, dict[str, Any]], data: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """One line for each source whose newest item is ``STALE_SOURCE_DAYS`` old or more.
+
+    Args:
+        source_keys: The sources of a subtab.
+        sources: Where each source's display name comes from.
+        data: The items of each source, by key.
+    """
     keys = [source_keys] if isinstance(source_keys, str) else source_keys
     notes = []
     now = datetime.now(timezone.utc)
     for key in keys:
-        dates = [date for date in map(get_sortable_date, get_all_news_data().get(key, [])) if date != _NO_DATE]
+        dates = [date for date in map(get_sortable_date, data.get(key, [])) if date != _NO_DATE]
         if dates and now - max(dates) >= timedelta(days=STALE_SOURCE_DAYS):
-            notes.append(f"⚠️ {_ALL_NEWS_SOURCES[key]['name']} lleva sin publicar nada nuevo desde el {max(dates):%d/%m/%Y}.")
+            notes.append(f"⚠️ {sources[key]['name']} lleva sin publicar nada nuevo desde el {max(dates):%d/%m/%Y}.")
     return notes
 
 
+def _stale_source_notes(source_keys: str | list[str]) -> list[str]:
+    """The stale-source lines of a News subtab."""
+    return stale_source_notes(source_keys, _ALL_NEWS_SOURCES, get_all_news_data())
+
+
 def _stale_source_alerts(source_keys: str | list[str]) -> list[dbc.Alert]:
-    """The notes of ``_stale_source_notes``, one warning alert each, to put above a table."""
-    return [dbc.Alert(note, color="warning", className="mb-3 py-2") for note in _stale_source_notes(source_keys)]
+    """The stale-source notes of a News subtab, one warning alert each, to put above its table."""
+    return stale_source_alerts(_stale_source_notes(source_keys))
+
+
+def stale_source_alerts(notes: list[str]) -> list[dbc.Alert]:
+    """Stale-source notes, one warning alert each, to put above a table."""
+    return [dbc.Alert(note, color="warning", className="mb-3 py-2") for note in notes]
+
+
+def subtab_csv(keys_str: str, sources: dict[str, dict[str, Any]], data: dict[str, list[dict[str, Any]]], file_prefix: str) -> Any:
+    """A subtab's dataset as a CSV download, or ``None`` when it holds no record.
+
+    Args:
+        keys_str: The subtab's source keys joined with ``-``, as its export button carries them.
+        sources: Where a record's display source comes from, by key.
+        data: The items of each source, by key.
+        file_prefix: The download is named ``{file_prefix}_{keys_str}.csv``.
+    """
+    import csv
+    import io
+
+    keys = [keys_str] if keys_str in sources else keys_str.split("-")
+    rows = []
+    for key in keys:
+        for article in data.get(key, []):
+            if not isinstance(article, dict):
+                continue
+            rows.append(
+                {
+                    "title": article.get("title") or article.get("name") or "",
+                    "url": article.get("url") or article.get("link") or "",
+                    "source": article.get("source", sources.get(key, {}).get("name", key)),
+                    "date": str(article.get("published") or article.get("published_at") or article.get("date") or ""),
+                    # Indie Hackers, the Kagi feeds and Microsiervos keep their text under description
+                    "summary": plain_excerpt(article.get("summary") or article.get("description"), 300),
+                }
+            )
+    if not rows:
+        return None
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=["title", "url", "source", "date", "summary"])
+    writer.writeheader()
+    writer.writerows(rows)
+    return dcc.send_string(buf.getvalue(), f"{file_prefix}_{keys_str}.csv", type="text/csv")
 
 
 def _render_news_results(source_keys: list[str], search_term: str | None = None):
@@ -383,7 +440,7 @@ def _render_news_results(source_keys: list[str], search_term: str | None = None)
 
     table = dbc.Table(
         [
-            html.Thead(html.Tr([html.Th("Title"), html.Th("Source"), html.Th("Date")])),
+            html.Thead(html.Tr([html.Th("Título"), html.Th("Fuente"), html.Th("Fecha")])),
             html.Tbody(table_body_rows),
         ],
         bordered=True,
@@ -432,7 +489,7 @@ def create_news_source_tab_content(source_keys, combined_name=None, with_paginat
                 # Search input
                 create_search_input(
                     input_id=tab_search_id,
-                    placeholder=f"Filter {source_display_name} by term...",
+                    placeholder=f"Buscar en {source_display_name}…",
                     clear_button=True,
                     debounce=NEWS_SEARCH_DEBOUNCE_MS,
                 ),
@@ -520,7 +577,7 @@ def _build_global_results_table(results: list[dict[str, Any]], search_term: str 
             "td_kwargs": {"style": {"width": "2rem"}},
         },
         {
-            "header": "Title",
+            "header": "Título",
             "cell": lambda a: html.Div(
                 [
                     title_cell(a, search_term or "", title_fields=("title", "name", "full_name")),
@@ -529,7 +586,7 @@ def _build_global_results_table(results: list[dict[str, Any]], search_term: str 
             ),
         },
         {"header": "Fuente", "cell": lambda a: a.get("source_display_name", "?")},
-        {"header": "Date", "cell": lambda a: format_article_date(a), "td_kwargs": {"className": "text-nowrap"}},
+        {"header": "Fecha", "cell": lambda a: format_article_date(a), "td_kwargs": {"className": "text-nowrap"}},
     ]
     return render_items_table(results, columns, empty_message="Sin resultados.", wrap_scroll=False)
 
@@ -669,7 +726,7 @@ def register_news_search_callbacks(app):
             now = datetime.now(timezone.utc)
             combined = []
             empty_sources = []
-            for key, cfg in _ALL_NEWS_SOURCES.items():
+            for key, cfg in _NEWS_SEARCH_SOURCES.items():
                 items = all_news_data.get(key, [])
                 if not items:
                     empty_sources.append(cfg.get("name", key))
@@ -718,35 +775,8 @@ def register_news_search_callbacks(app):
         if only_inserted():  # the export buttons as the subtab renders them, none clicked
             return dash.no_update
         try:
-            import csv
-            import io
-
             # triggered_id is a dict: .keys would be its method, and the export never ran on a click
-            keys_str = dash.ctx.triggered_id["keys"]
-            keys = [keys_str] if keys_str in _ALL_NEWS_SOURCES else keys_str.split("-")
-            all_news_data = get_all_news_data()
-            rows = []
-            for key in keys:
-                for article in all_news_data.get(key, []):
-                    if not isinstance(article, dict):
-                        continue
-                    rows.append(
-                        {
-                            "title": article.get("title") or article.get("name") or "",
-                            "url": article.get("url") or article.get("link") or "",
-                            "source": article.get("source", _ALL_NEWS_SOURCES.get(key, {}).get("name", key)),
-                            "date": str(article.get("published") or article.get("published_at") or article.get("date") or ""),
-                            # Indie Hackers, the Kagi feeds and Microsiervos keep their text under description
-                            "summary": plain_excerpt(article.get("summary") or article.get("description"), 300),
-                        }
-                    )
-            if not rows:
-                return dash.no_update
-            buf = io.StringIO()
-            writer = csv.DictWriter(buf, fieldnames=["title", "url", "source", "date", "summary"])
-            writer.writeheader()
-            writer.writerows(rows)
-            return dcc.send_string(buf.getvalue(), f"watchtower_news_{keys_str}.csv", type="text/csv")
+            return subtab_csv(dash.ctx.triggered_id["keys"], _ALL_NEWS_SOURCES, get_all_news_data(), "watchtower_news") or dash.no_update
         except Exception as e:
             logger.error(f"Error exporting news subtab: {e}")
             return dash.no_update
@@ -805,7 +835,7 @@ def _build_global_search_tab() -> dbc.Tab:
                 ),
                 html.Div(
                     dbc.Alert(
-                        f"Escribe un término para buscar en las {len(_ALL_NEWS_SOURCES)} fuentes a la vez. Los resultados se agrupan en una sola tabla con su fuente.",
+                        f"Escribe un término para buscar en las {len(_NEWS_SEARCH_SOURCES)} fuentes a la vez. Los resultados se agrupan en una sola tabla con su fuente.",
                         color="secondary",
                     ),
                     id="news-global-results",
@@ -838,21 +868,22 @@ def render_news_tab():
 
     return html.Div(
         [
-            html.H3("News Feed", className="mb-3"),
+            html.H3("News", className="mb-3"),
             html.Div(
                 [
                     html.Button(
                         "👁 Marcar mostrados como leido",
                         id="news-mark-all-read",
-                        className="btn btn-sm btn-outline-secondary me-2",
+                        # The three classes are what assets/js/read_state.js binds; the Feeds toolbar has the same ones.
+                        className="btn btn-sm btn-outline-secondary me-2 wt-mark-all-read",
                         title="Marca los items mostrados como leido (persiste en este navegador)",
                     ),
                     html.Button(
-                        "🙈 Ocultar leídos: OFF",
+                        "🙈 Ocultar leídos: NO",
                         id="news-toggle-hide-read",
-                        className="btn btn-sm btn-outline-secondary me-2",
+                        className="btn btn-sm btn-outline-secondary me-2 wt-toggle-hide-read",
                     ),
-                    html.Span(id="news-read-count", className="text-muted small"),
+                    html.Span(id="news-read-count", className="text-muted small wt-read-count"),
                 ],
                 className="mb-2",
             ),

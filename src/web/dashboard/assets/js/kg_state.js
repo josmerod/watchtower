@@ -20,7 +20,8 @@
  * store #kg-save-request carries its hash to the server, which persists the
  * change and answers in the hidden #kg-save-outcome element ("n|hash|saved").
  * That answer is applied to the same stars, so the optimistic flip is undone
- * if the change did not stick.
+ * if the change did not stick. The Feeds tab (feeds_tab.py) uses the same
+ * stars with a request store of its own, named on the star as data-kg-store.
  */
 (function () {
   var LAST_VISIT_KEY = "wt_kg_last_visit";
@@ -39,7 +40,10 @@
 
   var STAR_SEL = "[data-kg-hash]";
   var SAVE_REQUEST_ID = "kg-save-request";
-  var SAVE_OUTCOME_ID = "kg-save-outcome";
+  // A tab whose layout is not in the page with the garden's (main tabs render one at a time) names its own
+  // request store on each star, and answers in an outcome element of its own with this class.
+  var STAR_STORE_ATTR = "data-kg-store";
+  var OUTCOME_CLASS = "wt-save-outcome";
   var starRequests = 0;
 
   function showStar(star, saved) {
@@ -65,13 +69,12 @@
       showStar(other, saved);
     });
     starRequests += 1;
-    setProps(SAVE_REQUEST_ID, { data: { hash: hash, n: starRequests } });
+    setProps(star.getAttribute(STAR_STORE_ATTR) || SAVE_REQUEST_ID, { data: { hash: hash, n: starRequests } });
   }
 
   // The server's answer, applied once per answer (n makes each one unique).
-  function applySaveOutcome() {
-    var node = document.getElementById(SAVE_OUTCOME_ID);
-    if (!node || !node.textContent || node.dataset.wtApplied === node.textContent) return;
+  function applySaveOutcome(node) {
+    if (!node.textContent || node.dataset.wtApplied === node.textContent) return;
     node.dataset.wtApplied = node.textContent;
     var parts = node.textContent.split("|");
     if (parts.length !== 3) return;
@@ -190,7 +193,7 @@
 
   function refresh() {
     applyNewBadges();
-    applySaveOutcome();
+    document.querySelectorAll("." + OUTCOME_CLASS).forEach(applySaveOutcome);
   }
 
   function scheduleRefresh() {

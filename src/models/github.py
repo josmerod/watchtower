@@ -404,9 +404,10 @@ class TrendshiftRepoModel(BaseModel):
     Every field is what the ranking says about the repository, except the two
     Watchtower dates: ``snapshot_at`` is when the page was read, and
     ``first_seen`` is the first run that saw the repository on a trendshift
-    list (kept from the previous file; named as the date chains of the
-    dashboard read it). A ranking has no publication date, so the model has
-    none and nothing is stamped with "now" as one.
+    list (kept from the previous files, the oldest sighting of the three
+    rankings; named as the date chains of the dashboard read it). A ranking
+    has no publication date, so the model has none and nothing is stamped
+    with "now" as one.
 
     Built on ``BaseModel``, not ``TimestampedModel``: the automatic
     ``created_at`` of the latter is a date Knowledge Garden reads as the date

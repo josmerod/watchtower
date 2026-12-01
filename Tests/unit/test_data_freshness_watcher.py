@@ -5,10 +5,12 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness
+from src.watchers import base_watcher
+from src.watchers.data_freshness_watcher import SOURCE_FILES, _date_epoch, assess_freshness
 
 # Fixed epoch so staleness math and alert messages are deterministic.
 NOW = 1_800_000_000.0
@@ -31,10 +33,14 @@ def _hermetic_watcher(tmp_path: Path, statuses: dict[str, str] | None = None):
     ``get_project_root()`` resolves from the module location (not the cwd), so
     chdir-based isolation does not work — paths are injected explicitly and the
     in-memory previous state is reset so no real ``data/`` file is read or written.
+    The constructor itself anchors to the project root and creates its folders
+    there, so it runs with that root pointed at tmp_path and its folder creation
+    left to this helper (T-218).
     """
     from src.watchers.data_freshness_watcher import DataFreshnessWatcher
 
-    watcher = DataFreshnessWatcher()
+    with patch.object(base_watcher, "get_project_root", return_value=tmp_path), patch.object(base_watcher, "ensure_directories"):
+        watcher = DataFreshnessWatcher()
     watcher.data_dir = tmp_path / "watchers" / "data_freshness"
     watcher.events_dir = watcher.data_dir / "events"
     watcher.state_file = watcher.data_dir / "state.json"
@@ -89,6 +95,20 @@ def test_registry_paths_are_registry_shaped():
         assert {"key", "label", "path", "warn_hours", "critical_hours"} <= set(src)
         assert src["path"].endswith(".json") and not src["path"].startswith("/")
         assert 0 < src["warn_hours"] < src["critical_hours"]
+
+
+def test_every_aid_file_is_registered():
+    """Each portal ETL of the Ayudas tab keeps its previous file when it reads nothing: only the registry's eye catches that."""
+    from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
+
+    registered = {entry["path"]: entry for entry in SOURCE_FILES}
+    missing = []
+    for key, config in SPANISH_AID_SOURCES_CONFIG.items():
+        rel = Path(config["path"]).as_posix().split("/data/")[-1]
+        if rel not in registered:
+            missing.append(key)
+    assert not missing, f"without an entry in SOURCE_FILES: {missing}"
+    assert len({entry["key"] for entry in SOURCE_FILES}) == len(SOURCE_FILES)  # one alert rule per source
 
 
 def test_watcher_writes_summary_and_state(tmp_path, monkeypatch):
@@ -270,6 +290,18 @@ def test_dates_are_read_in_the_forms_the_feeds_write_them(tmp_path):
     assert record["content_age_hours"] == 30.0
 
 
+def test_a_date_without_a_zone_is_utc_for_the_dashboard_as_it_is_here():
+    """T-215: the dashboard took a naive stamp as the local time of its process, an hour or two off what this watcher shows."""
+    from src.web.dashboard.utils import parse_date_universal
+
+    naive = "2026-11-28T09:48:00"
+
+    assert parse_date_universal(naive) == datetime(2026, 11, 28, 9, 48, tzinfo=timezone.utc)
+    assert parse_date_universal(naive).timestamp() == _date_epoch(naive)
+    assert parse_date_universal("2026-11-28") == datetime(2026, 11, 28, tzinfo=timezone.utc)  # a bare date is that day, not the evening before
+    assert parse_date_universal("2026-11-28T10:48:00+01:00") == datetime(2026, 11, 28, 9, 48, tzinfo=timezone.utc)  # a zone is honoured as before
+
+
 def test_items_without_a_readable_date_are_not_judged(tmp_path):
     rel = "news/undated.json"
     _write_items(tmp_path / rel, ["", "yesterday", None])
@@ -278,6 +310,30 @@ def test_items_without_a_readable_date_are_not_judged(tmp_path):
 
     assert record["status"] == "fresh"
     assert "content_age_hours" not in record
+
+
+def test_every_file_the_garden_and_the_feeds_read_is_watched():
+    """T-213: eleven garden files had no entry, so a source that stopped writing left its subtab without a word."""
+    from src.services.data_loader import FEEDS_SOURCES_CONFIG, KNOWLEDGE_SOURCES_CONFIG
+    from src.utils.file_system import get_project_root
+
+    watched = {entry["path"] for entry in SOURCE_FILES}
+    data_root = Path(get_project_root()) / "data"
+    unread = sorted(f"{key} ({Path(source['path']).name})" for config in (KNOWLEDGE_SOURCES_CONFIG, FEEDS_SOURCES_CONFIG) for key, source in config.items() if Path(source["path"]).relative_to(data_root).as_posix() not in watched)
+
+    assert unread == []
+
+
+def test_the_quieter_garden_sources_warn_only_after_their_own_gaps():
+    """The thresholds of T-213 for what does not publish several items an hour; a day would have warned a quarter of the time."""
+    by_key = {entry["key"]: entry for entry in SOURCE_FILES}
+
+    assert (by_key["gooddevs"]["warn_hours"], by_key["gooddevs"]["content_date"]) == (96, "published_at")
+    assert (by_key["podcasts"]["warn_hours"], by_key["podcasts"]["content_date"]) == (72, "published_at")
+    assert (by_key["substack"]["warn_hours"], by_key["substack"]["content_date"]) == (168, "published_at")
+    assert (by_key["rss_feeds"]["warn_hours"], by_key["rss_feeds"]["content_date"]) == (96, "published_at")
+    assert by_key["lobsters"]["warn_hours"] == 26 and by_key["lesswrong"]["content_date"] == "published"
+    assert by_key["hackernews_ask"]["content_date"] == "created_at"
 
 
 def test_a_file_that_is_not_json_is_judged_by_its_age_only(tmp_path):
@@ -418,3 +474,69 @@ def test_the_cinema_and_valencia_listings_are_watched_by_their_first_detection(t
         _write_items(tmp_path / path, [_ago(1)], age_hours=30, field="first_detected_at")
         record = assess_freshness([entries[key]], data_dir=tmp_path, now=NOW)["sources"][0]
         assert record["status"] == "stale" and record["age_hours"] == 30.0
+
+def test_the_youtube_state_is_watched_by_its_age_alone(tmp_path):
+    """The Videos tab dates its themes with data/youtube/etl_state.json, rewritten after every fetch that counts (T-174):
+    the file maps themes to dates, it is not a list of items, so only its age can say whether YouTube still answers."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["youtube_state"]
+    assert entry["path"] == "youtube/etl_state.json"
+    assert "content_date" not in entry
+
+    path = tmp_path / entry["path"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"themes": {"aa-dev": _ago(200)}}), encoding="utf-8")
+
+    os.utime(path, (NOW - 60, NOW - 60))  # rewritten a minute ago; the stamp inside is eight days old and says nothing
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "fresh"
+    assert "content_age_hours" not in record
+
+    os.utime(path, (NOW - 30 * 3600, NOW - 30 * 3600))  # a day and a quarter without one dated theme
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "stale"
+
+    os.utime(path, (NOW - 8 * 24 * 3600, NOW - 8 * 24 * 3600))  # a week without one dated theme
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"
+
+
+def test_the_epic_free_offers_are_watched_on_the_rhythm_of_their_weekly_rotation(tmp_path):
+    """Epic's offers rotate on Thursdays at 16:00 UTC and the ETL rewrites its file after every run (T-157).
+
+    The age of the file says whether the ETL still writes, on a weekly rhythm's thresholds: four days without a
+    rewrite is stale while the offers on show may still be claimable, eight days is a whole rotation passed. The
+    age of the newest offer covers the worst case, an ETL that stopped right before a rotation.
+    """
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["epic_free"]
+    assert entry["path"] == "epic_free_games/output/epic_free_games_latest.json"
+    assert (entry["warn_hours"], entry["critical_hours"]) == (96, 192) and entry["content_date"] == "published"
+    path = tmp_path / entry["path"]
+
+    def status() -> str:
+        return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]["status"]
+
+    # The week's offers, the newest one six days old, and the file rewritten a minute ago: on time.
+    _write_items(path, [_ago(6 * 24), _ago(7 * 24 + 2)], age_hours=1 / 60, field="published")
+    assert status() == "fresh"
+
+    # The ETL stopped right after a rotation, when its offers were new: four days later the age of the file
+    # says stale (the offers on show are four days old and may still be claimable); after eight days, a whole
+    # rotation passed, critical. The age of the offers alone would say nothing yet.
+    _write_items(path, [_ago(4 * 24)], age_hours=4 * 24, field="published")
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "stale" and record["age_hours"] == 96.0
+    _write_items(path, [_ago(8 * 24)], age_hours=8 * 24, field="published")
+    assert status() == "critical"
+
+    # The ETL stopped right before a rotation: a day later its file is young, but the offers it holds ended and
+    # a rotation was missed. The age of the file alone would wait three more days.
+    _write_items(path, [_ago(8 * 24)], age_hours=24, field="published")
+    record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert record["status"] == "stale" and record["age_hours"] == record["content_age_hours"] == 192.0
+
+    # The ETL runs but the mirror has given nothing new for two rotations.
+    _write_items(path, [_ago(14 * 24)], age_hours=1 / 60, field="published")
+    assert status() == "critical"
+
+    # No offer is live (the hour of a rotation): an empty file is judged by its age alone.
+    path.write_text("[]", encoding="utf-8")
+    os.utime(path, (NOW - 60, NOW - 60))
+    assert status() == "fresh"

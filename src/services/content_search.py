@@ -69,6 +69,7 @@ ARTICLE_COLLECTIONS: list[dict[str, Any]] = [
     {"files": ["bensbites/bensbites_news.json"], "source": "Ben's Bites"},
     {"files": ["hackernews/hackernews.json"], "source": "Hacker News"},
     {"files": ["medium_genai/medium_genai.json"], "source": "Medium GenAI"},
+    {"files": ["medium_general/medium_general.json"], "source": "Medium"},
     {"files": ["meneame/meneame_general_latest.json"], "source": "Meneame General"},
     {"files": ["meneame/meneame_tecnologia_latest.json"], "source": "Meneame Tech"},
     {"files": ["indie_hackers/posts.json"], "source": "Indie Hackers"},

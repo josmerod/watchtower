@@ -57,7 +57,7 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "mit_techreview", "label": "MIT Tech Review", "path": "news/mit_techreview_latest.json", "warn_hours": 26, "critical_hours": 168},
     # News + research
     {"key": "techcrunch", "label": "TechCrunch", "path": "news/techcrunch_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
-    # News tab (T-176). Its 21 files are rewritten every cycle, so their age only
+    # News and Feeds tabs (T-176). Their files are rewritten every cycle, so their age only
     # tells that the ETL ran; "content_date" names the field that dates each item.
     {"key": "venturebeat", "label": "VentureBeat", "path": "news/venturebeat_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "arstechnica", "label": "Ars Technica", "path": "news/arstechnica_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
@@ -65,6 +65,7 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "bensbites", "label": "Ben's Bites", "path": "bensbites/bensbites_news.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "hackernews", "label": "Hacker News", "path": "hackernews/hackernews.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "medium_genai", "label": "Medium GenAI", "path": "medium_genai/medium_genai.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
+    {"key": "medium_general", "label": "Medium", "path": "medium_general/medium_general.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "meneame_general", "label": "Meneame General", "path": "meneame/meneame_general_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "meneame_tecnologia", "label": "Meneame Tech", "path": "meneame/meneame_tecnologia_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "indiehackers", "label": "Indie Hackers", "path": "indie_hackers/posts.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
@@ -85,6 +86,35 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Knowledge Garden. The ETL keeps the last good file when trendshift.io answers nothing, so a
     # blocked site shows up here as an aging snapshot.
     {"key": "trendshift", "label": "Trendshift (GitHub trending)", "path": "github/trendshift_daily_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    # T-224: the weekly and monthly rankings, on the daily rule. The ETL rewrites every ranking's file on each
+    # cycle whatever the cadence the site republishes it at, so a day without a new snapshot means the page was
+    # not answered; the ranking's own age would only say that the site is quiet, which is not for this watcher.
+    {"key": "trendshift_weekly", "label": "Trendshift weekly (GitHub trending)", "path": "github/trendshift_weekly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "trendshift_monthly", "label": "Trendshift monthly (GitHub trending)", "path": "github/trendshift_monthly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    # T-152: the printable models of Printables and MakerWorld, on the same rule. Each ETL keeps the last good file when its
+    # site answers nothing, and rewrites every listing's file on each cycle, so a day without a new snapshot means the site
+    # was not answered; a listing changes every day, and its own age would only say that the site is quiet.
+    {"key": "printables_popular", "label": "Printables (modelos populares)", "path": "stl/printables_popular_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "printables_newest", "label": "Printables (modelos nuevos)", "path": "stl/printables_newest_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "makerworld_popular", "label": "MakerWorld (modelos populares)", "path": "stl/makerworld_popular_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "makerworld_newest", "label": "MakerWorld (modelos nuevos)", "path": "stl/makerworld_newest_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    # The rest of the garden (T-213): eleven files that no entry watched, which is how Open Source could stay
+    # silent for seven months. "content_date" dates a file by its newest item, because these ETLs rewrite their
+    # file every cycle whatever the sources published. The thresholds follow the publishing gaps measured on the
+    # production files of 2026-11-26: a feed with several items an hour warns after a day, and a channel, a show or
+    # a newsletter after the room its own gaps need.
+    {"key": "lobsters", "label": "Lobsters", "path": "news/lobsters_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "hackernews_ask", "label": "HN Ask", "path": "hackernews_ask/hackernews_ask_latest.json", "warn_hours": 48, "critical_hours": 168, "content_date": "created_at"},  # a few a day, fewer on weekends
+    {"key": "devto", "label": "Dev.to", "path": "devto/devto.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
+    {"key": "lesswrong", "label": "LessWrong", "path": "lesswrong/lesswrong_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "gooddevs", "label": "Good Devs", "path": "gooddevs/gooddevs_latest.json", "warn_hours": 96, "critical_hours": 336, "content_date": "published_at"},  # channels: median gap 40 h
+    {"key": "podcasts", "label": "Podcasts", "path": "podcasts/podcasts_latest.json", "warn_hours": 72, "critical_hours": 240, "content_date": "published_at"},
+    {"key": "substack", "label": "Substack", "path": "substack/output/latest.json", "warn_hours": 168, "critical_hours": 504, "content_date": "published_at"},  # newsletters: a weekly one is on time
+    {"key": "rss_feeds", "label": "RSS Feeds", "path": "rss_feeds/output/latest.json", "warn_hours": 96, "critical_hours": 336, "content_date": "published_at"},
+    # The three Reddit files by the age of their newest entry.
+    {"key": "reddit_opensource", "label": "Reddit Open Source", "path": "reddit_unified/reddit_opensource_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "reddit_tech", "label": "Reddit Tech", "path": "reddit_unified/reddit_tech_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "hypeurls", "label": "HypeURLs", "path": "reddit_unified/reddit_news_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     # Benchmarks (BridgeBench is known-flaky: site mid-V3 migration)
     {"key": "llm_leaderboard", "label": "LLM leaderboard", "path": "benchmarks/llm_leaderboard.json", "warn_hours": 72, "critical_hours": 336},
     {"key": "bridgebench", "label": "BridgeBench Elo", "path": "benchmarks/bridgebench_overall.json", "warn_hours": 336, "critical_hours": 1440},
@@ -149,6 +179,22 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 26,
         "content_critical_hours": 168,
     },
+    # Epic's free games (Shopping + Scavenging, T-157). The ETL rewrites the file after every run, so its age only
+    # says whether the mirror was still read; the offers rotate on Thursdays at 16:00 UTC, so the newest offer
+    # ("published": when it became free) is a week old at most, plus the time until the next run. A file nothing
+    # rewrote for four days means the ETL stopped writing: stale while the offers on show may still be claimable,
+    # critical once a whole rotation has passed. The age of the newest offer covers the worst case, an ETL that
+    # stopped right before a rotation: stale a day after the rotation it missed, critical after two missed.
+    {
+        "key": "epic_free",
+        "label": "Epic free games (Free To Keep)",
+        "path": "epic_free_games/output/epic_free_games_latest.json",
+        "warn_hours": 96,
+        "critical_hours": 192,
+        "content_date": "published",
+        "content_warn_hours": 192,
+        "content_critical_hours": 336,
+    },
     # Knowledge Garden — Open Source Projects. Its file kept April data for seven months (T-204).
     # The site publishes one batch a day but skips two or three days every few weeks (40 such
     # gaps in the 518 days to 2026-11-28, three longer ones), so the age of the newest post
@@ -172,6 +218,88 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Valencia events (Valencia Events tab, T-143), on the same rule: the thirteen agendas list new
     # events every day. A run in which no source gives an event fails and leaves the file as it was.
     {"key": "valencia_events", "label": "Valencia events (Valencia Events tab)", "path": "valencia_events/valencia_events.json", "warn_hours": 26, "critical_hours": 168, "content_date": "first_detected_at"},
+    # Spanish public aid (Ayudas Públicas tab, T-142/T-216): one file per portal, each written by its own
+    # ETL every cycle. A run that reads nothing keeps the previous file, so the file's age says whether the
+    # ETL still produces records. "published_date" is when a record entered its source (concession for a
+    # grant, registration for a call): it says whether the portal still publishes anything new.
+    {
+        "key": "spanish_aid_espana_convocatorias",
+        "label": "España · convocatorias (BDNS)",
+        "path": "spanish_public_aid/output/bdns_convocatorias_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
+    {
+        "key": "spanish_aid_espana_concesiones",
+        "label": "España · subvenciones concedidas (BDNS)",
+        "path": "spanish_public_aid/output/bdns_concesiones_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
+    # GVA Oberta publishes concessions about a month after their date (data updated 2026-11-28: newest
+    # concession 2026-10-30), so its items are a month old on a good day: stale after two months without
+    # a newer concession, critical after four.
+    {
+        "key": "spanish_aid_gva_oberta",
+        "label": "Comunitat Valenciana · subvenciones concedidas (GVA Oberta)",
+        "path": "spanish_public_aid/output/spanish_public_aid_comunidad_valenciana_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+        "content_warn_hours": 1440,
+        "content_critical_hours": 2880,
+    },
+    # LABORA publishes a handful of calls a year and no date: judged by the file's age only.
+    {"key": "spanish_aid_labora", "label": "Comunitat Valenciana · convocatorias (LABORA)", "path": "spanish_public_aid/output/spanish_public_aid_labora_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {
+        "key": "spanish_aid_valencia",
+        "label": "València · subvenciones (portal + BDNS)",
+        "path": "spanish_public_aid/output/spanish_public_aid_valencia_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
+    # Two town halls publish a few calls and grants a month: a month without any new record is stale.
+    {
+        "key": "spanish_aid_godella",
+        "label": "Godella · subvenciones",
+        "path": "spanish_public_aid/output/spanish_public_aid_godella_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+        "content_warn_hours": 720,
+        "content_critical_hours": 2160,
+    },
+    {
+        "key": "spanish_aid_burjassot",
+        "label": "Burjassot · subvenciones (BDNS)",
+        "path": "spanish_public_aid/output/spanish_public_aid_burjassot_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+        "content_warn_hours": 720,
+        "content_critical_hours": 2160,
+    },
+    # YouTube (Videos tab). Rewritten after every theme whose fetch counts; the five main themes run every
+    # cycle, so the file's age only says whether YouTube is still answering at all.
+    {"key": "youtube_state", "label": "YouTube (goldigging)", "path": "youtube/etl_state.json", "warn_hours": 26, "critical_hours": 168},
+    # XTeink firmware releases (Knowledge Garden, T-133). The ETL rewrites its file on every run and fails as a whole
+    # when one of its three sources is refused, so the age of the file says whether it ran; the age of its newest
+    # release says whether the firmwares publish. A few times a month between them: a month without one is stale.
+    {
+        "key": "xteink_firmware",
+        "label": "XTeink firmware releases",
+        "path": "xteink/xteink_firmware_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 720,
+        "content_critical_hours": 2160,
+    },
+    # The posts of r/xteinkereader, r/XTEINK and r/xteinkHax on the same subtab, dated by the newest of them.
+    {"key": "reddit_xteink", "label": "Reddit XTeink", "path": "reddit_unified/reddit_xteink_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
 ]
 
 

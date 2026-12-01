@@ -47,6 +47,10 @@ NEWS_SOURCES_CONFIG = {
         "path": get_data_path("medium_genai", "medium_genai.json"),
         "name": "Medium GenAI",
     },
+    "medium_general": {
+        "path": get_data_path("medium_general", "medium_general.json"),
+        "name": "Medium",
+    },
     "kdnuggets": {
         "path": get_data_path("kdnuggets", "kdnuggets.json"),
         "name": "KDnuggets",
@@ -95,13 +99,6 @@ NEWS_SOURCES_CONFIG = {
     "tldr": {
         "path": get_data_path("tldr", "tldr_news.json"),
         "name": "tldr.tech (Tech/AI/Data)",
-    },
-}
-
-DEALS_SOURCES_CONFIG = {
-    "lifetimo": {
-        "path": get_data_path("deals", "lifetimo_deals.json"),
-        "name": "Lifetimo Deals",
     },
 }
 
@@ -178,11 +175,11 @@ KNOWLEDGE_SOURCES_CONFIG = {
     "podcasts": {
         "path": get_data_path("podcasts", "podcasts_latest.json"),
         "name": "Podcasts",
+        # Its subtab is in the Feeds tab since T-131 (2026-11-30). The entry stays for the API, which serves
+        # the episodes under /api/v1/knowledge-garden?source=podcasts.
     },
-    "product_hunt": {
-        "path": get_data_path("product_hunt", "product_hunt_latest.json"),
-        "name": "Product Hunt",
-    },
+    # Product Hunt left on 2026-11-30 (T-132): its subtab is in Shopping + Scavenging now and reads the
+    # keyless front-page feed; the file this entry read held mock records from May.
     "hackernews_ask": {
         "path": get_data_path("hackernews_ask", "hackernews_ask_latest.json"),
         "name": "HN Ask",
@@ -193,6 +190,9 @@ KNOWLEDGE_SOURCES_CONFIG = {
     },
     "devto": {"path": get_data_path("devto", "devto.json"), "name": "Dev.to"},
     "hypeurls": {"path": get_data_path("reddit_unified", "reddit_news_latest.json"), "name": "HypeURLs"},
+    # T-133: the "XTeink" subtab, the posts of the Xteink readers' subreddits with the releases of the third-party firmwares.
+    "reddit_xteink": {"path": get_data_path("reddit_unified", "reddit_xteink_latest.json"), "name": "Reddit XTeink"},
+    "xteink_firmware": {"path": get_data_path("xteink", "xteink_firmware_latest.json"), "name": "XTeink Firmware"},
     "lesswrong": {
         "path": get_data_path("lesswrong", "lesswrong_latest.json"),
         "name": "LessWrong",
@@ -206,10 +206,37 @@ KNOWLEDGE_SOURCES_CONFIG = {
         "path": get_data_path("github", "trendshift_daily_latest.json"),
         "name": "Trendshift",
     },
+    # T-224: the weekly and monthly rankings, one key per period; the Trendshift subtab switches between the three.
+    "trendshift_weekly": {
+        "path": get_data_path("github", "trendshift_weekly_latest.json"),
+        "name": "Trendshift (semanal)",
+    },
+    "trendshift_monthly": {
+        "path": get_data_path("github", "trendshift_monthly_latest.json"),
+        "name": "Trendshift (mensual)",
+    },
+    # T-152: printable models, one key per site and listing; the "Impresión 3D" subtab switches between the two listings.
+    "printables_popular": {"path": get_data_path("stl", "printables_popular_latest.json"), "name": "Printables (populares)"},
+    "printables_newest": {"path": get_data_path("stl", "printables_newest_latest.json"), "name": "Printables (nuevos)"},
+    "makerworld_popular": {"path": get_data_path("stl", "makerworld_popular_latest.json"), "name": "MakerWorld (populares)"},
+    "makerworld_newest": {"path": get_data_path("stl", "makerworld_newest_latest.json"), "name": "MakerWorld (nuevos)"},
     "rss_feeds": {
         "path": get_data_path("rss_feeds", "output", "latest.json"),
         "name": "RSS Feeds",
     },
+}
+
+# --- Feeds (T-131, 2026-11-30) ---
+# The reading feeds, one subtab of the Feeds tab each. The first ones stay in NEWS_SOURCES_CONFIG as well:
+# the API serves them as news and the trends ETL scans them there.
+FEEDS_SOURCES_CONFIG = {
+    "hackernews": NEWS_SOURCES_CONFIG["hackernews"],
+    "medium_general": NEWS_SOURCES_CONFIG["medium_general"],
+    "indiehackers": NEWS_SOURCES_CONFIG["indiehackers"],
+    "medium_genai": NEWS_SOURCES_CONFIG["medium_genai"],
+    "kagi_science": NEWS_SOURCES_CONFIG["kagi_science"],
+    "kagi_gaming": NEWS_SOURCES_CONFIG["kagi_gaming"],
+    "podcasts": KNOWLEDGE_SOURCES_CONFIG["podcasts"],
 }
 
 GAMES_SOURCES_CONFIG = {
@@ -301,12 +328,46 @@ EXPANDED_SOURCES_CONFIG = {
     },
 }
 
-# --- Spanish Public Aid ---
+# --- Spanish Public Aid (T-142) ---
+# One file per portal, written by one ETL of src/etl/spanish_public_aid/. Every record carries its
+# "territory" (see AidTerritory) and its "source_name"; "name" here labels the file for the API.
+# The dashboard tab, /api/v1/spanish-aid and the freshness watcher all read this registry's files.
 
 SPANISH_AID_SOURCES_CONFIG = {
-    "public_aid": {
-        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_latest.json"),
-        "name": "Spanish Public Aid",
+    "espana_convocatorias": {
+        "path": get_data_path("spanish_public_aid", "output", "bdns_convocatorias_latest.json"),
+        "name": "BDNS · Convocatorias de la Administración del Estado",
+        "territory": "espana",
+    },
+    "espana_concesiones": {
+        "path": get_data_path("spanish_public_aid", "output", "bdns_concesiones_latest.json"),
+        "name": "BDNS · Subvenciones concedidas por la Administración del Estado",
+        "territory": "espana",
+    },
+    "gva_oberta": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_comunidad_valenciana_latest.json"),
+        "name": "GVA Oberta · Subvenciones concedidas",
+        "territory": "comunidad_valenciana",
+    },
+    "labora": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_labora_latest.json"),
+        "name": "LABORA · Ayudas de fomento del empleo",
+        "territory": "comunidad_valenciana",
+    },
+    "valencia": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_valencia_latest.json"),
+        "name": "Ajuntament de València · Subvenciones",
+        "territory": "valencia",
+    },
+    "godella": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_godella_latest.json"),
+        "name": "Ajuntament de Godella · Subvenciones",
+        "territory": "godella",
+    },
+    "burjassot": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_burjassot_latest.json"),
+        "name": "Ajuntament de Burjassot · Subvenciones (BDNS)",
+        "territory": "burjassot",
     },
 }
 
@@ -457,5 +518,5 @@ def format_article_date(article: dict[str, Any]) -> str:
     """Formats the date for display."""
     parsed_dt = get_sortable_date(article)
     if parsed_dt == datetime.min.replace(tzinfo=timezone.utc):
-        return "Date N/A"
+        return "Sin fecha"
     return parsed_dt.strftime("%Y-%m-%d %H:%M UTC")

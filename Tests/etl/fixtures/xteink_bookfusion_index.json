@@ -1,0 +1,25 @@
+{
+  "builds": [
+    {
+      "version": "20261118.0",
+      "commit": "b1cf7c6",
+      "date": "2026-11-18",
+      "ota": true,
+      "channels": [
+        "canary",
+        "beta",
+        "stable"
+      ]
+    },
+    {
+      "version": "20261126.3",
+      "commit": "0513665",
+      "date": "2026-11-26",
+      "ota": true,
+      "channels": [
+        "canary",
+        "beta"
+      ]
+    }
+  ]
+}

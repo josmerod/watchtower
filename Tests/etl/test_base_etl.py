@@ -1,3 +1,4 @@
+import json
 import sys
 import time
 from datetime import datetime
@@ -19,8 +20,10 @@ class SimpleTestModel(BaseModel):
 
 
 # Concrete ETL Implementation for Testing (inherits from generic BaseETL)
+# ``retry_delay`` is 0: a stage that fails on purpose is still retried three times, which is what the tests
+# count, but with the 5 s of production eleven of them waited 35 to 70 s each for the pauses (T-235).
 class SimpleTestETL(BaseETL[dict, SimpleTestModel]):
-    def __init__(self, name="test_etl", description=None, batch_size=None, enable_checkpointing=True, max_retries=3, retry_delay=5):
+    def __init__(self, name="test_etl", description=None, batch_size=None, enable_checkpointing=True, max_retries=3, retry_delay=0):
         super().__init__(name=name, description=description, batch_size=batch_size, enable_checkpointing=enable_checkpointing, max_retries=max_retries, retry_delay=retry_delay)
 
         self.extract_called = False
@@ -342,7 +345,7 @@ def test_simpleetl_load_json_io_error(mock_get_logger, mock_write_text):
     mock_etl_logger = MagicMock()
     mock_get_logger.return_value = mock_etl_logger
 
-    etl_instance = ActualSimpleETL(name="json_io_error_etl")
+    etl_instance = ActualSimpleETL(name="json_io_error_etl", retry_delay=0)  # the load fails on purpose: no pause between its retries
     # Provide data so load() is reached and tries to write.
     etl_instance.extract = MagicMock(return_value=[{"key": "value"}])
 
@@ -687,12 +690,8 @@ def test_run_extract_no_data(simple_etl):
     assert metrics.records_extracted == 0
     assert metrics.records_transformed == 0
     assert metrics.records_loaded == 0
-    # is_successful should be True if no errors and empty extract is considered a valid completion
-    # Based on current ETLMetrics.is_successful (records_loaded > 0), this will be False.
-    # And BaseETL.run() also has: self.logger.info("No data extracted. ETL run considered complete based on extraction phase.")
-    # then returns metrics. The perf_logger.end(success=True) is also called in this path.
-    # This suggests an empty extract is a "successful" run in terms of not erroring.
-    # Let's align the test with is_successful property for now.
+    # BaseETL.run() logs "No data extracted." and ends without error: a first empty run does not
+    # fail (T-214). is_successful requires records_loaded > 0, so it stays False here.
     assert metrics.is_successful is False
     assert simple_etl.transform_called is False
     assert simple_etl.load_called is False
@@ -815,3 +814,89 @@ def test_dataframeetl_default_load(mock_df_to_csv):
     assert Path(call_args[0][0]) == expected_filename
     # Check other arguments
     assert call_args[1]["index"] is False
+
+
+# --- T-214: runs without records ---
+
+
+def _latest_summary(etl: SimpleTestETL) -> dict:
+    return json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+
+
+def test_three_empty_runs_in_a_row_fail_the_third():
+    """T-214: a run without records used to exit 0, so a source stayed silent for months; the third in a row fails."""
+    etl = SimpleTestETL(name="quiet_etl")
+    etl.run()
+    with_records = _latest_summary(etl)
+    assert (with_records["status"], with_records["empty_streak"]) == ("ok", 0)
+
+    etl.extract_data_payload = []
+    for streak in (1, 2):
+        etl.run()
+        summary = _latest_summary(etl)
+        assert (summary["status"], summary["empty_streak"], summary["success"]) == ("empty", streak, False)
+        assert summary["error_count"] == 0  # the first two are still a completed run
+
+    with patch.object(etl.circuit_breaker, "record_failure") as record_failure, pytest.raises(ETLError, match="loaded no records for 3 runs in a row"):
+        etl.run()
+    record_failure.assert_not_called()  # a quiet source is not a failing dependency: the breaker keeps out of it
+
+    summary = _latest_summary(etl)
+    assert (summary["status"], summary["empty_streak"], summary["success"]) == ("empty", 3, False)
+    assert summary["last_records_at"] == with_records["end_time"]
+    assert summary["errors_detail"][-1]["type"] == "EmptyStreak"
+    assert etl.circuit_breaker.state.is_open is False
+
+
+def test_a_source_that_never_loaded_records_is_counted_the_same_way():
+    """T-214: every ETL of a cycle is expected to bring records; one that never did is a defect no one has seen."""
+    etl = EmptyExtractETL(name="new_etl")
+
+    etl.run()
+    etl.run()
+    with pytest.raises(ETLError, match="3 runs in a row; it has never loaded records"):
+        etl.run()
+
+    assert _latest_summary(etl)["last_records_at"] is None
+
+
+def test_a_run_with_records_starts_the_streak_over():
+    """T-214: the streak counts consecutive empty runs."""
+    etl = SimpleTestETL(name="now_and_then_etl")
+    full = etl.extract_data_payload
+
+    for payload, expected in ((full, 0), ([], 1), (full, 0), ([], 1), ([], 2), (full, 0)):
+        etl.extract_data_payload = payload
+        etl.run()
+        assert _latest_summary(etl)["empty_streak"] == expected
+
+
+def test_a_summary_from_before_the_streak_existed_still_seeds_it(caplog):
+    """T-214: the summaries production already holds carry no streak; the last run with records is read from its end time."""
+    etl = SimpleTestETL(name="deployed_etl")
+    etl.output_dir.joinpath("run_summary_latest.json").write_text(json.dumps({"etl_name": "deployed_etl", "records_loaded": 12, "end_time": "2026-11-30T09:46:00", "success": True}), encoding="utf-8")
+
+    etl.extract_data_payload = []
+    etl.run()
+
+    summary = _latest_summary(etl)
+    assert (summary["status"], summary["empty_streak"], summary["last_records_at"]) == ("empty", 1, "2026-11-30T09:46:00")
+    assert "loaded no records (1 of 3 runs in a row before it fails)" in caplog.text
+
+
+def test_a_run_that_raises_starts_the_streak_over():
+    """T-214: a failed run is a failure of its own; the streak counts empty runs, not runs without records of any kind."""
+    etl = SimpleTestETL(name="flaky_etl", max_retries=0, retry_delay=0)
+    etl.extract_data_payload = []
+    etl.run()
+    assert _latest_summary(etl)["empty_streak"] == 1
+
+    extract = etl.extract
+    etl.extract = MagicMock(side_effect=ETLError("source down"))
+    with pytest.raises(ETLError):
+        etl.run()
+    assert (_latest_summary(etl)["status"], _latest_summary(etl)["empty_streak"]) == ("failed", 0)
+
+    etl.extract = extract
+    etl.run()
+    assert _latest_summary(etl)["empty_streak"] == 1

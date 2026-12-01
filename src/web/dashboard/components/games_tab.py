@@ -62,32 +62,94 @@ ALL_GAMES_DATA = {
     "giveaways": pd.DataFrame(),
     "bundles": pd.DataFrame(),
     "new_releases": pd.DataFrame(),
-    "metacritic": pd.DataFrame(),
 }
 DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 
-# --- Price trackers (T-139 and T-140) ---
-# Three subtabs that read nothing when the tab opens: each is a shell with two filters, and its controller
+# --- Price trackers (T-139, T-140 and T-225) ---
+# Three subtabs that read nothing when the tab opens: each is a shell with its filters, and its controller
 # (register_games_callbacks) builds its table when the subtab is opened or a filter changes. Their state is not
 # in ALL_GAMES_DATA: that holds the subtabs the tab renders eagerly.
+#
+# ``default_discount`` is where the minimum-discount filter of a subtab starts ("very much reduced"), and
+# ``default_region`` where the region filter of a subtab that has one starts. They live in the layout alone: no
+# callback writes the value of a filter, so a filter keeps whatever the user, or a saved preset, last put in it,
+# and a reload starts again at the default. A default discount is one of ``_TRACKER_DISCOUNTS``.
+#
+# No table shows a "historic low" or "lowest price seen" label, next to a price or anywhere else: this
+# repository keeps no price history of its own, and a flag a source states (Fanatical's "best-ever",
+# IsThereAnyDeal's "at its lowest price ever") is left out of the records rather than repeated.
 TRACKER_ROWS = 100  # the best discounts first
+_RATE_PUBLISHERS = {"ecb": "ECB"}
+
+
+def _spanish_number(amount: float, decimals: int = 2) -> str:
+    """A number the Spanish way: "1.234,57", a dot every three digits and a comma before the decimals."""
+    return f"{amount:,.{decimals}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+def _frame_value(frame: pd.DataFrame, column: str) -> Any:
+    """The first value of a column; None when the frame has no such column or nothing in its first row."""
+    if column not in frame.columns or frame.empty:
+        return None
+    value = frame[column].iloc[0]
+    return None if pd.isna(value) else value
+
+
+def _eshop_note(frame: pd.DataFrame) -> str:
+    """The note of the eShop JP subtab: the yen as the store lists them, and the rate the euros beside them come from.
+
+    A file written before a rate was ever read, or while the rate API was down with none kept, holds yen only.
+    """
+    text = "Prices in yen (¥) as the Japanese store lists them"
+    rate, day = _frame_value(frame, "fx_rate"), _frame_value(frame, "fx_rate_date")
+    if rate and day:
+        publisher = _RATE_PUBLISHERS.get(_frame_value(frame, "fx_rate_source"), "reference")
+        text += f", and in euros at the {publisher} reference rate of {day} (1 € = {_spanish_number(1 / float(rate))} ¥, Frankfurter)"
+    return text + ". A sale ends at midnight in Japan."
+
+
+# How the note of the Key Shops subtab names the sources whose records are on screen, by the deal type each
+# source writes. A source that needs a key the user has not set writes no file, so it is absent from the records.
+_KEY_SHOP_SOURCES = {"daily_deal": "Instant Gaming (the selection of the day)", "trending_deal": "Fanatical (the deals on trend)", "best_price": "the stores IsThereAnyDeal compares"}
+_ITAD_URL = "https://isthereanydeal.com"
+
+
+def _key_shops_note(frame: pd.DataFrame) -> list[Any]:
+    """The note of the Key Shops subtab: which sources are on screen, and which ones appear only with a key.
+
+    The sentence names the sources found in the records, so it never promises a shop whose file is not there.
+    """
+    kinds = set(frame["deal_type"].dropna().astype(str)) if "deal_type" in frame.columns else set()
+    on_screen = [text for kind, text in _KEY_SHOP_SOURCES.items() if kind in kinds]
+    children: list[Any] = [f"On screen: {', '.join(on_screen)}. "] if on_screen else []
+    children.append("The discount is computed from the regular price and the sale price. ")
+    children.append("Instant Gaming needs no key; Fanatical and IsThereAnyDeal appear once their keys are set.")
+    if "best_price" in kinds:
+        children += [" Prices compared by ", html.A("IsThereAnyDeal", href=_ITAD_URL, target="_blank"), "."]  # its terms ask for the credit
+    return children
+
+
 GAME_TRACKERS: dict[str, dict[str, Any]] = {
     "eshop_jp": {
         "file": "eshop_jp_deals.json",
         "name": "eShop JP",
         "what": "titles on sale",
         "empty": "No title is on sale at the Japanese eShop right now.",
-        "note": "Prices in yen (¥) as the Japanese store lists them, not converted. A sale ends at midnight in Japan.",
+        "default_discount": 50,
+        "note": _eshop_note,  # a function of the frame: the rate and its day are in the records
         "columns": (("title", "Title"), ("platform", "Platform"), ("base_price", "Base price"), ("sale_price", "Sale price"), ("discount_pct", "Discount"), ("sale_end", "Ends")),
     },
     "key_shops": {
         "file": "key_shop_deals.json",
+        "more_files": ("fanatical_deals.json", "isthereanydeal_deals.json"),  # one file per source that needs a key: there only once the user opts in
         "name": "key shop",
-        "what": "deals of the day",
-        "empty": "No game of the daily selection is at a discount right now.",
-        "note": "Instant Gaming, the selection of the day. The discount is computed from the regular price and the price of the day.",
+        "what": "deals",
+        "empty": "No key shop has a deal right now.",
+        "default_discount": 70,
+        "note": _key_shops_note,  # a function of the frame: which sources are in the records
         "columns": (
             ("title", "Title"),
+            ("shop", "Shop"),
             ("platform", "Platform"),
             ("store", "Store"),
             ("region", "Region"),
@@ -102,12 +164,17 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
         "name": "gift card",
         "what": "gift cards under their face value",
         "empty": "No gift card is under its face value right now.",
+        "default_discount": 10,
+        "regions": (("España", "spain"), ("Europa", "europe")),  # its region filter offers these two and every region
+        "default_region": "spain",
         "note": "The base price of a gift card is what it is worth. Check that the region of a card matches your account before buying it.",
         "columns": (("title", "Card"), ("shop", "Shop"), ("platform", "Platform"), ("region", "Region"), ("base_price", "Face value"), ("sale_price", "Price"), ("discount_pct", "Discount")),
     },
 }
 for _key, _tracker in GAME_TRACKERS.items():
-    _tracker["repo"] = GamesRepository(get_data_path("games", _tracker["file"]))  # a repository on the file its ETL writes
+    # A repository on each file the tracker reads: the first is the one its ETL writes, the others are there only
+    # when the user opts into the key of their source. The table merges them all.
+    _tracker["repos"] = {name: GamesRepository(get_data_path("games", name)) for name in (_tracker["file"], *_tracker.get("more_files", ()))}
     _tracker["tab_id"] = f"subtab-{_key.replace('_', '-')}"
 
 
@@ -543,29 +610,6 @@ def load_all_games_data():
     load_bundles_data()
     load_trending_data()
     # load_new_releases_data() # Removed
-    # Optional: Metacritic reviews from RSS
-    try:
-        file_path = get_data_path("games", "metacritic_latest.json")
-        if file_exists(file_path):
-            df = pd.read_json(file_path)
-            # Standardize minimal columns
-            df.rename(
-                columns={
-                    "link": "url",
-                    "published": "published_date_str",
-                },
-                inplace=True,
-            )
-            if "published_date_str" not in df.columns:
-                df["published_date_str"] = None
-            df["published_date"] = df["published_date_str"].apply(lambda x: parse_date_universal(x, "Games"))
-            ALL_GAMES_DATA["metacritic"] = df
-            DATA_LOADED_SUCCESSFULLY["metacritic"] = True
-        else:
-            DATA_LOADED_SUCCESSFULLY["metacritic"] = False
-    except Exception as e:
-        print(f"Error (Metacritic): {e}")
-        DATA_LOADED_SUCCESSFULLY["metacritic"] = False
     # GiantBomb games/reviews removed
     print("Attempted to load all games data.")
 
@@ -576,7 +620,8 @@ def load_all_games_data():
 
 # --- Layout Rendering Functions ---
 _SYMBOLS = {"EUR": "€", "USD": "$", "GBP": "£", "JPY": "¥"}
-_TRACKER_DISCOUNTS = (10, 25, 50, 75, 90)  # the steps of the minimum-discount filter
+_TRACKER_DISCOUNTS = (10, 25, 50, 70, 75, 90)  # the steps of the minimum-discount filter; every default is one of them
+_ALL_REGIONS = "all"  # the value of "Todas las regiones" in a region filter
 
 
 def _symbol(currency) -> str:
@@ -830,52 +875,6 @@ def render_trending_sub_tab(df):
     )
 
 
-def render_metacritic_sub_tab(df):
-    if not DATA_LOADED_SUCCESSFULLY.get("metacritic", False) or df.empty:
-        return dbc.Alert(
-            "No Metacritic reviews available or failed to load.",
-            color="info",
-            className="mt-3 alert-info",
-        )
-
-    table_header = [
-        html.Thead(
-            html.Tr(
-                [
-                    html.Th("Title"),
-                    html.Th("Score"),
-                    html.Th("Published"),
-                ]
-            )
-        )
-    ]
-    rows = []
-    for row in df.head(50).to_dict("records"):
-        title = row.get("title", "N/A")
-        url = row.get("url") or row.get("link")
-        score = row.get("metacritic_score", "N/A")
-        published = row.get("published_date") or row.get("published")
-        rows.append(
-            html.Tr(
-                [
-                    html.Td(html.A(title, href=url, target="_blank") if url else title),
-                    html.Td(str(int(score)) if pd.notna(score) else "N/A"),
-                    html.Td(format_display_date(published)),
-                ]
-            )
-        )
-    return dbc.Table(
-        [table_header[0], html.Tbody(rows)],
-        bordered=True,
-        hover=True,
-        responsive=True,
-        striped=True,
-        size="sm",
-        color="dark",
-        className="table-responsive mt-3",
-    )
-
-
 # --- Price trackers: a shell per subtab, filled by its controller ---
 def _tracker_id(key: str) -> str:
     """The id prefix of the components of a tracker subtab ("games-eshop-jp")."""
@@ -883,25 +882,37 @@ def _tracker_id(key: str) -> str:
 
 
 def render_tracker_sub_tab(key: str) -> list:
-    """The shell of a tracker subtab: its two filters and an empty container its controller fills."""
+    """The shell of a tracker subtab: its filters and an empty container its controller fills."""
+    tracker = GAME_TRACKERS[key]
     ident = _tracker_id(key)
-    return [
-        dbc.Row(
-            [
-                dbc.Col(
-                    dcc.Dropdown(
-                        id=f"{ident}-min-discount",
-                        options=[{"label": "Any discount", "value": 0}] + [{"label": f"{percent}% off or more", "value": percent} for percent in _TRACKER_DISCOUNTS],
-                        value=0,
-                        clearable=False,
-                    ),
-                    md=3,
-                    className="mb-2",
-                ),
-                dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Every platform", clearable=True), md=3, className="mb-2"),
-            ],
-            className="mt-3 mb-3",
+    filters = [
+        dbc.Col(
+            dcc.Dropdown(
+                id=f"{ident}-min-discount",
+                options=[{"label": "Any discount", "value": 0}] + [{"label": f"{percent}% off or more", "value": percent} for percent in _TRACKER_DISCOUNTS],
+                value=tracker["default_discount"],  # where the filter starts; nothing writes this value afterwards
+                clearable=False,
+            ),
+            md=3,
+            className="mb-2",
         ),
+        dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Every platform", clearable=True), md=3, className="mb-2"),
+    ]
+    if "regions" in tracker:  # only the gift cards: a card is worth something to an account of its own region
+        filters.append(
+            dbc.Col(
+                dcc.Dropdown(
+                    id=f"{ident}-region",
+                    options=[{"label": label, "value": value} for label, value in tracker["regions"]] + [{"label": "Todas las regiones", "value": _ALL_REGIONS}],
+                    value=tracker["default_region"],  # where the filter starts; nothing writes this value afterwards
+                    clearable=False,
+                ),
+                md=3,
+                className="mb-2",
+            )
+        )
+    return [
+        dbc.Row(filters, className="mt-3 mb-3"),
         html.Div(id=f"{ident}-content", children=html.P("Loading…", className="text-muted mt-3 mb-0")),
         # Set by the controller: it tells a later visit that the table on screen is the one the filters ask for
         dcc.Store(id=f"{ident}-rendered", data=False),
@@ -909,34 +920,78 @@ def render_tracker_sub_tab(key: str) -> list:
 
 
 def _tracker_frame(key: str) -> pd.DataFrame | None:
-    """The records of a tracker as a frame, the best discount first; None when its file could not be read."""
+    """The records of a tracker as one frame, the best discount first; None when none of its files could be read.
+
+    The key shops read one file per source. A file that is not there is a source whose key the user has not set,
+    not an error; a file that cannot be read says so and is left out while the others are shown.
+    """
     tracker = GAME_TRACKERS[key]
-    try:
-        data = tracker["repo"].get()
-    except Exception as e:  # broad by design: a file the dashboard cannot read is shown as missing
-        print(f"Error ({tracker['name']} tracker): {e}")
+    frames = []
+    for file_name, repo in tracker["repos"].items():
+        if not repo.is_available():
+            continue
+        try:
+            data = repo.get()
+        except Exception as e:  # broad by design: a file the dashboard cannot read is left out of the table
+            print(f"Error ({tracker['name']} tracker, {file_name}): {e}")
+            continue
+        results = data.get("results") if isinstance(data, dict) else None
+        if isinstance(results, list):
+            frames.append(pd.json_normalize([row for row in results if isinstance(row, dict)]))
+    if not frames:
         return None
-    results = data.get("results") if isinstance(data, dict) else None
-    frame = pd.json_normalize([row for row in results if isinstance(row, dict)]) if isinstance(results, list) else pd.DataFrame()
+    frame = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     if frame.empty or "discount_pct" not in frame.columns:
         return frame
     frame["discount_pct"] = pd.to_numeric(frame["discount_pct"], errors="coerce")
     if "sale_end" in frame.columns:
-        frame["sale_end"] = pd.to_datetime(frame["sale_end"], errors="coerce", utc=True)
+        # Each source writes the day its own way (a date, or the moment the sale ends): parsed one by one, since
+        # a column read as of one format turns every other date into none
+        frame["sale_end"] = pd.to_datetime(frame["sale_end"], errors="coerce", utc=True, format="mixed")
     # The best discount first; among equals, the sale that ends first. A row without a date or a discount goes last.
     order = ["discount_pct"] + (["sale_end"] if "sale_end" in frame.columns else [])
     return frame.sort_values(order, ascending=[False] + [True] * (len(order) - 1), na_position="last", kind="stable").reset_index(drop=True)
 
 
-def _filter_tracker(frame: pd.DataFrame, min_discount: Any, platform: Any) -> pd.DataFrame:
-    """The rows at ``min_discount`` percent off or more, on ``platform`` when one is chosen."""
+def _filter_tracker(frame: pd.DataFrame, min_discount: Any, platform: Any, region: Any = None) -> pd.DataFrame:
+    """The rows at ``min_discount`` percent off or more, on ``platform`` when one is chosen, of ``region`` when one is chosen."""
     if frame.empty:
         return frame
     if min_discount:
         frame = frame[frame["discount_pct"] >= int(min_discount)]
     if platform:
         frame = frame[frame["platform"].astype(str) == platform]
+    if region and region != _ALL_REGIONS and "region_scope" in frame.columns:
+        frame = frame[frame["region_scope"].astype(str) == region]
     return frame
+
+
+def _hidden_by_region(frame: pd.DataFrame, regions: tuple[tuple[str, str], ...], region: Any) -> list[str]:
+    """What the region filter leaves out, for the counts line: ["3 de Europa ocultas"], in Spanish as the filter is.
+
+    A card of a region the filter does not name counts in a second clause, so that nothing hidden goes unsaid.
+    """
+    if not region or region == _ALL_REGIONS or "region_scope" not in frame.columns:
+        return []
+    scopes = frame["region_scope"].fillna("").astype(str)
+    named = [value for _label, value in regions]
+    clauses = []
+    for label, value in regions:
+        count = 0 if value == region else int((scopes == value).sum())
+        if count:
+            clauses.append(f"{count} de {label} {'oculta' if count == 1 else 'ocultas'}")
+    others = int((~scopes.isin(named)).sum())  # a global card, one without a region: neither España nor Europa
+    if others:
+        clauses.append(f"{others} de otras regiones {'oculta' if others == 1 else 'ocultas'}")
+    return [" y ".join(clauses)]
+
+
+def _yen_with_euros(row: dict[str, Any], column: str, amount: Any) -> str | None:
+    """A yen price with its euros beside it ("23,45 € (4.100 ¥)"); None when the record carries no euros."""
+    euros = row.get(f"{column}_eur")
+    if euros is None or pd.isna(euros):
+        return None
+    return f"{_spanish_number(float(euros))} € ({_spanish_number(float(amount), 0)} ¥)"
 
 
 def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
@@ -950,7 +1005,8 @@ def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
         title = "N/A" if missing else str(value)
         return html.Td(html.A(title, href=row.get("url"), target="_blank") if row.get("url") else title)
     if column in ("base_price", "sale_price"):
-        return html.Td(_tracker_money(value, row.get("currency")), className="fw-bold text-nowrap" if column == "sale_price" else "text-nowrap")
+        text = None if missing else _yen_with_euros(row, column, value) or _tracker_money(value, row.get("currency"))
+        return html.Td(text or "N/A", className="fw-bold text-nowrap" if column == "sale_price" else "text-nowrap")
     if column == "discount_pct":
         text = "N/A" if missing else f"{int(value)}%"
     elif column == "sale_end":
@@ -960,22 +1016,25 @@ def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
     return html.Td(text, className="text-nowrap")
 
 
-def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0, platform: Any = None) -> list:
+def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0, platform: Any = None, region: Any = None) -> list:
     """What a tracker subtab shows once its file was read: a line of context, the table or the reason there is none."""
     tracker = GAME_TRACKERS[key]
-    note = html.P(tracker["note"], className="text-muted small mt-2 mb-0")
+    note = tracker["note"](frame) if callable(tracker["note"]) else tracker["note"]  # a note may state what is in the records
+    note_paragraph = html.P(note, className="text-muted small mt-2 mb-0")
     if frame.empty:
-        return [dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note]
-    rows = _filter_tracker(frame, min_discount, platform)
+        return [dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note_paragraph]
+    rows = _filter_tracker(frame, min_discount, platform, region)
     context = [f"{len(rows)} of {len(frame)} {tracker['what']}" if len(rows) != len(frame) else f"{len(frame)} {tracker['what']}"]
     if min_discount:
         context.append(f"at {int(min_discount)}% off or more")
     if platform:
         context.append(f"on {platform}")
+    if "regions" in tracker:
+        context += _hidden_by_region(frame, tracker["regions"], region)  # the line says what the region filter hides
     context.append("best discount first" + (f", showing {TRACKER_ROWS}" if len(rows) > TRACKER_ROWS else ""))
     line = html.P(" · ".join(context), className="text-muted small mt-3 mb-0")
     if rows.empty:
-        return [line, dbc.Alert("No row matches these filters.", color="info", className="mt-3 alert-info"), note]
+        return [line, dbc.Alert("No row matches these filters.", color="info", className="mt-3 alert-info"), note_paragraph]
     columns = tracker["columns"]
     table = dbc.Table(
         [
@@ -990,15 +1049,15 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
         color="dark",
         className="table-responsive mt-3",
     )
-    return [line, table, note]
+    return [line, table, note_paragraph]
 
 
 def _tracker_controller(key: str):
     """The callback of one tracker subtab; built per subtab so that it closes over its own key."""
+    tracker = GAME_TRACKERS[key]
 
-    def update_tracker(active_tab: str, min_discount: Any, platform: Any, rendered: bool) -> tuple[Any, Any, Any]:
-        """The table of the subtab, for the request that opened it or changed one of its filters."""
-        tracker = GAME_TRACKERS[key]
+    def table(active_tab: str, min_discount: Any, platform: Any, region: Any, rendered: bool) -> tuple[Any, Any, Any]:
+        """The table of the subtab for the request at hand: ``region`` is None for a subtab without a region filter."""
         idle = (dash.no_update, dash.no_update, dash.no_update)
         if active_tab != tracker["tab_id"]:
             return idle  # another subtab was opened
@@ -1010,15 +1069,26 @@ def _tracker_controller(key: str):
             return dbc.Alert(f"No {tracker['name']} data currently available or failed to load.", color="info", className="mt-3 alert-info"), dash.no_update, False
         platforms = frame["platform"].value_counts().index.tolist() if "platform" in frame.columns else []
         options = [{"label": str(name), "value": str(name)} for name in platforms]  # the most frequent first
-        return render_tracker_content(key, frame, min_discount, platform), options, True
+        return render_tracker_content(key, frame, min_discount, platform, region), options, True
 
-    return update_tracker
+    def update_with_region(active_tab, min_discount, platform, region, rendered):
+        """The table of the subtab, for the request that opened it or changed one of its filters."""
+        return table(active_tab, min_discount, platform, region, rendered)
+
+    def update_without_region(active_tab, min_discount, platform, rendered):
+        """The same, for a subtab whose region filter is not one of the inputs of its controller."""
+        return table(active_tab, min_discount, platform, None, rendered)
+
+    # The region filter of the gift cards is an Input of its own, before the state (see register_games_callbacks):
+    # its controller takes one argument more
+    return update_with_region if "regions" in tracker else update_without_region
 
 
 def register_games_callbacks(app: dash.Dash) -> None:
     """Wire the three tracker subtabs: nothing of them is read before one is opened or one of its filters changes."""
     for key in GAME_TRACKERS:
         ident = _tracker_id(key)
+        region_filter = [Input(f"{ident}-region", "value")] if "regions" in GAME_TRACKERS[key] else []
         app.callback(
             Output(f"{ident}-content", "children"),
             Output(f"{ident}-platform", "options"),
@@ -1026,6 +1096,7 @@ def register_games_callbacks(app: dash.Dash) -> None:
             Input("games-sub-tabs", "active_tab"),
             Input(f"{ident}-min-discount", "value"),
             Input(f"{ident}-platform", "value"),
+            *region_filter,
             State(f"{ident}-rendered", "data"),
             prevent_initial_call=True,
         )(_tracker_controller(key))
@@ -1048,15 +1119,13 @@ def render_games_tab():
                 file_path = get_data_path("games", "itchio_trending.json")
             if key == "new_releases":
                 file_path = get_data_path("games", "new_releases.json")
-            if key == "metacritic":
-                file_path = get_data_path("games", "metacritic_latest.json")
 
             if file_exists(file_path):  # A bit simplified, assumes direct mapping for check
                 all_files_missing = False
                 break
         # The trackers load on their own (register_games_callbacks): with a file of theirs present the tab shows
         # its subtabs, and each says for itself what it could load.
-        tracker_files = [get_data_path("games", GAME_TRACKERS[name]["file"]) for name in GAME_TRACKERS]
+        tracker_files = [repo.data_path for _tracker in GAME_TRACKERS.values() for repo in _tracker["repos"].values()]
         if not any(file_exists(path) for path in tracker_files):
             if all_files_missing:
                 return html.Div(
@@ -1108,11 +1177,6 @@ def render_games_tab():
                         tab_id="subtab-trending",
                         children=render_trending_sub_tab(ALL_GAMES_DATA["trending"]),
                     ),
-                    dbc.Tab(
-                        label="Reviews (Metacritic)",
-                        tab_id="subtab-metacritic",
-                        children=render_metacritic_sub_tab(ALL_GAMES_DATA["metacritic"]),
-                    ),
                     # The trackers are shells here; register_games_callbacks fills them when they are opened
                     dbc.Tab(label="Nintendo eShop JP", tab_id="subtab-eshop-jp", children=render_tracker_sub_tab("eshop_jp")),
                     dbc.Tab(label="Key Shops", tab_id="subtab-key-shops", children=render_tracker_sub_tab("key_shops")),
@@ -1136,7 +1200,6 @@ def build_test_app() -> dash.Dash:
         "giveaways": "giveaways.json",
         "bundles": "bundles.json and humblebundles.json",
         "trending": "itchio_trending.json",
-        "metacritic": "metacritic_latest.json",
     }
     for key, df in ALL_GAMES_DATA.items():
         status = "loaded" if DATA_LOADED_SUCCESSFULLY[key] else "not loaded or empty"

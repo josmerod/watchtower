@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 import src.api.public as public_api
 from src.api.main import app
+from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
 
 client = TestClient(app)
 
@@ -307,6 +308,20 @@ def test_valencia_events_all(data_dir: Path):
     assert body["items"][0]["title"] == "Past conference"
 
 
+def test_valencia_events_limit_reaches_a_file_larger_than_500(data_dir: Path):
+    """The file held 564 events on 2026-11-30 and the cap of 500, with no offset, made 64 unreachable (T-219)."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    events = [{"title": f"Evento {index}", "start_date": today, "is_permanent": index % 2 == 0} for index in range(560)]
+    _write(data_dir, "valencia_events/valencia_events.json", events)
+
+    body = client.get("/api/v1/valencia/events", params={"limit": 1000}).json()
+    assert body["count"] == 560 and len(body["items"]) == 560
+    # The permanent flag travels with the record: the API serves every event, offers included.
+    assert [item["is_permanent"] for item in body["items"][:3]] == [True, False, True]
+    assert client.get("/api/v1/valencia/events", params={"limit": 1001}).status_code == 422
+    assert len(client.get("/api/v1/valencia/events").json()["items"]) == 200  # the default page did not change
+
+
 def test_valencia_events_days_filter(data_dir: Path):
     """?days=N keeps only events starting inside [today, now+N] — past and undated excluded, today kept."""
     _write(data_dir, "valencia_events/valencia_events.json", _valencia_payload())
@@ -404,6 +419,125 @@ def test_valencia_events_filters_keep_the_envelope_and_the_records(data_dir: Pat
 
 
 # ---------------------------------------------------------------------------
+# GET /api/v1/spanish-aid/records (T-142, T-216)
+# ---------------------------------------------------------------------------
+
+AID_DIR = "spanish_public_aid/output"
+
+
+def _aid(title: str, *, kind: str = "convocatoria", territory: str = "espana", published: str | None = "2026-11-20", **extra) -> dict:
+    """A record as the portal ETLs store it (PortalAidModel serialized)."""
+    base = {"id": f"x:{title}", "kind": kind, "territory": territory, "title": title, "source_name": "BDNS · Administración del Estado", "url": f"https://example.test/{title}", "published_date": published}
+    return {**base, **extra}
+
+
+def _envelope(*items) -> dict:
+    """A portal file as the ETLs write it."""
+    return {"metadata": {}, "items": list(items)}
+
+
+def _write_aid_files(data_dir: Path) -> None:
+    """Four of the seven portal files: state calls and grants, a GVA grant file and LABORA."""
+    justicia = _aid("Justicia", published="2026-11-30", open_for_applications=True, deadline_date="2026-12-03", bdns_id="945631")
+    cerrada = _aid("Cerrada", published="2026-11-02", open_for_applications=False, deadline_date="2026-11-10", bdns_id="945600")
+    _write(data_dir, f"{AID_DIR}/bdns_convocatorias_latest.json", _envelope(justicia, cerrada))
+    interior = _aid("Guardia Civil", kind="concesion", published="2026-11-28", amount=200000, beneficiary="Ministerio del Interior", bdns_id="945600")
+    _write(data_dir, f"{AID_DIR}/bdns_concesiones_latest.json", _envelope(interior))
+    gva = _aid("Fomento GVA", kind="concesion", territory="comunidad_valenciana", published="2026-10-30", amount=None, beneficiary="Ayuntamiento de Aldaia", source_name="GVA Oberta · Subvenciones concedidas")
+    undated = _aid("Sin fecha", kind="concesion", territory="comunidad_valenciana", published=None, amount=1500.5, beneficiary="Associació de Veïns de Godella")
+    _write(data_dir, f"{AID_DIR}/spanish_public_aid_comunidad_valenciana_latest.json", _envelope(gva, undated, "not a record"))
+    _write(data_dir, f"{AID_DIR}/spanish_public_aid_labora_latest.json", _envelope(_aid("Hogar LABORA", territory="comunidad_valenciana", published="2026-11-25", open_for_applications=True)))
+
+
+def _titles(**params) -> list[str]:
+    return [item["title"] for item in client.get("/api/v1/spanish-aid/records", params=params).json()["items"]]
+
+
+def test_spanish_aid_records_all(data_dir: Path):
+    """200, every record of every file newest first by the day it entered its source, with the portal key and the BDNS attribution."""
+    _write_aid_files(data_dir)
+
+    response = client.get("/api/v1/spanish-aid/records")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert set(body) == {"generated_at", "count", "items", "attribution", "legal_notice"}
+    assert body["count"] == 6
+    assert [item["title"] for item in body["items"]] == ["Justicia", "Guardia Civil", "Hogar LABORA", "Cerrada", "Fomento GVA", "Sin fecha"]
+    assert body["items"][0]["source"] == "espana_convocatorias" and body["items"][0]["deadline_date"] == "2026-12-03" and body["items"][0]["open_for_applications"] is True
+    assert body["items"][1]["amount"] == 200000 and body["items"][1]["beneficiary"] == "Ministerio del Interior" and body["items"][1]["source"] == "espana_concesiones"
+    assert body["items"][2]["source"] == "labora"
+    assert body["attribution"] == BDNS_ATTRIBUTION and body["legal_notice"] == BDNS_LEGAL_NOTICE_URL
+    assert body["generated_at"] is not None
+
+
+def test_spanish_aid_records_filters(data_dir: Path):
+    """Territory, kind, source, open-only and free text narrow the list; a value outside the vocabulary is a 422."""
+    _write_aid_files(data_dir)
+
+    assert _titles(territory="comunidad_valenciana") == ["Hogar LABORA", "Fomento GVA", "Sin fecha"]
+    assert _titles(kind="concesion") == ["Guardia Civil", "Fomento GVA", "Sin fecha"]
+    assert _titles(source="labora") == ["Hogar LABORA"]
+    assert _titles(open_only="true") == ["Justicia", "Hogar LABORA"]
+    assert _titles(q="SUBVENCION aldAia") == ["Fomento GVA"]  # accents do not count; every word must appear
+    assert _titles(territory="valencia") == []
+    assert _titles(territory="godella", kind="concesion", q="nada") == []
+    for params in ({"territory": "madrid"}, {"kind": "grant"}, {"source": "nope"}, {"limit": 0}, {"limit": 5001}):
+        assert client.get("/api/v1/spanish-aid/records", params=params).status_code == 422, params
+
+
+def test_spanish_aid_records_limit(data_dir: Path):
+    _write_aid_files(data_dir)
+
+    assert _titles(limit=2) == ["Justicia", "Guardia Civil"]
+    assert client.get("/api/v1/spanish-aid/records", params={"limit": 2}).json()["count"] == 2
+
+
+def test_spanish_aid_records_skip_an_unreadable_file_and_say_nothing_of_bdns_without_it(data_dir: Path):
+    _write_aid_files(data_dir)
+    (data_dir / AID_DIR / "bdns_convocatorias_latest.json").write_text("{not json", encoding="utf-8")
+    (data_dir / AID_DIR / "bdns_concesiones_latest.json").unlink()
+
+    body = client.get("/api/v1/spanish-aid/records").json()
+
+    assert [item["title"] for item in body["items"]] == ["Hogar LABORA", "Fomento GVA", "Sin fecha"]
+    assert set(body) == {"generated_at", "count", "items"}
+
+
+def test_spanish_aid_records_read_the_calls_file_the_etl_of_t076_left(data_dir: Path):
+    """A bare list of calls without kind or territory: those of the portal that wrote the file."""
+    _write(data_dir, f"{AID_DIR}/bdns_convocatorias_latest.json", [{"bdns_id": "926783", "title": "Antigua", "amounts": {"total_budget": 2400.76}}, {"title": "sin número"}])
+
+    body = client.get("/api/v1/spanish-aid/records").json()
+
+    assert [(item["title"], item["kind"], item["territory"], item["source"]) for item in body["items"]] == [("Antigua", "convocatoria", "espana", "espana_convocatorias")]
+    assert body["attribution"] == BDNS_ATTRIBUTION
+    assert _titles(territory="espana", kind="convocatoria") == ["Antigua"] and _titles(kind="concesion") == []
+
+
+def test_spanish_aid_records_missing(data_dir: Path):
+    """404 when no portal has written a file yet."""
+    response = client.get("/api/v1/spanish-aid/records")
+
+    assert response.status_code == 404
+    assert "error" in response.json()
+
+
+def test_spanish_aid_records_document_their_vocabularies():
+    schema = client.get("/openapi.json").json()
+    parameters = {parameter["name"]: parameter for parameter in schema["paths"]["/api/v1/spanish-aid/records"]["get"]["parameters"]}
+
+    def vocabulary(name: str) -> list[str]:
+        """The values a query parameter accepts: the enum behind its ``$ref``."""
+        return schema["components"]["schemas"][parameters[name]["schema"]["anyOf"][0]["$ref"].rsplit("/", 1)[-1]]["enum"]
+
+    assert vocabulary("territory") == [territory.value for territory in AidTerritory]
+    assert vocabulary("kind") == [kind.value for kind in AidKind]
+    assert parameters["open_only"]["schema"]["default"] is False and parameters["limit"]["schema"]["maximum"] == 5000
+
+
+# ---------------------------------------------------------------------------
 # OpenAPI wiring
 # ---------------------------------------------------------------------------
 
@@ -411,6 +545,6 @@ def test_valencia_events_filters_keep_the_envelope_and_the_records(data_dir: Pat
 def test_openapi_includes_public_endpoints():
     """The new endpoints show up in the generated OpenAPI schema."""
     schema = client.get("/openapi.json").json()
-    for path in ("/api/v1/markets", "/api/v1/radar", "/api/v1/freshness", "/api/v1/digest", "/api/v1/security/kev", "/api/v1/valencia/events"):
+    for path in ("/api/v1/markets", "/api/v1/radar", "/api/v1/freshness", "/api/v1/digest", "/api/v1/security/kev", "/api/v1/valencia/events", "/api/v1/spanish-aid/records"):
         assert path in schema["paths"]
         assert "get" in schema["paths"][path]

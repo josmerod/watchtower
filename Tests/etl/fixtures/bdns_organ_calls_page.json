@@ -1,0 +1,66 @@
+{
+  "content": [
+    {
+      "id": 1134733,
+      "mrr": false,
+      "numeroConvocatoria": "933172",
+      "descripcion": "DECIMA CONVOCATORIA CONCESION DE SUBVENCIONES DESTINADAS A LAS PRESTACIONES ECONOMICAS INDIVIDUALIZADAS EN MATERIA DE SERVICIOS SOCIALES ( PEISS) EJERCICIO 2026",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-10-02",
+      "nivel1": "LOCAL",
+      "nivel2": "BURJASSOT",
+      "nivel3": "AYUNTAMIENTO DE BURJASSOT",
+      "codigoInvente": null
+    },
+    {
+      "id": 1134719,
+      "mrr": false,
+      "numeroConvocatoria": "933158",
+      "descripcion": "CONVOCATORIA DE AYUDAS MUNICIPALES PARA GASTOS DE TRANSPORTE PARA PERSONAS CON DISCAPACIDAD EJERCICIO 2026.",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-10-02",
+      "nivel1": "LOCAL",
+      "nivel2": "BURJASSOT",
+      "nivel3": "AYUNTAMIENTO DE BURJASSOT",
+      "codigoInvente": null
+    },
+    {
+      "id": 1134324,
+      "mrr": false,
+      "numeroConvocatoria": "932763",
+      "descripcion": "CONVENIO DE COLABORACIÓN ENTREL EL AYUNTAMIENTO DE BURJASSOT Y LA AGRUPACIÓN MUSICAL LOS SILOS CUYO OBJETO ES FINANCIAR LAS OBRAS DE REHABILITACIÓN Y ADECUACIÓN DE SU SEDE.",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-10-01",
+      "nivel1": "LOCAL",
+      "nivel2": "BURJASSOT",
+      "nivel3": "AYUNTAMIENTO DE BURJASSOT",
+      "codigoInvente": null
+    }
+  ],
+  "pageable": {
+    "sort": {
+      "sorted": true,
+      "unsorted": false,
+      "empty": false
+    },
+    "pageNumber": 1,
+    "pageSize": 3,
+    "offset": 3,
+    "unpaged": false,
+    "paged": true
+  },
+  "last": false,
+  "totalElements": 316,
+  "totalPages": 106,
+  "sort": {
+    "sorted": true,
+    "unsorted": false,
+    "empty": false
+  },
+  "first": false,
+  "numberOfElements": 3,
+  "size": 3,
+  "number": 1,
+  "empty": false,
+  "advertencia": "La reutilización de los datos del Sistema Nacional de Publicidad de Subvenciones y Ayudas Públicas está sujeta a una serie de restricciones y consideraciones legales."
+}

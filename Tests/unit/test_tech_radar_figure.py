@@ -6,14 +6,14 @@ all the bubbles of a quadrant-and-ring cell on one spot, their names on top of o
 dark paper and a hover that indexed records as if they were lists.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 
 import dash_bootstrap_components as dbc
 import pytest
 from dash import dcc
 
-from src.web.dashboard.components import metrics_tab, spanish_public_aid_tab
+from src.web.dashboard.components import metrics_tab
 from src.web.dashboard.components import tech_radar_tab as tab
 from src.web.dashboard.utils import DARK_FIGURE
 
@@ -56,7 +56,7 @@ def _layout(graph) -> dict:
 
 def test_every_graph_is_drawn_for_the_dark_dashboard():
     """Plotly draws for a white page by default: dark text, and nothing to see once the paper is painted dark."""
-    closing = (datetime.now() + timedelta(days=3)).isoformat()
+    # The Ayudas tab draws no graph since T-142: one table serves every portal.
     graphs = {
         "radar": tab._build_radar_figure([RECORD]),
         "radar, nothing detected": tab._build_radar_figure([]),
@@ -64,10 +64,6 @@ def test_every_graph_is_drawn_for_the_dark_dashboard():
         "metrics, no errors": metrics_tab.create_error_chart({}),
         "metrics, time series": metrics_tab.create_time_series_chart([{"timestamp": datetime.now(), "name": "news_get_devto", "error_count": 0, "duration": 12.5}]),
         "metrics, no time series": metrics_tab.create_time_series_chart([]),
-        "aids, category": spanish_public_aid_tab.create_category_chart([{"category": "innovacion"}]),
-        "aids, no aids": spanish_public_aid_tab.create_category_chart([]),
-        "aids, scope": spanish_public_aid_tab.create_scope_chart([{"scope": {"scope": "nacional"}}]),
-        "aids, timeline": spanish_public_aid_tab.create_status_timeline([{"title": "Ayuda", "closing_date": closing, "category": "innovacion", "status": "abierta"}]),
     }
 
     for name, graph in graphs.items():
@@ -190,7 +186,43 @@ def test_a_bubble_grows_with_the_mentions_up_to_a_cap(mentions, expected):
     assert trace.marker.size == pytest.approx([expected])
 
 
-# --- The names take alternate sides of their bubbles (T-202) ---
+# --- The names are kept apart (T-202) ---
+
+REAL_DATA = [  # the radar of 2026-11-30 with the local data: 29 technologies, in the order the mentions give them
+    ("agent", "Techniques", 73), ("serverless", "Techniques", 6), ("rag", "Techniques", 2),
+    ("claude", "Tools", 19), ("gemini", "Tools", 8), ("gpt", "Tools", 8), ("hugging face", "Tools", 7), ("postgres", "Tools", 7),
+    ("qwen", "Tools", 4), ("deepseek", "Tools", 4), ("n8n", "Tools", 3), ("mysql", "Tools", 2),
+    ("aws", "Platforms", 65), ("linux", "Platforms", 35), ("unraid", "Platforms", 24), ("github", "Platforms", 22), ("docker", "Platforms", 21), ("kubernetes", "Platforms", 12),
+    ("cloudflare", "Platforms", 5), ("azure", "Platforms", 4), ("proxmox", "Platforms", 4), ("nginx", "Platforms", 3), ("home assistant", "Platforms", 3),
+    ("python", "Languages & Frameworks", 14), ("rust", "Languages & Frameworks", 6),
+    ("react", "Languages & Frameworks", 3), ("spring", "Languages & Frameworks", 3), ("javascript", "Languages & Frameworks", 3), ("typescript", "Languages & Frameworks", 3),
+]
+
+
+def _records(data) -> list[dict]:
+    """Records as ``_extract_tech_mentions`` hands them to the figure: the ring follows the mentions."""
+    return [{**RECORD, "tech": tech, "quadrant": quadrant, "mentions": mentions, "ring": "Adopt" if mentions >= 6 else "Trial" if mentions >= 3 else "Assess"} for tech, quadrant, mentions in data]
+
+
+def _names(fig) -> list[tuple[float, float, float, str, str]]:
+    """One line per bubble: (x, y, radius in px, name, side its name hangs to)."""
+    return [(x, y, size / 2, text, position.split(" ")[0]) for trace in fig.data for x, y, size, text, position in zip(trace.x, trace.y, trace.marker.size, trace.text, trace.textposition, strict=True)]
+
+
+def _meetings(fig) -> list[str]:
+    """What the figure draws too close: names nearer than the clearance to another name, or to a bubble that is not theirs."""
+    low, high = fig.layout.yaxis.range
+    unit_px = tab._PLOT_HEIGHT / (high - low)
+    bubbles = [(x, y, radius, name) for x, y, radius, name, _ in _names(fig)]
+    sides = [side for *_, side in _names(fig)]
+    found = []
+    for index, (bubble, side) in enumerate(zip(bubbles, sides, strict=True)):
+        box = tab._name_box(bubble, side, unit_px)
+        found += [f"{bubble[3]} meets {other[3]}" for other, other_side in zip(bubbles[index + 1 :], sides[index + 1 :], strict=True) if tab._overlap(box, tab._name_box(other, other_side, unit_px))]
+        found += [f"{bubble[3]} crosses {other[3]}" for rank, other in enumerate(bubbles) if rank != index and tab._overlap_circle(box, other, unit_px)]
+    return found
+
+
 
 
 @pytest.mark.parametrize(
@@ -207,23 +239,60 @@ def test_the_side_of_a_name_follows_its_place_in_the_row_from_left_to_right(offs
     assert tab._label_sides(offsets) == expected
 
 
-def test_the_names_of_a_row_take_alternate_sides_of_their_bubbles():
+def test_a_row_keeps_the_alternate_sides_when_nothing_meets():
     """Neighbours in a row are a quarter of a column apart and their names 20 to 90 px wide: every name under its bubble, they ran into one another (T-202).
 
-    One bubble alone keeps its name under it, where it was.
+    Under and over from left to right is where every name starts, and where it stays while nothing meets. One bubble alone keeps its name under it, where it was.
     """
-    fig = tab._build_radar_figure([*ADOPT_CROWD, {**RECORD, "tech": "alone", "mentions": 2, "ring": "Assess", "quadrant": "Tools"}])
-    platforms, tools = fig.data[1], fig.data[0]  # one trace per column, in the order of the quadrants
-    assert platforms.textposition[0] == "top center" and tuple(tools.textposition) == ("bottom center",)
+    three = [("tech0", "Platforms", 70), ("tech1", "Platforms", 60), ("tech2", "Platforms", 50)]
+    fig = tab._build_radar_figure(_records([*three, ("alone", "Tools", 2)]))
 
-    rows: dict[tuple[int, float], list[tuple[float, str]]] = {}  # (column, row) -> (x, side), as the rows of a column take turns on their own
-    for column, trace in enumerate(fig.data):
-        assert set(trace.textposition) <= {"bottom center", "top center"}
-        for x, y, position in zip(trace.x, trace.y, trace.textposition, strict=True):
-            rows.setdefault((column, y), []).append((x, position))
-    for row in rows.values():
-        left_to_right = [position for _, position in sorted(row)]
-        assert left_to_right == ["bottom center" if rank % 2 == 0 else "top center" for rank in range(len(row))], row
+    assert {name: side for *_, name, side in _names(fig)} == {"tech0": "top", "tech1": "bottom", "tech2": "bottom", "alone": "bottom"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param([(f"tech{index}", "Platforms", 70 - index) for index in range(10)], id="ten short names in a cell"),
+        pytest.param(REAL_DATA, id="the radar of 2026-11-30, 29 technologies"),
+    ],
+)
+def test_no_name_meets_another_nor_touches_a_bubble(data):
+    """Every name keeps the clearance from the other names and touches no bubble but its own, on a plot 200 px wide by the column (T-202)."""
+    assert _meetings(tab._build_radar_figure(_records(data))) == []
+
+
+def test_a_crowd_the_plot_cannot_hold_meets_less_than_the_rows_alone(monkeypatch):
+    """Fifteen in a cell make five rows, and the axis shrinks until two rows are 57 px apart: no side keeps every name off every bubble there. The
+    names still never meet one another, and fewer of them end on a bubble than with the rows alone."""
+    fifteen = _records([(f"tech{index}", "Platforms", 70 - index) for index in range(15)])
+    final = _meetings(tab._build_radar_figure(fifteen))
+    monkeypatch.setattr(tab, "_name_sides", lambda bubbles, preferred, unit_px: list(preferred))
+    rows_alone = _meetings(tab._build_radar_figure(fifteen))
+
+    assert not [meeting for meeting in final if " meets " in meeting]
+    assert len(final) < len(rows_alone) and any(" meets " in meeting for meeting in rows_alone)
+
+
+def test_the_names_the_rows_start_with_met_and_the_final_ones_do_not(monkeypatch):
+    """A row between two rings is 0.4 of a ring under the ring above: its names over its bubbles land in the band of the names under the ring above,
+    and «unraid» sat right on «home assistant». With the rows alone the names meet; with the sides chosen, they do not."""
+    monkeypatch.setattr(tab, "_name_sides", lambda bubbles, preferred, unit_px: list(preferred))
+    rows_alone = _meetings(tab._build_radar_figure(_records(REAL_DATA)))
+    monkeypatch.undo()
+
+    assert "unraid meets home assistant" in rows_alone and "aws meets docker" in rows_alone
+    final = tab._build_radar_figure(_records(REAL_DATA))
+    assert _meetings(final) == []
+    assert {name: side for *_, name, side in _names(final)}["unraid"] == "top"
+
+
+def test_a_name_counts_wide_so_the_room_it_gets_covers_the_font():
+    """The plot asks for Open Sans, a tenth wider than Arial where it is installed: every name of the real radar, as the browser drew it that day."""
+    drawn = {"aws": 21.6, "linux": 27.0, "unraid": 35.0, "docker": 38.2, "kubernetes": 62.0, "hugging face": 71.5, "home assistant": 84.5}
+
+    for name, width in drawn.items():
+        assert width <= tab._name_width(name) < width * 1.2, name
 
 
 def _room_above(fig) -> float:

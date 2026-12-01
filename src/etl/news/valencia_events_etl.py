@@ -9,8 +9,9 @@ output file ``data/valencia_events/valencia_events.json``. A run:
 2. merges the raw records into one per event and per session
    (:meth:`ValenciaEventsETL.transform`), then completes each of them in one
    place (:func:`~src.etl.news.valencia_events.normalise.normalise_record`):
-   real datetimes with a zone, the category, the zone, the price as a number
-   and the moment the event was first detected;
+   real datetimes with a zone, the category, the zone, the price as a number,
+   the moment the event was first detected and whether it is a permanent
+   offer (T-219);
 3. writes the file atomically, and a small state file that remembers when each
    event was first seen (:meth:`ValenciaEventsETL.load`).
 
@@ -18,8 +19,11 @@ A source that gives nothing in a run — empty, failed or blocked — does not
 erase what it gave before: its events that have not ended are carried over for
 :data:`CARRY_OVER_DAYS`, flagged ``carried_over`` in their metadata. The status
 of every source is written next to the events (``sources_status.json``), so the
-tab can say which agendas answered. When not one of them gives an event, the
-run fails instead of "completing" over stale data (T-192).
+tab can say which agendas answered and why the others did not (T-219):
+``empty`` is said only by a source that could see its listing with nothing in
+it; a page that no longer shows its listing is ``failed``, with the reason.
+When not one of them gives an event, the run fails instead of "completing"
+over stale data (T-192).
 """
 
 import json
@@ -38,7 +42,7 @@ from src.etl.news.valencia_events.categories import UNKNOWN_CATEGORY, fold
 from src.etl.news.valencia_events.dates import iso, madrid_now, parse_moment
 from src.etl.news.valencia_events.dates import parse_dates_from_text as _parse_dates_from_text
 from src.etl.news.valencia_events.dates import to_iso_date as _to_iso_date
-from src.etl.news.valencia_events.http import SourceBlockedError, blocked_hosts, pause
+from src.etl.news.valencia_events.http import PAGE_CHANGED_REASON, PageChangedError, SourceBlockedError, blocked_hosts, pause
 from src.etl.news.valencia_events.jsonld import jsonld_offers as _jsonld_offers
 from src.etl.news.valencia_events.normalise import normalise_record
 from src.etl.news.valencia_events.sources import SOURCE_BY_KEY, SOURCES, Source, eventbrite, meetup, visitvalencia
@@ -68,7 +72,8 @@ class ValenciaEvent(TimestampedModel):
     offset, ``start_local``/``end_local`` the readable Valencia form (T-178);
     ``price`` is a number, ``0`` when free and ``None`` when the source says
     nothing (never guessed); ``first_detected_at`` is the run that first saw
-    the event and survives every later run.
+    the event and survives every later run; ``is_permanent`` says it is an
+    offer that runs all year rather than a dated event (T-219).
     """
 
     title: str
@@ -105,6 +110,8 @@ class ValenciaEvent(TimestampedModel):
     first_detected_at: str = ""
     first_detected_local: str = ""
     last_seen_at: str = ""
+    # what it is: a permanent offer (a museum, a tour) rather than a dated event (T-219)
+    is_permanent: bool = False
 
 
 class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
@@ -123,6 +130,7 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         # Override output directory to write directly to main data directory
         self.output_dir = self.data_dir
         self._source_status: dict[str, str] = {}
+        self._source_detail: dict[str, str] = {}
         self._source_seen: dict[str, int] = {}
         self._nothing_answered = False
         self._carried_seen: dict[str, str] = {}
@@ -132,8 +140,17 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
 
     @property
     def source_status(self) -> dict[str, str]:
-        """``ok``, ``empty``, ``failed`` or ``blocked`` per source key, as the last extract found it."""
+        """``ok``, ``empty``, ``failed`` or ``blocked`` per source key, as the last extract found it.
+
+        ``empty`` is said only by a source that could see its listing with no
+        event in it; a page that no longer shows its listing is ``failed``.
+        """
         return dict(self._source_status)
+
+    @property
+    def source_detail(self) -> dict[str, str]:
+        """Why a source is not ``ok``, as the last extract found it; "" otherwise."""
+        return dict(self._source_detail)
 
     def get_current_and_next_month(self):
         """Returns the current and next month in YYYY-MM format.
@@ -172,21 +189,35 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         return eventbrite.fetch_events(self.logger)
 
     def _fetch_source(self, source: Source) -> tuple[list[dict], str]:
-        """Ask one source; a failure is logged and leaves the other sources alone."""
+        """Ask one source; a failure is logged and leaves the other sources alone.
+
+        The reason is kept in ``self._source_detail`` for ``sources_status.json``:
+        a refused host (``blocked``), a page that no longer shows its listing
+        or an error of the network (``failed``), a listing that is there and
+        lists nothing (``empty``) are not the same health.
+        """
         try:
             records = source.fetch(logger=self.logger)
         except SourceBlockedError as error:
             self.logger.error(f"{source.label}: {error}. The host is not asked again in this run.")
+            self._source_detail[source.key] = str(error)
             return [], "blocked"
+        except PageChangedError as error:
+            self.logger.error(f"{source.label}: failed - {PAGE_CHANGED_REASON} ({error.url})")
+            self._source_detail[source.key] = str(error)
+            return [], "failed"
         except Exception as e:  # broad by design: per-source fetch wrapper (network + scraping)
             self.logger.error(f"Failed to fetch {source.label}: {e}")
+            self._source_detail[source.key] = f"{type(e).__name__}: {e}"
             return [], "failed"
         if not records:
-            # The legacy sources swallow the error of a refused host: the block list still knows it.
+            # Only a source that can see its listing empty returns nothing (T-219).
             if any(urlsplit(url).netloc in blocked_hosts() for url in source.urls):
                 return [], "blocked"
-            self.logger.warning(f"{source.label} answered but gave no event (the page changed?)")
+            self.logger.warning(f"{source.label} answered with its listing intact and no event (nothing published)")
+            self._source_detail[source.key] = "answered with its listing intact and no event (nothing published)"
             return [], "empty"
+        self._source_detail[source.key] = ""
         return list(records), "ok"
 
     def extract(self) -> list[dict]:
@@ -198,6 +229,7 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
 
         all_events = []
         self._source_status = {}
+        self._source_detail = {}
         self._source_seen = {}
 
         for index, source in enumerate(SOURCES):
@@ -592,10 +624,17 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
             self.logger.warning("Pandas not available, skipping CSV export")
 
     def _write_source_status(self, data_dicts: list[dict[str, Any]]) -> None:
-        """Write how every source fared, with the events of the file that come from it."""
+        """Write how every source fared and why, with the events of the file that come from it."""
         in_file = Counter(str(event.get("source") or "") for event in data_dicts)
         sources = [
-            {"key": source.key, "label": source.label, "status": self._source_status.get(source.key, ""), "read": self._source_seen.get(source.key, 0), "events": in_file.get(source.key, 0)}
+            {
+                "key": source.key,
+                "label": source.label,
+                "status": self._source_status.get(source.key, ""),
+                "detail": self._source_detail.get(source.key, ""),
+                "read": self._source_seen.get(source.key, 0),
+                "events": in_file.get(source.key, 0),
+            }
             for source in SOURCES
         ]
         payload = {"updated_at": iso(self._run_now) if self._run_now else "", "events": len(data_dicts), "sources": sources}

@@ -52,6 +52,12 @@ every subtab pays one controller call per subtab on open. The dispatcher and
 per-subtab controller pattern, with what it measured, is in
 `references/callbacks.md`.
 
+In the Knowledge Garden only the open subtab keeps its table (T-168): next
+to each subtab's controller a clientside prune listens on the same
+`<search_id>-results.children` — two listeners, and a subtab opened again is
+rebuilt where it was left. A new Garden subtab gets both by joining the
+host's definitions list; nothing to register by hand.
+
 ## Every tab is lazy
 
 `render_active_tab` in `app.py` — `Output("tab-content", "children")` from
@@ -156,12 +162,19 @@ Rules that bite:
 - **IDs are global**: prefix every id with the tab slug —
   `pagination_controls(tab_slug, ...)` and `create_refresh_button(tab_slug)`
   already do.
+- **A line icon is `icon(name, classes)`** (`src/web/dashboard/components/shared/icons.py`):
+  a span that `assets/css/icons.css` draws, one em tall and in the colour of
+  its text. The dashboard loads no icon font, so a `fas fa-*` class paints
+  nothing (T-167), and Dash 4 has neither `html.Svg` nor inner HTML. A new
+  drawing is a Lucide name added to both the module's `ICONS` and the sheet;
+  an emoji or a star in a heading is fine as it is.
 - **Premium, minimalist UI**: Bootstrap components, responsive rows/cols, the
-  shared styles in `src/web/dashboard/assets/`. `zz_visual_refresh.css` is
-  linked once by `app.py` with a token cut from the bytes of the file
-  (`?v={visual_refresh_version}`): edit the sheet and its URL changes with it,
-  nothing to bump by hand. Any other asset a browser may have cached still
-  needs its `?v=N` bumped where it is linked.
+  shared styles in `src/web/dashboard/assets/`. `zz_visual_refresh.css` and
+  `css/videos.css` are linked once by `app.py` with a token cut from the bytes
+  of the file (`?v=…`): edit a sheet and its URL changes with it, nothing to
+  bump by hand. A sheet Dash lists itself (`css/icons.css`) gets `?m=<mtime>`,
+  which a deploy renews. A script linked by hand still needs its `?v=N` bumped
+  where it is linked.
 
 ## Reading data
 
@@ -210,6 +223,7 @@ input (`references/callbacks.md`).
 | Short cache | `TTLDataCache(ttl_seconds=...).get(loader)` — `src/web/dashboard/components/shared/cache.py` |
 | Source freshness | `source_health_dots` — `src/web/dashboard/components/shared/health.py` |
 | Search | `create_search_input(input_id, placeholder, clear_button)`, `filter_content(query, items, fields)`, `highlight_segments` — `src/web/dashboard/search_utils.py` |
+| Line icon | `icon(name, className, **props)` — `src/web/dashboard/components/shared/icons.py`, drawings in `assets/css/icons.css` |
 | Star (save for later) | `save_button(item, btn_type, tab=...)` in the layout, `register_save_toggle_callback(app, btn_type)` once per tab — `src/web/dashboard/components/saved_items.py` |
 
 `create_search_input(..., clear_button=True)` adds a `<id>-clear` icon that

@@ -13,6 +13,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 from dash import Input, Output, State, dash_table, dcc, html
 
+from src.web.dashboard.components.shared.icons import icon
+
 # Import shared utilities
 from src.web.dashboard.utils import DARK_FIGURE, get_data_path
 
@@ -362,7 +364,7 @@ def render_metrics_tab():
                         [
                             html.H3(
                                 [
-                                    html.I(className="fas fa-chart-line me-2"),
+                                    icon("chart-line", "me-2"),
                                     "ETL Metrics Dashboard",
                                 ],
                                 className="text-primary mb-3",

@@ -65,23 +65,23 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-11-28; re-check before quoting them.
+Counts were measured on 2026-12-01; re-check before quoting them.
 
-- **ETL** (`src/etl/`, 23 subpackages, 139 modules). Two styles coexist:
-  - **`BaseETL[I, O]`** (`src/etl/base.py`, 28 of the 100 ETL scripts). The
+- **ETL** (`src/etl/`, 24 subpackages, 171 modules). Two styles coexist:
+  - **`BaseETL[I, O]`** (`src/etl/base.py`, 33 of the 109 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
     breaker skips the run silently (exit code 0); any other failure raises
     `ETLError`.
-  - **Plain module with `main()`** (the other 72 ETL scripts, the majority).
+  - **Plain module with `main()`** (the other 76 ETL scripts, the majority).
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (103 entries: 100 ETLs, 2 watchers and
+    `run_all_etl_orchestrator.py` (112 entries: 109 ETLs, 2 watchers and
     1 miner; 4 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 104 scripts.
-- **Data models** (`src/models/`, 19 modules): Pydantic, built on the bases
+    the pool, so a cycle is 113 scripts.
+- **Data models** (`src/models/`, 21 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
   `BaseETL.validate_data()` validates against them, but nothing forces it:
   using the models is a convention, so keep to it.
@@ -95,7 +95,7 @@ Counts were measured on 2026-11-28; re-check before quoting them.
   Components must look premium and stay minimalist and responsive. Seven tabs
   load their data through `BaseRepository` subclasses (`src/repositories/`,
   documented in `docs/REPOSITORY_PATTERN.md`).
-- **API** (`src/api/`): FastAPI, 20 GET endpoints: 19 under `/api/v1` and
+- **API** (`src/api/`): FastAPI, 21 GET endpoints: 20 under `/api/v1` and
   `/health`.
 - **Config**: `src/config/settings.py`, Pydantic Settings, env-driven as
   `WATCHTOWER_<COMPONENT>__<SETTING>`. Get it via the `@lru_cache`d
@@ -300,7 +300,7 @@ Phrases the user uses to raise or lower the bar:
   first: build the archive on the server under a throwaway tag and boot a
   disposable container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (104 scripts,
+- Every deploy or container restart starts a **full ETL cycle** (113 scripts,
   4 workers) before the scheduler settles into its 2-hour rhythm. Do not
   restart casually, and deploy between cycles: one takes about 47 minutes and
   the next starts 2 hours after it ends.

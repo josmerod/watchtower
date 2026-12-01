@@ -1,0 +1,534 @@
+"""The key-shop trackers that need a key the user opts into: Fanatical (``games_get_fanatical``) and
+IsThereAnyDeal (``games_get_isthereanydeal_api``).
+
+Each module skips with one line when its key is absent and writes nothing; with it, it reads the documented
+address once per run and writes records in the shape every key-shop deal shares (``KeyShopDeal``), which is also
+the shape Instant Gaming writes.
+
+Nothing here reaches the network: ``requests.get`` is replaced by a function that answers from a fixture. Both
+answers under fixtures/ were written by hand from what each API documents (Fanatical: its Swagger;
+IsThereAnyDeal: the response example of its OpenAPI document): no key exists with which to capture a real one.
+Fanatical's product ids are words rather than the API's 24-character hex (a run of hex that long reads as a key
+to detect-secrets). Every file goes to tmp_path, never data/.
+"""
+
+import json
+import logging
+from pathlib import Path
+
+import pytest
+import requests
+
+from src.etl.games import games_get_fanatical as fanatical
+from src.etl.games import games_get_isthereanydeal_api as itad
+from src.etl.games import games_get_key_shops as instant_gaming
+from src.etl.games import games_tracker_common as common
+from src.models.price_tracker import KeyShopDeal
+
+FIXTURES = Path(__file__).parent / "fixtures"
+NOW = "2026-11-28T06:00:00+00:00"
+LATER = "2026-11-28T08:00:00+00:00"
+KEY = "a-key-written-for-this-test-only"  # never a real one; the tests check it stays out of every file and log
+
+
+def fixture(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+class Answer:
+    """What requests.get returns, reduced to what the ETLs read."""
+
+    def __init__(self, status: int, body: str) -> None:
+        self.status_code = status
+        self._body = body
+
+    def json(self):
+        return json.loads(self._body)
+
+
+@pytest.fixture
+def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A temp project root without either key: every file the ETLs read or write goes under it, and no test inherits one."""
+    monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(common, "ensure_directories", lambda dirs: None)
+    (tmp_path / "data" / "games").mkdir(parents=True)
+    for module in (fanatical, itad):
+        monkeypatch.delenv(module.ENV_KEY, raising=False)
+    return tmp_path
+
+
+def answer(monkeypatch: pytest.MonkeyPatch, body: str, status: int = 200) -> list[tuple]:
+    """Replace requests.get: every call is recorded, and answered with ``body``."""
+    calls: list[tuple] = []
+
+    def get(url, params=None, headers=None, timeout=None) -> Answer:
+        calls.append((url, params, headers, timeout))
+        return Answer(status, body)
+
+    monkeypatch.setattr(requests, "get", get)
+    return calls
+
+
+def records_of(root: Path, output_name: str = fanatical.OUTPUT_NAME) -> list[dict]:
+    return json.loads((root / "data" / "games" / f"{output_name}.json").read_text(encoding="utf-8"))
+
+
+def run(monkeypatch: pytest.MonkeyPatch, now: str = NOW) -> None:
+    monkeypatch.setenv(fanatical.ENV_KEY, KEY)
+    monkeypatch.setattr(fanatical, "utc_now_iso", lambda: now)
+    fanatical.main()
+
+
+def run_itad(monkeypatch: pytest.MonkeyPatch, now: str = NOW) -> None:
+    monkeypatch.setenv(itad.ENV_KEY, KEY)
+    monkeypatch.setattr(itad, "utc_now_iso", lambda: now)
+    itad.main()
+
+
+# --- Without the key ---
+def test_without_the_key_the_run_skips_with_one_line_and_writes_nothing(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, fixture("fanatical_products.json"))
+
+    with caplog.at_level(logging.INFO):
+        fanatical.main()
+
+    assert calls == []  # not one request: there is no key to send
+    assert [record.getMessage() for record in caplog.records] == ["Fanatical deals ETL skipped: FANATICAL_API_KEY is not set"]
+    assert not list((root / "data" / "games").iterdir())
+
+
+# --- With the key ---
+def test_the_run_asks_the_documented_address_once_and_writes_key_shop_deals(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, fixture("fanatical_products.json"))
+
+    with caplog.at_level(logging.INFO):
+        run(monkeypatch)
+
+    assert len(calls) == 1  # one request per run: the whole answer comes in one page of at most 50 products
+    url, params, headers, timeout = calls[0]
+    assert url == "https://da.fanatical.com/api/v1/products"
+    assert params == {"apiKey": KEY, "sort": "trending-deals", "limit": 50, "type": "game,dlc,game-bundle", "cc": "ES", "lc": "es"}
+    assert headers == common.HEADERS and headers["User-Agent"].startswith("Watchtower/") and timeout == common.REQUEST_TIMEOUT
+    records = records_of(root)
+    assert [(r["title"], r["shop"], r["discount_pct"]) for r in records] == [  # the best discount first
+        ("Cosmic Voyager Bundle", "Fanatical", 93),
+        ("Train Sim World 4: Special Edition", "Fanatical", 75),
+        ("Puzzle Quest Collection", "Fanatical", 70),
+        ("Open Roads", "Fanatical", 60),
+        ("Football Manager 2023", "Fanatical", 12),
+    ]
+    football = records[-1]
+    assert (football["deal_id"], football["deal_type"], football["platform"], football["store"]) == ("fanatical:football-manager-2023", "trending_deal", "PC", "Steam")
+    assert (football["base_price"], football["sale_price"], football["currency"], football["source_discount_label"]) == (44.99, 39.59, "EUR", "-12%")
+    assert (football["sale_end"], football["in_stock"], football["url"]) == (
+        "2026-12-08T08:00:00.000Z",
+        True,
+        "https://www.fanatical.com/en/game/football-manager-2023?utm_medium=partner&utm_campaign=DynamicAdAPI",  # the partner link, as the API gives it
+    )
+    assert (football["region"], football["region_scope"]) == (None, "unknown")  # the API does not say which region a key is sold for
+    assert all(r["first_detected_at"] == NOW == r["last_seen_at"] for r in records)
+
+
+def test_every_record_has_the_shape_of_a_key_shop_deal_and_no_history_label(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer(monkeypatch, fixture("fanatical_products.json"))
+
+    run(monkeypatch)
+
+    for record in records_of(root):
+        assert set(record) == set(KeyShopDeal.model_fields) | {"first_detected_at", "last_seen_at"}  # neither more nor fewer keys than Instant Gaming writes
+        KeyShopDeal.model_validate(record)
+    best_ever = records_of(root)[0]  # the API labels this bundle "best-ever"; the label is not repeated
+    assert "label" not in best_ever and "labelText" not in best_ever and best_ever["deal_type"] == "trending_deal"
+
+
+def test_the_key_reaches_the_request_and_nothing_else(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer(monkeypatch, fixture("fanatical_products.json"))
+
+    with caplog.at_level(logging.DEBUG):
+        run(monkeypatch)
+
+    written = [path for path in (root / "data" / "games").iterdir()]
+    assert written and all(KEY not in path.read_text(encoding="utf-8") for path in written)
+    assert KEY not in caplog.text
+
+
+# --- What is a deal ---
+@pytest.mark.parametrize(
+    ("position", "platform"),
+    [(0, "PC"), (1, "PC & Mac"), (2, "PC"), (5, "Nintendo Switch"), (6, "PC & Mac")],
+)
+def test_the_platform_comes_from_the_drm_and_the_operating_systems(position: int, platform: str) -> None:
+    product = json.loads(fixture("fanatical_products.json"))[position]
+
+    assert fanatical.platform_of(product) == platform
+    assert fanatical.platform_of({"operatingSystems": ["Mac"]}) == "Mac"
+    assert fanatical.platform_of({"operatingSystems": ["Linux"]}) == "Linux"
+    assert fanatical.platform_of({"drmString": "Epicgames"}) == "Unknown"  # a computer without an operating system named
+
+
+def test_a_book_a_padding_product_or_a_full_price_one_is_no_deal(caplog: pytest.LogCaptureFixture) -> None:
+    products = json.loads(fixture("fanatical_products.json"))
+
+    with caplog.at_level(logging.WARNING):
+        built = [fanatical.build_record(product) for product in products]
+
+    assert built[3] is None  # a book at half price is no game
+    assert built[4] is None  # padding the API adds to a short list, at full price
+    assert fanatical.build_record({**products[0], "price": 44.99}) is None  # no discount
+    assert caplog.text == ""
+
+
+def test_a_label_that_disagrees_by_more_than_a_point_is_logged_and_the_two_prices_win(caplog: pytest.LogCaptureFixture) -> None:
+    product = {**json.loads(fixture("fanatical_products.json"))[0], "discountPercent": 20, "discountPercentString": "-20%"}
+
+    with caplog.at_level(logging.WARNING):
+        record = fanatical.build_record(product)
+
+    assert record["discount_pct"] == 12
+    assert "computed 12% off, Fanatical says 20% off" in caplog.text
+
+
+def test_a_product_without_a_link_or_a_price_is_left_out_with_a_line(caplog: pytest.LogCaptureFixture) -> None:
+    product = json.loads(fixture("fanatical_products.json"))[0]
+
+    with caplog.at_level(logging.WARNING):
+        without_link = fanatical.build_record({**product, "href": None})
+        without_name = fanatical.build_record({**product, "name": None})
+
+    assert without_link is None and without_name is None
+    assert "Football Manager 2023 is not recorded" in caplog.text and "football-manager-2023 is not recorded" in caplog.text
+
+
+# --- The run and its exit code ---
+def test_a_refused_key_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, '{"error":"Unauthorized"}', status=401)
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts a key the API does not take as a failed run
+    assert len(calls) == 1  # no retry
+    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: HTTP 401, the key was not accepted" in caplog.text
+    assert KEY not in caplog.text
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+
+
+def test_no_answer_fails_the_run_and_never_names_the_key(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(url, params=None, headers=None, timeout=None) -> None:
+        # The message a real requests exception carries: the path with its query string, the key in it
+        raise requests.exceptions.ConnectionError(f"HTTPSConnectionPool(host='da.fanatical.com', port=443): Max retries exceeded with url: /api/v1/products?apiKey={KEY}&sort=trending-deals")
+
+    monkeypatch.setattr(requests, "get", down)
+
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1
+    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: no answer (ConnectionError)" in caplog.text
+    assert KEY not in caplog.text
+
+
+def test_the_exception_that_carried_the_key_is_not_kept_as_the_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(*_args, **_kw) -> None:
+        raise requests.exceptions.Timeout(f"timed out on /api/v1/products?apiKey={KEY}")
+
+    monkeypatch.setattr(requests, "get", down)
+
+    with pytest.raises(common.SourceError, match="no answer \\(Timeout\\)") as excinfo:
+        fanatical.fetch_products(KEY)
+
+    assert excinfo.value.__cause__ is None and excinfo.value.__suppress_context__  # a traceback of it would print the key
+
+
+def test_an_answer_that_is_no_list_of_products_fails_the_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer(monkeypatch, '{"error":"SomethingElse"}')
+
+    with pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1
+
+
+def test_an_answer_that_is_not_json_fails_the_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer(monkeypatch, "<html>a captcha page</html>")
+
+    with pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1
+
+
+def test_an_empty_answer_keeps_the_last_file_and_is_not_a_failure(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer(monkeypatch, "[]")
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        run(monkeypatch)
+
+    assert "No Fanatical deals to record" in caplog.text  # the exit code is 0
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
+def test_first_detected_at_of_a_deal_survives_the_next_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    products = json.loads(fixture("fanatical_products.json"))
+    answer(monkeypatch, fixture("fanatical_products.json"))
+    run(monkeypatch)
+    answer(monkeypatch, json.dumps(products[:1]))  # next day: only Football Manager is still at a discount
+    monkeypatch.setattr(fanatical, "utc_now_iso", lambda: LATER)
+
+    fanatical.main()
+
+    records = records_of(root)
+    assert [(r["title"], r["first_detected_at"], r["last_seen_at"]) for r in records] == [("Football Manager 2023", NOW, LATER)]
+
+
+# ======================================================================
+# IsThereAnyDeal: the deals of its list, at the stores asked for
+# ======================================================================
+ITAD_FIXTURE = "isthereanydeal_deals.json"
+
+
+def listed(position: int) -> dict:
+    return json.loads(fixture(ITAD_FIXTURE))["list"][position]
+
+
+# --- Without the key ---
+def test_itad_without_the_key_the_run_skips_with_one_line_and_writes_nothing(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, fixture(ITAD_FIXTURE))
+
+    with caplog.at_level(logging.INFO):
+        itad.main()
+
+    assert calls == []
+    assert [record.getMessage() for record in caplog.records] == ["IsThereAnyDeal ETL skipped: API_ITAD_KEY is not set"]
+    assert not list((root / "data" / "games").iterdir())
+
+
+# --- With the key ---
+def test_itad_asks_the_documented_address_once_with_the_key_in_its_header_and_writes_key_shop_deals(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, fixture(ITAD_FIXTURE))
+
+    with caplog.at_level(logging.INFO):
+        run_itad(monkeypatch)
+
+    assert len(calls) == 1  # one request a run: the 200 deepest discounts come in one page
+    url, params, headers, timeout = calls[0]
+    assert url == "https://api.isthereanydeal.com/deals/v2"
+    assert params == {"country": "ES", "limit": 200, "sort": "-cut", "shops": "61,16,35,37,36,6"}  # Steam, Epic, GOG, Humble Store, GreenManGaming, Fanatical
+    assert headers == {**common.HEADERS, "ITAD-API-Key": KEY} and timeout == common.REQUEST_TIMEOUT
+    records = records_of(root, itad.OUTPUT_NAME)
+    assert [(r["title"], r["shop"], r["discount_pct"]) for r in records] == [  # the best discount first
+        ("Shadow of the Tomb Raider: Definitive Edition", "GOG", 90),
+        ("EA Sports FC 25", "GreenManGaming", 87),
+        ("Celeste", "Steam", 80),
+        ("Stardew Valley", "Humble Store", 42),
+        ("Cyberpunk 2077: Phantom Liberty", "Epic Game Store", 33),
+    ]
+    celeste = records[2]
+    assert (celeste["deal_id"], celeste["deal_type"], celeste["platform"], celeste["store"]) == ("isthereanydeal:018d937e-e9ce-718b-9715-0000000000a1:61", "best_price", "PC & Mac", "Steam")
+    assert (celeste["base_price"], celeste["sale_price"], celeste["currency"], celeste["source_discount_label"]) == (19.99, 3.99, "EUR", "-80%")
+    assert (celeste["sale_end"], celeste["in_stock"], celeste["url"]) == ("2026-12-05T02:59:59+01:00", True, "https://itad.link/018d9386-0000-7319-8ecc-0000000000b1/")  # the link as the API gives it
+    assert (celeste["region"], celeste["region_scope"]) == (None, "unknown")
+    assert records[0]["sale_end"] is None  # no end stated: the API answered null
+    assert records[1]["store"] == "Steam, EA App"  # a key that redeems at either
+    assert all(r["first_detected_at"] == NOW == r["last_seen_at"] for r in records)
+    assert "IsThereAnyDeal: 5 deals among 8 listed, 3 left out" in caplog.text
+
+
+def test_itad_records_carry_no_price_history_and_no_flag(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API states the lowest price it has ever seen and flags the deals at one: none of it is recorded."""
+    answer(monkeypatch, fixture(ITAD_FIXTURE))
+
+    run_itad(monkeypatch)
+
+    for record in records_of(root, itad.OUTPUT_NAME):
+        assert set(record) == set(KeyShopDeal.model_fields) | {"first_detected_at", "last_seen_at"}
+        KeyShopDeal.model_validate(record)
+    historic_low = records_of(root, itad.OUTPUT_NAME)[0]  # the API flags this deal "H", at its lowest price ever
+    assert not {"flag", "historyLow", "historyLow_1y", "historyLow_3m", "storeLow", "assets", "slug"} & set(historic_low)
+
+
+def test_itad_the_key_reaches_the_header_and_nothing_else(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, fixture(ITAD_FIXTURE))
+
+    with caplog.at_level(logging.DEBUG):
+        run_itad(monkeypatch)
+
+    url, params, _headers, _timeout = calls[0]
+    assert KEY not in url and KEY not in json.dumps(params)  # never in the address: an address ends up in logs
+    written = [path for path in (root / "data" / "games").iterdir()]
+    assert written and all(KEY not in path.read_text(encoding="utf-8") for path in written)
+    assert KEY not in caplog.text
+
+
+# --- What is a deal ---
+def test_itad_the_platform_comes_from_the_platforms_named() -> None:
+    def platform(*names: str) -> str:
+        return itad.platform_of({"platforms": [{"id": 1, "name": name} for name in names]})
+
+    assert platform("Windows") == "PC"
+    assert platform("Windows", "Mac", "Linux") == "PC & Mac"  # the same label Instant Gaming and Fanatical give a computer with Mac among its systems
+    assert platform("Mac") == "Mac"
+    assert platform("Linux") == "Linux"
+    assert itad.platform_of({"platforms": []}) == "Unknown" and itad.platform_of({}) == "Unknown"
+
+
+def test_itad_a_voucher_price_or_a_full_price_one_is_no_deal(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        voucher = itad.build_record(listed(1))
+        full_price = itad.build_record(listed(6))
+
+    assert voucher is None  # 51% off with a code the record cannot carry: not a price the user can pay by clicking
+    assert full_price is None
+    assert caplog.text == ""  # neither is a surprise worth a line
+
+
+def test_itad_a_cut_that_disagrees_by_more_than_a_point_is_logged_and_the_two_prices_win(caplog: pytest.LogCaptureFixture) -> None:
+    item = {**listed(7), "deal": {**listed(7)["deal"], "url": "https://itad.link/018d9386-0000-7319-8ecc-0000000000b8/"}}  # 2.49 out of 9.99 is 75% off; the API says 70%
+
+    with caplog.at_level(logging.WARNING):
+        record = itad.build_record(item)
+
+    assert record is not None and record["discount_pct"] == 75 and record["source_discount_label"] == "-70%"
+    assert "computed 75% off, IsThereAnyDeal says 70% off" in caplog.text
+
+
+def test_itad_a_deal_without_a_link_or_a_name_is_left_out_with_a_line(caplog: pytest.LogCaptureFixture) -> None:
+    item = listed(0)
+
+    with caplog.at_level(logging.WARNING):
+        without_link = itad.build_record(listed(7))
+        without_name = itad.build_record({**item, "title": None})
+
+    assert without_link is None and without_name is None
+    assert "IsThereAnyDeal: Terraria is not recorded" in caplog.text and "IsThereAnyDeal: 018d937e-e9ce-718b-9715-0000000000a1 is not recorded" in caplog.text
+
+
+def test_itad_the_link_is_kept_as_the_api_gives_it() -> None:
+    """The terms of the API forbid changing the data: the affiliate tag of the link stays."""
+    item = listed(0)
+    item["deal"]["url"] = "https://itad.link/018d9386-0000-7319-8ecc-0000000000b1/?deal=abc123"
+
+    assert itad.build_record(item)["url"] == "https://itad.link/018d9386-0000-7319-8ecc-0000000000b1/?deal=abc123"  # type: ignore[index]
+
+
+# --- The run and its exit code ---
+@pytest.mark.parametrize(("status", "line"), [(403, "HTTP 403, the key was not accepted"), (429, "HTTP 429, the API is limiting this key"), (500, "HTTP 500")])
+def test_itad_a_refused_request_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, status: int, line: str) -> None:
+    calls = answer(monkeypatch, '{"error":"Missing api key"}', status=status)
+    previous = root / "data" / "games" / f"{itad.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as excinfo:
+        run_itad(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts a key the API does not take as a failed run
+    assert len(calls) == 1  # no retry
+    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: {line}" in caplog.text
+    assert KEY not in caplog.text
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
+
+
+def test_itad_no_answer_fails_the_run_and_never_names_the_key(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(url, params=None, headers=None, timeout=None) -> None:
+        raise requests.exceptions.ConnectionError("HTTPSConnectionPool(host='api.isthereanydeal.com', port=443): Max retries exceeded")
+
+    monkeypatch.setattr(requests, "get", down)
+
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as excinfo:
+        run_itad(monkeypatch)
+
+    assert excinfo.value.code == 1
+    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: no answer (ConnectionError)" in caplog.text
+    assert KEY not in caplog.text
+
+
+def test_itad_the_exception_of_the_request_is_not_kept_as_the_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(*_args, **_kw) -> None:
+        raise requests.exceptions.InvalidHeader(f"the header ITAD-API-Key holds {KEY}")
+
+    monkeypatch.setattr(requests, "get", down)
+
+    with pytest.raises(common.SourceError, match="no answer \\(InvalidHeader\\)") as excinfo:
+        itad.fetch_deals(KEY)
+
+    assert excinfo.value.__cause__ is None and excinfo.value.__suppress_context__  # a traceback of it could quote the key
+
+
+@pytest.mark.parametrize("body", ['{"error":"SomethingElse"}', '{"list": "not a list"}', '{"list": null}', "<html>a captcha page</html>"])
+def test_itad_an_answer_that_is_no_list_of_deals_fails_the_run(root: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    answer(monkeypatch, body)
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_itad(monkeypatch)
+
+    assert excinfo.value.code == 1
+
+
+def test_itad_an_empty_list_keeps_the_last_file_and_is_not_a_failure(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer(monkeypatch, '{"nextOffset": null, "hasMore": false, "list": []}')
+    previous = root / "data" / "games" / f"{itad.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        run_itad(monkeypatch)
+
+    assert "No IsThereAnyDeal deals to record" in caplog.text  # the exit code is 0
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
+def test_itad_a_list_that_goes_on_says_so_in_the_log(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = json.loads(fixture(ITAD_FIXTURE))
+    body["hasMore"] = True
+    answer(monkeypatch, json.dumps(body))
+
+    with caplog.at_level(logging.INFO):
+        run_itad(monkeypatch)
+
+    assert "IsThereAnyDeal: its list goes on past these 200; the deepest discounts come first" in caplog.text
+    assert len(records_of(root, itad.OUTPUT_NAME)) == 5  # one request all the same
+
+
+def test_itad_first_detected_at_of_a_deal_survives_the_next_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    items = json.loads(fixture(ITAD_FIXTURE))["list"]
+    answer(monkeypatch, fixture(ITAD_FIXTURE))
+    run_itad(monkeypatch)
+    answer(monkeypatch, json.dumps({"nextOffset": 200, "hasMore": False, "list": items[2:3]}))  # next day: only Shadow of the Tomb Raider is left
+    monkeypatch.setattr(itad, "utc_now_iso", lambda: LATER)
+
+    itad.main()
+
+    records = records_of(root, itad.OUTPUT_NAME)
+    assert [(r["title"], r["first_detected_at"], r["last_seen_at"]) for r in records] == [("Shadow of the Tomb Raider: Definitive Edition", NOW, LATER)]
+
+
+# --- The shape every key-shop source writes ---
+def test_instant_gaming_writes_the_same_shape_as_fanatical_and_itad() -> None:
+    tile = common.parse_ig_tiles(fixture("instant_gaming_daily_deals.html"))[0]
+    product = common.parse_ig_product(fixture("instant_gaming_daily_deal_product.html"))
+    fanatical_record = fanatical.build_record(json.loads(fixture("fanatical_products.json"))[0])
+    itad_record = itad.build_record(listed(0))
+
+    record = instant_gaming.build_record(tile, product)
+
+    assert record is not None and fanatical_record is not None and itad_record is not None
+    assert list(record) == list(fanatical_record) == list(itad_record)  # the same keys, in the same order
+    KeyShopDeal.model_validate(record)
+    assert (record["shop"], record["deal_type"], record["region_scope"]) == ("Instant Gaming", "daily_deal", "unknown")
+    assert (itad_record["shop"], itad_record["deal_type"], itad_record["region_scope"]) == ("Steam", "best_price", "unknown")
+
+
+def test_a_record_that_is_no_deal_is_refused_by_the_shape() -> None:
+    deal = instant_gaming.build_record(common.parse_ig_tiles(fixture("instant_gaming_daily_deals.html"))[0], common.parse_ig_product(fixture("instant_gaming_daily_deal_product.html")))
+
+    with pytest.raises(ValueError, match="not a deal"):
+        common.key_shop_record(**{**deal, "sale_price": deal["base_price"]})
+    with pytest.raises(ValueError, match="not an ISO 4217"):
+        common.key_shop_record(**{**deal, "currency": "euros"})
+    with pytest.raises(ValueError, match="at least 1 character"):
+        common.key_shop_record(**{**deal, "title": ""})

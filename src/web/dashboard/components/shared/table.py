@@ -27,7 +27,7 @@ Column = dict[str, Any]
 def render_items_table(
     items: list[dict[str, Any]],
     columns: list[Column],
-    empty_message: str = "No entries found matching your criteria.",
+    empty_message: str = "No hay entradas que coincidan con tu búsqueda.",
     wrap_scroll: bool = True,
     **table_kwargs: Any,
 ) -> Any:
@@ -87,7 +87,7 @@ def title_cell(
     Both the title and the subtitle get real highlight marks when a search
     term is provided (see ``search_utils.highlight_segments``).
     """
-    title = next((str(item[f]) for f in title_fields if item.get(f)), "No Title")
+    title = next((str(item[f]) for f in title_fields if item.get(f)), "Sin título")
     url = next((item.get(f) for f in url_fields if item.get(f)), None)
 
     title_children = highlight_segments(title, search_term) if search_term else title
@@ -120,7 +120,7 @@ def badges_cell(badges: list[Any], fallback: str = "General", color: str = "info
     return html.Div([dbc.Badge(str(b), color=color, className="me-1") for b in badges])
 
 
-def create_refresh_button(tab_slug: str, label: str = "🔄 Refresh", extra: dict[str, Any] | None = None) -> dbc.Button:
+def create_refresh_button(tab_slug: str, label: str = "🔄 Actualizar", extra: dict[str, Any] | None = None) -> dbc.Button:
     """Standard per-tab refresh button using the shared id convention.
 
     The id is a pattern-matching dict so a single callback can serve every
@@ -164,9 +164,9 @@ def pagination_controls(
             ``{"type": "{tab_slug}-page-btn", "dir": ...}`` ids are emitted,
             which a single callback can serve regardless of when the content
             mounts (videos-tab pattern).
-        info_id: Id of the "Showing …" text, for a callback that updates it
+        info_id: Id of the "Mostrando …" line, for a callback that updates it
             apart from the buttons.
-        label: Text shown instead of "Showing …" (e.g. while loading).
+        label: Text shown instead of the "Mostrando …" line (e.g. while loading).
 
     With ``label``, ``page=0`` and ``total_pages=0`` give two disabled buttons.
     """
@@ -177,19 +177,20 @@ def pagination_controls(
         prev_id = {"type": f"{tab_slug}-page-btn", "dir": "prev"}
         next_id = {"type": f"{tab_slug}-page-btn", "dir": "next"}
     info_kwargs: dict[str, Any] = {"id": info_id} if info_id else {}
+    info = label if label is not None else f"Mostrando {showing} de {total} · Página {page} de {total_pages}"
     return html.Div(
         [
             dbc.Button(
-                "← Prev",
+                "« Anterior",
                 id=prev_id,
                 color="secondary",
                 size="sm",
                 disabled=page <= 1,
                 className="me-2",
             ),
-            html.Span(label if label is not None else f"Showing {showing} of {total} · Page {page} of {total_pages}", className="align-middle me-2 small text-muted", **info_kwargs),
+            html.Span(info, className="align-middle me-2 small text-muted", **info_kwargs),
             dbc.Button(
-                "Next →",
+                "Siguiente »",
                 id=next_id,
                 color="secondary",
                 size="sm",

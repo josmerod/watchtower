@@ -8,14 +8,17 @@ the clock and the venue are kept when the page has them and stay empty when it d
 records are in the shape the composer reads (``records.build_record``).
 """
 
+import importlib
 from datetime import date
 from pathlib import Path
 
 import pytest
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news.valencia_events import http
 from src.etl.news.valencia_events.records import CITY_VALENCIA
 from src.etl.news.valencia_events.sources import LEGACY_SOURCE_KEYS, SOURCE_BY_KEY, SOURCES
-from src.etl.news.valencia_events.sources import ayuntamiento, escalante, feriavalencia, filmoteca, ivam, larambleta, lesarts, meetup_tech, teatre_principal, visitvalencia_monthly
+from src.etl.news.valencia_events.sources import ayuntamiento, escalante, eventbrite, feriavalencia, filmoteca, ivam, larambleta, lesarts, meetup, meetup_tech, teatre_principal, visitvalencia, visitvalencia_monthly
 
 FIXTURES = Path(__file__).parent / "fixtures" / "valencia_events"
 FETCH_DAY = date(2026, 11, 28)  # the day the fixture pages were read
@@ -79,6 +82,77 @@ def test_every_parser_emits_a_registered_source():
         assert {record["source"] for record in records} <= SOURCE_BY_KEY.keys()
 
 
+# --- health: "no events published" is not "the page changed or refused" (T-219, finding 2) ----------------------
+
+
+SILENT_PAGE = b"<html><body><h1>Mantenimiento</h1></body></html>"
+STRUCTURED_BUT_EMPTY = b'<html><body><script type="application/ld+json">[{"@context":"https://schema.org","@type":"ItemList"}]</script></body></html>'
+
+
+class _Response:
+    def __init__(self, status: int, content: bytes = b"", headers: dict | None = None):
+        self.status_code, self.content, self.headers = status, content, headers or {}
+
+    def raise_for_status(self):
+        return None
+
+
+def _answer(monkeypatch: pytest.MonkeyPatch, *modules, page: bytes) -> None:
+    """Every ``fetch_page`` of ``modules`` returns ``page``; no pause between requests."""
+    monkeypatch.setattr(http, "pause", lambda: None)
+    for module in modules:
+        monkeypatch.setattr(module, "fetch_page", lambda url, **kwargs: page)
+
+
+@pytest.mark.parametrize("source", SOURCES, ids=lambda source: source.key)
+def test_a_page_that_lost_its_listing_is_a_changed_page_not_an_empty_agenda(source, monkeypatch):
+    """A 200 whose page no longer holds the listing is a failure of the source, not "nothing on": it must not read as empty."""
+    modules = {importlib.import_module(source.fetch.__module__), visitvalencia, visitvalencia_monthly}  # the featured agenda reads through visitvalencia
+    _answer(monkeypatch, *(module for module in modules if hasattr(module, "fetch_page")), page=SILENT_PAGE)
+
+    with pytest.raises(http.PageChangedError):
+        source.fetch()
+
+
+def test_a_listing_that_is_there_and_lists_nothing_is_an_empty_agenda(monkeypatch):
+    """The Ayuntamiento array and Meetup's structured data are there even with no event: then, and only then, nothing is published."""
+    _answer(monkeypatch, ayuntamiento, page=b"<html><script>var eventosInicio = [];\n</script></html>")
+    assert ayuntamiento.fetch() == []
+    _answer(monkeypatch, meetup, page=STRUCTURED_BUT_EMPTY)
+    assert meetup.fetch_events() == []
+    _answer(monkeypatch, eventbrite, page=STRUCTURED_BUT_EMPTY)
+    assert eventbrite.fetch_events() == []
+
+
+def test_meetup_and_eventbrite_no_longer_swallow_a_refusal(monkeypatch):
+    """A 429 used to come out of the two legacy sources as "no events". It propagates now, and the composer reports it blocked."""
+    monkeypatch.setattr(http.requests, "get", lambda url, headers=None, timeout=None: _Response(429, headers={"Retry-After": "3600"}))
+    try:
+        with pytest.raises(http.SourceBlockedError):
+            meetup.fetch_events()
+        asked = []
+        monkeypatch.setattr(http.requests, "get", lambda url, headers=None, timeout=None: asked.append(url))
+        with pytest.raises(http.SourceBlockedError):  # the host is known: no second request
+            meetup_tech.fetch()
+        assert asked == []
+    finally:
+        http.reset_blocked_hosts()
+
+
+def test_the_legacy_sources_read_through_the_shared_http_helper(monkeypatch):
+    """Same User-Agent as before, one request each, and the body goes to the parser."""
+    seen: list[tuple[str, str]] = []
+
+    def _get(url, headers=None, timeout=None):
+        seen.append((url, headers["User-Agent"]))
+        return _Response(200, STRUCTURED_BUT_EMPTY)
+
+    monkeypatch.setattr(http.requests, "get", _get)
+    assert meetup.fetch_events() == [] and eventbrite.fetch_events() == []
+    assert [url for url, _ in seen] == [meetup.FIND_URL, eventbrite.LISTING_URL]
+    assert all(agent == SCRAPER_DEFAULT_USER_AGENT for _, agent in seen)
+
+
 # --- Ayuntamiento de València ---------------------------------------------------------------------
 
 
@@ -100,17 +174,29 @@ def test_ayuntamiento_reads_the_embedded_array_and_maps_its_categories():
     assert by_title["Feria de atracciones de Navidad"]["category"] == "ferias"
 
 
-def test_ayuntamiento_leaves_out_programmes_and_permanent_facilities():
-    """A year-long museum agenda is not an event: it would sit on every day of the calendar."""
+def test_ayuntamiento_leaves_out_programmes():
+    """A "programación" or a year-long "actividades" agenda is a container, not an event."""
     titles = {record["title"] for record in ayuntamiento.parse(_page("ayuntamiento_agenda.html"))}
     assert "Museo de Prehistoria de València - Actividades" not in titles
     assert not any("rogramaci" in title for title in titles)
     assert all(record["metadata"]["span_days"] < 180 for record in ayuntamiento.parse(_page("ayuntamiento_agenda.html")))
 
 
-def test_ayuntamiento_page_without_the_array_gives_nothing():
-    assert ayuntamiento.parse(b"<html><body>Mantenimiento</body></html>") == []
-    assert ayuntamiento.parse(b"<script>var eventosInicio = [{broken;\n</script>") == []
+def test_ayuntamiento_keeps_a_permanent_facility_for_the_tab_to_flag():
+    """A museum open all year is an offer, not a container (T-219): the parser keeps it and the normaliser flags it."""
+    year = (date(2026, 1, 1), date(2026, 12, 31))
+    assert ayuntamiento.is_programme_container("Museo de Història de València", *year) is False
+    assert ayuntamiento.is_programme_container("Escalante - Programación", date(2026, 1, 1), date(2026, 1, 2)) is True
+    assert ayuntamiento.is_programme_container("Bioparc - Agenda de actividades", date(2026, 1, 1), date(2026, 7, 1)) is True  # 180 days of "actividades"
+    assert ayuntamiento.is_programme_container("Taller de fin de semana", date(2026, 1, 1), date(2026, 1, 2)) is False
+
+
+def test_ayuntamiento_page_without_the_array_is_a_changed_page():
+    """No array, or one that no longer parses, is the page having changed (T-219); only ``[]`` says nothing is published."""
+    with pytest.raises(http.PageChangedError):
+        ayuntamiento.parse(b"<html><body>Mantenimiento</body></html>")
+    with pytest.raises(http.PageChangedError):
+        ayuntamiento.parse(b"<script>var eventosInicio = [{broken;\n</script>")
 
 
 # --- Visit València, monthly agenda ----------------------------------------------------------------

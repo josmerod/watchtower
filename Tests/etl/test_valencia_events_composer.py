@@ -126,7 +126,34 @@ def test_extract_goes_on_when_one_source_answers(monkeypatch):
 def test_an_empty_answer_is_a_warning_not_a_success(monkeypatch, caplog):
     _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]), _source("empty", []))
     _etl().extract()
-    assert "Agenda empty answered but gave no event (the page changed?)" in caplog.text
+    assert "Agenda empty answered with its listing intact and no event (nothing published)" in caplog.text
+
+
+def test_a_changed_page_is_failed_and_says_why(monkeypatch, caplog):
+    """"No events published" and "the page changed" are not the same health (T-219): the second is a failure, with the reason."""
+    caplog.set_level(logging.INFO)
+    changed = _source("changed", error=http.PageChangedError("https://changed.example.invalid/agenda", "div.standard-card"))
+    refused = _source("refused", error=http.SourceBlockedError("https://refused.example.invalid/agenda", 403))
+    _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]), changed, refused)
+
+    etl = _etl()
+    etl.load(etl.transform(etl.extract()))
+
+    assert etl.source_status == {"ok": "ok", "changed": "failed", "refused": "blocked"}
+    assert etl.source_detail == {"ok": "", "changed": "https://changed.example.invalid/agenda answered but showed no div.standard-card: the page changed, or lists nothing", "refused": "HTTP 403 from refused.example.invalid: https://refused.example.invalid/agenda"}
+    assert "Agenda changed: failed - the page changed, or lists nothing" in caplog.text
+    entries = {entry["key"]: entry for entry in json.loads((etl.output_dir / SOURCE_STATUS_FILE).read_text(encoding="utf-8"))["sources"]}
+    assert entries["changed"]["detail"].startswith("https://changed.example.invalid/agenda answered but showed no div.standard-card")
+    assert entries["ok"]["detail"] == "" and entries["refused"]["status"] == "blocked"
+
+
+def test_a_legacy_source_that_goes_dark_is_failed_not_empty(monkeypatch, caplog):
+    """Meetup and Eventbrite used to catch every error and return nothing: a dead network read as "no events published"."""
+    monkeypatch.setattr(http.requests, "get", lambda url, headers=None, timeout=None: (_ for _ in ()).throw(requests.ConnectionError("network down")))
+    meetup_source = next(source for source in composer.SOURCES if source.key == "meetup.com")
+
+    assert _etl()._fetch_source(meetup_source) == ([], "failed")
+    assert "Failed to fetch Meetup: network down" in caplog.text
 
 
 def test_a_run_where_nobody_answers_is_a_failure_and_asks_nobody_twice(monkeypatch, caplog):
@@ -401,6 +428,17 @@ def test_load_sorts_by_start_date_and_the_undated_go_last(monkeypatch):
     _use(monkeypatch, _source("ok", [undated, _raw("Enero", "2027-01-10", "ok"), _raw("Diciembre", "2026-12-10", "ok")]))
     etl.load(etl.transform(etl.extract()))
     assert _titles(etl) == ["Diciembre", "Enero", "Próximamente"]
+
+
+def test_the_stored_events_carry_the_permanent_flag(monkeypatch):
+    """The file says which records are permanent offers (T-219): the API serves them all, the tab hides them behind its switch."""
+    etl = _etl()
+    _use(monkeypatch, _source("ok", [_raw("Museo", "2026-01-01", "ok", end_date=date(2026, 12, 31)), _raw("Concierto", "2026-12-10", "ok")]))
+    etl.load(etl.transform(etl.extract()))
+
+    by_title = {event["title"]: event for event in _stored(etl)}
+    assert by_title["Museo"]["is_permanent"] is True and "permanente" in by_title["Museo"]["tags"]
+    assert by_title["Concierto"]["is_permanent"] is False
 
 
 def test_the_registered_script_writes_the_file_the_tab_and_the_api_read(monkeypatch, tmp_path: Path):

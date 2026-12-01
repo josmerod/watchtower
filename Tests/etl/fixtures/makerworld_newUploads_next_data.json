@@ -1,0 +1,244 @@
+{
+ "props": {
+  "pageProps": {
+   "designs": [
+    {
+     "id": 3721267,
+     "title": "FORTNITE save the world husk",
+     "slug": "fortnite-save-the-world-husk",
+     "likeCount": 0,
+     "collectionCount": 0,
+     "printCount": 0,
+     "downloadCount": 0,
+     "commentCount": 0,
+     "createTime": "2026-12-01T02:30:27Z",
+     "hotScore": 0,
+     "nsfw": false,
+     "license": "Standard Digital File License",
+     "tags": [
+      "Game",
+      "2D",
+      "fortnite",
+      "fortnite save the world",
+      "fortnite stw",
+      "#Halloween",
+      "Frost",
+      "crown",
+      "logo",
+      "skull",
+      "relief",
+      "multicolor",
+      "filament",
+      "gaming",
+      "decor",
+      "wall",
+      "art",
+      "plaque",
+      "sign",
+      "gift",
+      "room",
+      "pla",
+      "badge"
+     ],
+     "isStaffPicked": false,
+     "isExclusive": false,
+     "designCreator": {
+      "uid": 1563274395,
+      "name": "RIFT",
+      "handle": "RIFT_3D"
+     }
+    },
+    {
+     "id": 3721266,
+     "title": "A1 Mini and G.O.A.T. Large Poop Bin",
+     "slug": "a1-mini-and-g-o-a-t-large-poop-bin",
+     "likeCount": 0,
+     "collectionCount": 0,
+     "printCount": 0,
+     "downloadCount": 0,
+     "commentCount": 0,
+     "createTime": "2026-12-01T02:30:09Z",
+     "hotScore": 0,
+     "nsfw": false,
+     "license": "MakerWorld Exclusive License",
+     "tags": [
+      "a1",
+      "mini",
+      "a1 mini",
+      "goat",
+      "poop",
+      "catcher",
+      "first print",
+      "first",
+      "easy",
+      "quick",
+      "fast",
+      "bambu",
+      "bambu lab"
+     ],
+     "isStaffPicked": false,
+     "isExclusive": true,
+     "designCreator": {
+      "uid": 175122266,
+      "name": "AutoDogolous",
+      "handle": "user_175122266"
+     }
+    },
+    {
+     "id": 3721262,
+     "title": "Mini Sports: American football",
+     "slug": "mini-sports-american-football",
+     "likeCount": 0,
+     "collectionCount": 0,
+     "printCount": 0,
+     "downloadCount": 0,
+     "commentCount": 0,
+     "createTime": "2026-12-01T02:29:24Z",
+     "hotScore": 0,
+     "nsfw": false,
+     "license": "BY",
+     "tags": [
+      "football",
+      "toy",
+      "mini sports",
+      "sports",
+      "mini football",
+      "mini",
+      "american football",
+      "game",
+      "table football"
+     ],
+     "isStaffPicked": false,
+     "isExclusive": false,
+     "designCreator": {
+      "uid": 860040686,
+      "name": "PawPrinter",
+      "handle": "PawPrinter"
+     }
+    },
+    {
+     "id": 3721263,
+     "title": "Toucan Clicker",
+     "slug": "toucan-clicker",
+     "likeCount": 0,
+     "collectionCount": 0,
+     "printCount": 0,
+     "downloadCount": 0,
+     "commentCount": 0,
+     "createTime": "2026-12-01T02:29:24Z",
+     "hotScore": 0,
+     "nsfw": false,
+     "license": "Standard Digital File License",
+     "tags": [
+      "toucan",
+      "Clicker",
+      "Fidget",
+      "fidget"
+     ],
+     "isStaffPicked": false,
+     "isExclusive": true,
+     "designCreator": {
+      "uid": 1611103736,
+      "name": "LusaPrints",
+      "handle": "LusaPrints"
+     }
+    },
+    {
+     "id": 3721259,
+     "title": "IU Extruder Wheel Cover For A1 Printer",
+     "slug": "iu-extruder-wheel-cover-for-a1-printer",
+     "likeCount": 0,
+     "collectionCount": 0,
+     "printCount": 0,
+     "downloadCount": 0,
+     "commentCount": 0,
+     "createTime": "2026-12-01T02:29:07Z",
+     "hotScore": 0,
+     "nsfw": false,
+     "license": "MakerWorld Exclusive License",
+     "tags": [
+      "iu",
+      "A1",
+      "Printer Accessories",
+      "Custom",
+      "college"
+     ],
+     "isStaffPicked": false,
+     "isExclusive": false,
+     "designCreator": {
+      "uid": 1474351992,
+      "name": "user_1474351992",
+      "handle": "user_1474351992"
+     }
+    },
+    {
+     "id": 3721256,
+     "title": "Kyle Larson Hoodie Pen Holder",
+     "slug": "kyle-larson-hoodie-pen-holder",
+     "likeCount": 0,
+     "collectionCount": 0,
+     "printCount": 0,
+     "downloadCount": 0,
+     "commentCount": 0,
+     "createTime": "2026-12-01T02:28:35Z",
+     "hotScore": 0,
+     "nsfw": false,
+     "license": "Standard Digital File License",
+     "tags": [
+      "desk cup",
+      "kyle larson",
+      "larson",
+      "nascar",
+      "hoodie",
+      "pen holder",
+      "pen cup",
+      "racing",
+      "cars"
+     ],
+     "isStaffPicked": false,
+     "isExclusive": true,
+     "designCreator": {
+      "uid": 2051595399,
+      "name": "RAZ 3Designs",
+      "handle": "RAZ_3Designs"
+     }
+    }
+   ],
+   "total": 10000,
+   "searchConfig": {
+    "orderBy": {
+     "design": [
+      {
+       "name": "hotScore",
+       "displayName": "Trending"
+      },
+      {
+       "name": "boosts",
+       "displayName": "Boosts"
+      },
+      {
+       "name": "newUploads",
+       "displayName": "Newest"
+      },
+      {
+       "name": "downloadCount",
+       "displayName": "Downloads"
+      },
+      {
+       "name": "likeCount",
+       "displayName": "Likes"
+      },
+      {
+       "name": "random",
+       "displayName": "Random"
+      }
+     ]
+    }
+   }
+  }
+ },
+ "page": "/3d-models",
+ "query": {
+  "orderBy": "newUploads"
+ }
+}

@@ -7,9 +7,13 @@ The store publishes two things that together make a record:
 - the price API, ``https://api.ec.nintendo.com/v1/price?country=JP&lang=ja&ids=<nsuid>,<nsuid>...``
   (regular price, sale price and the sale window of up to 50 titles).
 
-Both answer an anonymous client, and the store's robots.txt allows every page to crawlers. Prices stay in
-yen: nothing in this repository converts currency. The discount is computed from the two prices and the
-store's own label ("25%OFF") is kept beside it for comparison.
+Both answer an anonymous client, and the store's robots.txt allows every page to crawlers. Prices are recorded
+in yen as the store states them, and next to them in euros at the European Central Bank reference rate of the
+day (``exchange_rates``): every record carries the rate and its date. The discount is computed from the two
+prices and the store's own label ("25%OFF") is kept beside it for comparison.
+
+A record says nothing about the lowest price a title has ever had: this repository keeps no price history, so
+no "historic low" label is shown.
 """
 
 import json
@@ -17,6 +21,7 @@ import re
 import sys
 from typing import Any
 
+from src.etl.games.exchange_rates import current_rate, to_eur
 from src.etl.games.games_tracker_common import (
     SourceError,
     discount_pct,
@@ -28,6 +33,7 @@ from src.etl.games.games_tracker_common import (
     to_amount,
     utc_now_iso,
 )
+from src.models.price_tracker import ExchangeRate
 
 LISTING_URL = "https://store-jp.nintendo.com/list/software/"
 LISTING_PARAMS = "isSale=true&softType=TITLE&srule=most-popular"
@@ -166,11 +172,29 @@ def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]
     return stamp_records(records, "nsuid", previous, now_iso)
 
 
+def add_euros(records: list[dict[str, Any]], rate: ExchangeRate | None) -> list[dict[str, Any]]:
+    """Write next to the yen of every record its euros, and the rate and the day they come from.
+
+    Without a rate (the API is down and none was ever kept) the five fields are None: the record keeps its
+    shape, and the dashboard shows the yen alone.
+    """
+    for record in records:
+        record["base_price_eur"] = to_eur(record.get("base_price"), rate) if rate else None
+        record["sale_price_eur"] = to_eur(record.get("sale_price"), rate) if rate else None
+        record["fx_rate"] = rate.rate if rate else None
+        record["fx_rate_date"] = rate.date if rate else None
+        record["fx_rate_source"] = rate.source if rate else None
+    return records
+
+
 def main() -> None:
     """Read the store once; the exit code tells the scheduler whether the file is fresh."""
     logger.info("Starting eShop JP sales ETL")
     try:
-        records = collect(previous_records(OUTPUT_NAME), utc_now_iso())
+        now_iso = utc_now_iso()
+        records = collect(previous_records(OUTPUT_NAME), now_iso)
+        if records:  # nothing to convert, nothing to ask
+            add_euros(records, current_rate(now_iso))  # once the store was read: one rate for the whole file
     except SourceError as e:
         # A store that refused or did not answer leaves its previous file in place: a failed run, not a quiet one
         logger.error(f"eShop JP sales ETL failed: {e}")

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from src.etl.news.valencia_events.http import pause
+from src.etl.news.valencia_events.http import PageChangedError, pause
 from src.etl.news.valencia_events.sources import (
     ayuntamiento,
     escalante,
@@ -60,13 +60,24 @@ def months_now_and_next(now: datetime | None = None) -> tuple[str, str]:
 
 
 def _fetch_featured(logger: logging.Logger | None = None) -> list[dict]:
-    """Featured agenda of the current and the next month: the two requests the ETL always made."""
+    """Featured agenda of the current and the next month: the two requests the ETL always made.
+
+    A month whose page lost its cards is logged and skipped while the other
+    one answers; when neither does, the page is reported as changed.
+    """
     log = logger or logging.getLogger(__name__)
     records: list[dict] = []
+    silent: list[PageChangedError] = []
     for index, month in enumerate(months_now_and_next()):
         if index:
             pause()
-        records.extend(visitvalencia.fetch_month(month, log))
+        try:
+            records.extend(visitvalencia.fetch_month(month, log))
+        except PageChangedError as error:
+            silent.append(error)
+            log.warning(f"{error}")
+    if not records:
+        raise silent[0] if silent else PageChangedError(visitvalencia.BASE_URL + "/agenda-valencia", "standard-card or dated heading")
     return records
 
 

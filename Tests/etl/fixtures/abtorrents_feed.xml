@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>ABTorrents - Audiobooks</title>
+    <link>https://abtorrents.example/torrents.php</link>
+    <atom:link rel="self" type="application/rss+xml" href="https://abtorrents.example/rss.php?cat=14&amp;passkey=00000000000000000000000000000000"/>
+    <description>Latest uploads. Fixture of the Watchtower ETL: every entry is invented and the passkey is a row of zeros.</description>
+    <language>en-us</language>
+    <pubDate>Mon, 30 Nov 2026 09:12:00 +0000</pubDate>
+    <item>
+      <title><![CDATA[Author One - Novel One (2019) [MP3 - 64 kbps] - Narrator A]]></title>
+      <link>https://abtorrents.example/torrents.php?action=download&amp;id=4101&amp;passkey=00000000000000000000000000000000</link>
+      <guid isPermaLink="false">https://abtorrents.example/torrents.php?action=download&amp;id=4101&amp;passkey=00000000000000000000000000000000</guid>
+      <pubDate>Mon, 30 Nov 2026 09:12:00 +0000</pubDate>
+      <description><![CDATA[<b>Format:</b> MP3<br /><b>Bitrate:</b> 64 kbps<br />A novel of the sea, read in &quot;sixteen hours&quot;.]]></description>
+      <category>Audiobooks</category>
+      <enclosure url="https://abtorrents.example/torrents.php?action=download&amp;id=4101&amp;passkey=00000000000000000000000000000000" length="432432432" type="application/x-bittorrent"/>
+    </item>
+    <item>
+      <title><![CDATA[Joseph Conrad - El corazón de las tinieblas (1899) [M4B - 128 kbps]]]></title>
+      <link>https://abtorrents.example/torrents.php?action=download&amp;id=4102&amp;passkey=00000000000000000000000000000000</link>
+      <guid isPermaLink="false">https://abtorrents.example/torrents.php?action=download&amp;id=4102&amp;passkey=00000000000000000000000000000000</guid>
+      <comments>https://abtorrents.example/torrents.php?id=4102</comments>
+      <author>Joseph Conrad</author>
+      <pubDate>Sun, 29 Nov 2026 23:05:00 GMT</pubDate>
+      <description><![CDATA[Unabridged, read in Spanish. <a href="https://abtorrents.example/torrents.php?id=4102">Details</a>]]></description>
+      <category>Audiobooks</category>
+      <category>Spanish</category>
+      <enclosure url="https://abtorrents.example/torrents.php?action=download&amp;id=4102&amp;passkey=00000000000000000000000000000000" length="7516192768" type="application/x-bittorrent"/>
+    </item>
+    <item>
+      <title>Author Three - Collection Three (2021) [FLAC]</title>
+      <link>https://abtorrents.example/torrents.php?action=download&amp;id=4103&amp;passkey=00000000000000000000000000000000</link>
+      <guid isPermaLink="false">torrent-4103</guid>
+      <pubDate>Sat, 28 Nov 2026 21:40:00 -0500</pubDate>
+      <description>Three novels in lossless audio.</description>
+      <category>Audiobooks</category>
+      <enclosure url="https://abtorrents.example/torrents.php?action=download&amp;id=4103&amp;passkey=00000000000000000000000000000000" length="21474836480" type="application/x-bittorrent"/>
+    </item>
+    <item>
+      <title>Author Four - Book Four (2020) [MP3 - 128 kbps]</title>
+      <link>https://abtorrents.example/torrents.php?action=download&amp;id=4104&amp;passkey=00000000000000000000000000000000</link>
+      <guid isPermaLink="false">torrent-4104</guid>
+      <pubDate>Fri, 27 Nov 2026 08:00:00 +0000</pubDate>
+      <enclosure url="https://abtorrents.example/torrents.php?action=download&amp;id=4104&amp;passkey=00000000000000000000000000000000" length="1048576" type="application/x-bittorrent"/>
+    </item>
+    <item>
+      <link>https://abtorrents.example/torrents.php?action=download&amp;id=4105&amp;passkey=00000000000000000000000000000000</link>
+      <pubDate>Thu, 26 Nov 2026 08:00:00 +0000</pubDate>
+      <description>An entry without a title: nothing to show in a table.</description>
+    </item>
+  </channel>
+</rss>

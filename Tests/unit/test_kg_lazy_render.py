@@ -13,6 +13,10 @@ marks the open subtab in an activate store and only its controller runs, and
 the stars are plain buttons handled by assets/js/kg_state.js, because Dash
 runs a pattern-matching callback once per button inserted into the page.
 
+One table is on the page at a time (T-168): a clientside prune drops the table
+of a subtab when it is left, since every Dash answer costs the renderer a pass
+over what is mounted, and coming back builds it again where it was.
+
 Fixture-based like test_kg_card_view_toggle.py: the data loader is
 monkeypatched and the saved-items file is a temp file, so nothing reads
 data/ and nothing touches the network.
@@ -40,7 +44,8 @@ _ITEMS = [{"title": f"Post {n:02d}", "url": f"http://example.com/{n:02d}", "sour
 IDLE = (dash.no_update,) * 7
 LW_TAB = "knowledge-tab-lw"
 LW_SEARCH = "knowledge-search-lesswrong"
-POD_SEARCH = "knowledge-search-podcasts"
+# A subtab the frozen data holds nothing for (Podcasts left the garden for the Feeds tab, T-131).
+GD_SEARCH = "knowledge-search-gooddevs"
 _JS_PATH = Path(__file__).resolve().parents[2] / "src" / "web" / "dashboard" / "assets" / "js" / "kg_state.js"
 
 
@@ -166,7 +171,7 @@ def test_every_knowledge_garden_input_is_in_the_tab_before_any_table_is_built(pa
     listening = _listening_callbacks()
 
     results = tuple(f"{tab._knowledge_search_id(d)}-results.children" for d in tab.KNOWLEDGE_TAB_DEFINITIONS)
-    assert sum(1 for e in listening if any(output in e["output"] for output in results)) == len(tab.KNOWLEDGE_TAB_DEFINITIONS)
+    assert sum(1 for e in listening if any(output in e["output"] for output in results)) == len(tab.KNOWLEDGE_TAB_DEFINITIONS) + 1  # a controller per subtab, and the prune over every table (T-168)
     for entry in listening:
         assert _literal_ids(entry) <= in_page, (_literal_ids(entry) - in_page, entry["output"])
 
@@ -183,12 +188,15 @@ def test_no_knowledge_garden_callback_takes_a_pattern_id_input():
     assert pattern_inputs == []
 
 
-def test_only_the_dispatcher_listens_to_the_subtab_bar():
-    """Twelve controllers used to listen to it, so every switch ran them all."""
+def test_only_the_dispatcher_and_the_prune_listen_to_the_subtab_bar():
+    """Twelve controllers used to listen to it, so every switch ran them all (T-136). Two callbacks read it now: the dispatcher, and the prune that drops the tables of the subtabs left (T-168)."""
     listening = [e for e in _listening_callbacks() if _listens(e, tab.KG_TABS_ID, "active_tab")]
 
-    assert len(listening) == 1
-    assert all(f"{tab._knowledge_search_id(d)}-activate.data" in listening[0]["output"] for d in tab.KNOWLEDGE_TAB_DEFINITIONS)
+    assert len(listening) == 2
+    (dispatcher,) = [e for e in listening if all(f"{tab._knowledge_search_id(d)}-activate.data" in e["output"] for d in tab.KNOWLEDGE_TAB_DEFINITIONS)]
+    assert dispatcher["clientside_function"] is None and dispatcher["prevent_initial_call"] is False
+    (prune,) = [e for e in listening if e is not dispatcher]
+    assert prune["clientside_function"] and prune["prevent_initial_call"] is True
 
 
 def test_search_boxes_wait_for_a_pause_in_typing(patched_data):
@@ -242,7 +250,7 @@ def test_pending_dates_attribute_survives_serialization(patched_data):
 
 def test_subtab_without_items_carries_no_dates(patched_data):
     layout = tab.render_knowledge_garden_tab()
-    results = _by_id(layout, "knowledge-search-podcasts-results")[0]
+    results = _by_id(layout, "knowledge-search-gooddevs-results")[0]
 
     assert [n for n in _with_attribute(results, "data-kg-dates") if getattr(n, "data-kg-dates")] == []
 
@@ -263,8 +271,8 @@ def test_subtab_without_items_carries_no_dates(patched_data):
         (None, 0, None, None, None),
         (f"{LW_SEARCH}-next", None, None, None, None),
         (tab.KG_TABS_ID, None, None, None, None),
-        # Table already built: its own controls act, anything else is ignored.
-        (f"{LW_SEARCH}-activate", 1, 3, "cards", None),
+        # Table built before: opened again, it is built again where it was left (T-168); its own controls act; anything else is ignored.
+        (f"{LW_SEARCH}-activate", 1, 3, "cards", (3, "cards", False)),
         (None, 1, 3, "cards", None),
         (LW_SEARCH, 1, 3, "cards", (1, "cards", False)),  # a new search term restarts from page 1
         (f"{LW_SEARCH}-prev", 1, 3, "cards", (2, "cards", False)),
@@ -283,7 +291,7 @@ def _run_controller(monkeypatch, *, triggered=None, activated=1, page=None, view
     """Call one subtab controller as Dash would, with an explicit triggering component."""
     app = dash.Dash("test-kg-lazy")
     tab.register_knowledge_garden_callbacks(app)
-    key = next(k for k in app.callback_map if f"{search_id}-results.children" in k)
+    key = next(k for k in app.callback_map if f"{search_id}-results.children" in k and "@" not in k)  # the controller, not the prune (its output carries a duplicate mark)
     controller = app.callback_map[key]["callback"].__wrapped__
     monkeypatch.setattr(dash, "ctx", SimpleNamespace(triggered_id=triggered))
     return controller(search_term, None, None, None, None, activated, page, view)
@@ -301,7 +309,7 @@ def test_dispatcher_marks_only_the_open_subtab(active_tab):
     assert len(values) == len(tab.KNOWLEDGE_TAB_DEFINITIONS)
     marked = [tab_def["label"] for tab_def, value in zip(tab.KNOWLEDGE_TAB_DEFINITIONS, values, strict=True) if value == 1]
     assert marked == [tab_def["label"] for tab_def in tab.KNOWLEDGE_TAB_DEFINITIONS if f"knowledge-tab-{tab_def['id']}" == active_tab]
-    assert all(value == 1 or value is dash.no_update for value in values)  # the others keep their store, and their table
+    assert all(value == 1 or value is dash.no_update for value in values)  # the others keep their store: their table was dropped when they were left
 
 
 def test_dispatcher_wiring():
@@ -309,8 +317,8 @@ def test_dispatcher_wiring():
     tab.register_knowledge_garden_callbacks(app)
 
     listening = [e for e in app._callback_list if _listens(e, tab.KG_TABS_ID, "active_tab")]
-    assert len(listening) == 1
-    (entry,) = listening
+    assert len(listening) == 2  # the dispatcher, and the prune that drops the tables left (T-168)
+    (entry,) = [e for e in listening if not e["clientside_function"]]
     stores = [f"{tab._knowledge_search_id(tab_def)}-activate.data" for tab_def in tab.KNOWLEDGE_TAB_DEFINITIONS]
     assert entry["output"] == ".." + "...".join(stores) + ".."  # one store per subtab, in the order of _kg_activation
     assert entry["prevent_initial_call"] is False  # it also activates the subtab that is open when the tab first renders
@@ -329,7 +337,7 @@ def test_controller_builds_the_table_on_first_activation(patched_data, monkeypat
     assert built[0]["page"] == 1 and built[0]["view"] == "list"
     assert len(_with_attribute(content, "data-kg-date")) == PAGE
     assert (page, view, toggle) == (1, "list", tab.KG_VIEW_TOGGLE_LABELS["list"])
-    assert (info, prev_disabled, next_disabled) == (f"Showing {PAGE} of 60 · Page 1 of 2", True, False)  # the loading bar is replaced
+    assert (info, prev_disabled, next_disabled) == (f"Mostrando {PAGE} de 60 · Página 1 de 2", True, False)  # the loading bar is replaced
 
 
 def test_controller_stays_idle_until_its_subtab_is_activated(patched_data, monkeypatch):
@@ -355,15 +363,15 @@ def test_controller_of_a_built_subtab_ignores_a_trigger_that_is_not_its_own(patc
 def test_pagination_bar_follows_the_page(patched_data, monkeypatch):
     # 60 items make two pages: page 2 shows the remaining 10.
     content, page, _view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, page=1, triggered=f"{LW_SEARCH}-next")
-    assert (page, len(_with_attribute(content, "data-kg-date")), info, prev_disabled, next_disabled) == (2, 10, "Showing 10 of 60 · Page 2 of 2", False, True)
-    assert _run_controller(monkeypatch, page=2, triggered=f"{LW_SEARCH}-prev")[4:] == (f"Showing {PAGE} of 60 · Page 1 of 2", True, False)
+    assert (page, len(_with_attribute(content, "data-kg-date")), info, prev_disabled, next_disabled) == (2, 10, "Mostrando 10 de 60 · Página 2 de 2", False, True)
+    assert _run_controller(monkeypatch, page=2, triggered=f"{LW_SEARCH}-prev")[4:] == (f"Mostrando {PAGE} de 60 · Página 1 de 2", True, False)
 
 
 def test_controller_of_an_empty_subtab_shows_an_empty_bar(patched_data, monkeypatch):
-    content, page, _view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, search_id=POD_SEARCH)
+    content, page, _view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, search_id=GD_SEARCH)
 
     assert (page, info, prev_disabled, next_disabled) == (1, "Sin elementos.", True, True)
-    assert "No knowledge items available for Podcasts." in _texts(content)
+    assert "No hay datos de Good Devs todavía." in _texts(content)
 
 
 def test_controller_reports_an_error_in_place_of_the_table(patched_data, monkeypatch):
@@ -374,7 +382,7 @@ def test_controller_reports_an_error_in_place_of_the_table(patched_data, monkeyp
 
     content, page, view, toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch)
 
-    assert "Error searching: boom" in _texts(content)
+    assert "Error al buscar: boom" in _texts(content)
     assert (page, prev_disabled, next_disabled) == (1, True, True)  # no page to go to
     assert (view, toggle, info) == (dash.no_update, dash.no_update, dash.no_update)
 
@@ -392,7 +400,7 @@ def test_controller_searches_from_the_first_page(patched_data, monkeypatch):
     content, page, view, _toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, page=4, view="cards", triggered=LW_SEARCH, search_term="  post 5  ")
 
     assert (page, view) == (1, "cards")
-    assert (info, prev_disabled, next_disabled) == ("Showing 10 of 10 · Page 1 of 1", True, True)  # the bar counts the filtered items
+    assert (info, prev_disabled, next_disabled) == ("Mostrando 10 de 10 · Página 1 de 1", True, True)  # the bar counts the filtered items
     cards = _with_attribute(content, "data-kg-date")
     assert len(cards) == 10  # Post 50 … Post 59
     assert all("Post 5" in _texts(card) for card in cards)
@@ -484,13 +492,29 @@ def test_star_callback_reads_the_request_store_and_answers_in_the_outcome_elemen
     assert entry["prevent_initial_call"] is True
 
 
-def test_kg_state_js_flips_stars_through_the_request_store():
-    """The callback is only reached through the script: both must agree on the ids."""
+def test_kg_state_js_flips_stars_through_the_request_store(patched_data):
+    """The callback is only reached through the script: both must agree on the store and on the outcome element.
+
+    The outcome element is found by its class since the Feeds tab got stars of its own (T-131): its layout
+    is never in the page with the garden's and answers in an element of its own.
+    """
     js = _JS_PATH.read_text(encoding="utf-8")
 
-    assert f'"{tab.KG_SAVE_REQUEST_ID}"' in js and f'"{tab.KG_SAVE_OUTCOME_ID}"' in js
+    assert f'"{tab.KG_SAVE_REQUEST_ID}"' in js and '"wt-save-outcome"' in js
+    assert "data-kg-store" in js  # the star names a request store other than the garden's
     assert "set_props" in js and "data-kg-hash" in js and "data-kg-saved" in js
     assert "Quitar de guardados" in js and "Guardar para luego" in js  # same titles as the server renders
+    (outcome,) = _by_id(tab.render_knowledge_garden_tab(), tab.KG_SAVE_OUTCOME_ID)
+    assert outcome.hidden is True and "wt-save-outcome" in outcome.className
+
+
+def test_a_star_of_another_tab_names_its_request_store_and_origin(patched_data):
+    """The Feeds tab reuses the star: its request store goes on the star as an attribute, its origin on the record."""
+    star = tab._save_button({"url": "http://example.com/x", "title": "X"}, "feeds-save-request", "feeds")
+
+    assert getattr(star, "data-kg-store") == "feeds-save-request"
+    assert not hasattr(tab._save_button({"url": "http://example.com/y", "title": "Y"}), "data-kg-store")  # the garden's stars carry none
+    assert saved_items.SAVE_CANDIDATES[getattr(star, "data-kg-hash")]["tab"] == "feeds"
 
 
 def test_every_controller_listens_to_its_own_activate_store():
@@ -506,7 +530,9 @@ def test_every_controller_listens_to_its_own_activate_store():
         assert entry["prevent_initial_call"] is True  # idle on insertion: the dispatcher says when to build
         for output in (f"{search_id}-results.children", f"{search_id}-page.data", f"{search_id}-view.data", f"{search_id}-view-toggle.children", f"{search_id}-page-info.children", f"{search_id}-prev.disabled", f"{search_id}-next.disabled"):
             assert output in entry["output"]
-            assert sum(1 for e in app._callback_list if output in e["output"]) == 1  # single callback per output
+            writers = [e for e in app._callback_list if output in e["output"]]
+            # One callback per output; the table container has two: its controller, and the prune that drops it (T-168).
+            assert len(writers) == (2 if output == f"{search_id}-results.children" else 1), (output, writers)
 
 
 # ---------------------------------------------------------------------------
@@ -678,3 +704,35 @@ def test_build_does_not_mutate_the_cached_items(patched_data):
 
     assert patched_data["lesswrong"] == before
     assert "LessWrong" in _texts(content)  # the Source badge still names the source
+
+
+def test_coming_back_to_a_subtab_rebuilds_it_where_it_was_left(patched_data, monkeypatch):
+    """Leaving a subtab drops its table (T-168). When it comes back the dispatcher marks it again, and its controller builds the page and the view its stores kept."""
+    built = []
+    real_view = tab._knowledge_view
+    monkeypatch.setattr(tab, "_knowledge_view", lambda *args, **kwargs: built.append(kwargs) or real_view(*args, **kwargs))
+
+    content, page, view, toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch, page=2, view="cards", triggered=f"{LW_SEARCH}-activate")
+
+    assert [(call["page"], call["view"]) for call in built] == [(2, "cards")]
+    assert (page, view, toggle) == (2, "cards", tab.KG_VIEW_TOGGLE_LABELS["cards"])
+    assert len(_with_attribute(content, "data-kg-date")) == 10  # the second page of sixty
+    assert (info, prev_disabled, next_disabled) == ("Mostrando 10 de 60 · Página 2 de 2", False, True)
+
+
+def test_the_prune_drops_every_table_but_the_open_one_and_leaves_the_page_for_no_request():
+    """The prune is one clientside callback over the table container of every subtab (T-168): a switch costs the dispatcher and the controller of the subtab opened, and nothing else."""
+    app = dash.Dash("test-kg-prune")
+    tab.register_knowledge_garden_callbacks(app)
+
+    results = [f"{tab._knowledge_search_id(tab_def)}-results.children" for tab_def in tab.KNOWLEDGE_TAB_DEFINITIONS]
+    (prune,) = [e for e in app._callback_list if e["clientside_function"] and _listens(e, tab.KG_TABS_ID, "active_tab")]
+    assert prune["prevent_initial_call"] is True  # idle on insertion: the tab opens with one subtab, nothing to drop
+    assert prune["state"] == []  # it reads no table: the answer would carry them all
+    assert all(output in prune["output"] for output in results)
+    assert sum(1 for e in app._callback_list if results[0] in e["output"]) == 2  # the controller builds the table, the prune drops it
+
+    # Its function names every subtab in the order of its outputs, and keeps the open one.
+    (source,) = app._inline_scripts
+    assert json.dumps([tab._knowledge_tab_id(tab_def) for tab_def in tab.KNOWLEDGE_TAB_DEFINITIONS]) in source
+    assert "return tabId === activeTab ? window.dash_clientside.no_update : [];" in source

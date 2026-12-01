@@ -2,13 +2,14 @@
 
 Fetches Product Hunt's classic Atom feed (``/feed``, no API token needed)
 and caps it at 25 launches. Feeds the Tech Radar tab's Products column
-(T-082).
+(T-082), the public ``/api/v1/radar`` endpoint and the Product Hunt subtab of
+Shopping + Scavenging (T-132).
 
-This is deliberately separate from the legacy class-based
-``news_get_producthunt.py`` (GraphQL-with-token + RSS fallback, product-shaped
-``name``/``tagline`` schema for the News tab): the radar and the public
-``/api/v1/radar`` endpoint need the article-shaped ``title``/``link``/
-``published`` contract, and the radar source must stay keyless.
+It is the only Product Hunt ETL since 2026-11-30: the token-based
+``news_get_producthunt.py`` was removed (T-132) after months of answering
+"No products fetched" and leaving mock data in its file. The article-shaped
+``title``/``link``/``published`` contract stays: the radar reads it, and the
+source stays keyless.
 
 Usage:
     uv run python -m src.etl.news.news_get_producthunt_radar

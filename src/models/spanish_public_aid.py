@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Any
 
-from pydantic import Field, HttpUrl, field_validator
+from pydantic import BaseModel, Field, HttpUrl, computed_field, field_validator
 
 from .base import TimestampedModel
 
@@ -283,3 +283,87 @@ class AidSearchFilter(TimestampedModel):
     beneficiary_types: list[BeneficiaryType] = Field(default_factory=list, description="Filter by beneficiary type")
     closing_within_days: int | None = Field(default=None, description="Filter aids closing within X days")
     only_active: bool = Field(default=True, description="Only show active aids")
+
+
+class AidKind(str, Enum):
+    """What a portal publishes: a call open for applications or a granted subsidy."""
+
+    CALL = "convocatoria"
+    GRANT = "concesion"
+
+
+# BDNS (Base de Datos Nacional de Subvenciones) asks for this attribution when its data is reused, under the
+# legal notice below: the ETLs that read it write the attribution into their files' metadata and the dashboard
+# shows it.
+BDNS_ATTRIBUTION = "Origen de los datos: Intervención General de la Administración del Estado"
+BDNS_LEGAL_NOTICE_URL = "https://www.infosubvenciones.es/bdnstrans/GE/es/avisolegal"
+
+
+class AidTerritory(str, Enum):
+    """Territory a portal publishes for; the Ayudas tab filters by it."""
+
+    BURJASSOT = "burjassot"
+    VALENCIA = "valencia"
+    GODELLA = "godella"
+    COMUNITAT_VALENCIANA = "comunidad_valenciana"
+    ESPANA = "espana"
+
+    @property
+    def label(self) -> str:
+        """Spanish label shown in the dashboard."""
+        return _TERRITORY_LABELS[self]
+
+
+_TERRITORY_LABELS = {
+    AidTerritory.BURJASSOT: "Burjassot",
+    AidTerritory.VALENCIA: "València",
+    AidTerritory.GODELLA: "Godella",
+    AidTerritory.COMUNITAT_VALENCIANA: "Comunitat Valenciana",
+    AidTerritory.ESPANA: "España",
+}
+
+
+class PortalAidModel(BaseModel):
+    """One call or grant exactly as a public portal publishes it (a row of the Ayudas tab).
+
+    Every field the portal does not publish stays ``None``/empty; nothing is inferred.
+    """
+
+    id: str = Field(description="Stable id across runs, '<portal>:<id the portal gives>'")
+    kind: AidKind = Field(description="Convocatoria (call) or concesión (granted subsidy)")
+    territory: AidTerritory = Field(description="Territory the publishing portal belongs to")
+    title: str = Field(description="Title of the call, or of the call the grant belongs to")
+    source_name: str = Field(description="Portal of origin, as shown in the tab")
+    url: str | None = Field(default=None, description="Official page of the record")
+    bdns_id: str | None = Field(default=None, description="BDNS convocatoria number, when the record has one")
+    status: str | None = Field(default=None, description="Status as published (Abierta, Cerrada, En tramitación, Plazo ABIERTO…)")
+    open_for_applications: bool | None = Field(default=None, description="Whether applications can be made; None means the source does not say")
+    open_ended: bool | None = Field(default=None, description="BDNS abierto: the call has no closing date; None outside BDNS")
+    registered_date: date | None = Field(default=None, description="Registration date at the source")
+    opening_date: date | None = Field(default=None, description="Application period start")
+    deadline_date: date | None = Field(default=None, description="Application deadline")
+    concession_date: date | None = Field(default=None, description="Date the grant was conceded")
+    amount: float | None = Field(default=None, description="Euros: total budget of a call, granted amount of a grant")
+    amount_paid: float | None = Field(default=None, description="Euros already paid, when published")
+    currency: str = Field(default="EUR", description="ISO currency code")
+    beneficiary: str | None = Field(default=None, description="Beneficiary name as published")
+    beneficiary_id: str | None = Field(default=None, description="CIF or masked NIF exactly as published")
+    organizing_body: str | None = Field(default=None, description="Convocating or granting body")
+    region: str | None = Field(default=None, description="Territory hint of the record (región de impacto, municipio…)")
+    summary: str | None = Field(default=None, description="Short description or purpose, when published")
+
+    @property
+    def reference_date(self) -> date | None:
+        """Date the tab shows: the concession date for grants, the deadline (or registration) for calls."""
+        if self.kind is AidKind.GRANT:
+            return self.concession_date
+        return self.deadline_date or self.registered_date
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def published_date(self) -> date | None:
+        """When the record entered its source: the concession for a grant, the registration for a call.
+
+        A deadline lies ahead and cannot age, so this is the date the freshness watcher judges a file by.
+        """
+        return self.concession_date or self.registered_date

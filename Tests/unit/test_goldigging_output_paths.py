@@ -166,17 +166,17 @@ def test_epic_free_games_writes_canonical_only(tmp_path, monkeypatch):
 
 def test_rss_aggregator_writes_canonical_only(tmp_path, monkeypatch):
     monkeypatch.setattr(rss_etl, "get_project_root", lambda: str(tmp_path))
-    monkeypatch.setattr(rss_etl, "fetch_rss_entries", lambda url: [{"title": "Entry", "link": "https://nyaa.si/t/1", "published": "2026-08-28T00:00:00+00:00", "summary": "s"}])
+    monkeypatch.setattr(rss_etl, "fetch_rss_entries", lambda url: [{"title": "Entry", "link": "https://example.com/t/1", "published": "2026-08-28T00:00:00+00:00", "summary": "s"}])
 
-    rss_etl.process_category("anime", {"nyaa": {"type": "rss", "url": "https://nyaa.si/?page=rss"}})
+    rss_etl.process_category("courses", {"ipt": {"type": "rss", "url": "https://example.com/t.rss"}})
 
     out_dir = tmp_path / "data" / "goldigging_scavenging" / "output"
-    aggregated = out_dir / "anime_rss_entries.json"
+    aggregated = out_dir / "courses_rss_entries.json"
     assert aggregated.is_file()
-    assert (out_dir / "anime_rss_entries.csv").is_file()
+    assert (out_dir / "courses_rss_entries.csv").is_file()
     records = json.loads(aggregated.read_text(encoding="utf-8"))
-    assert records[0]["category"] == "anime"
-    assert records[0]["source"] == "nyaa"
+    assert records[0]["category"] == "courses"
+    assert records[0]["source"] == "ipt"
     # Per-source debug output also lives under the canonical dir now.
-    assert (out_dir / "anime" / "nyaa_entries.json").is_file()
+    assert (out_dir / "courses" / "ipt_entries.json").is_file()
     assert not (tmp_path / "data" / "scavenging").exists()

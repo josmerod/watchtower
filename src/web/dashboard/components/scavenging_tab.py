@@ -1,12 +1,19 @@
-"""Scavenging Tab Component for Watchtower Dashboard
+"""Shopping + Scavenging Tab Component for Watchtower Dashboard
 Improved with premium table layout, clickable links, and search functionality.
 
 Sources are config-driven via SCAVENGING_SOURCES (mirroring the News tab
 pattern): each entry declares the canonical output file written by its
 goldigging ETL, plus a deprecated legacy fallback under data/scavenging/ so
 historical server data keeps rendering until each ETL's next run refreshes
-the canonical file. An entry that carries a ``paused`` note keeps its subtab
-and shows the note instead of records (T-157).
+the canonical file. Epic free reads the free games of the week through the
+JSON API of Free To Keep, the route that answers a client without a browser
+(T-157).
+
+Since T-148 (2026-11-30) the tab is «Shopping + Scavenging»: what used to be
+the Deals tab of its own (Lifetimo) is a subtab here, and so is Product Hunt,
+which reads the keyless front-page feed the Tech Radar also reads (T-132).
+The ETL that used to feed the Product Hunt subtab of the Knowledge Garden
+never produced a record without a token and left the cycle with it.
 
 The layout is a shell per source and each subtab is built when it is opened
 (T-170). The layout used to carry the first page of every source and every
@@ -16,6 +23,7 @@ the controller of that subtab reads its file and builds its page, and nothing
 is sent again when it is opened a second time.
 """
 
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -100,19 +108,46 @@ def _adapt_gumroad_product(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_LIFETIMO_TAGS_SHOWN = 3
+_PRODUCT_HUNT_TOPICS_SHOWN = 3
+
+
+def _adapt_lifetimo_deal(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a Lifetimo deal for display: its description as the summary, its first tags as the type."""
+    if "deal_id" not in item:
+        return item
+    tags = [str(tag) for tag in (item.get("categories") or []) if isinstance(tag, str) and tag.strip()]
+    return {
+        "title": item.get("title", ""),
+        "link": str(item.get("url") or ""),
+        "published": _iso(item.get("published_at")),
+        "summary": item.get("description") or "",
+        "category": ", ".join(tags[:_LIFETIMO_TAGS_SHOWN]) + ("…" if len(tags) > _LIFETIMO_TAGS_SHOWN else ""),
+        "source": item.get("source", "lifetimo"),
+        "deal_type": "Lifetime deal",
+    }
+
+
+def _adapt_product_hunt(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a launch of the keyless Product Hunt feed: a readable source and its topics as the type."""
+    if item.get("platform") != "product_hunt":
+        return item
+    topics = [str(tag) for tag in (item.get("categories") or []) if isinstance(tag, str) and tag.strip()]
+    return {
+        "title": item.get("title", ""),
+        "link": str(item.get("link") or item.get("url") or ""),
+        "published": _iso(item.get("published")),
+        "summary": item.get("summary") or "",
+        "category": ", ".join(topics[:_PRODUCT_HUNT_TOPICS_SHOWN]) + ("…" if len(topics) > _PRODUCT_HUNT_TOPICS_SHOWN else ""),
+        "source": "Product Hunt",
+        "deal_type": "Launch",
+    }
+
+
 # Canonical path first; the data/scavenging/ entry is the deprecated legacy
 # fallback (T-067, 2026-08) kept only so historical server files keep
 # rendering until each ETL's next run writes its canonical output.
 SCAVENGING_SOURCES: list[dict[str, Any]] = [
-    {
-        "key": "anime",
-        "label": "Anime",
-        "category": "anime",
-        "paths": [
-            get_data_path("goldigging_scavenging", "output", "anime_rss_entries.json"),
-            get_data_path("scavenging", "anime_rss_entries.json"),  # deprecated fallback
-        ],
-    },
     {
         "key": "audiobooks",
         "label": "Audiobooks",
@@ -121,6 +156,17 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
             get_data_path("goldigging_scavenging", "output", "audiobooks_rss_entries.json"),
             get_data_path("scavenging", "audiobooks_rss_entries.json"),  # deprecated fallback
         ],
+    },
+    {
+        # The key sorts right after audiobooks, so the feed sits next to it and Audible stays the subtab in view when
+        # the tab opens. Its ETL writes nothing without ABTORRENTS_RSS_URL, so without the variable there is no subtab (T-135).
+        # A tracker tells its torrents apart in the query string of their links (?id=), which the shared loader drops
+        # when it tells records apart: read without that step, or the subtab shows one torrent.
+        "key": "audiobooks_abtorrents",
+        "label": "ABTorrents",
+        "category": "abtorrents",
+        "dedupe": False,
+        "paths": [get_data_path("goldigging_scavenging", "output", "abtorrents_rss_entries.json")],
     },
     {
         "key": "courses",
@@ -173,26 +219,31 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
         "key": "epic_free",
         "label": "Epic free",
         "category": "epic_free",
-        # Its ETL left the orchestrator on 2026-08-19, so what it collected only gets older (T-157).
-        "paused": "Paused since 2026-08-19: the free-games ETL that fed this subtab no longer runs, so its last records are not shown.",
+        # The offers of the week through Free To Keep's JSON API: Epic's own storefront answers a bot challenge (T-157).
         "paths": [
             get_data_path("epic_free_games", "output", "epic_free_games_latest.json"),
             get_data_path("scavenging", "epic_free_games.json"),  # deprecated fallback
         ],
     },
+    {
+        # Was the Deals tab of its own until T-148 (2026-11-30).
+        "key": "lifetimo",
+        "label": "Lifetimo",
+        "category": "lifetimo",
+        "adapter": _adapt_lifetimo_deal,
+        "paths": [get_data_path("deals", "lifetimo_deals.json")],
+    },
+    {
+        # The keyless front-page feed, the file the Tech Radar reads too (T-132).
+        "key": "product_hunt",
+        "label": "Product Hunt",
+        "category": "product_hunt",
+        "adapter": _adapt_product_hunt,
+        "paths": [get_data_path("news", "producthunt_radar_latest.json")],
+    },
 ]
 
 # --- Data Loading ---
-
-
-def _live_sources() -> list[dict[str, Any]]:
-    """The configured sources that are not paused."""
-    return [source for source in SCAVENGING_SOURCES if not source.get("paused")]
-
-
-def _paused_sources() -> list[dict[str, Any]]:
-    """The configured sources that are paused, each with the note its subtab shows."""
-    return [source for source in SCAVENGING_SOURCES if source.get("paused")]
 
 
 def _resolve_source_file(source: dict[str, Any]) -> Path | None:
@@ -204,11 +255,26 @@ def _resolve_source_file(source: dict[str, Any]) -> Path | None:
     return None
 
 
+def _read_records(path: Path) -> list[dict[str, Any]]:
+    """The records of a file as they were written, duplicates included, for a source marked ``dedupe: False``.
+
+    The shared loader tells records apart by their link without its query string. That is right for a news feed
+    and wrong for a tracker, whose links differ only by ``?id=``: there it keeps one record out of a hundred.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if isinstance(data, dict):
+        data = next((data[key] for key in ("articles", "items", "models") if isinstance(data.get(key), list)), None)
+    return [record for record in data if isinstance(record, dict)] if isinstance(data, list) else []
+
+
 def discover_categories() -> dict[str, Path]:
-    """Return a mapping of category key -> resolved JSON path, for the sources that are not paused."""
+    """Return a mapping of category key -> resolved JSON path, for the sources that have a file."""
     try:
         categories: dict[str, Path] = {}
-        for source in _live_sources():
+        for source in SCAVENGING_SOURCES:
             resolved = _resolve_source_file(source)
             if resolved is not None:
                 categories[source["key"]] = resolved
@@ -221,8 +287,8 @@ def discover_categories() -> dict[str, Path]:
 
 
 def get_scavenging_data(category_key: str) -> list[dict[str, Any]]:
-    """Load data for a specific category, normalized for display; a paused source has none."""
-    source = next((s for s in _live_sources() if s["key"] == category_key), None)
+    """Load data for a specific category, normalized for display."""
+    source = next((s for s in SCAVENGING_SOURCES if s["key"] == category_key), None)
     if source is None:
         return []
 
@@ -230,7 +296,7 @@ def get_scavenging_data(category_key: str) -> list[dict[str, Any]]:
     if resolved is None:
         return []
 
-    records = load_data_from_file(str(resolved))
+    records = _read_records(resolved) if source.get("dedupe") is False else load_data_from_file(str(resolved))
     adapter = source.get("adapter")
     if adapter is not None:
         records = [adapter(record) for record in records]
@@ -248,7 +314,7 @@ MAX_ITEMS_PER_TAB = 100  # rows per page: the rest is reached with Prev / Next
 SEARCHABLE_FIELDS = ["title", "summary", "source", "seller", "deal_type", "category"]
 SCAVENGING_SEARCH_DEBOUNCE_MS = 400  # the search runs on the server now: wait for a pause in typing
 TABS_ID = "scavenging-main-tabs"
-LOADING = "Loading…"
+LOADING = "Cargando…"
 RESULTS_STYLE = {"maxHeight": "800px", "overflowY": "auto"}
 
 
@@ -268,21 +334,21 @@ def create_scavenging_table(items, search_term: str = ""):
     """
     columns = [
         {
-            "header": "Title / Resource",
+            "header": "Título / Recurso",
             "cell": lambda item: title_cell(
                 item,
                 search_term,
                 title_fields=("title",),
                 url_fields=("link", "url"),
-                subtitle=f"Source: {item['source']}" if item.get("source") else None,
+                subtitle=f"Fuente: {item['source']}" if item.get("source") else None,
             ),
         },
-        {"header": "Details", "cell": lambda item: _details_cell(item, search_term)},
-        {"header": "Price/Type", "cell": _scavenging_price_badges},
+        {"header": "Detalles", "cell": lambda item: _details_cell(item, search_term)},
+        {"header": "Precio/Tipo", "cell": _scavenging_price_badges},
         # The date of the entry: when an Audible release or a bundle launched, not the day it was read.
-        {"header": "Date", "cell": lambda item: str(format_article_date_shared(item)), "td_kwargs": {"className": "text-nowrap font-monospace small"}},
+        {"header": "Fecha", "cell": lambda item: str(format_article_date_shared(item)), "td_kwargs": {"className": "text-nowrap font-monospace small"}},
     ]
-    return render_items_table(items, columns, empty_message="No entries found matching your criteria.", wrap_scroll=False)
+    return render_items_table(items, columns, empty_message="No hay entradas que coincidan con tu búsqueda.", wrap_scroll=False)
 
 
 def _details_cell(item: dict[str, Any], search_term: str) -> html.Div:
@@ -354,7 +420,7 @@ def _shell(source: dict[str, Any]) -> html.Div:
         [
             dbc.Row(
                 dbc.Col(
-                    create_search_input(input_id=search_id, placeholder=f"Search in {source['label']}...", clear_button=True, debounce=SCAVENGING_SEARCH_DEBOUNCE_MS),
+                    create_search_input(input_id=search_id, placeholder=f"Buscar en {source['label']}…", clear_button=True, debounce=SCAVENGING_SEARCH_DEBOUNCE_MS),
                     width=True,
                 ),
                 className="mb-3 mt-3",
@@ -368,32 +434,27 @@ def _shell(source: dict[str, Any]) -> html.Div:
 
 
 def _activate_stores() -> html.Div:
-    """The store the dispatcher marks, for every live source whether or not its subtab is on the page.
+    """The store the dispatcher marks, for every source whether or not its subtab is on the page.
 
     Dash refuses to run a callback while any of its Outputs is missing from the page. With only the stores of the
     subtabs rendered, the dispatcher never ran where a source had no file yet, and no subtab was built at all.
     """
-    return html.Div([dcc.Store(id=f"{_search_id(source['key'])}-activate", data=0) for source in _live_sources()], hidden=True)
+    return html.Div([dcc.Store(id=f"{_search_id(source['key'])}-activate", data=0) for source in SCAVENGING_SOURCES], hidden=True)
 
 
 def render_scavenging_tab() -> html.Div:
-    """Render the main Scavenging tab layout: one shell per source, in key order, the first one open."""
-    live = {source["key"]: source for source in _live_sources() if _resolve_source_file(source) is not None}
-    if not live:
-        return dbc.Alert("No scavenging data found. Please run the ETL processes.", color="warning", className="m-4")
+    """Render the Shopping + Scavenging tab layout: one shell per source, in key order, the first one open."""
+    with_a_file = {source["key"]: source for source in SCAVENGING_SOURCES if _resolve_source_file(source) is not None}
+    if not with_a_file:
+        # The title stays: a tab that is only an alert reads as a broken page.
+        return html.Div([html.H3("🛒 Shopping + Scavenging", className="mb-4"), dbc.Alert("No hay datos de ofertas todavía. Ejecuta los ETL.", color="warning")], className="p-4")
 
-    entries = {**live, **{source["key"]: source for source in _paused_sources()}}
-    subtabs = []
-    for key in sorted(entries):
-        source = entries[key]
-        note = source.get("paused")
-        content = dbc.Alert(note, color="secondary", className="m-3") if note else _shell(source)
-        subtabs.append(dbc.Tab(label=source["label"], tab_id=_tab_id(key), children=content))
+    subtabs = [dbc.Tab(label=source["label"], tab_id=_tab_id(key), children=_shell(source)) for key, source in sorted(with_a_file.items())]
 
     return html.Div(
         [
-            html.H3("⛏️ Project Scavenging", className="mb-4"),
-            html.P("Automated monitoring of free resources, audiobooks, and deal alerts.", className="text-muted"),
+            html.H3("🛒 Shopping + Scavenging", className="mb-4"),
+            html.P("Recursos gratuitos, audiolibros, lanzamientos y ofertas, vigilados automáticamente.", className="text-muted"),
             dbc.Tabs(id=TABS_ID, children=subtabs, active_tab=subtabs[0].tab_id),
             _activate_stores(),
         ],
@@ -407,11 +468,11 @@ IDLE = (dash.no_update, dash.no_update, dash.no_update)  # what a controller ans
 def _scavenging_activation(active_tab: Any, marked: tuple[Any, ...] = ()) -> tuple[Any, ...]:
     """What the dispatcher writes to the activate stores: 1 for the subtab just opened, no_update for the others.
 
-    ``marked`` holds what those stores hold already, in the order of the live sources. A subtab opened again is
+    ``marked`` holds what those stores hold already, in the order of the sources. A subtab opened again is
     left alone, so its controller is not woken for a page it already built.
     """
     activation = []
-    for position, source in enumerate(_live_sources()):
+    for position, source in enumerate(SCAVENGING_SOURCES):
         opening = _tab_id(source["key"]) == active_tab
         already = position < len(marked) and bool(marked[position])
         activation.append(1 if opening and not already else dash.no_update)
@@ -434,15 +495,15 @@ def _scavenging_trigger(triggered_id: Any, activated: Any, current_page: int | N
 
 
 def register_scavenging_callbacks(app) -> None:
-    """Register the subtab dispatcher, one controller per live source, and the clear buttons.
+    """Register the subtab dispatcher, one controller per source, and the clear buttons.
 
-    One controller per live source, registered whether or not its file exists yet: a subtab whose data shows up
-    after startup would otherwise have no search. A paused source gets none: its subtab only shows its note.
+    One controller per source, registered whether or not its file exists yet: a subtab whose data shows up
+    after startup would otherwise have no search.
     """
-    live = _live_sources()
-    if not live:
+    sources = SCAVENGING_SOURCES
+    if not sources:
         return
-    stores = [f"{_search_id(source['key'])}-activate" for source in live]
+    stores = [f"{_search_id(source['key'])}-activate" for source in sources]
 
     @app.callback(
         [Output(store, "data") for store in stores],
@@ -455,7 +516,7 @@ def register_scavenging_callbacks(app) -> None:
         """Mark the subtab the bar now shows, unless its store is marked already."""
         return _scavenging_activation(active_tab, marked)
 
-    for source in live:
+    for source in sources:
         key = source["key"]
         search_id = _search_id(key)
 
@@ -483,7 +544,7 @@ def register_scavenging_callbacks(app) -> None:
                 return _scavenging_page(records, search_term, trigger, current_page, search_id)
             except Exception as e:  # broad by design: the page must answer even when a record cannot be rendered
                 logger.error(f"Error updating scavenging results for {search_id}: {e}")
-                return dbc.Alert(f"Error updating results: {e}", color="danger"), dash.no_update, dash.no_update
+                return dbc.Alert(f"Error al actualizar los resultados: {e}", color="danger"), dash.no_update, dash.no_update
 
         @app.callback(
             Output(search_id, "value", allow_duplicate=True),
@@ -499,7 +560,7 @@ def register_scavenging_callbacks(app) -> None:
 def _scavenging_page(records: list[dict[str, Any]] | None, search_term: str | None, triggered_id: Any, current_page: int | None, search_id: str) -> tuple[Any, Any, Any]:
     """What one subtab shows after a trigger: the page of rows, its pager and the page number."""
     if not records:
-        return dbc.Alert("No data loaded.", color="info"), _pager(search_id, 1, 0), 1
+        return dbc.Alert("Sin datos.", color="info"), _pager(search_id, 1, 0), 1
 
     term = (search_term or "").strip()
     shown = filter_content(term, records, SEARCHABLE_FIELDS) if term else records
@@ -509,5 +570,5 @@ def _scavenging_page(records: list[dict[str, Any]] | None, search_term: str | No
 
     body = create_scavenging_table(page_items, search_term=term)
     if term:
-        body = html.Div([dbc.Alert(f"⛏️ Found {len(shown)} items matching '{term}'", color="success", className="mb-3"), body])
+        body = html.Div([dbc.Alert(f"⛏️ {len(shown)} resultados para «{term}»", color="success", className="mb-3"), body])
     return body, _pager(search_id, page, len(shown)), page

@@ -17,6 +17,7 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_bensbites.py",
     "src/etl/news/news_get_futuretools.py",
     "src/etl/news/news_get_genai_medium.py",
+    "src/etl/news/news_get_medium.py",  # Medium, technology + programming tags — feeds the "Medium" subtab of Feeds
     "src/etl/news/news_get_gooddevs.py",
     "src/etl/news/news_get_selfhosted.py",
     "src/etl/news/news_get_verge_ai.py",  # The Verge AI feed — feeds Tech Radar tab
@@ -32,7 +33,6 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_ycombinator.py",
     "src/etl/news/news_get_hackernews_ask.py",
     "src/etl/news/news_get_uneed.py",
-    "src/etl/news/news_get_producthunt.py",  # Was orphan — not in ETL_SCRIPTS, causing stale Product Hunt data
     "src/etl/news/news_get_devto.py",  # Dev.to public API — feeds Knowledge Garden "Dev.to" subtab
     "src/etl/news/news_get_tldr.py",  # tldr.tech newsletters (Tech/AI/Data) — feeds News tab
     "src/etl/news/news_get_infoq.py",  # InfoQ feed — feeds Tech Radar tab
@@ -58,6 +58,7 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_valencia_local.py",  # 20minutos CV, Metro Valencia
     # Reddit
     "src/etl/news/reddit_unified_etl.py",
+    "src/etl/news/xteink_firmware_etl.py",  # Duet, VCodex and BookFusion Ink releases — Knowledge Garden "XTeink" subtab (T-133)
     # Deals
     "src/etl/deals/lifetimo_etl.py",
     # Goldigging
@@ -65,14 +66,13 @@ ETL_SCRIPTS = [
     "src/etl/goldigging/goldigging_pluralsight_courses.py",
     "src/etl/goldigging/goldigging_youtube_posts.py",
     "src/etl/goldigging/goldigging_scavenging_etl.py",
+    "src/etl/goldigging/abtorrents_etl.py",  # ABTorrents audiobooks feed; skips while ABTORRENTS_RSS_URL is unset (T-135)
     "src/etl/goldigging/goldigging_deeplearningai_courses.py",
     "src/etl/goldigging/gumroad_scraper_etl.py",
     "src/etl/goldigging/audible_releases_etl.py",
     "src/etl/goldigging/viajeros_piratas_etl.py",
     "src/etl/goldigging/humble_books_etl.py",
-    # BLOCKED: Epic's storefront API host (store-site.ak.epicgames.com) returns NXDOMAIN
-    # globally and the HTML page is bot-protected. ETL kept for when an endpoint returns.
-    # "src/etl/goldigging/epic_free_games_etl.py",
+    "src/etl/goldigging/epic_free_games_etl.py",  # Epic's free games of the week through Free To Keep's JSON API: Epic's own storefront answers a bot challenge (T-157)
     # Arxiv
     "src/etl/arxiv/arxiv_etl.py",
     "src/etl/arxiv/hf_daily_papers_etl.py",  # HF trending papers — PWC successor (old ETL deleted: API dead, 0 consumers)
@@ -105,20 +105,26 @@ ETL_SCRIPTS = [
     "src/etl/games/games_get_deals.py",
     "src/etl/games/games_get_humblebundles.py",
     "src/etl/games/games_get_itchio_trending.py",
-    "src/etl/games/games_get_gog_rss.py",
     "src/etl/games/games_get_isthereanydeal_api.py",
-    "src/etl/games/games_get_metacritic_rss.py",
     "src/etl/games/games_get_eshop_jp.py",
     "src/etl/games/games_get_key_shops.py",
+    "src/etl/games/games_get_fanatical.py",  # feeds the Key Shops tracker; skips itself without FANATICAL_API_KEY (T-225)
     "src/etl/games/games_get_gift_cards.py",
     # Entertainment
     "src/etl/cinema/cinema_sessions_etl.py",  # Cine Tívoli, Babel, Filmoteca, FilmAffinity — feeds dashboard Cine tab (T-151)
     # Ecommerce: shoppy_etl.py removed (T-110) — it was a mock stub with no
     # __main__ that registered fake "Placeholder" data every cycle. The
     # shoppy.gg product models live on in src/models/ecommerce.py.
-    # Spanish Public Aid
-    "src/etl/spanish_public_aid/spanish_public_aid_etl.py",
-    "src/etl/spanish_public_aid/bdns_convocatorias_etl.py",  # BDNS API: fechas/cuantías reales (T-076)
+    # Spanish Public Aid (T-142): one keyless ETL per portal, each writing its own file under
+    # data/spanish_public_aid/output/ for the «Ayudas Públicas» tab and /api/v1/spanish-aid.
+    # BDNS answers slowly: the four ETLs that read it space their requests about a second apart.
+    "src/etl/spanish_public_aid/spanish_public_aid_etl.py",  # LABORA · calls with ABIERTO/CERRADO (the only source no portal covers)
+    "src/etl/spanish_public_aid/bdns_convocatorias_etl.py",  # España · newest state calls (BDNS API, T-076)
+    "src/etl/spanish_public_aid/bdns_concesiones_etl.py",  # España · newest state grants (BDNS API)
+    "src/etl/spanish_public_aid/gva_subvenciones_etl.py",  # Comunitat Valenciana · GVA Oberta grants (T-216)
+    "src/etl/spanish_public_aid/valencia_ayudas_etl.py",  # València · portal «en tramitación» + BDNS L462508
+    "src/etl/spanish_public_aid/godella_ayudas_etl.py",  # Godella · transparency portal API (calls + grants)
+    "src/etl/spanish_public_aid/burjassot_ayudas_etl.py",  # Burjassot · BDNS organ L01460787
     # 4chan
     "src/etl/fourchan/fourchan_generals_etl.py",
     # Expanded Phase 1. newsapi_etl.py and hashnode_etl.py are left out: neither
@@ -139,6 +145,8 @@ ETL_SCRIPTS = [
     # Knowledge Garden
     "src/etl/substack/substack_etl.py",
     "src/etl/github/trendshift_etl.py",  # T-134: trendshift.io daily ranking, one record per repository
+    "src/etl/stl/printables_etl.py",  # T-152: Printables, most popular and newest models — Garden "Impresión 3D"
+    "src/etl/stl/makerworld_etl.py",  # T-152: MakerWorld, most popular and newest models — Garden "Impresión 3D"
     # Benchmarks
     "src/etl/benchmarks/artificial_analysis_etl.py",
     "src/etl/benchmarks/bridgebench_etl.py",
@@ -227,6 +235,32 @@ def run_script(script_path):
 def _is_excluded(script_path: str, exclude: list[str]) -> bool:
     """Whether ``--exclude`` names this script: by basename or by path substring."""
     return any(exc and (exc in script_path or exc == os.path.basename(script_path)) for exc in exclude)
+
+
+def report_empty_runs(cycle_start: datetime) -> list[tuple[str, int]]:
+    """Name in the cycle log the runs that ended after ``cycle_start`` without records and did not fail (T-214).
+
+    Every ``BaseETL`` script leaves the summary of its last run under ``data/<name>/output/``. A
+    run that ends with no record and no error exits 0 until the third in a row, so the first two
+    would leave no trace in this log. Read-only. A summary from an earlier cycle is not reported:
+    a script that the circuit breaker skipped writes none.
+
+    Returns:
+        The sources and their streak, by name.
+    """
+    empty: list[tuple[str, int]] = []
+    for summary_path in sorted(Path("data").glob("*/output/run_summary_latest.json")):
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            ended = datetime.fromisoformat(summary["end_time"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if summary.get("status") == "empty" and ended >= cycle_start:
+            streak = summary.get("empty_streak")
+            empty.append((str(summary.get("etl_name") or summary_path.parts[-3]), streak if isinstance(streak, int) else 0))
+    if empty:
+        print(f"[{datetime.now()}] No records this cycle (a third empty run in a row counts as failed): " + ", ".join(f"{name} ({streak})" for name, streak in empty))
+    return empty
 
 
 def run_freshness_watcher(exclude: list[str]) -> bool | None:
@@ -333,6 +367,7 @@ def main():
     print(f"Found {len(ETL_SCRIPTS)} ETL scripts to run, plus the data-freshness watcher after the pool.")
 
     start_time = time.time()
+    cycle_started = datetime.utcnow()  # the run summaries stamp their end in UTC
     success_count = 0
     fail_count = 0
 
@@ -357,6 +392,10 @@ def main():
                 success_count += 1
             else:
                 fail_count += 1
+
+    # T-214: the runs without records that have not reached the streak that fails them are said
+    # here, so a source going quiet is read in this log from its first cycle and not from the third.
+    report_empty_runs(cycle_started)
 
     # The watcher counts in the summary: "Successful: N" is every script of the
     # cycle, not only the ones that ran in the pool.

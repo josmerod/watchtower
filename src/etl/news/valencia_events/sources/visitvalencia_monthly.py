@@ -22,7 +22,7 @@ from bs4 import BeautifulSoup, Tag
 
 from src.etl.news.valencia_events.dates import parse_written_range
 from src.etl.news.valencia_events.dom import absolute_url, text_of
-from src.etl.news.valencia_events.http import fetch_page, pause
+from src.etl.news.valencia_events.http import fetch_page, or_page_changed, pause
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
 
 BASE_URL = "https://www.visitvalencia.com"
@@ -108,7 +108,11 @@ def collect(pages: Iterable[bytes]) -> list[dict[str, Any]]:
 
 
 def fetch(months: Iterable[str], logger: logging.Logger | None = None) -> list[dict[str, Any]]:
-    """Fetch the agenda of each month (pausing between requests) and return its events."""
+    """Fetch the agenda of each month (pausing between requests) and return its events.
+
+    Raises:
+        PageChangedError: No month page showed a card: both changed, or both list nothing.
+    """
     log = logger or logging.getLogger(__name__)
     pages: list[bytes] = []
     for index, month in enumerate(months):
@@ -118,5 +122,6 @@ def fetch(months: Iterable[str], logger: logging.Logger | None = None) -> list[d
         log.info(f"Fetching monthly agenda from {url}")
         pages.append(fetch_page(url))
     records = collect(pages)
+    or_page_changed(records, AGENDA_URL, "div.card--event")
     log.info(f"Retrieved {len(records)} events from the visitvalencia.com monthly agenda")
     return records

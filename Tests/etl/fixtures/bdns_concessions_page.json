@@ -1,0 +1,93 @@
+{
+  "content": [
+    {
+      "id": 160233425,
+      "codConcesion": "SB160233425",
+      "fechaConcesion": "2026-11-30",
+      "beneficiario": "P2309400F AYUNTAMIENTO DE VILCHES",
+      "instrumento": "SUBVENCIÓN y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN ",
+      "importe": 7765.97,
+      "ayudaEquivalente": 7765.97,
+      "urlBR": "https://www.dipujaen.es/export/files/transparencia/presupuesto2026/presupuestos2026.html",
+      "tieneProyecto": false,
+      "numeroConvocatoria": "943796",
+      "idConvocatoria": 1145357,
+      "convocatoria": "CONCESION DIRECTA DE SUBVENCIONES A LOS AYUNTAMIENTOS Y ENTIDADES LOCALES AUTÓNOMAS PARA LA DINAMIZACIÓN DEL CENTRO DE LA RED 'PUNTOS VUELA'",
+      "descripcionCooficial": null,
+      "nivel1": "LOCAL",
+      "nivel2": "DIPUTACIÓN PROV. DE JAÉN",
+      "nivel3": "DIPUTACIÓN PROVINCIAL DE JAÉN",
+      "codigoInvente": null,
+      "idPersona": 5950999,
+      "fechaAlta": "2026-11-30"
+    },
+    {
+      "id": 160233424,
+      "codConcesion": "SB160233424",
+      "fechaConcesion": "2026-11-30",
+      "beneficiario": "P2309300H AYUNTAMIENTO DE VALDEPEÑAS DE JAEN",
+      "instrumento": "SUBVENCIÓN y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN ",
+      "importe": 7765.97,
+      "ayudaEquivalente": 7765.97,
+      "urlBR": "https://www.dipujaen.es/export/files/transparencia/presupuesto2026/presupuestos2026.html",
+      "tieneProyecto": false,
+      "numeroConvocatoria": "943796",
+      "idConvocatoria": 1145357,
+      "convocatoria": "CONCESION DIRECTA DE SUBVENCIONES A LOS AYUNTAMIENTOS Y ENTIDADES LOCALES AUTÓNOMAS PARA LA DINAMIZACIÓN DEL CENTRO DE LA RED 'PUNTOS VUELA'",
+      "descripcionCooficial": null,
+      "nivel1": "LOCAL",
+      "nivel2": "DIPUTACIÓN PROV. DE JAÉN",
+      "nivel3": "DIPUTACIÓN PROVINCIAL DE JAÉN",
+      "codigoInvente": null,
+      "idPersona": 5950998,
+      "fechaAlta": "2026-11-30"
+    },
+    {
+      "id": 160233423,
+      "codConcesion": "SB160233423",
+      "fechaConcesion": "2026-11-30",
+      "beneficiario": "P2309000D AYUNTAMIENTO DE TORRES",
+      "instrumento": "SUBVENCIÓN y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN ",
+      "importe": 7765.97,
+      "ayudaEquivalente": 7765.97,
+      "urlBR": "https://www.dipujaen.es/export/files/transparencia/presupuesto2026/presupuestos2026.html",
+      "tieneProyecto": false,
+      "numeroConvocatoria": "943796",
+      "idConvocatoria": 1145357,
+      "convocatoria": "CONCESION DIRECTA DE SUBVENCIONES A LOS AYUNTAMIENTOS Y ENTIDADES LOCALES AUTÓNOMAS PARA LA DINAMIZACIÓN DEL CENTRO DE LA RED 'PUNTOS VUELA'",
+      "descripcionCooficial": null,
+      "nivel1": "LOCAL",
+      "nivel2": "DIPUTACIÓN PROV. DE JAÉN",
+      "nivel3": "DIPUTACIÓN PROVINCIAL DE JAÉN",
+      "codigoInvente": null,
+      "idPersona": 5950995,
+      "fechaAlta": "2026-11-30"
+    }
+  ],
+  "pageable": {
+    "sort": {
+      "sorted": true,
+      "unsorted": false,
+      "empty": false
+    },
+    "pageNumber": 1,
+    "pageSize": 5,
+    "offset": 5,
+    "unpaged": false,
+    "paged": true
+  },
+  "last": false,
+  "totalElements": 376966,
+  "totalPages": 75394,
+  "first": false,
+  "sort": {
+    "sorted": true,
+    "unsorted": false,
+    "empty": false
+  },
+  "numberOfElements": 3,
+  "size": 5,
+  "number": 1,
+  "empty": false,
+  "advertencia": "La reutilización de los datos del Sistema Nacional de Publicidad de Subvenciones y Ayudas Públicas está sujeta a una serie de restricciones y consideraciones legales."
+}

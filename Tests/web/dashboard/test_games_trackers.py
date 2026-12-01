@@ -1,10 +1,14 @@
-"""The Games tab's three price trackers (T-139 and T-140): lazy subtabs with a minimum-discount filter.
+"""The Games tab's three price trackers (T-139, T-140 and T-225): lazy subtabs with a minimum-discount filter.
 
 ``Nintendo eShop JP``, ``Key Shops`` and ``Gift Cards`` are shells until they are opened: nothing of their files is
 read when the tab renders, and their controllers run for the request that opens a subtab or changes one of its
 filters. The callbacks are called the way the browser calls them, POST /_dash-update-component through Flask's
 test client, so ``dash.ctx`` is Dash's own. Every table shows the base price beside the sale price and a discount
-the ETL computed from the two.
+the ETL computed from the two; the eShop JP one shows the euros next to the yen.
+
+Each subtab opens at its own minimum discount, and the gift cards on Spain; the filters stay adjustable, and the
+counts line of the gift cards says what the region filter hides. The key shops merge one file per source: the
+file a source writes only with a key the user opts into is there or is not, and the table shows what it finds.
 
 The records are the ones the ETLs build from the real pages saved under Tests/etl/fixtures, so the tab reads the
 shape the ETLs write. Fixtures only: every file lives under tmp_path, never data/.
@@ -16,10 +20,14 @@ from typing import Any
 
 import dash
 import dash_bootstrap_components as dbc
+import pandas as pd
 import pytest
 
+from src.etl.games import exchange_rates as rates
 from src.etl.games import games_get_eshop_jp as eshop
+from src.etl.games import games_get_fanatical as fanatical
 from src.etl.games import games_get_gift_cards as gift_cards
+from src.etl.games import games_get_isthereanydeal_api as itad
 from src.etl.games import games_get_key_shops as key_shops
 from src.etl.games import games_tracker_common as trackers
 from src.web.dashboard.components import games_tab
@@ -27,8 +35,9 @@ from src.web.dashboard.components import games_tab
 FIXTURES = Path(__file__).parents[2] / "etl" / "fixtures"
 NOW = "2026-11-28T06:00:00+00:00"
 BAR = "games-sub-tabs"
-EXISTING_TABS = ["subtab-deals", "subtab-giveaways", "subtab-bundles", "subtab-trending", "subtab-metacritic"]
+EXISTING_TABS = ["subtab-deals", "subtab-giveaways", "subtab-bundles", "subtab-trending"]  # Metacritic left with T-196: its feed answers 410 Gone
 TRACKER_TABS = {"eshop_jp": "subtab-eshop-jp", "key_shops": "subtab-key-shops", "gift_cards": "subtab-gift-cards"}
+DEFAULT_DISCOUNTS = {"eshop_jp": 50, "key_shops": 70, "gift_cards": 10}  # where each minimum-discount filter starts
 OVERCOOKED = "Overcooked!® - オーバークック 王国のフルコース"
 BOMBERMAN = "スーパーボンバーマン コレクション Nintendo Switch 2 Edition"
 SYBERIA_URL = "https://www.instant-gaming.com/es/1245-comprar-syberia-2-pc-mac-juego-steam/"
@@ -39,10 +48,16 @@ def _fixture(name: str) -> str:
 
 
 # --- The records, as the three ETLs build them from the saved pages ---
-def _eshop_records() -> list[dict]:
+def _rate():
+    """The ECB rate of 2026-11-27, as the eShop JP ETL reads it from the saved answer."""
+    return rates.parse_rate(json.loads(_fixture("frankfurter_ecb_jpy_eur.json")), NOW)
+
+
+def _eshop_records(euros: bool = True) -> list[dict]:
     tiles = eshop.parse_listing_page(_fixture("eshop_jp_sale_listing.html"))
     prices = eshop.parse_prices(json.loads(_fixture("eshop_jp_price_api.json")))
-    return trackers.stamp_records(eshop.build_records(tiles, prices), "nsuid", [], NOW)
+    records = trackers.stamp_records(eshop.build_records(tiles, prices), "nsuid", [], NOW)
+    return eshop.add_euros(records, _rate() if euros else None)
 
 
 def _key_shop_records() -> list[dict]:
@@ -58,6 +73,16 @@ def _key_shop_records() -> list[dict]:
         assert record is not None
         records.append(record)
     return trackers.stamp_records(records, "deal_id", [], NOW)
+
+
+def _fanatical_records() -> list[dict]:
+    """The deals the Fanatical ETL builds from its saved answer (written by hand from the API's Swagger: no key exists)."""
+    return trackers.stamp_records(fanatical.build_records(json.loads(_fixture("fanatical_products.json"))), "deal_id", [], NOW)
+
+
+def _itad_records() -> list[dict]:
+    """The deals the IsThereAnyDeal ETL builds from its saved answer (written by hand from the API's documented example)."""
+    return trackers.stamp_records(itad.build_records(json.loads(_fixture("isthereanydeal_deals.json"))["list"]), "deal_id", [], NOW)
 
 
 def _gift_card_records() -> list[dict]:
@@ -136,15 +161,30 @@ def _ident(key: str) -> str:
 
 @pytest.fixture
 def root(tmp_path, monkeypatch) -> Path:
-    """The three tracker files under tmp_path, built from the saved pages; every other source finds no file."""
+    """The three tracker files under tmp_path, built from the saved pages; every other source finds no file.
+
+    A key shop source that needs a key (Fanatical, IsThereAnyDeal) has no file either, as on a machine without it.
+    """
     monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
     for key, tracker in games_tab.GAME_TRACKERS.items():
         file_name = tracker["file"]
         (tmp_path / file_name).write_text(json.dumps(RECORDS[key](), ensure_ascii=False), encoding="utf-8")
-        monkeypatch.setitem(tracker, "repo", games_tab.GamesRepository(str(tmp_path / file_name)))
+        monkeypatch.setitem(tracker, "repos", {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]})
     for name in ("deals_repo", "giveaways_repo", "trending_repo"):
         monkeypatch.setattr(games_tab, name, games_tab.GamesRepository(str(tmp_path / f"{name}.json")))
     return tmp_path
+
+
+def _only_tracker_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """Point every tracker repository at tmp_path, where only the files ``names`` say are."""
+    monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
+    for tracker in games_tab.GAME_TRACKERS.values():
+        monkeypatch.setitem(tracker, "repos", {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]})
+    for name in ("deals_repo", "giveaways_repo", "trending_repo"):
+        monkeypatch.setattr(games_tab, name, games_tab.GamesRepository(str(tmp_path / f"{name}.json")))
+    for name, records in (("key_shop_deals.json", RECORDS["key_shops"]), ("fanatical_deals.json", _fanatical_records)):
+        if name in names:
+            (tmp_path / name).write_text(json.dumps(records(), ensure_ascii=False), encoding="utf-8")
 
 
 def _app(layout=None) -> dash.Dash:
@@ -160,14 +200,24 @@ def _controller(app: dash.Dash, key: str) -> dict:
     return next(cb for cb in app._callback_list if f"{_ident(key)}-content.children" in cb["output"])
 
 
+def _layout_values(app: dash.Dash) -> dict[str, Any]:
+    """What the layout gives each filter: what a reload starts from, and what the browser sends along with a change."""
+    return {node.id: node.value for node in _walk(app.layout) if isinstance(getattr(node, "id", None), str) and hasattr(node, "value")}
+
+
 def _call(app: dash.Dash, key: str, values: dict[str, Any], changed=(), rendered: bool = False) -> dict:
-    """POST to the controller of ``key`` with its inputs; ``values`` holds what each input holds, by id."""
+    """POST to the controller of ``key`` with its inputs; ``values`` holds what each input holds, by id.
+
+    An input ``values`` does not name holds what the layout gives it, as it does in a browser that was just loaded.
+    """
     cb = _controller(app, key)
+    defaults = _layout_values(app)
     state_value = {"-rendered": rendered}
 
     def slot(spec: dict) -> dict:
         suffix = next((ending for ending in state_value if spec["id"].endswith(ending)), None)
-        return {"id": spec["id"], "property": spec["property"], "value": values.get(spec["id"], state_value[suffix] if suffix else None)}
+        value = values[spec["id"]] if spec["id"] in values else defaults.get(spec["id"], state_value[suffix] if suffix else None)
+        return {"id": spec["id"], "property": spec["property"], "value": value}
 
     outputs = [dict(zip(("id", "property"), part.rsplit(".", 1), strict=True)) for part in cb["output"][2:-2].split("...")]
     body = {"output": cb["output"], "outputs": outputs, "inputs": [slot(spec) for spec in cb["inputs"]], "changedPropIds": list(changed), "state": [slot(spec) for spec in cb["state"]]}
@@ -176,15 +226,26 @@ def _call(app: dash.Dash, key: str, values: dict[str, Any], changed=(), rendered
     return {} if response.status_code == 204 else response.get_json()["response"]
 
 
-def _open(app: dash.Dash, key: str) -> dict:
-    """The browser telling the bar that the subtab of ``key`` is now the one in view."""
-    return _call(app, key, {BAR: TRACKER_TABS[key]}, [f"{BAR}.active_tab"])
+def _any_discount(key: str) -> dict[str, int]:
+    """The minimum-discount filter of ``key`` set to "Any discount"."""
+    return {f"{_ident(key)}-min-discount": 0}
+
+
+def _every_region(key: str) -> dict[str, str]:
+    """The region filter of ``key`` set to "Todas las regiones"; nothing for a subtab without one."""
+    return {f"{_ident(key)}-region": "all"} if "regions" in games_tab.GAME_TRACKERS[key] else {}
+
+
+def _open(app: dash.Dash, key: str, **values: Any) -> dict:
+    """The browser telling the bar that the subtab of ``key`` is now the one in view; ``values`` override filters."""
+    return _call(app, key, {BAR: TRACKER_TABS[key], **values}, [f"{BAR}.active_tab"])
 
 
 # --- The layout ---
 def test_the_bar_opens_on_deals_and_ends_with_three_shells(root, monkeypatch) -> None:
     for tracker in games_tab.GAME_TRACKERS.values():
-        monkeypatch.setattr(tracker["repo"], "get", lambda **_kw: pytest.fail("a tracker file was read while the tab rendered"))
+        for repo in tracker["repos"].values():
+            monkeypatch.setattr(repo, "get", lambda **_kw: pytest.fail("a tracker file was read while the tab rendered"))
 
     layout = games_tab.render_games_tab()
 
@@ -195,8 +256,14 @@ def test_the_bar_opens_on_deals_and_ends_with_three_shells(root, monkeypatch) ->
     for key in TRACKER_TABS:
         assert _shown(_by_id(layout, f"{_ident(key)}-content")[0]) == ["Loading…"]  # its controller has not run yet
         discount_filter = _by_id(layout, f"{_ident(key)}-min-discount")[0]
-        assert [option["value"] for option in discount_filter.options] == [0, 10, 25, 50, 75, 90]
-        assert discount_filter.value == 0  # every discount until the user asks for less
+        assert [option["value"] for option in discount_filter.options] == [0, 10, 25, 50, 70, 75, 90]
+        assert discount_filter.value == DEFAULT_DISCOUNTS[key]  # where the filter starts
+        assert discount_filter.value in [option["value"] for option in discount_filter.options]  # a value outside the options would show nothing
+        region_filter = _by_id(layout, f"{_ident(key)}-region")
+        assert len(region_filter) == (1 if key == "gift_cards" else 0)  # only the gift cards are filtered by region
+        if region_filter:
+            assert [(option["label"], option["value"]) for option in region_filter[0].options] == [("España", "spain"), ("Europa", "europe"), ("Todas las regiones", "all")]
+            assert region_filter[0].value == "spain"  # where the filter starts
 
 
 def test_every_id_each_controller_uses_is_in_the_layout(root) -> None:
@@ -211,7 +278,8 @@ def test_every_id_each_controller_uses_is_in_the_layout(root) -> None:
         cb = _controller(app, key)
         ident = _ident(key)
         assert cb["prevent_initial_call"] is True
-        assert [spec["id"] for spec in cb["inputs"]] == [BAR, f"{ident}-min-discount", f"{ident}-platform"]
+        filters = [f"{ident}-min-discount", f"{ident}-platform"] + [f"{ident}-region"] * (key == "gift_cards")
+        assert [spec["id"] for spec in cb["inputs"]] == [BAR] + filters  # the inputs come in the order the controller takes them
         assert [spec["id"] for spec in cb["state"]] == [f"{ident}-rendered"]
         assert [part.rsplit(".", 1)[0] for part in cb["output"][2:-2].split("...")] == [f"{ident}-content", f"{ident}-platform", f"{ident}-rendered"]
         for spec in cb["inputs"] + cb["state"]:
@@ -221,12 +289,7 @@ def test_every_id_each_controller_uses_is_in_the_layout(root) -> None:
 
 
 def test_with_only_a_tracker_file_the_tab_shows_its_subtabs(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
-    for key, tracker in games_tab.GAME_TRACKERS.items():
-        monkeypatch.setitem(tracker, "repo", games_tab.GamesRepository(str(tmp_path / tracker["file"])))
-    for name in ("deals_repo", "giveaways_repo", "trending_repo"):
-        monkeypatch.setattr(games_tab, name, games_tab.GamesRepository(str(tmp_path / f"{name}.json")))
-    (tmp_path / "key_shop_deals.json").write_text(json.dumps(RECORDS["key_shops"]()), encoding="utf-8")
+    _only_tracker_file(tmp_path, monkeypatch, "key_shop_deals.json")
 
     layout = games_tab.render_games_tab()
 
@@ -236,48 +299,73 @@ def test_with_only_a_tracker_file_the_tab_shows_its_subtabs(tmp_path, monkeypatc
     assert "No game deals data currently available or failed to load." in texts  # the eager subtabs say what they could not load
 
 
+def test_with_only_the_file_of_a_keyed_source_the_tab_shows_its_subtabs_too(tmp_path, monkeypatch) -> None:
+    """A source without its key writes no file: the file of another one is enough for the subtabs to be there."""
+    _only_tracker_file(tmp_path, monkeypatch, "fanatical_deals.json")
+
+    layout = games_tab.render_games_tab()
+
+    assert "games-sub-tabs" in _ids(layout)
+    assert "All game data files are missing" not in _shown(layout)
+
+
 # --- Opening a tracker subtab ---
-def test_opening_the_eshop_subtab_builds_its_table_in_whole_yen(root) -> None:
-    response = _open(_app(), "eshop_jp")
+def test_opening_the_eshop_subtab_shows_the_euros_next_to_the_yen(root) -> None:
+    response = _open(_app(), "eshop_jp", **_any_discount("eshop_jp"))
 
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
     assert _shown(content[0]) == ["3 titles on sale · best discount first"]
     table = _of_type(content[1], "Table")[0]
     assert _shown(table["props"]["children"][0]) == ["Title", "Platform", "Base price", "Sale price", "Discount", "Ends"]
+    # At the ECB rate of 2026-11-27 (0.0057205 euro a yen): 4,100 yen is 23.45 euro, 1,230 is 7.04
     assert _rows(table) == [
-        [OVERCOOKED, "Nintendo Switch", "¥4,100", "¥1,230", "70%", "2026-12-02"],
-        ["モンスターハンターワイルズ", "Nintendo Switch 2", "¥4,990", "¥3,742", "25%", "2027-01-07"],
-        [BOMBERMAN, "Nintendo Switch 2 Edition", "¥3,300", "¥2,640", "20%", "2026-12-06"],
+        [OVERCOOKED, "Nintendo Switch", "23,45 € (4.100 ¥)", "7,04 € (1.230 ¥)", "70%", "2026-12-02"],
+        ["モンスターハンターワイルズ", "Nintendo Switch 2", "28,55 € (4.990 ¥)", "21,41 € (3.742 ¥)", "25%", "2027-01-07"],
+        [BOMBERMAN, "Nintendo Switch 2 Edition", "18,88 € (3.300 ¥)", "15,10 € (2.640 ¥)", "20%", "2026-12-06"],
     ]
     assert _links(table) == [
         "https://store-jp.nintendo.com/item/software/D70010000038868",
         "https://store-jp.nintendo.com/item/software/D70010000102604",
         "https://store-jp.nintendo.com/item/software/D70010000113450",
     ]
-    assert "Prices in yen (¥)" in _shown(content[2])[0]  # the currency is the store's own: nothing converts it
+    # The note states the rate and its day, as every record carries them
+    assert _shown(content[2]) == [
+        "Prices in yen (¥) as the Japanese store lists them, and in euros at the ECB reference rate of 2026-11-27 (1 € = 174,81 ¥, Frankfurter). A sale ends at midnight in Japan."
+    ]
     assert {option["value"] for option in response[f"{_ident('eshop_jp')}-platform"]["options"]} == {"Nintendo Switch", "Nintendo Switch 2", "Nintendo Switch 2 Edition"}
     assert response[f"{_ident('eshop_jp')}-rendered"]["data"] is True
 
 
-def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
-    table = _of_type(_open(_app(), "key_shops")[f"{_ident('key_shops')}-content"]["children"][1], "Table")[0]
+def test_eshop_records_without_euros_show_the_yen_alone(root) -> None:
+    """A file written before a rate was ever read, or while the rate API was down with none kept."""
+    (root / "eshop_jp_deals.json").write_text(json.dumps(_eshop_records(euros=False), ensure_ascii=False), encoding="utf-8")
 
-    assert _shown(table["props"]["children"][0]) == ["Title", "Platform", "Store", "Region", "Base price", "Sale price", "Discount", "Ends"]
+    content = _open(_app(), "eshop_jp")[f"{_ident('eshop_jp')}-content"]["children"]
+
+    table = _of_type(content[1], "Table")[0]
+    assert _rows(table)[0] == [OVERCOOKED, "Nintendo Switch", "¥4,100", "¥1,230", "70%", "2026-12-02"]
+    assert _shown(content[2]) == ["Prices in yen (¥) as the Japanese store lists them. A sale ends at midnight in Japan."]
+
+
+def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
+    table = _of_type(_open(_app(), "key_shops", **_any_discount("key_shops"))[f"{_ident('key_shops')}-content"]["children"][1], "Table")[0]
+
+    assert _shown(table["props"]["children"][0]) == ["Title", "Shop", "Platform", "Store", "Region", "Base price", "Sale price", "Discount", "Ends"]
     first = _of_type(table, "Tbody")[0]["props"]["children"][0]["props"]["children"]
-    assert [(cell["type"], _shown(cell), cell["props"].get("className")) for cell in first[4:6]] == [("Td", ["€13.00"], "text-nowrap"), ("Td", ["€0.99"], "fw-bold text-nowrap")]
+    assert [(cell["type"], _shown(cell), cell["props"].get("className")) for cell in first[5:7]] == [("Td", ["€13.00"], "text-nowrap"), ("Td", ["€0.99"], "fw-bold text-nowrap")]
     # Only the title wraps: a date or a price broke over two lines ("2026-11-" over "28") and every row was two lines tall
-    assert [cell["props"].get("className") for cell in first] == [None, "text-nowrap", "text-nowrap", "text-nowrap", "text-nowrap", "fw-bold text-nowrap", "text-nowrap", "text-nowrap"]
+    assert [cell["props"].get("className") for cell in first] == [None, "text-nowrap", "text-nowrap", "text-nowrap", "text-nowrap", "text-nowrap", "fw-bold text-nowrap", "text-nowrap", "text-nowrap"]
     assert {cell["props"]["className"] for cell in _of_type(table, "Th")} == {"text-nowrap"}
     assert _rows(table) == [
-        ["Syberia 2", "PC & Mac", "Steam", "N/A", "€13.00", "€0.99", "92%", "2026-11-28"],  # 13 -> 0.99
-        ["EA Sports FC 24 - 12000 FC Points", "PC", "EA App", "N/A", "€100.00", "€15.99", "84%", "2026-11-28"],
-        ["Little Nightmares III Deluxe Edition", "PC", "Steam", "Europe", "€60.00", "€24.99", "58%", "2026-11-28"],
+        ["Syberia 2", "Instant Gaming", "PC & Mac", "Steam", "N/A", "€13.00", "€0.99", "92%", "2026-11-28"],  # 13 -> 0.99
+        ["EA Sports FC 24 - 12000 FC Points", "Instant Gaming", "PC", "EA App", "N/A", "€100.00", "€15.99", "84%", "2026-11-28"],
+        ["Little Nightmares III Deluxe Edition", "Instant Gaming", "PC", "Steam", "Europe", "€60.00", "€24.99", "58%", "2026-11-28"],
     ]
     assert _links(table)[0] == SYBERIA_URL
 
 
 def test_the_gift_card_table_shows_the_face_value_beside_the_price(root) -> None:
-    content = _open(_app(), "gift_cards")[f"{_ident('gift_cards')}-content"]["children"]
+    content = _open(_app(), "gift_cards", **_any_discount("gift_cards"), **_every_region("gift_cards"))[f"{_ident('gift_cards')}-content"]["children"]
     table = _of_type(content[1], "Table")[0]
 
     assert _shown(content[0]) == ["8 gift cards under their face value · best discount first"]
@@ -301,32 +389,68 @@ def test_a_hundred_rows_fit_and_the_line_says_so(root) -> None:
     tiled = [dict(record, nsuid=f"{record['nsuid']}{n:02d}", title=f"{record['title']} #{n}") for n in range(40) for record in _eshop_records()]
     (root / "eshop_jp_deals.json").write_text(json.dumps(tiled, ensure_ascii=False), encoding="utf-8")
 
-    content = _open(_app(), "eshop_jp")[f"{_ident('eshop_jp')}-content"]["children"]
+    content = _open(_app(), "eshop_jp", **_any_discount("eshop_jp"))[f"{_ident('eshop_jp')}-content"]["children"]
 
     assert _shown(content[0]) == ["120 titles on sale · best discount first, showing 100"]
     assert len(_rows(_of_type(content[1], "Table")[0])) == 100
 
 
 # --- The filters ---
+@pytest.mark.parametrize(
+    ("key", "line", "shown"),
+    [
+        ("eshop_jp", "1 of 3 titles on sale · at 50% off or more · best discount first", ["70%"]),  # only Overcooked! is at 50% or more
+        ("key_shops", "2 of 3 deals · at 70% off or more · best discount first", ["92%", "84%"]),
+        ("gift_cards", "4 of 8 gift cards under their face value · at 10% off or more · 3 de Europa ocultas · best discount first", ["15%", "15%", "15%", "13%"]),  # the cards of Spain at 10% or more
+    ],
+)
+def test_each_subtab_opens_at_its_own_minimum_discount(root, key, line, shown) -> None:
+    ident = _ident(key)
+
+    response = _open(_app(), key)  # the filters hold what the layout gives them
+
+    content = response[f"{ident}-content"]["children"]
+    assert _shown(content[0]) == [line]
+    table = _of_type(content[1], "Table")[0]
+    column = _shown(table["props"]["children"][0]).index("Discount")
+    assert [row[column] for row in _rows(table)] == shown  # the best discount first, down to the default
+    assert f"{ident}-min-discount" not in response  # the controller never writes a filter: the default is not pushed back
+
+
+def test_the_filter_can_be_lowered_to_any_discount_and_a_reload_starts_over(root) -> None:
+    """The default is where the filter starts, not a floor: it stays where the user puts it, and a reload starts again at it."""
+    app = _app()
+    for key, count in (("eshop_jp", "3 titles on sale"), ("key_shops", "3 deals"), ("gift_cards", "8 gift cards under their face value")):
+        ident = _ident(key)
+
+        response = _call(app, key, {BAR: TRACKER_TABS[key], **_any_discount(key), **_every_region(key)}, [f"{ident}-min-discount.value"], rendered=True)
+
+        content = response[f"{ident}-content"]["children"]
+        assert _shown(content[0]) == [f"{count} · best discount first"]  # no "at N% off or more": the user asked for every row
+        assert f"{ident}-min-discount" not in response
+        assert _by_id(games_tab.render_games_tab(), f"{ident}-min-discount")[0].value == DEFAULT_DISCOUNTS[key]  # the layout is built again on reload
+    assert {key: tracker["default_discount"] for key, tracker in games_tab.GAME_TRACKERS.items()} == DEFAULT_DISCOUNTS  # and no callback moved a default
+
+
 def test_the_minimum_discount_filter_narrows_the_table(root) -> None:
     response = _call(_app(), "key_shops", {BAR: "subtab-key-shops", f"{_ident('key_shops')}-min-discount": 90}, [f"{_ident('key_shops')}-min-discount.value"], rendered=True)
     content = response[f"{_ident('key_shops')}-content"]["children"]
 
-    assert _shown(content[0]) == ["1 of 3 deals of the day · at 90% off or more · best discount first"]
-    assert _rows(_of_type(content[1], "Table")[0]) == [["Syberia 2", "PC & Mac", "Steam", "N/A", "€13.00", "€0.99", "92%", "2026-11-28"]]
+    assert _shown(content[0]) == ["1 of 3 deals · at 90% off or more · best discount first"]
+    assert _rows(_of_type(content[1], "Table")[0]) == [["Syberia 2", "Instant Gaming", "PC & Mac", "Steam", "N/A", "€13.00", "€0.99", "92%", "2026-11-28"]]
 
 
 def test_the_platform_filter_narrows_the_table(root) -> None:
-    response = _call(_app(), "eshop_jp", {BAR: "subtab-eshop-jp", f"{_ident('eshop_jp')}-platform": "Nintendo Switch 2"}, [f"{_ident('eshop_jp')}-platform.value"], rendered=True)
+    response = _call(_app(), "eshop_jp", {BAR: "subtab-eshop-jp", f"{_ident('eshop_jp')}-platform": "Nintendo Switch 2", **_any_discount("eshop_jp")}, [f"{_ident('eshop_jp')}-platform.value"], rendered=True)
     content = response[f"{_ident('eshop_jp')}-content"]["children"]
 
     assert _shown(content[0]) == ["1 of 3 titles on sale · on Nintendo Switch 2 · best discount first"]
-    assert _rows(_of_type(content[1], "Table")[0]) == [["モンスターハンターワイルズ", "Nintendo Switch 2", "¥4,990", "¥3,742", "25%", "2027-01-07"]]
+    assert _rows(_of_type(content[1], "Table")[0]) == [["モンスターハンターワイルズ", "Nintendo Switch 2", "28,55 € (4.990 ¥)", "21,41 € (3.742 ¥)", "25%", "2027-01-07"]]
 
 
 def test_both_filters_together_and_nothing_left(root) -> None:
     ident = _ident("gift_cards")
-    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Nintendo eShop", f"{ident}-min-discount": 10}, [f"{ident}-min-discount.value"], rendered=True)
+    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Nintendo eShop", f"{ident}-min-discount": 10, **_every_region("gift_cards")}, [f"{ident}-min-discount.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
 
     assert _shown(content[0]) == ["2 of 8 gift cards under their face value · at 10% off or more · on Nintendo eShop · best discount first"]
@@ -335,12 +459,58 @@ def test_both_filters_together_and_nothing_left(root) -> None:
         ["Tarjeta Nintendo eShop 15 EUR Key EUROPE", "Eneba", "Nintendo eShop", "Europe", "€15.00", "€13.49", "10%"],
     ]
 
-    ident = _ident("gift_cards")
-    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Xbox Live"}, [f"{ident}-platform.value"], rendered=True)
+    response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Xbox Live", **_every_region("gift_cards")}, [f"{ident}-platform.value"], rendered=True)
     content = response[f"{ident}-content"]["children"]
-    assert _shown(content[0]) == ["0 of 8 gift cards under their face value · on Xbox Live · best discount first"]
+    assert _shown(content[0]) == ["0 of 8 gift cards under their face value · at 10% off or more · on Xbox Live · best discount first"]  # the discount it starts at
     assert _shown(content[1]) == ["No row matches these filters."]  # the alert, not a table
     assert _of_type(content[1], "Table") == []
+
+
+# --- The region filter of the gift cards: España unless the user picks otherwise ---
+def _gift_card_rows(content: list) -> tuple[list[str], list[list[list[str]]]]:
+    table = _of_type(content[1], "Table")[0]
+    return _shown(content[0]), _rows(table)
+
+
+def test_the_gift_cards_open_on_spain_and_the_line_says_what_is_hidden(root) -> None:
+    ident = _ident("gift_cards")
+
+    response = _open(_app(), "gift_cards")
+
+    line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
+    assert line == ["4 of 8 gift cards under their face value · at 10% off or more · 3 de Europa ocultas · best discount first"]
+    assert {row[3] for row in rows} == {"Spain"}  # the Region column: no card of Europe on screen
+    assert f"{ident}-region" not in response  # the controller never writes a filter: the default is not pushed back
+
+
+def test_europe_stays_one_pick_away_and_says_what_it_hides(root) -> None:
+    app = _app()
+    ident = _ident("gift_cards")
+    region = f"{ident}-region"
+
+    response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "europe", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
+    line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
+    assert line == ["3 of 8 gift cards under their face value · 5 de España ocultas · best discount first"]
+    assert {row[3] for row in rows} == {"Europe"}
+
+    response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "all", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
+    line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
+    assert line == ["8 gift cards under their face value · best discount first"]  # every region: nothing hidden, nothing said
+    assert {row[3] for row in rows} == {"Spain", "Europe"}
+
+
+def test_one_hidden_card_and_a_card_of_another_region_are_counted_alike(root) -> None:
+    """A single hidden card reads "oculta", and a card that is neither España nor Europa is not passed over in silence."""
+    records = _gift_card_records()
+    europe = next(record for record in records if record["region_scope"] == "europe")
+    other = dict(records[0], card_id="eneba:global", title="Tarjeta Playstation Network 50 EUR Key GLOBAL", region="Global", region_scope="global", discount_pct=20)
+    (root / "gift_card_deals.json").write_text(json.dumps([europe, other] + [record for record in records if record["region_scope"] == "spain"], ensure_ascii=False), encoding="utf-8")
+    ident = _ident("gift_cards")
+
+    line, rows = _gift_card_rows(_open(_app(), "gift_cards")[f"{ident}-content"]["children"])
+
+    assert line == ["4 of 7 gift cards under their face value · at 10% off or more · 1 de Europa oculta y 1 de otras regiones oculta · best discount first"]
+    assert {row[3] for row in rows} == {"Spain"}  # the global card, at 20% off, is hidden as well and counted
 
 
 # --- Requests a controller does not answer with a table ---
@@ -362,16 +532,157 @@ def test_a_file_that_cannot_be_read_says_so(root) -> None:
     assert f"{ident}-platform" not in response
 
 
+# --- The key shops: one file per source, merged ---
+KEY_SHOP_NOTE = [  # the note when only Instant Gaming is there, as on a machine without either key
+    "On screen: Instant Gaming (the selection of the day). ",
+    "The discount is computed from the regular price and the sale price. ",
+    "Instant Gaming needs no key; Fanatical and IsThereAnyDeal appear once their keys are set.",
+]
+
+
+def test_the_deals_of_every_key_shop_source_share_one_table_sorted_by_discount(root) -> None:
+    (root / "fanatical_deals.json").write_text(json.dumps(_fanatical_records(), ensure_ascii=False), encoding="utf-8")  # the user set FANATICAL_API_KEY
+
+    response = _open(_app(), "key_shops", **_any_discount("key_shops"))
+    content = response[f"{_ident('key_shops')}-content"]["children"]
+
+    assert _shown(content[0]) == ["8 deals · best discount first"]
+    table = _of_type(content[1], "Table")[0]
+    assert _rows(table) == [  # both sources, the best discount first: a deal at 12% off comes after one at 58%
+        ["Cosmic Voyager Bundle", "Fanatical", "PC & Mac", "Steam", "N/A", "€29.99", "€1.99", "93%", "2026-12-01"],
+        ["Syberia 2", "Instant Gaming", "PC & Mac", "Steam", "N/A", "€13.00", "€0.99", "92%", "2026-11-28"],
+        ["EA Sports FC 24 - 12000 FC Points", "Instant Gaming", "PC", "EA App", "N/A", "€100.00", "€15.99", "84%", "2026-11-28"],
+        ["Train Sim World 4: Special Edition", "Fanatical", "PC", "Uplay", "N/A", "€9.99", "€2.49", "75%", "2026-12-05"],
+        ["Puzzle Quest Collection", "Fanatical", "Nintendo Switch", "Switch", "N/A", "€49.99", "€14.99", "70%", "2026-12-04"],
+        ["Open Roads", "Fanatical", "PC & Mac", "Drm_free", "N/A", "€59.99", "€23.99", "60%", "2026-12-08"],
+        ["Little Nightmares III Deluxe Edition", "Instant Gaming", "PC", "Steam", "Europe", "€60.00", "€24.99", "58%", "2026-11-28"],
+        ["Football Manager 2023", "Fanatical", "PC", "Steam", "N/A", "€44.99", "€39.59", "12%", "2026-12-08"],
+    ]
+    assert _shown(content[2]) == [
+        "On screen: Instant Gaming (the selection of the day), Fanatical (the deals on trend). ",
+        KEY_SHOP_NOTE[1],
+        KEY_SHOP_NOTE[2],
+    ]
+    assert {option["value"] for option in response[f"{_ident('key_shops')}-platform"]["options"]} == {"PC", "PC & Mac", "Nintendo Switch"}
+    assert _links(table)[0] == "https://www.fanatical.com/en/bundle/cosmic-voyager-bundle?utm_medium=partner&utm_campaign=DynamicAdAPI"
+
+
+def test_the_filters_of_the_key_shops_reach_every_source(root) -> None:
+    (root / "fanatical_deals.json").write_text(json.dumps(_fanatical_records(), ensure_ascii=False), encoding="utf-8")
+    ident = _ident("key_shops")
+
+    response = _open(_app(), "key_shops")  # the default: 70% off or more
+    content = response[f"{ident}-content"]["children"]
+    assert _shown(content[0]) == ["5 of 8 deals · at 70% off or more · best discount first"]
+    assert [row[1] for row in _rows(_of_type(content[1], "Table")[0])] == ["Fanatical", "Instant Gaming", "Instant Gaming", "Fanatical", "Fanatical"]
+
+    response = _call(_app(), "key_shops", {BAR: "subtab-key-shops", f"{ident}-platform": "Nintendo Switch", **_any_discount("key_shops")}, [f"{ident}-platform.value"], rendered=True)
+    content = response[f"{ident}-content"]["children"]
+    assert _shown(content[0]) == ["1 of 8 deals · on Nintendo Switch · best discount first"]
+    assert [row[:2] for row in _rows(_of_type(content[1], "Table")[0])] == [["Puzzle Quest Collection", "Fanatical"]]
+
+
+def test_the_deals_is_there_anydeal_compares_join_the_table_and_it_gets_the_credit(root) -> None:
+    """Its terms ask for a link back: the note gives one as soon as its prices are on screen."""
+    (root / "fanatical_deals.json").write_text(json.dumps(_fanatical_records(), ensure_ascii=False), encoding="utf-8")
+    (root / "isthereanydeal_deals.json").write_text(json.dumps(_itad_records(), ensure_ascii=False), encoding="utf-8")
+
+    response = _open(_app(), "key_shops", **_any_discount("key_shops"))
+    content = response[f"{_ident('key_shops')}-content"]["children"]
+
+    assert _shown(content[0]) == ["13 deals · best discount first"]  # 3 of Instant Gaming, 5 of Fanatical, 5 of the stores IsThereAnyDeal compares
+    assert [tuple(row[i] for i in (0, 1, 7, 8)) for row in _rows(_of_type(content[1], "Table")[0])] == [  # title, shop, discount, ends
+        ("Cosmic Voyager Bundle", "Fanatical", "93%", "2026-12-01"),
+        ("Syberia 2", "Instant Gaming", "92%", "2026-11-28"),
+        ("Shadow of the Tomb Raider: Definitive Edition", "GOG", "90%", "N/A"),  # the API states no end for this one
+        ("EA Sports FC 25", "GreenManGaming", "87%", "2026-12-01"),
+        ("EA Sports FC 24 - 12000 FC Points", "Instant Gaming", "84%", "2026-11-28"),
+        ("Celeste", "Steam", "80%", "2026-12-05"),
+        ("Train Sim World 4: Special Edition", "Fanatical", "75%", "2026-12-05"),
+        ("Puzzle Quest Collection", "Fanatical", "70%", "2026-12-04"),
+        ("Open Roads", "Fanatical", "60%", "2026-12-08"),
+        ("Little Nightmares III Deluxe Edition", "Instant Gaming", "58%", "2026-11-28"),
+        ("Stardew Valley", "Humble Store", "42%", "2026-12-08"),
+        ("Cyberpunk 2077: Phantom Liberty", "Epic Game Store", "33%", "2026-12-10"),
+        ("Football Manager 2023", "Fanatical", "12%", "2026-12-08"),
+    ]
+    assert _shown(content[2]) == [
+        "On screen: Instant Gaming (the selection of the day), Fanatical (the deals on trend), the stores IsThereAnyDeal compares. ",
+        KEY_SHOP_NOTE[1],
+        KEY_SHOP_NOTE[2],
+        " Prices compared by ",
+        "IsThereAnyDeal",
+        ".",
+    ]
+    assert _links(content[2]) == ["https://isthereanydeal.com"]
+    assert {f"https://itad.link/018d9386-0000-7319-8ecc-0000000000b{n}/" for n in (1, 3, 4, 5, 6)} <= set(_links(content[1]))  # the links as the API gives them
+    assert "historyLow" not in json.dumps(_itad_records()) and "flag" not in json.dumps(_itad_records())  # and no "historic low" of its own reaches the table
+
+
+def test_itad_alone_still_shows_the_subtab_and_the_credit(tmp_path, monkeypatch) -> None:
+    _only_tracker_file(tmp_path, monkeypatch)
+    (tmp_path / "isthereanydeal_deals.json").write_text(json.dumps(_itad_records(), ensure_ascii=False), encoding="utf-8")
+    ident = _ident("key_shops")
+
+    assert "games-sub-tabs" in _ids(games_tab.render_games_tab())
+    content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
+
+    assert _shown(content[0]) == ["5 deals · best discount first"]
+    assert _shown(content[2])[:1] == ["On screen: the stores IsThereAnyDeal compares. "]
+    assert _links(content[2]) == ["https://isthereanydeal.com"]
+
+
+def test_a_source_without_its_key_is_not_missed(root, caplog) -> None:
+    """No FANATICAL_API_KEY: games_get_fanatical writes nothing, and the subtab carries on with the shops it has."""
+    with caplog.at_level("INFO"):
+        response = _open(_app(), "key_shops", **_any_discount("key_shops"))
+    content = response[f"{_ident('key_shops')}-content"]["children"]
+
+    assert _shown(content[0]) == ["3 deals · best discount first"]
+    assert {row[1] for row in _rows(_of_type(content[1], "Table")[0])} == {"Instant Gaming"}
+    assert _shown(content[2]) == KEY_SHOP_NOTE
+    assert "fanatical_deals.json" not in caplog.text  # not a word about a file that was never meant to be there
+    assert response[f"{_ident('key_shops')}-rendered"]["data"] is True
+
+
+def test_a_source_file_that_cannot_be_read_is_left_out_while_the_others_are_shown(root, caplog) -> None:
+    (root / "key_shop_deals.json").write_text("{not json", encoding="utf-8")
+    (root / "fanatical_deals.json").write_text(json.dumps(_fanatical_records(), ensure_ascii=False), encoding="utf-8")
+    ident = _ident("key_shops")
+
+    with caplog.at_level("ERROR"):
+        content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
+
+    assert _shown(content[0]) == ["5 deals · best discount first"]  # what could be read is shown
+    assert {row[1] for row in _rows(_of_type(content[1], "Table")[0])} == {"Fanatical"}
+    assert "key_shop_deals.json" in caplog.text  # and the file that could not says so
+
+    (root / "key_shop_deals.json").write_text(json.dumps(RECORDS["key_shops"](), ensure_ascii=False), encoding="utf-8")
+    (root / "fanatical_deals.json").write_text("{not json", encoding="utf-8")
+    content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
+    assert _shown(content[0]) == ["3 deals · best discount first"]  # the other way round
+
+
+def test_when_no_key_shop_file_can_be_read_the_subtab_says_so(tmp_path, monkeypatch) -> None:
+    _only_tracker_file(tmp_path, monkeypatch)
+    (tmp_path / "key_shop_deals.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "fanatical_deals.json").write_text("[{not json", encoding="utf-8")
+    ident = _ident("key_shops")
+
+    response = _open(_app(), "key_shops")
+
+    assert _shown(response[f"{ident}-content"]["children"]) == ["No key shop data currently available or failed to load."]
+    assert response[f"{ident}-rendered"]["data"] is False
+
+
 def test_an_empty_file_is_a_quiet_state_not_an_error(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
-    for key, tracker in games_tab.GAME_TRACKERS.items():
-        monkeypatch.setitem(tracker, "repo", games_tab.GamesRepository(str(tmp_path / tracker["file"])))
+    _only_tracker_file(tmp_path, monkeypatch, "key_shop_deals.json")
     (tmp_path / "key_shop_deals.json").write_text("[]", encoding="utf-8")
     ident = _ident("key_shops")
 
     response = _open(_app(), "key_shops")
 
-    assert _shown(response[f"{ident}-content"]["children"]) == ["No game of the daily selection is at a discount right now.", games_tab.GAME_TRACKERS["key_shops"]["note"]]
+    assert _shown(response[f"{ident}-content"]["children"]) == ["No key shop has a deal right now.", *games_tab.GAME_TRACKERS["key_shops"]["note"](pd.DataFrame())]
     assert response[f"{ident}-platform"]["options"] == []
     assert response[f"{ident}-rendered"]["data"] is True
 

@@ -10,10 +10,13 @@ the kill test spawns a local sleep-only Python child.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import IO
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -59,12 +62,33 @@ def test_rapidapi_mock_is_gone() -> None:
     assert not (REPO_ROOT / "src/models/rapidapi.py").exists()
 
 
+def test_dead_product_hunt_etl_is_gone() -> None:
+    """The GraphQL-with-token ETL answered "No products fetched" every cycle (no token) and its RSS fallback read an Atom feed as RSS (T-132).
+
+    Its file stayed mock data from May. The keyless ``news_get_producthunt_radar.py`` feeds the radar and Shopping + Scavenging.
+    """
+    assert not any(s.endswith("news/news_get_producthunt.py") for s in orch.ETL_SCRIPTS)
+    assert not (REPO_ROOT / "src/etl/news/news_get_producthunt.py").exists()
+    assert "src/etl/news/news_get_producthunt_radar.py" in orch.ETL_SCRIPTS
+
+
 def test_scripts_that_produce_nothing_are_not_registered() -> None:
     """NewsAPI answers nothing without a key and Hashnode's GraphQL API needs a paid plan since 2026-05-13; nothing reads either output (T-204).
 
     Relist one together with what makes it produce data and a consumer of it.
     """
     assert not {"src/etl/expanded/newsapi_etl.py", "src/etl/expanded/hashnode_etl.py"} & set(orch.ETL_SCRIPTS)
+
+
+def test_the_dead_game_feeds_are_gone_and_the_keyed_trackers_are_listed() -> None:
+    """Metacritic's RSS answers 410 Gone and GOG's new-releases feed 404: both ran every cycle for nothing, and Metacritic kept an always-empty subtab (T-196).
+
+    Fanatical stays listed although it skips itself without ``FANATICAL_API_KEY`` (T-225), as IsThereAnyDeal does: the key the user opted into activates them.
+    """
+    dead = ("src/etl/games/games_get_metacritic_rss.py", "src/etl/games/games_get_gog_rss.py")
+    assert not set(dead) & set(orch.ETL_SCRIPTS)
+    assert not any((REPO_ROOT / script).exists() for script in dead)
+    assert {"src/etl/games/games_get_fanatical.py", "src/etl/games/games_get_isthereanydeal_api.py"} <= set(orch.ETL_SCRIPTS)
 
 
 def test_freshness_watcher_not_in_pool() -> None:
@@ -94,6 +118,43 @@ def test_freshness_watcher_honors_exclude(monkeypatch: pytest.MonkeyPatch) -> No
     assert orch.run_freshness_watcher(["data_freshness_watcher.py"]) is None
     assert orch.run_freshness_watcher(["src/watchers/"]) is None
     assert ran == []
+
+
+def test_the_empty_runs_of_the_cycle_reach_the_cycle_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """T-214: a run without records exits 0 until the third in a row; the first two are named in the cycle log."""
+    monkeypatch.chdir(tmp_path)  # the summaries are read under data/ of the working directory
+    cycle_start = datetime(2026, 11, 30, 9, 0)
+
+    def summary(name: str, status: str, ended: str, streak: int = 1) -> None:
+        folder = tmp_path / "data" / name / "output"
+        folder.mkdir(parents=True)
+        (folder / "run_summary_latest.json").write_text(json.dumps({"etl_name": name, "status": status, "end_time": ended, "empty_streak": streak}), encoding="utf-8")
+
+    summary("lifetimo_deals", "empty", "2026-11-30T09:40:00")
+    summary("kaggle", "empty", "2026-11-30T09:41:00", streak=2)
+    summary("arxiv", "ok", "2026-11-30T09:41:00")
+    summary("cinema", "empty", "2026-11-28T07:50:00")  # an earlier cycle: the script did not run in this one
+    broken = tmp_path / "data" / "broken" / "output"
+    broken.mkdir(parents=True)
+    (broken / "run_summary_latest.json").write_text("{", encoding="utf-8")
+
+    assert orch.report_empty_runs(cycle_start) == [("kaggle", 2), ("lifetimo_deals", 1)]
+    assert "No records this cycle (a third empty run in a row counts as failed): kaggle (2), lifetimo_deals (1)" in capsys.readouterr().out
+    assert orch.report_empty_runs(datetime(2026, 12, 1)) == []  # nothing of this cycle, and nothing printed
+    assert "No records" not in capsys.readouterr().out
+
+
+def test_a_script_that_exits_nonzero_is_a_failed_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The exit code is what the cycle counts: the third empty run of a BaseETL raises, and that is a Failed."""
+    monkeypatch.chdir(tmp_path)  # run_script writes its logs under the working directory
+    script = tmp_path / "quiet_etl.py"
+    script.write_text("", encoding="utf-8")
+    process = MagicMock(returncode=1)
+    monkeypatch.setattr(orch.subprocess, "Popen", lambda *args, **kwargs: process)
+
+    assert orch.run_script(str(script))[0] is False
+    process.returncode = 0
+    assert orch.run_script(str(script))[0] is True
 
 
 def test_kill_process_tree_kills_live_child() -> None:

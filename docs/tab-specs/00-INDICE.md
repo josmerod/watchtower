@@ -3,6 +3,8 @@
 > Generado: 2026-08-17 a partir de auditoría exhaustiva de `src/web/dashboard/` (13 tabs wired), ETLs de `src/etl/`, componentes compartidos y ~15 componentes dormidos.
 > Método: 6 análisis paralelos de código (componentes + ETLs + upstreams reales) + catálogos existentes (`docs/potentialsources/`).
 
+> **Estado al 2026-11-30:** cada especificación describe agosto y lleva arriba sus actualizaciones con fecha. La barra ha cambiado desde entonces: «Deals» ya no existe (sus ofertas están en «Shopping + Scavenging», 07 y 11), «Feeds» (01) y «🎬 Cine» son pestañas propias, y News se quedó en 11 subtabs.
+
 ## Documentos
 
 | Doc | Tab / ámbito | Resumen del diagnóstico |
@@ -13,11 +15,11 @@
 | [04-videos.md](04-videos.md) | 📺 Videos | Grid yt-dlp ~300 canales; sin refresh nunca; paginación vestigial; views/duración sin render |
 | [05-courses.md](05-courses.md) | 🎓 Learning | Triple desalineación Coursera/ClassCentral/DeepLearning.AI; Udemy duplicado; AWS/GCP sin datos |
 | [06-4chan.md](06-4chan.md) | 📑 4chan Generals | 15 boards; CWD-relativo; OP (mejor campo) sin render; boards duplicados ETL/UI |
-| [07-scavenging.md](07-scavenging.md) | ⛏️ Scavenging | 🔴 **PASSKEY IPTORRENTS COMMITeada**; cap 100 pre-búsqueda; highlight literal; ventana Audible vencida |
+| [07-scavenging.md](07-scavenging.md) | Shopping + Scavenging (antes «⛏️ Scavenging») | 🔴 **PASSKEY IPTORRENTS COMMITeada**; cap 100 pre-búsqueda; highlight literal; ventana Audible vencida |
 | [08-valencia-events.md](08-valencia-events.md) | 🌆 Valencia Events | Stat "gratis" falsa; "próximos" incluye pasados; legacy 505 l muerto; sin venue/precio en modelo |
 | [09-spanish-public-aid.md](09-spanish-public-aid.md) | 🏛️ Ayudas Públicas | closing_date/amount nunca poblados (timeline decorativa); 6 controles muertos; refactor a medias |
 | [10-arxiv-research.md](10-arxiv-research.md) | 📄 ArXiv Research | 5 subtabs subalimentadas (query≠split); abstract/clusters/17 campos GitHub sin render |
-| [11-deals.md](11-deals.md) | 🏷️ Deals | Sin precios (modelo los tiene, ETL no); rama multi-fuente con NameError; fuente única |
+| [11-deals.md](11-deals.md) | 🏷️ Deals (pestaña retirada; su contenido está en 07) | Sin precios (modelo los tiene, ETL no); rama multi-fuente con NameError; fuente única |
 | [12-benchmarks.md](12-benchmarks.md) | 🏆 Benchmarks | `_fmt_score` duplicado (formato roto); link API inexistente; BridgeBench muerto; filtros latentes sin cablear |
 | [13-tech-radar.md](13-tech-radar.md) | 🛰️ Tech Radar | Buscador decorativo; KDnuggets field-mismatch; duplicación con News sin resolver |
 | [14-componentes-dormidos.md](14-componentes-dormidos.md) | 15 componentes sin conectar | Games/Notifications/Metrics = revival ⭐⭐⭐; travel/ecommerce/github_trending/ai_research = eliminar |

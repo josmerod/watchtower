@@ -1,0 +1,67 @@
+{
+  "generatedAt": "2026-12-01T01:56:14.474Z",
+  "count": 3,
+  "items": [
+    {
+      "id": "epic_pc:6233f659ca89c53f",
+      "title": "Firestone – Idle Clicker Online RPG",
+      "store": "epic_pc",
+      "storeLabel": "Epic",
+      "url": "https://freetokeep.gg/game/firestone-idle-clicker-online-rpg",
+      "imageUrl": "https://cdn1.epicgames.com/spt-assets/69576a28f7154fe9a0dce97508da5163/firestone-online-idle-rpg-1inmf.jpg",
+      "originalPrice": null,
+      "publishedAt": "2026-11-26T16:05:05.649Z",
+      "startsAt": "2026-11-26T16:00:00.000Z",
+      "endsAt": "2026-12-03T16:00:00.000Z",
+      "tags": [
+        "Epic Games",
+        "PC",
+        "Game",
+        "Casual",
+        "Indie",
+        "RPG",
+        "Free To Play"
+      ]
+    },
+    {
+      "id": "epic_pc:70beb4010fb349e8",
+      "title": "Bread and Fred",
+      "store": "epic_pc",
+      "storeLabel": "Epic",
+      "url": "https://freetokeep.gg/game/bread-and-fred",
+      "imageUrl": "https://cdn1.epicgames.com/spt-assets/545b4dd8bb364c12b719268198a93ef3/bread-and-fred-3jnwn.jpg",
+      "originalPrice": null,
+      "publishedAt": "2026-11-26T16:05:05.649Z",
+      "startsAt": "2026-11-26T16:00:00.000Z",
+      "endsAt": "2026-12-03T16:00:00.000Z",
+      "tags": [
+        "Epic Games",
+        "PC",
+        "Game",
+        "Adventure",
+        "Indie",
+        "RPG",
+        "Simulation"
+      ]
+    },
+    {
+      "id": "epic_pc:983fd49335aa2533",
+      "title": "Contractor: The Clean Up Part II",
+      "store": "epic_pc",
+      "storeLabel": "Epic",
+      "url": "https://freetokeep.gg/game/contractor-the-clean-up-part-ii",
+      "imageUrl": "https://cdn1.epicgames.com/spt-assets/45a0995f31e348739b814de2cb32674b/contractor-the-clean-up-part-ii-1eexz.png",
+      "originalPrice": "$3.99",
+      "publishedAt": "2026-11-17T10:00:00.000Z",
+      "startsAt": "2026-11-17T10:00:00.000Z",
+      "endsAt": "2026-12-02T10:00:00.000Z",
+      "tags": [
+        "Casual",
+        "Simulation",
+        "First Run",
+        "Single Player",
+        "Indie"
+      ]
+    }
+  ]
+}

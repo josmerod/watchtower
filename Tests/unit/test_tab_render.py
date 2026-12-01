@@ -11,6 +11,8 @@ RENDERERS = [
     # "Salud de fuentes" dots removed from News (user feedback 2026-08-27 → T-062);
     # "🔎 Global" is now the LAST subtab (T-061)
     ("news_tab", "render_news_tab", ["news-global-search-input", "news-mark-all-read"]),
+    # T-131: Hacker News, Indie Hackers, Medium, the Kagi feeds and Podcasts, built when a subtab is opened
+    ("feeds_tab", "render_feeds_tab", ["feeds-source-tabs-main", "feeds-global-search-input", "feeds-mark-all-read"]),
     ("knowledge_garden_tab", "render_knowledge_garden_tab", ["kg-global-search-input", "Guardados", "knowledge-source-tabs-main"]),
     # Shortcuts tab hidden from nav (user feedback 2026-08-27 → T-060) but the
     # renderer must keep working for when it comes back
@@ -18,12 +20,12 @@ RENDERERS = [
     ("videos_tab", "render_videos_tab", ["videos-sort-by", "videos-container"]),
     ("courses_tab", "render_courses_tab", ["courses-global-search", "courses-main-tabs"]),
     ("fourchan_tab", "render_fourchan_tab", ["4chan-global-search"]),
-    ("scavenging_tab", "render_scavenging_tab", []),
+    # T-148: Deals dissolved into it (Lifetimo), plus the keyless Product Hunt feed (T-132)
+    ("scavenging_tab", "render_scavenging_tab", ["🛒 Shopping + Scavenging"]),  # the title is there with data and without
     ("valencia_events_new_tab", "render_valencia_events_tab", []),
     ("cinema_tab", "render_cinema_tab", ["cinema-results", "🎬 Cine"]),
     ("spanish_public_aid_tab", "render_spanish_public_aid_tab", []),
     ("arxiv_research_tab", "render_arxiv_research_tab", []),
-    ("deals_tab", "render_deals_tab", []),
     ("benchmarks_tab", "render_benchmarks_tab", []),
     ("tech_radar_tab", "render_tech_radar_tab", ["tech-radar-plot"]),
     ("markets_tab", "render_markets_tab", ["markets-portfolio-toggle", "markets-portfolio-table"]),
@@ -43,7 +45,7 @@ def _render(module_name: str, function_name: str):
     return renderer()
 
 
-EMPTY_STATE_MARKERS = ("No 4chan Data", "No game data", "All game data files are missing", "No videos", "video-slash", "Could not load", "failed to load", "No data")
+EMPTY_STATE_MARKERS = ("No 4chan Data", "No game data", "All game data files are missing", "No videos", "wt-icon-video-off", "Could not load", "failed to load", "No data")
 
 
 @pytest.mark.parametrize("module_name,function_name,expected_fragments", RENDERERS, ids=[m for m, _, _ in RENDERERS])
@@ -88,7 +90,7 @@ def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null():
     dbc 2.0.4 itself: the id of a bar lands on its ``ul`` and nothing the layout sets reaches its links, which all
     get that one id and an ``aria-controls`` that points to ``…-tabpane-null``. So this pins what the layout does
     control (every bar is named) and would catch an id of that shape written by hand; the DOM is asserted where a
-    browser renders it, in ``Tests/e2e/test_dashboard_shell_e2e.py``, as the known failure it is.
+    browser renders it, in ``Tests/e2e/test_dashboard_shell_e2e.py``, after ``assets/js/tab_ids.js`` has run.
     """
     import dash_bootstrap_components as dbc
 
@@ -96,3 +98,34 @@ def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null():
         named = [node for node in _walk(_render(module_name, function_name)) if getattr(node, "id", None) is not None]
         assert all(bar.id for bar in named if isinstance(bar, dbc.Tabs)), f"{module_name}: a dbc.Tabs without id"
         assert not [node.id for node in named if str(node.id).endswith("-tab-null")], module_name
+
+
+def test_the_script_that_names_the_tab_links_is_served_and_watches_every_render():
+    """T-209: the ``…-tab-null`` ids are made in the browser, so what mends them is a script among the assets."""
+    import re
+    from pathlib import Path
+
+    from src.web.dashboard import app as dashboard_app
+
+    script = Path(dashboard_app.__file__).parent / "assets" / "js" / "tab_ids.js"
+    js = script.read_text(encoding="utf-8")
+
+    assert script.is_file() and not re.search(dashboard_app.app.config.assets_ignore, "js/tab_ids.js")  # Dash serves it
+    assert 'document.getElementById("react-entry-point")' in js  # the main bar is outside #tab-content
+    assert "new MutationObserver(apply).observe(target, { childList: true, subtree: true })" in js
+    assert "if (named && link.id !== named) link.id = named;" in js
+    assert 'link.setAttribute("aria-controls", panel.id)' in js
+
+
+def test_the_script_brings_the_active_link_of_a_bar_that_scrolls_into_view():
+    """T-169: the bar of the Garden opens on «Open Source», the ninth link, out of sight on a phone. The pass scrolls the bar, never the page, and only when the active link changes: a bar the reader is scrolling by hand is left alone."""
+    from pathlib import Path
+
+    from src.web.dashboard import app as dashboard_app
+
+    js = (Path(dashboard_app.__file__).parent / "assets" / "js" / "tab_ids.js").read_text(encoding="utf-8")
+
+    assert 'bar.querySelector(\'.nav-link.active[role="tab"]\')' in js  # dbc 2.0 marks the link with the class alone, no aria-selected
+    assert "if (bar.dataset.wtActiveLink === active.id) return;" in js  # once per change, not after every render
+    assert "scroller.scrollLeft" in js and "scrollIntoView" not in js  # the bar alone: the page does not jump
+    assert js.index("forEach(nameLinks)") < js.index("forEach(revealActive)")  # the ids are copied first: a change is told by them

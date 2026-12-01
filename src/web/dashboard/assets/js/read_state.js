@@ -4,10 +4,17 @@
  * hashes in localStorage ("wt_read_hashes"), dims read rows and can hide
  * them entirely when the toggle is active. Works across Dash re-renders
  * via a debounced MutationObserver on the tab content.
+ *
+ * The toolbar is any elements with the classes below: News has one and the
+ * Feeds tab another (T-131). Only one main tab is in the page at a time, and
+ * the read set and the toggle are shared.
  */
 (function () {
   var STORE_KEY = "wt_read_hashes";
   var TOGGLE_KEY = "wt_hide_read";
+  var MARK_CLASS = "wt-mark-all-read";
+  var TOGGLE_CLASS = "wt-toggle-hide-read";
+  var COUNT_CLASS = "wt-read-count";
   var scheduled = false;
 
   function readSet() {
@@ -22,8 +29,45 @@
     localStorage.setItem(STORE_KEY, JSON.stringify(Array.from(set).slice(-5000)));
   }
 
+  function hideIsOn() {
+    return localStorage.getItem(TOGGLE_KEY) === "1";
+  }
+
+  function toggleLabel(hide) {
+    return hide ? "Ocultar leídos: SÍ" : "Ocultar leídos: NO";
+  }
+
+  // One note per table, shown when the toggle hides every row of it: a bare header reads as a broken page (T-131).
+  var NOTE_CLASS = "wt-all-read-note";
+
+  function updateNotes(hide) {
+    var tables = new Set();
+    document.querySelectorAll("tr[data-item-hash]").forEach(function (row) {
+      var table = row.closest("table");
+      if (table) tables.add(table);
+    });
+    tables.forEach(function (table) {
+      var rows = table.querySelectorAll("tr[data-item-hash]");
+      var allHidden = hide && rows.length > 0 && Array.prototype.every.call(rows, function (row) {
+        return row.style.display === "none";
+      });
+      // The table sits in its scroll wrapper (or straight in the results container): the note goes after that.
+      var holder = table.parentElement;
+      var next = holder.nextElementSibling;
+      var note = next && next.classList.contains(NOTE_CLASS) ? next : null;
+      if (allHidden && !note) {
+        note = document.createElement("div");
+        note.className = NOTE_CLASS + " text-center text-muted small py-4";
+        note.textContent = "Todo lo mostrado en esta página está leído.";
+        holder.after(note);
+      } else if (!allHidden && note) {
+        note.remove();
+      }
+    });
+  }
+
   function apply() {
-    var hide = localStorage.getItem(TOGGLE_KEY) === "1";
+    var hide = hideIsOn();
     var set = readSet();
     var rows = document.querySelectorAll("tr[data-item-hash]");
     rows.forEach(function (row) {
@@ -31,13 +75,13 @@
       row.classList.toggle("wt-item-read", isRead);
       row.style.display = hide && isRead ? "none" : "";
     });
-    var badge = document.getElementById("news-read-count");
-    if (badge) {
-      var text = set.size ? set.size + " leidos" : "";
+    updateNotes(hide);
+    var text = set.size ? set.size + " leidos" : "";
+    document.querySelectorAll("." + COUNT_CLASS).forEach(function (badge) {
       if (badge.textContent !== text) {
         badge.textContent = text;
       }
-    }
+    });
   }
 
   function scheduleApply() {
@@ -61,27 +105,28 @@
   }
 
   function toggleHide() {
-    var current = localStorage.getItem(TOGGLE_KEY) === "1";
-    localStorage.setItem(TOGGLE_KEY, current ? "0" : "1");
-    var btn = document.getElementById("news-toggle-hide-read");
-    if (btn) btn.textContent = current ? "Ocultar leidos: OFF" : "Ocultar leidos: ON";
+    localStorage.setItem(TOGGLE_KEY, hideIsOn() ? "0" : "1");
+    bindControls();
     apply();
   }
 
   function bindControls() {
-    var mark = document.getElementById("news-mark-all-read");
-    if (mark && !mark.dataset.bound) {
+    var label = toggleLabel(hideIsOn());
+    document.querySelectorAll("." + MARK_CLASS).forEach(function (mark) {
+      if (mark.dataset.bound) return;
       mark.dataset.bound = "1";
       mark.addEventListener("click", markAllVisible);
-    }
-    var toggle = document.getElementById("news-toggle-hide-read");
-    if (toggle && !toggle.dataset.bound) {
-      toggle.dataset.bound = "1";
-      toggle.addEventListener("click", toggleHide);
-      if (localStorage.getItem(TOGGLE_KEY) === "1") {
-        toggle.textContent = "Ocultar leidos: ON";
+    });
+    document.querySelectorAll("." + TOGGLE_CLASS).forEach(function (toggle) {
+      if (!toggle.dataset.bound) {
+        toggle.dataset.bound = "1";
+        toggle.addEventListener("click", toggleHide);
       }
-    }
+      // The layout always renders the «NO» label; the toggle outlives a page load.
+      if (toggle.textContent !== label) {
+        toggle.textContent = label;
+      }
+    });
   }
 
   function init() {

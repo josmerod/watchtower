@@ -25,7 +25,7 @@ from src.web.dashboard.components.scavenging_tab import (
 
 # Scavenging display shape (what legacy files and the RSS/audible/humble/epic
 # canonical files contain).
-RSS_RECORD = {"title": "Nyaa item", "link": "https://nyaa.si/t/1", "published": "2026-08-20T10:00:00+00:00", "summary": "A torrent", "category": "anime", "source": "nyaa"}
+RSS_RECORD = {"title": "Course item", "link": "https://example.com/t/1", "published": "2026-08-20T10:00:00+00:00", "summary": "A torrent", "category": "courses", "source": "ipt"}
 
 # Canonical GumroadProduct dump (data/gumroad_scraper/output/ shape).
 GUMROAD_DUMP = {
@@ -165,10 +165,10 @@ def test_gumroad_adapter_passes_legacy_shape_through():
 @pytest.fixture
 def two_source_config(tmp_path, monkeypatch):
     """Config with one scavenging-shaped canonical and one model-dump canonical."""
-    anime = _write_json(tmp_path / "goldigging_scavenging" / "output" / "anime_rss_entries.json", [RSS_RECORD])
+    courses = _write_json(tmp_path / "goldigging_scavenging" / "output" / "courses_rss_entries.json", [RSS_RECORD])
     gumroad = _write_json(tmp_path / "gumroad_scraper" / "output" / "gumroad_free_products.json", [GUMROAD_DUMP, {**GUMROAD_DUMP, "product_id": "p2", "name": "Second"}])
     sources = [
-        {"key": "anime", "label": "Anime", "category": "anime", "paths": [anime, str(tmp_path / "scavenging" / "anime_rss_entries.json")]},
+        {"key": "courses", "label": "Courses", "category": "courses", "paths": [courses, str(tmp_path / "scavenging" / "courses_rss_entries.json")]},
         {"key": "gumroad_free", "label": "Gumroad free", "category": "gumroad_free", "adapter": _adapt_gumroad_product, "paths": [gumroad, str(tmp_path / "scavenging" / "gumroad_free_products.json")]},
     ]
     _patch_sources(monkeypatch, sources)
@@ -179,41 +179,19 @@ def test_tab_renders_from_canonical_paths(two_source_config):
     """Both canonical files get a subtab with their config label; the rows are built when the subtab is opened (T-170)."""
     layout = render_scavenging_tab()
     rendered = str(layout)
-    assert "Anime" in rendered
+    assert "Courses" in rendered
     assert "Gumroad free" in rendered
-    assert "Nyaa item" not in rendered and "Free Ebook" not in rendered
+    assert "Course item" not in rendered and "Free Ebook" not in rendered
     # One search id per discovered category.
-    assert "scavenging-search-anime" in rendered
+    assert "scavenging-search-courses" in rendered
     assert "scavenging-search-gumroad_free" in rendered
 
 
-def test_a_paused_source_keeps_its_subtab_and_is_not_read(tmp_path, monkeypatch):
-    """A source paused with a note (T-157) keeps its place in the bar and shows the note instead of its old records."""
-    path = _write_json(
-        tmp_path / "epic_free_games" / "output" / "epic_free_games_latest.json", [{"title": "Old game", "link": "https://epic", "published": "2026-08-01T00:00:00", "summary": "s", "category": "epic_free"}]
-    )
-    anime = _write_json(tmp_path / "goldigging_scavenging" / "output" / "anime_rss_entries.json", [RSS_RECORD])
-    note = "Paused: its ETL no longer runs."
-    _patch_sources(
-        monkeypatch,
-        [
-            {"key": "anime", "label": "Anime", "category": "anime", "paths": [anime]},
-            {"key": "epic_free", "label": "Epic free", "category": "epic_free", "paused": note, "paths": [path]},
-        ],
-    )
-
-    rendered = str(render_scavenging_tab())
-    assert "Epic free" in rendered and note in rendered
-    assert "Old game" not in rendered
-    assert discover_categories() == {"anime": Path(anime)}
-    assert get_scavenging_data("epic_free") == []
-
-
 def test_tab_empty_state_preserved(tmp_path, monkeypatch):
-    """No resolvable files at all -> the historical warning alert."""
-    _patch_sources(monkeypatch, [{"key": "anime", "label": "Anime", "category": "anime", "paths": [str(tmp_path / "nope" / "anime_rss_entries.json")]}])
+    """No resolvable files at all -> the tab keeps its title above the historical warning alert (T-148)."""
+    _patch_sources(monkeypatch, [{"key": "courses", "label": "Courses", "category": "courses", "paths": [str(tmp_path / "nope" / "courses_rss_entries.json")]}])
     rendered = str(render_scavenging_tab())
-    assert "No scavenging data found" in rendered
+    assert "No hay datos de ofertas" in rendered and "🛒 Shopping + Scavenging" in rendered
 
 
 def test_get_scavenging_data_unknown_key_returns_empty(tmp_path, monkeypatch, two_source_config):
@@ -227,3 +205,166 @@ def test_category_injected_for_sparse_records(tmp_path, monkeypatch):
     _patch_sources(monkeypatch, [{"key": "epic_free", "label": "Epic free", "category": "epic_free", "paths": [sparse]}])
     data = get_scavenging_data("epic_free")
     assert data[0]["category"] == "epic_free"
+
+
+# --- Shopping: Lifetimo and Product Hunt (T-148, T-132) ------------------------
+
+# Lifetimo deal as data/deals/lifetimo_deals.json holds it (the file of the old Deals tab).
+LIFETIMO_DUMP = {
+    "deal_id": "lt_1",
+    "title": "Recipe box — lifetime plan",
+    "description": "A recipe manager",
+    "url": "https://example.com/deals/1",
+    "categories": ["Software", "Productivity", "AI", "Fourth one"],
+    "published_at": "2026-11-20T08:00:00",
+    "last_checked_at": "2026-11-28T08:00:00",
+    "source": "lifetimo",
+}
+
+# A launch of the keyless Product Hunt feed (data/news/producthunt_radar_latest.json).
+PRODUCT_HUNT_LAUNCH = {
+    "title": "Launchy",
+    "link": "https://example.com/products/launchy",
+    "published": "2026-11-29T10:00:00+00:00",
+    "summary": "A launcher",
+    "categories": ["Productivity", "Developer Tools", "AI", "Extra"],
+    "platform": "product_hunt",
+}
+
+
+def _source(key: str, label: str, path: str, adapter) -> dict:
+    return {"key": key, "label": label, "category": key, "adapter": adapter, "paths": [path]}
+
+
+def test_lifetimo_adapter_maps_a_deal():
+    adapted = scavenging_tab._adapt_lifetimo_deal(dict(LIFETIMO_DUMP))
+    assert adapted["title"] == "Recipe box — lifetime plan"
+    assert adapted["link"] == "https://example.com/deals/1"
+    assert adapted["published"] == "2026-11-20T08:00:00"
+    assert adapted["summary"] == "A recipe manager"
+    assert adapted["category"] == "Software, Productivity, AI…"  # three tags, and that there are more
+    assert adapted["source"] == "lifetimo"
+    assert adapted["deal_type"] == "Lifetime deal"
+    assert "last_checked_at" not in adapted and "deal_id" not in adapted
+
+
+def test_lifetimo_adapter_passes_other_shapes_through():
+    legacy = {"title": "T", "link": "l", "published": "p", "summary": "s", "category": "lifetimo", "source": "lifetimo"}
+    assert scavenging_tab._adapt_lifetimo_deal(dict(legacy)) == legacy
+
+
+def test_lifetimo_adapter_tolerates_a_deal_without_tags_or_date():
+    adapted = scavenging_tab._adapt_lifetimo_deal({"deal_id": "lt_2", "title": "No tags", "url": None, "categories": None})
+    assert adapted == {"title": "No tags", "link": "", "published": "", "summary": "", "category": "", "source": "lifetimo", "deal_type": "Lifetime deal"}
+
+
+def test_product_hunt_adapter_maps_a_launch():
+    adapted = scavenging_tab._adapt_product_hunt(dict(PRODUCT_HUNT_LAUNCH))
+    assert adapted["title"] == "Launchy"
+    assert adapted["link"] == "https://example.com/products/launchy"
+    assert adapted["published"] == "2026-11-29T10:00:00+00:00"
+    assert adapted["summary"] == "A launcher"
+    assert adapted["category"] == "Productivity, Developer Tools, AI…"
+    assert adapted["source"] == "Product Hunt"  # not the raw key the other feeds carry
+    assert adapted["deal_type"] == "Launch"
+
+
+def test_product_hunt_adapter_leaves_other_records_alone():
+    """The Tech Radar reads other platforms from the same file: those keep their shape."""
+    other = {"title": "T", "url": "https://example.com/t", "platform": "other", "categories": ["a"]}
+    assert scavenging_tab._adapt_product_hunt(dict(other)) == other
+
+
+def test_the_two_shopping_sources_read_the_files_the_etls_write():
+    """Paths by name only: the real data/ is never read here."""
+    by_key = {source["key"]: source for source in scavenging_tab.SCAVENGING_SOURCES}
+
+    assert [source["key"] for source in scavenging_tab.SCAVENGING_SOURCES][-2:] == ["lifetimo", "product_hunt"]  # the shopping ones, last
+    assert [Path(p).as_posix().endswith("/deals/lifetimo_deals.json") for p in by_key["lifetimo"]["paths"]] == [True]
+    assert [Path(p).as_posix().endswith("/news/producthunt_radar_latest.json") for p in by_key["product_hunt"]["paths"]] == [True]
+    assert (by_key["lifetimo"]["label"], by_key["product_hunt"]["label"]) == ("Lifetimo", "Product Hunt")
+    assert by_key["lifetimo"]["adapter"] is scavenging_tab._adapt_lifetimo_deal and by_key["product_hunt"]["adapter"] is scavenging_tab._adapt_product_hunt
+    assert not any("product_hunt_latest" in p or "producthunt_latest" in p for source in scavenging_tab.SCAVENGING_SOURCES for p in source["paths"])  # not the file of the dead ETL
+
+
+def test_shopping_sources_get_their_subtabs_and_serve_adapted_records(tmp_path, monkeypatch):
+    lifetimo = _write_json(tmp_path / "deals" / "lifetimo_deals.json", [LIFETIMO_DUMP])
+    launches = _write_json(tmp_path / "news" / "producthunt_radar_latest.json", [PRODUCT_HUNT_LAUNCH])
+    courses = _write_json(tmp_path / "goldigging_scavenging" / "output" / "courses_rss_entries.json", [RSS_RECORD])
+    _patch_sources(
+        monkeypatch,
+        [
+            {"key": "courses", "label": "Courses", "category": "courses", "paths": [courses]},
+            _source("lifetimo", "Lifetimo", lifetimo, scavenging_tab._adapt_lifetimo_deal),
+            _source("product_hunt", "Product Hunt", launches, scavenging_tab._adapt_product_hunt),
+        ],
+    )
+
+    rendered = str(render_scavenging_tab())
+    assert "🛒 Shopping + Scavenging" in rendered
+    assert "Lifetimo" in rendered and "Product Hunt" in rendered and "scavenging-search-lifetimo" in rendered and "scavenging-search-product_hunt" in rendered
+    assert "Recipe box" not in rendered and "Launchy" not in rendered  # built when the subtab is opened (T-170)
+    (deal,) = get_scavenging_data("lifetimo")
+    assert deal["category"] == "Software, Productivity, AI…" and deal["deal_type"] == "Lifetime deal"
+    (launch,) = get_scavenging_data("product_hunt")
+    assert launch["source"] == "Product Hunt" and launch["deal_type"] == "Launch" and launch["link"] == PRODUCT_HUNT_LAUNCH["link"]
+
+
+# --- The real configuration (T-157) ---------------------------------------------
+
+
+def test_every_category_the_rss_etl_fetches_has_its_subtab_and_anime_is_gone():
+    """The tab and the feed configuration name the same categories: ``anime`` left both, and no source is paused."""
+    from src.etl.goldigging import goldigging_scavenging_etl as rss_etl
+
+    categories = set(json.loads(rss_etl.CONFIG_FILE.read_text(encoding="utf-8")))
+    sources = scavenging_tab.SCAVENGING_SOURCES
+    keys = [source["key"] for source in sources]
+
+    assert "anime" not in categories and "anime" not in keys
+    assert categories <= set(keys)  # audiobooks and courses: fetched every cycle, and listed here
+    for category in categories:
+        (source,) = [source for source in sources if source["key"] == category]
+        assert Path(source["paths"][0]).as_posix().endswith(f"/goldigging_scavenging/output/{category}_rss_entries.json"), category
+    assert not any("paused" in source for source in sources)
+
+
+def test_the_abtorrents_entry_reads_the_file_its_etl_writes_and_sorts_next_to_audiobooks():
+    """T-135: one path, the file of the ETL; a key chosen so that the bar, which sorts by key, keeps it right after «Audiobooks»."""
+    (source,) = [source for source in scavenging_tab.SCAVENGING_SOURCES if source["label"] == "ABTorrents"]
+
+    assert source["category"] == "abtorrents" and source["key"] == "audiobooks_abtorrents" and source["dedupe"] is False
+    assert [Path(path).as_posix().endswith("/goldigging_scavenging/output/abtorrents_rss_entries.json") for path in source["paths"]] == [True]
+    assert [entry["key"] for entry in scavenging_tab.SCAVENGING_SOURCES if entry.get("dedupe") is False] == ["audiobooks_abtorrents"]  # the only source read without the shared deduplication
+    order = sorted(entry["key"] for entry in scavenging_tab.SCAVENGING_SOURCES)
+    assert order[order.index("audiobooks") + 1] == "audiobooks_abtorrents" and order[0] == "audible"  # «Audible» stays the subtab in view when the tab opens
+
+
+def test_a_tracker_whose_links_differ_only_by_query_is_read_without_the_shared_deduplication(tmp_path, monkeypatch):
+    """Regression (T-135). The shared loader tells records apart by their link without ``?…``: it kept one torrent out of a feed."""
+    path = _write_json(
+        tmp_path / "goldigging_scavenging" / "output" / "abtorrents_rss_entries.json",
+        [{"title": f"Book {n}", "link": f"https://example.com/torrents.php?action=download&id={n}", "published": "2026-11-30T09:12:00+00:00"} for n in (1, 2, 3)],
+    )
+    entry = {"key": "abtorrents", "label": "ABTorrents", "category": "abtorrents", "paths": [path]}
+
+    _patch_sources(monkeypatch, [entry])
+    assert [record["title"] for record in get_scavenging_data("abtorrents")] == ["Book 1"]  # what every other source gets from the loader
+
+    _patch_sources(monkeypatch, [{**entry, "dedupe": False}])
+    assert [record["title"] for record in get_scavenging_data("abtorrents")] == ["Book 1", "Book 2", "Book 3"]
+
+
+def test_a_source_read_without_deduplication_takes_the_shapes_the_loader_takes_and_nothing_from_a_broken_file(tmp_path, monkeypatch):
+    directory = tmp_path / "goldigging_scavenging" / "output"
+    (directory).mkdir(parents=True)
+    entry = {"key": "abtorrents", "label": "ABTorrents", "category": "abtorrents", "dedupe": False, "paths": [str(directory / "entries.json")]}
+    _patch_sources(monkeypatch, [entry])
+    path = Path(entry["paths"][0])
+
+    path.write_text('{"items": [{"title": "A"}, {"title": "B"}, "not a record"]}', encoding="utf-8")
+    assert [record["title"] for record in get_scavenging_data("abtorrents")] == ["A", "B"]
+    path.write_text('{"title": "x", "url": "y"}', encoding="utf-8")  # a single record as a dict: the loader keeps it, this reader has no use for it
+    assert get_scavenging_data("abtorrents") == []
+    path.write_text("{not json", encoding="utf-8")
+    assert get_scavenging_data("abtorrents") == []

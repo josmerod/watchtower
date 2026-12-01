@@ -1,4 +1,4 @@
-"""The Scavenging tab builds one subtab at a time, when it is opened (T-170), and its dead source says so (T-157).
+"""The Scavenging tab builds one subtab at a time, when it is opened (T-170).
 
 The tab used to render the first page of every source and put every file whole into a ``dcc.Store``: with the
 production sources the first response was 3.9 MB, for the one subtab in view. Now the layout holds a shell per
@@ -22,11 +22,10 @@ from dash import dcc
 
 import src.web.dashboard.components.scavenging_tab as tab
 
-ANIME, AUDIBLE, COURSES, EPIC = "anime", "audible", "courses", "epic_free"
-SID_A, SID_B = "scavenging-search-anime", "scavenging-search-audible"
+ALPHA, AUDIBLE, COURSES = "alpha", "audible", "courses"
+SID_A, SID_B = "scavenging-search-alpha", "scavenging-search-audible"
 SID_COURSES = "scavenging-search-courses"
 TAB_BAR = "scavenging-main-tabs"
-PAUSED_NOTE = "No service: the endpoint closed."
 
 
 # ---------------------------------------------------------------------------
@@ -91,25 +90,11 @@ def _tables(root) -> list:
 
 @pytest.fixture
 def root(tmp_path, monkeypatch) -> Path:
-    """Three sources: anime (5 records, one page), audible (250 records, three pages) and courses (no file yet)."""
-    _write(_canonical(tmp_path, ANIME), _records(5, "Nyaa"))
+    """Three sources: alpha (5 records, one page), audible (250 records, three pages) and courses (no file yet)."""
+    _write(_canonical(tmp_path, ALPHA), _records(5, "Alpha"))
     _write(_canonical(tmp_path, AUDIBLE), _records(250))
     monkeypatch.setattr(
-        tab, "SCAVENGING_SOURCES", [_config(ANIME, _canonical(tmp_path, ANIME), "Anime"), _config(COURSES, _canonical(tmp_path, COURSES), "Courses"), _config(AUDIBLE, _canonical(tmp_path, AUDIBLE), "Audible")]
-    )
-    return tmp_path
-
-
-@pytest.fixture
-def with_paused(tmp_path, monkeypatch) -> Path:
-    """anime and audible live; epic_free is paused, with the file its dead ETL left behind still on disk."""
-    _write(_canonical(tmp_path, ANIME), _records(5, "Nyaa"))
-    _write(_canonical(tmp_path, AUDIBLE), _records(5))
-    _write(_canonical(tmp_path, EPIC), _records(3, "Old game"))
-    monkeypatch.setattr(
-        tab,
-        "SCAVENGING_SOURCES",
-        [_config(ANIME, _canonical(tmp_path, ANIME), "Anime"), _config(AUDIBLE, _canonical(tmp_path, AUDIBLE), "Audible"), _config(EPIC, _canonical(tmp_path, EPIC), "Epic free", paused=PAUSED_NOTE)],
+        tab, "SCAVENGING_SOURCES", [_config(ALPHA, _canonical(tmp_path, ALPHA), "Alpha"), _config(COURSES, _canonical(tmp_path, COURSES), "Courses"), _config(AUDIBLE, _canonical(tmp_path, AUDIBLE), "Audible")]
     )
     return tmp_path
 
@@ -228,12 +213,12 @@ def test_the_layout_holds_a_shell_per_source_and_neither_record_nor_table(root):
     layout = tab.render_scavenging_tab()
 
     assert _tables(layout) == []
-    assert "Nyaa 004" not in _texts(layout) and "summary Item" not in _texts(layout)
+    assert "Alpha 004" not in _texts(layout) and "summary Item" not in _texts(layout)
     for search_id in (SID_A, SID_B):
         assert _by_id(layout, f"{search_id}-data") == []  # the whole file no longer travels with the layout
         assert _by_id(layout, f"{search_id}-page")[0].data is None  # empty until the page is first built
         assert _by_id(layout, f"{search_id}-activate")[0].data == 0
-        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == "Loading…"
+        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == "Cargando…"
     assert _by_id(layout, SID_COURSES) == []  # no file yet, so no subtab
 
 
@@ -254,7 +239,7 @@ def test_the_size_of_the_layout_does_not_follow_the_size_of_the_sources(tmp_path
 
 def test_subtabs_keep_their_labels_ids_order_and_the_first_stays_open(tmp_path, monkeypatch):
     sources = []
-    for key, label in ((AUDIBLE, "Audible"), (ANIME, "Anime"), ("gumroad_free", "Gumroad free")):
+    for key, label in ((AUDIBLE, "Audible"), (ALPHA, "Alpha"), ("gumroad_free", "Gumroad free")):
         path = tmp_path / key / "output" / "latest.json"
         _write(path, _records(5))
         sources.append(_config(key, path, label))
@@ -263,9 +248,9 @@ def test_subtabs_keep_their_labels_ids_order_and_the_first_stays_open(tmp_path, 
     bar = _by_id(tab.render_scavenging_tab(), TAB_BAR)[0]
 
     assert bar.id == "scavenging-main-tabs"
-    assert [subtab.label for subtab in bar.children] == ["Anime", "Audible", "Gumroad free"]  # by key, as before
-    assert [subtab.tab_id for subtab in bar.children] == ["tab-scavenging-anime", "tab-scavenging-audible", "tab-scavenging-gumroad_free"]
-    assert bar.active_tab == "tab-scavenging-anime"
+    assert [subtab.label for subtab in bar.children] == ["Alpha", "Audible", "Gumroad free"]  # by key, as before
+    assert [subtab.tab_id for subtab in bar.children] == ["tab-scavenging-alpha", "tab-scavenging-audible", "tab-scavenging-gumroad_free"]
+    assert bar.active_tab == "tab-scavenging-alpha"
 
 
 def test_search_boxes_wait_for_a_pause_in_typing(root):
@@ -312,7 +297,7 @@ def test_only_the_dispatcher_listens_to_the_subtab_bar(root):
 
 
 def test_activation_marks_only_the_open_subtab(root):
-    assert tab._scavenging_activation("tab-scavenging-anime") == (1, dash.no_update, dash.no_update)
+    assert tab._scavenging_activation("tab-scavenging-alpha") == (1, dash.no_update, dash.no_update)
     assert tab._scavenging_activation("tab-scavenging-courses") == (dash.no_update, 1, dash.no_update)
     assert tab._scavenging_activation("tab-scavenging-elsewhere") == (dash.no_update, dash.no_update, dash.no_update)
 
@@ -320,11 +305,11 @@ def test_activation_marks_only_the_open_subtab(root):
 def test_opening_the_tab_builds_the_first_subtab_and_only_that_one(root):
     app = _app()
 
-    assert _open(app, "tab-scavenging-anime") == {f"{SID_A}-activate.data": 1}
+    assert _open(app, "tab-scavenging-alpha") == {f"{SID_A}-activate.data": 1}
 
     built = _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
     assert _json_rows(built[f"{SID_A}-results.children"]) == 5
-    assert "Nyaa 004" in _json_text(built[f"{SID_A}-results.children"]) and "Nyaa 003" in _json_text(built[f"{SID_A}-results.children"])  # newest first
+    assert "Alpha 004" in _json_text(built[f"{SID_A}-results.children"]) and "Alpha 003" in _json_text(built[f"{SID_A}-results.children"])  # newest first
     assert built[f"{SID_A}-page.data"] == 1
     assert _json_prop(built[f"{SID_A}-pager.children"], "hidden") is True  # five records fit on one page: no pager shown
 
@@ -335,15 +320,15 @@ def test_opening_the_tab_builds_the_first_subtab_and_only_that_one(root):
 
 def test_a_subtab_is_built_when_it_is_first_opened_and_kept_afterwards(root):
     app = _app()
-    _open(app, "tab-scavenging-anime")
+    _open(app, "tab-scavenging-alpha")
     _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
 
-    assert _open(app, "tab-scavenging-audible") == {f"{SID_B}-activate.data": 1}  # Anime's store is left alone, so its controller is not woken
+    assert _open(app, "tab-scavenging-audible") == {f"{SID_B}-activate.data": 1}  # Alpha's store is left alone, so its controller is not woken
 
     first = _fire(app, SID_B, activate=1, changed=f"{SID_B}-activate.data")
     assert _json_rows(first[f"{SID_B}-results.children"]) == tab.MAX_ITEMS_PER_TAB
     assert "Item 249" in _json_text(first[f"{SID_B}-results.children"]) and "Item 149" not in _json_text(first[f"{SID_B}-results.children"])
-    assert _json_text(first[f"{SID_B}-pager.children"]) == "← Prev Showing 100 of 250 · Page 1 of 3 Next →"
+    assert _json_text(first[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 100 de 250 · Página 1 de 3 Siguiente »"
     assert first[f"{SID_B}-page.data"] == 1
 
     # Back to a subtab that already has its table, with the stores as the page holds them: the dispatcher leaves
@@ -362,13 +347,13 @@ def test_next_prev_and_search_go_through_the_endpoint(root):
     second = _fire(app, SID_B, activate=1, page=1, clicks=(None, 1), changed=f"{SID_B}-next.n_clicks")
     assert "Item 149" in _json_text(second[f"{SID_B}-results.children"]) and "Item 249" not in _json_text(second[f"{SID_B}-results.children"])
     assert second[f"{SID_B}-page.data"] == 2
-    assert _json_text(second[f"{SID_B}-pager.children"]) == "← Prev Showing 100 of 250 · Page 2 of 3 Next →"
+    assert _json_text(second[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 100 de 250 · Página 2 de 3 Siguiente »"
 
     third = _fire(app, SID_B, activate=1, page=2, clicks=(None, 2), changed=f"{SID_B}-next.n_clicks")
     assert _json_rows(third[f"{SID_B}-results.children"]) == 50
     assert "Item 000" in _json_text(third[f"{SID_B}-results.children"])
     assert third[f"{SID_B}-page.data"] == 3
-    assert _json_text(third[f"{SID_B}-pager.children"]) == "← Prev Showing 50 of 250 · Page 3 of 3 Next →"
+    assert _json_text(third[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 50 de 250 · Página 3 de 3 Siguiente »"
 
     back = _fire(app, SID_B, activate=1, page=3, clicks=(1, 2), changed=f"{SID_B}-prev.n_clicks")
     assert back[f"{SID_B}-page.data"] == 2
@@ -377,12 +362,12 @@ def test_next_prev_and_search_go_through_the_endpoint(root):
     found = _fire(app, SID_B, term="Item 12", activate=1, page=3, clicks=(1, 2), changed=f"{SID_B}.value")
     assert found[f"{SID_B}-page.data"] == 1
     assert _json_rows(found[f"{SID_B}-results.children"]) == 10
-    assert "⛏️ Found 10 items matching 'Item 12'" in _json_text(found[f"{SID_B}-results.children"])
+    assert "⛏️ 10 resultados para «Item 12»" in _json_text(found[f"{SID_B}-results.children"])
     assert _json_prop(found[f"{SID_B}-pager.children"], "hidden") is True
 
     many = _fire(app, SID_B, term="summary", activate=1, page=1, clicks=(1, 2), changed=f"{SID_B}.value")
     assert many[f"{SID_B}-page.data"] == 1
-    assert _json_text(many[f"{SID_B}-pager.children"]) == "← Prev Showing 100 of 250 · Page 1 of 3 Next →"
+    assert _json_text(many[f"{SID_B}-pager.children"]) == "« Anterior Mostrando 100 de 250 · Página 1 de 3 Siguiente »"
 
 
 def test_the_search_box_of_a_subtab_without_pages_works(root):
@@ -390,13 +375,13 @@ def test_the_search_box_of_a_subtab_without_pages_works(root):
     # its buttons. The controller listens to them, and Dash never fires a callback whose Input is not in the page, so
     # the search box of those subtabs did nothing, from T-150 until this rebuild.
     app = _app()
-    _open(app, "tab-scavenging-anime")
+    _open(app, "tab-scavenging-alpha")
     _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
 
-    found = _fire(app, SID_A, term="Nyaa 003", activate=1, page=1, changed=f"{SID_A}.value")
+    found = _fire(app, SID_A, term="Alpha 003", activate=1, page=1, changed=f"{SID_A}.value")
     assert _json_rows(found[f"{SID_A}-results.children"]) == 1
-    assert "⛏️ Found 1 items matching 'Nyaa 003'" in _json_text(found[f"{SID_A}-results.children"])
-    assert "Nyaa 002" not in _json_text(found[f"{SID_A}-results.children"])
+    assert "⛏️ 1 resultados para «Alpha 003»" in _json_text(found[f"{SID_A}-results.children"])
+    assert "Alpha 002" not in _json_text(found[f"{SID_A}-results.children"])
     assert _json_prop(found[f"{SID_A}-pager.children"], "hidden") is True  # and the buttons are still in the page
 
 
@@ -431,55 +416,189 @@ def test_a_source_whose_file_appears_later_gets_its_subtab_and_its_controller(ro
 
 
 def test_an_unreadable_file_shows_the_quiet_empty_state_and_no_loading_pager(tmp_path, monkeypatch):
-    path = tmp_path / ANIME / "output" / "anime_rss_entries.json"
+    path = tmp_path / ALPHA / "output" / "entries.json"
     path.parent.mkdir(parents=True)
     path.write_text("{not json", encoding="utf-8")
-    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(ANIME, path)])
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(ALPHA, path)])
     app = _app()
-    _open(app, "tab-scavenging-anime")
+    _open(app, "tab-scavenging-alpha")
 
     built = _fire(app, SID_A, activate=1, changed=f"{SID_A}-activate.data")
-    assert "No data loaded." in _json_text(built[f"{SID_A}-results.children"])
+    assert "Sin datos." in _json_text(built[f"{SID_A}-results.children"])
     assert "Loading" not in _json_text(built[f"{SID_A}-pager.children"])
     assert _json_prop(built[f"{SID_A}-pager.children"], "hidden") is True
     assert built[f"{SID_A}-page.data"] == 1
 
 
-# ---------------------------------------------------------------------------
-# A paused source: its subtab stays and says why it is empty
-# ---------------------------------------------------------------------------
+def test_without_any_file_the_tab_says_so_and_holds_no_bar(tmp_path, monkeypatch):
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(COURSES, _canonical(tmp_path, COURSES), "Courses")])
 
-
-def test_a_paused_source_keeps_its_subtab_with_a_line_saying_why_it_is_empty(with_paused):
     layout = tab.render_scavenging_tab()
-    bar = _by_id(layout, TAB_BAR)[0]
 
-    assert [subtab.tab_id for subtab in bar.children] == ["tab-scavenging-anime", "tab-scavenging-audible", "tab-scavenging-epic_free"]  # where its key sorts, as before
-    assert bar.children[-1].label == "Epic free"
-    assert _texts(bar.children[-1]) == PAUSED_NOTE
-    assert _tables(bar.children[-1]) == [] and "scavenging-search-epic_free" not in _ids(layout)  # no search box, no pager, no stores
-    assert "Old game" not in _texts(layout)
+    assert "No hay datos de ofertas todavía. Ejecuta los ETL." in _texts(layout) and "🛒 Shopping + Scavenging" in _texts(layout)
+    assert _by_id(layout, TAB_BAR) == [] and _by_id(layout, f"{SID_COURSES}-activate") == []  # nothing to open, so no dispatcher target either
 
 
-def test_a_paused_source_is_not_read_even_though_its_file_is_there(with_paused):
-    assert tab.get_scavenging_data(EPIC) == []
-    assert EPIC not in tab.discover_categories()
+# ---------------------------------------------------------------------------
+# Epic free: the offers of the week as its ETL writes them (T-157)
+# ---------------------------------------------------------------------------
+
+EPIC = "epic_free"
+SID_EPIC = f"scavenging-search-{EPIC}"
+EPIC_ANSWER = Path(__file__).resolve().parents[2] / "etl" / "fixtures" / "freetokeep_epic_pc_offers.json"  # the mirror's answer of 2026-12-01
 
 
-def test_a_paused_source_gets_no_controller_and_cannot_be_activated(with_paused):
+def _real_source(key: str, path: Path) -> dict:
+    """An entry of the real configuration, pointed at a file under tmp_path."""
+    (source,) = [source for source in tab.SCAVENGING_SOURCES if source["key"] == key]
+    return {**source, "paths": [str(path)]}
+
+
+def test_the_epic_subtab_shows_the_offers_of_the_week_and_when_they_end(tmp_path, monkeypatch):
+    """Built over the saved real answer: no note any more, a table with the three offers and their dates in Spanish."""
+    from src.etl.goldigging.epic_free_games_etl import build_records
+
+    path = tmp_path / "epic_free_games" / "output" / "epic_free_games_latest.json"
+    _write(path, build_records(json.loads(EPIC_ANSWER.read_text(encoding="utf-8")), now_iso="2026-12-01T03:00:00+00:00"))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(EPIC, path)])
     app = _app()
 
-    assert not any("scavenging-search-epic_free" in str(cb["output"]) for cb in app._callback_list)
-    assert tab._scavenging_activation("tab-scavenging-epic_free") == (dash.no_update, dash.no_update)
-    assert _open(app, "tab-scavenging-epic_free") == {}
+    bar = _by_id(tab.render_scavenging_tab(), TAB_BAR)[0]
+    assert [subtab.label for subtab in bar.children] == ["Epic free"] and _ids(bar.children[0]) >= {SID_EPIC, f"{SID_EPIC}-page", f"{SID_EPIC}-results"}  # a shell, not a note
+
+    _open(app, "tab-scavenging-epic_free")
+    page = _fire(app, SID_EPIC, activate=1, changed=f"{SID_EPIC}-activate.data")
+    shown = _json_text(page[f"{SID_EPIC}-results.children"])
+    assert _json_rows(page[f"{SID_EPIC}-results.children"]) == 3
+    assert "Bread and Fred" in shown and "Firestone – Idle Clicker Online RPG" in shown and "Contractor: The Clean Up Part II" in shown
+    assert shown.count("2026-12-03 16:00 UTC") == 2 and "Epic Games Store: gratis hasta 2026-12-02 10:00 UTC · Precio habitual: $3.99" in shown  # the end date, in the summary
+    assert shown.count("2026-11-26 16:00 UTC") == 2 and "2026-11-17 10:00 UTC" in shown  # the Fecha column: the day each offer opened
+    assert "Gratis" in shown and "JUEGO" in shown and "Fuente: Epic Games Store (vía Free To Keep)" in shown
+    assert "En pausa" not in shown
 
 
-def test_without_a_live_file_the_tab_says_so(tmp_path, monkeypatch):
-    path = tmp_path / EPIC / "output" / "latest.json"
-    _write(path, _records(3))
-    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_config(EPIC, path, "Epic free", paused=PAUSED_NOTE)])
+def test_the_epic_subtab_says_sin_datos_when_the_mirror_lists_no_offer(tmp_path, monkeypatch):
+    """A week with nothing to claim is a good run that writes an empty list: the subtab then says «Sin datos.»."""
+    path = tmp_path / "epic_free_games" / "output" / "epic_free_games_latest.json"
+    _write(path, [])
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(EPIC, path)])
+    app = _app()
 
-    assert "No scavenging data found" in _texts(tab.render_scavenging_tab()) and PAUSED_NOTE not in _texts(tab.render_scavenging_tab())
+    assert _by_id(tab.render_scavenging_tab(), TAB_BAR)[0].children[0].label == "Epic free"
+    _open(app, "tab-scavenging-epic_free")
+    page = _fire(app, SID_EPIC, activate=1, changed=f"{SID_EPIC}-activate.data")
+
+    assert "Sin datos." in _json_text(page[f"{SID_EPIC}-results.children"]) and _json_prop(page[f"{SID_EPIC}-pager.children"], "hidden") is True
+
+
+# ---------------------------------------------------------------------------
+# ABTorrents: the feed of a private tracker, as its ETL writes it (T-135)
+# ---------------------------------------------------------------------------
+
+ABTORRENTS = "audiobooks_abtorrents"
+SID_ABT = f"scavenging-search-{ABTORRENTS}"
+TAB_ABT = f"tab-scavenging-{ABTORRENTS}"
+ABTORRENTS_FEED = Path(__file__).resolve().parents[2] / "etl" / "fixtures" / "abtorrents_feed.xml"  # invented entries, a row of zeros as the passkey
+ABTORRENTS_URL = "https://abtorrents.example/rss.php?cat=14&passkey=" + "0" * 32
+
+
+def _abtorrents_records(body: bytes) -> list[dict]:
+    """What the ETL makes of a feed body: the records it would write, built here without a request."""
+    import feedparser
+
+    from src.etl.goldigging import abtorrents_etl
+
+    return abtorrents_etl.build_records(feedparser.parse(body), ABTORRENTS_URL)
+
+
+def _big_feed(count: int) -> bytes:
+    """A feed of ``count`` invented torrents, an hour apart, the last one the newest."""
+    from datetime import datetime, timedelta
+    from email.utils import format_datetime
+
+    items = "".join(
+        f'<item><title>Author - Book {n:03d} (2020) [MP3 - 64 kbps]</title><link>https://abtorrents.example/torrents.php?id={5000 + n}</link>'
+        f'<pubDate>{format_datetime(datetime(2026, 11, 1) + timedelta(hours=n))}</pubDate>'
+        f'<enclosure url="https://abtorrents.example/d/{n}.torrent" length="{1048576 * (n + 1)}" type="application/x-bittorrent"/></item>'
+        for n in range(count)
+    )
+    return f'<?xml version="1.0"?><rss version="2.0"><channel><title>ABTorrents</title><link>https://abtorrents.example/</link>{items}</channel></rss>'.encode()
+
+
+def _abtorrents_path(root: Path) -> Path:
+    return root / "goldigging_scavenging" / "output" / "abtorrents_rss_entries.json"
+
+
+def test_the_abtorrents_subtab_sits_next_to_audiobooks_and_shows_the_torrents(tmp_path, monkeypatch):
+    sources = [_real_source("audible", tmp_path / "audible" / "output" / "audible_releases_latest.json"), _real_source("audiobooks", tmp_path / "goldigging_scavenging" / "output" / "audiobooks_rss_entries.json")]
+    for source, records in zip(sources, (_records(5), _records(5, "Audiobook")), strict=True):
+        _write(Path(source["paths"][0]), records)
+    _write(_abtorrents_path(tmp_path), _abtorrents_records(ABTORRENTS_FEED.read_bytes()))
+    sources.append(_real_source(ABTORRENTS, _abtorrents_path(tmp_path)))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", sources)
+    app = _app()
+
+    bar = _by_id(tab.render_scavenging_tab(), TAB_BAR)[0]
+    assert [subtab.label for subtab in bar.children] == ["Audible", "Audiobooks", "ABTorrents"]  # right after «Audiobooks», as the bar sorts by key
+    assert bar.active_tab == "tab-scavenging-audible"  # and the subtab in view is still the first of the bar
+
+    _open(app, TAB_ABT)
+    page = _fire(app, SID_ABT, activate=1, changed=f"{SID_ABT}-activate.data")
+    results = page[f"{SID_ABT}-results.children"]
+    shown = _json_text(results)
+    assert _json_rows(results) == 4
+    assert "Author One - Novel One (2019) [MP3 - 64 kbps] - Narrator A" in shown and "Tamaño: 412,4 MB" in shown
+    assert "Joseph Conrad - El corazón de las tinieblas (1899) [M4B - 128 kbps]" in shown and "Tamaño: 7,0 GB · Unabridged, read in Spanish. Details" in shown
+    assert "2026-11-30 09:12 UTC" in shown and "2026-11-29 02:40 UTC" in shown  # the Fecha column, as the tab shows every date
+    assert "Fuente: abtorrents" in shown and "ABTORRENTS" in shown  # the source, and the category as the type badge
+    for header in ("Título / Recurso", "Detalles", "Precio/Tipo", "Fecha"):
+        assert header in shown  # the table of its siblings
+    serialized = json.dumps(page)
+    assert "0" * 32 not in serialized and "passkey=<passkey>" in serialized  # the links go to the page without the key
+
+
+def test_the_abtorrents_subtab_pages_and_searches_like_its_siblings(tmp_path, monkeypatch):
+    # Regression with it: the shared loader tells records apart by their link without ?…, so a feed whose links differ
+    # only by ``?id=`` showed one torrent. The source is read without that step (see test_scavenging_sources.py).
+    _write(_abtorrents_path(tmp_path), _abtorrents_records(_big_feed(120)))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(ABTORRENTS, _abtorrents_path(tmp_path))])
+    app = _app()
+    _open(app, TAB_ABT)
+
+    first = _fire(app, SID_ABT, activate=1, changed=f"{SID_ABT}-activate.data")
+    assert _json_rows(first[f"{SID_ABT}-results.children"]) == tab.MAX_ITEMS_PER_TAB
+    assert "Book 119" in _json_text(first[f"{SID_ABT}-results.children"]) and "Book 019" not in _json_text(first[f"{SID_ABT}-results.children"])  # newest first
+    assert _json_text(first[f"{SID_ABT}-pager.children"]) == "« Anterior Mostrando 100 de 120 · Página 1 de 2 Siguiente »"
+    assert first[f"{SID_ABT}-page.data"] == 1
+
+    second = _fire(app, SID_ABT, activate=1, page=1, clicks=(None, 1), changed=f"{SID_ABT}-next.n_clicks")
+    assert _json_rows(second[f"{SID_ABT}-results.children"]) == 20 and "Book 000" in _json_text(second[f"{SID_ABT}-results.children"])
+    assert second[f"{SID_ABT}-page.data"] == 2
+    assert _json_text(second[f"{SID_ABT}-pager.children"]) == "« Anterior Mostrando 20 de 120 · Página 2 de 2 Siguiente »"
+
+    # A search starts over on the first page: Book 110 to Book 119 (Book 011 does not contain "Book 11").
+    found = _fire(app, SID_ABT, term="Book 11", activate=1, page=2, clicks=(1, 1), changed=f"{SID_ABT}.value")
+    assert found[f"{SID_ABT}-page.data"] == 1
+    assert _json_rows(found[f"{SID_ABT}-results.children"]) == 10
+    assert "⛏️ 10 resultados para «Book 11»" in _json_text(found[f"{SID_ABT}-results.children"])
+    assert _json_prop(found[f"{SID_ABT}-pager.children"], "hidden") is True
+
+
+def test_the_abtorrents_subtab_is_absent_without_a_file_and_says_sin_datos_on_an_empty_one(tmp_path, monkeypatch):
+    """Without the variable the ETL skips and writes nothing: then there is no subtab, as for any source without a file."""
+    audible = tmp_path / "audible" / "output" / "audible_releases_latest.json"
+    _write(audible, _records(5))
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(ABTORRENTS, _abtorrents_path(tmp_path)), _real_source("audible", audible)])
+
+    assert SID_ABT not in _ids(tab.render_scavenging_tab()) and [subtab.label for subtab in _by_id(tab.render_scavenging_tab(), TAB_BAR)[0].children] == ["Audible"]
+
+    _write(_abtorrents_path(tmp_path), [])
+    app = _app()
+    assert [subtab.label for subtab in _by_id(tab.render_scavenging_tab(), TAB_BAR)[0].children] == ["Audible", "ABTorrents"]
+    _open(app, TAB_ABT)
+    page = _fire(app, SID_ABT, activate=1, changed=f"{SID_ABT}-activate.data")
+
+    assert "Sin datos." in _json_text(page[f"{SID_ABT}-results.children"]) and _json_prop(page[f"{SID_ABT}-pager.children"], "hidden") is True
 
 
 def test_the_controllers_stay_idle_when_their_shells_arrive(root):
