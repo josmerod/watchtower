@@ -243,7 +243,7 @@ def _valencia_block() -> dbc.Row:
     # A data-* wildcard prop: valid at runtime, absent from Dash's generated stubs.
     open_tab: dict[str, Any] = {"data-wt-open-tab": valencia_tab.VALENCIA_TAB_ID}
     link = html.A(
-        [html.Span("Abrir Valencia Events "), html.I(className="fas fa-arrow-right")],
+        [html.Span("Abrir Valencia Events "), icon("chevron-right", "ms-1")],
         href="#",
         className="text-info text-decoration-none small",
         title="Abrir la pestaña de Valencia Events",
