@@ -1756,15 +1756,19 @@ def _map_box() -> dbc.Col:
 
 
 def _view_switch() -> html.Div:
-    """«Lista», «Calendario», «Para ti» or «Mapa»: a radio group that reads as a button group (the ``btn-check`` pattern of Bootstrap)."""
+    """«Lista», «Calendario», «Para ti» or «Mapa»: a radio group that reads as a button group (the ``btn-check`` pattern of Bootstrap).
+
+    The label stands on the line of the group; on a phone the group wraps, and the stylesheet puts the label
+    on a line of its own above it (``valencia-view-row``, ``valencia-view-label``).
+    """
     return html.Div(
         [
-            html.Span("Vista", className="small text-muted me-2"),
+            html.Span("Vista", className="small text-muted me-2 valencia-view-label"),
             dbc.RadioItems(
                 id=VIEW_ID, options=VIEWS, value=LIST_VIEW, inline=True, className="btn-group btn-group-sm valencia-views", input_class_name="btn-check", label_class_name="btn btn-outline-secondary"
             ),
         ],
-        className="d-flex align-items-center mb-2",
+        className="d-flex align-items-center mb-2 valencia-view-row",
     )
 
 

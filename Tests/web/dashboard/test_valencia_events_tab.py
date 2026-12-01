@@ -1250,6 +1250,32 @@ def test_the_switch_of_the_views_keeps_its_labels_on_one_line_on_a_phone() -> No
     assert button is not None and "white-space: nowrap" in button.group(1) and "flex: 0 0 auto" in button.group(1), "a label never breaks and a button keeps its width"
 
 
+def test_on_a_phone_the_label_of_the_views_stands_above_the_buttons() -> None:
+    """On a phone the group wraps to two rows: centred beside both, the label read as the name of «Mapa» alone. It stands above them, like the label of every control of the bar."""
+
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    phone = re.search(r"@media \(max-width: 575\.98px\) \{\s*html body \.valencia-view-row \{([^}]*)\}", css)
+    label = re.search(r"html body \.valencia-view-label \{([^}]*)\}", css)
+    assert phone is not None and "flex-wrap: wrap" in phone.group(1), "on a phone the row breaks after the label"
+    assert label is not None and "flex: 0 0 100%" in label.group(1), "the label takes the whole first line"
+    switch = vet._view_switch()
+    parts = _typed(switch)
+    row, caption = next(parts), next(part for part in parts if part["type"] == "Span")
+    assert "valencia-view-row" in row["props"]["className"] and "valencia-view-label" in caption["props"]["className"] and _find(switch, vet.VIEW_ID) is not None
+
+
+def test_the_star_column_stays_narrow_and_the_title_keeps_its_room() -> None:
+    """The star leads the table, so the title is the second column: the room to read it on a phone (the table scrolls sideways before the title shrinks to a word a line) is the title's, never the star's."""
+
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    title = re.search(r"html body #valencia-results table th:nth-child\(2\),\s*html body #valencia-results table td:nth-child\(2\) \{([^}]*)\}", css)
+    star = re.search(r"html body #valencia-results table th:first-child,\s*html body #valencia-results table td:first-child \{([^}]*)\}", css)
+    assert title is not None and "min-width: 12rem" in title.group(1), "the column of the title keeps its room"
+    assert star is not None and "width: 2.25rem" in star.group(1) and "min-width" not in star.group(1), "the star takes the width of its button, not the room of the title"
+    table = vet.build_events_table([EVENTS[0]])
+    assert [th["props"]["children"] for th in _typed(table) if th["type"] == "Th"][:2] == ["", "Evento"]  # the second column the rules name is the title's
+
+
 # --- the orders --------------------------------------------------------------------------------------
 
 

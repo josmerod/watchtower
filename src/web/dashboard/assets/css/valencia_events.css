@@ -120,6 +120,17 @@ html body .valencia-views .btn-check:checked + .btn {
 html body .valencia-views .btn-check:focus + .btn {
     box-shadow: 0 0 0 0.2rem rgba(163, 127, 255, 0.35);
 }
+/* On a phone the group itself wraps to two rows: the label then takes the first line alone, like the label of
+   every control of the bar. Centred beside both rows it read as the name of «Mapa» alone. */
+@media (max-width: 575.98px) {
+    html body .valencia-view-row {
+        flex-wrap: wrap;
+    }
+    html body .valencia-view-label {
+        flex: 0 0 100%;
+        margin-bottom: 0.25rem;
+    }
+}
 
 /* The calendar (T-219): a grid of seven columns, Monday first; a day of the month is a button, a day of the
    neighbouring months that completes a week is a plain cell, dimmed. From 768 px a day lists up to three
@@ -235,9 +246,15 @@ html body .valencia-cal-label {
 }
 
 /* The table next to the calendar, and on a phone, is narrower than the row: the column of the title keeps
-   room to read it and the table scrolls sideways inside its wrapper before the title shrinks to a word a line. */
+   room to read it and the table scrolls sideways inside its wrapper before the title shrinks to a word a line.
+   The star leads the table (T-219, «Para ti»), so the title is the second column: the star takes the width of
+   its button and none of that room. */
 html body #valencia-results table th:first-child,
 html body #valencia-results table td:first-child {
+    width: 2.25rem;
+}
+html body #valencia-results table th:nth-child(2),
+html body #valencia-results table td:nth-child(2) {
     min-width: 12rem;
 }
 
