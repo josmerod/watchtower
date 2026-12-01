@@ -310,13 +310,17 @@ def _painted(stylesheet: Path, selector_part: str) -> list[tuple[str, dict[str, 
     return [(s, d) for s, d in rules_matching(stylesheet, selector_part) if {"background", "background-color"} & set(d)]
 
 
-def test_the_videos_sheet_loads_once_ahead_of_the_final_sheet():
-    """`videos.css` is a sheet of the Videos tab alone. Dash lists it among its automatic assets, so it comes before the final sheet, which the index links by hand after them."""
+def test_the_videos_sheet_loads_once_versioned_ahead_of_the_final_sheet():
+    """`videos.css` is a sheet of the Videos tab alone. Dash used to list it among its automatic assets, with the file time on its URL and no
+    token cut from the bytes: a browser could hold the old copy after an edit (T-239). The index now links it by hand after Dash's sheets,
+    versioned like the final sheet, and the final sheet still comes last.
+    """
     client, stylesheets, html = _served_index()
     videos = [href for href in stylesheets if href.startswith(VIDEOS_SHEET_URL)]
     final = [href for href in stylesheets if href.startswith(FINAL_SHEET_URL)]
 
     assert len(videos) == 1 and html.count("videos.css") == 1, stylesheets
+    assert videos[0] == f"{VIDEOS_SHEET_URL}?v={hashlib.sha256(VIDEOS_SHEET.read_bytes()).hexdigest()[:10]}", videos
     assert stylesheets[-1:] == final, "the final sheet is no longer the last one"
     assert client.get(videos[0]).status_code == 200, "the sheet is not served at the path the page links"
 

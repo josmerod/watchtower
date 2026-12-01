@@ -111,7 +111,8 @@ app = dash.Dash(
     __name__,
     external_stylesheets=[dbc.themes.BOOTSTRAP],
     suppress_callback_exceptions=True,
-    assets_ignore=r"zz_visual_refresh\.css$",  # the index links that sheet itself, once (T-205)
+    # The index links both sheets itself, each once: the final one by hand since T-205, the one of the Videos tab since T-239.
+    assets_ignore=r"(zz_visual_refresh|videos)\.css$",
 )
 
 # Set app title for browser tab and configure metadata
@@ -148,7 +149,8 @@ _LAYOUT_BUILD = _code_fingerprint()
 
 
 # Add meta tags for better branding
-app.index_string = """
+app.index_string = (
+    """
 <!DOCTYPE html>
 <html>
     <head>
@@ -158,6 +160,9 @@ app.index_string = """
         <meta name="description" content="Watchtower - Real-time Intelligence & Monitoring Platform">
         <link rel="icon" type="image/svg+xml" href="/assets/watchtower_icon.svg">
         {%css%}
+        <!-- The sheet of the Videos tab (T-239): out of the automatic list too, linked here with a token cut from its bytes, after Dash's
+             own sheets and before the final one, which must still win by order. -->
+        <link rel="stylesheet" href="/assets/css/videos.css?v={videos_version}">
         <!-- Final visual overrides: must load after Dash auto-assets and legacy mobile CSS. The sheet stays out of the
              automatic list above (assets_ignore) and this is its only link: loaded twice, the page fetched two copies. -->
         <link rel="stylesheet" href="/assets/zz_visual_refresh.css?v={visual_refresh_version}">
@@ -172,11 +177,17 @@ app.index_string = """
     </body>
 </html>
 """.replace(
-    "{visual_refresh_version}",
-    _asset_version(Path(app.config.assets_folder, "zz_visual_refresh.css")),
-).replace(
-    "{layout_build}",
-    _LAYOUT_BUILD,
+        "{visual_refresh_version}",
+        _asset_version(Path(app.config.assets_folder, "zz_visual_refresh.css")),
+    )
+    .replace(
+        "{videos_version}",
+        _asset_version(Path(app.config.assets_folder, "css", "videos.css")),
+    )
+    .replace(
+        "{layout_build}",
+        _LAYOUT_BUILD,
+    )
 )
 
 # Main layout with Tabs
