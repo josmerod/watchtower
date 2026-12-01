@@ -6,7 +6,7 @@ Frequently Asked Questions about the Watchtower platform.
 
 ### What is Watchtower?
 
-Watchtower is a comprehensive data intelligence and monitoring platform that aggregates, processes, and monitors information from 50+ data sources including research papers, news feeds, courses, games, and more. It provides automated ETL pipelines, real-time monitoring watchers, and an interactive dashboard for data visualization.
+Watchtower is a data intelligence and monitoring platform that aggregates, processes, and monitors information from 50+ data sources including research papers, news feeds, courses, games, and more. It provides automated ETL pipelines, watchers that record when a source changes, and an interactive dashboard for data visualization.
 
 ### What can I use Watchtower for?
 
@@ -49,16 +49,11 @@ uv run playwright install
 
 ### Do I need API keys?
 
-Most data sources don't require API keys. However, some advanced features need credentials:
-- **Optional**: GitHub API token (for trending repositories)
-- **Optional**: Reddit API credentials (for specific subreddits)
-- **Optional**: Cloud platform API keys (for cloud skills monitoring)
-
-Basic functionality works without any API keys.
+No. Every source runs without one, and the few that need a key are skipped, or fall back to a keyless mode, when it is unset. `.env.example` lists the optional keys the ETLs can use (a GitHub token, a NewsAPI key, a Stack Exchange key and about a dozen source-specific ones); nothing in it is required for a keyless run. A new source gets a key only when the maintainer opts in.
 
 ### Why UV instead of pip?
 
-UV is 10-100x faster than pip for dependency management and provides better reliability. It's optional but highly recommended. You can still use traditional pip/venv if preferred.
+Because the repository runs Python through uv: `uv sync` creates the virtual environment from `uv.lock`, and `uv run` is how every script, the dashboard, the API and the tests are started. There is no `requirements.txt`, so pip has nothing to install from. uv is also much faster than pip.
 
 ### How do I upgrade to the latest version?
 
@@ -90,26 +85,22 @@ uv run python run_watchtower_dashboard.py
 
 ### How often should I run ETL pipelines?
 
-Recommended frequencies:
-- **News**: 2-4 times daily
-- **ArXiv**: Daily
-- **Games**: Daily for deals, weekly for releases
-- **Courses**: Weekly
-- **GitHub Trending**: Daily
+As often as you like: the whole list runs each time, and there is no per-source schedule. In production the container's scheduler runs the cycle when it starts and then every 2 hours (`WATCHTOWER_ETL_INTERVAL`, in seconds). A cycle takes about 47 minutes with 4 workers.
 
 ### Where is collected data stored?
 
-All data is stored in the `data/` directory as JSON files:
-- `data/news/` - News articles
+All data is stored in the `data/` directory as JSON files, one directory per source:
+- `data/hackernews/`, `data/meneame/`, `data/tldr/` - one directory per news source
 - `data/arxiv/` - Research papers
 - `data/games/` - Game deals and releases
 - `data/youtube/` - YouTube videos
 - `data/watchers/` - Watcher states and events
+- `data/<name>/output/` - Run summaries of the ETLs built on `BaseETL`
 
 ### Can I customize which data sources to use?
 
 Yes! You can:
-- Comment out sources in `ETL_SCRIPTS` (`run_all_etl_orchestrator.py`, which `./run_all_etl.sh` runs)
+- Comment out sources in `ETL_SCRIPTS` (`run_all_etl_orchestrator.py`, which `./run_all_etl.sh` runs), or skip some for one run with `--exclude <script>` (repeatable)
 - Edit individual ETL scripts in `src/etl/`
 - Create custom ETL pipelines (see [ETL Development Guide](technical/ETL_DEVELOPMENT_GUIDE.md))
 
@@ -194,29 +185,29 @@ See the [Quickstart Guide](QUICKSTART.md) for scheduling instructions.
 
 ### Can watchers run continuously?
 
-Yes! Watchers are designed for continuous operation. Run them as a background service using systemd (Linux) or Task Scheduler (Windows).
+They already do, in production: the watchers are part of the ETL cycle the scheduler runs every 2 hours, so there is no service to set up. The manual runner loops on its own with `--interval` (3600 seconds by default) and `--num-runs` to stop after a count.
 
 ## Performance & Optimization
 
 ### Watchtower is using too much disk space
 
 Data accumulates over time. To manage:
-- Delete old timestamped files in `data/` directories
-- Implement data retention policies
-- Use the built-in cleanup utilities
+- Delete old timestamped files in `data/` directories; the `*_latest.json` files are the ones the dashboard reads
+- Let the built-in cleanup work: an ETL built on `BaseETL` purges its own timestamped artifacts older than `WATCHTOWER_ETL__CLEANUP_OLD_DATA_DAYS` (90 by default), and the container keeps seven daily backups
+- Check `logs/` too: the log file rotates at 10 MB with five backups
 
 ### ETL pipelines are slow
 
-Optimization tips:
-- Run pipelines in parallel when possible
-- Use `--batch-size` flag for large datasets
-- Enable caching where appropriate
+Things to check:
+- The orchestrator already runs the scripts in parallel: raise `--workers` on a machine with more cores
+- Skip what you do not read with `--exclude <script>`
+- Most ETLs wait between requests on purpose, to be polite to the source; a cycle is not CPU-bound
 - Check network connection speed
 
 ### Dashboard is slow to load
 
 Performance improvements:
-- Reduce data/` files
+- Reduce the size of the files under `data/`
 - Implement pagination for large datasets
 - Clear browser cache
 - Use data filtering
@@ -252,24 +243,19 @@ Fix permissions:
 
 ```bash
 # Linux/macOS
-chmod -R 755 data/ logs/
+chmod -R u+rwX data/ logs/
 
-# Windows (run as Administrator)
-icacls data /grant Everyone:F /T
+# Windows (run as Administrator): give your own user full control
+icacls data /grant "%USERNAME%:(OI)(CI)F" /T
 ```
 
 ### ETL script fails with import errors
 
-Ensure virtual environment is activated or use `uv run`:
+The virtual environment is missing or out of date. `uv run` uses it, and `uv sync` repairs it:
 
 ```bash
-# With UV (recommended)
+uv sync
 uv run python src/etl/script.py
-
-# Or activate venv first
-source .venv/bin/activate  # Linux/macOS
-.venv\Scripts\activate     # Windows
-python src/etl/script.py
 ```
 
 ### Dashboard shows "No data available"
@@ -313,7 +299,7 @@ uv run pytest
 uv run pytest --cov=src --cov-report=html
 
 # Run specific test
-uv run pytest tests/etl/test_my_feature.py
+uv run pytest Tests/etl/test_my_feature.py
 ```
 
 ### How do I report bugs?
@@ -353,38 +339,34 @@ Yes! See the [Deployment Guide](technical/DEPLOYMENT_GUIDE.md) and [Advanced Dep
 
 ### Does Watchtower support databases?
 
-Currently, Watchtower uses file-based JSON storage. Database support is planned for future releases. See [ROADMAP.md](ROADMAP.md) for future plans.
+No. Watchtower stores JSON files under `data/`, and the dashboard and the API read them directly. Nothing on the [roadmap](ROADMAP.md) adds a database.
 
 ### Can I integrate Watchtower with other tools?
 
 Yes! Integration options:
-- Export data as JSON/CSV
-- Use as a data source for analytics tools
-- Create custom APIs (see API development guide)
-- Integrate via webhooks (planned feature)
+- Read the JSON files under `data/` directly
+- Call the read-only API: 21 GET routes (20 under `/api/v1`, plus `/health`), with interactive documentation at `/docs` on the API's own port (see [API Documentation](../API_DOCS.md))
+- Use it as a data source for analytics tools
+
+There are no webhooks and no write endpoints.
 
 ### How do I backup my data?
 
-Automated backup options:
-1. Copy `data/` directory regularly
-2. Use git for version control
-3. Sync to cloud storage (Google Drive, Dropbox)
-4. Use the built-in backup utilities
+- On your own machine: copy the `data/` directory regularly (it is gitignored, so git does not back it up)
+- In the container: `run_backup.py` makes a verified archive of `data/` and `logs/` after each ETL cycle, at most once a day, and keeps seven. The archives live in a `backups` volume on the same disk as the data, so copy one off the machine for an off-site copy.
+- Optional: `run_backup.py` can upload to Google Drive when `WATCHTOWER_GOOGLE_DRIVE__CREDENTIALS_FILE` and `WATCHTOWER_GOOGLE_DRIVE__BACKUP_FOLDER_ID` are set
 
 ### Can I run multiple instances?
 
-Yes, but ensure they don't conflict:
-- Use different data directories
-- Use different ports for dashboards
-- Consider using Docker containers for isolation
+Yes, one per clone. The ETLs and the dashboard locate `data/` from the location of their own files, so two instances cannot share a clone with different data directories. Give each its own ports: `WATCHTOWER_DASHBOARD_PORT` for the dashboard, and `--port` for the API.
 
 ## Still Have Questions?
 
 - **Documentation**: Check [full documentation](INDEX.md)
 - **GitHub Issues**: [Report bugs or request features](https://github.com/josmerod/watchtower/issues)
-- **Discussions**: [Community discussions](https://github.com/josmerod/watchtower/discussions)
 - **Contributing**: [Help improve Watchtower](CONTRIBUTING.md)
+- **Code of Conduct**: [How contributors are expected to behave](../CODE_OF_CONDUCT.md)
 
 ---
 
-**FAQ Last Updated**: January 10, 2025
+**FAQ Last Updated**: December 1, 2026
