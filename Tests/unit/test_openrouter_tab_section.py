@@ -143,12 +143,13 @@ class TestRenderOpenRouterSection:
             section = tab._render_openrouter_new_models_section()
         assert "1 modelo nuevo desde 2026-08-27 · 387 modelos en el catálogo de OpenRouter" in _component_text(section)
 
-    def test_the_line_keeps_the_dash_when_the_file_names_no_baseline(self):
-        """As before the translation: a file without ``tracked_since`` shows the dash (the ``or`` next to it never fires)."""
+    def test_the_line_says_so_when_no_baseline_exists_yet(self):
+        """A file without ``tracked_since`` says «desde la línea base»: the ``or`` next to the formatted date never fired,
+        because the formatter answers a dash for an empty date, so the line read «desde —"."""
         never_tracked = {**FIXTURE_NEW_MODELS, "tracked_since": ""}
         with patch.object(tab, "_load_openrouter_models", return_value=never_tracked):
             section = tab._render_openrouter_new_models_section()
-        assert "2 modelos nuevos desde — · 387 modelos en el catálogo" in _component_text(section)
+        assert "2 modelos nuevos desde la línea base · 387 modelos en el catálogo" in _component_text(section)
 
     def test_baseline_note_when_empty(self):
         with patch.object(tab, "_load_openrouter_models", return_value=FIXTURE_BASELINE):

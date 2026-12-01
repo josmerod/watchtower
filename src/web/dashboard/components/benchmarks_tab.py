@@ -1374,7 +1374,7 @@ def _render_openrouter_new_models_section() -> html.Div:
                     html.H4("🆕 Modelos nuevos", className="mb-1", style={"fontWeight": "700"}),
                     html.P(
                         [
-                            f"{_new_models_count(len(new_models))} desde {_fmt_date(tracked_since) or 'la línea base'} · {total_models} modelos en el catálogo de OpenRouter. ",
+                            f"{_new_models_count(len(new_models))} desde {_fmt_date(tracked_since) if tracked_since else 'la línea base'} · {total_models} modelos en el catálogo de OpenRouter. ",
                             html.Small([source_link, f" · Última actualización: {fetched_at[:10]}" if fetched_at else ""], className="text-muted"),
                         ],
                         className="text-muted mb-3",
