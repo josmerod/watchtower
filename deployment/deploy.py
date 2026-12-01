@@ -258,6 +258,10 @@ def build_command() -> str:
     Joined with ``&&``: the first failure ends it there, so no later step can
     mask it. The best-effort tag is braced for the same reason — a bare
     ``|| true`` would also swallow every failure before it.
+
+    ``--pull`` re-resolves every base image on its registry at build time, so a
+    rebuilt ``python:3.11-slim`` or ``uv`` image reaches production with the next
+    deploy instead of staying cached on the server for as long as it exists.
     """
     return " && ".join(
         [
@@ -269,7 +273,7 @@ def build_command() -> str:
             f"if [ -d {REMOTE_DIR}/data ]; then echo 'Seeding data volume...'; cp -rn {REMOTE_DIR}/data/* {DATA_VOLUME}/ || true; fi",
             f"cd {REMOTE_DIR}",
             f"{{ docker tag {DOCKER_IMAGE}:{LATEST_TAG} {DOCKER_IMAGE}:{PREVIOUS_TAG} || true; }}",
-            f"docker build -t {DOCKER_IMAGE} -f deployment/Dockerfile .",
+            f"docker build --pull -t {DOCKER_IMAGE} -f deployment/Dockerfile .",
         ]
     )
 

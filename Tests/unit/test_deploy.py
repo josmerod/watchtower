@@ -270,14 +270,26 @@ def test_build_tags_the_running_image_then_builds(monkeypatch: pytest.MonkeyPatc
     """The image being replaced is kept as rollback *before* the build moves the tag."""
     code, calls = _run_in_sandbox(monkeypatch, tmp_path, deploy.build_command)
     assert code == 0
-    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build -t watchtower -f deployment/Dockerfile ."]
+    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build --pull -t watchtower -f deployment/Dockerfile ."]
 
 
 def test_build_tolerates_having_nothing_to_tag(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """A clean host has no image to tag; that must not stop the deploy."""
     code, calls = _run_in_sandbox(monkeypatch, tmp_path, deploy.build_command, failing="tag")
     assert code == 0
-    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build -t watchtower -f deployment/Dockerfile ."]
+    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build --pull -t watchtower -f deployment/Dockerfile ."]
+
+
+def test_build_pulls_the_base_images():
+    """`docker build --pull`: every base image is re-resolved on its registry at build time.
+
+    Without it a base image pulled once is reused for as long as it stays on
+    the server, so a rebuilt `python:3.11-slim` or `uv` image — a security fix
+    in the base — never reaches production, whatever the Dockerfile pins.
+    """
+    builds = [step for step in deploy.build_command().split(" && ") if step.startswith("docker build")]
+    assert len(builds) == 1, builds
+    assert builds[0].split()[2:4] == ["--pull", "-t"], builds[0]
 
 
 def test_build_stops_at_its_first_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
