@@ -406,7 +406,7 @@ def test_what_each_ranking_counts_and_dates():
     best = _record("linkly_best_skills", 0, "Best")
     assert tab._metric("linkly_best_skills", best) == ("70,0", "1.200 descargas ClawHub")  # the count of its own platform
     assert tab._metric("linkly_best_skills", _record("linkly_best_skills", 1, "Best")) == ("70,1", "50.001 instalaciones")
-    assert tab._metric("linkly_top_repos", _record("linkly_top_repos", 0, "Repo")) == ("300.000", "+800 hoy")
+    assert tab._metric("linkly_top_repos", _record("linkly_top_repos", 0, "Repo")) == ("300.000", "+800 en 24 h")  # a day's gain, not "today"
     assert tab._metric("smithery_servers", _record("smithery_servers", 0, "Server")) == ("—", "")  # a use count the registry did not give
     assert tab._metric("mcpso_top_servers", _record("mcpso_top_servers", 0, "Mcp")) == ("12.100", "34,8 K estrellas")
     assert tab._metric("github_mcp_registry", _record("github_mcp_registry", 0, "Gh")) == ("199.175", "")
@@ -474,7 +474,7 @@ def test_the_cards_show_the_same_page_than_the_list(rankings):
     assert len([node for node in _walk(cards) if isinstance(node, dbc.Card)]) == 2
     assert [getattr(col.children, "data-kg-date", None) for col in cards.children] == [garden._kg_date_iso(item) for item in items]
     shown = _texts(cards)
-    assert "Repo 000" in shown and "300.000" in shown and "+800 hoy" in shown and "Último push: 2026-11-30" in shown and "rust" in shown
+    assert "Repo 000" in shown and "300.000" in shown and "+800 en 24 h" in shown and "Último push: 2026-11-30" in shown and "rust" in shown
     assert [star.children for star in _buttons(cards)] == ["☆", "☆"]
 
 
@@ -768,7 +768,11 @@ def test_a_ranking_switch_rebuilds_from_the_first_page_and_fills_its_button(rank
     switched = _fire(app, "skills_sh", page=1, activate=1, ranking="trending", ranking_clicks=(None, 1, None), changed=f"{hot}.n_clicks")
     assert switched[f"{sid}-ranking.data"] == "hot" and switched[f"{sid}-ranking-trending.color"] == "secondary" and switched[f"{hot}.color"] == "primary" and switched[f"{all_time}.color"] == "secondary"
     assert _json_rows(switched[f"{sid}-results.children"]) == 3 and "Hot 002" in _json_text(switched[f"{sid}-results.children"]) and "Skill 000" not in _json_text(switched[f"{sid}-results.children"])
-    assert "Instalaciones hoy" in _json_text(switched[f"{sid}-results.children"]) and "+52 vs ayer" in _json_text(switched[f"{sid}-results.children"])
+    # What skills.sh itself says of Hot: "compare the last hour to the same hour yesterday" (the live figures agree:
+    # 1.965 installs on Hot against 45.210 over 24 h for the same skill). Trending is the site's "Trending (24h)".
+    switched_text = _json_text(switched[f"{sid}-results.children"])
+    assert "Instalaciones 1 h" in switched_text and "Instalaciones de la última hora frente a la misma hora de ayer." in switched_text and "+52 vs ayer" in switched_text
+    assert "hoy" not in switched_text
     assert switched[f"{sid}-page.data"] == 1
 
     # The ranking on screen, clicked again: the rows are the right ones already

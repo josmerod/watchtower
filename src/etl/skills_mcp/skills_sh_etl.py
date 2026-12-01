@@ -5,11 +5,12 @@ What the source gives (checked on 2026-12-01 with ``requests``: no key, no login
 - ``https://www.skills.sh/`` is a Next.js page whose HTML embeds the ranking as a React Server Components payload:
   ``self.__next_f.push([1, "…"])`` strings, one of which carries ``"initialSkills"``, an object per skill, next to
   ``totalSkills``, ``allTimeTotal`` and the name of the view.
-- One page per ranking: ``/trending`` (installs of the last 24 hours), ``/hot`` (installs gained against the day
-  before) and ``/`` (installs since the beginning). Each answers the first 600 skills, best first.
+- One page per ranking: ``/trending`` (installs of the last 24 hours; the site's own label is "Trending (24h)"),
+  ``/hot`` (installs of the last hour: "compare the last hour to the same hour yesterday") and ``/`` (installs
+  since the beginning). Each answers the first 600 skills, best first.
 - Per skill: the repository or site it is published from (``source``: ``owner/repo`` or a domain), its id and name,
-  its installs in the ranking, and on Hot the installs of the day before and the change; on All time the installs
-  of the last eight weeks; and whether skills.sh marks it official.
+  its installs in the ranking, and on Hot the installs of the same hour yesterday and the change; on All time the
+  installs of the last eight weeks; and whether skills.sh marks it official.
 
 What it does not give: a description and a publication date. The record carries the date of the snapshot
 (``snapshot_at``) and ``first_seen``, the first run that saw the skill on a skills.sh list, kept from the previous

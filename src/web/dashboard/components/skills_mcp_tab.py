@@ -84,7 +84,7 @@ _RANKING_STORE = "-ranking"
 # What each ranking counts (the header of its column), the date it dates its rows by and what goes next to it.
 HEADERS: dict[str, dict[str, str]] = {
     "skills_sh_trending": {"metric": "Instalaciones 24 h", "date_header": "Visto por primera vez", "date_field": "first_seen", "extras_header": "Repositorio"},
-    "skills_sh_hot": {"metric": "Instalaciones hoy", "date_header": "Visto por primera vez", "date_field": "first_seen", "extras_header": "Repositorio"},
+    "skills_sh_hot": {"metric": "Instalaciones 1 h", "date_header": "Visto por primera vez", "date_field": "first_seen", "extras_header": "Repositorio"},
     "skills_sh_all_time": {"metric": "Instalaciones", "date_header": "Visto por primera vez", "date_field": "first_seen", "extras_header": "Repositorio"},
     "linkly_best_skills": {"metric": "Puntuación", "date_header": "Visto por primera vez", "date_field": "first_seen", "extras_header": "Plataforma"},
     "linkly_top_repos": {"metric": "Estrellas", "date_header": "Último push", "date_field": "pushed_at", "extras_header": "Temas"},
@@ -97,7 +97,7 @@ HEADERS: dict[str, dict[str, str]] = {
 # One line under the title of each subtab: what the ranking ranks by.
 NOTES: dict[str, str] = {
     "skills_sh_trending": "Instalaciones de las últimas 24 horas.",
-    "skills_sh_hot": "Instalaciones ganadas respecto al día anterior.",
+    "skills_sh_hot": "Instalaciones de la última hora frente a la misma hora de ayer.",
     "skills_sh_all_time": "Instalaciones desde el origen.",
     "linkly_best_skills": "Puntuación de Linkly AI entre los skills de skills.sh, ClawHub y skillhub.cn.",
     "linkly_top_repos": "Repositorios de skills por estrellas.",
@@ -213,7 +213,7 @@ def _format_stamp(stamp: datetime | None) -> str:
 
 
 def _signed(value: Any, words: str) -> str:
-    """A difference with its sign and what it measures: ``+829 hoy``; nothing without a figure."""
+    """A difference with its sign and what it measures: ``+829 en 24 h``; nothing without a figure."""
     return (f"+{value} {words}" if value >= 0 else f"{value} {words}") if _is_count(value) else ""
 
 
@@ -241,7 +241,7 @@ def _metric(key: str, item: dict[str, Any]) -> tuple[str, str]:
         case "linkly_best_skills":
             return _format_score(item.get("score")), _linkly_count(item)
         case "linkly_top_repos":
-            return _format_int(item.get("stars")), _signed(item.get("stars_1d"), "hoy")
+            return _format_int(item.get("stars")), _signed(item.get("stars_1d"), "en 24 h")
         case "smithery_servers":
             return _format_int(item.get("use_count")), ""
         case "mcpso_top_servers":

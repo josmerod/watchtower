@@ -38,24 +38,25 @@ class RankedItemModel(BaseModel):
 
 
 # --- skills.sh ----------------------------------------------------------------------------------------------
-# The three rankings skills.sh publishes: installs of the last 24 hours ("trending"), installs gained against
-# yesterday ("hot") and installs since the beginning ("all_time").
+# The three rankings skills.sh publishes: installs of the last 24 hours ("trending", the site's "Trending (24h)"),
+# installs of the last hour ("hot": "compare the last hour to the same hour yesterday") and installs since the
+# beginning ("all_time").
 SkillsShPeriod = Literal["trending", "hot", "all_time"]
 
 
 class SkillsShSkillModel(RankedItemModel):
     """One skill of a skills.sh ranking.
 
-    ``installs`` is what that ranking counts: 24-hour installs on Trending, installs so far today on Hot and total
-    installs on All time. A ranking has no description and no date, so the record has neither.
+    ``installs`` is what that ranking counts: 24-hour installs on Trending, installs of the last hour on Hot and
+    total installs on All time. A ranking has no description and no date, so the record has neither.
     """
 
     skill_id: str = Field(description="Name of the skill at its source, with which its page is reached")
     repository: str = Field(default="", description="owner/repo the skill is published from; empty when the source is a domain")
     period: SkillsShPeriod = Field(description="Ranking the skill is on")
     installs: int | None = Field(default=None, description="Installs the ranking counts (see the class docstring)")
-    installs_yesterday: int | None = Field(default=None, description="Installs of the day before; Hot only")
-    change: int | None = Field(default=None, description="Installs gained against the day before: the figure Hot ranks by")
+    installs_yesterday: int | None = Field(default=None, description="Installs in the same hour of the day before; Hot only")
+    change: int | None = Field(default=None, description="Installs of the last hour minus those of the same hour yesterday: the figure Hot ranks by")
     weekly_installs: list[int] = Field(default_factory=list, description="Installs per week, oldest first; All time only")
     is_official: bool = Field(default=False, description="Whether skills.sh marks the skill as official")
 
