@@ -215,6 +215,11 @@ KNOWLEDGE_SOURCES_CONFIG = {
         "path": get_data_path("github", "trendshift_monthly_latest.json"),
         "name": "Trendshift (monthly)",
     },
+    # T-152: printable models, one key per site and listing; the "Impresión 3D" subtab switches between the two listings.
+    "printables_popular": {"path": get_data_path("stl", "printables_popular_latest.json"), "name": "Printables (populares)"},
+    "printables_newest": {"path": get_data_path("stl", "printables_newest_latest.json"), "name": "Printables (nuevos)"},
+    "makerworld_popular": {"path": get_data_path("stl", "makerworld_popular_latest.json"), "name": "MakerWorld (populares)"},
+    "makerworld_newest": {"path": get_data_path("stl", "makerworld_newest_latest.json"), "name": "MakerWorld (nuevos)"},
     "rss_feeds": {
         "path": get_data_path("rss_feeds", "output", "latest.json"),
         "name": "RSS Feeds",

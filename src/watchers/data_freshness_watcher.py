@@ -91,6 +91,13 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # not answered; the ranking's own age would only say that the site is quiet, which is not for this watcher.
     {"key": "trendshift_weekly", "label": "Trendshift weekly (GitHub trending)", "path": "github/trendshift_weekly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     {"key": "trendshift_monthly", "label": "Trendshift monthly (GitHub trending)", "path": "github/trendshift_monthly_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    # T-152: the printable models of Printables and MakerWorld, on the same rule. Each ETL keeps the last good file when its
+    # site answers nothing, and rewrites every listing's file on each cycle, so a day without a new snapshot means the site
+    # was not answered; a listing changes every day, and its own age would only say that the site is quiet.
+    {"key": "printables_popular", "label": "Printables (modelos populares)", "path": "stl/printables_popular_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "printables_newest", "label": "Printables (modelos nuevos)", "path": "stl/printables_newest_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "makerworld_popular", "label": "MakerWorld (modelos populares)", "path": "stl/makerworld_popular_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "makerworld_newest", "label": "MakerWorld (modelos nuevos)", "path": "stl/makerworld_newest_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     # The rest of the garden (T-213): eleven files that no entry watched, which is how Open Source could stay
     # silent for seven months. "content_date" dates a file by its newest item, because these ETLs rewrite their
     # file every cycle whatever the sources published. The thresholds follow the publishing gaps measured on the

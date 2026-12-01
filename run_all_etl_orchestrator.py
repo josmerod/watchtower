@@ -139,6 +139,8 @@ ETL_SCRIPTS = [
     # Knowledge Garden
     "src/etl/substack/substack_etl.py",
     "src/etl/github/trendshift_etl.py",  # T-134: trendshift.io daily ranking, one record per repository
+    "src/etl/stl/printables_etl.py",  # T-152: Printables, most popular and newest models — Garden "Impresión 3D"
+    "src/etl/stl/makerworld_etl.py",  # T-152: MakerWorld, most popular and newest models — Garden "Impresión 3D"
     # Benchmarks
     "src/etl/benchmarks/artificial_analysis_etl.py",
     "src/etl/benchmarks/bridgebench_etl.py",

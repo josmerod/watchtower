@@ -1,0 +1,260 @@
+{
+ "data": {
+  "searchPrints2": {
+   "items": [
+    {
+     "id": "152592",
+     "name": "Honeycomb storage wall",
+     "slug": "honeycomb-storage-wall",
+     "summary": "Wall for attaching hooks and holders for your tools. You will create the wall according to your own idea.",
+     "likesCount": 62892,
+     "downloadCount": 287671,
+     "makesCount": 2548,
+     "remixCount": 3174,
+     "collectionsCount": 31068,
+     "datePublished": "2023-08-12T17:12:11.088131+00:00",
+     "nsfw": false,
+     "license": {
+      "name": "Creative Commons — Attribution  — Noncommercial"
+     },
+     "tags": [
+      {
+       "name": "organizer"
+      },
+      {
+       "name": "wall"
+      },
+      {
+       "name": "hooks"
+      },
+      {
+       "name": "storrage"
+      }
+     ],
+     "user": {
+      "handle": "RostaP",
+      "publicUsername": "RostaP"
+     }
+    },
+    {
+     "id": "3161",
+     "name": "3D BENCHY",
+     "slug": "3d-benchy",
+     "summary": "Author: CreativeTools\r\n3DBenchy is a 3D model specifically designed for testing and benchmarking 3D printers.",
+     "likesCount": 23026,
+     "downloadCount": 606594,
+     "makesCount": 9146,
+     "remixCount": 837,
+     "collectionsCount": 8595,
+     "datePublished": "2025-02-14T09:26:10+00:00",
+     "nsfw": false,
+     "license": {
+      "name": "Creative Commons — Public Domain"
+     },
+     "tags": [
+      {
+       "name": "boat"
+      },
+      {
+       "name": "test"
+      },
+      {
+       "name": "benchy"
+      },
+      {
+       "name": "testmodel"
+      }
+     ],
+     "user": {
+      "handle": "Prusa3D",
+      "publicUsername": "Prusa Research"
+     }
+    },
+    {
+     "id": "981111",
+     "name": "Dummy 13 - version 1.0!",
+     "slug": "dummy-13-version-10",
+     "summary": "We're finally out of beta! Your favorite printable action figure is now better than ever.",
+     "likesCount": 32434,
+     "downloadCount": 334680,
+     "makesCount": 3098,
+     "remixCount": 1104,
+     "collectionsCount": 12504,
+     "datePublished": "2025-05-07T23:43:42.134530+00:00",
+     "nsfw": false,
+     "license": {
+      "name": "Creative Commons — Attribution"
+     },
+     "tags": [
+      {
+       "name": "lucky13"
+      },
+      {
+       "name": "dummy13"
+      }
+     ],
+     "user": {
+      "handle": "soozafone",
+      "publicUsername": "soozafone"
+     }
+    },
+    {
+     "id": "258431",
+     "name": "Rugged Box (Parametric)",
+     "slug": "rugged-box-parametric",
+     "summary": "Fully parameterized rugged tool box",
+     "likesCount": 36902,
+     "downloadCount": 172830,
+     "makesCount": 1492,
+     "remixCount": 1065,
+     "collectionsCount": 17276,
+     "datePublished": "2026-07-22T18:39:01.508788+00:00",
+     "nsfw": false,
+     "license": {
+      "name": "Creative Commons — Attribution  — Noncommercial  —  Share Alike"
+     },
+     "tags": [
+      {
+       "name": "parametric"
+      },
+      {
+       "name": "water"
+      },
+      {
+       "name": "box"
+      },
+      {
+       "name": "organizer"
+      },
+      {
+       "name": "case"
+      },
+      {
+       "name": "storage"
+      },
+      {
+       "name": "storagebox"
+      },
+      {
+       "name": "toolbox"
+      },
+      {
+       "name": "seal"
+      },
+      {
+       "name": "organize"
+      },
+      {
+       "name": "ruggedcase"
+      },
+      {
+       "name": "rugged"
+      },
+      {
+       "name": "watertight"
+      },
+      {
+       "name": "parameterized"
+      },
+      {
+       "name": "parameterizable"
+      }
+     ],
+     "user": {
+      "handle": "Whity",
+      "publicUsername": "Whity"
+     }
+    },
+    {
+     "id": "122894",
+     "name": "HexScraper - Printbed scraper",
+     "slug": "hexscraper-printbed-scraper",
+     "summary": "A scraper with hex pattern, all things must be hexed. Live the hexagon lifestyle!",
+     "likesCount": 37812,
+     "downloadCount": 259276,
+     "makesCount": 4898,
+     "remixCount": 88,
+     "collectionsCount": 17292,
+     "datePublished": "2023-03-23T21:02:13.865567+00:00",
+     "nsfw": false,
+     "license": {
+      "name": "Creative Commons — Attribution  — Noncommercial  —  Share Alike"
+     },
+     "tags": [
+      {
+       "name": "hexagon"
+      },
+      {
+       "name": "bed"
+      },
+      {
+       "name": "hex"
+      },
+      {
+       "name": "scraper"
+      },
+      {
+       "name": "spatula"
+      },
+      {
+       "name": "printbed"
+      },
+      {
+       "name": "hexagons"
+      },
+      {
+       "name": "bedscraper"
+      }
+     ],
+     "user": {
+      "handle": "visle",
+      "publicUsername": "visle"
+     }
+    },
+    {
+     "id": "593185",
+     "name": "DUMMY 13 Printable Jointed Figure (BETA FILES)",
+     "slug": "dummy-13-printable-jointed-figure-beta-files",
+     "summary": "Another new addition to the Lucky 13 family. A work in progress, but ready enough to print.",
+     "likesCount": 23769,
+     "downloadCount": 226110,
+     "makesCount": 2155,
+     "remixCount": 670,
+     "collectionsCount": 9344,
+     "datePublished": "2024-09-13T04:28:35.130448+00:00",
+     "nsfw": false,
+     "license": {
+      "name": "Creative Commons — Attribution"
+     },
+     "tags": [
+      {
+       "name": "toy"
+      },
+      {
+       "name": "figure"
+      },
+      {
+       "name": "articulated"
+      },
+      {
+       "name": "snapfit"
+      },
+      {
+       "name": "poseable"
+      },
+      {
+       "name": "actionfigure"
+      },
+      {
+       "name": "lucky13"
+      }
+     ],
+     "user": {
+      "handle": "soozafone",
+      "publicUsername": "soozafone"
+     }
+    }
+   ]
+  }
+ }
+}
