@@ -4,6 +4,8 @@ Displays ETL metrics, performance charts, and error tracking
 
 import json
 import logging
+import os
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -12,6 +14,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from dash import Input, Output, State, dash_table, dcc, html
+from dash.dash_table.Format import Format, Group, Scheme
 
 from src.web.dashboard.components.shared.icons import icon
 
@@ -27,6 +30,43 @@ _FRESHNESS_STYLES = {
     "stale": ("🟡", "warning"),
     "critical": ("🔴", "danger"),
 }
+
+_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+# The state of a source's last run, as the loader writes it and as the table says it.
+STATUS_ES = {"success": "Correcta", "failed": "Fallida", "unknown": "Sin datos"}
+
+
+def _fmt_int(value) -> str:
+    """A count the Spanish way: «1.800»."""
+    return f"{int(value):,}".replace(",", ".")
+
+
+def _fmt_pct(value: float, digits: int = 1) -> str:
+    """A rate the Spanish way: «98,5%»."""
+    return f"{value:.{digits}f}".replace(".", ",") + "%"
+
+
+def _format_datetime(value) -> str:
+    """A moment as the dashboard writes it: «25 nov 2026 06:10 UTC».
+
+    Takes a datetime or an ISO stamp as a file holds it (naive means UTC, as the ETLs write it).
+    A text that is no date is shown as it comes; nothing reads «—».
+    """
+    moment = None
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return value.strip()
+    if moment is None:
+        return "—"
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    moment = moment.astimezone(timezone.utc)
+    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
 
 
 def _load_freshness_summary() -> dict | None:
@@ -49,17 +89,21 @@ def _render_freshness_card() -> html.Div:
     offenders = [s for s in summary.get("sources", []) if s["status"] != "fresh"]
     offenders.sort(key=lambda s: (s["status"] != "critical", -(s["age_hours"] or 1e9)))
 
+    def count(kind: str, singular: str, plural: str) -> str:
+        n = counts.get(kind, 0)
+        return f"{n} {singular if n == 1 else plural}"
+
     chips = [
-        dbc.Badge(f"🟢 {counts.get('fresh', 0)} frescos", color="success", className="me-2"),
-        dbc.Badge(f"🟡 {counts.get('stale', 0)} stale", color="warning", className="me-2"),
-        dbc.Badge(f"🔴 {counts.get('critical', 0)} críticos", color="danger", className="me-2"),
+        dbc.Badge(f"🟢 {count('fresh', 'fresca', 'frescas')}", color="success", className="me-2"),
+        dbc.Badge(f"🟡 {count('stale', 'caducada', 'caducadas')}", color="warning", className="me-2"),
+        dbc.Badge(f"🔴 {count('critical', 'crítica', 'críticas')}", color="danger", className="me-2"),
     ]
     rows = [
         html.Li(
             [
                 dbc.Badge(f"{age_badge} {s['label']}", color=age_color, className="me-2"),
                 html.Small(
-                    f"{s['age_hours']:.0f}h" if s["age_hours"] is not None else "sin fichero",
+                    f"{s['age_hours']:.0f} h" if s["age_hours"] is not None else "sin fichero",
                     className="text-muted",
                 ),
             ],
@@ -71,13 +115,13 @@ def _render_freshness_card() -> html.Div:
 
     return dbc.Card(
         [
-            dbc.CardHeader(html.H5("🩺 Source Freshness", className="mb-0")),
+            dbc.CardHeader(html.H5("🩺 Frescura de las fuentes", className="mb-0")),
             dbc.CardBody(
                 [
                     html.Div(chips, className="mb-2"),
                     html.Ul(rows, className="mb-0 ms-3"),
                     html.Small(
-                        f"Último check: {str(summary.get('checked_at', ''))[:19]} (data_freshness_watcher, tras cada run del orquestador)",
+                        f"Última comprobación: {_format_datetime(str(summary.get('checked_at', '')))} (data_freshness_watcher, tras cada ciclo del orquestador)",
                         className="text-muted",
                     ),
                 ]
@@ -100,10 +144,15 @@ class MetricsManager:
     ``run_summary_*.json`` files, but only those modified within the recent window —
     the data directory can hold tens of thousands of historical summaries and reading
     them all blocks the dashboard for minutes.
+
+    The load is cached (T-180): one directory scan names the runs file and every run
+    summary by path, size and mtime, and the files are read again only when that
+    stamp changes or the TTL runs out, as the repositories do. Rendering the tab and
+    each tick of its interval used to read everything again.
     """
 
     RECENT_WINDOW_DAYS = 7
-    RELOAD_TTL_SECONDS = 300
+    RELOAD_TTL_SECONDS = 300  # upper bound: a reload at least this often, files changed or not
     MAX_HISTORY_FILES = 2000
 
     def __init__(self):
@@ -112,139 +161,185 @@ class MetricsManager:
         self._history: list[dict] = []
         self.loaded = False
         self.last_updated: datetime | None = None
+        self._stamp: tuple | None = None  # the files the cached load was built from
+        self._lock = threading.Lock()
 
-    def load_data(self, force_refresh: bool = False):
-        """Load per-source metrics from the orchestrator summary plus recent runs."""
-        now = datetime.now(timezone.utc)
-        if self.loaded and not force_refresh and self.last_updated and (now - self.last_updated).total_seconds() < self.RELOAD_TTL_SECONDS:
-            return
+    def load_data(self, force_refresh: bool = False) -> None:
+        """Load per-source metrics, or keep the load already made while its files have not changed.
 
-        logger.info("Loading metrics data...")
-        self.metrics_data = []
-        self._history = []
+        Args:
+            force_refresh: Read the files again whatever the stamp and the TTL say.
+        """
+        with self._lock:
+            now = datetime.now(timezone.utc)
+            stamp = self._scan(Path(DATA_DIR))
+            if not force_refresh and self._is_current(stamp, now):
+                return
 
-        try:
-            root_path = Path(DATA_DIR)
+            logger.info("Loading metrics data...")
+            try:
+                metrics_data, history = self._build(stamp, now)
+            except Exception as e:
+                # Whatever was loaded before stays on screen, and nothing is cached against
+                # files that could not be read: the next call tries again.
+                logger.error(f"Error loading metrics data: {e}")
+                self._stamp = None
+                self.loaded = True
+                return
 
-            # 1) Latest run per ETL from the orchestrator aggregate
-            latest_by_name: dict[str, dict] = {}
-            runs_file = root_path / "metrics" / "etl_runs_latest.json"
-            if runs_file.exists():
-                with open(runs_file, encoding="utf-8") as f:
-                    payload = json.load(f)
-                records = payload.get("runs", {}) if isinstance(payload, dict) else {}
-                if isinstance(records, dict):
-                    for name, rec in records.items():
-                        if isinstance(rec, dict):
-                            latest_by_name[name] = rec
-                elif isinstance(records, list):
-                    for rec in records:
-                        if isinstance(rec, dict) and rec.get("etl_name"):
-                            latest_by_name[rec["etl_name"]] = rec
-            logger.info(f"Latest-run records from orchestrator summary: {len(latest_by_name)}")
-
-            # 2) Recent run history (bounded by mtime window) for trends and error counts
-            self._history = self._load_recent_history(root_path, now)
-            logger.info(f"Recent run events loaded: {len(self._history)}")
-
-            # 3) Aggregate history per source
-            stats: dict[str, dict] = {}
-            for event in self._history:
-                entry = stats.setdefault(
-                    event["name"],
-                    {"runs": 0, "success_runs": 0, "errors": 0, "durations": [], "last": None},
-                )
-                entry["runs"] += 1
-                entry["success_runs"] += 1 if event["success"] else 0
-                entry["errors"] += event["error_count"]
-                entry["durations"].append(event["duration"])
-                if entry["last"] is None or event["timestamp"] > entry["last"]:
-                    entry["last"] = event["timestamp"]
-
-            # 4) Build one record per source (history sources plus orchestrator summary)
-            names = set(stats) | set(latest_by_name)
-            for name in names:
-                entry = stats.get(name, {"runs": 0, "success_runs": 0, "errors": 0, "durations": [], "last": None})
-                latest = latest_by_name.get(name, {})
-                last_run_time = self._parse_datetime(latest.get("end_time")) or entry["last"]
-                durations = entry["durations"]
-                avg_duration = round(sum(durations) / len(durations), 3) if durations else latest.get("duration_seconds", 0.0)
-                runs_total = entry["runs"]
-                success_rate = round(entry["success_runs"] / runs_total * 100, 1) if runs_total else (100.0 if latest.get("success") else 0.0)
-                self.metrics_data.append(
-                    {
-                        "name": name,
-                        "last_run_time": last_run_time,
-                        "items_processed": latest.get("records_loaded", 0),
-                        "success_count": entry["success_runs"],
-                        "error_count": entry["errors"] if runs_total else latest.get("error_count", 0),
-                        "avg_duration": avg_duration,
-                        "total_duration": round(sum(durations), 3),
-                        "error_details": latest.get("errors_detail", latest.get("error_details", [])),
-                        "status": "success" if latest.get("success") else ("failed" if latest else "unknown"),
-                        "start_time": self._parse_datetime(latest.get("start_time")),
-                        "end_time": last_run_time,
-                        "success_rate": success_rate,
-                        "runs_7d": runs_total,
-                    }
-                )
-
-            # Sort by last run time (newest first)
-            self.metrics_data.sort(
-                key=lambda x: x.get("last_run_time") or datetime.min.replace(tzinfo=timezone.utc),
-                reverse=True,
-            )
-
+            self.metrics_data = metrics_data
+            self._history = history
+            self._stamp = stamp
             self.last_updated = now
             self.loaded = True
-            logger.info(f"Total metrics loaded: {len(self.metrics_data)} sources")
+            logger.info(f"Total metrics loaded: {len(metrics_data)} sources")
 
-        except Exception as e:
-            logger.error(f"Error loading metrics data: {e}")
-            self.loaded = True
+    def _is_current(self, stamp: tuple, now: datetime) -> bool:
+        """Whether the cached load was built from these very files, within the TTL."""
+        if self._stamp is None or self.last_updated is None:
+            return False
+        within_ttl = (now - self.last_updated).total_seconds() < self.RELOAD_TTL_SECONDS
+        return within_ttl and stamp == self._stamp
 
-    def _load_recent_history(self, root_path: Path, now: datetime) -> list[dict]:
-        """Collect run events from run_summary files modified within the recent window."""
+    @staticmethod
+    def _scan(root: Path) -> tuple:
+        """The runs file and every run summary under ``root``, as (path, mtime_ns, size).
+
+        A directory read, no file opened: this is what every render and every tick
+        costs when nothing changed. The order is fixed, so two scans compare equal.
+        """
+        runs_file = root / "metrics" / "etl_runs_latest.json"
+        summaries: list[tuple[str, int, int]] = []
+        try:
+            components = sorted(entry.path for entry in os.scandir(root) if entry.is_dir())
+        except OSError:
+            components = []
+        for component in components:
+            try:
+                with os.scandir(os.path.join(component, "output")) as entries:
+                    for entry in entries:
+                        if entry.name.startswith("run_summary_") and entry.name.endswith(".json"):
+                            try:
+                                stat = entry.stat()
+                            except OSError:
+                                continue
+                            summaries.append((entry.path, stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                continue  # no output folder, or unreadable: nothing of this component is in the history
+        try:
+            stat = runs_file.stat()
+            runs_stamp: tuple[str, int, int] | None = (str(runs_file), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            runs_stamp = None
+        return runs_stamp, tuple(summaries)
+
+    def _build(self, stamp: tuple, now: datetime) -> tuple[list[dict], list[dict]]:
+        """Read the files the stamp names and build the per-source records and the run history."""
+        runs_stamp, summaries = stamp
+
+        # 1) Latest run per ETL from the orchestrator aggregate
+        latest_by_name: dict[str, dict] = {}
+        if runs_stamp is not None:
+            with open(runs_stamp[0], encoding="utf-8") as f:
+                payload = json.load(f)
+            records = payload.get("runs", {}) if isinstance(payload, dict) else {}
+            if isinstance(records, dict):
+                for name, rec in records.items():
+                    if isinstance(rec, dict):
+                        latest_by_name[name] = rec
+            elif isinstance(records, list):
+                for rec in records:
+                    if isinstance(rec, dict) and rec.get("etl_name"):
+                        latest_by_name[rec["etl_name"]] = rec
+        logger.info(f"Latest-run records from orchestrator summary: {len(latest_by_name)}")
+
+        # 2) Recent run history (bounded by mtime window) for trends and error counts
+        history = self._load_recent_history(summaries, now)
+        logger.info(f"Recent run events loaded: {len(history)}")
+
+        # 3) Aggregate history per source
+        stats: dict[str, dict] = {}
+        for event in history:
+            entry = stats.setdefault(
+                event["name"],
+                {"runs": 0, "success_runs": 0, "errors": 0, "durations": [], "last": None},
+            )
+            entry["runs"] += 1
+            entry["success_runs"] += 1 if event["success"] else 0
+            entry["errors"] += event["error_count"]
+            entry["durations"].append(event["duration"])
+            if entry["last"] is None or event["timestamp"] > entry["last"]:
+                entry["last"] = event["timestamp"]
+
+        # 4) Build one record per source (history sources plus orchestrator summary)
+        metrics_data = []
+        for name in set(stats) | set(latest_by_name):
+            entry = stats.get(name, {"runs": 0, "success_runs": 0, "errors": 0, "durations": [], "last": None})
+            latest = latest_by_name.get(name, {})
+            last_run_time = self._parse_datetime(latest.get("end_time")) or entry["last"]
+            durations = entry["durations"]
+            avg_duration = round(sum(durations) / len(durations), 3) if durations else latest.get("duration_seconds", 0.0)
+            runs_total = entry["runs"]
+            success_rate = round(entry["success_runs"] / runs_total * 100, 1) if runs_total else (100.0 if latest.get("success") else 0.0)
+            metrics_data.append(
+                {
+                    "name": name,
+                    "last_run_time": last_run_time,
+                    "items_processed": latest.get("records_loaded", 0),
+                    "success_count": entry["success_runs"],
+                    "error_count": entry["errors"] if runs_total else latest.get("error_count", 0),
+                    "avg_duration": avg_duration,
+                    "total_duration": round(sum(durations), 3),
+                    "error_details": latest.get("errors_detail", latest.get("error_details", [])),
+                    "status": "success" if latest.get("success") else ("failed" if latest else "unknown"),
+                    "start_time": self._parse_datetime(latest.get("start_time")),
+                    "end_time": last_run_time,
+                    "success_rate": success_rate,
+                    "runs_7d": runs_total,
+                }
+            )
+
+        # Sort by last run time (newest first)
+        metrics_data.sort(
+            key=lambda x: x.get("last_run_time") or datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True,
+        )
+        return metrics_data, history
+
+    def _load_recent_history(self, summaries: tuple[tuple[str, int, int], ...], now: datetime) -> list[dict]:
+        """Collect run events from the summaries whose mtime falls within the recent window."""
         cutoff = now - timedelta(days=self.RECENT_WINDOW_DAYS)
         events: list[dict] = []
         files_read = 0
-        try:
-            for component_dir in root_path.iterdir():
-                output_dir = component_dir / "output"
-                if not output_dir.is_dir():
-                    continue
-                for summary_file in output_dir.glob("run_summary_*.json"):
-                    try:
-                        mtime = datetime.fromtimestamp(summary_file.stat().st_mtime, tz=timezone.utc)
-                        if mtime < cutoff:
-                            continue
-                        if files_read >= self.MAX_HISTORY_FILES:
-                            logger.warning("History scan hit MAX_HISTORY_FILES cap; trends may be partial")
-                            return events
-                        with open(summary_file, encoding="utf-8") as f:
-                            data = json.load(f)
-                        records = data if isinstance(data, list) else [data]
-                        for rec in records:
-                            if not isinstance(rec, dict):
-                                continue
-                            ts = self._parse_datetime(rec.get("end_time") or rec.get("start_time"))
-                            if ts is None:
-                                continue
-                            events.append(
-                                {
-                                    "name": rec.get("etl_name", rec.get("name", "Unknown ETL")),
-                                    "timestamp": ts,
-                                    "duration": rec.get("duration_seconds", 0.0),
-                                    "success": bool(rec.get("success", rec.get("status") == "success")),
-                                    "error_count": rec.get("error_count", 0),
-                                }
-                            )
-                        files_read += 1
-                    except Exception as e:
-                        logger.debug(f"Skipping metrics file {summary_file}: {e}")
+        for path, mtime_ns, _size in summaries:
+            if datetime.fromtimestamp(mtime_ns / 1_000_000_000, tz=timezone.utc) < cutoff:
+                continue
+            if files_read >= self.MAX_HISTORY_FILES:
+                logger.warning("History scan hit MAX_HISTORY_FILES cap; trends may be partial")
+                break
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                records = data if isinstance(data, list) else [data]
+                for rec in records:
+                    if not isinstance(rec, dict):
                         continue
-        except Exception as e:
-            logger.error(f"Error scanning run summaries: {e}")
+                    ts = self._parse_datetime(rec.get("end_time") or rec.get("start_time"))
+                    if ts is None:
+                        continue
+                    events.append(
+                        {
+                            "name": rec.get("etl_name", rec.get("name", "Unknown ETL")),
+                            "timestamp": ts,
+                            "duration": rec.get("duration_seconds", 0.0),
+                            "success": bool(rec.get("success", rec.get("status") == "success")),
+                            "error_count": rec.get("error_count", 0),
+                        }
+                    )
+                files_read += 1
+            except Exception as e:
+                logger.debug(f"Skipping metrics file {path}: {e}")
+                continue
         return events
 
     def _parse_datetime(self, date_str):
@@ -365,7 +460,7 @@ def render_metrics_tab():
                             html.H3(
                                 [
                                     icon("chart-line", "me-2"),
-                                    "ETL Metrics Dashboard",
+                                    "Métricas de los ETL",
                                 ],
                                 className="text-primary mb-3",
                             ),
@@ -379,11 +474,11 @@ def render_metrics_tab():
                                                     dbc.CardBody(
                                                         [
                                                             html.H4(
-                                                                summary["total_sources"],
+                                                                _fmt_int(summary["total_sources"]),
                                                                 className="text-primary mb-0",
                                                             ),
                                                             html.P(
-                                                                "Total ETL Sources",
+                                                                "Fuentes ETL en total",
                                                                 className="text-muted small mb-0",
                                                             ),
                                                         ]
@@ -402,11 +497,11 @@ def render_metrics_tab():
                                                     dbc.CardBody(
                                                         [
                                                             html.H4(
-                                                                f"{summary['avg_success_rate']:.1f}%",
+                                                                _fmt_pct(summary["avg_success_rate"]),
                                                                 className="text-success mb-0",
                                                             ),
                                                             html.P(
-                                                                "Avg Success Rate",
+                                                                "Tasa de éxito media",
                                                                 className="text-muted small mb-0",
                                                             ),
                                                         ]
@@ -425,11 +520,11 @@ def render_metrics_tab():
                                                     dbc.CardBody(
                                                         [
                                                             html.H4(
-                                                                summary["total_items_processed"],
+                                                                _fmt_int(summary["total_items_processed"]),
                                                                 className="text-info mb-0",
                                                             ),
                                                             html.P(
-                                                                "Items Processed",
+                                                                "Registros procesados",
                                                                 className="text-muted small mb-0",
                                                             ),
                                                         ]
@@ -448,12 +543,12 @@ def render_metrics_tab():
                                                     dbc.CardBody(
                                                         [
                                                             html.H4(
-                                                                summary["last_24h_errors"],
+                                                                _fmt_int(summary["last_24h_errors"]),
                                                                 className="text-danger mb-0",
                                                                 style={"color": ("red" if summary["last_24h_errors"] > 0 else "inherit")},
                                                             ),
                                                             html.P(
-                                                                "Last 24h Errors",
+                                                                "Errores en las últimas 24 h",
                                                                 className="text-muted small mb-0",
                                                             ),
                                                         ]
@@ -484,7 +579,7 @@ def render_metrics_tab():
                                     dbc.CardHeader(
                                         [
                                             html.H5(
-                                                "ETL Performance Trends (Last 7 Days)",
+                                                "Rendimiento de los ETL (últimos 7 días)",
                                                 className="mb-0",
                                             )
                                         ]
@@ -513,8 +608,8 @@ def render_metrics_tab():
                                     # came out in Plotly's own font and colour.
                                     dbc.CardHeader(
                                         [
-                                            html.H5("Error Distribution", className="mb-1"),
-                                            html.Small("Error count by source, last 24 hours", className="text-muted"),
+                                            html.H5("Distribución de errores", className="mb-1"),
+                                            html.Small("Errores por fuente en las últimas 24 h", className="text-muted"),
                                         ]
                                     ),
                                     dbc.CardBody(
@@ -542,7 +637,7 @@ def render_metrics_tab():
                         [
                             dbc.Card(
                                 [
-                                    dbc.CardHeader([html.H5("ETL Sources Details", className="mb-0")]),
+                                    dbc.CardHeader([html.H5("Detalle de las fuentes ETL", className="mb-0")]),
                                     dbc.CardBody(
                                         [
                                             # Auto-refresh trigger lives here so the
@@ -587,12 +682,14 @@ def register_metrics_callbacks(app):
             Output("metrics-table-container", "children"),
         ],
         [Input("metrics-update-interval", "n_intervals")],
+        # The render fills these three outputs when the tab opens: a fire on mount built them twice.
+        prevent_initial_call=True,
     )
     def update_metrics_data(n_intervals):
         """Update metrics charts and table."""
         try:
-            # Reload data to get latest metrics
-            metrics_manager.load_data(force_refresh=True)
+            # Serves the cached load unless a file changed since (T-180)
+            metrics_manager.load_data()
 
             # Get time series data for charts
             time_series_data = metrics_manager.get_time_series_data(days=7)
@@ -616,7 +713,7 @@ def register_metrics_callbacks(app):
             return (
                 empty_fig,
                 empty_fig,
-                dbc.Alert(f"Error loading metrics data: {e}", color="danger"),
+                dbc.Alert(f"Error al cargar las métricas: {e}", color="danger"),
             )
 
     @app.callback(
@@ -661,7 +758,7 @@ def _empty_figure(message: str) -> go.Figure:
 def create_time_series_chart(time_series_data):
     """Create time series chart for ETL performance trends."""
     if not time_series_data:
-        return _empty_figure("No time series data available")
+        return _empty_figure("Sin datos de ejecuciones en los últimos 7 días.")
 
     # Create DataFrame for easier plotting
     df = pd.DataFrame(time_series_data)
@@ -669,41 +766,52 @@ def create_time_series_chart(time_series_data):
 
     # Daily aggregates: run count, error count and mean duration across sources
     daily_data = df.groupby("date").agg(runs=("name", "count"), errors=("error_count", "sum"), duration=("duration", "mean")).reset_index()
+    # A day without runs keeps its place on the axis, as it had on a date axis: empty bars, a break in the line.
+    days = pd.date_range(daily_data["date"].min(), daily_data["date"].max(), freq="D").date
+    daily_data = daily_data.set_index("date").reindex(days)
+    daily_data[["runs", "errors"]] = daily_data[["runs", "errors"]].fillna(0)
+    daily_data = daily_data.reset_index().rename(columns={"index": "date"})
+    # The days go in as text («24 nov»), not as dates: Plotly would name the ticks and the hover in English.
+    daily_data["day"] = [f"{day.day} {_MONTHS[day.month - 1]}" for day in daily_data["date"]]
 
     fig = go.Figure()
     fig.add_trace(
         go.Bar(
-            x=daily_data["date"],
+            x=daily_data["day"],
             y=daily_data["runs"],
-            name="Runs",
+            name="Ejecuciones",
             marker_color="rgba(31,119,180,0.55)",
+            hovertemplate="Ejecuciones: %{y:,.0f}<extra></extra>",
         )
     )
     fig.add_trace(
         go.Bar(
-            x=daily_data["date"],
+            x=daily_data["day"],
             y=daily_data["errors"],
-            name="Errors",
+            name="Errores",
             marker_color="rgba(214,39,40,0.75)",
+            hovertemplate="Errores: %{y:,.0f}<extra></extra>",
         )
     )
     fig.add_trace(
         go.Scatter(
-            x=daily_data["date"],
+            x=daily_data["day"],
             y=daily_data["duration"],
             mode="lines+markers",
-            name="Avg duration (s)",
+            name="Duración media (s)",
             yaxis="y2",
             line={"width": 2},
             marker={"size": 6},
+            hovertemplate="Duración media: %{y:,.2f} s<extra></extra>",
         )
     )
 
     fig.update_layout(
-        xaxis_title="Date",
-        yaxis_title="Runs / Errors",
-        yaxis2={"title": "Avg duration (s)", "overlaying": "y", "side": "right"},
+        xaxis_title="Fecha",
+        yaxis_title="Ejecuciones / errores",
+        yaxis2={"title": "Duración media (s)", "overlaying": "y", "side": "right"},
         hovermode="x unified",
+        separators=",.",  # comma decimal, dot for thousands, in the ticks and in the hover
         **DARK_FIGURE,
         height=400,
         barmode="group",
@@ -716,7 +824,7 @@ def create_time_series_chart(time_series_data):
 def create_error_chart(error_counts):
     """Create bar chart showing error counts per source."""
     if not error_counts:
-        return _empty_figure("No errors in last 24 hours")
+        return _empty_figure("Sin errores en las últimas 24 h")
 
     # Create DataFrame from error counts
     df = pd.DataFrame(list(error_counts.items()), columns=["source", "error_count"])
@@ -726,18 +834,22 @@ def create_error_chart(error_counts):
         df,
         x="source",
         y="error_count",
-        labels={"error_count": "Error Count", "source": "ETL Source"},
+        labels={"error_count": "Errores", "source": "Fuente ETL"},
         color="error_count",
         color_continuous_scale="Reds",
     )
 
+    fig.update_traces(hovertemplate="%{x}<br>Errores: %{y:,.0f}<extra></extra>")
     fig.update_layout(
         **DARK_FIGURE,
-        xaxis_title="ETL Source",
-        yaxis_title="Error Count",
+        separators=",.",
+        xaxis_title="Fuente ETL",
+        yaxis_title="Errores",
         height=400,
         showlegend=False,
     )
+    if df["error_count"].nunique() == 1:
+        fig.update_layout(coloraxis_showscale=False)  # a scale over one value shows a range of nothing («1.199,6 … 1.200,4»)
 
     return fig
 
@@ -745,7 +857,10 @@ def create_error_chart(error_counts):
 def create_metrics_table(metrics_data):
     """Create a DataTable displaying ETL metrics."""
     if not metrics_data:
-        return dbc.Alert("No metrics data available", color="info")
+        return dbc.Alert("Sin datos de métricas todavía.", color="info")
+
+    # Counts stay numbers, formatted by the table itself (dot for thousands, comma decimal): the columns keep sorting.
+    count_format = Format(precision=0, scheme=Scheme.fixed, group=Group.yes, group_delimiter=".", decimal_delimiter=",")
 
     # Prepare data for table
     table_data = []
@@ -757,10 +872,10 @@ def create_metrics_table(metrics_data):
             "last_run_time": _format_datetime(metric["last_run_time"]),
             "items_processed": metric["items_processed"],
             "runs_7d": metric.get("runs_7d", 0),
-            "success_rate": f"{metric['success_rate']:.1f}%",
-            "avg_duration": f"{metric['avg_duration']:.2f}s",
+            "success_rate": _fmt_pct(metric["success_rate"]),
+            "avg_duration": f"{metric['avg_duration']:.2f}".replace(".", ",") + " s",
             "error_count": metric["error_count"],
-            "status": metric["status"],
+            "status": STATUS_ES.get(metric["status"], metric["status"]),
             "status_class": status_class,
         }
         table_data.append(row)
@@ -770,14 +885,14 @@ def create_metrics_table(metrics_data):
         id="metrics-table",
         data=table_data,
         columns=[
-            {"name": "name", "id": "name", "deletable": False},
-            {"name": "last_run_time", "id": "last_run_time", "deletable": False},
-            {"name": "runs_7d", "id": "runs_7d", "deletable": False},
-            {"name": "items_processed", "id": "items_processed", "deletable": False},
-            {"name": "success_rate", "id": "success_rate", "deletable": False},
-            {"name": "avg_duration", "id": "avg_duration", "deletable": False},
-            {"name": "error_count", "id": "error_count", "deletable": False},
-            {"name": "status", "id": "status", "deletable": False},
+            {"name": "Fuente ETL", "id": "name", "deletable": False},
+            {"name": "Última ejecución", "id": "last_run_time", "deletable": False},
+            {"name": "Ejecuciones (7 d)", "id": "runs_7d", "deletable": False, "type": "numeric", "format": count_format},
+            {"name": "Registros procesados", "id": "items_processed", "deletable": False, "type": "numeric", "format": count_format},
+            {"name": "Tasa de éxito", "id": "success_rate", "deletable": False},
+            {"name": "Duración media", "id": "avg_duration", "deletable": False},
+            {"name": "Errores (7 d)", "id": "error_count", "deletable": False, "type": "numeric", "format": count_format},
+            {"name": "Estado", "id": "status", "deletable": False},
         ],
         style_table={"overflowX": "auto"},
         style_cell={"textAlign": "left"},
@@ -806,7 +921,7 @@ def create_metrics_table(metrics_data):
         [
             table,
             html.Small(
-                f"Last updated: {_format_datetime(metrics_manager.last_updated or datetime.now(timezone.utc))} | Auto-refresh every 60 seconds",
+                f"Última actualización: {_format_datetime(metrics_manager.last_updated or datetime.now(timezone.utc))} | Se actualiza cada 60 s",
                 className="text-muted mt-3",
             ),
         ]
@@ -816,16 +931,16 @@ def create_metrics_table(metrics_data):
 def create_error_details_section(source_name, error_details):
     """Create detailed error information section."""
     if not error_details:
-        return dbc.Alert(f"No error details available for {source_name}", color="info")
+        return dbc.Alert(f"Sin detalles de errores de {source_name}", color="info")
 
     # Error details header
     header = dbc.Row(
         [
             dbc.Col(
                 [
-                    html.H5(f"Error Details for {source_name}", className="text-danger mb-3"),
+                    html.H5(f"Detalles de errores de {source_name}", className="text-danger mb-3"),
                     dbc.Button(
-                        "Close",
+                        "Cerrar",
                         id="close-error-details",
                         color="secondary",
                         size="sm",
@@ -843,8 +958,8 @@ def create_error_details_section(source_name, error_details):
             dbc.Alert(
                 [
                     html.H6(f"Error {i + 1}:", className="alert-heading"),
-                    html.P(error.get("message", "Unknown error"), className="mb-2"),
-                    html.Small(f"Time: {_format_datetime(error.get('timestamp'))} | Context: {error.get('context', 'No context')}"),
+                    html.P(error.get("message", "Error desconocido"), className="mb-2"),
+                    html.Small(f"Hora: {_format_datetime(error.get('timestamp'))} | Contexto: {error.get('context', 'Sin contexto')}"),
                 ],
                 color="danger",
                 className="mb-2",
@@ -852,7 +967,7 @@ def create_error_details_section(source_name, error_details):
         )
 
     if len(error_details) > 10:
-        error_items.append(dbc.Alert(f"... and {len(error_details) - 10} more errors", color="warning"))
+        error_items.append(dbc.Alert(f"… y {len(error_details) - 10} errores más", color="warning"))
 
     return html.Div(
         [
@@ -864,10 +979,3 @@ def create_error_details_section(source_name, error_details):
             ),
         ]
     )
-
-
-def _format_datetime(dt):
-    """Format datetime for display."""
-    if dt is None:
-        return "N/A"
-    return dt.strftime("%Y-%m-%d %H:%M:%S")
