@@ -24,7 +24,7 @@ from bs4 import BeautifulSoup
 
 from src.etl.news.valencia_events.dates import parse_written_range
 from src.etl.news.valencia_events.dom import text_of
-from src.etl.news.valencia_events.http import fetch_page, pause
+from src.etl.news.valencia_events.http import fetch_page, or_page_changed, pause
 from src.etl.news.valencia_events.records import build_record
 
 ACTIVITIES_URL = "https://ivam.es/es/actividades/"
@@ -110,7 +110,11 @@ def parse_page(html: bytes, kind: str) -> list[dict[str, Any]]:
 
 
 def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
-    """Fetch both listings (pausing between requests) and return their cards."""
+    """Fetch both listings (pausing between requests) and return their cards.
+
+    Raises:
+        PageChangedError: Neither page showed a card (one blank page is only logged).
+    """
     log = logger or logging.getLogger(__name__)
     pages: list[tuple[bytes, str]] = []
     for index, (url, kind) in enumerate(((ACTIVITIES_URL, "activities"), (EXHIBITIONS_URL, "exhibitions"))):
@@ -118,6 +122,12 @@ def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
             pause()
         log.info(f"Fetching IVAM {kind} from {url}")
         pages.append((fetch_page(url), kind))
-    records = [record for html, kind in pages for record in parse_page(html, kind)]
+    records: list[dict[str, Any]] = []
+    for html, kind in pages:
+        page_records = parse_page(html, kind)
+        if not page_records:
+            log.warning(f"The IVAM {kind} page showed no card: the page changed, or lists nothing")
+        records.extend(page_records)
+    or_page_changed(records, ACTIVITIES_URL, ".ivam-post-card")
     log.info(f"Retrieved {len(records)} cards from the IVAM")
     return records

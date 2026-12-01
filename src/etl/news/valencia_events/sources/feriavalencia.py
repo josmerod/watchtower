@@ -24,7 +24,7 @@ from bs4 import BeautifulSoup
 
 from src.etl.news.valencia_events.dates import DateToken, month_number, resolve_years
 from src.etl.news.valencia_events.dom import text_of
-from src.etl.news.valencia_events.http import fetch_page
+from src.etl.news.valencia_events.http import fetch_page, or_page_changed
 from src.etl.news.valencia_events.records import build_record
 
 CALENDAR_URL = "https://www.feriavalencia.com/calendario-proximos-eventos/"
@@ -146,6 +146,6 @@ def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the calendar once and return its events."""
     log = logger or logging.getLogger(__name__)
     log.info(f"Fetching Feria Valencia calendar from {CALENDAR_URL}")
-    records = parse(fetch_page(CALENDAR_URL))
+    records = or_page_changed(parse(fetch_page(CALENDAR_URL)), CALENDAR_URL, ".evento")
     log.info(f"Retrieved {len(records)} events from the Feria Valencia calendar")
     return records

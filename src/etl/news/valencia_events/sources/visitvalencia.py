@@ -1,8 +1,14 @@
 """Featured agenda of visitvalencia.com: one page per month, read with three fallback parsers.
 
-Moved unchanged from ``valencia_events_etl.py`` (T-143): the URL, the headers,
-the parsers and the records are the ones that ran before; only the home
-changed, so the existing tests keep describing this source.
+Moved from ``valencia_events_etl.py`` (T-143): the URL, the headers, the parsers
+and the records are the ones that ran before; only the home changed, so the
+existing tests keep describing this source. One thing changed (T-219): the
+page is read through the shared HTTP helper, and a month whose page gives no
+event at all raises ``PageChangedError`` instead of returning ``[]``: a card
+listing cannot tell "nothing this month" from "the page changed", and the
+composer reports the second as a failure. When the events come from one of the
+heuristic fallbacks rather than from the ``standard-card`` listing, the log
+says so.
 """
 
 import logging
@@ -10,12 +16,12 @@ import re
 from datetime import datetime
 from typing import Any, cast
 
-import requests
 from bs4 import BeautifulSoup, Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news.valencia_events.dates import parse_dates_from_text
 from src.etl.news.valencia_events.dom import href_str
+from src.etl.news.valencia_events.http import PageChangedError, fetch_page
 
 BASE_URL = "https://www.visitvalencia.com"
 SOURCE = "visitvalencia.com"
@@ -44,18 +50,24 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
 
     Returns:
         List of event dictionaries
+
+    Raises:
+        PageChangedError: The page answered but no parser found an event: the
+            listing is gone (or the month is empty), which the composer reports
+            as a failure rather than as "nothing published".
+        SourceBlockedError: The host answered 403 or 429 (or had already).
+        requests.RequestException: The page could not be read.
     """
     log = logger or logging.getLogger(__name__)
     url = month_url(date)
     log.info(f"Fetching events from {url}")
 
     # Send GET request to the webpage with increased timeout
-    response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
-    response.raise_for_status()  # Raise exception for HTTP errors
+    response = fetch_page(url, user_agent=SCRAPER_DEFAULT_USER_AGENT)
 
     # Parse HTML content
     log.debug("Parsing HTML content")
-    soup = BeautifulSoup(response.content, "html.parser")
+    soup = BeautifulSoup(response, "html.parser")
 
     # Find all event items based on the provided HTML structure
     # The events appear to be in a list with each event having h3 headers
@@ -100,6 +112,8 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
             continue
 
     log.debug(f"Approach 0: extracted {len(events)} events from standard cards")
+    if not events:
+        log.warning(f"No standard-card on {url}: reading the page with the fallback parsers")
 
     # APPROACH 1 (fallback): Based on the example HTML, events seem to be contained in
     # elements with specific text in their titles
@@ -399,5 +413,7 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
                 log.error(f"Error in Approach 3 parsing event: {e!s}")
                 continue
 
+    if not events:
+        raise PageChangedError(url, "standard-card or dated heading")
     log.info(f"Retrieved {len(events)} events from Valencia website for {date}")
     return events

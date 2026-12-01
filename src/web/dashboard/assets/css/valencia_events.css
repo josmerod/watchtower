@@ -1,0 +1,91 @@
+/**
+ * Valencia Events tab (T-143, T-219): the «Hoy en València» strip and the «NUEVO» pill.
+ *
+ * This sheet is listed by Dash among its automatic assets, so it loads before
+ * zz_visual_refresh.css, the sheet the index links by hand: nothing here wins
+ * by order. Every rule that paints a background or a colour carries
+ * !important and outranks what it has to outrank by specificity alone:
+ * `*:not(.table):not(.alert):not(.card):not(.nav-tabs)` of style.css (0,4,0),
+ * which paints every background the page colour.
+ */
+
+/* The strip at the top of the tab: the page colour inside, a hairline of the accent around it. */
+html body .valencia-today {
+    background: transparent !important;
+    border-color: rgba(163, 127, 255, 0.35) !important;
+}
+
+/* The two counts of the strip: a large number in the accent, a quiet label next to it. */
+html body .valencia-count {
+    color: #a37fff !important;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1;
+}
+html body .valencia-figure-label {
+    color: inherit;
+    opacity: 0.7;
+}
+
+/* One chip per category with its count; they wrap, each stays on one line. */
+html body .valencia-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.4rem;
+}
+html body .valencia-chip {
+    display: inline-block;
+    padding: 0.1rem 0.55rem;
+    border: 1px solid rgba(163, 127, 255, 0.45);
+    border-radius: 999px;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    color: inherit;
+    white-space: nowrap;
+}
+/* On a phone the chips flow as a light list, a middle dot between two: as pills they would take
+   five rows for the categories of the week, and the strip stands above everything else. */
+@media (max-width: 767.98px) {
+    html body .valencia-chip {
+        border: 0;
+        padding: 0;
+        border-radius: 0;
+    }
+    html body .valencia-chip:not(:last-child)::after {
+        content: " ·";
+        opacity: 0.45;
+    }
+}
+
+/* The «NUEVO» pill: the events the ETL first saw in the last day (the strip), or since the previous
+   visit (the rows of the table, placed by valencia_state.js with the same class and inline rules). */
+html body .wt-valencia-new-badge {
+    display: inline-block;
+    background: #a37fff !important;
+    color: #fff !important;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    padding: 1px 8px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    vertical-align: middle;
+    pointer-events: none;
+}
+
+/* The lines of the strip: no bullets, a hairline between two, long titles wrap instead of widening the tab. */
+html body .valencia-today-list {
+    list-style: none;
+    padding-left: 0;
+    margin-top: 0.5rem;
+}
+html body .valencia-today-item {
+    padding: 0.2rem 0;
+    border-top: 1px solid rgba(163, 127, 255, 0.12);
+    overflow-wrap: anywhere;
+}
+html body .valencia-new-count {
+    color: #a37fff !important;
+    font-weight: 600;
+}

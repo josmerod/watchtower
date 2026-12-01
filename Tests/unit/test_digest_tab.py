@@ -1,8 +1,13 @@
-"""Render smoke tests for the 📅 Digest tab (T-054)."""
+"""Render smoke tests for the 📅 Digest tab (T-054), and its «Hoy en València» block (T-219)."""
 
 import json
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from src.web.dashboard.components import digest_tab
+from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
 
 
 def _digest_payload():
@@ -64,3 +69,127 @@ def test_tab_registered_in_app():
     from src.web.dashboard.app import _TAB_RENDERERS
 
     assert _TAB_RENDERERS.get("tab-digest") is digest_tab.render_digest_tab
+
+
+# --- «Hoy en València», the daily summary of the Valencia Events tab (T-219) --------------------------------
+
+MADRID = ZoneInfo("Europe/Madrid")
+NOW = datetime(2026, 11, 28, 9, 0, tzinfo=MADRID)  # a Saturday, as the tab's own tests
+
+
+def _write_valencia(tmp_path, events):
+    folder = tmp_path / "data" / "valencia_events"
+    folder.mkdir(parents=True)
+    (folder / "valencia_events.json").write_text(json.dumps(events), encoding="utf-8")
+
+
+def _event(title, day_offset, *, hour="", last_day=None, category="música", venue="", price=None, detected_hours_ago=None, permanent=False):
+    """An event as the ETL stores it, dated from ``NOW``; a bare date is an all-day event."""
+    day = (NOW + timedelta(days=day_offset)).date()
+    end = (NOW + timedelta(days=last_day)).date() if last_day is not None else day
+    event = {
+        "title": title,
+        "url": f"https://example.invalid/{title.lower().replace(' ', '-')}",
+        "source": "fixture",
+        "category": category,
+        "start_date": day.isoformat(),
+        "end_date": end.isoformat(),
+        "start_at": f"{day}T{hour}:00" if hour else f"{day}T00:00:00",
+        "end_at": f"{end + timedelta(days=1)}T00:00:00",
+        "all_day": not hour,
+        "venue": venue,
+        "price": price,
+        "is_permanent": permanent,
+    }
+    if detected_hours_ago is not None:
+        event["first_detected_at"] = (NOW - timedelta(hours=detected_hours_ago)).isoformat()
+    return event
+
+
+def _props(node) -> dict:
+    return node.to_plotly_json()["props"]
+
+
+def _walk(node):
+    """Every props dict of a component tree, in document order."""
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk(item)
+    elif hasattr(node, "to_plotly_json"):
+        yield _props(node)
+        yield from _walk(_props(node).get("children"))
+    elif isinstance(node, dict) and "props" in node:
+        yield from _walk(node["props"])
+    elif isinstance(node, dict):
+        yield from _walk(node.get("children"))
+
+
+def _flat(node) -> list[str]:
+    """Every text a component tree shows, in document order."""
+    if hasattr(node, "to_plotly_json"):
+        return _flat(_props(node))
+    if isinstance(node, dict):
+        return [text for key in ("props", "children", "label") for text in _flat(node.get(key))]
+    if isinstance(node, (list, tuple)):
+        return [text for item in node for text in _flat(item)]
+    if isinstance(node, bool) or node is None:
+        return []
+    return [str(node)]
+
+
+def _text(node) -> str:
+    return " | ".join(_flat(node))
+
+
+def _plain(node) -> str:
+    return "".join(_flat(node))
+
+
+@pytest.fixture
+def valencia_clock(monkeypatch):
+    monkeypatch.setattr(valencia_tab, "_now", lambda: NOW)
+
+
+def test_the_valencia_block_shows_the_daily_summary_and_links_to_the_tab(tmp_path, monkeypatch, valencia_clock):
+    _write_digest(tmp_path, _digest_payload())
+    _write_valencia(
+        tmp_path,
+        [
+            _event("Concierto de hoy", 0, hour="20:00", venue="Sala Nova", price=0, detected_hours_ago=2),
+            _event("Taller de hoy", 0, category="infantil", detected_hours_ago=70),
+            _event("Cine mañana", 1, hour="19:00", category="cine"),
+            _event("Exposición de la semana", 6, last_day=30, category="arte"),
+            _event("Teatro del mes que viene", 9),
+            _event("Museo permanente", 0, last_day=300, category="arte", permanent=True),
+        ],
+    )
+    monkeypatch.setattr(digest_tab, "get_project_root", lambda: str(tmp_path))
+
+    layout = digest_tab.render_digest_tab()
+    text = _text(layout)
+
+    assert "Hoy en València" in text
+    assert [_plain(props) for props in _walk(layout) if props.get("className") == "valencia-figure"] == ["2 eventos hoy", "4 en los próximos 7 días"]
+    assert "música 1" in text and "infantil 1" in text and "cine 1" in text and "arte 1" in text
+    assert "1 nuevo desde ayer" in text
+    assert [_plain(props["children"]) for props in _walk(layout) if props.get("className") == "valencia-today-item"] == ["todo el día · Taller de hoy", "20:00 · NUEVO · Concierto de hoy · Sala Nova · Gratis"]
+    assert "Cine mañana" not in _text(_card_of(layout, "Hoy en València"))  # the block lists what starts today
+    assert "Museo permanente" not in text and "Teatro del mes que viene" not in text  # the offers are shown only by the switch of the tab; the week ends on the seventh day
+    link = next(props for props in _walk(layout) if props.get("data-wt-open-tab") == "tab-valencia")
+    assert _plain(link) == "Abrir Valencia Events "
+
+
+def _card_of(layout, title: str):
+    """The card whose header shows ``title``."""
+    return next(props for props in _walk(layout) if isinstance(props.get("className"), str) and props["className"] == "h-100 shadow-sm" and title in _text(props))
+
+
+def test_the_valencia_block_is_there_without_a_digest_and_says_so_without_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(digest_tab, "get_project_root", lambda: str(tmp_path))
+    layout = digest_tab.render_digest_tab()
+    text = _text(layout)
+
+    assert "Aún no hay digest" in text  # the block does not depend on the digest file
+    assert "Todavía no hay eventos de València" in text and "Abrir Valencia Events" in text
+    assert any(props.get("data-wt-open-tab") == "tab-valencia" for props in _walk(layout))
+    assert not [props for props in _walk(layout) if props.get("className") == "valencia-figure"]

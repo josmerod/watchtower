@@ -2,7 +2,7 @@
 
 Covers the Python half: upcoming-from-today filtering, the compact JSON
 payload consumed by assets/js/valencia_ics.js, and the rendered layout
-(button with count, hidden data-events Div, hidden when nothing to export).
+(button with count, hidden data-events Div, disabled when nothing to export).
 The JS VCALENDAR builder itself is browser-only; the payload tests assert
 everything it needs (well-formed JSON with the expected fields).
 """
@@ -193,16 +193,26 @@ def test_render_contains_button_and_payload(monkeypatch):
         assert item["url"].startswith("https://")
 
 
-def test_render_hides_button_without_upcoming(monkeypatch):
-    """No upcoming events → no button; payload Div still present with []."""
+def test_render_disables_button_without_upcoming(monkeypatch):
+    """No upcoming events → the button stays in the page (the controller writes to it) but is disabled; payload Div holds []."""
     past_only = [_event("Long Gone", "2026-01-01"), _event("Undated", "soon")]
     layout = _render_with(monkeypatch, past_only)
-    rendered = str(layout)
 
-    assert "valencia-ics-export-btn" not in rendered
+    button = _find_by_id(layout, "valencia-ics-export-btn")[0].to_plotly_json()["props"]
+    assert button["disabled"] is True and button["children"] == "⬇ .ics (0)"
     holders = _find_by_id(layout, "valencia-ics-events")
     assert len(holders) == 1
     assert json.loads(holders[0].to_plotly_json()["props"]["data-events"]) == []
+
+
+def test_permanent_offers_are_not_exported_unless_shown(monkeypatch):
+    """A year-long offer that opens next month would block the calendar: it is exported only while the switch shows offers (T-219)."""
+    offers = [_event("Abono anual", (NOW + timedelta(days=30)).strftime("%Y-%m-%d"), is_permanent=True), _event("Concierto", (NOW + timedelta(days=3)).strftime("%Y-%m-%d"))]
+    layout = _render_with(monkeypatch, offers)
+    assert [item["title"] for item in json.loads(_find_by_id(layout, "valencia-ics-events")[0].to_plotly_json()["props"]["data-events"])] == ["Concierto"]
+    # A file written before T-219: the tag says the same.
+    assert [e["title"] for e in vet._exportable_upcoming_events([_event("Museo", "2099-01-01", tags=["permanente"]), _event("Otro", "2099-01-01")], NOW)] == ["Otro"]
+    assert [e["title"] for e in vet._exportable_upcoming_events([_event("Museo", "2099-01-01", is_permanent=True)], NOW, include_permanent=True)] == ["Museo"]
 
 
 def test_render_empty_data_has_no_export(monkeypatch):

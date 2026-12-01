@@ -4,6 +4,10 @@ Nothing here keeps a session or rotates proxies: a source is a public page read
 once per run with an identifiable User-Agent. A 403 or 429 is not retried and
 does not trip a retry loop: it means the host does not want the traffic, so the
 rest of the run leaves that host alone and the composer reports it.
+
+A page that answers but no longer shows its listing is reported too
+(:class:`PageChangedError`): "the page changed" and "no events published" are
+not the same health.
 """
 
 import time
@@ -16,6 +20,8 @@ from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 REQUEST_TIMEOUT_SECONDS = 30
 PAUSE_BETWEEN_REQUESTS_SECONDS = 1.0
 _BLOCKED_STATUSES = (403, 429)
+# Why a 200 with no listing is a failure; the composer logs it as the reason of the source.
+PAGE_CHANGED_REASON = "the page changed, or lists nothing"
 
 _blocked_hosts: set[str] = set()
 
@@ -30,6 +36,45 @@ class SourceBlockedError(RuntimeError):
         self.retry_after = retry_after
         detail = f" (Retry-After: {retry_after})" if retry_after else ""
         super().__init__(f"HTTP {status_code} from {self.host}{detail}: {url}")
+
+
+class PageChangedError(RuntimeError):
+    """The page answered 200 but showed nothing the parser knows: the listing is gone, or it is empty.
+
+    A source raises it where it cannot tell the two apart (a card listing with no card), so the
+    composer reports "failed" and not "empty": "no events published" is said only by a source
+    that can see its listing empty (an embedded array, a structured-data block).
+    """
+
+    def __init__(self, url: str, what: str):
+        self.url = url
+        self.what = what
+        super().__init__(f"{url} answered but showed no {what}: {PAGE_CHANGED_REASON}")
+
+
+def or_page_changed(records: list[dict], url: str, what: str) -> list[dict]:
+    """``records`` when there are some; otherwise the page is reported as changed.
+
+    For a source whose listing is a set of cards: it cannot tell "no event this
+    month" from "the cards are gone" (a new template, a maintenance page, a
+    consent wall), so it says the page changed and the composer reports the
+    source failed. A false alarm in a genuinely empty month is worth it: the
+    day the page changes, a silent "empty" would let the agenda go stale.
+
+    Args:
+        records: What the parser read.
+        url: The page they came from.
+        what: What the parser looks for, for the message ("``div.minificha``").
+
+    Returns:
+        ``records`` unchanged.
+
+    Raises:
+        PageChangedError: ``records`` is empty.
+    """
+    if not records:
+        raise PageChangedError(url, what)
+    return records
 
 
 def blocked_hosts() -> set[str]:

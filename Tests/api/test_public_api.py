@@ -307,6 +307,20 @@ def test_valencia_events_all(data_dir: Path):
     assert body["items"][0]["title"] == "Past conference"
 
 
+def test_valencia_events_limit_reaches_a_file_larger_than_500(data_dir: Path):
+    """The file held 564 events on 2026-11-30 and the cap of 500, with no offset, made 64 unreachable (T-219)."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    events = [{"title": f"Evento {index}", "start_date": today, "is_permanent": index % 2 == 0} for index in range(560)]
+    _write(data_dir, "valencia_events/valencia_events.json", events)
+
+    body = client.get("/api/v1/valencia/events", params={"limit": 1000}).json()
+    assert body["count"] == 560 and len(body["items"]) == 560
+    # The permanent flag travels with the record: the API serves every event, offers included.
+    assert [item["is_permanent"] for item in body["items"][:3]] == [True, False, True]
+    assert client.get("/api/v1/valencia/events", params={"limit": 1001}).status_code == 422
+    assert len(client.get("/api/v1/valencia/events").json()["items"]) == 200  # the default page did not change
+
+
 def test_valencia_events_days_filter(data_dir: Path):
     """?days=N keeps only events starting inside [today, now+N] — past and undated excluded, today kept."""
     _write(data_dir, "valencia_events/valencia_events.json", _valencia_payload())

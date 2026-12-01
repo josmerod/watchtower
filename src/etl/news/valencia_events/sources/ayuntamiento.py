@@ -12,6 +12,8 @@ museums have a year-round entry. Those are dropped here — they would sit on
 every day of the calendar.
 
 A plain HTTP client gets the data (verified 2026-11-28: 200, 164 KB, 81 entries).
+The array is what tells "nothing published" (``[]``) from "the page changed"
+(no array, or one that no longer parses): only the first is reported as empty.
 """
 
 import json
@@ -21,7 +23,7 @@ from datetime import date, datetime
 from typing import Any
 
 from src.etl.news.valencia_events.dates import MADRID
-from src.etl.news.valencia_events.http import fetch_page
+from src.etl.news.valencia_events.http import PageChangedError, fetch_page
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
 
 AGENDA_URL = "https://www.valencia.es/cas/agenda-de-la-ciudad"
@@ -37,9 +39,6 @@ _PROGRAMME_RE = re.compile(r"programaci[oó]n", re.IGNORECASE)
 _AGENDA_RE = re.compile(r"\bagenda de actividades\b|\bactividades\b", re.IGNORECASE)
 # A "programación"/"actividades" entry this long is a container; any entry this long is not an event.
 _PROGRAMME_MIN_DAYS = 180
-# An entry that lasts the whole year is a permanent facility (a museum, a visit open all
-# year): it would sit on every day of the calendar, so it is left out.
-_PERMANENT_MIN_DAYS = 360
 
 CATEGORY_MAP = {
     "EXPOSICIONES": "arte",
@@ -90,9 +89,13 @@ def _start_date(entry: dict[str, Any]) -> date | None:
 
 
 def is_programme_container(title: str, start: date, end: date) -> bool:
-    """True for an entry that is not one event: a "Programación" of any length, a long "actividades" programme, or a permanent year-long facility."""
+    """True for an entry that is not one event: a "Programación" of any length, or a long "actividades" programme.
+
+    A museum or a visit open all year is an offer, not a container: the parser keeps it and
+    ``normalise_record`` flags it as permanent (T-219), so the tab can show it behind its switch.
+    """
     span_days = (end - start).days
-    if span_days >= _PERMANENT_MIN_DAYS or _PROGRAMME_RE.search(title):
+    if _PROGRAMME_RE.search(title):
         return True
     return span_days >= _PROGRAMME_MIN_DAYS and bool(_AGENDA_RE.search(title))
 
@@ -104,18 +107,25 @@ def parse(html: bytes) -> list[dict[str, Any]]:
         html: Raw body of the agenda page.
 
     Returns:
-        Raw records; empty when the page no longer embeds the array. The
-        programme and permanent entries are left out (see
-        :func:`is_programme_container`).
+        Raw records; empty when the array is there and lists nothing. The
+        programme entries are left out (see :func:`is_programme_container`); a
+        facility open all year stays, flagged permanent by ``normalise_record``.
+
+    Raises:
+        PageChangedError: The page no longer embeds the ``eventosInicio`` array,
+            or it no longer parses. An empty array is not that: it is the
+            agenda saying nothing is published (T-219).
     """
     text = html.decode("utf-8", errors="replace")
     match = _EVENTS_RE.search(text)
     if not match:
-        return []
+        raise PageChangedError(AGENDA_URL, "eventosInicio array")
     try:
         entries = json.loads(match.group(1))
     except json.JSONDecodeError:
-        return []
+        raise PageChangedError(AGENDA_URL, "eventosInicio array") from None
+    if not isinstance(entries, list):
+        raise PageChangedError(AGENDA_URL, "eventosInicio array")
     records: list[dict[str, Any]] = []
     for entry in entries:
         if not isinstance(entry, dict):

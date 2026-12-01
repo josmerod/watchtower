@@ -139,14 +139,43 @@ def test_a_day_that_does_not_exist_is_not_a_date():
     assert dates.parse_written_range("29 de febrero de 2028") == (date(2028, 2, 29), None)
 
 
-# --- how long: a permanent offering is tagged, not dated on every day --------------------------------
+# --- how long: a permanent offer is flagged, not dated on every day (T-219) ----------------------------
 
 
-def test_an_event_that_last_the_whole_year_is_tagged_permanent():
+def test_an_event_that_last_the_whole_year_is_flagged_and_tagged_permanent():
     record = _normalise(start_date="2026-01-01", end_date="2026-12-31")
-    assert "permanente" in record["tags"]
+    assert record["is_permanent"] is True
+    assert "permanente" in record["tags"]  # the tag says the same as the flag, for what read it before
     assert (record["start_local"], record["end_local"]) == ("jue 01/01/2026", "jue 31/12/2026")
-    assert "permanente" not in _normalise(start_date="2026-11-01", end_date="2026-11-30")["tags"]
+    short = _normalise(start_date="2026-11-01", end_date="2026-11-30")
+    assert short["is_permanent"] is False and "permanente" not in short["tags"]
+
+
+def test_the_tourist_agenda_is_judged_on_a_shorter_span():
+    """Visit València prints a whole year for every tourist offer, and its real temporary exhibitions run up to 165 days
+    (its 298 records of 2026-11-30: the shortest offer that is not an exhibition ran 206 days). Elsewhere a long span is
+    still a season (IVAM's facilities, a theatre season), so the boundary stays at the whole year."""
+    agenda = {"source": "visitvalencia.com/agenda-mensual"}
+    featured = {"source": "visitvalencia.com"}
+    assert _normalise(**agenda, start_date="2026-01-01", end_date="2026-06-24")["is_permanent"] is False  # 174 days: an exhibition
+    assert _normalise(**agenda, start_date="2026-01-01", end_date="2026-06-30")["is_permanent"] is True  # 180 days: an offer
+    assert _normalise(**featured, start_date="2026-01-01", end_date="2026-12-31")["is_permanent"] is True
+    assert _normalise(source="ivam.es", start_date="2026-01-01", end_date="2026-12-26")["is_permanent"] is False  # 359 days: a season
+    assert _normalise(source="ivam.es", start_date="2026-01-01", end_date="2026-12-27")["is_permanent"] is True  # 360 days
+    assert _normalise(**agenda, start_date="2026-11-01", end_date="2026-11-30")["is_permanent"] is False  # 90 days is a two-month run
+
+
+def test_a_text_that_says_it_is_permanent_is_permanent_without_a_span():
+    record = _normalise(start_date="", end_date="", date_text="Todo el año")
+    assert record["is_permanent"] is True and record["start_date"] == ""  # said, not dated
+    assert _normalise(title="Exposición permanente", start_date="", end_date="", date_text="")["is_permanent"] is True
+    assert _normalise(start_date="", end_date="", date_text="Del 1 de enero al 31 de diciembre")["is_permanent"] is False  # no span, no word
+    assert _normalise(start_date="", end_date="", date_text="Cada fin de semana")["is_permanent"] is False
+
+
+def test_a_source_that_tags_an_offer_permanent_gets_the_flag():
+    record = _normalise(start_date="2026-11-01", end_date="2026-11-30", tags=["permanente"])
+    assert record["is_permanent"] is True and "permanente" in record["tags"]
 
 
 # --- how much: the price is a number, 0 when free, None when the source says nothing (T-193) -------
