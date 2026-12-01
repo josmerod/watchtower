@@ -515,8 +515,8 @@ def test_the_metric_figures_carry_no_title():
 
     for name, figure in built.items():
         assert not figure.layout.title.text, name
-    assert built["errors"].layout.xaxis.title.text == "ETL Source" and built["errors"].layout.yaxis.title.text == "Error Count"  # the axes stay in the figure
-    assert built["time series"].layout.xaxis.title.text == "Date" and built["time series"].layout.yaxis.title.text == "Runs / Errors"
+    assert built["errors"].layout.xaxis.title.text == "Fuente ETL" and built["errors"].layout.yaxis.title.text == "Errores"  # the axes stay in the figure
+    assert built["time series"].layout.xaxis.title.text == "Fecha" and built["time series"].layout.yaxis.title.text == "Ejecuciones / errores"
 
 
 def test_each_metric_chart_is_named_and_described_by_its_card_header(monkeypatch):
@@ -529,8 +529,8 @@ def test_each_metric_chart_is_named_and_described_by_its_card_header(monkeypatch
     layout = metrics_tab.render_metrics_tab()
 
     for graph_id, title, description in (
-        ("metrics-time-series-chart", "ETL Performance Trends (Last 7 Days)", None),
-        ("metrics-error-chart", "Error Distribution", "Error count by source, last 24 hours"),
+        ("metrics-time-series-chart", "Rendimiento de los ETL (últimos 7 días)", None),
+        ("metrics-error-chart", "Distribución de errores", "Errores por fuente en las últimas 24 h"),
     ):
         (graph,) = [node for node in _walk(layout) if isinstance(node, dcc.Graph) and node.id == graph_id]
         (card,) = [node for node in _walk(layout) if isinstance(node, dbc.Card) and any(child is graph for child in _walk(node))]

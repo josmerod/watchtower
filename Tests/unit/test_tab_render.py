@@ -48,7 +48,7 @@ def _render(module_name: str, function_name: str):
     return renderer()
 
 
-EMPTY_STATE_MARKERS = ("No 4chan Data", "No game data", "All game data files are missing", "No videos", "wt-icon-video-off", "Could not load", "failed to load", "No data")
+EMPTY_STATE_MARKERS = ("Sin datos de 4chan", "No game data", "All game data files are missing", "No videos", "wt-icon-video-off", "Could not load", "failed to load", "No data")
 
 
 @pytest.mark.parametrize("module_name,function_name,expected_fragments", RENDERERS, ids=[m for m, _, _ in RENDERERS])
