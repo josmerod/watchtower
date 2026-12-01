@@ -14,7 +14,7 @@ multi-source ETL read from, so nothing it listed disappears here).
 Until T-142 this module ran six sources (BDNS, GVA, DOGV, València, Burjassot, LABORA) and fetched up
 to 100 LABORA detail pages per run. The five other sources are now read by the per-portal ETLs of this
 package, from each portal's structured data; this module keeps only LABORA, the source no other portal
-covers. It stays at this path because ``src/launcher/main.py`` runs it by name.
+covers. It keeps this path because ``run_all_etl_orchestrator.py`` lists it there in ``ETL_SCRIPTS``.
 
 Output: ``data/spanish_public_aid/output/spanish_public_aid_labora_latest.json``.
 """

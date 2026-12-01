@@ -1,12 +1,18 @@
-"""Health monitoring and automatic recovery for Watchtower platform.
+"""Health monitoring and automatic recovery for the Watchtower launcher.
 
-Monitors:
-- Process health (dashboard, ETL processes)
-- System resources (CPU, memory, disk)
-- Data integrity (file sizes, modification times)
+While ``src/launcher/main.py`` runs, every 30 seconds:
+- The dashboard answers on its port (in the modes that start one)
+- The ETL scripts: one whose last run ended with an error is waiting for a restart
+- CPU, memory and the disk that holds the repository
+- The files under ``data/``: looked at, never written
 - Network connectivity
-- External service dependencies
+- The dependencies the ETLs import
+
+Recovery deletes logs older than a week when the disk is above 85 % full. It
+never deletes a file under ``data/``: that folder is the platform's history.
 """
+
+from __future__ import annotations
 
 import asyncio
 import json
@@ -16,11 +22,15 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import psutil
 import requests
+
+from src.launcher import project_root
+
+if TYPE_CHECKING:
+    from src.launcher.main import ETLScheduler
 
 
 @dataclass
@@ -72,7 +82,11 @@ class RecoveryAction:
 
 
 class HealthMonitor:
-    """Comprehensive health monitoring system."""
+    """Health checks for what the launcher started, and a recovery for each failure.
+
+    ``config["dashboard"]`` tells whether the launcher runs a dashboard at all
+    (it does not in ETL-only mode): with none, there is nothing to check there.
+    """
 
     def __init__(self, config: dict):
         self.config = config
@@ -91,7 +105,7 @@ class HealthMonitor:
 
         self.setup_recovery_actions()
 
-    def setup_recovery_actions(self):
+    def setup_recovery_actions(self) -> None:
         """Setup recovery actions for different health issues."""
         self.recovery_actions = [
             RecoveryAction(
@@ -103,21 +117,21 @@ class HealthMonitor:
             ),
             RecoveryAction(
                 name="restart_etl_processes",
-                description="Restart failed ETL processes",
+                description="Restart ETL scripts that ended with an error",
                 priority=2,
                 action_func=self.restart_etl_processes,
                 cooldown_seconds=120,
             ),
             RecoveryAction(
                 name="cleanup_disk_space",
-                description="Clean up old log files and temporary data",
+                description="Delete logs older than a week",
                 priority=3,
                 action_func=self.cleanup_disk_space,
                 cooldown_seconds=3600,
             ),
             RecoveryAction(
                 name="restart_system",
-                description="Full system restart (last resort)",
+                description="Ask for a launcher restart (last resort)",
                 priority=10,
                 action_func=self.restart_system,
                 cooldown_seconds=7200,  # 2 hours
@@ -125,14 +139,15 @@ class HealthMonitor:
         ]
 
     async def check_dashboard_health(self) -> bool:
-        """Check if dashboard is healthy."""
+        """Whether the dashboard answers on its port; with no dashboard in this mode, there is nothing to check."""
+        if not self.config.get("dashboard", True):
+            return True
         try:
-            # Check if dashboard process is running
-            dashboard_url = f"http://localhost:{self.config['dashboard_port']}/health"
+            port = self.config["dashboard_port"]
 
             # First check if port is open
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            result = sock.connect_ex(("localhost", self.config["dashboard_port"]))
+            result = sock.connect_ex(("localhost", port))
             sock.close()
 
             if result != 0:
@@ -140,42 +155,36 @@ class HealthMonitor:
                 return False
 
             # Try to get health endpoint
-            response = requests.get(dashboard_url, timeout=5)
+            response = requests.get(f"http://localhost:{port}/health", timeout=5)
             return response.status_code == 200
 
-        except Exception as e:
-            self.logger.error(f"Dashboard health check failed: {e}")
+        except Exception as error:
+            self.logger.error("Dashboard health check failed: %s", error)
             return False
 
-    async def check_etl_processes_health(self, etl_scheduler) -> tuple[bool, int, int]:
-        """Check ETL processes health."""
+    async def check_etl_processes_health(self, etl_scheduler: ETLScheduler | None) -> tuple[bool, int, int]:
+        """(healthy, active, total): unhealthy only while a script waits for a restart after an error.
+
+        Between cycles nothing runs, and that is healthy: a script that ended
+        with 0 is done until the next cycle, not dead.
+        """
         if not etl_scheduler:
-            return False, 0, 0
-
+            return True, 0, 0  # dashboard-only mode: no ETLs to check
         try:
-            total_processes = 0
-            active_processes = 0
+            infos = list(etl_scheduler.etl_processes.values())
+            active = sum(1 for info in infos if info.is_alive())
+            return not etl_scheduler.failed(), active, len(infos)
 
-            for _category, processes in etl_scheduler.etl_processes.items():
-                total_processes += len(processes)
-                active_processes += sum(1 for p in processes if p.is_alive())
-
-            # Consider healthy if at least 80% of processes are running
-            healthy_threshold = 0.8
-            is_healthy = active_processes / total_processes >= healthy_threshold if total_processes > 0 else True
-
-            return is_healthy, active_processes, total_processes
-
-        except Exception as e:
-            self.logger.error(f"ETL processes health check failed: {e}")
+        except Exception as error:
+            self.logger.error("ETL processes health check failed: %s", error)
             return False, 0, 0
 
     async def check_system_resources(self) -> tuple[bool, float, float, float]:
-        """Check system resource usage."""
+        """Check CPU, memory and the disk that holds the repository."""
         try:
             cpu_percent = psutil.cpu_percent(interval=1)
             memory = psutil.virtual_memory()
-            disk = psutil.disk_usage("/")
+            disk = psutil.disk_usage(project_root().anchor)
 
             # Thresholds
             cpu_threshold = 90.0
@@ -186,34 +195,32 @@ class HealthMonitor:
 
             return is_healthy, cpu_percent, memory.percent, disk.percent
 
-        except Exception as e:
-            self.logger.error(f"System resources check failed: {e}")
+        except Exception as error:
+            self.logger.error("System resources check failed: %s", error)
             return False, 0.0, 0.0, 0.0
 
     async def check_data_integrity(self) -> bool:
-        """Check data directory integrity."""
+        """Look at ``data/`` without touching it: healthy when it has files; missing is not corruption."""
         try:
-            data_dir = Path("data")
+            data_dir = project_root() / "data"
             if not data_dir.exists():
-                return False
+                return True  # nothing collected yet
 
-            # Check for recent files (modified within last hour)
-            current_time = time.time()
             recent_files = 0
             total_files = 0
+            current_time = time.time()
 
             for file_path in data_dir.rglob("*"):
                 if file_path.is_file():
                     total_files += 1
-                    # Check if file was modified recently
                     if current_time - file_path.stat().st_mtime < 3600:  # 1 hour
                         recent_files += 1
 
             # Consider healthy if we have recent files or the directory structure exists
             return recent_files > 0 or total_files > 0
 
-        except Exception as e:
-            self.logger.error(f"Data integrity check failed: {e}")
+        except Exception as error:
+            self.logger.error("Data integrity check failed: %s", error)
             return False
 
     async def check_network_connectivity(self) -> bool:
@@ -226,8 +233,8 @@ class HealthMonitor:
             response = requests.get("https://httpbin.org/get", timeout=5)
             return response.status_code == 200
 
-        except Exception as e:
-            self.logger.warning(f"Network connectivity check failed: {e}")
+        except Exception as error:
+            self.logger.warning("Network connectivity check failed: %s", error)
             return False
 
     async def check_external_services(self) -> bool:
@@ -241,11 +248,11 @@ class HealthMonitor:
 
             return True
 
-        except ImportError as e:
-            self.logger.error(f"External service check failed - missing dependency: {e}")
+        except ImportError as error:
+            self.logger.error("External service check failed - missing dependency: %s", error)
             return False
 
-    async def perform_health_check(self, etl_scheduler=None) -> HealthMetrics:
+    async def perform_health_check(self, etl_scheduler: ETLScheduler | None = None) -> HealthMetrics:
         """Perform comprehensive health check."""
         metrics = HealthMetrics()
 
@@ -290,19 +297,23 @@ class HealthMonitor:
         return metrics
 
     def is_system_healthy(self, metrics: HealthMetrics) -> bool:
-        """Determine if system is overall healthy."""
-        # Critical checks that must pass
+        """Whether every check that applies to this launcher passes.
+
+        The dashboard is one of them only when the launcher runs one: in
+        ETL-only mode ``dashboard_healthy`` says nothing about the system.
+        """
         critical_checks = [
-            metrics.dashboard_healthy,
             metrics.etl_processes_healthy,
             metrics.system_resources_ok,
             metrics.data_integrity_ok,
         ]
+        if self.config.get("dashboard", True):
+            critical_checks.append(metrics.dashboard_healthy)
 
         # Consider system healthy if all critical checks pass
         return all(critical_checks)
 
-    async def trigger_recovery_actions(self, metrics: HealthMetrics, etl_scheduler=None):
+    async def trigger_recovery_actions(self, metrics: HealthMetrics, etl_scheduler: ETLScheduler | None = None) -> None:
         """Trigger appropriate recovery actions based on health metrics."""
         current_time = datetime.now()
 
@@ -327,61 +338,45 @@ class HealthMonitor:
                     should_trigger = True
 
             if should_trigger:
-                self.logger.warning(f"Triggering recovery action: {action.description}")
+                self.logger.warning("Triggering recovery action: %s", action.description)
                 try:
                     await action.action_func(etl_scheduler)
                     self.last_recovery_actions[action.name] = current_time
-                    self.logger.info(f"Recovery action {action.name} completed successfully")
-                except Exception as e:
-                    self.logger.error(f"Recovery action {action.name} failed: {e}")
+                    self.logger.info("Recovery action %s completed successfully", action.name)
+                except Exception as error:
+                    self.logger.error("Recovery action %s failed: %s", action.name, error)
 
-    async def restart_dashboard(self, etl_scheduler=None):
+    async def restart_dashboard(self, etl_scheduler: ETLScheduler | None = None) -> None:
         """Restart the dashboard process."""
         # This would be implemented in the main launcher
         # For now, just log the action
         self.logger.info("Would restart dashboard process")
 
-    async def restart_etl_processes(self, etl_scheduler):
-        """Restart failed ETL processes."""
+    async def restart_etl_processes(self, etl_scheduler: ETLScheduler | None) -> None:
+        """Start again the scripts that failed and still have restarts left; nothing else."""
         if etl_scheduler:
             self.logger.info("Restarting failed ETL processes...")
-            await etl_scheduler.start_all_processes()
+            await etl_scheduler.restart_failed()
 
-    async def cleanup_disk_space(self, etl_scheduler=None):
-        """Clean up old log files and temporary data."""
+    async def cleanup_disk_space(self, etl_scheduler: ETLScheduler | None = None) -> None:
+        """Delete the logs older than a week under ``logs/``. Nothing under ``data/`` is ever deleted."""
         try:
-            # Clean up old log files (keep last 7 days)
-            logs_dir = Path("logs")
-            if logs_dir.exists():
-                cutoff_time = time.time() - (7 * 24 * 3600)  # 7 days ago
+            logs_dir = project_root() / "logs"
+            cutoff_time = time.time() - (7 * 24 * 3600)  # 7 days ago
 
-                for log_file in logs_dir.glob("*.log"):
-                    if log_file.stat().st_mtime < cutoff_time:
-                        log_file.unlink()
-                        self.logger.info(f"Removed old log file: {log_file}")
+            for log_file in logs_dir.glob("*.log"):
+                if log_file.is_file() and log_file.stat().st_mtime < cutoff_time:
+                    log_file.unlink()
+                    self.logger.info("Removed old log file: %s", log_file)
 
-            # Clean up old data files (keep last 30 days)
-            data_dir = Path("data")
-            if data_dir.exists():
-                cutoff_time = time.time() - (30 * 24 * 3600)  # 30 days ago
+        except Exception as error:
+            self.logger.error("Disk cleanup failed: %s", error)
 
-                for data_file in data_dir.rglob("*"):
-                    if data_file.is_file() and data_file.stat().st_mtime < cutoff_time:
-                        # Only remove files that aren't critical checkpoints
-                        if not data_file.name.endswith(".checkpoint"):
-                            data_file.unlink()
-                            self.logger.info(f"Removed old data file: {data_file}")
+    async def restart_system(self, etl_scheduler: ETLScheduler | None = None) -> None:
+        """Ask for a launcher restart (last resort): this process cannot restart itself."""
+        self.logger.critical("Persistent health issues: restart the launcher (a service restart does it)")
 
-        except Exception as e:
-            self.logger.error(f"Disk cleanup failed: {e}")
-
-    async def restart_system(self, etl_scheduler=None):
-        """Restart the entire system (last resort)."""
-        self.logger.critical("Triggering system restart due to persistent health issues")
-        # This would restart the entire launcher process
-        # In a real deployment, this might trigger a container restart
-
-    async def run_monitoring_loop(self, etl_scheduler=None):
+    async def run_monitoring_loop(self, etl_scheduler: ETLScheduler | None = None) -> None:
         """Main monitoring loop."""
         self.running = True
 
@@ -392,9 +387,9 @@ class HealthMonitor:
 
                 # Log current health status
                 if self.is_system_healthy(metrics):
-                    self.logger.info("✅ System health check passed")
+                    self.logger.debug("System health check passed")
                 else:
-                    self.logger.warning("❌ System health issues detected")
+                    self.logger.warning("System health issues detected: %s", self.get_health_summary()["message"])
 
                     # Trigger recovery actions
                     await self.trigger_recovery_actions(metrics, etl_scheduler)
@@ -405,20 +400,21 @@ class HealthMonitor:
                 # Wait before next check
                 await asyncio.sleep(30)  # Check every 30 seconds
 
-            except Exception as e:
-                self.logger.error(f"Error in health monitoring loop: {e}")
+            except Exception as error:
+                self.logger.error("Error in health monitoring loop: %s", error)
                 await asyncio.sleep(60)  # Wait longer on error
 
-    async def save_metrics(self, metrics: HealthMetrics):
+    async def save_metrics(self, metrics: HealthMetrics) -> None:
         """Save health metrics to file."""
         try:
-            metrics_file = Path("logs/health_metrics.jsonl")
+            metrics_file = project_root() / "logs" / "health_metrics.jsonl"
+            metrics_file.parent.mkdir(parents=True, exist_ok=True)
 
-            with open(metrics_file, "a") as f:
+            with open(metrics_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(metrics.to_dict()) + "\n")
 
-        except Exception as e:
-            self.logger.error(f"Failed to save health metrics: {e}")
+        except Exception as error:
+            self.logger.error("Failed to save health metrics: %s", error)
 
     def get_health_summary(self) -> dict:
         """Get health summary for API endpoints."""
@@ -434,10 +430,10 @@ class HealthMonitor:
             status = "degraded"
             issues = []
 
-            if not latest.dashboard_healthy:
+            if self.config.get("dashboard", True) and not latest.dashboard_healthy:
                 issues.append("Dashboard not responding")
             if not latest.etl_processes_healthy:
-                issues.append("ETL processes failing")
+                issues.append("ETL scripts waiting for a restart")
             if not latest.system_resources_ok:
                 issues.append("High resource usage")
             if not latest.data_integrity_ok:
