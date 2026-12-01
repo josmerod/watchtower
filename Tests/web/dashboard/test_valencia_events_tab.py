@@ -1323,6 +1323,23 @@ def test_a_point_the_page_of_its_event_pinned_is_an_exact_place() -> None:
     assert 'getAttribute("data-basis") === "zone"' in MAP_JS_PATH.read_text(encoding="utf-8")  # only the centre of a zone is dashed
 
 
+def test_the_popup_of_a_marker_never_prints_the_address_twice() -> None:
+    """T-281: a source that stores one text as the venue and as its address (a Meetup record) made the popup of the marker print it twice; so does a record
+    that names no venue, whose place line already is its address. The ETL keeps the place once (T-281, normalise); a file written before that hands the
+    script both texts, and the script drops the line: same text, whatever the case or the spacing."""
+    script = MAP_JS_PATH.read_text(encoding="utf-8")
+    popup = script.split("function popupFor(point)")[1].split("\n  function ")[0]
+    assert 'line(point.address, "valencia-map-popup-muted")' in popup and "sameText(point.address, point.where)" in popup, "the address line waits for a text of its own"
+    assert "if (point.address) box.appendChild" not in script, "no address is printed unconditionally"
+    same = script.split("function sameText(a, b)")[1].split("\n  function ")[0]
+    assert "\\s+" in same and "toLowerCase()" in same, "case and spacing do not make two texts differ"
+    repeated = dict(_event("Dos veces", 1, venue="Carrer de la Lluna, 3", address="carrer de la  lluna, 3"), lat=39.479, lon=-0.3735)
+    (point,) = [_props(item) for item in vet.map_points([repeated])]
+    (point_without_venue,) = [_props(item) for item in vet.map_points([dict(_event("Sin recinto", 2, address="Carrer de la Lluna, 3"), lat=39.479, lon=-0.3735)])]
+    assert (point["data-where"], point["data-address"]) == ("Carrer de la Lluna, 3", "carrer de la  lluna, 3")  # both reach the script, which compares them
+    assert (point_without_venue["data-where"], point_without_venue["data-address"]) == ("Carrer de la Lluna, 3", "Carrer de la Lluna, 3")  # the place of a record without a venue is its address: said once
+
+
 def test_on_a_phone_the_popup_of_a_marker_is_narrower_than_the_map_and_gets_room() -> None:
     """T-265: on 390 px the popup was as wide as the map (314 of 314 px) and covered it. Its width follows the width of the map, its height its height, and the map
     makes room when it opens."""

@@ -265,6 +265,10 @@ def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps,
         zone = zone_of_area(_text(metadata.get("page_area")))  # rule 6: the area the event page prints, when it is one zone
         if zone:
             metadata["zone_basis"] = "page"
+    # T-281: a source that stores one text as the venue and as its address (a Meetup record) says it once. The zone above was read
+    # from the address; the record keeps the place only, whatever the case or the spacing of the two texts.
+    if address and address.casefold() == venue.casefold():
+        address = ""
 
     price = parse_price(event.get("price_info"), event.get("is_free"))
     if price.price is None and price.is_free is not False and _FREE_TITLE_RE.search(title):

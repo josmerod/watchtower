@@ -197,7 +197,9 @@
     box.appendChild(title);
     box.appendChild(line(point.when, ""));
     if (point.where) box.appendChild(line(point.where, ""));
-    if (point.address) box.appendChild(line(point.address, "valencia-map-popup-muted"));
+    // T-281: the address is not said again when it is the place itself, as when a source stores one text as the venue and as the
+    // address (a Meetup record) or a record names no venue: same text, whatever the case or the spacing.
+    if (point.address && !sameText(point.address, point.where)) box.appendChild(line(point.address, "valencia-map-popup-muted"));
     var badges = document.createElement("div");
     badges.className = "valencia-map-popup-badges";
     if (point.category) {
@@ -224,6 +226,11 @@
     element.className = "valencia-map-popup-line" + (className ? " " + className : "");
     element.textContent = text;
     return element;
+  }
+
+  // T-281: two texts say the same when they only differ in case or in spacing ("Carrer de la Lluna, 3" and "carrer de la  lluna, 3").
+  function sameText(a, b) {
+    return a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
   }
 
   function badge(text, className) {

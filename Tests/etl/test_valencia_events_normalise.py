@@ -467,6 +467,19 @@ def test_venues_named_in_a_title(title, expected):
     assert zones.venue_in_title(title) == expected
 
 
+def test_an_address_that_repeats_the_place_is_kept_once():
+    """T-281: a source that stores one text as the venue and as its address (a Meetup record) made the popup of the map print it twice.
+    The record keeps the place once, whatever the case or the spacing, and the zone is still read from the address."""
+    for venue, address in (("Carrer de la Cadena, 1, València", "Carrer de la Cadena, 1, València"), ("Carrer del Vall d'Aiora, 3", "carrer del vall d'aiora,   3"), ("Ruzafa", " RUZAFA ")):
+        record = _normalise(venue=venue, address=address)
+        assert (record["venue"], record["address"]) == (venue, ""), (venue, address)
+    assert _normalise(venue="Carrer del Vall d'Aiora, 3", address="Carrer del Vall d'Aiora, 3")["zone"] == "Benicalap"  # the street still places it
+    # An address of its own stays, and so does the one the page of the event prints in place of the source
+    record = _normalise(venue="Local sin tabla", address="Carrer del Vall d'Aiora, 3", metadata={"location": "Carrer del Vall d'Aiora, 3"})
+    assert (record["address"], record["zone"]) == ("Carrer del Vall d'Aiora, 3", "Benicalap")
+    assert _normalise(venue="Carrer del Vall d'Aiora, 3", metadata={"location": "carrer del vall d'aiora, 3"})["address"] == ""  # the page repeats the place: same rule
+
+
 def test_an_event_of_the_upv_feed_is_dated_placed_and_arts_by_default():
     """T-264: the records of the feed (the fixture of 2026-12-01) through the normaliser: the block gives real moments, the venue gives the zone,
     and a record whose words say nothing else is ``arte`` (the theme of the feed); the words win otherwise."""
