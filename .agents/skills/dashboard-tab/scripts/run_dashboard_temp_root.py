@@ -59,9 +59,10 @@ def main() -> None:
     file_system.get_project_root = lambda: str(root)
     dashboard_utils.get_project_root = lambda: str(root)
 
-    from src.web.dashboard.app import app
+    from src.web.dashboard.app import app, start_slow_render_watchdog
 
     print(f"Dashboard at http://127.0.0.1:{options.port}/ — project root {root} — Ctrl+C to stop", flush=True)
+    start_slow_render_watchdog()  # as the production launcher does (T-180): a render still running after two seconds leaves its stacks in the log
     app.run(debug=False, port=options.port, host="127.0.0.1")
 
 
