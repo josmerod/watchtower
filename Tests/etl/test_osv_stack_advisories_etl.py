@@ -293,7 +293,7 @@ class TestTabOsvSection:
     def test_calm_file_renders_quiet_success(self, tmp_path, monkeypatch):
         self._write_osv(tmp_path, monkeypatch, {"generated_at": "x", "services": [{"repo": "n8n-io/n8n", "service_label": "n8n", "advisories": []}], "total_advisories": 0})
         layout = str(security_tab.render_security_tab())
-        assert "OSV advisories (≥high): 0" in layout
+        assert "Avisos OSV (≥ alta): 0" in layout  # in Spanish since T-248
         assert "Avisos OSV (≥high) en TU stack" not in layout
 
     def test_broken_file_stays_quiet(self, tmp_path, monkeypatch):
@@ -335,7 +335,7 @@ class TestTabOsvSection:
         ]
         self._write_osv(tmp_path, monkeypatch, {"generated_at": "x", "services": services, "total_advisories": 2})
         layout = str(security_tab.render_security_tab())
-        assert "OSV advisories (≥high): 2" in layout
+        assert "Avisos OSV (≥ alta): 2" in layout
         assert "home-assistant" in layout
         assert "https://osv.dev/vulnerability/GHSA-5hxg-r395-fqxx" in layout
         assert "CRITICAL" in layout and "HIGH" in layout

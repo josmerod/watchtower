@@ -249,7 +249,7 @@ def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
                     [
                         html.H5("🛡️ OSV · Tu stack", className="small text-muted mb-1"),
                         html.P(
-                            [icon("circle-check", "me-2"), "OSV advisories (≥high): 0 — tu stack está en calma"],
+                            [icon("circle-check", "me-2"), "Avisos OSV (≥ alta): 0 — tu stack está en calma"],
                             className="mb-0 text-success fw-bold",
                         ),
                     ]
@@ -291,7 +291,7 @@ def _render_osv_section(services: list[dict[str, Any]]) -> list[Any]:
             dbc.CardBody(
                 [
                     html.H5("🛡️ OSV · Tu stack", className="small mb-1"),
-                    html.H4(f"OSV advisories (≥high): {total}", className="text-warning mb-0"),
+                    html.H4(f"Avisos OSV (≥ alta): {total}", className="text-warning mb-0"),
                     html.P("Avisos OSV/GHSA para los servicios de tu stack", className="text-warning small mb-0"),
                 ]
             ),
@@ -539,7 +539,7 @@ def render_security_tab() -> html.Div:
                         className="mb-1",
                     ),
                     html.P(
-                        "CISA KEV (CVEs explotados activamente) + The Hacker News, SecurityWeek y Krebs on Security — keyless, refresco cada 2h.",
+                        "CISA KEV (CVEs explotados activamente) + The Hacker News, SecurityWeek y Krebs on Security — sin clave, refresco cada 2 h.",
                         className="text-muted mb-3",
                         style={"fontSize": "0.9rem"},
                     ),
