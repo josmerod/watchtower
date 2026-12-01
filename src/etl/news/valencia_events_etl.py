@@ -11,7 +11,9 @@ output file ``data/valencia_events/valencia_events.json``. A run:
    place (:func:`~src.etl.news.valencia_events.normalise.normalise_record`):
    real datetimes with a zone, the category, the zone, the price as a number,
    the moment the event was first detected and whether it is a permanent
-   offer (T-219);
+   offer (T-219); then places each of them (``lat``/``lon``, T-219), asking
+   the public Nominatim service once per place and never twice
+   (:mod:`src.etl.news.valencia_events.geocode`);
 3. writes the file atomically, and a small state file that remembers when each
    event was first seen (:meth:`ValenciaEventsETL.load`).
 
@@ -42,6 +44,7 @@ from src.etl.news.valencia_events.categories import UNKNOWN_CATEGORY, fold
 from src.etl.news.valencia_events.dates import iso, madrid_now, parse_moment
 from src.etl.news.valencia_events.dates import parse_dates_from_text as _parse_dates_from_text
 from src.etl.news.valencia_events.dates import to_iso_date as _to_iso_date
+from src.etl.news.valencia_events.geocode import GEOCODE_CACHE_FILE, Geocoder, geocode_fields
 from src.etl.news.valencia_events.http import PAGE_CHANGED_REASON, PageChangedError, SourceBlockedError, blocked_hosts, pause
 from src.etl.news.valencia_events.jsonld import jsonld_offers as _jsonld_offers
 from src.etl.news.valencia_events.normalise import normalise_record
@@ -101,6 +104,10 @@ class ValenciaEvent(TimestampedModel):
     address: str = ""
     city: str = ""
     zone: str = ""
+    # where on the map (T-219): at the venue or the address Nominatim placed, else at the centre
+    # of the zone (``metadata["geo_basis"]`` says which); None without a zone
+    lat: float | None = None
+    lon: float | None = None
     # how much
     price: float | None = None
     price_max: float | None = None
@@ -573,18 +580,27 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         # One record per event and per session
         unique_events = self._merge_events(processed_events)
 
-        # Complete and convert to models
+        # Complete and convert to models, then place each record (asked once per place, cached across runs)
+        geocoder = Geocoder(self.output_dir / GEOCODE_CACHE_FILE, logger=self.logger)
         models = []
+        bases: Counter[str] = Counter()
         for event in unique_events:
             source = SOURCE_BY_KEY.get(str(event.get("source") or ""))
             try:
                 fields = normalise_record(event, now=now, stamps=stamps, source_label=source.label if source else "")
                 if event.get("metadata", {}).get("carried_over"):
                     fields["last_seen_at"] = self._carried_seen.get(fields["event_id"], fields["last_seen_at"])
+                bases[geocode_fields(fields, geocoder)] += 1
                 models.append(ValenciaEvent(**fields))
             except (ValueError, TypeError) as e:
                 self.logger.error(f"Failed to create model for event: {e}")
                 continue
+        geocoder.save()
+        self.logger.info(
+            f"Geocoded {sum(bases.values())} events: {bases['venue']} at their venue, {bases['address']} at their address, "
+            f"{bases['zone']} at the centre of their zone, {bases['none']} without coordinates; "
+            f"asked Nominatim for {geocoder.asked} place(s) ({len(geocoder)} in the cache)"
+        )
 
         self._run_now = now
         self._stamps = stamps

@@ -305,6 +305,9 @@ def test_every_category_pattern_is_accent_free():
         ({"address": "Rascaña, 4"}, "Rascanya"),
         ({"address": "Carrer de Guillem de Castro, El Carme"}, "El Carme"),
         ({"venue": "Hackerspace Valencia"}, "Benimaclet"),
+        ({"venue": "16 Toneladas"}, "Campanar"),  # Carrer de Ricard Micó, 3, as Nominatim named it on 2026-12-01
+        ({"venue": "Palau de la Música"}, "El Pla del Real"),
+        ({"venue": "Loco Club"}, "Extramurs"),
         ({"city": "Alcoi"}, "Alcoi"),
         ({"city": "Paterna"}, "Paterna"),
         ({"city": "València", "address": "Calle Desconocida 5"}, ""),  # Valencia itself is no zone

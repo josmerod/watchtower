@@ -324,6 +324,41 @@ def month_number(token: str | None) -> int | None:
     return _MONTH_PREFIXES.get(prefix) if prefix.isalpha() else None
 
 
+def weekday_number(token: str | None) -> int | None:
+    """Weekday (Monday 0) of an abbreviation a listing prints (``lun``, ``MAR``, ``Sáb``); None for any other word."""
+    found = (token or "").strip().lower()
+    return WEEKDAYS_SHORT.index(found) if found in WEEKDAYS_SHORT else None
+
+
+def year_of_weekday(month: int, day: int, weekday: int, first_year: int, span: int = 3) -> int | None:
+    """The first year from ``first_year`` in which ``day``/``month`` falls on ``weekday`` (Monday 0).
+
+    A card that prints the weekday but not the year says which year it is: a
+    date meets a given weekday only now and then. The year is sought in
+    ``first_year`` and the ``span - 1`` after it, as far ahead as an agenda
+    lists; a weekday that fits none of them is wrong.
+
+    Args:
+        month: Month number.
+        day: Day of the month.
+        weekday: Weekday the listing prints (Monday 0).
+        first_year: The year of the fetch.
+        span: How many years from ``first_year`` are searched.
+
+    Returns:
+        The year, or None when no year of the span has that weekday on that
+        date, or the date is no date at all.
+    """
+    for year in range(first_year, first_year + span):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue  # February 29th is missing in most years
+        if candidate.weekday() == weekday:
+            return year
+    return None
+
+
 def _written_tokens(text: str) -> list[tuple[int, DateToken]]:
     tokens: list[tuple[int, DateToken]] = []
     covered: list[tuple[int, int]] = []

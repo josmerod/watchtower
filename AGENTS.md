@@ -65,9 +65,9 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-01, after part 2 of wave 6; re-check before quoting them.
+Counts were measured on 2026-12-01, after part 3 of wave 6; re-check before quoting them.
 
-- **ETL** (`src/etl/`, 26 subpackages, 189 modules). Two styles coexist:
+- **ETL** (`src/etl/`, 26 subpackages, 193 modules). Two styles coexist:
   - **`BaseETL[I, O]`** (`src/etl/base.py`, 33 of the 116 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit

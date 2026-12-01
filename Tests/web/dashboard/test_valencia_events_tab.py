@@ -7,7 +7,10 @@ client (see Tests/web/dashboard/test_inserted_buttons.py), so ``dash.ctx`` is Da
 Fixtures only: ``load_valencia_events`` and ``load_sources_status`` are replaced, so nothing under data/ is read.
 """
 
+import inspect
 import json
+import re
+from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -17,6 +20,7 @@ import dash_bootstrap_components as dbc
 import pytest
 from dash import html
 
+from src.web.dashboard.components import saved_items
 from src.web.dashboard.components import valencia_events_new_tab as vet
 
 MADRID = ZoneInfo("Europe/Madrid")
@@ -124,10 +128,15 @@ def _under(period: str = "all", **filters) -> list[str]:
 
 
 @pytest.fixture(autouse=True)
-def _hermetic(monkeypatch: pytest.MonkeyPatch) -> None:
+def _hermetic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in EVENTS])
     monkeypatch.setattr(vet, "load_sources_status", lambda: {})
     monkeypatch.setattr(vet, "_now", lambda: NOW)
+    # The stars of the tab write data/garden/saved_items.json through saved_items: never the file of the checkout.
+    monkeypatch.setattr(saved_items, "SAVED_FILE", tmp_path / "garden" / "saved_items.json")
+    saved_items.SAVE_CANDIDATES.clear()
+    yield
+    saved_items.SAVE_CANDIDATES.clear()
 
 
 # --- reading a rendered tree -------------------------------------------------------------------------
@@ -167,6 +176,20 @@ def _flat(node) -> list[str]:
 
 def _texts(node) -> str:
     return " | ".join(_flat(node))
+
+
+def _typed(node):
+    """Every serialized component of a tree (``{"type", "props"}``), a rendered component or an answer alike."""
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _typed(item)
+    elif hasattr(node, "to_plotly_json"):
+        yield from _typed(node.to_plotly_json())
+    elif isinstance(node, dict) and "type" in node and "props" in node:
+        yield node
+        yield from _typed(node["props"])
+    elif isinstance(node, dict):
+        yield from _typed(node.get("children"))
 
 
 def _plain(node) -> str:
@@ -306,10 +329,30 @@ def test_dates_are_the_readable_local_form() -> None:
     assert vet._when_text(EVENTS[11]) == "sáb 28/11/2026 · 23:00 – 04:00"  # a night that ends after midnight
     assert vet._when_text(EVENTS[3]) == "jue 29/10/2026 – 27/01/2027"
     assert vet._when_text(EVENTS[8]) == "N/A"  # without a date, the rule that always applied
-    # What began before today says so when it is listed, with its last day when the source gives one.
-    assert _flat(vet._when_cell(EVENTS[3], NOW)) == ["jue 29/10/2026 – 27/01/2027", " · en curso hasta 27/01/2027"]
-    assert _flat(vet._when_cell(EVENTS[12], NOW)) == ["jue 26/11/2026 – 30/11/2026", " · en curso hasta 30/11/2026"]
-    assert _flat(vet._when_cell(EVENTS[0], NOW)) == ["sáb 28/11/2026 · 20:00"]
+    # What began before today says so when it is listed, with its last day when the source gives one. The moment
+    # comes in parts that each keep one line, joined by a space: the text reads the same.
+    assert "".join(_flat(vet._when_cell(EVENTS[3], NOW))) == "jue 29/10/2026 – 27/01/2027 · en curso hasta 27/01/2027"
+    assert "".join(_flat(vet._when_cell(EVENTS[12], NOW))) == "jue 26/11/2026 – 30/11/2026 · en curso hasta 30/11/2026"
+    assert "".join(_flat(vet._when_cell(EVENTS[0], NOW))) == "sáb 28/11/2026 · 20:00"
+
+
+def test_the_moment_of_a_row_comes_in_parts_that_each_keep_one_line() -> None:
+    """The day, its hour and how long it runs: each part keeps its line, and the parts wrap between them only beside the calendar."""
+    assert vet._when_pieces(EVENTS[11]) == ["sáb 28/11/2026", "· 23:00", "– 04:00"]  # a night that ends after midnight
+    assert vet._when_pieces(EVENTS[2]) == ["mar 01/12/2026", "– 02/12/2026"]  # an all-day span
+    assert vet._when_pieces(EVENTS[0]) == ["sáb 28/11/2026", "· 20:00"]
+    assert vet._when_pieces(EVENTS[8]) == ["N/A"]
+    for event in (EVENTS[0], EVENTS[2], EVENTS[3], EVENTS[11]):
+        assert " ".join(vet._when_pieces(event)) == vet._when_text(event)
+    parts = [props for props in _walk(vet._when_cell(EVENTS[11], NOW)) if isinstance(props.get("children"), str) and props.get("className") == "valencia-when-part"]
+    assert [props["children"] for props in parts] == ["sáb 28/11/2026", "· 23:00", "– 04:00"]
+    assert any(props.get("className") == "valencia-when" for props in _walk(vet._when_cell(EVENTS[11], NOW))), "the parts sit in one wrapper, the one the stylesheet switches"
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    together = re.search(r"html body #valencia-results \.valencia-when,\s*html body #valencia-results \.valencia-when-part \{([^}]*)\}", css)
+    assert together is not None and "white-space: nowrap" in together.group(1), "in every view but one, the parts stay on one line"
+    beside = re.search(r"@media \(min-width: 992px\) \{\s*html body #valencia-cal-col:not\(\.d-none\) ~ #valencia-results-col \.valencia-when \{([^}]*)\}", css)
+    assert beside is not None and "white-space: normal" in beside.group(1), "from 992 px on, beside the calendar, they wrap between them"
+    assert "#valencia-cal-col:not(.d-none) ~ #valencia-results-col table td:nth-child(2)" in css and "min-width: 9rem" in css  # there the title keeps nine rem
 
 
 def test_rows_carry_the_first_detection_for_the_script() -> None:
@@ -320,6 +363,21 @@ def test_rows_carry_the_first_detection_for_the_script() -> None:
     assert {_plain(row["children"][0]): row.get("data-valencia-detected") for row in rows} == {title: stamps[title] for title in _names("BALEJGC")}
     # An event of an older file has no stamp: no attribute, so the script leaves it alone.
     assert "data-valencia-detected" not in _props(vet._event_cell({"title": "Viejo", "start_date": "28/11/2026"}))
+
+
+def test_a_long_price_text_wraps_and_stops_at_three_lines() -> None:
+    """A short price text («Anticipada: 20€», «Entrada libre») keeps its line like an amount. A long one («Anticipada: 10€ / Taquilla: 12€ / …», up to 77 characters at Loco Club) wraps at its spaces when the column is narrow: on one line it asked for 340 px and pushed the table past its width. It stops at three lines, the whole text in the tooltip of the cell."""
+
+    tiers = "Anticipada: 10€ / Taquilla: 12€ / Menores de 25 años: gratis / Socios: gratis"
+    long_cell = _props(vet._price_cell({"price_info": tiers}))
+    assert "text-nowrap" not in long_cell["className"] and "valencia-price-text" in long_cell["className"]
+    assert long_cell["title"] == tiers  # what the clamp leaves out stays one hover away
+    short_cell = _props(vet._price_cell({"price_info": "Anticipada: 20€"}))
+    assert "text-nowrap" in short_cell["className"] and "valencia-price-text" in short_cell["className"] and not short_cell.get("title"), "a short text keeps its line and needs no tooltip"
+    assert "text-nowrap" in _props(vet._price_cell({"price": 15, "price_max": 60}))["className"] and "text-nowrap" in _props(vet._price_cell({"price": 12.5}))["className"]
+    clamp = re.search(r"html body #valencia-results td \.valencia-price-text \{([^}]*)\}", MAP_CSS_PATH.read_text(encoding="utf-8"))
+    assert clamp is not None and "-webkit-line-clamp: 3" in clamp.group(1) and "overflow: hidden" in clamp.group(1), "three lines, then an ellipsis"
+    assert "background-color: transparent !important" in clamp.group(1), "a box of its own: it must not paint over the stripes of the table"
 
 
 def test_what_the_cells_say() -> None:
@@ -763,6 +821,496 @@ def test_ver_hoy_shows_today_in_the_table_and_clears_the_filters(paged: dash.Das
     assert vet.SHOW_PERMANENT_ID not in answer  # the switch is a preference: "Ver hoy" leaves it
 
 
+# --- «Calendario», the month view (T-219) -------------------------------------------------------------------------------
+
+NOVEMBER = date(2026, 11, 1)
+GRID = vet.month_days(NOVEMBER)
+ON_THE_GRID = {  # what is on each day of the grid of November 2026 among EVENTS: what starts that day by the clock, then the festival that began on Thursday the 26th
+    "2026-11-26": "M",
+    "2026-11-27": "M",
+    "2026-11-28": "BALM",
+    "2026-11-29": "EJM",
+    "2026-11-30": "GM",
+    "2026-12-01": "C",
+    "2026-12-02": "C",
+}
+
+
+def _cells(grid) -> list[dict]:
+    """The props of the 42 day cells of a grid, in order."""
+    return [props for props in _walk(grid) if isinstance(props.get("className"), str) and props["className"].startswith("valencia-cal-day")]
+
+
+def _as_props(node) -> dict:
+    """The props of one child met inside a tree, rendered by Dash or serialized in an answer."""
+    return _props(node) if hasattr(node, "to_plotly_json") else node["props"]
+
+
+def _titles_of(cell: dict) -> list[str]:
+    """The lines a day lists, its «+N más» included, mark-up apart."""
+    block = next((props for props in _walk(cell) if props.get("className") == "valencia-cal-titles"), None)
+    return [_plain(_as_props(child)) for child in block["children"]] if block else []
+
+
+def _dots(cell: dict) -> list[str]:
+    """The colour classes of the dots of a day (what it shows below 768 px)."""
+    block = next((props for props in _walk(cell) if props.get("className") == "valencia-cal-dots"), None)
+    return [props["className"].split()[-1] for props in _walk(block) if str(props.get("className", "")).startswith("valencia-cal-dot ")] if block else []
+
+
+def _events_of(cell: dict) -> int:
+    """How many events a day has, as its label says ("sábado 28 de noviembre: 4 eventos")."""
+    return int(cell["title"].rsplit(": ", 1)[1].split()[0])
+
+
+def test_an_event_is_on_every_day_of_its_span_and_a_night_on_one() -> None:
+    assert vet.span_days(EVENTS[0]) == (TODAY, TODAY)  # a concert tonight
+    assert vet.span_days(EVENTS[2]) == (TODAY + timedelta(days=3), TODAY + timedelta(days=4))  # the fair, two days
+    assert vet.span_days(EVENTS[11]) == (TODAY, TODAY)  # the night that ends tomorrow at four: still one day
+    assert vet.span_days(EVENTS[3]) == (TODAY - timedelta(days=30), TODAY + timedelta(days=60))  # the exhibition that runs all season
+    assert vet.span_days(EVENTS[8]) is None  # without a date
+
+
+def test_the_grid_starts_on_the_monday_of_the_week_of_the_first_day() -> None:
+    assert len(GRID) == 42 and GRID[0] == date(2026, 10, 26) and GRID[-1] == date(2026, 12, 6)  # the 1st of November 2026 is a Sunday
+    assert GRID[35:37] == [date(2026, 11, 30), date(2026, 12, 1)]  # 35 days of November before the days of December
+    assert vet.month_days(date(2026, 6, 1))[0] == date(2026, 6, 1)  # a Monday: no day of May
+    assert vet.shift_month(date(2026, 12, 1), 1) == date(2027, 1, 1) and vet.shift_month(date(2027, 1, 1), -1) == date(2026, 12, 1) and vet.shift_month(date(2026, 11, 1), 14) == date(2028, 1, 1)
+    assert vet.parse_month("2026-11") == date(2026, 11, 1)
+    for value in (None, "", "2026", "2026-13", "2026-00", "abc-def", "2026-11-05", "2026-1x", [], 202611):
+        assert vet.parse_month(value) is None, value
+
+
+def test_the_days_follow_the_filters_that_are_not_dates_and_the_switch() -> None:
+    on_day = vet.month_events(EVENTS, now=NOW, month=NOVEMBER, controls=vet.DEFAULT_CONTROLS, last_visit=None)
+
+    assert {day.isoformat(): _titles(on_day[day]) for day in sorted(on_day)} == {day: _names(keys) for day, keys in ON_THE_GRID.items()}  # what is over (the 27th evening) is on no day
+    # The category narrows the days; the period of the list does not touch them.
+    music = vet.month_events(EVENTS, now=NOW, month=NOVEMBER, controls={**vet.DEFAULT_CONTROLS, vet.CATEGORY_ID: "música", vet.PERIOD_ID: "today"}, last_visit=None)
+    assert [day.isoformat() for day in music] == ["2026-11-28"] and _titles(music[TODAY]) == _names("AL")
+    # The permanent offers follow the switch: on every day of their span when they are shown, on none otherwise.
+    shown = vet.month_events(EVENTS, now=NOW, month=NOVEMBER, controls=vet.DEFAULT_CONTROLS, last_visit=None, include_permanent=True)
+    assert set(shown) == set(GRID[3:]) and T["D"] not in _titles(on_day[TODAY]) and T["D"] in _titles(shown[TODAY])  # the offer began on the 29th of October
+    assert vet.month_events([], now=NOW, month=NOVEMBER, controls=vet.DEFAULT_CONTROLS, last_visit=None) == {}
+    # Among what began earlier, the one closing first comes first, as in the table.
+    fairs = [_event("Muestra larga", -10, last_day=20), _event("Muestra corta", -5, last_day=1), _event("Concierto", 0, hour="19:00")]
+    assert _titles(vet.month_events(fairs, now=NOW, month=NOVEMBER, controls=vet.DEFAULT_CONTROLS, last_visit=None)[TODAY]) == ["Concierto", "Muestra corta", "Muestra larga"]
+
+
+def test_the_grid_marks_today_and_the_day_chosen_and_lists_the_titles() -> None:
+    chosen = {**vet.DEFAULT_CONTROLS, vet.PERIOD_ID: "custom", vet.FROM_ID: "2026-11-28", vet.TO_ID: "2026-11-28"}
+    grid = vet.calendar(EVENTS, month=NOVEMBER, now=NOW, controls=chosen, last_visit=None)
+    cells = _cells(grid)
+
+    assert [_flat(_props(head))[0] for head in _props(grid)["children"][:7]] == list(WEEKDAYS)  # Monday first
+    assert [_plain(cell["children"][0]) for cell in cells] == [str(day.day) for day in GRID]
+    assert [("data-day" in cell) == (day.month == 11) for day, cell in zip(GRID, cells, strict=True)]  # the days of the neighbouring months are shown, not buttons
+    assert cells[6]["data-day"] == "2026-11-01" and "id" not in cells[6]  # the day travels as data-day: valencia_state.js hands it to the store
+    today = cells[GRID.index(TODAY)]
+    assert " valencia-cal-today" in today["className"] and " valencia-cal-selected" in today["className"]
+    assert [cell["className"] for cell in cells].count(today["className"]) == 1  # today is one day, and it is the one chosen
+    assert _titles_of(today) == ["12:00 Taller de cerámica", "20:00 Concierto en Ruzafa", "23:00 Noche larga", "+1 más"]  # what starts today by the clock, three titles at most: the festival waits
+    assert _dots(today) == ["bg-success", "bg-success", "bg-warning"] and _flat(next(props for props in _walk(today) if props.get("className") == "valencia-cal-count")) == ["4"]  # two of music, the others by name
+    assert today["title"] == "sábado 28 de noviembre: 4 eventos" and today["aria-label"] == today["title"]
+    assert _titles_of(cells[GRID.index(date(2026, 11, 29))]) == ["10:00 Visita al Mercado Central", "17:00 El dragón", "Festival de luz"]
+    assert _titles_of(cells[GRID.index(date(2026, 11, 26))]) == ["Festival de luz"] and _titles_of(cells[GRID.index(date(2026, 11, 27))]) == ["Festival de luz"]  # one event, nothing more to say
+    empty = cells[GRID.index(date(2026, 11, 7))]
+    assert _titles_of(empty) == [] and _dots(empty) == [] and empty["title"] == "sábado 7 de noviembre: 0 eventos"
+    assert "valencia-cal-today" not in cells[0]["className"] and "valencia-cal-out" in cells[0]["className"]
+
+
+def test_the_calendar_view_shows_the_month_next_to_the_list() -> None:
+    app = _app()
+    answer = _drive(app, view=vet.CALENDAR_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    assert _prop(answer, vet.CAL_COL_ID, "className") == vet.CAL_COL_CLASSES and _prop(answer, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_CLASSES  # both columns, the calendar on the left from 992 px
+    assert "col-12" in vet.CAL_COL_CLASSES and "col-12" in vet.RESULTS_COL_CLASSES and "d-none" not in vet.CAL_COL_CLASSES  # stacked below, never without a width
+    assert _prop(answer, vet.CAL_LABEL_ID, "children") == "noviembre 2026" and vet.CAL_MONTH_ID not in answer  # the current month, nothing to remember yet
+    cells = _cells(_prop(answer, vet.CAL_GRID_ID, "children"))
+    assert len(cells) == 42 and _titles_of(cells[GRID.index(date(2026, 11, 30))]) == ["19:00 Meetup de Python", "Festival de luz"]  # what starts that day, then the festival that runs to it
+    assert _listed(_table(answer)) == _names("BALEJGC")  # the list is the one of the list view
+    # Back to the list: the column of the calendar hides, the list takes the row, and the grid is left alone.
+    back = _drive(app, changed=f"{vet.VIEW_ID}.value")
+    assert _prop(back, vet.CAL_COL_ID, "className") == vet.CAL_COL_HIDDEN and _prop(back, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE
+    assert vet.CAL_GRID_ID not in back and vet.CAL_LABEL_ID not in back and vet.VIEW_ID not in back
+    # The tab opens in the list view, with the calendar and its buttons in the page but hidden.
+    layout = vet.render_valencia_events_tab()
+    assert _find(layout, vet.CAL_COL_ID)["className"] == vet.CAL_COL_HIDDEN and _find(layout, vet.CAL_GRID_ID)["children"] is None
+    assert _find(layout, vet.RESULTS_COL_ID)["className"] == vet.RESULTS_COL_WIDE
+    ids = _ids(layout)
+    assert ids.index(vet.CAL_COL_ID) < ids.index(vet.RESULTS_ID) < ids.index(vet.PAGER_ID)  # below 992 px the calendar stacks above the list
+    assert ids.index(vet.VIEW_ID) < ids.index(vet.CAL_COL_ID)
+    assert _options(layout, vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you"), ("Mapa", "map")] and _find(layout, vet.VIEW_ID)["value"] == "list"
+    assert {vet.CAL_PREV_ID, vet.CAL_TODAY_ID, vet.CAL_NEXT_ID, vet.CAL_MONTH_ID, vet.CAL_LABEL_ID, vet.RESULTS_COL_ID, vet.DAY_STORE_ID} <= set(ids)
+
+
+def test_a_click_on_a_day_filters_the_list_to_that_day() -> None:
+    # The click reaches the controller as valencia_state.js sends it: the store of the picked day, never the button itself.
+    answer = _drive(_app(), view=vet.CALENDAR_VIEW, picked="2026-11-28", changed=f"{vet.DAY_STORE_ID}.data")
+
+    assert _prop(answer, vet.PERIOD_ID, "value") == "custom" and _prop(answer, vet.FROM_ID, "value") == "2026-11-28" and _prop(answer, vet.TO_ID, "value") == "2026-11-28"
+    assert _prop(answer, vet.ONGOING_ID, "value") == [vet.ONGOING_VALUE]  # what began earlier and is still on that day is in the list
+    assert _prop(answer, vet.RANGE_ROW_ID, "hidden") is False and answer[vet.PAGE_STORE_ID] == {"data": 1}
+    assert set(_listed(_table(answer))) == set(_names("BALM")) and _count(answer) == "4 eventos · 2 gratis"  # the festival is free too
+    assert " valencia-cal-selected" in _cells(_prop(answer, vet.CAL_GRID_ID, "children"))[GRID.index(TODAY)]["className"]
+    assert vet.CAL_MONTH_ID not in answer  # the day is in the month shown
+    # The other filters stay as they are.
+    kept = _drive(_app(), view=vet.CALENDAR_VIEW, controls={vet.CATEGORY_ID: "música"}, picked="2026-11-28", changed=f"{vet.DAY_STORE_ID}.data")
+    assert _prop(kept, vet.CATEGORY_ID, "value") == "música" and set(_listed(_table(kept))) == set(_names("AL"))
+    # A day the script hands over that is not of the month shown leaves the month alone; the store without a day changes nothing.
+    other = _drive(_app(), view=vet.CALENDAR_VIEW, month="2026-11", picked="2027-01-15", changed=f"{vet.DAY_STORE_ID}.data")
+    assert vet.CAL_MONTH_ID not in other and _prop(other, vet.CAL_LABEL_ID, "children") == "noviembre 2026"
+    assert _drive(_app(), view=vet.CALENDAR_VIEW, changed=f"{vet.DAY_STORE_ID}.data") == {}
+    assert _drive(_app(), view=vet.CALENDAR_VIEW, picked="no-es-un-dia", changed=f"{vet.DAY_STORE_ID}.data") == {}
+
+
+def test_the_months_move_and_hoy_comes_back() -> None:
+    app = _app()
+    nxt = _drive(app, view=vet.CALENDAR_VIEW, clicks={CAL_NEXT: 1}, changed=f"{CAL_NEXT}.n_clicks")
+
+    assert nxt[vet.CAL_MONTH_ID] == {"data": "2026-12"} and _prop(nxt, vet.CAL_LABEL_ID, "children") == "diciembre 2026"
+    assert _titles_of(_cells(_prop(nxt, vet.CAL_GRID_ID, "children"))[1]) == ["Feria Horeq"]  # the first of December is the Tuesday of the first row
+    assert _listed(_table(nxt)) == _names("BALEJGC") and _prop(nxt, vet.PAGE_STORE_ID, "data") == 1  # the list stays where it was
+    back = _drive(app, view=vet.CALENDAR_VIEW, month="2026-12", clicks={CAL_PREV: 1}, changed=f"{CAL_PREV}.n_clicks")
+    assert back[vet.CAL_MONTH_ID] == {"data": "2026-11"} and _prop(back, vet.CAL_LABEL_ID, "children") == "noviembre 2026"
+    # «Hoy»: the current month again, and today in the list, as «Ver hoy».
+    hoy = _drive(app, view=vet.CALENDAR_VIEW, month="2027-03", clicks={CAL_TODAY: 1}, changed=f"{CAL_TODAY}.n_clicks")
+    assert hoy[vet.CAL_MONTH_ID] == {"data": "2026-11"} and _prop(hoy, vet.PERIOD_ID, "value") == "today" and _listed(_table(hoy)) == _names("BAL")
+    ver_hoy = _drive(app, view=vet.CALENDAR_VIEW, month="2027-03", clicks={VIEW_TODAY: 1}, changed=f"{VIEW_TODAY}.n_clicks")
+    assert ver_hoy[vet.CAL_MONTH_ID] == {"data": "2026-11"}
+    # Until a button sets it, the month is that of a custom range, else the current one.
+    ranged = _drive(app, view=vet.CALENDAR_VIEW, controls={vet.PERIOD_ID: "custom", vet.FROM_ID: "2027-01-15", vet.TO_ID: "2027-01-20"}, changed=f"{vet.FROM_ID}.value")
+    assert _prop(ranged, vet.CAL_LABEL_ID, "children") == "enero 2027" and vet.CAL_MONTH_ID not in ranged
+    stored = _drive(app, view=vet.CALENDAR_VIEW, month="2026-10", controls={vet.PERIOD_ID: "custom", vet.FROM_ID: "2027-01-15", vet.TO_ID: "2027-01-20"}, changed=f"{vet.FROM_ID}.value")
+    assert _prop(stored, vet.CAL_LABEL_ID, "children") == "octubre 2026"  # the month the calendar was last set to wins
+    # The buttons just rendered change nothing.
+    assert _drive(app, view=vet.CALENDAR_VIEW, clicks={CAL_PREV: None}, changed=f"{CAL_PREV}.n_clicks") == {}
+
+
+def test_the_calendar_follows_the_switch_and_the_view_is_remembered(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in EVENTS])  # EVENTS already holds the offer D, hidden by default
+    app = _app()
+    hidden = _cells(_prop(_drive(app, view=vet.CALENDAR_VIEW, changed=f"{vet.VIEW_ID}.value"), vet.CAL_GRID_ID, "children"))
+    shown = _cells(_prop(_drive(app, view=vet.CALENDAR_VIEW, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value"), vet.CAL_GRID_ID, "children"))
+
+    assert T["D"] not in _texts(hidden) and T["D"] in _texts(shown[GRID.index(date(2026, 10, 29))])  # the offer began on the 29th of October
+    # Shown, every day of November carries one event more: the offer is on the day even when the three titles do not name it.
+    assert [_events_of(cell) for cell in shown if "title" in cell] == [_events_of(cell) + 1 for cell in hidden if "title" in cell]
+    assert _titles_of(shown[GRID.index(TODAY)]) == ["12:00 Taller de cerámica", "20:00 Concierto en Ruzafa", "23:00 Noche larga", "+2 más"]  # the offer and the festival began earlier: after the three, counted
+    # The view is a preference, restored in the call of the preferences store; the list view is the opening state and restores nothing.
+    restored = _drive(app, prefs={"view": "calendar", "n": 1}, changed=f"{vet.PREFS_ID}.data")
+    assert _prop(restored, vet.VIEW_ID, "value") == "calendar" and _prop(restored, vet.CAL_COL_ID, "className") == vet.CAL_COL_CLASSES and len(_cells(_prop(restored, vet.CAL_GRID_ID, "children"))) == 42
+    assert _drive(app, prefs={"view": "list", "n": 1}, changed=f"{vet.PREFS_ID}.data") == {} and _drive(app, prefs={"view": "mapa", "n": 1}, changed=f"{vet.PREFS_ID}.data") == {}
+    assert vet._remembered({"view": "calendar", "per_page": 50}) == {"per_page": 50, "view": "calendar"} and vet._remembered({"view": "list"}) == {}
+
+
+# --- «Para ti» (T-219): the starred events and what starts in the chosen categories ---------------------------------------
+
+
+def _hash_of(key: str) -> str:
+    event = next(event for event in EVENTS if event["title"] == T[key])
+    return saved_items.item_hash(event["url"], event["title"])
+
+
+def _chips(answer: dict) -> dict[str, list[tuple[str, bool]]]:
+    """``{group: [(value, on)]}`` of the chips of the panel, in order."""
+    panel = _table(answer)
+    groups: dict[str, list[tuple[str, bool]]] = {}
+    for props in _walk(panel):
+        if str(props.get("className", "")).startswith("valencia-pick-chip"):
+            groups.setdefault(str(props["data-wt-pick"]), []).append((str(props["data-wt-value"]), " is-on" in props["className"]))
+    return groups
+
+
+def test_para_ti_shows_the_starred_events_and_what_starts_in_the_chosen_categories() -> None:
+    music = {"categories": ["música"]}
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved=set())) == _names("AL")  # what starts within seven days, by date
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved={_hash_of("E")})) == _names("ALE")  # a starred event of another category, in its place by date
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved={_hash_of("K")})) == _names("AL")  # a starred event that is over is not shown
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved={_hash_of("D")})) == _names("ALD")  # a starred offer stays whatever the switch says
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={"categories": ["otro"]}, saved={_hash_of("I")})) == _names("I")  # starred, without a date: last
+    # Zones narrow the choice; an event without a zone matches no zone.
+    kids = {"categories": ["infantil", "tech"]}
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=kids, saved=set())) == _names("BJG")
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={**kids, "zones": ["Ruzafa"]}, saved=set())) == _names("G")
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={"categories": ["música"], "zones": ["Ruzafa"]}, saved=set())) == _names("A")
+    # Without a category nothing is chosen yet; the stars are listed all the same; the offers follow the switch for what is not starred.
+    assert vet.for_you_events(EVENTS, now=NOW, choice=None, saved=set()) == [] and vet.for_you_events(EVENTS, now=NOW, choice={"zones": ["Ruzafa"]}, saved=set()) == []
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=None, saved={_hash_of("E")})) == _names("E") and _titles(vet.for_you_events(EVENTS, now=NOW, choice=None, saved={_hash_of("D")})) == _names("D")
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={"categories": ["arte"]}, saved=set(), include_permanent=True)) == _names("D")
+    # The choice is read from what the browser hands over, and only when it holds a category.
+    assert vet._remembered({"for_you": {"categories": ["música", "tech"], "zones": ["Ruzafa"], "n": 1}}) == {"for_you": {"categories": ["música", "tech"], "zones": ["Ruzafa"]}}
+    assert vet._remembered({"for_you": {"categories": [], "zones": ["Ruzafa"]}}) == {} and vet._remembered({"for_you": "música"}) == {} and vet._remembered({"for_you": {"categories": ["música", 3]}}) == {"for_you": {"categories": ["música", "3"], "zones": []}}
+
+
+def test_every_row_has_a_star_the_garden_script_flips() -> None:
+    table = vet.build_events_table([EVENTS[0], EVENTS[1]])
+    stars = [props for props in _walk(table) if str(props.get("data-kg-store", "")) == vet.SAVE_REQUEST_ID]
+
+    assert [star["data-kg-hash"] for star in stars] == [_hash_of("A"), _hash_of("B")] and all(star["data-kg-saved"] == "0" and star["children"] == "☆" for star in stars)
+    assert all("btn-outline-secondary" in star["className"] for star in stars) and "btn-warning" not in stars[0]["className"]
+    assert [th["props"]["children"] for th in _typed(table) if th["type"] == "Th"] == ["", "Evento", "Cuándo", "Dónde", "Precio", "Categoría"]  # the star leads, unnamed
+    assert set(saved_items.SAVE_CANDIDATES) == {_hash_of("A"), _hash_of("B")} and saved_items.SAVE_CANDIDATES[_hash_of("A")]["tab"] == "valencia"
+    assert "Concierto en Ruzafa" == saved_items.SAVE_CANDIDATES[_hash_of("A")]["title"]
+    # A saved event shows its filled star.
+    saved_items.toggle_saved({**EVENTS[0], "tab": "valencia"})
+    filled = [props for props in _walk(vet.build_events_table([EVENTS[0]])) if str(props.get("data-kg-store", "")) == vet.SAVE_REQUEST_ID][0]
+    assert filled["data-kg-saved"] == "1" and filled["children"] == "★" and "btn-warning" in filled["className"]
+
+
+def test_a_star_click_reaches_the_saved_file_and_the_script_gets_the_state_back() -> None:
+    app = _app()
+    assert saved_items.load_saved() == []
+
+    first = call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"hash": _hash_of("A"), "n": 1})], [f"{vet.SAVE_REQUEST_ID}.data"])
+    assert first == {vet.SAVE_OUTCOME_ID: {"children": f"1|{_hash_of('A')}|1"}}
+    record = saved_items.load_saved()[0]
+    assert record["hash"] == _hash_of("A") and record["tab"] == "valencia" and record["title"] == T["A"] and record["url"] == EVENTS[0]["url"] and record["source"] == "fixture"
+    second = call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"hash": _hash_of("A"), "n": 2})], [f"{vet.SAVE_REQUEST_ID}.data"])
+    assert second == {vet.SAVE_OUTCOME_ID: {"children": f"2|{_hash_of('A')}|0"}} and saved_items.load_saved() == []
+    # A hash the page never showed toggles nothing; a request without a hash is not answered.
+    assert call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"hash": "no-such-hash", "n": 3})], [f"{vet.SAVE_REQUEST_ID}.data"]) == {vet.SAVE_OUTCOME_ID: {"children": "3|no-such-hash|0"}}
+    assert call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"n": 4})], [f"{vet.SAVE_REQUEST_ID}.data"]) == {}
+    # The layout carries the store the script writes to, and the outcome the script reads.
+    layout = vet.render_valencia_events_tab()
+    assert vet.SAVE_REQUEST_ID in _ids(layout) and _find(layout, vet.SAVE_OUTCOME_ID)["className"] == "wt-save-outcome" and _find(layout, vet.SAVE_OUTCOME_ID)["hidden"] is True
+
+
+def test_para_ti_asks_for_the_choice_until_one_is_made() -> None:
+    app = _app()
+    answer = _drive(app, view=vet.FOR_YOU_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    text = _texts(_table(answer))
+    assert "Para ti" in text and "Elige" in text and "próximos 7 días" in text and "estrella" in text
+    chips = _chips(answer)
+    assert [value for value, _ in chips["categories"]] == ["infantil", "música", "cine", "deporte", "ferias", "fiestas", "otro", "tech", "visitas y rutas"]  # every category still on, the most frequent first, without the hidden offer
+    assert [value for value, _ in chips["zones"]] == ["Ciutat Vella", "Ruzafa", "Extramurs", "Paterna", "Pla del Real", "Quatre Carreres", vet.NO_ZONE] and "Ciutat Vella (2)" in text
+    assert not any(on for group in chips.values() for _, on in group)
+    assert "0 eventos" in _pager(answer) and "oferta permanente" not in text
+    assert _options(vet.render_valencia_events_tab(), vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you"), ("Mapa", "map")]  # the third view of the switch, before the map
+    assert _prop(answer, vet.CAL_COL_ID, "className") == vet.CAL_COL_HIDDEN and _prop(answer, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE
+
+
+def test_para_ti_lists_the_stars_even_before_a_category_is_chosen() -> None:
+    saved_items.toggle_saved({**EVENTS[4], "tab": "valencia"})  # E, starred from the list
+    answer = _drive(_app(), view=vet.FOR_YOU_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    assert "Elige" in _texts(_table(answer)) and _listed(_table(answer)) == _names("E") and _pager(answer) == "Mostrando 1–1 de 1 · Página 1 de 1"
+
+
+def test_para_ti_lists_what_starts_in_the_chosen_categories_with_the_starred_events(paged: dash.Dash) -> None:
+    saved_items.toggle_saved({**EVENTS[4], "tab": "valencia"})  # E, "visitas y rutas": starred
+    prefs = {"view": "for_you", "for_you": {"categories": ["música"]}, "n": 1}
+    answer = _drive(paged, prefs=prefs, changed=f"{vet.PREFS_ID}.data")
+
+    assert _prop(answer, vet.VIEW_ID, "value") == "for_you" and _listed(_table(answer)) == _names("ALE")
+    text = _texts(_table(answer))
+    assert "Para ti" in text and "3 eventos" in text and "1 guardado" in text and "música" in text and "No sigue los filtros" in text
+    assert [value for value, on in _chips(answer)["categories"] if on] == ["música"] and not any(on for _, on in _chips(answer)["zones"])
+    assert _pager(answer) == "Mostrando 1–3 de 3 · Página 1 de 1" and answer[vet.PAGE_STORE_ID] == {"data": 1}
+    # The choice stays with the view through the store, and the view ignores the filters of the list.
+    later = _drive(paged, view=vet.FOR_YOU_VIEW, prefs=prefs, controls={vet.PERIOD_ID: "today", vet.CATEGORY_ID: "arte"}, changed=f"{vet.FROM_ID}.value")
+    assert _listed(_table(later)) == _names("ALE") and vet.CATEGORY_ID not in later  # the filters stand as they are: the view ignores them
+    # Unstarred from the file, the event leaves with the next render.
+    saved_items.toggle_saved({**EVENTS[4], "tab": "valencia"})
+    assert _listed(_table(_drive(paged, view=vet.FOR_YOU_VIEW, prefs=prefs, changed=f"{vet.VIEW_ID}.value"))) == _names("AL")
+    # A zone choice narrows the view, and the chips say which are on.
+    zoned = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": {"categories": ["música"], "zones": ["Ruzafa"]}}, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(zoned)) == _names("A") and ("Ruzafa", True) in _chips(zoned)["zones"] and ("Ciutat Vella", False) in _chips(zoned)["zones"]
+    # Pages walk as in the list: the week's seven events and the thirty extras (day 5, "otro") in every category, 25 per page.
+    every = {"categories": ["música", "infantil", "cine", "deporte", "ferias", "fiestas", "otro", "tech", "visitas y rutas"]}
+    first = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": every}, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(first)) == _names("BALEJGC") + [f"Extra {index}" for index in range(18)] and _pager(first) == "Mostrando 1–25 de 37 · Página 1 de 2"
+    second = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": every}, page=1, clicks={NEXT: 1}, changed=f"{NEXT}.n_clicks")
+    assert _listed(_table(second)) == [f"Extra {index}" for index in range(18, 30)] and _pager(second) == "Mostrando 26–37 de 37 · Página 2 de 2"
+    # The offers follow the switch: with it on, the offer of a chosen category is on every day of the window.
+    shown = _drive(paged, view=vet.FOR_YOU_VIEW, prefs=prefs, show_permanent=True, controls={vet.CATEGORY_ID: "arte"}, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(shown)) == _names("AL")  # "arte" is a filter of the list, not of the view
+    arte = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": {"categories": ["arte", "música"]}}, show_permanent=True, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(arte)) == _names("ALD")
+
+
+def test_the_script_hands_the_chips_to_the_preferences_store() -> None:
+    script = JS_PATH.read_text(encoding="utf-8")
+
+    assert "for_you" in script and '"data-wt-pick"' in script and "data-wt-value" in script
+    assert vet.SAVE_OUTCOME_ID in script and vet.FOR_YOU_VIEW in script  # a star answered in «Para ti» renders the view again
+
+
+# --- «Mapa», the events on a map (T-219) -------------------------------------------------------------------------------
+
+
+MAP_JS_PATH = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets" / "js" / "valencia_map.js"
+MAP_CSS_PATH = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets" / "css" / "valencia_events.css"
+# Where the ETL placed some of EVENTS (T-219): the coordinates of the record, and the basis it keeps in its metadata.
+# "venue" and "address" are Nominatim's answer; "zone" is the centre of the zone, when nothing better was found, and
+# the marker is drawn dashed. E, F, K and M name a place the ETL could not place: no coordinates, no marker. A and L
+# share one place.
+PLACED = {"A": (39.4625, -0.374, "venue"), "B": (39.4773, -0.3783, "venue"), "C": (39.5038, -0.4284, "address"), "D": (39.476, -0.375, "venue"), "G": (39.4701, -0.3722, "venue"), "J": (39.473, -0.386, "zone"), "L": (39.4625, -0.374, "venue")}
+
+
+@pytest.fixture
+def mapped(monkeypatch: pytest.MonkeyPatch) -> dash.Dash:
+    """The tab with the events as the ETL writes them since T-219: coordinates on the records it could place."""
+    events = []
+    for key, event in zip("ABCDEFGHIJKLM", EVENTS, strict=True):
+        placed = PLACED.get(key)
+        events.append(dict(event, lat=placed[0], lon=placed[1], metadata={**event.get("metadata", {}), "geo_basis": placed[2]}) if placed else dict(event))
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in events])
+    return _app()
+
+
+def _points(answer: dict) -> list[dict]:
+    """The elements the map reads, as serialized: the props of each ``valencia-point``, in the order of the list."""
+    return [props for props in _walk(_prop(answer, vet.MAP_POINTS_ID, "children")) if props.get("className") == "valencia-point"]
+
+
+def _caption(answer: dict) -> str:
+    return _texts(_prop(answer, vet.MAP_CAPTION_ID, "children"))
+
+
+WEEK_LEGEND = " | música, fiestas y deporte | tech y charlas | infantil | ferias y gastronomía | aproximado"  # the legend of the week: a dot per colour on the map, the marks of its markers last
+
+
+def test_the_map_view_puts_every_event_with_coordinates_on_a_map_above_the_list(mapped: dash.Dash) -> None:
+    answer = _drive(mapped, view=vet.MAP_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    assert _prop(answer, vet.MAP_COL_ID, "className") == vet.MAP_COL_CLASSES and "col-12" in vet.MAP_COL_CLASSES and "d-none" not in vet.MAP_COL_CLASSES  # the full width, above the list
+    assert _prop(answer, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE and _prop(answer, vet.CAL_COL_ID, "className") == vet.CAL_COL_HIDDEN
+    assert vet.CAL_GRID_ID not in answer and vet.CAL_LABEL_ID not in answer  # the calendar is left alone
+    points = _points(answer)
+    assert [point["data-title"] for point in points] == _names("BALJGC")  # the order of the list
+    carme = points[0]
+    assert (carme["data-lat"], carme["data-lon"], carme["data-when"], carme["data-where"], carme["data-category"], carme["data-color"]) == ("39.477300", "-0.378300", "sáb 28/11/2026 · 12:00", "Centre del Carme", "infantil", "warning")
+    assert carme["data-url"] == EVENTS[1]["url"] and carme["data-zone"] == "Ciutat Vella" and carme["data-free"] == "1"
+    assert carme["data-basis"] == "venue" and "data-permanent" not in carme
+    assert points[3]["data-basis"] == "zone"  # what only its zone placed is marked approximate
+    assert (points[1]["data-lat"], points[1]["data-lon"]) == (points[2]["data-lat"], points[2]["data-lon"])  # two events at one place: valencia_map.js fans them out
+    assert _caption(answer) == "6 eventos en el mapa · 1 aproximado (en el centro de su zona) · 1 sin coordenadas, solo en la lista" + WEEK_LEGEND
+    assert _listed(_table(answer)) == _names("BALEJGC") and _count(answer) == "7 eventos · 3 gratis"  # below, the list of the list view
+    # Back to the list: the column hides, the list takes the row, the points are left alone.
+    back = _drive(mapped, changed=f"{vet.VIEW_ID}.value")
+    assert _prop(back, vet.MAP_COL_ID, "className") == vet.MAP_COL_HIDDEN and _prop(back, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE
+    assert vet.MAP_POINTS_ID not in back and vet.MAP_CAPTION_ID not in back
+    # The tab opens in the list view, the map column in the page but hidden, between the calendar and the list.
+    layout = vet.render_valencia_events_tab()
+    ids = _ids(layout)
+    assert _find(layout, vet.MAP_COL_ID)["className"] == vet.MAP_COL_HIDDEN and _find(layout, vet.MAP_POINTS_ID)["children"] is None
+    assert ids.index(vet.CAL_COL_ID) < ids.index(vet.MAP_COL_ID) < ids.index(vet.MAP_ID) < ids.index(vet.MAP_POINTS_ID) < ids.index(vet.RESULTS_ID) < ids.index(vet.PAGER_ID)
+    assert _find(layout, vet.MAP_NOTICE_ID)["hidden"] is True and {vet.MAP_CAPTION_ID, vet.MAP_ID} <= set(_served_ids(mapped))  # a container Leaflet keeps: never re-created by a callback
+
+
+def test_the_markers_follow_the_filters_and_the_switch(mapped: dash.Dash) -> None:
+    music = _drive(mapped, view=vet.MAP_VIEW, controls={vet.CATEGORY_ID: "música"}, changed=f"{vet.CATEGORY_ID}.value")
+    assert [point["data-title"] for point in _points(music)] == _names("AL") and _caption(music) == "2 eventos en el mapa | música, fiestas y deporte"
+    running = {vet.ONGOING_ID: ["ongoing"]}
+    hidden = _drive(mapped, view=vet.MAP_VIEW, controls=running, changed=f"{vet.ONGOING_ID}.value")
+    shown = _drive(mapped, view=vet.MAP_VIEW, controls=running, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert [point["data-title"] for point in _points(hidden)] == _names("BALJGC") and _caption(hidden) == "6 eventos en el mapa · 1 aproximado (en el centro de su zona) · 2 sin coordenadas, solo en la lista" + WEEK_LEGEND
+    assert [point["data-title"] for point in _points(shown)] == _names("BALJGCD")  # the offer joins the map only while the switch is on
+    offer = _points(shown)[-1]
+    assert offer["data-permanent"] == "1" and offer["data-color"] == "secondary"
+    assert _caption(shown) == "7 eventos en el mapa · 1 aproximado (en el centro de su zona) · 2 sin coordenadas, solo en la lista | música, fiestas y deporte | tech y charlas | infantil | ferias y gastronomía | otras categorías | aproximado | oferta permanente"
+    # Nothing matches: no marker and no caption; the list below says how to widen.
+    nothing = _drive(mapped, view=vet.MAP_VIEW, controls={vet.SEARCH_ID: "zzz"}, changed=f"{vet.SEARCH_ID}.value")
+    assert _points(nothing) == [] and _caption(nothing) == "" and "Ningún evento con estos filtros" in _texts(_table(nothing))
+    # A view the browser remembers comes back with its map.
+    remembered = _drive(mapped, prefs={"view": vet.MAP_VIEW, "n": 1}, changed=f"{vet.PREFS_ID}.data")
+    assert remembered[vet.VIEW_ID] == {"value": vet.MAP_VIEW} and _prop(remembered, vet.MAP_COL_ID, "className") == vet.MAP_COL_CLASSES
+    assert [point["data-title"] for point in _points(remembered)] == _names("BALJGC")
+
+
+def test_the_map_shows_every_page_and_says_what_it_could_not_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page of the list is not the map: every event that passes is a marker, and what has no coordinates is counted."""
+    events = [dict(event, lat=39.47, lon=-0.37) for event in EVENTS + EXTRAS] + [_event("Sin lugar", 2)]
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in events])
+    app = _app()
+    answer = _drive(app, view=vet.MAP_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    assert len(_rows(_table(answer))) == 25 and len(_points(answer)) == 37  # 38 in the week, the one without coordinates apart
+    assert _caption(answer) == "37 eventos en el mapa · 1 sin coordenadas, solo en la lista | música, fiestas y deporte | tech y charlas | infantil | ferias y gastronomía | otras categorías"  # the legend names the colours on the map, their families in a fixed order
+    alone = _drive(app, view=vet.MAP_VIEW, controls={vet.SEARCH_ID: "Sin lugar"}, changed=f"{vet.SEARCH_ID}.value")
+    assert _points(alone) == [] and _caption(alone) == "Ninguno de estos eventos tiene coordenadas todavía: están todos en la lista de abajo."
+    # A file written before the geocoding: nothing to put on the map, and the list complete.
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in EVENTS])
+    old = _drive(app, view=vet.MAP_VIEW, changed=f"{vet.VIEW_ID}.value")
+    assert _points(old) == [] and _caption(old) == "Ninguno de estos eventos tiene coordenadas todavía: están todos en la lista de abajo." and _listed(_table(old)) == _names("BALEJGC")
+
+
+def test_a_point_says_where_and_when_and_how_exact_its_event_is() -> None:
+    placed = dict(_event("En el mapa", 1, hour="19:00", venue="Sala Moon", address="Carrer de la Lluna, 3", zone="Ciutat Vella", price=0, metadata={"geo_basis": "address"}), lat=39.479, lon=-0.3735)
+    approx = dict(_event("Aproximado", 2, zone="Ruzafa", metadata={"geo_basis": "zone"}), lat=39.462, lon=-0.374)
+    offer = dict(_event("Oferta", 3, is_permanent=True, venue="Museo", zone="Paterna"), lat=39.5, lon=-0.3)
+    points = [_props(point) for point in vet.map_points([placed, approx, offer, _event("Sin coordenadas", 4, venue="Nada"), dict(_event("Roto", 5), lat="39,5", lon=-0.3), dict(_event("Fuera", 6), lat=91.0, lon=10.0)])]
+
+    assert [point["data-title"] for point in points] == ["En el mapa", "Aproximado", "Oferta"]  # nothing is guessed of a record without numbers in range
+    assert (points[0]["data-lat"], points[0]["data-lon"], points[0]["data-basis"], points[0]["data-where"], points[0]["data-address"], points[0]["data-when"]) == ("39.479000", "-0.373500", "address", "Sala Moon", "Carrer de la Lluna, 3", "dom 29/11/2026 · 19:00")
+    assert points[0]["data-free"] == "1" and "data-free" not in points[1]
+    assert (points[1]["data-where"], points[1]["data-basis"], points[1]["data-zone"]) == ("Ruzafa", "zone", "Ruzafa") and "data-address" not in points[1]  # without a venue or an address, the zone says where
+    assert points[2]["data-permanent"] == "1" and "data-basis" not in points[2]
+    assert vet.map_points([]) == [] and vet.map_points([_event("Sin coordenadas", 1)]) == []
+    assert vet.coordinates({"lat": None, "lon": None}) is None and vet.coordinates({"lat": True, "lon": 1.0}) is None and vet.coordinates({"lat": 39.5, "lon": None}) is None
+    assert _texts(vet.map_caption([], [])) == ""
+    assert _texts(vet.map_caption([_event("Sin coordenadas", 4)], [])) == "Ninguno de estos eventos tiene coordenadas todavía: están todos en la lista de abajo."
+    assert _texts(vet.map_caption([placed], vet.map_points([placed]))) == "1 evento en el mapa | otras categorías"  # one event, one legend: "otro" has the grey
+
+
+def test_the_map_script_loads_leaflet_from_a_cdn_and_falls_back_to_the_list() -> None:
+    script = MAP_JS_PATH.read_text(encoding="utf-8")
+
+    assert "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" in script and "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" in script
+    assert script.count("sha512-") >= 2 and script.count("integrity") >= 2  # subresource integrity on the script and the sheet
+    for name in (vet.MAP_ID, vet.MAP_COL_ID, vet.MAP_POINTS_ID, vet.MAP_NOTICE_ID):
+        assert f'"{name}"' in script, name  # the script and the tab share the same names
+    for attribute in ("data-lat", "data-lon", "data-title", "data-url", "data-when", "data-where", "data-category", "data-color", "data-permanent", "data-basis"):
+        assert attribute in script, attribute
+    notice = _find(vet.render_valencia_events_tab(), vet.MAP_NOTICE_ID)  # the notice of a map that could not load, in Spanish like the tab, hidden until the script shows it
+    assert _plain(notice) == "El mapa no se ha podido cargar. La lista de abajo muestra los mismos eventos." and notice["hidden"] is True
+    assert "notice.hidden" in script and "fail" in script
+    assert "onerror" in script and "tileerror" in script and "setTimeout" in script  # a script, a sheet or a tile that fails or hangs: the map gives way to the list
+    assert "innerHTML" not in script and "insertAdjacentHTML" not in script and "textContent" in script  # titles come from other sites
+    assert "openstreetmap.org/copyright" in script  # the attribution the tiles ask for
+    assert "scrollWheelZoom" in script and "circleMarker" in script and "zoomend" in script  # the wheel keeps scrolling the page; events at one place are fanned out again on zoom
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    assert ".valencia-map" in css and "@media (max-width: 767.98px)" in css
+
+
+def test_the_switch_of_the_views_keeps_its_labels_on_one_line_on_a_phone() -> None:
+    """Four buttons do not fit in 390 px: Bootstrap squeezes them until «Para ti» breaks at its space; the group goes to a second row instead."""
+
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    group = re.search(r"html body \.valencia-views \{([^}]*)\}", css)
+    button = re.search(r"html body \.valencia-views \.btn \{([^}]*)\}", css)
+    assert group is not None and "flex-wrap: wrap" in group.group(1), "the group breaks to a second row instead of squeezing its buttons"
+    assert button is not None and "white-space: nowrap" in button.group(1) and "flex: 0 0 auto" in button.group(1), "a label never breaks and a button keeps its width"
+
+
+def test_on_a_phone_the_label_of_the_views_stands_above_the_buttons() -> None:
+    """On a phone the group wraps to two rows: centred beside both, the label read as the name of «Mapa» alone. It stands above them, like the label of every control of the bar."""
+
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    phone = re.search(r"@media \(max-width: 575\.98px\) \{\s*html body \.valencia-view-row \{([^}]*)\}", css)
+    label = re.search(r"html body \.valencia-view-label \{([^}]*)\}", css)
+    assert phone is not None and "flex-wrap: wrap" in phone.group(1), "on a phone the row breaks after the label"
+    assert label is not None and "flex: 0 0 100%" in label.group(1), "the label takes the whole first line"
+    switch = vet._view_switch()
+    parts = _typed(switch)
+    row, caption = next(parts), next(part for part in parts if part["type"] == "Span")
+    assert "valencia-view-row" in row["props"]["className"] and "valencia-view-label" in caption["props"]["className"] and _find(switch, vet.VIEW_ID) is not None
+
+
+def test_the_star_column_stays_narrow_and_the_title_keeps_its_room() -> None:
+    """The star leads the table, so the title is the second column: the room to read it on a phone (the table scrolls sideways before the title shrinks to a word a line) is the title's, never the star's."""
+
+    css = MAP_CSS_PATH.read_text(encoding="utf-8")
+    title = re.search(r"html body #valencia-results table th:nth-child\(2\),\s*html body #valencia-results table td:nth-child\(2\) \{([^}]*)\}", css)
+    star = re.search(r"html body #valencia-results table th:first-child,\s*html body #valencia-results table td:first-child \{([^}]*)\}", css)
+    assert title is not None and "min-width: 12rem" in title.group(1), "the column of the title keeps its room"
+    assert star is not None and "width: 2.25rem" in star.group(1) and "min-width" not in star.group(1), "the star takes the width of its button, not the room of the title"
+    table = vet.build_events_table([EVENTS[0]])
+    assert [th["props"]["children"] for th in _typed(table) if th["type"] == "Th"][:2] == ["", "Evento"]  # the second column the rules name is the title's
+
+
 # --- the orders --------------------------------------------------------------------------------------
 
 
@@ -849,22 +1397,44 @@ def _app() -> dash.Dash:
     return app
 
 
-def _drive(app, *, controls: dict | None = None, per_page: int = 25, clicks: dict | None = None, page: int = 1, visit: dict | None = None, changed: str | None = None, show_permanent: bool = False, prefs: dict | None = None) -> dict:
+CAL_PREV, CAL_TODAY, CAL_NEXT = vet.CAL_PREV_ID, vet.CAL_TODAY_ID, vet.CAL_NEXT_ID
+
+
+def _drive(
+    app,
+    *,
+    controls: dict | None = None,
+    per_page: int = 25,
+    clicks: dict | None = None,
+    page: int = 1,
+    visit: dict | None = None,
+    changed: str | None = None,
+    show_permanent: bool = False,
+    prefs: dict | None = None,
+    view: str = "list",
+    month: str | None = None,
+    picked: str | None = None,
+) -> dict:
     """Call the controller with the controls as they stand, woken by ``changed`` (an ``id.prop`` key).
 
     Without ``changed``, the browser reports the first control that differs from the opening state.
-    ``prefs`` is what valencia_state.js hands over through the preferences store.
+    ``prefs`` is what valencia_state.js hands over through the preferences store; ``view`` is the
+    switch of the views, ``month`` the store of the calendar and ``picked`` the ISO day of the
+    calendar that was clicked, as the script hands it over through the store of the picked day.
     """
     controls = {**vet.DEFAULT_CONTROLS, **(controls or {})}
-    clicks = {button: None for button in (SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY)} | (clicks or {})
+    clicks = {button: None for button in (SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY, CAL_PREV, CAL_TODAY, CAL_NEXT)} | (clicks or {})
     if changed is None:
         key = next((key for key, value in controls.items() if value != vet.DEFAULT_CONTROLS[key]), vet.PERIOD_ID)
         changed = f"{key}.value"
+    # In the order of the decorator: Dash hands the arguments positionally, the Inputs first, then the States.
     inputs = [entry(vet.SEARCH_ID, "value", controls[vet.SEARCH_ID]), entry(SEARCH_CLEAR, "n_clicks", clicks[SEARCH_CLEAR])]
     inputs += [entry(key, "value", controls[key]) for key in FILTERS]
-    inputs += [entry(vet.SHOW_PERMANENT_ID, "value", [vet.PERMANENT_VALUE] if show_permanent else []), entry(vet.PREFS_ID, "data", prefs)]
-    inputs += [entry(vet.PER_PAGE_ID, "value", per_page)] + [entry(button, "n_clicks", clicks[button]) for button in (PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY)]
-    states = [entry(vet.PAGE_STORE_ID, "data", page), entry(vet.LAST_VISIT_ID, "data", visit)]
+    inputs += [entry(vet.SHOW_PERMANENT_ID, "value", [vet.PERMANENT_VALUE] if show_permanent else []), entry(vet.PREFS_ID, "data", prefs), entry(vet.PER_PAGE_ID, "value", per_page)]
+    inputs += [entry(button, "n_clicks", clicks[button]) for button in (PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY)]
+    inputs += [entry(vet.VIEW_ID, "value", view)] + [entry(button, "n_clicks", clicks[button]) for button in (CAL_PREV, CAL_TODAY, CAL_NEXT)]
+    inputs += [entry(vet.DAY_STORE_ID, "data", {"day": picked, "n": 1} if picked else None)]
+    states = [entry(vet.PAGE_STORE_ID, "data", page), entry(vet.LAST_VISIT_ID, "data", visit), entry(vet.CAL_MONTH_ID, "data", month)]
     return call(app, find(app, f"{vet.RESULTS_ID}.children"), inputs, [changed], states)
 
 
@@ -1115,8 +1685,10 @@ def test_buttons_just_inserted_change_nothing() -> None:
     inputs = [entry(vet.SEARCH_ID, "value", ""), entry(SEARCH_CLEAR, "n_clicks", None)]
     inputs += [entry(key, "value", controls[key]) for key in FILTERS] + [entry(vet.SHOW_PERMANENT_ID, "value", []), entry(vet.PREFS_ID, "data", None), entry(vet.PER_PAGE_ID, "value", 25)]
     inputs += [entry(button, "n_clicks", None) for button in (PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY)]
-    states = [entry(vet.PAGE_STORE_ID, "data", 1), entry(vet.LAST_VISIT_ID, "data", None)]
-    buttons = [SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY]
+    inputs += [entry(vet.VIEW_ID, "value", "list")] + [entry(button, "n_clicks", None) for button in (CAL_PREV, CAL_TODAY, CAL_NEXT)]
+    inputs += [entry(vet.DAY_STORE_ID, "data", None)]
+    states = [entry(vet.PAGE_STORE_ID, "data", 1), entry(vet.LAST_VISIT_ID, "data", None), entry(vet.CAL_MONTH_ID, "data", None)]
+    buttons = [SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY, CAL_PREV, CAL_TODAY, CAL_NEXT]
 
     # The renderer lists every inserted button in changedPropIds, each with n_clicks=None; any of them can come first.
     for first in buttons:
@@ -1167,8 +1739,9 @@ def test_the_notice_hides_itself_when_there_is_nothing_new() -> None:
 
 
 def _callback_ids(cb: dict) -> set[str]:
+    """The ids a callback touches; a pattern (``ALL``) is not one: it matches as many components as the page holds, none included."""
     outputs = cb["output"][2:-2].split("...") if cb["output"].startswith("..") else [cb["output"]]
-    return {spec["id"] for spec in [*cb["inputs"], *cb["state"]]} | {part.rsplit(".", 1)[0] for part in outputs}
+    return {spec["id"] for spec in [*cb["inputs"], *cb["state"]] if not str(spec["id"]).startswith("{")} | {part.rsplit(".", 1)[0] for part in outputs}
 
 
 def _served_ids(app: dash.Dash) -> list[str]:
@@ -1205,19 +1778,46 @@ def test_one_callback_per_output_and_none_at_loading() -> None:
     app = _app()
     outputs = [output for cb in app._callback_list for output in (cb["output"][2:-2].split("...") if cb["output"].startswith("..") else [cb["output"]])]
 
-    assert len(app._callback_list) == 2
-    assert len(outputs) == len(set(outputs)) == 27  # 24 of the controller and 3 of the notice
+    assert len(app._callback_list) == 3  # the controller, the notice, the star
+    assert len(outputs) == len(set(outputs)) == 37  # 33 of the controller, 3 of the notice, 1 of the star
     assert all(cb["prevent_initial_call"] for cb in app._callback_list)
+
+
+def test_the_controller_reads_its_arguments_in_the_order_the_renderer_sends_them() -> None:
+    """Dash hands the arguments positionally: every Input, then every State, each list in the order of the decorator.
+    A parameter out of its place reads the value of another one, and nothing says so until a filter misbehaves."""
+    app = _app()
+    cb = find(app, f"{vet.RESULTS_ID}.children")
+    names = list(inspect.signature(app.callback_map[cb["output"]]["callback"]).parameters)
+
+    assert names == [
+        "search", "search_clear", "period", "date_from", "date_to", "category", "zone", "source", "free", "only_new", "ongoing", "sort_by", "show_permanent", "prefs", "per_page",
+        "prev_clicks", "next_clicks", "clear_clicks", "show_all_clicks", "today_clicks", "chosen_view", "cal_prev", "cal_today", "cal_next", "day_picked",  # the Inputs
+        "current_page", "last_visit", "month_stored",  # the States
+    ]
+    assert len(names) == len(cb["inputs"]) + len(cb["state"])
+
+
+def test_no_input_of_the_callbacks_is_a_pattern() -> None:
+    """The renderer refuses a pattern Input that matches nothing in the page, and the callback then never runs.
+
+    The day buttons of the calendar exist in the calendar view only: as a pattern Input they silenced the
+    whole controller in the list view, with a ReferenceError in the console at every click. The script
+    hands the day over through a store instead (T-219)."""
+    for cb in _app()._callback_list:
+        for spec in [*cb["inputs"], *cb["state"]]:
+            assert not str(spec["id"]).startswith("{"), spec
 
 
 def test_the_script_and_the_tab_share_the_same_names() -> None:
     script = JS_PATH.read_text(encoding="utf-8")
 
-    for name in (vet.NEW_BOX_ID, vet.LAST_VISIT_ID, vet.MARK_SEEN_ID, vet.PREFS_ID, vet.SHOW_PERMANENT_ID, vet.PER_PAGE_ID):
+    for name in (vet.NEW_BOX_ID, vet.LAST_VISIT_ID, vet.MARK_SEEN_ID, vet.PREFS_ID, vet.SHOW_PERMANENT_ID, vet.PER_PAGE_ID, vet.VIEW_ID, vet.DAY_STORE_ID):
         assert f'"{name}"' in script, name
     assert '"wt_valencia_last_visit"' in script  # where the browser keeps the previous visit
-    assert '"wt_valencia_prefs"' in script and "show_permanent" in script and "per_page" in script  # and what the user chose for the tab
+    assert '"wt_valencia_prefs"' in script and "show_permanent" in script and "per_page" in script and "view" in script  # and what the user chose for the tab
     assert "data-valencia-detected" in script  # the attribute the rows carry
+    assert "data-day" in script and "dayPicks" in script  # the attribute a day of the calendar carries, and the count that makes a repeat a change
     assert "set_props" in script and "stamp" in script  # how the stamp reaches the server
     assert "NUEVO" in script
     assert "data-wt-open-tab" in script and '"dashboard-tabs"' in script  # how a link opens the tab (the Digest block)

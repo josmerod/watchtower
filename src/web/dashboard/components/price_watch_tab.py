@@ -376,16 +376,13 @@ def _empty_state() -> dbc.Alert:
     )
 
 
-def _pager(page: int, total_pages: int, showing: int, total: int) -> Any:
+def _pager(page: int, total_pages: int, showing: int, total: int) -> html.Div:
     """The shared Anterior / Siguiente bar: ``Mostrando N de M · Página X de Y``.
 
     The bar is always built — the callback listens to both its buttons, and Dash never runs a callback whose Input
-    is not in the page; the container hides it while everything fits on one page (``_pager_container``). On a phone
-    the bar breaks into lines instead of breaking the words inside its buttons.
+    is not in the page; the container hides it while everything fits on one page (``_pager_container``).
     """
-    bar: Any = pagination_controls("price-watch", page, total_pages, showing, total, id_prefix="price-watch")  # Any: the stubs do not know ``style``
-    bar.style = {"flexWrap": "wrap", "rowGap": "0.25rem", "whiteSpace": "nowrap"}
-    return bar
+    return pagination_controls("price-watch", page, total_pages, showing, total, id_prefix="price-watch")
 
 
 def _pager_container(bar: Any, total_pages: int) -> html.Div:

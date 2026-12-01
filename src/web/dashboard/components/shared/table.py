@@ -169,6 +169,9 @@ def pagination_controls(
         label: Text shown instead of the "Mostrando …" line (e.g. while loading).
 
     With ``label``, ``page=0`` and ``total_pages=0`` give two disabled buttons.
+
+    On a phone the bar breaks into lines (``flex-wrap``) instead of breaking the words inside its buttons
+    (``white-space: nowrap``); at 390 px each button took two lines before T-252.
     """
     if id_prefix:
         prev_id: dict[str, Any] | str = f"{id_prefix}-prev"
@@ -198,4 +201,5 @@ def pagination_controls(
             ),
         ],
         className="d-flex align-items-center mb-2",
+        style={"flexWrap": "wrap", "rowGap": "0.25rem", "whiteSpace": "nowrap"},
     )
