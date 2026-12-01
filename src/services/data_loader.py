@@ -262,7 +262,8 @@ GAMES_SOURCES_CONFIG = {
 # --- Skills & MCPs (T-141, 2026-12-01) ---
 # The rankings of the Skills & MCPs tab: one subtab per source, one key per file. skills.sh and Linkly have a
 # ranking per period, which their subtabs switch between with buttons. Every ETL rewrites its file on each cycle
-# as long as the source answers (none needs a key), and keeps the last good file when it does not.
+# as long as the source answers (none needs a key), and keeps the last good file when it does not. Linkly
+# publishes under CC BY 4.0: its two lists carry the credit the tab shows next to their rows.
 SKILLS_MCP_SOURCES_CONFIG = {
     "skills_sh_trending": {
         "path": get_data_path("skills_mcp", "skills_sh_trending_latest.json"),
@@ -279,10 +280,18 @@ SKILLS_MCP_SOURCES_CONFIG = {
     "linkly_best_skills": {
         "path": get_data_path("skills_mcp", "linkly_best_skills_latest.json"),
         "name": "Linkly Best 100 skills",
+        "credit": "Best Skills by Linkly AI",
+        "credit_url": "https://github.com/LinklyAI/best-skills",
+        "license": "CC BY 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
     },
     "linkly_top_repos": {
         "path": get_data_path("skills_mcp", "linkly_top_repos_latest.json"),
         "name": "Linkly Top skill repositories",
+        "credit": "Best Skills by Linkly AI",
+        "credit_url": "https://github.com/LinklyAI/best-skills",
+        "license": "CC BY 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
     },
     "smithery_servers": {
         "path": get_data_path("skills_mcp", "smithery_servers_latest.json"),

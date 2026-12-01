@@ -28,6 +28,8 @@ RENDERERS = [
     ("arxiv_research_tab", "render_arxiv_research_tab", []),
     ("benchmarks_tab", "render_benchmarks_tab", []),
     ("tech_radar_tab", "render_tech_radar_tab", ["tech-radar-plot"]),
+    # T-141: the rankings of skills.sh, Linkly, Smithery, mcp.so, the GitHub MCP registry and artifacta, built when a subtab is opened
+    ("skills_mcp_tab", "render_skills_mcp_tab", ["skills-mcp-source-tabs", "Skills & MCPs"]),
     ("markets_tab", "render_markets_tab", ["markets-portfolio-toggle", "markets-portfolio-table"]),
     ("security_tab", "render_security_tab", []),
     ("games_tab", "render_games_tab", ["games-sub-tabs"]),
