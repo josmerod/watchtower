@@ -58,6 +58,7 @@ ALWAYS run Python through **uv** so the locked environment is used.
   ruff. Do not reintroduce black or flake8.
 - Docstrings are Google-style by convention; the `D` rules are not enabled yet.
 - Type hints for **Python 3.11+**, modern syntax (`list[...]`, `X | None`).
+- **Logging:** a module takes its own logger one way: `logger = get_logger(__name__)` from `src/utils/logging`, at module level. The first `get_logger` call in a process configures the root logger (level, stdout, rotating `logs/watchtower.log`), and a plain `logging.getLogger(...)` never does: without a `get_logger` call earlier in the process the records go to stderr alone and never to the file. `logging.getLogger(...)` is for loggers a module does not own and only tunes, such as the root logger or a library's (`urllib3`).
 - Resolve paths with `src.utils.file_system.get_project_root()` — never hardcode
   absolute paths.
 - Dependencies: runtime in `[project.dependencies]`, dev tools in
@@ -244,7 +245,12 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   and does not block commits, but `uv run mypy src` is clean today. Keep it
   clean.
 - Never commit secrets. `.secrets.baseline` is the detect-secrets allowlist;
-  real credentials come from env vars or `.env` (gitignored).
+  real credentials come from env vars or `.env` (gitignored). When
+  detect-secrets flags a line that is not a secret, change the line first (the
+  name in lower case, `Apartamentos` instead of `APARTAMENTOS`); only if the
+  text cannot change, end it with `# pragma: allowlist secret` and say what it
+  is. Never widen the hook: its options skip whole lines by pattern, whole
+  files, whole secrets or a whole detector.
 
 ## Working with this repo (agent good practices)
 

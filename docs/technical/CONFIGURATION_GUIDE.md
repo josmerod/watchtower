@@ -85,10 +85,10 @@ The seven top-level fields of `Settings`:
 | `environment` | `development` (one of `development`, `testing`, `staging`, `production`) | `WATCHTOWER_ENVIRONMENT` | nothing yet |
 | `debug` | `False` | `WATCHTOWER_DEBUG` | nothing yet |
 | `project_root` | detected (see above) | `WATCHTOWER_PROJECT_ROOT` | `BaseETL` (`src/etl/base.py:209`) |
-| `data_dir` | `"data"` | `WATCHTOWER_DATA_DIR` | `Settings.create_directories()` only |
-| `logs_dir` | `"logs"` | `WATCHTOWER_LOGS_DIR` | `Settings.create_directories()` only |
+| `data_dir` | `"data"` | `WATCHTOWER_DATA_DIR` | the validator of `Settings` only, which makes it absolute |
+| `logs_dir` | `"logs"` | `WATCHTOWER_LOGS_DIR` | the validator of `Settings` only, which makes it absolute; the standalone self-test of `src/utils/backup_utils.py` |
 
-`create_directories()` creates `data_dir`, `logs_dir` and `logging.file_path`, and `setup_logging` calls it (`src/utils/logging.py:90`): a fresh checkout gets its `data/` and `logs/` the first time a logger is configured.
+Loading the settings creates nothing (T-207): `data/` and `logs/` appear when something first writes into them. `BaseETL` makes its own folders under `get_project_root() / "data" / <name>`, the file handler of the log makes the folder of `logging.file_path` when the first record is written (`src/utils/logging.py`, `delay=True`), and the helpers of `src/utils/file_system.py` make the parent of every file they write. Two root scripts name `logs` without reading any setting: `run_all_etl_orchestrator.py` and `run_backup.py`.
 
 Two things the names do not say:
 
