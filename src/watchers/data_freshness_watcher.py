@@ -172,6 +172,19 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Valencia events (Valencia Events tab, T-143), on the same rule: the thirteen agendas list new
     # events every day. A run in which no source gives an event fails and leaves the file as it was.
     {"key": "valencia_events", "label": "Valencia events (Valencia Events tab)", "path": "valencia_events/valencia_events.json", "warn_hours": 26, "critical_hours": 168, "content_date": "first_detected_at"},
+    # XTeink firmware releases (Knowledge Garden, T-133). The ETL rewrites its file on every run and fails as a whole
+    # when one of its three sources is refused, so the age of the file says whether it ran; the age of its newest
+    # release says whether the firmwares publish. A few times a month between them: a month without one is stale.
+    {
+        "key": "xteink_firmware",
+        "label": "XTeink firmware releases",
+        "path": "xteink/xteink_firmware_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 720,
+        "content_critical_hours": 2160,
+    },
 ]
 
 

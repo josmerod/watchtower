@@ -58,6 +58,7 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_valencia_local.py",  # 20minutos CV, Metro Valencia
     # Reddit
     "src/etl/news/reddit_unified_etl.py",
+    "src/etl/news/xteink_firmware_etl.py",  # Duet, VCodex and BookFusion Ink releases — Knowledge Garden "XTeink" subtab (T-133)
     # Deals
     "src/etl/deals/lifetimo_etl.py",
     # Goldigging

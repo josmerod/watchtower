@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/franssjz/cpr-vcodex/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/franssjz/cpr-vcodex/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/franssjz/cpr-vcodex/releases.atom"/>
+  <title>Release notes from cpr-vcodex</title>
+  <updated>2026-10-23T12:57:41Z</updated>
+<entry>
+    <id>tag:github.com,2008:Repository/1194384406/1.6.5.7-cpr-vcodex</id>
+    <updated>2026-10-23T13:36:01Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/franssjz/cpr-vcodex/releases/tag/1.6.5.7-cpr-vcodex"/>
+    <title>1.6.5.7-cpr-vcodex</title>
+    <content type="html">&lt;h2&gt;Changes&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;Add optional Stable Page Numbers (EPUB) using CrossInk/Inky x-locations metadata: a fixed whole-book reference total with an approximate current page and safe chapter-page fallback (&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5365887538&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/franssjz/cpr-vcodex/issues/207&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/franssjz/cpr-vcodex/issues/207/hovercard&quot; href=&quot;https://github.com/franssjz/cpr-vcodex/issues/207&quot;&gt;#207&lt;/a&gt;). Enable under Reader &amp;gt; Customise Status Bar; metadata generation is not included.&lt;/li&gt;
+&lt;li&gt;Add Controls &amp;gt; Long Power Button Press &amp;gt; Reading Stats. Back resumes the book; statistics visits do not count as reading time. Sleep remains the default (&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5365887538&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/franssjz/cpr-vcodex/issues/207&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/franssjz/cpr-vcodex/issues/207/hovercard&quot; href=&quot;https://github.com/franssjz/cpr-vcodex/issues/207&quot;&gt;#207&lt;/a&gt;).&lt;/li&gt;
+&lt;/ul&gt;</content>
+    <author>
+      <name>franssjz</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/84913143?s=60&amp;v=4"/>
+  </entry>
+<entry>
+    <id>tag:github.com,2008:Repository/1194384406/1.6.5.6-cpr-vcodex</id>
+    <updated>2026-10-17T22:20:10Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/franssjz/cpr-vcodex/releases/tag/1.6.5.6-cpr-vcodex"/>
+    <title>1.6.5.6-cpr-vcodex</title>
+    <content type="html">&lt;h2&gt;Changes&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;Reduce OPDS catalog memory pressure by saving each feed temporarily to SD and closing HTTP/TLS before parsing it (&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5886982931&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/franssjz/cpr-vcodex/issues/228&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/franssjz/cpr-vcodex/issues/228/hovercard&quot; href=&quot;https://github.com/franssjz/cpr-vcodex/issues/228&quot;&gt;#228&lt;/a&gt;), adapting CrossInk&#39;s phase-separation approach.&lt;/li&gt;
+&lt;li&gt;Release reader-font caches before fetching, clear the old catalog on every retry, and remove temporary files and partial entries after failures. Report parser allocation failures as memory errors.&lt;/li&gt;
+&lt;/ul&gt;</content>
+    <author>
+      <name>github-actions[bot]</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/in/15368?s=60&amp;v=4"/>
+  </entry>
+<entry>
+    <id>tag:github.com,2008:Repository/1194384406/1.6.5.5-cpr-vcodex</id>
+    <updated>2026-10-17T10:13:35Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/franssjz/cpr-vcodex/releases/tag/1.6.5.5-cpr-vcodex"/>
+    <title>1.6.5.5-cpr-vcodex</title>
+    <content type="html">&lt;h2&gt;Changes&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;Fix highlight activation stopping at an old page hint while chapter pagination is incomplete (&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5858285533&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/franssjz/cpr-vcodex/issues/227&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/franssjz/cpr-vcodex/issues/227/hovercard&quot; href=&quot;https://github.com/franssjz/cpr-vcodex/issues/227&quot;&gt;#227&lt;/a&gt;), using one bounded extension of the active paginator to verify the nearby recovery window.&lt;/li&gt;
+&lt;li&gt;Restore verified shading when resuming a page whose saved anchor now points to an earlier page. Preserve the reading position and original bookmarks.bin; existing highlights do not need to be recreated.&lt;/li&gt;
+&lt;/ul&gt;</content>
+    <author>
+      <name>github-actions[bot]</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/in/15368?s=60&amp;v=4"/>
+  </entry>
+</feed>
