@@ -58,7 +58,7 @@ The orchestrator runs the 123 entries of `ETL_SCRIPTS` (120 ETLs, 2 watchers, 1 
 
 ## Testing
 
-- 199 test files under `Tests/`, 79 of them in `Tests/unit/`. The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
+- 200 test files under `Tests/`, 79 of them in `Tests/unit/`. The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
 - `uv run pytest` runs everything; `uv run pytest --cov=src --cov-report=html` adds coverage.
 - The only registered markers are `e2e` and `slow`, and `--strict-markers` is on, so any other marker fails.
 - Unit tests must not call real services: use fixtures and stubs.
