@@ -328,12 +328,46 @@ EXPANDED_SOURCES_CONFIG = {
     },
 }
 
-# --- Spanish Public Aid ---
+# --- Spanish Public Aid (T-142) ---
+# One file per portal, written by one ETL of src/etl/spanish_public_aid/. Every record carries its
+# "territory" (see AidTerritory) and its "source_name"; "name" here labels the file for the API.
+# The dashboard tab, /api/v1/spanish-aid and the freshness watcher all read this registry's files.
 
 SPANISH_AID_SOURCES_CONFIG = {
-    "public_aid": {
-        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_latest.json"),
-        "name": "Spanish Public Aid",
+    "espana_convocatorias": {
+        "path": get_data_path("spanish_public_aid", "output", "bdns_convocatorias_latest.json"),
+        "name": "BDNS · Convocatorias de la Administración del Estado",
+        "territory": "espana",
+    },
+    "espana_concesiones": {
+        "path": get_data_path("spanish_public_aid", "output", "bdns_concesiones_latest.json"),
+        "name": "BDNS · Subvenciones concedidas por la Administración del Estado",
+        "territory": "espana",
+    },
+    "gva_oberta": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_comunidad_valenciana_latest.json"),
+        "name": "GVA Oberta · Subvenciones concedidas",
+        "territory": "comunidad_valenciana",
+    },
+    "labora": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_labora_latest.json"),
+        "name": "LABORA · Ayudas de fomento del empleo",
+        "territory": "comunidad_valenciana",
+    },
+    "valencia": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_valencia_latest.json"),
+        "name": "Ajuntament de València · Subvenciones",
+        "territory": "valencia",
+    },
+    "godella": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_godella_latest.json"),
+        "name": "Ajuntament de Godella · Subvenciones",
+        "territory": "godella",
+    },
+    "burjassot": {
+        "path": get_data_path("spanish_public_aid", "output", "spanish_public_aid_burjassot_latest.json"),
+        "name": "Ajuntament de Burjassot · Subvenciones (BDNS)",
+        "territory": "burjassot",
     },
 }
 

@@ -1,0 +1,93 @@
+{
+  "content": [
+    {
+      "id": 158009674,
+      "codConcesion": "SB158009674",
+      "fechaConcesion": "2026-10-19",
+      "beneficiario": "B98707979 GRUPO A RIURE S.L.U",
+      "instrumento": "SUBVENCIÓN y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN ",
+      "importe": 623.54,
+      "ayudaEquivalente": 623.54,
+      "urlBR": "https://sede.burjassot.org/sta/docs/GetDocumentServlet?CUD=15254054356507635335&HASH_CUD=ed2d37c653f69ac51249542d5813314220bdaa67&APP_CODE=STA",
+      "tieneProyecto": false,
+      "numeroConvocatoria": "904647",
+      "idConvocatoria": 1106208,
+      "convocatoria": "Premis a l'ús del valencià en el comerç local 2026",
+      "descripcionCooficial": null,
+      "nivel1": "LOCAL",
+      "nivel2": "BURJASSOT",
+      "nivel3": "AYUNTAMIENTO DE BURJASSOT",
+      "codigoInvente": null,
+      "idPersona": 11301252,
+      "fechaAlta": "2026-10-19"
+    },
+    {
+      "id": 158009673,
+      "codConcesion": "SB158009673",
+      "fechaConcesion": "2026-10-19",
+      "beneficiario": "***3618** JUAN RAMÓN GARCÍA SANZ",
+      "instrumento": "SUBVENCIÓN y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN ",
+      "importe": 478.83,
+      "ayudaEquivalente": 478.83,
+      "urlBR": "https://sede.burjassot.org/sta/docs/GetDocumentServlet?CUD=15254054356507635335&HASH_CUD=ed2d37c653f69ac51249542d5813314220bdaa67&APP_CODE=STA",
+      "tieneProyecto": false,
+      "numeroConvocatoria": "904647",
+      "idConvocatoria": 1106208,
+      "convocatoria": "Premis a l'ús del valencià en el comerç local 2026",
+      "descripcionCooficial": null,
+      "nivel1": "LOCAL",
+      "nivel2": "BURJASSOT",
+      "nivel3": "AYUNTAMIENTO DE BURJASSOT",
+      "codigoInvente": null,
+      "idPersona": 7293568,
+      "fechaAlta": "2026-10-19"
+    },
+    {
+      "id": 158009672,
+      "codConcesion": "SB158009672",
+      "fechaConcesion": "2026-10-19",
+      "beneficiario": "***5230** ANGEL ALVAREZ MAZA",
+      "instrumento": "SUBVENCIÓN y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN ",
+      "importe": 922.08,
+      "ayudaEquivalente": 922.08,
+      "urlBR": "https://sede.burjassot.org/sta/docs/GetDocumentServlet?CUD=15254054356507635335&HASH_CUD=ed2d37c653f69ac51249542d5813314220bdaa67&APP_CODE=STA",
+      "tieneProyecto": false,
+      "numeroConvocatoria": "904647",
+      "idConvocatoria": 1106208,
+      "convocatoria": "Premis a l'ús del valencià en el comerç local 2026",
+      "descripcionCooficial": null,
+      "nivel1": "LOCAL",
+      "nivel2": "BURJASSOT",
+      "nivel3": "AYUNTAMIENTO DE BURJASSOT",
+      "codigoInvente": null,
+      "idPersona": 9974512,
+      "fechaAlta": "2026-10-19"
+    }
+  ],
+  "pageable": {
+    "sort": {
+      "sorted": true,
+      "unsorted": false,
+      "empty": false
+    },
+    "pageNumber": 1,
+    "pageSize": 3,
+    "offset": 3,
+    "unpaged": false,
+    "paged": true
+  },
+  "last": false,
+  "totalElements": 2001,
+  "totalPages": 667,
+  "sort": {
+    "sorted": true,
+    "unsorted": false,
+    "empty": false
+  },
+  "first": false,
+  "numberOfElements": 3,
+  "size": 3,
+  "number": 1,
+  "empty": false,
+  "advertencia": "La reutilización de los datos del Sistema Nacional de Publicidad de Subvenciones y Ayudas Públicas está sujeta a una serie de restricciones y consideraciones legales."
+}

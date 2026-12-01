@@ -1,0 +1,90 @@
+{
+  "content": [
+    {
+      "id": 1147198,
+      "mrr": false,
+      "numeroConvocatoria": "945637",
+      "descripcion": "CONVENIO DE COLABORACIÓN ENTRE FUNDACIÓN POR LA JUSTICIA DE LA COMUNITAT VALENCIANA Y EL AYUNTAMIENTO DE VALÈNCIA PARA DESARROLLAR EL PROYECTO HUMANS FEST, FESTIVAL INTERNACIONAL DE CINEMA I DRETS HUMANS DE VALÈNCIA",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "LOCAL",
+      "nivel2": "VALENCIA",
+      "nivel3": "AYUNTAMIENTO DE VALENCIA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147197,
+      "mrr": false,
+      "numeroConvocatoria": "945636",
+      "descripcion": "CONVENIO DE COLABORACIÓN ENTRE FUNDACIÓN POR LA JUSTICIA DE LA COMUNITAT VALENCIANA Y EL AYUNTAMIENTO DE VALÈNCIA PARA DESARROLLAR EL PROYECTO HUMANS FEST, FESTIVAL INTERNACIONAL DE CINEMA I DRETS HUMANS DE VALÈNCIA",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "LOCAL",
+      "nivel2": "VALENCIA",
+      "nivel3": "AYUNTAMIENTO DE VALENCIA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147196,
+      "mrr": false,
+      "numeroConvocatoria": "945635",
+      "descripcion": "CONVENIO DE COLABORACIÓN ENTRE FUNDACIÓN POR LA JUSTICIA DE LA COMUNITAT VALENCIANA Y EL AYUNTAMIENTO DE VALÈNCIA PARA DESARROLLAR EL PROYECTO HUMANS FEST, FESTIVAL INTERNACIONAL DE CINEMA I DRETS HUMANS DE VALÈNCIA",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "LOCAL",
+      "nivel2": "VALENCIA",
+      "nivel3": "AYUNTAMIENTO DE VALENCIA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147195,
+      "mrr": false,
+      "numeroConvocatoria": "945634",
+      "descripcion": "CONVENIO DE COLABORACIÓN ENTRE FUNDACIÓN POR LA JUSTICIA DE LA COMUNITAT VALENCIANA Y EL AYUNTAMIENTO DE VALÈNCIA PARA DESARROLLAR EL PROYECTO HUMANS FEST, FESTIVAL INTERNACIONAL DE CINEMA I DRETS HUMANS DE VALÈNCIA",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "LOCAL",
+      "nivel2": "VALENCIA",
+      "nivel3": "AYUNTAMIENTO DE VALENCIA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147193,
+      "mrr": false,
+      "numeroConvocatoria": "945632",
+      "descripcion": "CONVENIO DE COLABORACIÓN ENTRE FUNDACIÓN POR LA JUSTICIA DE LA COMUNITAT VALENCIANA Y EL AYUNTAMIENTO DE VALÈNCIA PARA DESARROLLAR EL PROYECTO HUMANS FEST, FESTIVAL INTERNACIONAL DE CINEMA I DRETS HUMANS DE VALÈNCIA",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "LOCAL",
+      "nivel2": "VALENCIA",
+      "nivel3": "AYUNTAMIENTO DE VALENCIA",
+      "codigoInvente": null
+    }
+  ],
+  "pageable": {
+    "sort": {
+      "sorted": true,
+      "unsorted": false,
+      "empty": false
+    },
+    "pageNumber": 0,
+    "pageSize": 50,
+    "offset": 0,
+    "unpaged": false,
+    "paged": true
+  },
+  "last": false,
+  "totalElements": 2282,
+  "totalPages": 46,
+  "sort": {
+    "sorted": true,
+    "unsorted": false,
+    "empty": false
+  },
+  "first": true,
+  "numberOfElements": 5,
+  "size": 50,
+  "number": 0,
+  "empty": false,
+  "advertencia": "La reutilización de los datos del Sistema Nacional de Publicidad de Subvenciones y Ayudas Públicas está sujeta a una serie de restricciones y consideraciones legales."
+}

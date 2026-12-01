@@ -1,0 +1,102 @@
+{
+  "content": [
+    {
+      "id": 1147192,
+      "mrr": false,
+      "numeroConvocatoria": "945631",
+      "descripcion": "Resolución la presidenta del Instituto de las Mujeres, por la que se concede la subvención nominativa prevista en el RD 565/2026, de 8\nde julio, a favor de la Fundación EOI, F.S.P.  (Escuela de Organización Industrial)",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "ESTADO",
+      "nivel2": "MINISTERIO DE IGUALDAD",
+      "nivel3": "INSTITUTO DE LAS MUJERES",
+      "codigoInvente": "INV00003697"
+    },
+    {
+      "id": 1147176,
+      "mrr": false,
+      "numeroConvocatoria": "945615",
+      "descripcion": "SUB NOMINATIVA.CONVENIO ENTRE EL MIVAU Y EL AYUN DE MOGUER. RD 765/2026, EN MATERIA DE VIV PARA LA CONSECUCIÓN DE LOS OBJETIVOS DE LA LINEA 13.4 DEL MARCO DE ACTUACIONES PARA EL DESARROLLO TERRIT SOSTEN DEL AREA DE INFLUENCIA DEL ESPACIO NATURAL DE DOÑA",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "ESTADO",
+      "nivel2": "MINISTERIO DE VIVIENDA Y AGENDA URBANA",
+      "nivel3": "SUBSECRETARÍA DE VIVIENDA Y AGENDA URBANA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147172,
+      "mrr": false,
+      "numeroConvocatoria": "945611",
+      "descripcion": "Resolución la presidenta del Instituto de las Mujeres, por la que se concede la subvención nominativa prevista en el RD 565/2026, de 8\nde julio, a favor de Cooperativas Agro-alimentarias de España",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "ESTADO",
+      "nivel2": "MINISTERIO DE IGUALDAD",
+      "nivel3": "INSTITUTO DE LAS MUJERES",
+      "codigoInvente": "INV00003697"
+    },
+    {
+      "id": 1147166,
+      "mrr": false,
+      "numeroConvocatoria": "945605",
+      "descripcion": "Resolución la presidenta del Instituto de las Mujeres, por la que se concede la subvención nominativa prevista en el RD 565/2026, de 8\nde julio, a favor de la Fundación Secretariado Gitano para el desarrollo del programa SARA",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "ESTADO",
+      "nivel2": "MINISTERIO DE IGUALDAD",
+      "nivel3": "INSTITUTO DE LAS MUJERES",
+      "codigoInvente": "INV00003697"
+    },
+    {
+      "id": 1147159,
+      "mrr": false,
+      "numeroConvocatoria": "945598",
+      "descripcion": "Resolución de 26/11/2026 del SEPE en Melilla, por la que se aprueba la concesión, en régimen de concesión directa, por trámite anticipado, de subvenciones públicas dentro del programa de fomento del empleo autónomo para el ejercicio 2027 en Melilla.",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "ESTADO",
+      "nivel2": "MINISTERIO DE TRABAJO Y ECONOMÍA SOCIAL",
+      "nivel3": "DIRECCIÓN PROVINCIAL DEL SEPE DE MELILLA",
+      "codigoInvente": null
+    },
+    {
+      "id": 1147158,
+      "mrr": false,
+      "numeroConvocatoria": "945597",
+      "descripcion": "RESOLUCIÓN DE LA SEMA POR LA QUE SE CONCEDE POR CONCESIÓN DIRECTA SUBVENCIÓN A LOS AYUNTAMIENTOS DE LOS MUNICIPIOS AFECTADOS POR LA DANA DE 29 OCTUBRE DEL 2024 ASOCIADOS A ARPSI PARA EL DESARROLLO DE ACTUACIONES DE ADAPTACIÓN AL RIESGO DE INUNDACIÓN",
+      "descripcionLeng": null,
+      "fechaRecepcion": "2026-11-30",
+      "nivel1": "ESTADO",
+      "nivel2": "MINISTERIO PARA LA TRANSICIÓN ECOLÓGICA Y EL RETO DEMOGRÁFICO",
+      "nivel3": "DIRECCIÓN GENERAL DEL AGUA",
+      "codigoInvente": null
+    }
+  ],
+  "pageable": {
+    "sort": {
+      "sorted": true,
+      "unsorted": false,
+      "empty": false
+    },
+    "pageNumber": 0,
+    "pageSize": 50,
+    "offset": 0,
+    "unpaged": false,
+    "paged": true
+  },
+  "last": false,
+  "totalElements": 62951,
+  "totalPages": 1260,
+  "sort": {
+    "sorted": true,
+    "unsorted": false,
+    "empty": false
+  },
+  "first": true,
+  "numberOfElements": 6,
+  "size": 50,
+  "number": 0,
+  "empty": false,
+  "advertencia": "La reutilización de los datos del Sistema Nacional de Publicidad de Subvenciones y Ayudas Públicas está sujeta a una serie de restricciones y consideraciones legales."
+}

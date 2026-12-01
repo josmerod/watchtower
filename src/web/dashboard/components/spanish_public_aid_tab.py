@@ -1,1129 +1,663 @@
-"""Spanish Public Aid Dashboard Component."""
+"""The «Ayudas Públicas» tab (T-142, T-216): the calls and the granted subsidies the public portals publish.
+
+The tab reads the files ``SPANISH_AID_SOURCES_CONFIG`` registers under ``data/spanish_public_aid/output/`` — one
+per portal (España: calls and grants, GVA Oberta, LABORA, València, Godella, Burjassot), each written by its own
+ETL and shaped as ``{"metadata": {...}, "items": [PortalAidModel...]}``. Every record says its territory
+(``AidTerritory``) and its kind (``AidKind``), so one table serves every portal: it is narrowed by territory,
+kind, source, "solo convocatorias abiertas" and a search term, and every change goes through one controller
+callback. BDNS data is reused under its legal notice: the attribution it asks for is shown at the foot.
+The labels are in Spanish.
+"""
 
 import logging
-from datetime import datetime
+import unicodedata
+from collections import Counter
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import dash
 import dash_bootstrap_components as dbc
-import plotly.express as px
-import plotly.graph_objects as go
-from dash import Input, Output, dcc, html
+from dash import Dash, Input, Output, State, dcc, html
+from dash.exceptions import PreventUpdate
 
-# dash_table's package __init__ is untyped ("# type: ignore"); the concrete
-# module carries the real stubs, so import DataTable from there.
-from dash.dash_table.DataTable import DataTable
-
-# Import repository pattern (NEW)
+from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
 from src.repositories import BaseRepository
-from src.web.dashboard.components.shared.icons import icon
-
-# Import shared utilities
-from src.web.dashboard.utils import DARK_FIGURE, get_data_path, parse_date_universal
+from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
+from src.web.dashboard.components.shared.health import source_health_dots
+from src.web.dashboard.components.shared.table import paginate, pagination_controls, render_items_table
+from src.web.dashboard.search_utils import create_search_input
 
 logger = logging.getLogger(__name__)
 
-# --- Data Loading ---
+# What the ETLs of src/etl/spanish_public_aid/ write, by source key: the same registry /api/v1/spanish-aid reads.
+AID_FILES: dict[str, dict[str, Any]] = {key: {"path": Path(config["path"]), "name": config["name"], "territory": config["territory"]} for key, config in SPANISH_AID_SOURCES_CONFIG.items()}
+
+CALL, GRANT = AidKind.CALL.value, AidKind.GRANT.value
+
+# Ids of the tab. They are global in the page, so they carry the tab slug.
+SEARCH_ID = "spanish-aid-search"
+SEARCH_CLEAR_ID = f"{SEARCH_ID}-clear"
+TERRITORY_ID = "spanish-aid-territory"
+KIND_ID = "spanish-aid-kind"
+SOURCE_ID = "spanish-aid-source"
+OPEN_ID = "spanish-aid-open"
+PER_PAGE_ID = "spanish-aid-per-page"
+CLEAR_ID = "spanish-aid-clear"
+REFRESH_ID = "spanish-aid-refresh"
+RESULTS_ID = "spanish-aid-results"
+CONTROLS_ID = "spanish-aid-controls"  # the cards and the filters: hidden, never dropped, while there is no record
+PAGER_ID = "spanish-aid-pager"
+PREV_ID, NEXT_ID = "spanish-aid-prev", "spanish-aid-next"
+PAGE_STORE_ID = "spanish-aid-page"
+
+ALL = "all"
+OPEN_VALUE = "open"
+TERRITORY_ORDER = list(AidTerritory)  # Burjassot, València, Godella, Comunitat Valenciana, España: local to state
+KIND_OPTIONS = [{"label": "Todas", "value": ALL}, {"label": "Convocatorias", "value": CALL}, {"label": "Subvenciones concedidas", "value": GRANT}]
+PER_PAGE_OPTIONS = (25, 50, 100)
+DEFAULT_PER_PAGE = 25
+# The search box sends its value once the user pauses for this many milliseconds.
+DEBOUNCE_MS = 400
+STATUS_LIMIT = 28
+# How BDNS names the instruments of a grant, shortened for a badge.
+_INSTRUMENTS = {
+    "Subvención y entrega dineraria sin contraprestación": "Subvención",
+    "Concurrencia": "Concurrencia competitiva",
+    "Directa": "Concesión directa",
+}
+
+# The filters as the tab opens.
+DEFAULT_CONTROLS: dict[str, Any] = {SEARCH_ID: "", TERRITORY_ID: ALL, KIND_ID: ALL, SOURCE_ID: ALL, OPEN_ID: []}
 
 
-# NEW: Repository-based loading (SOLID Pattern)
-class SpanishAidRepository(BaseRepository[list[dict[str, Any]]]):
-    """Repository for Spanish public aid data."""
-
-    def __init__(self):
-        """Initialize Spanish aid repository."""
-        data_path = get_data_path("spanish_public_aid", "output", "spanish_public_aid_latest.json")
-        super().__init__(
-            data_path=Path(data_path),
-            cache_ttl_seconds=3600,  # 1 hour cache
-            enable_cache=True,
-        )
-
-    def transform_data(self, raw_data: Any) -> list[dict[str, Any]]:
-        """Transform JSON data into list of aid items.
-
-        Args:
-            raw_data: Raw JSON data
-
-        Returns:
-            List of aid item dictionaries
-        """
-        if isinstance(raw_data, list):
-            return raw_data
-        elif isinstance(raw_data, dict):
-            return [raw_data]
-        else:
-            return []
+# --- Data loading ------------------------------------------------------------------------------------
 
 
-class SpanishAidStatsRepository(BaseRepository[dict[str, Any]]):
-    """Repository for Spanish public aid statistics data."""
+def _as_record(item: dict[str, Any], territory: str) -> dict[str, Any] | None:
+    """A row of the tab from a file item; None for anything that is not an aid record.
 
-    def __init__(self):
-        """Initialize Spanish aid stats repository."""
-        data_path = get_data_path("spanish_public_aid", "output", "spanish_public_aid_stats_latest.json")
-        super().__init__(
-            data_path=Path(data_path),
-            cache_ttl_seconds=3600,  # 1 hour cache
-            enable_cache=True,
-        )
-
-    def transform_data(self, raw_data: Any) -> dict[str, Any]:
-        """Transform JSON data into stats dictionary.
-
-        Args:
-            raw_data: Raw JSON data
-
-        Returns:
-            Stats dictionary
-        """
-        if isinstance(raw_data, dict):
-            return raw_data
-        elif isinstance(raw_data, list):
-            return {"items": raw_data}
-        else:
-            return {}
-
-
-# Create singleton instances
-spanish_aid_repo = SpanishAidRepository()
-spanish_aid_stats_repo = SpanishAidStatsRepository()
-
-
-class BdnsConvocatoriasRepository(BaseRepository[list[dict[str, Any]]]):
-    """Repository for BDNS convocatorias data (SNPSAP API ETL output)."""
-
-    def __init__(self):
-        """Initialize BDNS convocatorias repository."""
-        data_path = get_data_path("spanish_public_aid", "output", "bdns_convocatorias_latest.json")
-        super().__init__(
-            data_path=Path(data_path),
-            cache_ttl_seconds=3600,  # 1 hour cache
-            enable_cache=True,
-        )
-
-    def transform_data(self, raw_data: Any) -> list[dict[str, Any]]:
-        """Transform JSON data into list of BDNS convocatoria items.
-
-        Args:
-            raw_data: Raw JSON data
-
-        Returns:
-            List of convocatoria dictionaries
-        """
-        if isinstance(raw_data, list):
-            return [item for item in raw_data if isinstance(item, dict)]
-        elif isinstance(raw_data, dict):
-            items = raw_data.get("items")
-            if isinstance(items, list):
-                return [item for item in items if isinstance(item, dict)]
-        return []
-
-
-# Create singleton instance
-bdns_convocatorias_repo = BdnsConvocatoriasRepository()
-
-
-def load_bdns_convocatorias(force_refresh: bool = False) -> list[dict[str, Any]]:
-    """Load BDNS convocatorias data using the repository pattern."""
-    try:
-        items = bdns_convocatorias_repo.get(force_refresh=force_refresh)
-        return items or []
-    except Exception as e:
-        logger.warning(f"Could not load BDNS convocatorias data: {e}")
-        return []
-
-
-def get_bdns_last_updated() -> str:
-    """Return the mtime of the BDNS convocatorias file as a freshness signal."""
-    path = Path(get_data_path("spanish_public_aid", "output", "bdns_convocatorias_latest.json"))
-    if path.exists():
-        return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-    return "no data file"
-
-
-def load_spanish_aid_data(force_refresh: bool = False):
-    """Load Spanish public aid data using repository pattern (NEW)."""
-    aids_data = []
-    stats_data = {}
-
-    try:
-        aids_data = spanish_aid_repo.get(force_refresh=force_refresh)
-        if not aids_data:
-            aids_data = []
-
-        stats_data = spanish_aid_stats_repo.get(force_refresh=force_refresh)
-        if not stats_data:
-            stats_data = {}
-
-    except Exception as e:
-        logger.warning(f"Could not load Spanish aid data: {e}")
-
-    return aids_data, stats_data
-
-
-def get_data_last_updated() -> str:
-    """Return the mtime of the aids data file as an honest freshness signal."""
-    path = Path(get_data_path("spanish_public_aid", "output", "spanish_public_aid_latest.json"))
-    if path.exists():
-        return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-    return "no data file"
-
-
-def parse_aid_date(date_str: str) -> datetime | None:
-    """Parse aid dates as naive wall-clock datetimes.
-
-    Thin adapter over the shared parser: every call site here compares the
-    result against naive ``datetime.now()``, so the UTC-aware value returned by
-    ``parse_date_universal`` is converted back to local wall time (an identity
-    round-trip for the naive ISO strings the ETLs write).
+    The files since T-142 carry ``kind`` and ``territory``. The BDNS file of T-076 (a bare list of calls) gets
+    them from its registry entry, so the tab is right from the deploy on and not only after the first cycle.
     """
-    parsed = parse_date_universal(date_str, "SpanishAid")
-    return parsed.astimezone().replace(tzinfo=None) if parsed else None
+    if item.get("kind") and item.get("territory"):
+        return item
+    if "amounts" in item or "bdns_id" in item:
+        raw_amounts = item.get("amounts")
+        amounts = raw_amounts if isinstance(raw_amounts, dict) else {}
+        return {**item, "kind": CALL, "territory": territory, "source_name": "BDNS", "amount": amounts.get("total_budget"), "organizing_body": item.get("org"), "region": item.get("scope")}
+    return None
 
 
-# --- Component Creation Functions ---
+class AidRecordsRepository(BaseRepository[list[dict[str, Any]]]):
+    """The records of one portal file."""
+
+    def __init__(self, source_key: str, path: Path, territory: str):
+        self.source_key = source_key
+        self.territory = territory
+        super().__init__(data_path=path, cache_ttl_seconds=3600, enable_cache=True)
+
+    def transform_data(self, raw_data: Any) -> list[dict[str, Any]]:
+        """The ``items`` of the file (a bare list for the older files) as rows of the tab."""
+        items = raw_data.get("items") if isinstance(raw_data, dict) else raw_data
+        if not isinstance(items, list):
+            return []
+        return [record for item in items if isinstance(item, dict) and (record := _as_record(item, self.territory)) is not None]
 
 
-def create_aid_summary_cards(aids_data: list[dict], stats_data: dict) -> html.Div:
-    """Create summary cards with key statistics."""
-    total_aids = len(aids_data)
-    active_aids = len([aid for aid in aids_data if aid.get("status") == "abierta"])
-    closing_soon = len([aid for aid in aids_data if aid.get("status") == "abierta" and aid.get("closing_date") and (aid_date := parse_aid_date(aid["closing_date"])) and (aid_date - datetime.now()).days <= 7])
+AID_REPOSITORIES: dict[str, AidRecordsRepository] = {key: AidRecordsRepository(key, entry["path"], entry["territory"]) for key, entry in AID_FILES.items()}
 
-    # Get most common category
-    categories = [aid.get("category", "otros") for aid in aids_data]
-    most_common_category = max(set(categories), key=categories.count) if categories else "N/A"
 
-    # Per-source stats from the ETL (spanish_public_aid_stats_latest.json):
-    # how many sources contributed and how fresh each run was.
-    source_stats = stats_data.get("sources", {}) if isinstance(stats_data, dict) else {}
-    contributing_sources = len([s for s, v in source_stats.items() if isinstance(v, dict) and v.get("count")])
+def load_aid_records(force_refresh: bool = False) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Every record of every registered file, each tagged with ``source_key``, and how each file fared.
 
+    A file that is missing or unreadable is reported (``count`` 0, ``error``) and contributes nothing: one dead
+    portal never empties the tab.
+    """
+    records: list[dict[str, Any]] = []
+    status: dict[str, dict[str, Any]] = {}
+    for key, repository in AID_REPOSITORIES.items():
+        info: dict[str, Any] = {"name": AID_FILES[key]["name"], "path": AID_FILES[key]["path"], "count": 0, "updated": None, "error": None}
+        try:
+            if not repository.is_available():
+                # Asked before the read: BaseRepository.get() logs a missing file as an error, and a portal that has
+                # not produced anything yet is worth a line, not one per page view.
+                info["error"] = "sin archivo todavía"
+            else:
+                items = repository.get(force_refresh=force_refresh)
+                info["count"] = len(items)
+                info["updated"] = repository.get_last_modified()
+                records.extend({**item, "source_key": key} for item in items)
+        except Exception as exc:  # a broken file is reported in the tab, not raised
+            logger.warning("Ayudas: %s could not be read: %s", key, exc)
+            info["error"] = str(exc)
+        status[key] = info
+    return records, status
+
+
+# --- Filters and order -------------------------------------------------------------------------------
+
+
+def _fold(text: Any) -> str:
+    """Lower-case and accent-free ("Subvención" -> "subvencion")."""
+    plain = unicodedata.normalize("NFD", str(text or "").lower())
+    return "".join(ch for ch in plain if not unicodedata.combining(ch))
+
+
+def _search_text(record: dict[str, Any]) -> str:
+    """Where a search term is looked for: the title, the purpose, the beneficiary, the body, the place, the source and the BDNS number."""
+    parts = [record.get(field) for field in ("title", "summary", "beneficiary", "beneficiary_id", "organizing_body", "region", "source_name", "status")]
+    if record.get("bdns_id"):
+        parts.append(f"BDNS {record['bdns_id']}")
+    return _fold(" ".join(str(part) for part in parts if part))
+
+
+def _matches(term: str, folded: str) -> bool:
+    """Every word of the term appears somewhere: "aju dorm" finds the grants of "Ayuntamiento de Aldaia" for "Fomento"."""
+    return all(word in folded for word in _fold(term).split())
+
+
+def apply_filters(records: list[dict[str, Any]], *, territory: str = ALL, kind: str = ALL, source: str = ALL, open_only: bool = False, term: str = "") -> list[dict[str, Any]]:
+    """The records the filters let through, in the order they came."""
+    kept = []
+    for record in records:
+        if territory != ALL and record.get("territory") != territory:
+            continue
+        if kind != ALL and record.get("kind") != kind:
+            continue
+        if source != ALL and record.get("source_name") != source:
+            continue
+        if open_only and record.get("open_for_applications") is not True:
+            continue
+        if term and not _matches(term, _search_text(record)):
+            continue
+        kept.append(record)
+    return kept
+
+
+def _parse_date(value: Any) -> date | None:
+    """``2026-12-18`` as the ETLs write it; a date-time and an empty value are accepted too."""
+    text = str(value or "").strip()
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date() if text else None
+    except ValueError:
+        return None
+
+
+def _day(value: Any) -> date:
+    """The date a record carries, or the earliest one when it carries none: last in a newest-first order."""
+    return _parse_date(value) or date.min
+
+
+def _ahead(value: Any) -> date:
+    """The date a record carries, or the latest one when it carries none: last in a nearest-first order."""
+    return _parse_date(value) or date.max
+
+
+def _call_state(record: dict[str, Any]) -> int:
+    """0 for an open call, 1 when the source does not say, 2 for a closed one."""
+    open_ = record.get("open_for_applications")
+    return 0 if open_ is True else 2 if open_ is False else 1
+
+
+def sort_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Calls first, grants after; the input is left alone.
+
+    Among the calls: the open ones with the nearest deadline first, then the ones whose state the source does
+    not say (newest registration first), then the closed ones (most recently closed first). Grants go by
+    concession date, newest first.
+    """
+    calls = [record for record in records if record.get("kind") != GRANT]
+    grants = [record for record in records if record.get("kind") == GRANT]
+    open_calls = [record for record in calls if _call_state(record) == 0]
+    unknown_calls = [record for record in calls if _call_state(record) == 1]
+    closed_calls = [record for record in calls if _call_state(record) == 2]
+    open_calls.sort(key=lambda record: _ahead(record.get("deadline_date")))
+    unknown_calls.sort(key=lambda record: _day(record.get("registered_date")), reverse=True)
+    closed_calls.sort(key=lambda record: _day(record.get("deadline_date")), reverse=True)
+    grants.sort(key=lambda record: _day(record.get("concession_date")), reverse=True)
+    return open_calls + unknown_calls + closed_calls + grants
+
+
+# --- Cells -------------------------------------------------------------------------------------------
+
+
+def format_amount(value: float, currency: str = "EUR") -> str:
+    """An amount the Spanish way: ``2.400,76 €``, ``200.000 €``, ``1.234.567,50 €``."""
+    whole, _, decimals = f"{value:.2f}".partition(".")
+    whole = f"{int(whole):,}".replace(",", ".")
+    amount = f"{whole},{decimals}" if decimals != "00" else whole
+    symbol = {"EUR": "€", "USD": "$", "GBP": "£"}.get(str(currency or "EUR").upper(), "")
+    return f"{amount} {symbol}" if symbol else f"{amount} {currency}".strip()
+
+
+def _truncate(text: str, limit: int = STATUS_LIMIT) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _highlight(text: str, term: str) -> Any:
+    """``html.Mark`` around the first word of ``term`` found in ``text``, accent-insensitively."""
+    folded = _fold(text)
+    for word in _fold(term).split():
+        index = folded.find(word)
+        if index >= 0:
+            return [text[:index], html.Mark(text[index : index + len(word)]), text[index + len(word) :]]
+    return text
+
+
+def status_label(record: dict[str, Any]) -> tuple[str, str]:
+    """``(label, Bootstrap color)`` of a record: what the source says, never a guess."""
+    status = str(record.get("status") or "").strip()
+    if record.get("kind") == GRANT:
+        instrument = _INSTRUMENTS.get(status, _truncate(status) if status else "Concedida")
+        # A grant is conceded; an instrument no more specific than its kind (BDNS names it for every grant) adds nothing to the Tipo badge.
+        return ("Concedida" if instrument == "Subvención" else instrument, "info")
+    state = _call_state(record)
+    if state == 0:
+        return ("Abierta sin plazo", "success") if record.get("open_ended") else ("Abierta", "success")
+    if state == 2:
+        return "Cerrada", "secondary"
+    return (_truncate(status), "info") if status else ("Sin estado", "secondary")
+
+
+def _aid_cell(record: dict[str, Any], term: str = "") -> html.Div:
+    """The title (a link to the official page); under it the beneficiary of a grant or the body of a call, then the place. The purpose goes in the tooltip."""
+    title = str(record.get("title") or "Sin título")
+    url = str(record.get("url") or "")
+    body: Any = _highlight(title, term)
+    grant = record.get("kind") == GRANT
+    children: list[Any] = [html.A(body, href=url, target="_blank", rel="noopener noreferrer", className="fw-bold text-decoration-none text-info") if url else html.Span(body, className="fw-bold")]
+    if grant:
+        beneficiary = " · ".join(str(part) for part in (record.get("beneficiary_id"), record.get("beneficiary")) if part)
+        if beneficiary:
+            children.append(html.Div(_highlight(beneficiary, term) if term else beneficiary, className="small"))
+    organizer = str(record.get("organizing_body") or "")
+    if organizer:
+        children.append(html.Div(organizer, className="small text-muted"))
+    region = str(record.get("region") or "")
+    if region and region != organizer:
+        children.append(html.Div(_truncate(region, 60), className="small text-muted"))
+    summary = str(record.get("summary") or "")
+    return html.Div(children, className="wt-aid", title=summary or None)
+
+
+def _kind_cell(record: dict[str, Any]) -> dbc.Badge:
+    call = record.get("kind") == CALL
+    return dbc.Badge("Convocatoria" if call else "Subvención", color="primary" if call else "info", pill=True, className="px-2 py-1 small")
+
+
+def _status_cell(record: dict[str, Any]) -> dbc.Badge:
+    label, color = status_label(record)
+    status = str(record.get("status") or "")
+    return dbc.Badge(label, color=color, pill=True, className="px-2 py-1 small", title=status if status and status != label else None)
+
+
+def _date_cell(record: dict[str, Any], today: date) -> html.Div:
+    """The date that matters: the concession for a grant; for a call, its deadline and how many days are left."""
+    if record.get("kind") == GRANT:
+        day = _parse_date(record.get("concession_date"))
+        return html.Div(html.Span(f"Concedida el {day:%d/%m/%Y}" if day else "Sin fecha de concesión", className="text-nowrap"), className="small")
+    deadline = _parse_date(record.get("deadline_date"))
+    registered = _parse_date(record.get("registered_date"))
+    if deadline is None:
+        first = "Sin plazo (solicitable indefinidamente)" if record.get("open_ended") else "Sin fecha de plazo"
+    elif deadline >= today:
+        left = (deadline - today).days
+        first = f"Fin de plazo {deadline:%d/%m/%Y}" + (" · hoy" if left == 0 else f" · quedan {left} días")
+    else:
+        first = f"Cerrada el {deadline:%d/%m/%Y}"
+    children: list[Any] = [html.Span(first, className="text-nowrap")]
+    if registered:
+        children.append(html.Div(f"Registro {registered:%d/%m/%Y}", className="small text-muted"))
+    return html.Div(children, className="small")
+
+
+def _amount_cell(record: dict[str, Any]) -> Any:
+    """The amount the source publishes; a dash when none does, never a guess."""
+    amount = record.get("amount")
+    if isinstance(amount, (int, float)) and not isinstance(amount, bool):
+        what = "Importe concedido" if record.get("kind") == GRANT else "Presupuesto total de la convocatoria"
+        return html.Span(format_amount(float(amount), str(record.get("currency") or "EUR")), className="text-nowrap", title=what)
+    return html.Span("—", className="text-muted", title="La fuente no publica cuantía")
+
+
+def _territory_cell(record: dict[str, Any]) -> dbc.Badge:
+    try:
+        label = AidTerritory(record.get("territory")).label
+    except ValueError:
+        label = "—"
+    return dbc.Badge(label, color="secondary", pill=True, className="px-2 py-1 small")
+
+
+def _source_cell(record: dict[str, Any]) -> html.Div:
+    """The portal of origin, and under it the BDNS number when the record has one."""
+    children: list[Any] = [html.Div(str(record.get("source_name") or "—"), className="small")]
+    if record.get("bdns_id"):
+        children.append(html.Div(f"BDNS {record['bdns_id']}", className="small text-muted"))
+    return html.Div(children)
+
+
+def build_aids_table(records: list[dict[str, Any]], term: str = "", today: date | None = None) -> Any:
+    """The table of one page of aids; an alert when the page is empty."""
+    today = today or date.today()
+    columns = [
+        {"header": "Ayuda", "cell": lambda record: _aid_cell(record, term)},
+        {"header": "Tipo", "cell": _kind_cell},
+        {"header": "Estado", "cell": _status_cell},
+        {"header": "Fecha", "cell": lambda record: _date_cell(record, today)},
+        {"header": "Cuantía", "cell": _amount_cell},
+        {"header": "Territorio", "cell": _territory_cell},
+        {"header": "Fuente", "cell": _source_cell},
+    ]
+    return render_items_table(records, columns, empty_message="Ninguna ayuda en esta página.", size="sm")
+
+
+# --- The view ----------------------------------------------------------------------------------------
+
+
+def _counted(count: int, singular: str, plural: str) -> str:
+    """``1 convocatoria``, ``4 abiertas``."""
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def _count_line(matched: list[dict[str, Any]], term: str) -> html.Div:
+    """How many records the filters let through, split into calls and grants."""
+    calls = sum(1 for record in matched if record.get("kind") == CALL)
+    open_ = sum(1 for record in matched if record.get("kind") == CALL and record.get("open_for_applications") is True)
+    text = _counted(len(matched), "ayuda", "ayudas")
+    detail = f"{_counted(calls, 'convocatoria', 'convocatorias')} ({_counted(open_, 'abierta', 'abiertas')}) · {_counted(len(matched) - calls, 'subvención concedida', 'subvenciones concedidas')}"
+    matched_text = [html.Strong(text), html.Span(f" · {detail}", className="text-muted")]
+    if term:
+        matched_text.append(html.Span(f" que coinciden con «{term}»", className="text-muted") if len(matched) != 1 else html.Span(f" que coincide con «{term}»", className="text-muted"))
+    return html.Div(matched_text, className="mb-2")
+
+
+def _stat_cards(records: list[dict[str, Any]], status: dict[str, dict[str, Any]]) -> dbc.Row:
+    """Four counts over every record, whatever the filters say."""
+    calls = [record for record in records if record.get("kind") == CALL]
+    grants = [record for record in records if record.get("kind") == GRANT]
+    amounts = [float(record["amount"]) for record in grants if isinstance(record.get("amount"), (int, float)) and not isinstance(record.get("amount"), bool)]
+    with_data = sum(1 for info in status.values() if info["count"])
+    stats = [
+        (str(sum(1 for record in calls if record.get("open_for_applications") is True)), "Convocatorias abiertas", "Convocatorias cuya fuente dice que admiten solicitudes"),
+        (str(len(grants)), "Subvenciones concedidas", None),
+        (format_amount(sum(amounts)) if amounts else "—", "Importe concedido", "Suma de las subvenciones con cuantía publicada, de todos los portales" if amounts else "Ningún portal publica cuantía todavía"),
+        (f"{with_data} de {len(AID_FILES)}", "Portales con datos", None),
+    ]
     cards = [
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.H4(f"{total_aids}", className="card-title text-primary"),
-                        html.P("Total Aid", className="card-text"),
-                    ]
-                )
-            ],
-            className="text-center mb-3",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.H4(f"{active_aids}", className="card-title text-success"),
-                        html.P("Active Aid", className="card-text"),
-                    ]
-                )
-            ],
-            className="text-center mb-3",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.H4(f"{closing_soon}", className="card-title text-warning"),
-                        html.P("Closing Soon", className="card-text"),
-                    ]
-                )
-            ],
-            className="text-center mb-3",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.H4(
-                            most_common_category.title(),
-                            className="card-title text-info",
-                        ),
-                        html.P("Main Category", className="card-text"),
-                    ]
-                )
-            ],
-            className="text-center mb-3",
-        ),
-        dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        html.H4(f"{contributing_sources or '—'}", className="card-title text-secondary"),
-                        html.P("ETL Sources", className="card-text"),
-                    ]
-                )
-            ],
-            className="text-center mb-3",
-        ),
+        dbc.Col(
+            # dbc.Card takes no tooltip: the column's div carries it
+            html.Div(
+                dbc.Card(dbc.CardBody([html.H4(value, className="card-title mb-0"), html.P(label, className="card-text text-muted small mb-0")]), className="h-100 border border-secondary text-light"),
+                className="h-100",
+                title=tip,
+            ),
+            xs=6,
+            md=3,
+            className="mb-3",
+        )
+        for value, label, tip in stats
+    ]
+    return dbc.Row(cards, className="mb-3 g-3")
+
+
+def _territory_options(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``"Todos los territorios"``, then each territory with its count, local to state."""
+    counts = Counter(str(record.get("territory") or "") for record in records)
+    return [{"label": "Todos los territorios", "value": ALL}] + [
+        {"label": f"{territory.label} ({counts[territory.value]})" if counts[territory.value] else territory.label, "value": territory.value} for territory in TERRITORY_ORDER
     ]
 
-    return dbc.Row([dbc.Col(card, width=3) for card in cards], className="g-2")
+
+def _source_options(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``"Todas las fuentes"``, then each source with its count, the one with most records first."""
+    counts = Counter(str(record.get("source_name") or "") for record in records)
+    by_count = sorted(((name, count) for name, count in counts.items() if name), key=lambda item: (-item[1], _fold(item[0])))
+    return [{"label": "Todas las fuentes", "value": ALL}] + [{"label": f"{name} ({count})", "value": name} for name, count in by_count]
 
 
-def create_category_chart(aids_data: list[dict]) -> dcc.Graph:
-    """Create a pie chart showing aids by category."""
-    if not aids_data:
-        return dcc.Graph(figure={"data": [], "layout": {"title": "No data available", **DARK_FIGURE}})
+def _select(control_id: str, label: str, options: list[dict[str, Any]], value: Any) -> html.Div:
+    return html.Div([html.Label(label, className="small text-muted mb-1", htmlFor=control_id), dbc.Select(id=control_id, options=options, value=value)])
 
-    # Count aids by category
-    category_counts: dict[str, int] = {}
-    for aid in aids_data:
-        category = aid.get("category", "otros")
-        category_counts[category] = category_counts.get(category, 0) + 1
 
-    # Create pie chart
-    fig = px.pie(
-        values=list(category_counts.values()),
-        names=list(category_counts.keys()),
-        title="Distribution by Category",
+def _filters_bar(records: list[dict[str, Any]]) -> html.Div:
+    """Territory, kind, page size and search on one row; source, the open-only switch and the buttons under it."""
+    search = create_search_input(SEARCH_ID, placeholder="Título, organismo, beneficiario, finalidad… (vale sin tildes)", debounce=DEBOUNCE_MS)
+    search.className = ""  # inside the bar the row sets the spacing, not the group
+    switch = dbc.Checklist(id=OPEN_ID, options=[{"label": "Solo convocatorias abiertas", "value": OPEN_VALUE}], value=[], switch=True, className="mb-0")
+    buttons = html.Div(
+        [
+            dbc.Button("Limpiar filtros", id=CLEAR_ID, color="outline-secondary", size="sm"),
+            dbc.Button("Actualizar datos", id=REFRESH_ID, color="outline-secondary", size="sm", title="Volver a leer los archivos sin esperar a la caché"),
+        ],
+        className="d-flex gap-2",
     )
-
-    fig.update_traces(textposition="inside", textinfo="percent+label")
-    fig.update_layout(**DARK_FIGURE, showlegend=True, height=400, margin={"t": 50, "b": 50, "l": 50, "r": 50})
-
-    return dcc.Graph(figure=fig)
-
-
-def create_scope_chart(aids_data: list[dict]) -> dcc.Graph:
-    """Create a bar chart showing aids by geographic scope."""
-    if not aids_data:
-        return dcc.Graph(figure={"data": [], "layout": {"title": "No data available", **DARK_FIGURE}})
-
-    # Count aids by scope
-    scope_counts: dict[str, int] = {}
-    for aid in aids_data:
-        scope = aid.get("scope", {}).get("scope", "nacional")
-        scope_name = {
-            "nacional": "National",
-            "autonomica": "Regional",
-            "provincial": "Provincial",
-            "local": "Local",
-            "europea": "European",
-        }.get(scope, scope.title())
-
-        scope_counts[scope_name] = scope_counts.get(scope_name, 0) + 1
-
-    # Create bar chart
-    fig = px.bar(
-        x=list(scope_counts.keys()),
-        y=list(scope_counts.values()),
-        title="Distribution by Geographic Scope",
-        labels={"x": "Scope", "y": "Number of Aid"},
-    )
-
-    fig.update_layout(**DARK_FIGURE, height=400, margin={"t": 50, "b": 50, "l": 50, "r": 50})
-
-    return dcc.Graph(figure=fig)
-
-
-def create_status_timeline(aids_data: list[dict]) -> dcc.Graph:
-    """Create a timeline showing aids closing dates."""
-    if not aids_data:
-        return dcc.Graph(figure={"data": [], "layout": {"title": "No data available", **DARK_FIGURE}})
-
-    # Filter aids with closing dates
-    aids_with_dates = []
-    for aid in aids_data:
-        closing_date = aid.get("closing_date")
-        if closing_date:
-            parsed_date = parse_aid_date(closing_date)
-            if parsed_date:
-                aids_with_dates.append(
-                    {
-                        "title": aid.get("title", "Untitled")[:50] + "...",
-                        "closing_date": parsed_date,
-                        "category": aid.get("category", "otros"),
-                        "status": aid.get("status", "abierta"),
-                    }
-                )
-
-    if not aids_with_dates:
-        return dcc.Graph(
-            figure={
-                "data": [],
-                "layout": {"title": "No aid with closing dates available", **DARK_FIGURE},
-            }
-        )
-
-    # Sort by closing date
-    aids_with_dates.sort(key=lambda x: x["closing_date"])
-
-    # Take next 20 closing aids
-    upcoming_aids = aids_with_dates[:20]
-
-    # Create timeline
-    fig = go.Figure()
-
-    for i, aid in enumerate(upcoming_aids):
-        color = "red" if (aid["closing_date"] - datetime.now()).days <= 7 else "blue"
-
-        fig.add_trace(
-            go.Scatter(
-                x=[aid["closing_date"]],
-                y=[i],
-                mode="markers+text",
-                text=[aid["title"]],
-                textposition="middle right",
-                marker={"size": 10, "color": color},
-                name=aid["category"],
-                showlegend=False,
-            )
-        )
-
-    fig.update_layout(
-        **DARK_FIGURE,
-        title="Upcoming Closing Dates",
-        xaxis_title="Closing Date",
-        yaxis_title="Aid",
-        height=600,
-        yaxis={"showticklabels": False},
-        margin={"t": 50, "b": 50, "l": 50, "r": 200},
-    )
-
-    return dcc.Graph(figure=fig)
-
-
-def create_aids_filter_controls() -> html.Div:
-    """Create filter controls for aids."""
     return html.Div(
         [
             dbc.Row(
                 [
-                    dbc.Col(
-                        [
-                            html.Label("Filter by Category:"),
-                            dcc.Dropdown(
-                                id="category-filter",
-                                options=[
-                                    {"label": "All", "value": "all"},
-                                    {"label": "Housing", "value": "vivienda"},
-                                    {"label": "Employment", "value": "empleo"},
-                                    {"label": "Education", "value": "educacion"},
-                                    {"label": "Health", "value": "salud"},
-                                    {"label": "Youth", "value": "juventud"},
-                                    {"label": "Family", "value": "familia"},
-                                    {"label": "Emergency", "value": "emergencia"},
-                                    {"label": "Business", "value": "empresa"},
-                                    {"label": "Other", "value": "otros"},
-                                ],
-                                value="all",
-                                multi=False,
-                            ),
-                        ],
-                        width=3,
-                    ),
-                    dbc.Col(
-                        [
-                            html.Label("Filter by Status:"),
-                            dcc.Dropdown(
-                                id="status-filter",
-                                options=[
-                                    {"label": "All", "value": "all"},
-                                    {"label": "Open", "value": "abierta"},
-                                    {"label": "Closed", "value": "cerrada"},
-                                    {
-                                        "label": "Under Evaluation",
-                                        "value": "en_evaluacion",
-                                    },
-                                    {"label": "Resolved", "value": "resuelta"},
-                                    {"label": "Upcoming", "value": "proxima"},
-                                ],
-                                value="abierta",
-                                multi=False,
-                            ),
-                        ],
-                        width=3,
-                    ),
-                    dbc.Col(
-                        [
-                            html.Label("Filter by Scope:"),
-                            dcc.Dropdown(
-                                id="scope-filter",
-                                options=[
-                                    {"label": "All", "value": "all"},
-                                    {"label": "National", "value": "nacional"},
-                                    {"label": "Regional", "value": "autonomica"},
-                                    {"label": "Local", "value": "local"},
-                                ],
-                                value="all",
-                                multi=False,
-                            ),
-                        ],
-                        width=3,
-                    ),
-                    dbc.Col(
-                        [
-                            html.Label("Only urgent (< 7 days):"),
-                            dcc.Checklist(
-                                id="urgent-filter",
-                                options=[{"label": "Only urgent", "value": "urgent"}],
-                                value=[],
-                                inline=True,
-                            ),
-                        ],
-                        width=3,
-                    ),
+                    dbc.Col(_select(TERRITORY_ID, "Territorio", _territory_options(records), ALL), xs=6, md=3),
+                    dbc.Col(_select(KIND_ID, "Tipo", KIND_OPTIONS, ALL), xs=6, md=3),
+                    dbc.Col(_select(PER_PAGE_ID, "Por página", [{"label": str(number), "value": number} for number in PER_PAGE_OPTIONS], DEFAULT_PER_PAGE), xs=6, md=2),
+                    dbc.Col([html.Label("Buscar", className="small text-muted mb-1", htmlFor=SEARCH_ID), search], xs=12, md=4),
                 ],
-                className="mb-3",
+                className="g-3 mb-2",
             ),
-            # Beneficiary-type filter row (personal / NGO / business)
             dbc.Row(
                 [
-                    dbc.Col(
-                        [
-                            html.Label("Beneficiary:"),
-                            dcc.Dropdown(
-                                id="beneficiary-filter",
-                                # Values match SpanishPublicAidModel.beneficiary_type enum
-                                options=[
-                                    {"label": "All", "value": "all"},
-                                    {"label": "👤 Individuals (persona física)", "value": "persona_fisica"},
-                                    {"label": "🏢 Business / Company", "value": "empresa"},
-                                    {"label": "🤝 NGO / Non-profit", "value": "ong"},
-                                    {"label": "🏛️ Public body", "value": "entidad_publica"},
-                                    {"label": "🎓 Educational institution", "value": "institucion_educativa"},
-                                    {"label": "🔀 Mixed", "value": "mixto"},
-                                ],
-                                value="all",
-                                multi=False,
-                            ),
-                        ],
-                        width=4,
-                    ),
+                    dbc.Col(_select(SOURCE_ID, "Fuente", _source_options(records), ALL), xs=12, md=6),
+                    dbc.Col(html.Div(switch, className="d-flex flex-column gap-1 pt-1 h-100"), xs=12, md=3),
+                    dbc.Col(html.Div(buttons, className="d-flex justify-content-end"), xs=12, md=3, className="d-flex align-items-end"),
                 ],
-                className="mb-3",
+                className="g-3",
             ),
-        ]
+        ],
+        className="spanish-aid-filters border rounded-3 p-3 mb-3",
     )
 
 
-def create_aids_table(aids_data: list[dict]) -> html.Div:
-    """Create a table showing aids with filtering capabilities."""
-    if not aids_data:
-        return dbc.Alert("No aid data available.", color="info")
-
-    # Prepare data for table (DataTable stubs type keys as str|float|int and dict is invariant)
-    table_data: list[dict[str | float | int, Any]] = []
-    for aid in aids_data:
-        closing_date_str = "N/A"
-        days_left: int | str = "N/A"
-
-        if aid.get("closing_date"):
-            closing_date = parse_aid_date(aid["closing_date"])
-            if closing_date:
-                closing_date_str = closing_date.strftime("%Y-%m-%d")
-                days_left = max(0, (closing_date - datetime.now()).days)
-
-        # Get amount information
-        amount_info = "N/A"
-        if aid.get("amount"):
-            amount = aid["amount"]
-            if amount.get("fixed_amount"):
-                amount_info = f"€{amount['fixed_amount']}"
-            elif amount.get("max_amount"):
-                amount_info = f"Up to €{amount['max_amount']}"
-            elif amount.get("min_amount"):
-                amount_info = f"From €{amount['min_amount']}"
-
-        table_data.append(
-            {
-                "title": aid.get("title", "Untitled"),
-                "category": aid.get("category", "otros").title(),
-                "status": aid.get("status", "abierta").title(),
-                "scope": aid.get("scope", {}).get("scope", "nacional").title(),
-                "organizing_entity": aid.get("organizing_entity", "N/A"),
-                "closing_date": closing_date_str,
-                "days_left": days_left,
-                "amount": amount_info,
-                "source_url": aid.get("source_url", "#"),
-            }
-        )
-
-    # Create DataTable
-    table = DataTable(
-        id="aids-table",
-        data=table_data,
-        columns=[
-            {
-                "name": "Title",
-                "id": "title",
-                "type": "text",
-                "presentation": "markdown",
-            },
-            {"name": "Category", "id": "category", "type": "text"},
-            {"name": "Status", "id": "status", "type": "text"},
-            {"name": "Scope", "id": "scope", "type": "text"},
-            {"name": "Entity", "id": "organizing_entity", "type": "text"},
-            {"name": "Closing Date", "id": "closing_date", "type": "datetime"},
-            {"name": "Days Remaining", "id": "days_left", "type": "numeric"},
-            {"name": "Amount", "id": "amount", "type": "text"},
-        ],
-        page_size=20,
-        sort_action="native",
-        filter_action="native",
-        style_cell={
-            "textAlign": "left",
-            "fontSize": "14px",
-            "fontFamily": "Arial, sans-serif",
-            "padding": "10px",
-            "overflow": "hidden",
-            "textOverflow": "ellipsis",
-            "maxWidth": 0,
-        },
-        style_header={
-            "backgroundColor": "rgb(30, 30, 30)",
-            "color": "white",
-            "fontWeight": "bold",
-            "border": "1px solid #444",
-        },
-        style_data={
-            "backgroundColor": "#2c2c2c",
-            "color": "white",
-            "border": "1px solid #444",
-        },
-        style_data_conditional=[
-            # Dash's stubs only declare the "if" key; style keys like width/backgroundColor are valid at runtime
-            {  # type: ignore[typeddict-unknown-key]
-                "if": {"column_id": "title"},
-                "width": "50%",  # Explicit width for Title
-            },
-            {  # type: ignore[typeddict-unknown-key]
-                "if": {"filter_query": "{days_left} <= 7 && {days_left} > 0"},
-                "backgroundColor": "#3e2723",  # Dark reddish background for urgency
-                "color": "#ffcdd2",  # Light red text
-            },
-            {  # type: ignore[typeddict-unknown-key]
-                "if": {"filter_query": "{status} = Cerrada"},
-                "backgroundColor": "#212121",
-                "color": "#757575",
-            },
-        ],
-        tooltip_data=[{column: {"value": str(row[column]), "type": "markdown"} for column in row} for row in table_data],
-        css=[
-            {
-                "selector": ".dash-table-tooltip",
-                "rule": "background-color: grey; font-family: monospace; color: white",
-            }
-        ],
-    )
-
-    return html.Div([html.H5("Public Aid Table", className="mb-3"), table])
-
-
-def create_search_component() -> html.Div:
-    """Create search component for aids."""
-    return html.Div(
-        [
-            dbc.Row(
-                [
-                    dbc.Col(
-                        [
-                            dbc.InputGroup(
-                                [
-                                    dbc.Input(
-                                        id="search-input",
-                                        placeholder="Search aid by title, description or keywords...",
-                                        type="text",
-                                    ),
-                                    dbc.Button(
-                                        "Search",
-                                        id="search-button",
-                                        color="primary",
-                                        n_clicks=0,
-                                    ),
-                                ]
-                            )
-                        ],
-                        width=8,
-                    ),
-                    dbc.Col(
-                        [
-                            dbc.Button(
-                                "Clear Filters",
-                                id="clear-filters-button",
-                                color="secondary",
-                                outline=True,
-                                n_clicks=0,
-                            )
-                        ],
-                        width=2,
-                    ),
-                    dbc.Col(
-                        [
-                            dbc.Button(
-                                "Update Data",
-                                id="refresh-data-button",
-                                color="success",
-                                outline=True,
-                                n_clicks=0,
-                            )
-                        ],
-                        width=2,
-                    ),
-                ],
-                className="mb-4",
-            )
-        ]
-    )
-
-
-# --- Main Tab Rendering Function ---
-
-
-def _format_bdns_amount(item: dict) -> str:
-    """Format the BDNS budget for the table (Spanish style, dash when unknown)."""
-    amounts = item.get("amounts") or {}
-    budget = amounts.get("total_budget")
-    if budget is None:
-        return "—"
-    text = f"{budget:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"{text} €"
-
-
-def _bdns_days_left(item: dict) -> int | str:
-    """Days until the BDNS application deadline, or dash when unknown."""
-    deadline = parse_aid_date(str(item.get("deadline_date") or ""))
-    if not deadline:
-        return "—"
-    return max(0, (deadline - datetime.now()).days)
-
-
-def create_bdns_section(convocatorias: list[dict]) -> html.Div:
-    """Create the BDNS recent convocatorias section (spec 09 M1).
-
-    Shows convocatorias fetched from the public SNPSAP API with real dates
-    and amounts — data the scraped sources cannot provide.
-
-    Args:
-        convocatorias: Normalized BDNS convocatoria items.
-
-    Returns:
-        Dash layout for the section.
-    """
-    if not convocatorias:
-        return html.Div(
+def _header() -> dbc.Row:
+    return dbc.Row(
+        dbc.Col(
             [
-                html.Hr(),
-                html.H4("🏛️ BDNS — Convocatorias recientes"),
-                dbc.Alert(
-                    [
-                        "Sin datos de BDNS todavía. Ejecuta el ETL: ",
-                        html.Code("uv run python src/etl/spanish_public_aid/bdns_convocatorias_etl.py"),
-                    ],
-                    color="info",
+                html.H2("🏛️ Ayudas Públicas", className="mb-1"),
+                html.P(
+                    "Convocatorias y subvenciones concedidas que publican los portales públicos, de lo local a lo estatal: Burjassot, València, Godella, Comunitat Valenciana y España.",
+                    className="text-muted mb-0",
                 ),
             ]
-        )
-
-    total = len(convocatorias)
-    with_deadline = len([c for c in convocatorias if c.get("deadline_date")])
-    with_budget = len([c for c in convocatorias if (c.get("amounts") or {}).get("total_budget") is not None])
-    closing_soon = len([c for c in convocatorias if isinstance(days := _bdns_days_left(c), int) and 0 < days <= 7])
-
-    badges = dbc.Row(
-        [
-            dbc.Col(dbc.Badge(f"Total: {total}", color="primary", pill=True, className="me-2")),
-            dbc.Col(dbc.Badge(f"Con plazo: {with_deadline}", color="info", pill=True, className="me-2")),
-            dbc.Col(dbc.Badge(f"Con cuantía: {with_budget}", color="success", pill=True, className="me-2")),
-            dbc.Col(dbc.Badge(f"Cierran ≤ 7 días: {closing_soon}", color="warning", pill=True, className="me-2")),
-        ],
-        className="mb-3 g-1",
-    )
-
-    table_data: list[dict[str | float | int, Any]] = []
-    for item in convocatorias:
-        title = item.get("title", "Sin título")
-        url = item.get("url", "")
-        deadline = parse_aid_date(str(item.get("deadline_date") or ""))
-        deadline_str = deadline.strftime("%Y-%m-%d") if deadline else ("indefinido" if item.get("open_ended") else "—")
-        registered = parse_aid_date(str(item.get("registered_date") or ""))
-        table_data.append(
-            {
-                "title": f"[{title}]({url})" if url else title,
-                "org": item.get("org", "N/A"),
-                "scope": item.get("scope", "N/A"),
-                "amount": _format_bdns_amount(item),
-                "registered": registered.strftime("%Y-%m-%d") if registered else "—",
-                "deadline": deadline_str,
-                "days_left": _bdns_days_left(item),
-                "bdns_id": item.get("bdns_id", ""),
-            }
-        )
-
-    table = DataTable(
-        id="bdns-convocatorias-table",
-        data=table_data,
-        columns=[
-            {"name": "Convocatoria", "id": "title", "type": "text", "presentation": "markdown"},
-            {"name": "Organismo", "id": "org", "type": "text"},
-            {"name": "Ámbito", "id": "scope", "type": "text"},
-            {"name": "Cuantía", "id": "amount", "type": "text"},
-            {"name": "Registro", "id": "registered", "type": "datetime"},
-            {"name": "Fin de plazo", "id": "deadline", "type": "datetime"},
-            {"name": "Días", "id": "days_left", "type": "numeric"},
-            {"name": "BDNS", "id": "bdns_id", "type": "text"},
-        ],
-        page_size=15,
-        sort_action="native",
-        filter_action="native",
-        style_cell={
-            "textAlign": "left",
-            "fontSize": "13px",
-            "fontFamily": "Arial, sans-serif",
-            "padding": "8px",
-            "overflow": "hidden",
-            "textOverflow": "ellipsis",
-            "maxWidth": 0,
-        },
-        style_header={
-            "backgroundColor": "rgb(30, 30, 30)",
-            "color": "white",
-            "fontWeight": "bold",
-            "border": "1px solid #444",
-        },
-        style_data={
-            "backgroundColor": "#2c2c2c",
-            "color": "white",
-            "border": "1px solid #444",
-        },
-        style_data_conditional=[
-            # Dash's stubs only declare the "if" key; style keys like width/backgroundColor are valid at runtime
-            {  # type: ignore[typeddict-unknown-key]
-                "if": {"column_id": "title"},
-                "width": "45%",
-            },
-            {  # type: ignore[typeddict-unknown-key]
-                "if": {"filter_query": "{days_left} <= 7 && {days_left} > 0"},
-                "backgroundColor": "#3e2723",
-                "color": "#ffcdd2",
-            },
-        ],
-        markdown_options={"link_target": "_blank"},
-    )
-
-    return html.Div(
-        [
-            html.Hr(),
-            html.H4("🏛️ BDNS — Convocatorias recientes", className="mb-1"),
-            html.P(
-                [
-                    "Últimas convocatorias registradas en la Base de Datos Nacional de Subvenciones (API pública SNPSAP), ",
-                    "con plazos y cuantías reales. Fuente: ",
-                    html.A("infosubvenciones", href="https://www.infosubvenciones.es/bdnstrans/GE/es/bdnstrans/convocatorias", target="_blank"),
-                    f" · Datos actualizados: {get_bdns_last_updated()}",
-                ],
-                className="text-muted mb-2",
-                style={"fontSize": "0.85rem"},
-            ),
-            badges,
-            table,
-        ]
+        ),
+        className="mb-3 g-3",
     )
 
 
-def _create_scope_tabs(aids_data: list[dict]) -> html.Div:
-    """Create geographic-scope quick-filter buttons (local → global).
-
-    Each button shows the count of aids for that scope so users can see at a
-    glance how much aid is available at each geographic level.
-    """
-    scope_order = [
-        ("burjassot", "🏠 Burjassot"),
-        ("valencia", "🏛️ Valencia"),
-        ("comunidad_valenciana", "🌅 Comunidad Valenciana"),
-        ("nacional", "🇪🇸 España"),
-    ]
-
-    def _count_scope(scope_key: str) -> int:
-        count = 0
-        for aid in aids_data:
-            aid_scope = aid.get("scope", {})
-            if isinstance(aid_scope, dict):
-                s = aid_scope.get("scope", "")
-            else:
-                s = str(aid_scope)
-            if scope_key in s or (scope_key == "nacional" and "nacional" in s):
-                count += 1
-        return count
-
-    buttons = []
-    for key, label in scope_order:
-        count = _count_scope(key)
-        buttons.append(
-            dbc.Button(
-                [label, dbc.Badge(count, color="light", className="ms-2", pill=True)],
-                id=f"scope-filter-{key}",
-                color="outline-success",
-                size="sm",
-                className="me-2 mb-2",
-            )
-        )
-    buttons.append(
-        dbc.Button(
-            ["📋 All", dbc.Badge(len(aids_data), color="light", className="ms-2", pill=True)],
-            id="scope-filter-all",
-            color="success",
-            size="sm",
-            className="me-2 mb-2",
-        )
-    )
-    return html.Div(buttons, className="d-flex flex-wrap align-items-center")
-
-
-def render_spanish_public_aid_tab():
-    """Render the main Spanish Public Aid tab."""
-    # Load data
-    aids_data, stats_data = load_spanish_aid_data()
-    bdns_convocatorias = load_bdns_convocatorias()
-
-    if not aids_data:
-        return dbc.Container(
-            [
-                dbc.Alert(
-                    [
-                        html.H4("No data available", className="alert-heading"),
-                        html.P("No Spanish public aid data found."),
-                        html.Hr(),
-                        html.P(
-                            "Make sure to run the Spanish public aid ETL first:",
-                            className="mb-0",
-                        ),
-                        html.Code("uv run python src/etl/spanish_public_aid/spanish_public_aid_etl.py"),
-                    ],
-                    color="warning",
-                    className="mt-3",
-                ),
-                # BDNS section still renders when only the API-based ETL has run
-                *([] if not bdns_convocatorias else [create_bdns_section(bdns_convocatorias)]),
-            ],
-            fluid=True,
-        )
-
-    return html.Div(
-        [
-            html.H3(
-                [icon("hand-heart", "me-2 text-success"), "Ayudas Públicas"],
-                className="mb-1",
-            ),
-            html.P(
-                "Public grants and aid, organized from local to national scope: Burjassot → Valencia → Comunidad Valenciana → Spain.",
-                className="text-muted mb-3",
-                style={"fontSize": "0.9rem"},
-            ),
-            # Geographic scope quick-filter tabs (local → global)
-            _create_scope_tabs(aids_data),
-            html.Hr(className="mb-3"),
-            # Summary cards
-            create_aid_summary_cards(aids_data, stats_data),
-            html.Hr(),
-            # Search component
-            create_search_component(),
-            # Filter controls
-            create_aids_filter_controls(),
-            html.Hr(),
-            # Charts row
-            dbc.Row(
-                [
-                    dbc.Col([create_category_chart(aids_data)], width=6),
-                    dbc.Col([create_scope_chart(aids_data)], width=6),
-                ],
-                className="mb-4",
-            ),
-            # Timeline
-            dbc.Row(
-                [
-                    dbc.Col([create_status_timeline(aids_data)], width=12),
-                ],
-                className="mb-4",
-            ),
-            html.Hr(),
-            # Aids table
-            html.Div(id="filtered-aids-table", children=[create_aids_table(aids_data)]),
-            # BDNS recent convocatorias (API data with real deadlines/amounts)
-            create_bdns_section(bdns_convocatorias),
-            # Last updated info (data file mtime — reflects actual data freshness)
+def _footnote(records: list[dict[str, Any]], status: dict[str, dict[str, Any]]) -> html.Div:
+    """When the files were written, the BDNS attribution its legal notice asks for, and the portals without data."""
+    updated = [info["updated"] for info in status.values() if isinstance(info.get("updated"), datetime)]
+    lines: list[Any] = []
+    if updated:
+        lines.append(f"Última actualización: {max(updated):%d/%m/%Y %H:%M}. ")
+    lines.append("Los ETL de cada portal se ejecutan en cada ciclo (./run_all_etl.sh).")
+    children: list[Any] = [html.Div(lines, className="small")]
+    if any(record.get("bdns_id") for record in records):
+        children.append(
             html.Div(
                 [
-                    html.Hr(),
-                    html.P(
-                        [
-                            html.Small(
-                                [
-                                    "Last updated: ",
-                                    html.Span(get_data_last_updated(), id="last-updated-time"),
-                                    " | ",
-                                    "Data: data/spanish_public_aid/output/spanish_public_aid_latest.json + bdns_convocatorias_latest.json (ETL runs via run_all_etl.sh)",
-                                ],
-                                className="text-muted",
-                            )
-                        ],
-                        className="text-center",
-                    ),
-                ]
-            ),
-        ]
-    )
-
-
-# --- Callbacks for Interactivity ---
-
-
-def register_spanish_aid_callbacks(app):
-    """Register callbacks for Spanish Public Aid tab."""
-
-    @app.callback(
-        Output("filtered-aids-table", "children"),
-        [
-            Input("category-filter", "value"),
-            Input("status-filter", "value"),
-            Input("scope-filter", "value"),
-            Input("urgent-filter", "value"),
-            Input("search-input", "value"),
-            Input("search-button", "n_clicks"),
-            Input("refresh-data-button", "n_clicks"),
-            Input("beneficiary-filter", "value"),
-            # Geographic quick-filter buttons
-            Input("scope-filter-burjassot", "n_clicks"),
-            Input("scope-filter-valencia", "n_clicks"),
-            Input("scope-filter-comunidad_valenciana", "n_clicks"),
-            Input("scope-filter-nacional", "n_clicks"),
-            Input("scope-filter-all", "n_clicks"),
-        ],
-    )
-    def update_aids_table(
-        category_filter,
-        status_filter,
-        scope_filter,
-        urgent_filter,
-        search_text,
-        search_clicks,
-        refresh_clicks,
-        beneficiary_filter,
-        burjassot_clicks,
-        valencia_clicks,
-        cv_clicks,
-        nacional_clicks,
-        all_clicks,
-    ):
-        """Update the aids table based on filters."""
-        # Determine what triggered this callback
-        ctx = dash.callback_context
-        quick_scope = None
-        force_refresh = False
-        if ctx.triggered:
-            trigger_prop = ctx.triggered[0]["prop_id"]
-            trigger_id = trigger_prop.split(".")[0]
-            if trigger_id.startswith("scope-filter-") and not trigger_id.startswith("scope-filter-all"):
-                quick_scope = trigger_id.removeprefix("scope-filter-")
-            elif trigger_id == "scope-filter-all":
-                quick_scope = "all"
-            elif trigger_id == "refresh-data-button":
-                force_refresh = True
-
-        # Load fresh data (bypass the repository cache when refreshing)
-        aids_data, _ = load_spanish_aid_data(force_refresh=force_refresh)
-
-        if not aids_data:
-            return dbc.Alert("No data available.", color="info")
-
-        # Apply filters
-        filtered_data = aids_data.copy()
-
-        # Category filter
-        if category_filter and category_filter != "all":
-            filtered_data = [aid for aid in filtered_data if aid.get("category") == category_filter]
-
-        # Status filter
-        if status_filter and status_filter != "all":
-            filtered_data = [aid for aid in filtered_data if aid.get("status") == status_filter]
-
-        # Geographic quick-filter button (finer-grained than the dropdown)
-        if quick_scope and quick_scope != "all":
-            quick_filtered = []
-            for aid in filtered_data:
-                aid_scope = aid.get("scope", {})
-                s = aid_scope.get("scope", "") if isinstance(aid_scope, dict) else str(aid_scope)
-                if quick_scope in s:
-                    quick_filtered.append(aid)
-            filtered_data = quick_filtered
-        elif scope_filter and scope_filter != "all":
-            # Scope dropdown
-            filtered_data = [aid for aid in filtered_data if aid.get("scope", {}).get("scope") == scope_filter]
-
-        # Beneficiary filter (values match SpanishPublicAidModel.beneficiary_type)
-        if beneficiary_filter and beneficiary_filter != "all":
-            filtered_data = [aid for aid in filtered_data if aid.get("beneficiary_type") == beneficiary_filter]
-
-        # Urgent filter: closing within the next 7 days (not already closed)
-        if "urgent" in (urgent_filter or []):
-            urgent_aids = []
-            for aid in filtered_data:
-                if aid.get("closing_date"):
-                    closing_date = parse_aid_date(aid["closing_date"])
-                    if closing_date and 0 <= (closing_date - datetime.now()).days <= 7:
-                        urgent_aids.append(aid)
-            filtered_data = urgent_aids
-
-        # Search filter
-        if search_text:
-            search_lower = search_text.lower()
-            search_filtered = []
-            for aid in filtered_data:
-                if search_lower in aid.get("title", "").lower() or search_lower in aid.get("description", "").lower() or any(search_lower in keyword.lower() for keyword in aid.get("keywords", [])):
-                    search_filtered.append(aid)
-            filtered_data = search_filtered
-
-        return create_aids_table(filtered_data)
-
-    @app.callback(
-        [
-            Output("category-filter", "value"),
-            Output("status-filter", "value"),
-            Output("scope-filter", "value"),
-            Output("urgent-filter", "value"),
-            Output("search-input", "value"),
-            Output("beneficiary-filter", "value"),
-        ],
-        Input("clear-filters-button", "n_clicks"),
-    )
-    def clear_filters(n_clicks):
-        """Clear all filters."""
-        if n_clicks and n_clicks > 0:
-            return "all", "all", "all", [], "", "all"
-
-        # Return current values (no change)
-        return (
-            dash.no_update,
-            dash.no_update,
-            dash.no_update,
-            dash.no_update,
-            dash.no_update,
-            dash.no_update,
+                    "Base de Datos Nacional de Subvenciones: ",
+                    html.I(f"«{BDNS_ATTRIBUTION}»"),
+                    " (",
+                    html.A("aviso legal", href=BDNS_LEGAL_NOTICE_URL, target="_blank", rel="noopener"),
+                    ").",
+                ],
+                className="small text-muted",
+            )
         )
+    silent = [info["name"] for info in status.values() if not info["count"]]
+    if silent:
+        children.append(html.Div("Sin datos todavía de: " + ", ".join(silent) + ".", className="small text-warning"))
+    return html.Div(children, className="mt-3")
 
 
-# --- Standalone Testing ---
-
-if __name__ == "__main__":
-    # For testing this component independently
-    app_test = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
-
-    app_test.layout = dbc.Container(
+def _empty_state() -> dbc.Alert:
+    return dbc.Alert(
         [
-            html.H1("Spanish Public Aid Tab Test (Standalone)"),
-            render_spanish_public_aid_tab(),
+            html.H5("Ninguna ayuda con estos filtros", className="alert-heading"),
+            html.P("Prueba otro territorio o tipo, o quita «Solo convocatorias abiertas». «Limpiar filtros» los deja como al abrir la pestaña.", className="mb-0"),
         ],
-        fluid=True,
-        className="py-4",
+        color="info",
+        className="mt-3",
     )
 
-    print("Running standalone test for spanish_public_aid_tab.py...")
-    print("Expected data files: data/spanish_public_aid/spanish_public_aid_latest.json")
-    print("Run the ETL first if no data is available.")
 
-    app_test.run(debug=True, port=8053)
+def _no_data_alert() -> dbc.Alert:
+    return dbc.Alert(
+        [
+            html.H4("Todavía no hay datos de ayudas", className="alert-heading"),
+            html.P("Los ETL de los portales aún no han guardado nada. Se ejecutan en cada ciclo (./run_all_etl.sh) o uno a uno:", className="mb-2"),
+            html.P([html.Code("uv run python src/etl/spanish_public_aid/gva_subvenciones_etl.py"), " (y lo mismo para los demás ETL de esa carpeta)"], className="mb-0 small"),
+        ],
+        color="info",
+    )
+
+
+def _error_alert(action: str, error: Exception) -> dbc.Alert:
+    return dbc.Alert([html.H5(f"No se pudo {action}", className="alert-heading"), html.P(str(error), className="mb-0 small")], color="danger", className="mt-3")
+
+
+def _per_page(value: Any) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_PER_PAGE
+    return number if number in PER_PAGE_OPTIONS else DEFAULT_PER_PAGE
+
+
+def _today() -> date:
+    """The day the deadlines count from."""
+    return date.today()
+
+
+def _view(records: list[dict[str, Any]], *, controls: dict[str, Any], page: int, per_page: int, today: date) -> tuple[list[Any], Any, int]:
+    """What the results area shows for one set of filters: the count and the page, the pager, the page number."""
+    term = str(controls[SEARCH_ID] or "")
+    matched = sort_records(
+        apply_filters(records, territory=controls[TERRITORY_ID] or ALL, kind=controls[KIND_ID] or ALL, source=controls[SOURCE_ID] or ALL, open_only=OPEN_VALUE in (controls[OPEN_ID] or []), term=term)
+    )
+    page_items, total_pages, page = paginate(matched, page, per_page)
+    if page_items:
+        results: list[Any] = [_count_line(matched, term), build_aids_table(page_items, term, today)]
+    elif records:
+        results = [_empty_state()]
+    else:
+        results = [_no_data_alert()]
+    if page_items:
+        label = f"Mostrando {(page - 1) * per_page + 1}–{(page - 1) * per_page + len(page_items)} de {len(matched)} · Página {page} de {total_pages}"
+    else:
+        label = "0 ayudas"
+    return results, pagination_controls("spanish-aid", page, total_pages, len(page_items), len(matched), id_prefix="spanish-aid", label=label), page
+
+
+def render_spanish_public_aid_tab() -> html.Div:
+    """Return the default view of the tab; called every time it is selected."""
+    try:
+        records, status = load_aid_records()
+        results, pager, page = _view(records, controls=DEFAULT_CONTROLS, page=1, per_page=DEFAULT_PER_PAGE, today=_today())
+        has_data = bool(records)
+        return html.Div(
+            [
+                _header(),
+                html.Div(source_health_dots({entry["name"]: str(entry["path"]) for entry in AID_FILES.values()}, title="Archivos de datos (antigüedad):"), className="mb-3"),
+                # Without records the filters have nothing to count: they stay in the page (a callback whose Input is
+                # missing never runs) but take no room.
+                html.Div([_stat_cards(records, status), _filters_bar(records)], id=CONTROLS_ID, hidden=not has_data),
+                html.Div(results, id=RESULTS_ID),
+                html.Div(pager, id=PAGER_ID, hidden=not has_data),
+                dcc.Store(id=PAGE_STORE_ID, data=page),
+                _footnote(records, status),
+            ],
+            className="p-4",
+        )
+    except Exception as e:
+        logger.exception("Ayudas: the tab could not be rendered")
+        return html.Div([dbc.Alert(f"No se pudieron cargar las ayudas: {e!s}", color="danger")], className="p-4")
+
+
+# --- The controller ----------------------------------------------------------------------------------
+
+
+def _plan(triggered: Any, prev_clicks: Any, next_clicks: Any, clear_clicks: Any, refresh_clicks: Any, search_clear: Any, current_page: Any) -> tuple[int, dict[str, Any] | None, bool]:
+    """The page to show, the filters to apply when a button asks for it, and whether the files are read again.
+
+    Raises:
+        PreventUpdate: When the call is not a user action (a button shown, not clicked).
+    """
+    if not dash.ctx.triggered:
+        raise PreventUpdate
+    page = int(current_page or 1)
+    if triggered in (PREV_ID, NEXT_ID):
+        if not (next_clicks if triggered == NEXT_ID else prev_clicks):
+            raise PreventUpdate
+        return page + (1 if triggered == NEXT_ID else -1), None, False
+    if triggered == CLEAR_ID:
+        if not clear_clicks:
+            raise PreventUpdate
+        return 1, dict(DEFAULT_CONTROLS), False
+    if triggered == REFRESH_ID:
+        if not refresh_clicks:
+            raise PreventUpdate
+        return page, None, True
+    if triggered == SEARCH_CLEAR_ID and not search_clear:
+        raise PreventUpdate
+    return 1, None, False  # any filter changed: back to the first page
+
+
+def register_spanish_aid_callbacks(app: Dash) -> None:
+    """Wire the tab: one controller for the table, the pager and the filters."""
+
+    @app.callback(
+        Output(RESULTS_ID, "children"),
+        Output(PAGER_ID, "children"),
+        Output(PAGE_STORE_ID, "data"),
+        Output(SEARCH_ID, "value"),
+        Output(TERRITORY_ID, "value"),
+        Output(KIND_ID, "value"),
+        Output(SOURCE_ID, "value"),
+        Output(OPEN_ID, "value"),
+        Input(SEARCH_ID, "value"),
+        Input(SEARCH_CLEAR_ID, "n_clicks"),
+        Input(TERRITORY_ID, "value"),
+        Input(KIND_ID, "value"),
+        Input(SOURCE_ID, "value"),
+        Input(OPEN_ID, "value"),
+        Input(PER_PAGE_ID, "value"),
+        Input(PREV_ID, "n_clicks"),
+        Input(NEXT_ID, "n_clicks"),
+        Input(CLEAR_ID, "n_clicks"),
+        Input(REFRESH_ID, "n_clicks"),
+        State(PAGE_STORE_ID, "data"),
+        prevent_initial_call=True,
+    )
+    def update_results(search, search_clear, territory, kind, source, open_only, per_page, prev_clicks, next_clicks, clear_clicks, refresh_clicks, current_page):
+        """Rebuild the results for the filters as they stand. ``Limpiar filtros`` also resets the controls."""
+        unchanged = dash.no_update
+        # The "x" of the search box empties the term; the box itself holds it still.
+        search_cleared = dash.ctx.triggered_id == SEARCH_CLEAR_ID
+        try:
+            page, new_controls, force_refresh = _plan(dash.ctx.triggered_id, prev_clicks, next_clicks, clear_clicks, refresh_clicks, search_clear, current_page)
+            controls = (
+                new_controls
+                if new_controls is not None
+                else {SEARCH_ID: "" if search_cleared else (search or ""), TERRITORY_ID: territory or ALL, KIND_ID: kind or ALL, SOURCE_ID: source or ALL, OPEN_ID: list(open_only or [])}
+            )
+            records, _status = load_aid_records(force_refresh=force_refresh)
+            results, pager, page = _view(records, controls=controls, page=page, per_page=_per_page(per_page), today=_today())
+        except PreventUpdate:
+            raise
+        except Exception as exc:  # show the failure in the tab instead of breaking the app
+            logger.exception("Ayudas: the results could not be rebuilt")
+            return (_error_alert("actualizar la lista de ayudas", exc), *([unchanged] * 7))
+        # A filter change leaves the controls as they are; "Limpiar filtros" sets them back.
+        shown: list[Any] = [unchanged] * 5 if new_controls is None else [controls[key] for key in (SEARCH_ID, TERRITORY_ID, KIND_ID, SOURCE_ID, OPEN_ID)]
+        if search_cleared:
+            shown[0] = ""
+        return results, pager, page, *shown

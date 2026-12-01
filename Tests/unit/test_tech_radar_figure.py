@@ -6,14 +6,14 @@ all the bubbles of a quadrant-and-ring cell on one spot, their names on top of o
 dark paper and a hover that indexed records as if they were lists.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 
 import dash_bootstrap_components as dbc
 import pytest
 from dash import dcc
 
-from src.web.dashboard.components import metrics_tab, spanish_public_aid_tab
+from src.web.dashboard.components import metrics_tab
 from src.web.dashboard.components import tech_radar_tab as tab
 from src.web.dashboard.utils import DARK_FIGURE
 
@@ -56,7 +56,7 @@ def _layout(graph) -> dict:
 
 def test_every_graph_is_drawn_for_the_dark_dashboard():
     """Plotly draws for a white page by default: dark text, and nothing to see once the paper is painted dark."""
-    closing = (datetime.now() + timedelta(days=3)).isoformat()
+    # The Ayudas tab draws no graph since T-142: one table serves every portal.
     graphs = {
         "radar": tab._build_radar_figure([RECORD]),
         "radar, nothing detected": tab._build_radar_figure([]),
@@ -64,10 +64,6 @@ def test_every_graph_is_drawn_for_the_dark_dashboard():
         "metrics, no errors": metrics_tab.create_error_chart({}),
         "metrics, time series": metrics_tab.create_time_series_chart([{"timestamp": datetime.now(), "name": "news_get_devto", "error_count": 0, "duration": 12.5}]),
         "metrics, no time series": metrics_tab.create_time_series_chart([]),
-        "aids, category": spanish_public_aid_tab.create_category_chart([{"category": "innovacion"}]),
-        "aids, no aids": spanish_public_aid_tab.create_category_chart([]),
-        "aids, scope": spanish_public_aid_tab.create_scope_chart([{"scope": {"scope": "nacional"}}]),
-        "aids, timeline": spanish_public_aid_tab.create_status_timeline([{"title": "Ayuda", "closing_date": closing, "category": "innovacion", "status": "abierta"}]),
     }
 
     for name, graph in graphs.items():
