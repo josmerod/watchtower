@@ -51,7 +51,7 @@ def test_the_nav_calls_the_tab_shopping_scavenging_and_keeps_the_count():
     labels = {tab.tab_id: tab.label for tab in _nav_tabs(dashboard)}
 
     assert labels["tab-scavenging"] == "Shopping + Scavenging"
-    assert len(dashboard._TAB_RENDERERS) == 20  # Feeds in, Deals out; Skills & MCPs in (T-141)
+    assert len(dashboard._TAB_RENDERERS) == 21  # Feeds in, Deals out; Skills & MCPs in (T-141); Precios in (T-145)
     assert set(labels) == set(dashboard._TAB_RENDERERS)  # every tab in the bar renders, and nothing renders that is not in the bar
 
 

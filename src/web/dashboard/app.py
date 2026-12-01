@@ -54,6 +54,10 @@ from src.web.dashboard.components.notifications_tab import (
     register_notifications_callbacks,
     render_notifications_tab,
 )
+from src.web.dashboard.components.price_watch_tab import (
+    register_price_watch_callbacks,
+    render_price_watch_tab,
+)
 from src.web.dashboard.components.scavenging_tab import (
     register_scavenging_callbacks,
     render_scavenging_tab,
@@ -335,6 +339,10 @@ app.layout = dbc.Container(
                         dbc.Tab(
                             label="🎮 Games",
                             tab_id="tab-games",
+                        ),
+                        dbc.Tab(
+                            label="🏷️ Precios",
+                            tab_id="tab-price-watch",
                         ),
                         dbc.Tab(
                             label="🔔 Notifications",
@@ -728,6 +736,7 @@ _TAB_RENDERERS = {
     "tab-tech-radar": render_tech_radar_tab,
     "tab-skills-mcp": render_skills_mcp_tab,
     "tab-games": render_games_tab,
+    "tab-price-watch": render_price_watch_tab,
     "tab-notifications": render_notifications_tab,
     "tab-metrics": render_metrics_tab,
     "tab-digest": render_digest_tab,
@@ -822,6 +831,7 @@ register_metrics_callbacks(app)
 register_digest_callbacks(app)
 register_changelog_callbacks(app)
 register_games_callbacks(app)
+register_price_watch_callbacks(app)
 
 
 if __name__ == "__main__":

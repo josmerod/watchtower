@@ -1,0 +1,46 @@
+{
+  "products": [
+    {
+      "id": "logitech-mx-keys-s",
+      "name": "Logitech MX Keys S",
+      "condition": "new",
+      "target_price": 80.0,
+      "currency": "EUR",
+      "platforms": {
+        "chollometro": "logitech mx keys s"
+      },
+      "url": "https://www.logitech.com/es-es/products/keyboards/mx-keys-s-wireless-keyboard.html"
+    },
+    {
+      "id": "dji-osmo-pocket-3",
+      "name": "DJI Osmo Pocket 3",
+      "condition": "either",
+      "target_price": 450.0,
+      "currency": "EUR",
+      "platforms": {
+        "chollometro": "osmo pocket 3",
+        "amazon": "B0F1TNQH61"
+      }
+    },
+    {
+      "id": "ninja-creami-deluxe",
+      "name": "Ninja CREAMi Deluxe",
+      "condition": "new",
+      "target_price": 199.0,
+      "currency": "EUR",
+      "platforms": {
+        "amazon": "B0FJ8ZVCVW"
+      }
+    },
+    {
+      "id": "logitech-m705",
+      "name": "Logitech M705",
+      "condition": "new",
+      "target_price": 40.0,
+      "currency": "EUR",
+      "platforms": {
+        "shopmania": "logitech m705"
+      }
+    }
+  ]
+}

@@ -81,6 +81,28 @@ def test_missing_file_is_critical(tmp_path):
     assert rec["status"] == "critical" and rec["exists"] is False and rec["age_hours"] is None
 
 
+def test_a_source_that_requires_an_opt_in_file_is_left_out_until_it_exists(tmp_path):
+    """The price watch: without the user's list its ETL writes nothing, and a missing file must not alarm."""
+    entry = {**_registry("price_watch/price_watch_latest.json")[0], "requires": "price_watch/products.json"}
+
+    summary = assess_freshness([entry], data_dir=tmp_path)
+    assert summary["sources"] == [] and summary["counts"] == {"fresh": 0, "stale": 0, "critical": 0}
+
+    (tmp_path / "price_watch").mkdir()
+    (tmp_path / "price_watch" / "products.json").write_text("{}", encoding="utf-8")
+    summary = assess_freshness([entry], data_dir=tmp_path)
+    assert summary["counts"] == {"fresh": 0, "stale": 0, "critical": 1}  # the list is there and nothing was read yet
+
+    _touch(tmp_path / "price_watch" / "price_watch_latest.json", 1)
+    assert assess_freshness([entry], data_dir=tmp_path)["sources"][0]["status"] == "fresh"
+
+
+def test_the_price_watch_is_registered_and_requires_the_products_list():
+    entry = next(source for source in SOURCE_FILES if source["key"] == "price_watch")
+    assert entry["path"] == "price_watch/price_watch_latest.json" and entry["requires"] == "price_watch/products.json"
+    assert entry["content_date"] == "checked_at"
+
+
 def test_counts_and_checked_at(tmp_path):
     rel = "a.json"
     _touch(tmp_path / rel, 2)
