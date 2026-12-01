@@ -1,7 +1,8 @@
 """Read-only public API endpoints for LAN automation consumers (e.g. n8n).
 
 Exposes curated Watchtower outputs — crypto markets, the technology radar
-merge, and data freshness — as stable JSON envelopes. The module is
+merge, data freshness and the calls and grants of the Spanish public aid
+portals — as stable JSON envelopes. The module is
 intentionally dependency-light: data files are read straight from the project
 ``data/`` directory and the radar source list is replicated from
 ``src/web/dashboard/components/tech_radar_tab.py`` (RADAR_SOURCES) so the API
@@ -22,6 +23,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from src.api.models import MarketsResponse, RadarItem, RadarResponse
+from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
 from src.utils.file_system import get_project_root
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,22 @@ FRESHNESS_FILE = "watchers/data_freshness/freshness_latest.json"
 DIGEST_FILE = "insights/digest_latest.json"
 SECURITY_FILE = "security/security_latest.json"
 VALENCIA_EVENTS_FILE = "valencia_events/valencia_events.json"
+
+# Spanish public aid (T-142, T-216): one file per portal, each written by its own ETL. The same registry as
+# SPANISH_AID_SOURCES_CONFIG in src/services/data_loader.py, replicated here because that module imports Dash;
+# Tests/etl/test_portal_base.py fails when the two drift apart.
+AID_FILE_DIR = "spanish_public_aid/output"
+AID_SOURCES: list[dict[str, str]] = [
+    {"key": "espana_convocatorias", "file": "bdns_convocatorias_latest.json", "territory": "espana"},
+    {"key": "espana_concesiones", "file": "bdns_concesiones_latest.json", "territory": "espana"},
+    {"key": "gva_oberta", "file": "spanish_public_aid_comunidad_valenciana_latest.json", "territory": "comunidad_valenciana"},
+    {"key": "labora", "file": "spanish_public_aid_labora_latest.json", "territory": "comunidad_valenciana"},
+    {"key": "valencia", "file": "spanish_public_aid_valencia_latest.json", "territory": "valencia"},
+    {"key": "godella", "file": "spanish_public_aid_godella_latest.json", "territory": "godella"},
+    {"key": "burjassot", "file": "spanish_public_aid_burjassot_latest.json", "territory": "burjassot"},
+]
+# What a free-text search of the aid records covers.
+AID_SEARCH_FIELDS = ("title", "summary", "beneficiary", "beneficiary_id", "organizing_body", "region", "source_name", "status", "bdns_id")
 
 # Radar source files, mirroring RADAR_SOURCES in
 # src/web/dashboard/components/tech_radar_tab.py (paths + categories only;
@@ -393,3 +411,72 @@ async def get_valencia_events(
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
         logger.error(f"Error fetching Valencia events: {e}")
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@public_router.get("/spanish-aid/records")
+async def get_spanish_aid_records(
+    response: Response,
+    territory: Annotated[AidTerritory | None, Query(description="Only this territory")] = None,
+    kind: Annotated[AidKind | None, Query(description="Only calls (convocatoria) or only granted subsidies (concesion)")] = None,
+    source: Annotated[str | None, Query(description="Only this portal file, by its key (espana_convocatorias, espana_concesiones, gva_oberta, labora, valencia, godella, burjassot)")] = None,
+    open_only: Annotated[bool, Query(description="Only the calls whose source says applications are open")] = False,
+    q: Annotated[str | None, Query(description="Free text over the title, beneficiary, body, place and source; accents do not count and every word must appear")] = None,
+    limit: int = Query(500, ge=1, le=5000, description="Max records to return"),
+):
+    """Get the calls and the granted subsidies the Spanish public portals publish (T-142, T-216).
+
+    Reads the seven files under ``data/spanish_public_aid/output/`` — one per portal, from Burjassot to the
+    state-wide BDNS — and returns the records as stored, each with ``source`` (the key of its portal file),
+    newest first by the day the record entered its source (``published_date``: the concession of a grant, the
+    registration of a call), the undated ones last. ``/spanish-aid`` maps the same files onto the generic item
+    shape and drops dates, amounts and beneficiaries; this one keeps them. ``attribution`` and ``legal_notice``
+    repeat what the Base de Datos Nacional de Subvenciones asks for when its data is reused; they are present
+    only when the answer holds a record of it.
+    """
+    if source and source not in {aid_source["key"] for aid_source in AID_SOURCES}:
+        raise HTTPException(status_code=422, detail=f"Unknown source '{source}'. Known: {', '.join(aid_source['key'] for aid_source in AID_SOURCES)}")
+    data_dir = _get_data_dir()
+    found_any_file = False
+    newest_mtime: str | None = None
+    rows: list[tuple[float, dict[str, Any]]] = []
+    words = _fold(q).split() if q else []
+    for aid_source in AID_SOURCES:
+        if source and aid_source["key"] != source:
+            continue
+        path = data_dir / AID_FILE_DIR / aid_source["file"]
+        if not path.is_file():
+            continue
+        found_any_file = True
+        try:
+            raw = _read_json_file(path)
+        except (OSError, json.JSONDecodeError, ValueError) as e:
+            logger.warning(f"Skipping unreadable aid file {aid_source['file']}: {e}")
+            continue
+        mtime = _file_mtime_iso(path)
+        if mtime and (newest_mtime is None or mtime > newest_mtime):
+            newest_mtime = mtime
+        for record in _coerce_item_list(raw):
+            # The file of T-076 was a bare list of calls without kind or territory: they are those of its portal.
+            if not isinstance(record, dict) or not record.get("title") or not (record.get("kind") or record.get("bdns_id") or record.get("amounts")):
+                continue
+            record = {**record, "kind": record.get("kind") or AidKind.CALL.value, "territory": record.get("territory") or aid_source["territory"]}
+            if (territory and record["territory"] != territory.value) or (kind and record["kind"] != kind.value):
+                continue
+            if open_only and record.get("open_for_applications") is not True:
+                continue
+            item = {**record, "source": aid_source["key"]}
+            if words:
+                haystack = _fold(" ".join(str(item.get(field) or "") for field in AID_SEARCH_FIELDS))
+                if not all(word in haystack for word in words):
+                    continue
+            rows.append((_sortable_date(record.get("published_date")), item))
+    if not found_any_file:
+        return _not_found("No public aid data files found. Run the ETL pipelines first.")
+    rows.sort(key=lambda row: row[0], reverse=True)
+    items = [item for _, item in rows[:limit]]
+    response.headers["Cache-Control"] = "no-store"
+    body: dict[str, Any] = {"generated_at": newest_mtime, "count": len(items), "items": items}
+    if any(item.get("bdns_id") for item in items):
+        body["attribution"] = BDNS_ATTRIBUTION
+        body["legal_notice"] = BDNS_LEGAL_NOTICE_URL
+    return body
