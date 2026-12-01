@@ -154,6 +154,9 @@ ETL_SCRIPTS = [
     "src/etl/benchmarks/livebench_etl.py",  # LiveBench leaderboard via browserless (T-069)
     "src/etl/benchmarks/openrouter_models_etl.py",  # OpenRouter new-models feed, keyless (T-071)
     "src/etl/rss_feeds/rss_feed_etl.py",
+    # Price watch (Precios tab, T-145): the user's products on Chollometro, Amazon through camelcamelcamel and
+    # ShopMania; skips with one line while data/price_watch/products.json is absent.
+    "src/etl/price_watch/price_watch_etl.py",
 ]
 
 

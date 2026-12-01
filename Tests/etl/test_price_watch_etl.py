@@ -1,0 +1,528 @@
+"""The price watch (T-145): the adapters over the saved answers, the once-a-day state, the history, the run and its alerts.
+
+Nothing here reaches the network: the fetcher is a function that answers from fixtures/. Each fixture is a trim of a
+page the site served on 2026-12-01 to one polite request of the tool's User-Agent (see the docstring of each
+adapter). Every file goes under tmp_path, never data/.
+"""
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import requests
+
+from src.alerts import rules_store
+from src.etl.price_watch import common, history, state
+from src.etl.price_watch import price_watch_etl as etl
+from src.etl.price_watch.adapters import camelcamelcamel, chollometro, shopmania
+from src.models.price_watch import Condition, WatchProduct
+
+FIXTURES = Path(__file__).parent / "fixtures"
+NOW = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)
+LATER = NOW + timedelta(hours=2)
+TOMORROW = NOW + timedelta(hours=26)
+DAY, NEXT_DAY = "2026-12-01", "2026-12-02"
+
+CHOLLOMETRO = "https://www.chollometro.com/search?q=logitech+mx+keys+s"
+CAMEL = "https://es.camelcamelcamel.com/product/B0BJTZKLVF"
+SHOPMANIA = "https://www.shopmania.es/shopping?q=logitech+m705"
+PAGES = {CHOLLOMETRO: "price_watch_chollometro_search.html", CAMEL: "price_watch_camel_product_es.html", SHOPMANIA: "price_watch_shopmania_listing.html"}
+
+LIST = [
+    {"id": "mx-keys-s", "name": "Logitech MX Keys S", "condition": "new", "target_price": 80.0, "currency": "EUR", "platforms": {"chollometro": "logitech mx keys s", "amazon": "B0BJTZKLVF"}},
+    {"id": "m705", "name": "Logitech M705", "target_price": 40.0, "currency": "EUR", "platforms": {"shopmania": "logitech m705"}},
+]
+
+
+def fixture(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+def products(entries=LIST) -> list[WatchProduct]:
+    return [WatchProduct.model_validate(entry) for entry in entries]
+
+
+class Fetcher:
+    """What the ETL asks: every call is recorded, answered from PAGES, refused where told.
+
+    A page of ``pages`` is the name of a fixture or the HTML itself (a page built for one assertion).
+    """
+
+    def __init__(self, refused: set[str] | None = None, pages: dict[str, str] | None = None) -> None:
+        self.calls: list[str] = []
+        self.refused = refused or set()
+        self.pages = {**PAGES, **(pages or {})}
+
+    def reset(self) -> None:
+        self.calls.clear()
+
+    def __call__(self, url: str, pause: float = 0) -> str:
+        self.calls.append(url)
+        if url in self.refused:
+            raise common.SourceRefused(f"{url}: HTTP 403")
+        page = self.pages.get(url, "price_watch_camel_home.html")
+        return page if page.lstrip().startswith("<") else fixture(page)
+
+
+FETCH = Fetcher()
+
+
+@pytest.fixture
+def fetch() -> Fetcher:
+    FETCH.reset()
+    return FETCH
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project root under tmp_path: every path the ETL resolves goes there."""
+    monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def rules(root: Path) -> Path:
+    return root / "data" / "alerts" / "rules.json"
+
+
+def write_list(root: Path, entries=LIST) -> Path:
+    path = root / "data" / "price_watch" / "products.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"products": entries}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def snapshot(root: Path) -> dict:
+    return json.loads((root / "data" / "price_watch" / "price_watch_latest.json").read_text(encoding="utf-8"))
+
+
+def row_of(rows: list[dict], product_id: str, platform: str) -> dict:
+    return next(row for row in rows if row["product_id"] == product_id and row["platform"] == platform)
+
+
+def history_lines(data: Path, product_id: str) -> list[dict]:
+    return [json.loads(line) for line in (data / "history" / f"{product_id}.json").read_text(encoding="utf-8").splitlines()]
+
+
+# --- The amounts ---
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [("29,99€", 29.99), ("$25.59 (Nov 30, 2026)", 25.59), ("17,00 €", 17.0), ("1.234,56", 1234.56), ("45.39", 45.39), (79.99, 79.99), ("-", None), (None, None), ("", None), (True, None)],
+)
+def test_to_amount_reads_what_the_sites_write(text, expected):
+    assert common.to_amount(text) == expected
+
+
+# --- Chollometro ---
+
+
+class TestChollometro:
+    """The search page: a deal's record is JSON in a data-vue3 attribute."""
+
+    def test_the_address_of_a_search_and_of_a_saved_search(self):
+        assert chollometro.ADAPTER.url_for("logitech mx keys s") == "https://www.chollometro.com/search?q=logitech+mx+keys+s"
+        saved = "https://www.chollometro.com/search?q=teclado&order=top"
+        assert chollometro.ADAPTER.url_for(saved) == saved
+
+    def test_only_the_active_deals_are_offers_with_their_temperature_and_merchant(self):
+        offers = chollometro.ADAPTER.offers(fixture("price_watch_chollometro_search.html"), "logitech mx keys s", Condition.NEW)
+        assert [(o.price, o.title, o.detail) for o in offers] == [(79.99, "Logitech MX Keys S Teclado inalámbrico", "309,57° · Amazon"), (82.0, "Logitech MX Keys S", "346,02° · Amazon")]
+        assert offers[0].url == "https://www.chollometro.com/ofertas/logitech-mx-keys-s-teclado-inalambrico-2090409"
+        assert all(o.condition == "new" and o.currency is None for o in offers)
+
+    def test_an_expired_or_gone_deal_is_left_out_even_when_it_is_cheaper(self):
+        # 1994254 is 56,60 € second hand and expired; 1858753 is gone; 2007706 is expired
+        assert [o.price for o in chollometro.ADAPTER.offers(fixture("price_watch_chollometro_search.html"), "x", Condition.EITHER)] == [79.99, 82.0]
+
+    def test_a_product_wanted_used_gets_nothing_from_a_deals_site(self):
+        assert chollometro.ADAPTER.offers(fixture("price_watch_chollometro_search.html"), "x", Condition.USED) == []
+
+    def test_a_page_without_deals_gives_no_offer(self):
+        assert chollometro.ADAPTER.offers("<html><body>Nada por aquí</body></html>", "x", Condition.EITHER) == []
+
+
+# --- Amazon through camelcamelcamel ---
+
+
+class TestCamel:
+    """The product page: a table of Lowest Ever, Highest Ever, Current and Average per price type."""
+
+    def test_the_address_of_an_asin_on_the_spanish_site(self):
+        assert camelcamelcamel.ADAPTER.url_for("B0BJTZKLVF") == "https://es.camelcamelcamel.com/product/B0BJTZKLVF"
+
+    def test_the_table_of_the_us_page_gives_an_offer_per_price_type_with_a_current_price(self):
+        offers = camelcamelcamel.ADAPTER.offers(fixture("price_watch_camel_product_us.html"), "B0BJTZKLVF", Condition.EITHER)
+        # Amazon's row has no Lowest Ever in this capture (dashes); the third-party-new row does
+        assert [(o.price, o.detail, o.source_lowest, o.seen, o.currency) for o in offers] == [(25.59, "Amazon", None, "2026-11-30", "USD"), (25.59, "Terceros (nuevo)", 25.59, "2026-11-30", "USD")]
+        assert offers[0].url == "https://camelcamelcamel.com/product/B0BJTZKLVF"
+        assert offers[0].title.startswith("Lanpn Photo Album")
+
+    def test_the_spanish_page_reads_euros_and_leaves_the_empty_cells_alone(self):
+        offers = camelcamelcamel.ADAPTER.offers(fixture("price_watch_camel_product_es.html"), "B0BJTZKLVF", Condition.NEW)
+        assert [(o.price, o.detail, o.source_lowest, o.seen, o.currency) for o in offers] == [(29.99, "Terceros (nuevo)", None, "2025-06-29", "EUR")]
+
+    def test_new_keeps_amazon_and_third_party_new_and_used_keeps_the_used_row(self):
+        page = fixture("price_watch_camel_product_us.html").replace("<td>\n                            -\n                        </td>", "<td>$9.99</td>")
+        assert [o.detail for o in camelcamelcamel.ADAPTER.offers(page, "x", Condition.NEW)] == ["Amazon", "Terceros (nuevo)"]
+        assert [o.detail for o in camelcamelcamel.ADAPTER.offers(page, "x", Condition.USED)] == ["Terceros (usado)"]
+        assert [o.detail for o in camelcamelcamel.ADAPTER.offers(page, "x", Condition.EITHER)] == ["Amazon", "Terceros (nuevo)", "Terceros (usado)"]
+
+    def test_an_asin_camel_does_not_track_lands_on_its_home_page_and_gives_no_offer(self):
+        assert camelcamelcamel.ADAPTER.offers(fixture("price_watch_camel_home.html"), "B0...", Condition.EITHER) == []
+
+
+# --- ShopMania ---
+
+
+class TestShopMania:
+    """A model name lands on the product page: one offer row per shop. A listing names several products."""
+
+    def test_the_address_of_a_search_and_of_a_saved_one(self):
+        assert shopmania.ADAPTER.url_for("logitech m705") == SHOPMANIA
+        assert shopmania.ADAPTER.url_for("https://www.shopmania.es/brand/logitech") == "https://www.shopmania.es/brand/logitech"
+
+    def test_the_product_page_gives_one_offer_per_shop_and_leaves_the_similar_products_alone(self):
+        offers = shopmania.ADAPTER.offers(fixture("price_watch_shopmania_product.html"), "logitech m705", Condition.NEW)
+        # 37,00 € on the same page is a similar product (Cherry G83-6105), not an offer of the M705
+        assert [(o.price, o.title, o.detail) for o in offers] == [(35.0, "Raton Logitech 910001949", "droitek.com · En stock"), (41.0, "Logitech Wireless Mouse M705 Plata", "Izarmicro.net")]
+        assert all(o.url == "https://www.shopmania.es/teclados-y-ratones/p-logitech-m705-189516062" and o.currency == "EUR" and o.condition == "new" for o in offers)
+
+    def test_on_a_listing_only_the_single_card_that_matches_every_word_counts(self):
+        page = fixture("price_watch_shopmania_listing.html")
+        offers = shopmania.ADAPTER.offers(page, "logitech m705", Condition.NEW)
+        assert [(o.price, o.title, o.detail) for o in offers] == [(35.0, "Logitech M705", "2 ofertas")]
+        assert offers[0].url == "https://www.shopmania.es/teclados-y-ratones/p-logitech-m705-189516062"
+        assert shopmania.ADAPTER.offers(page, "logitech", Condition.NEW) == []  # three cards match: no product is named
+        assert shopmania.ADAPTER.nothing_message(page, "logitech") == "Varios productos coinciden en ShopMania: afina la búsqueda"
+        assert shopmania.ADAPTER.nothing_message(page, "mx keys") == "Sin resultados en ShopMania"
+
+    def test_a_search_without_results_gives_no_offer(self):
+        assert shopmania.ADAPTER.offers(fixture("price_watch_shopmania_empty.html"), "logitech mx keys", Condition.EITHER) == []
+
+
+# --- The HTTP call ---
+
+
+class Answer:
+    def __init__(self, status: int, text: str = "<html></html>") -> None:
+        self.status_code = status
+        self.content = text.encode("utf-8")
+
+
+def test_fetch_sends_the_tool_name_and_never_retries_a_refusal(monkeypatch: pytest.MonkeyPatch):
+    calls: list[tuple] = []
+
+    def get(url, headers=None, timeout=None):
+        calls.append((url, headers, timeout))
+        return Answer(403)
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(common.SourceRefused, match="HTTP 403"):
+        common.fetch("https://example.test/x", pause=0)
+    assert len(calls) == 1
+    assert calls[0][1]["User-Agent"] == "Watchtower/1.0 (https://github.com/josmerod/watchtower)"
+    assert calls[0][2] == common.REQUEST_TIMEOUT
+
+
+def test_fetch_raises_source_error_when_nobody_answers(monkeypatch: pytest.MonkeyPatch):
+    def get(url, headers=None, timeout=None):
+        raise requests.ConnectionError("no route")
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(common.SourceError, match="no answer"):
+        common.fetch("https://example.test/x", pause=0)
+
+
+# --- The once-a-day state ---
+
+
+def test_chollometro_is_due_every_cycle_and_the_others_once_a_utc_day():
+    today = NOW.isoformat()
+    assert state.is_due("chollometro", today, NOW) is True
+    assert state.is_due("amazon", today, NOW) is False
+    assert state.is_due("amazon", (NOW - timedelta(days=1)).isoformat(), NOW) is True
+    assert state.is_due("amazon", None, NOW) is True  # the first run after a deploy checks everything
+    assert state.is_due("amazon", "not a date", NOW) is True
+
+
+def test_the_state_file_round_trips_and_a_damaged_one_dates_nothing(root: Path):
+    path = root / "s.json"
+    state.write_state(path, state.record(state.record({}, "mx", "amazon", NOW), "mx", "chollometro", LATER))
+    assert state.read_state(path) == {"mx/amazon": NOW.isoformat(), "mx/chollometro": LATER.isoformat()}
+    path.write_text("{broken", encoding="utf-8")
+    assert state.read_state(path) == {}
+    assert state.read_state(root / "missing.json") == {}
+
+
+# --- The history ---
+
+
+def test_a_reading_of_a_new_day_is_appended_and_a_lower_one_of_the_same_day_too(root: Path):
+    path = root / "history" / "mx-keys-s.json"
+    assert history.append_reading(path, {"date": DAY, "platform": "amazon", "price": 79.99, "currency": "EUR"}) is True
+    assert history.append_reading(path, {"date": DAY, "platform": "amazon", "price": 82.0, "currency": "EUR"}) is False  # not lower than the one of the day
+    assert history.append_reading(path, {"date": DAY, "platform": "amazon", "price": 74.95, "currency": "EUR"}) is True
+    assert history.append_reading(path, {"date": DAY, "platform": "chollometro", "price": 70.0, "currency": "EUR"}) is True  # the other platform has its own line
+    assert history.append_reading(path, {"date": NEXT_DAY, "platform": "amazon", "price": 80.0, "currency": "EUR"}) is True
+    assert [json.loads(line)["price"] for line in path.read_text(encoding="utf-8").splitlines()] == [79.99, 74.95, 70.0, 80.0]
+    readings = history.read_history(path)
+    assert history.lowest_price(readings, "amazon") == 74.95
+    assert history.previous_reading(readings, "amazon") == {"date": NEXT_DAY, "platform": "amazon", "price": 80.0, "currency": "EUR"}  # the last line, whatever its day
+    assert history.previous_reading(readings, "chollometro")["price"] == 70.0
+    assert history.lowest_price(readings, "shopmania") is None
+    assert history.previous_reading(readings, "shopmania") is None
+
+
+def test_a_damaged_line_of_the_history_is_skipped_not_fatal(root: Path):
+    path = root / "h.json"
+    path.write_text('{"date": "2026-11-30", "platform": "amazon", "price": 90.0}\nnot json\n{"date": "2026-12-01", "platform": "amazon", "price": 85.0}\n', encoding="utf-8")
+    assert [r["price"] for r in history.read_history(path)] == [90.0, 85.0]
+    assert history.read_history(root / "missing.json") == []
+
+
+# --- The list ---
+
+
+def test_without_the_list_the_run_skips_with_one_line_and_writes_nothing(root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO):
+        assert etl.main() == 0
+    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL skipped: no products list at data/price_watch/products.json"]
+    assert not (root / "data" / "price_watch").exists()
+
+
+def test_a_list_that_is_not_json_fails_the_run(root: Path, caplog: pytest.LogCaptureFixture, fetch: Fetcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_list(root).write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(etl, "fetch", fetch)
+    with caplog.at_level(logging.INFO):
+        assert etl.main() == 1
+    assert fetch.calls == []
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+
+def test_an_entry_that_does_not_validate_is_skipped_with_a_line_and_the_others_run(root: Path, caplog: pytest.LogCaptureFixture, fetch: Fetcher) -> None:
+    bad = {"id": "mx-keys-s", "name": "", "target_price": -1, "currency": "eur", "platforms": {}}
+    upper = {"id": "K120", "name": "Upper case", "target_price": 20, "currency": "EUR", "platforms": {"shopmania": "logitech k120"}}
+    path = write_list(root, [*LIST, bad, upper])
+    with caplog.at_level(logging.WARNING):
+        loaded = etl.load_products(path)
+    assert sorted(p.id for p in loaded) == ["m705", "mx-keys-s"]
+    assert sum("is not a valid entry" in r.getMessage() for r in caplog.records) == 2
+
+
+def test_the_id_is_a_slug_a_file_can_be_named_with():
+    with pytest.raises(ValueError, match="slug"):
+        WatchProduct.model_validate({**LIST[0], "id": "2026-12-01"})
+    with pytest.raises(ValueError, match="slug"):
+        WatchProduct.model_validate({**LIST[0], "id": "MX Keys"})
+    assert WatchProduct.model_validate({**LIST[0], "id": "b0bjtzklvf"}).condition == "new"  # the base model keeps the value
+
+
+def test_an_unknown_platform_is_logged_and_never_asked(root: Path, caplog: pytest.LogCaptureFixture, fetch: Fetcher) -> None:
+    entries = [{**LIST[1], "platforms": {"shopmania": "logitech m705", "ebay": "m705"}}]
+    with caplog.at_level(logging.WARNING):
+        result = etl.run_cycle(products(entries), now=NOW, fetcher=fetch, data_dir=root / "data" / "price_watch")
+    assert fetch.calls == [SHOPMANIA]
+    assert any("ebay" in r.getMessage() and "unknown" in r.getMessage() for r in caplog.records)
+    assert [row["platform"] for row in result.rows] == ["shopmania"]
+
+
+def test_an_offer_in_another_currency_than_the_target_is_not_compared(root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    us = Fetcher(pages={CAMEL: "price_watch_camel_product_us.html"})
+    with caplog.at_level(logging.WARNING):
+        result = etl.run_cycle(products([LIST[0]]), now=NOW, fetcher=us, data_dir=root / "data" / "price_watch")
+    camel = row_of(result.rows, "mx-keys-s", "amazon")
+    assert (camel["price"], camel["under_target"], camel["detail"]) == (None, False, "En otra divisa (USD)")
+    assert any("USD" in r.getMessage() for r in caplog.records)
+
+
+def test_the_shopmania_product_page_quotes_the_cheapest_shop_under_its_own_name(root: Path, rules: Path) -> None:
+    shop_page = Fetcher(pages={SHOPMANIA: "price_watch_shopmania_product.html"})
+    result = etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=shop_page, data_dir=root / "data" / "price_watch", rules_file=rules)
+    shop = row_of(result.rows, "m705", "shopmania")
+    assert (shop["price"], shop["title"], shop["detail"], shop["under_target"]) == (35.0, "Raton Logitech 910001949", "droitek.com · En stock", True)
+    assert shop["url"] == "https://www.shopmania.es/teclados-y-ratones/p-logitech-m705-189516062"
+
+
+def test_a_lookup_that_names_several_products_gives_no_price_and_says_why(root: Path) -> None:
+    broad = products([{**LIST[1], "platforms": {"shopmania": "logitech"}}])  # the brand listing: three cards match
+    brand = Fetcher(pages={"https://www.shopmania.es/shopping?q=logitech": "price_watch_shopmania_listing.html"})
+    result = etl.run_cycle(broad, now=NOW, fetcher=brand, data_dir=root / "data" / "price_watch")
+    shop = row_of(result.rows, "m705", "shopmania")
+    assert (shop["price"], shop["under_target"], shop["detail"]) == (None, False, "Varios productos coinciden en ShopMania: afina la búsqueda")
+
+
+# --- A run ---
+
+
+def test_the_first_run_checks_everything_and_writes_history_snapshot_state_and_alerts(root: Path, fetch: Fetcher, rules: Path) -> None:
+    list_path = write_list(root)
+    before = list_path.read_bytes()
+    result = etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=root / "data" / "price_watch", rules_file=rules)
+    assert sorted(fetch.calls) == sorted([CHOLLOMETRO, CAMEL, SHOPMANIA])  # one request per product and platform
+    assert (result.asked, result.answered, result.refused, result.written, result.failed) == (3, 3, [], True, False)
+
+    chollo, camel, shop = row_of(result.rows, "mx-keys-s", "chollometro"), row_of(result.rows, "mx-keys-s", "amazon"), row_of(result.rows, "m705", "shopmania")
+    assert (chollo["price"], chollo["previous_price"], chollo["lowest_ever"], chollo["under_target"], chollo["date"], chollo["checked_at"]) == (79.99, None, 79.99, True, DAY, NOW.isoformat())
+    assert chollo["url"] == "https://www.chollometro.com/ofertas/logitech-mx-keys-s-teclado-inalambrico-2090409"
+    assert chollo["detail"] == "309,57° · Amazon"
+    assert (camel["price"], camel["lowest_ever"], camel["source_lowest"], camel["detail"], camel["under_target"]) == (29.99, 29.99, None, "Terceros (nuevo) · visto 2025-06-29", True)
+    assert (shop["price"], shop["detail"], shop["under_target"]) == (35.0, "2 ofertas", True)
+
+    assert [(line["platform"], line["price"], line["date"]) for line in history_lines(root / "data" / "price_watch", "mx-keys-s")] == [("chollometro", 79.99, DAY), ("amazon", 29.99, DAY)]
+    assert snapshot(root)["rows"] == result.rows
+    assert state.read_state(root / "data" / "price_watch" / "etl_state.json") == {"m705/shopmania": NOW.isoformat(), "mx-keys-s/amazon": NOW.isoformat(), "mx-keys-s/chollometro": NOW.isoformat()}
+    assert list_path.read_bytes() == before  # the list is the user's: the ETL never writes it
+
+    stored = {r["id"]: r for r in rules_store.load_rules(rules)}
+    assert sorted(stored) == ["price_m705", "price_mx-keys-s"]
+    top = stored["price_mx-keys-s"]
+    assert top["description"] == "Logitech MX Keys S a 29,99 € en Amazon (camelcamelcamel) (objetivo 80,00 €); también en Chollometro"
+    assert (top["name"], top["severity"], top["status"], top["source"], top["source_key"], top["auto_managed"]) == ("Precio: Logitech MX Keys S", "medium", "under-target", "price_watch", "mx-keys-s", True)
+    assert stored["price_m705"]["description"] == "Logitech M705 a 35,00 € en ShopMania (objetivo 40,00 €)"
+
+
+def test_the_same_day_only_chollometro_is_asked_again_and_the_others_keep_their_row(root: Path, fetch: Fetcher, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    first = etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
+    fetch.reset()
+    second = etl.run_cycle(products(), now=LATER, fetcher=fetch, data_dir=data, rules_file=rules)
+    assert fetch.calls == [CHOLLOMETRO]
+    assert (second.asked, second.answered, second.written) == (1, 1, True)
+    assert row_of(second.rows, "mx-keys-s", "amazon") == row_of(first.rows, "mx-keys-s", "amazon")  # carried over as it was
+    assert row_of(second.rows, "m705", "shopmania") == row_of(first.rows, "m705", "shopmania")
+    chollo = row_of(second.rows, "mx-keys-s", "chollometro")
+    assert (chollo["checked_at"], chollo["previous_price"], chollo["lowest_ever"]) == (LATER.isoformat(), 79.99, 79.99)
+    assert len(rules_store.load_rules(rules)) == 2  # no second alert for a product still under target
+
+
+def test_the_next_day_everything_is_asked_and_the_history_tells_what_it_saw(root: Path, fetch: Fetcher, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
+    fetch.reset()
+    third = etl.run_cycle(products(), now=TOMORROW, fetcher=fetch, data_dir=data, rules_file=rules)
+    assert sorted(fetch.calls) == sorted([CHOLLOMETRO, CAMEL, SHOPMANIA])
+    assert (row_of(third.rows, "mx-keys-s", "amazon")["previous_price"], row_of(third.rows, "mx-keys-s", "amazon")["lowest_ever"]) == (29.99, 29.99)
+    assert row_of(third.rows, "mx-keys-s", "amazon")["date"] == NEXT_DAY
+    assert [(line["platform"], line["date"]) for line in history_lines(data, "mx-keys-s")] == [("chollometro", DAY), ("amazon", DAY), ("chollometro", NEXT_DAY), ("amazon", NEXT_DAY)]
+
+
+def test_a_lower_price_the_same_day_is_appended_and_a_higher_one_is_not(root: Path, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    lower = Fetcher(pages={CHOLLOMETRO: fixture_text_with_price(69.99)})
+    second = etl.run_cycle(products(), now=LATER, fetcher=lower, data_dir=data, rules_file=rules)
+    chollo = row_of(second.rows, "mx-keys-s", "chollometro")
+    assert (chollo["price"], chollo["previous_price"], chollo["lowest_ever"]) == (69.99, 79.99, 69.99)
+    assert [line["price"] for line in history_lines(data, "mx-keys-s")] == [79.99, 29.99, 69.99]
+    higher = Fetcher(pages={CHOLLOMETRO: fixture_text_with_price(75.0)})
+    third = etl.run_cycle(products(), now=LATER + timedelta(hours=1), fetcher=higher, data_dir=data, rules_file=rules)
+    assert (row_of(third.rows, "mx-keys-s", "chollometro")["price"], row_of(third.rows, "mx-keys-s", "chollometro")["lowest_ever"]) == (75.0, 69.99)
+    assert [line["price"] for line in history_lines(data, "mx-keys-s")] == [79.99, 29.99, 69.99]
+
+
+def fixture_text_with_price(price: float) -> str:
+    """The Chollometro fixture with every active deal at ``price``: a page built for one assertion, not a capture."""
+    return fixture("price_watch_chollometro_search.html").replace('"price":79.99', f'"price":{price}').replace('"price":82,', f'"price":{price},')
+
+
+def test_a_reading_without_an_offer_keeps_the_previous_price_and_appends_nothing(root: Path, fetch: Fetcher, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
+    gone = Fetcher(pages={CHOLLOMETRO: "price_watch_camel_home.html"})  # the deals vanished: the page has none
+    second = etl.run_cycle(products(), now=LATER, fetcher=gone, data_dir=data, rules_file=rules)
+    chollo = row_of(second.rows, "mx-keys-s", "chollometro")
+    assert (chollo["price"], chollo["previous_price"], chollo["under_target"], chollo["detail"]) == (None, 79.99, False, "Sin chollos activos")
+    assert [line["platform"] for line in history_lines(data, "mx-keys-s")] == ["chollometro", "amazon"]
+    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]  # Amazon is still under the target
+
+
+def test_a_refusal_keeps_the_previous_row_of_that_platform_and_fails_the_run(root: Path, fetch: Fetcher, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    data = root / "data" / "price_watch"
+    first = etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
+    refused = Fetcher({CAMEL})
+    with caplog.at_level(logging.WARNING):
+        second = etl.run_cycle(products(), now=TOMORROW, fetcher=refused, data_dir=data, rules_file=rules)
+    assert (second.asked, second.answered, second.refused, second.written, second.failed) == (3, 2, ["mx-keys-s/amazon"], True, True)
+    assert row_of(second.rows, "mx-keys-s", "amazon") == row_of(first.rows, "mx-keys-s", "amazon")
+    assert snapshot(root)["rows"] == second.rows
+    assert state.read_state(data / "etl_state.json")["mx-keys-s/amazon"] == TOMORROW.isoformat()  # asked again tomorrow, not next cycle
+    assert any("mx-keys-s/amazon" in r.getMessage() and "HTTP 403" in r.getMessage() for r in caplog.records)
+
+
+def test_when_everything_that_was_asked_is_refused_nothing_is_written(root: Path, fetch: Fetcher, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
+    before = (data / "price_watch_latest.json").read_bytes()
+    second = etl.run_cycle(products(), now=LATER, fetcher=Fetcher({CHOLLOMETRO}), data_dir=data, rules_file=rules)
+    assert (second.asked, second.answered, second.refused, second.written, second.failed) == (1, 0, ["mx-keys-s/chollometro"], False, True)
+    assert (data / "price_watch_latest.json").read_bytes() == before
+    third = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher({CHOLLOMETRO, CAMEL, SHOPMANIA}), data_dir=data, rules_file=rules)
+    assert (third.answered, third.written, third.failed) == (0, False, True)
+    assert (data / "price_watch_latest.json").read_bytes() == before
+
+
+def test_a_run_with_nothing_due_asks_nothing_and_writes_nothing(root: Path, fetch: Fetcher, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    state.write_state(data / "etl_state.json", {"m705/shopmania": NOW.isoformat()})
+    result = etl.run_cycle(products([LIST[1]]), now=LATER, fetcher=fetch, data_dir=data, rules_file=rules)
+    assert (result.asked, result.answered, result.written, result.failed, result.rows) == (0, 0, False, False, [])
+    assert fetch.calls == [] and not (data / "price_watch_latest.json").exists()
+
+
+# --- The alerts ---
+
+
+def test_the_alert_lasts_while_under_target_and_resolves_when_the_price_goes_back_above(root: Path, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]
+    again = etl.run_cycle(products(), now=LATER, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert (again.alert_counts["created"], again.alert_counts["resolved"], len(rules_store.load_rules(rules))) == (0, 0, 2)  # once per product
+
+    # The targets drop below every price: nothing is under target any more
+    lowered = products([{**LIST[0], "target_price": 20.0}, {**LIST[1], "target_price": 30.0}])
+    back = etl.run_cycle(lowered, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert back.alert_counts["resolved"] == 2
+    assert rules_store.load_rules(rules) == []
+
+
+def test_a_product_that_leaves_the_list_takes_its_alert_with_it(root: Path, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    etl.run_cycle(products([LIST[0]]), now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert [r["id"] for r in rules_store.load_rules(rules)] == ["price_mx-keys-s"]
+    assert (data / "history" / "m705.json").exists()  # the history stays
+
+
+def test_an_alert_with_one_platform_under_target_names_that_one_alone(root: Path, rules: Path) -> None:
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}]  # the deal at 79,99 € is above; camel at 29,99 € is under
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    rule = rules_store.load_rules(rules)[0]
+    assert rule["description"] == "Logitech MX Keys S a 29,99 € en Amazon (camelcamelcamel) (objetivo 75,00 €)"
+    assert (rule["platform"], rule["price"], rule["target_price"], rule["date"], rule["currency"]) == ("amazon", 29.99, 75.0, DAY, "EUR")
+
+
+def test_price_rules_never_touch_the_other_namespaces(root: Path, rules: Path) -> None:
+    rules_store.sync_freshness_rules({"sources": [{"key": "t", "label": "Test", "status": "stale", "age_hours": 30.0}]}, rules_file=rules)
+    rules_store.save_rules([*rules_store.load_rules(rules), {"id": "manual", "name": "Manual", "active": True}], rules)
+    rows = [{"product_id": "mx", "name": "MX", "platform": "amazon", "price": 70.0, "currency": "EUR", "target_price": 75.0, "date": DAY, "under_target": True}]
+    assert rules_store.sync_price_rules(rows, rules_file=rules) == {"created": 1, "updated": 0, "unchanged": 0, "resolved": 0}
+    assert rules_store.sync_price_rules(rows, rules_file=rules)["unchanged"] == 1
+    rules_store.sync_price_rules([], rules_file=rules)
+    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["data_freshness_t", "manual"]
+
+
+def test_main_runs_the_cycle_and_exits_zero_or_one_on_a_refusal(root: Path, fetch: Fetcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_list(root)
+    monkeypatch.setattr(etl, "fetch", fetch)
+    assert etl.main() == 0
+    assert len(snapshot(root)["rows"]) == 3
+    assert len(rules_store.load_rules(root / "data" / "alerts" / "rules.json")) == 2
+    fetch.refused = {CHOLLOMETRO}
+    assert etl.main() == 1
+    assert len(snapshot(root)["rows"]) == 3  # the other rows stay as they were
