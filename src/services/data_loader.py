@@ -276,6 +276,14 @@ SKILLS_MCP_SOURCES_CONFIG = {
         "path": get_data_path("skills_mcp", "skills_sh_all_time_latest.json"),
         "name": "skills.sh All time",
     },
+    "linkly_best_skills": {
+        "path": get_data_path("skills_mcp", "linkly_best_skills_latest.json"),
+        "name": "Linkly Best 100 skills",
+    },
+    "linkly_top_repos": {
+        "path": get_data_path("skills_mcp", "linkly_top_repos_latest.json"),
+        "name": "Linkly Top skill repositories",
+    },
 }
 
 BENCHMARKS_SOURCES_CONFIG = {

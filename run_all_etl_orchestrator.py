@@ -140,6 +140,7 @@ ETL_SCRIPTS = [
     "src/etl/github/trendshift_etl.py",  # T-134: trendshift.io daily ranking, one record per repository
     # Skills & MCPs (T-141): keyless rankings, one file per ranking under data/skills_mcp/
     "src/etl/skills_mcp/skills_sh_etl.py",  # skills.sh: trending (24 h), hot and all time, one request each
+    "src/etl/skills_mcp/linkly_etl.py",  # LinklyAI/best-skills: Best 100 skills and top skill repositories (CSV)
     # Benchmarks
     "src/etl/benchmarks/artificial_analysis_etl.py",
     "src/etl/benchmarks/bridgebench_etl.py",

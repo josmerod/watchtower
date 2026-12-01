@@ -205,6 +205,8 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "skills_sh_trending", "label": "skills.sh Trending 24 h", "path": "skills_mcp/skills_sh_trending_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     {"key": "skills_sh_hot", "label": "skills.sh Hot", "path": "skills_mcp/skills_sh_hot_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
     {"key": "skills_sh_all_time", "label": "skills.sh All time", "path": "skills_mcp/skills_sh_all_time_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "linkly_best_skills", "label": "Linkly Best 100 skills", "path": "skills_mcp/linkly_best_skills_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
+    {"key": "linkly_top_repos", "label": "Linkly top skill repositories", "path": "skills_mcp/linkly_top_repos_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "snapshot_at"},
 ]
 
 
