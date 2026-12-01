@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import time
 import urllib.error
@@ -26,9 +25,6 @@ from tenacity import (
     stop_after_attempt,
     wait_exponential,
 )
-
-# Module-level logger for tenacity retry callbacks (runs before instance exists)
-_retry_logger = logging.getLogger("ETL.retry")
 
 # Retryable exception types for HTTP requests
 _RETRYABLE_ERRORS = (
@@ -68,6 +64,10 @@ from src.exceptions.etl import CheckpointError, ETLError
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger, get_performance_logger
+
+# The logger of the tenacity retry callbacks, which run before any instance exists. It comes from get_logger like
+# every other logger of this file, and with the same name as before (T-096).
+_retry_logger = get_logger("ETL.retry")
 
 # Type variables for generic ETL
 InputType = TypeVar("InputType")
