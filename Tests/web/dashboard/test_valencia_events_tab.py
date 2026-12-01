@@ -242,6 +242,8 @@ def test_the_layout_has_every_control_and_its_labels_are_spanish() -> None:
         vet.SHOW_PERMANENT_ID,
         vet.PREFS_ID,
         vet.STATS_ID,
+        vet.STRIP_ID,
+        vet.TODAY_ID,
     ):
         assert comp_id in ids, comp_id
     texts = _texts(layout)
@@ -676,6 +678,91 @@ def test_no_notice_without_a_previous_visit_or_without_something_new() -> None:
     assert vet.build_new_notice([], NOW - timedelta(hours=1), NOW) == ("", "")
 
 
+# --- «Hoy en València», the strip at the top (T-219) ----------------------------------------------------
+
+
+def test_the_daily_summary_counts_what_starts_today_and_this_week_by_category() -> None:
+    summary = vet.daily_summary(EVENTS, now=NOW)
+
+    assert _titles(summary["today"]) == _names("BAL")  # by the clock: 12:00, 20:00, 23:00; what began earlier is not in it
+    assert summary["today_by_category"] == [("música", 2), ("infantil", 1)]
+    assert _titles(summary["week"]) == _names("ABCEGJL")
+    assert summary["week_by_category"] == [("infantil", 2), ("música", 2), ("ferias", 1), ("tech", 1), ("visitas y rutas", 1)]
+    assert _titles(summary["new"]) == _names("CEG")  # detected less than a day ago: 1 h, half an hour, now; F was detected exactly 24 h ago
+    assert vet.daily_summary([], now=NOW) == {"today": [], "week": [], "new": [], "today_by_category": [], "week_by_category": []}
+    # A permanent offer counts only when the offers are shown.
+    offers = EVENTS + [_event("Museo todo el año", 1, is_permanent=True)]
+    assert _titles(vet.daily_summary(offers, now=NOW)["week"]) == _names("ABCEGJL")
+    assert _titles(vet.daily_summary(offers, now=NOW, include_permanent=True)["week"]) == _names("ABCEGJL") + ["Museo todo el año"]
+
+
+def _figures(node) -> list[str]:
+    """The two counts of the strip, mark-up apart: ``3 eventos hoy``."""
+    return [_plain(props) for props in _walk(node) if props.get("className") == "valencia-figure"]
+
+
+def _strip(node) -> list[str]:
+    """The lines of the strip's list, mark-up apart."""
+    listed = next(props for props in _walk(node) if isinstance(props.get("className"), str) and props["className"].startswith("valencia-today-list"))
+    return [_plain(_props(item)["children"]) for item in listed["children"]]  # a Dash component indexes by id: its props through to_plotly_json
+
+
+def test_the_strip_says_what_is_on_today_and_this_week_and_lists_todays_events() -> None:
+    layout = vet.render_valencia_events_tab()
+    strip = _find(layout, vet.STRIP_ID)["children"]
+    texts = _texts(strip)
+
+    for text in ("3 nuevos desde ayer", "música 2", "infantil 1", "ferias 1", "tech 1", "visitas y rutas 1"):
+        assert text in texts, text
+    assert _figures(strip) == ["3 eventos hoy", "7 en los próximos 7 días"]
+    assert _strip(strip) == [
+        "12:00 · Taller de cerámica · Centre del Carme · Gratis",
+        "20:00 · Concierto en Ruzafa · Sala Russafa · 12,5 €",
+        "23:00 · Noche larga · Sala Midnight",
+    ]
+    assert "NUEVO" not in texts  # nothing today was detected in the last day
+    # The header names the day and has the button that shows today in the table.
+    header = _find(layout, vet.TODAY_ID)
+    assert header is not None and "Hoy en València" in _texts(layout) and "sábado 28/11/2026" in _texts(layout)
+    assert vet.STRIP_ID in _ids(layout)[: _ids(layout).index(vet.STATS_ID)]  # above the cards
+
+
+def test_the_strip_marks_what_was_detected_in_the_last_day() -> None:
+    events = [_event("Viejo", 0, detected=30), _event("Nuevo", 0, hour="18:00", detected=3, venue="Sala Nova", price=0), _event("Mañana", 1, detected=2)]
+    body = vet.today_body(vet.daily_summary(events, now=NOW), now=NOW)
+
+    assert _strip(body) == ["todo el día · Viejo", "18:00 · NUEVO · Nuevo · Sala Nova · Gratis"]
+    assert "2 nuevos desde ayer" in _texts(body)  # Nuevo, and Mañana: what is new counts the whole week, the badge marks the lines
+    # Nothing today: the list falls back to what starts next, with its day.
+    later = vet.today_body(vet.daily_summary([_event("Pasado", -3, detected=40), _event("Pronto", 2, hour="19:00", detected=1)], now=NOW), now=NOW)
+    assert _figures(later) == ["0 eventos hoy", "1 en los próximos 7 días"]
+    assert _strip(later) == ["lun 30/11/2026 · 19:00 · NUEVO · Pronto"] and "1 nuevo desde ayer" in _texts(later)
+    # At most five lines, then how many more.
+    many = vet.today_body(vet.daily_summary([_event(f"Hoy {index}", 0, detected=100) for index in range(8)], now=NOW), now=NOW)
+    assert len(_strip(many)) == 6 and _strip(many)[-1] == "… y 3 más" and "ninguno nuevo desde ayer" in _texts(many)
+
+
+def test_the_strip_follows_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The offers follow the switch everywhere in the tab: the strip too, in the same call."""
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in EVENTS + [_event("Museo todo el año", 1, is_permanent=True)]])
+    app = _app()
+    hidden = _drive(app, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert "Museo todo el año" not in _texts(_prop(hidden, vet.STRIP_ID, "children")) and _figures(_prop(hidden, vet.STRIP_ID, "children"))[1] == "7 en los próximos 7 días"
+    shown = _drive(app, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert _figures(_prop(shown, vet.STRIP_ID, "children"))[1] == "8 en los próximos 7 días"  # counted; the list is the day's
+    # A filter change leaves the strip alone: it depends on the day and the switch, not on the filters.
+    assert vet.STRIP_ID not in _drive(app, controls={vet.PERIOD_ID: "today"})
+
+
+def test_ver_hoy_shows_today_in_the_table_and_clears_the_filters(paged: dash.Dash) -> None:
+    answer = _drive(paged, controls={vet.SOURCE_ID: "nobody", vet.SEARCH_ID: "zzz", vet.ONGOING_ID: ["ongoing"]}, clicks={VIEW_TODAY: 1}, changed=f"{VIEW_TODAY}.n_clicks")
+
+    assert _listed(_table(answer)) == _names("BAL")
+    assert {key: _prop(answer, key, "value") for key in FILTERS} == {key: vet.TODAY_VIEW_CONTROLS[key] for key in FILTERS}
+    assert answer[vet.SEARCH_ID] == {"value": ""} and answer[vet.PAGE_STORE_ID] == {"data": 1}
+    assert vet.SHOW_PERMANENT_ID not in answer  # the switch is a preference: "Ver hoy" leaves it
+
+
 # --- the orders --------------------------------------------------------------------------------------
 
 
@@ -714,7 +801,7 @@ def test_sorting_leaves_the_input_alone() -> None:
 
 # --- the callbacks, as the browser calls them ---------------------------------------------------------
 
-SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL = vet.SEARCH_CLEAR_ID, vet.PREV_ID, vet.NEXT_ID, vet.CLEAR_ID, vet.SHOW_ALL_ID
+SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY = vet.SEARCH_CLEAR_ID, vet.PREV_ID, vet.NEXT_ID, vet.CLEAR_ID, vet.SHOW_ALL_ID, vet.TODAY_ID
 FILTERS = (vet.PERIOD_ID, vet.FROM_ID, vet.TO_ID, vet.CATEGORY_ID, vet.ZONE_ID, vet.SOURCE_ID, vet.FREE_ID, vet.ONLY_NEW_ID, vet.ONGOING_ID, vet.SORT_ID)
 PREVIOUS = {"stamp": (NOW - timedelta(hours=3)).isoformat(), "n": 1}  # what valencia_state.js hands over
 EXTRAS = [_event(f"Extra {index}", 5) for index in range(30)]
@@ -769,14 +856,14 @@ def _drive(app, *, controls: dict | None = None, per_page: int = 25, clicks: dic
     ``prefs`` is what valencia_state.js hands over through the preferences store.
     """
     controls = {**vet.DEFAULT_CONTROLS, **(controls or {})}
-    clicks = {button: None for button in (SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL)} | (clicks or {})
+    clicks = {button: None for button in (SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY)} | (clicks or {})
     if changed is None:
         key = next((key for key, value in controls.items() if value != vet.DEFAULT_CONTROLS[key]), vet.PERIOD_ID)
         changed = f"{key}.value"
     inputs = [entry(vet.SEARCH_ID, "value", controls[vet.SEARCH_ID]), entry(SEARCH_CLEAR, "n_clicks", clicks[SEARCH_CLEAR])]
     inputs += [entry(key, "value", controls[key]) for key in FILTERS]
     inputs += [entry(vet.SHOW_PERMANENT_ID, "value", [vet.PERMANENT_VALUE] if show_permanent else []), entry(vet.PREFS_ID, "data", prefs)]
-    inputs += [entry(vet.PER_PAGE_ID, "value", per_page)] + [entry(button, "n_clicks", clicks[button]) for button in (PREV, NEXT, CLEAR, SHOW_ALL)]
+    inputs += [entry(vet.PER_PAGE_ID, "value", per_page)] + [entry(button, "n_clicks", clicks[button]) for button in (PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY)]
     states = [entry(vet.PAGE_STORE_ID, "data", page), entry(vet.LAST_VISIT_ID, "data", visit)]
     return call(app, find(app, f"{vet.RESULTS_ID}.children"), inputs, [changed], states)
 
@@ -1027,9 +1114,9 @@ def test_buttons_just_inserted_change_nothing() -> None:
     controls = {**vet.DEFAULT_CONTROLS, vet.FREE_ID: ["free"]}
     inputs = [entry(vet.SEARCH_ID, "value", ""), entry(SEARCH_CLEAR, "n_clicks", None)]
     inputs += [entry(key, "value", controls[key]) for key in FILTERS] + [entry(vet.SHOW_PERMANENT_ID, "value", []), entry(vet.PREFS_ID, "data", None), entry(vet.PER_PAGE_ID, "value", 25)]
-    inputs += [entry(button, "n_clicks", None) for button in (PREV, NEXT, CLEAR, SHOW_ALL)]
+    inputs += [entry(button, "n_clicks", None) for button in (PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY)]
     states = [entry(vet.PAGE_STORE_ID, "data", 1), entry(vet.LAST_VISIT_ID, "data", None)]
-    buttons = [SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL]
+    buttons = [SEARCH_CLEAR, PREV, NEXT, CLEAR, SHOW_ALL, VIEW_TODAY]
 
     # The renderer lists every inserted button in changedPropIds, each with n_clicks=None; any of them can come first.
     for first in buttons:
@@ -1119,7 +1206,7 @@ def test_one_callback_per_output_and_none_at_loading() -> None:
     outputs = [output for cb in app._callback_list for output in (cb["output"][2:-2].split("...") if cb["output"].startswith("..") else [cb["output"]])]
 
     assert len(app._callback_list) == 2
-    assert len(outputs) == len(set(outputs)) == 26  # 23 of the controller and 3 of the notice
+    assert len(outputs) == len(set(outputs)) == 27  # 24 of the controller and 3 of the notice
     assert all(cb["prevent_initial_call"] for cb in app._callback_list)
 
 
@@ -1133,6 +1220,8 @@ def test_the_script_and_the_tab_share_the_same_names() -> None:
     assert "data-valencia-detected" in script  # the attribute the rows carry
     assert "set_props" in script and "stamp" in script  # how the stamp reaches the server
     assert "NUEVO" in script
+    assert "data-wt-open-tab" in script and '"dashboard-tabs"' in script  # how a link opens the tab (the Digest block)
+    assert vet.VALENCIA_TAB_ID == "tab-valencia"
     # The tab reads what the script writes.
     assert vet._visit_stamp({"stamp": (NOW - timedelta(hours=2)).isoformat(), "n": 3}) == NOW - timedelta(hours=2)
     assert vet._visit_stamp((NOW - timedelta(hours=2)).isoformat()) == NOW - timedelta(hours=2)

@@ -28,6 +28,10 @@
  * Purely client-side glue; re-applied after Dash re-renders (tab switches,
  * filters, pagination) through a debounced MutationObserver on the tab
  * content, see read_state.js for the same pattern.
+ *
+ * The script also serves the «Hoy en València» block of the Digest tab: a
+ * link that carries data-wt-open-tab="tab-valencia" selects that tab in the
+ * dashboard's bar (T-219).
  */
 (function () {
   var LAST_VISIT_KEY = "wt_valencia_last_visit";
@@ -40,6 +44,7 @@
   var PER_PAGE_ID = "valencia-per-page";
   var DEFAULT_PER_PAGE = 25; // what the tab renders with; any other size is worth restoring
   var ROW_SEL = "[data-valencia-detected]";
+  var OPEN_TAB_ATTR = "data-wt-open-tab";
   var BADGE_CLASS = "wt-valencia-new-badge";
   // The fill and the text are !important: the blanket rules of style.css are too, and an inline
   // style they outrank leaves the pill as bare text.
@@ -189,6 +194,20 @@
     applyNewBadges();
   }
 
+  // A link that opens the tab from elsewhere (the «Hoy en València» block of the Digest, T-219):
+  // the link carries data-wt-open-tab="<tab id>", and the dashboard's tab bar is told to select it.
+  // A plain <a href="#"> keeps working without the script: the tab is one click away in the bar.
+  function onOpenTab(event) {
+    var target = event.target;
+    var link = target && target.closest ? target.closest("[" + OPEN_TAB_ATTR + "]") : null;
+    if (!link) return;
+    event.preventDefault();
+    var setProps = window.dash_clientside && window.dash_clientside.set_props;
+    var tab = link.getAttribute(OPEN_TAB_ATTR);
+    if (!setProps || !tab) return;
+    setProps("dashboard-tabs", { active_tab: tab });
+  }
+
   function refresh() {
     openVisit();
     applyNewBadges();
@@ -206,6 +225,7 @@
   function init() {
     // Delegated at the document: the controls are inside the tab, re-created on every render.
     document.addEventListener("click", onMarkSeen);
+    document.addEventListener("click", onOpenTab);
     document.addEventListener("change", onPrefsChange);
     refresh();
     var target = document.getElementById("tab-content") || document.body;
