@@ -813,3 +813,37 @@ def test_the_research_and_listing_sources_are_watched_on_their_measured_gaps(tmp
         assert assess_freshness([entries["valencia_local"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == expected_status
     _touch(tmp_path / entries["valencia_local"]["path"], 30, now=NOW)
     assert assess_freshness([entries["valencia_local"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "stale"
+
+
+# --- The Reddit pulse and the unified Reddit file: a date window for the union, the age alone for the pulse ---
+
+
+def test_the_reddit_pulse_is_judged_by_its_age_and_the_unified_file_by_its_newest_post(tmp_path):
+    """The Reddit ETL rewrites SelfHosted_latest.json only when r/SelfHosted's own feed gives posts, so the age of the pulse file is the time
+    since that feed last answered: the file's age is the signal, and a date window would add a second way to be wrong. It rewrites the
+    combined file only when at least seven of the fifteen feeds answer, so that file's age says whether Reddit answers at all, and its
+    newest post ("published", 9 min old on 2026-08-27 and about an hour old on 2026-11-17) whether what answered is new: a day without a
+    newer post across all of Reddit is stale, a week critical."""
+    entries = {entry["key"]: entry for entry in SOURCE_FILES}
+    pulse, unified = entries["reddit_pulse"], entries["reddit_unified"]
+    assert (pulse["path"], pulse["warn_hours"], pulse["critical_hours"]) == ("reddit_unified/SelfHosted_latest.json", 26, 168)
+    assert "content_date" not in pulse
+    assert (unified["path"], unified["warn_hours"], unified["critical_hours"], unified["content_date"]) == ("reddit_unified/reddit_unified_latest.json", 26, 168, "published")
+    assert (unified["content_warn_hours"], unified["content_critical_hours"]) == (26, 168)
+
+    # The unified file rewritten a minute ago whose newest post is a day and a quarter old: Reddit answered, with nothing new.
+    _write_items(tmp_path / unified["path"], [_ago(30)], age_hours=1 / 60, field="published")
+    record = assess_freshness([unified], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert (record["status"], record["age_hours"], record["content_age_hours"]) == ("stale", 30.0, 30.0)
+
+    # A partial run (fewer than seven feeds) keeps the previous combined file: its age decides, as before.
+    _write_items(tmp_path / unified["path"], [_ago(1)], age_hours=30, field="published")
+    record = assess_freshness([unified], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert (record["status"], record["age_hours"]) == ("stale", 30.0)
+
+    # The pulse file is judged by its age alone, whatever its posts say: written an hour ago, the feed answered an hour ago.
+    _write_items(tmp_path / pulse["path"], [_ago(30 * 24)], age_hours=1, field="published")
+    record = assess_freshness([pulse], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert (record["status"], record["age_hours"]) == ("fresh", 1.0) and "content_age_hours" not in record
+    _touch(tmp_path / pulse["path"], 200, now=NOW)
+    assert assess_freshness([pulse], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"

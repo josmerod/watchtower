@@ -52,6 +52,9 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "kdnuggets", "label": "KDnuggets", "path": "kdnuggets/kdnuggets.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "cloud_updates", "label": "Cloud Updates", "path": "cloud_updates/cloud_updates_latest.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "selfhosted", "label": "Self-Hosted (selfh.st + LS.io)", "path": "selfhosted/selfhosted_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # By its age alone: the Reddit ETL rewrites SelfHosted_latest.json only when r/SelfHosted's own feed gives posts, so the age of the
+    # file is the time since that feed last answered, which is what the pulse is; its posts ("published") are minutes to an hour old
+    # whenever it is written. The combined Reddit file, under Research below, carries the date window.
     {"key": "reddit_pulse", "label": "Reddit pulse (r/SelfHosted)", "path": "reddit_unified/SelfHosted_latest.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "infoq", "label": "InfoQ", "path": "infoq/infoq_news.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "thenewstack", "label": "The New Stack", "path": "thenewstack/thenewstack_news.json", "warn_hours": 26, "critical_hours": 168},
@@ -214,7 +217,20 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_critical_hours": 336,
     },
     {"key": "hf_trending", "label": "HF Trending papers", "path": "arxiv/hf_daily_papers_latest.json", "warn_hours": 30, "critical_hours": 168},
-    {"key": "reddit_unified", "label": "Reddit unified", "path": "reddit_unified/reddit_unified_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # The union of the fifteen Reddit feeds (the Reddit category entries are judged by their newest entry since T-213). The ETL rewrites
+    # this file only when at least seven feeds answer, so its age says whether Reddit answers at all; and its newest post says whether
+    # what answered is new: on healthy runs it was 9 min old (2026-08-27) and about an hour old (production, 2026-11-17, read through
+    # /api/v1/freshness), so a day without a newer post across all of Reddit is stale and a week critical.
+    {
+        "key": "reddit_unified",
+        "label": "Reddit unified",
+        "path": "reddit_unified/reddit_unified_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
     {"key": "trends", "label": "Cross-source trends", "path": "analytics/trends/latest_trends.json", "warn_hours": 26, "critical_hours": 168},
     # Knowledge Garden. The ETL keeps the last good file when trendshift.io answers nothing, so a
     # blocked site shows up here as an aging snapshot.
