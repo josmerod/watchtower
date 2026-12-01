@@ -1,0 +1,86 @@
+[
+  {
+    "descripcion": "ANDALUCÍA",
+    "id": 4,
+    "children": [
+      {
+        "descripcion": "AGENCIA ANDALUZA DE COOPERACIÓN INTERNACIONAL PARA EL DESARROLLO",
+        "id": 1057
+      },
+      {
+        "descripcion": "AGENCIA ANDALUZA DE INSTITUCIONES CULTURALES",
+        "id": 932
+      }
+    ]
+  },
+  {
+    "descripcion": "CATALUÑA",
+    "id": 2,
+    "children": [
+      {
+        "descripcion": "*** CÓDIGO ANTIGUO DIRECCIÓ GENERAL D INDÚSTRIA",
+        "id": 1195
+      },
+      {
+        "descripcion": "*** CÓDIGO ANTIGUO INSTITUT CATALÀ D ASSISTÈNCIA I SERVEIS SOCIALS",
+        "id": 1111
+      }
+    ]
+  },
+  {
+    "descripcion": "COMUNITAT VALENCIANA",
+    "id": 9,
+    "children": [
+      {
+        "descripcion": "*** CÓDIGO ANTIGUO FUNDACIÓN DE LA COMUNITAT VALENCIANA AGUA Y PROGRESO",
+        "id": 2086
+      },
+      {
+        "descripcion": "AEROPUERTO DE CASTELLÓN, S.L.",
+        "id": 7212
+      },
+      {
+        "descripcion": "AGENCIA DE SEGURIDAD Y RESPUESTA A LAS EMERGENCIAS",
+        "id": 2568
+      },
+      {
+        "descripcion": "AGENCIA VALENCIANA DE FOMENTO Y GARANTÍA AGRARIA",
+        "id": 506
+      },
+      {
+        "descripcion": "AGENCIA VALENCIANA DE LA INNOVACIÓN",
+        "id": 4559
+      },
+      {
+        "descripcion": "AGENCIA VALENCIANA DE SEGURIDAD Y RESPUESTA A LAS EMERGENCIAS (AVSRE)",
+        "id": 4363
+      },
+      {
+        "descripcion": "AGÈNCIA VALENCIANA DEL TURISME",
+        "id": 530
+      },
+      {
+        "descripcion": "AUTORIDAD DE TRANSPORTE METROPOLITANO DE VALENCIA",
+        "id": 4546
+      },
+      {
+        "descripcion": "CENTRO DE ARTESANÍA DE LA COMUNIDAD VALENCIANA",
+        "id": 2307
+      },
+      {
+        "descripcion": "CIUDAD DE LAS ARTES Y LAS CIENCIAS, S.A.",
+        "id": 4341
+      }
+    ]
+  },
+  {
+    "descripcion": "ILLES BALEARS",
+    "id": 15,
+    "children": [
+      {
+        "descripcion": "*** CÓDIGO ANTIGUO  DG DE JUVENTUD",
+        "id": 220
+      }
+    ]
+  }
+]

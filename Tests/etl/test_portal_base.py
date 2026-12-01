@@ -470,7 +470,7 @@ class TestWiring:
         from src.watchers.data_freshness_watcher import SOURCE_FILES
 
         orchestrator = (self.REPO_ROOT / "run_all_etl_orchestrator.py").read_text(encoding="utf-8")
-        assert len(spanish_public_aid.__all__) == 7  # España calls and grants, GVA Oberta, LABORA, València, Godella, Burjassot
+        assert len(spanish_public_aid.__all__) == 8  # España calls and grants, GVA grants and calls, LABORA, València, Godella, Burjassot
         for name in spanish_public_aid.__all__:
             etl_class = getattr(spanish_public_aid, name)
             script = Path(inspect.getfile(etl_class)).relative_to(self.REPO_ROOT).as_posix()
