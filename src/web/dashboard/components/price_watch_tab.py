@@ -386,7 +386,8 @@ def _pager(page: int, total_pages: int, showing: int, total: int) -> html.Div:
     """The shared Anterior / Siguiente bar: ``Mostrando N de M · Página X de Y``.
 
     The bar is always built — the callback listens to both its buttons, and Dash never runs a callback whose Input
-    is not in the page; the container hides it while everything fits on one page (``_pager_container``).
+    is not in the page; the container hides it while everything fits on one page (``_pager_container`` when the tab
+    is drawn, the callback's ``hidden`` output after a search, T-254).
     """
     return pagination_controls("price-watch", page, total_pages, showing, total, id_prefix="price-watch")
 
@@ -396,8 +397,8 @@ def _pager_container(bar: Any, total_pages: int) -> html.Div:
     return html.Div(bar, id=PAGER_ID, hidden=total_pages <= 1)
 
 
-def page_view(products: list[dict[str, Any]], search: str, page: int, current_page: int | None, triggered: Any) -> tuple[Any, Any, int]:
-    """What the tab shows after a trigger: the cards of one page, its pager bar and the page number.
+def page_view(products: list[dict[str, Any]], search: str, page: int, current_page: int | None, triggered: Any) -> tuple[Any, Any, int, bool]:
+    """What the tab shows after a trigger: the cards of one page, its pager bar, the page number and whether the bar is hidden.
 
     Args:
         products: Every product of the snapshot.
@@ -413,8 +414,8 @@ def page_view(products: list[dict[str, Any]], search: str, page: int, current_pa
         page = int(current_page or page or 1) + (1 if triggered == NEXT_ID else -1 if triggered == PREV_ID else 0)
     page_items, total_pages, page = paginate(matched, page, PER_PAGE)
     if not matched:
-        return dbc.Alert(NO_DATA, color="info"), _pager(page, total_pages, 0, 0), page
-    return html.Div([product_card(product, search) for product in page_items]), _pager(page, total_pages, len(page_items), len(matched)), page
+        return dbc.Alert(NO_DATA, color="info"), _pager(page, total_pages, 0, 0), page, True
+    return html.Div([product_card(product, search) for product in page_items]), _pager(page, total_pages, len(page_items), len(matched)), page, total_pages <= 1
 
 
 def render_price_watch_tab() -> dbc.Container:
@@ -455,6 +456,7 @@ def register_price_watch_callbacks(app: Dash) -> None:
         Output(RESULTS_ID, "children"),
         Output(PAGER_ID, "children"),
         Output(PAGE_ID, "data"),
+        Output(PAGER_ID, "hidden"),  # a search that fits on one page hides the bar again (T-254)
         Input(SEARCH_ID, "value"),
         Input(PREV_ID, "n_clicks"),
         Input(NEXT_ID, "n_clicks"),
@@ -467,12 +469,12 @@ def register_price_watch_callbacks(app: Dash) -> None:
             raise PreventUpdate
         try:
             if not has_products_list():  # the empty state tells where the list goes: a search must not wipe it
-                return dash.no_update, dash.no_update, dash.no_update
+                return dash.no_update, dash.no_update, dash.no_update, dash.no_update
             products = products_from(load_snapshot())
             return page_view(products, (search or "").strip(), 1, current_page, dash.ctx.triggered_id)
         except Exception as exc:  # show the failure in the tab instead of breaking the app
             logger.exception("Precios: could not update the list")
-            return dbc.Alert(f"No se pudo actualizar la lista: {exc}", color="danger"), dash.no_update, dash.no_update
+            return dbc.Alert(f"No se pudo actualizar la lista: {exc}", color="danger"), dash.no_update, dash.no_update, dash.no_update
 
     @app.callback(
         Output(SEARCH_ID, "value", allow_duplicate=True),

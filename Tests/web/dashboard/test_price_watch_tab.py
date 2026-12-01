@@ -159,7 +159,7 @@ def app_of(layout: Any) -> dash.Dash:
 
 
 def main_callback(app: dash.Dash) -> dict[str, Any]:
-    """The callback that redraws the page. It has three outputs, so Dash writes its output string as ``..a...b...c``."""
+    """The callback that redraws the page. It has four outputs, so Dash writes its output string as ``..a...b...c...d``."""
     return next(cb for cb in app._callback_list if "price-watch-results.children" in cb["output"])
 
 
@@ -174,7 +174,7 @@ def call(app: dash.Dash, *, search: str | None = None, prev: int | None = None, 
     changed = ["price-watch-search.value"] if search is not None else ["price-watch-prev.n_clicks" if prev is not None else "price-watch-next.n_clicks"]
     body = {
         "output": callback["output"],
-        "outputs": [{"id": ident, "property": prop} for ident, prop in (("price-watch-results", "children"), ("price-watch-pager", "children"), ("price-watch-page", "data"))],
+        "outputs": [{"id": ident, "property": prop} for ident, prop in (("price-watch-results", "children"), ("price-watch-pager", "children"), ("price-watch-page", "data"), ("price-watch-pager", "hidden"))],
         "inputs": inputs,
         "state": [{"id": "price-watch-page", "property": "data", "value": page}],
         "changedPropIds": changed,
@@ -328,6 +328,15 @@ class TestCallback:
         assert second["price-watch-page"]["data"] == 2
         first = call(app, prev=1, page=2)
         assert first["price-watch-page"]["data"] == 1 and "Producto 0" in answer_text(first, "price-watch-results")
+
+    def test_the_pager_bar_hides_again_when_the_search_fits_one_page(self, data_dir: Path):
+        point_at(pytest.MonkeyPatch(), seed(data_dir / "many", snapshot=many(12), history={}))
+        app = app_of(tab.render_price_watch_tab())
+
+        assert call(app, search="producto")["price-watch-pager"]["hidden"] is False  # every product matches: two pages
+        assert call(app, search="11", page=2)["price-watch-pager"]["hidden"] is True  # one product: the bar goes, not just its buttons (T-254)
+        assert call(app, search="zzz")["price-watch-pager"]["hidden"] is True
+        assert call(app, next=1, page=2)["price-watch-pager"]["hidden"] is False  # and it comes back with a second page
 
     def test_the_clear_button_empties_the_search_box(self, data_dir: Path):
         app = app_of(tab.render_price_watch_tab())

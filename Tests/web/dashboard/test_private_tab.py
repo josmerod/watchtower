@@ -67,7 +67,7 @@ def _post(app: dash.Dash, headers: dict[str, str]) -> tuple[int, str]:
     callback = next(cb for cb in app._callback_list if "price-watch-results.children" in cb["output"])
     body = {
         "output": callback["output"],
-        "outputs": [{"id": ident, "property": prop} for ident, prop in (("price-watch-results", "children"), ("price-watch-pager", "children"), ("price-watch-page", "data"))],
+        "outputs": [{"id": ident, "property": prop} for ident, prop in (("price-watch-results", "children"), ("price-watch-pager", "children"), ("price-watch-page", "data"), ("price-watch-pager", "hidden"))],
         "inputs": [
             {"id": "price-watch-search", "property": "value", "value": None},
             {"id": "price-watch-prev", "property": "n_clicks", "value": None},
