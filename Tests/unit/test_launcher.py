@@ -190,13 +190,16 @@ def no_main_loop_error(caplog: pytest.LogCaptureFixture) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_plan_is_the_orchestrator_list_whatever_its_length():
+def test_the_plan_is_the_orchestrator_list_whatever_its_length(monkeypatch: pytest.MonkeyPatch):
     """Whatever ``ETL_SCRIPTS`` holds today, the plan is that list, in that order, four per batch.
 
     The length is not written here: the list grows with every registered
     source, and the launcher used to run a hand copy of it that had drifted
     to 38 of the registered scripts.
     """
+    # Other tests of the session import the orchestrator by name. Take the cached module away, so that
+    # "nothing is left behind" below holds in any order and not only when this file runs alone.
+    monkeypatch.delitem(sys.modules, "run_all_etl_orchestrator", raising=False)
     path_before = list(sys.path)
     scripts = launcher.load_etl_scripts()
     assert scripts, "ETL_SCRIPTS is empty"
