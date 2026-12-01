@@ -15,6 +15,22 @@ from src.etl.proxy_manager import ProxyManager
 from src.exceptions.etl import LoadError
 from src.utils.logging import get_logger
 
+CVES_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+PAGE = 50  # NVD's resultsPerPage: one page of the newest CVEs per run
+WINDOW_DAYS = 3  # long enough to hold a page after a quiet weekend, short enough for its last page to be recent
+
+
+def cves_endpoint(now: datetime) -> str:
+    """The first page of the CVEs published in the ``WINDOW_DAYS`` before ``now`` (UTC), marks to the second.
+
+    NVD answers a date window in publication order, oldest first. With a 90-day window the first page held
+    the 50 oldest CVEs of the window, every one of them older than the 90-day cutoff of ``extract``, so the
+    run kept nothing (T-258): a short window, and its last page when it holds more than one.
+    """
+    since = (now - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%S.000")
+    end = now.strftime("%Y-%m-%dT%H:%M:%S.000")
+    return f"{CVES_URL}?resultsPerPage={PAGE}&pubStartDate={since}&pubEndDate={end}"
+
 
 class NVDEtl(BaseETL):
     """NVD ETL for tracking cybersecurity threats and CVEs."""
@@ -27,13 +43,8 @@ class NVDEtl(BaseETL):
             **kwargs,
         )
         self.logger = get_logger("ETL.NVD")
-        # Ensure we just grab the most recent published CVEs
-        # NVD 2.0: use pubStartDate to filter recent vulnerabilities
-        from datetime import datetime
-
-        since = (datetime.now(timezone.utc) - timedelta(days=90)).strftime("%Y-%m-%dT00:00:00.000")
-        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000")
-        self.endpoints = {"cves": (f"https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=50&pubStartDate={since}&pubEndDate={now}")}
+        # NVD 2.0: the most recent published CVEs, by publication date
+        self.endpoints = {"cves": cves_endpoint(datetime.now(timezone.utc))}
         self.proxy_manager = ProxyManager()
 
     def extract(self) -> list[dict[str, Any]]:
@@ -60,7 +71,16 @@ class NVDEtl(BaseETL):
 
             res.raise_for_status()
 
-            vulnerabilities = res.json().get("vulnerabilities", [])
+            payload = res.json()
+
+            # The window holds more than a page: its newest CVEs are in the last one.
+            total = int(payload.get("totalResults") or 0)
+            if total > PAGE:
+                res = session.get(f"{self.endpoints['cves']}&startIndex={total - PAGE}", headers=headers, timeout=30)
+                res.raise_for_status()
+                payload = res.json()
+
+            vulnerabilities = payload.get("vulnerabilities", [])
             vulnerabilities.sort(
                 key=lambda item: item.get("cve", {}).get("published", ""),
                 reverse=True,
