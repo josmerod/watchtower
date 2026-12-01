@@ -2,6 +2,8 @@
 
 Thank you for your interest in contributing to Watchtower! This guide will help you get started with contributing to the project.
 
+`AGENTS.md` at the root of the repository is the source of truth for the commands and the conventions; where this guide and it disagree, `AGENTS.md` wins.
+
 ## Table of Contents
 
 - [Code of Conduct](#code-of-conduct)
@@ -15,13 +17,7 @@ Thank you for your interest in contributing to Watchtower! This guide will help 
 
 ## Code of Conduct
 
-This project adheres to a code of conduct. By participating, you are expected to uphold this code. Please report unacceptable behavior to the project maintainers.
-
-**Core Principles**:
-- Be respectful and inclusive
-- Welcome newcomers and be patient with questions
-- Focus on what is best for the community
-- Show empathy towards other community members
+This project adopts the [Contributor Covenant](../CODE_OF_CONDUCT.md), version 2.1. By participating, you are expected to uphold it. Report unacceptable behavior through the contact the code of conduct names.
 
 ## Getting Started
 
@@ -63,7 +59,7 @@ uv run playwright install
 uv run pre-commit install --hook-type pre-commit --hook-type pre-push
 ```
 
-Both hook types are required. The commit stage runs the basic `pre-commit-hooks` (whitespace, file endings, syntax checks), ruff (lint and format), codespell, shellcheck and detect-secrets; the push stage runs the full test suite, which takes about 8 minutes. Over SSH, GitHub can drop the idle connection before the hook ends and the push then fails after a green run; keep the session alive with `git config --local core.sshCommand "ssh -o ServerAliveInterval=30"`, or push over HTTPS.
+Both hook types are required, and neither is ever bypassed: `git commit --no-verify` and `git push --no-verify` are forbidden. The commit stage runs the basic `pre-commit-hooks` (whitespace, file endings, syntax checks), ruff (lint and format), codespell, shellcheck and detect-secrets. The push stage runs the full test suite when the push touches code: about 2 minutes on an idle machine, several times that on a shared one. A push that touches only documents skips it. Over SSH, GitHub can drop an idle connection before a long run ends, and the push then fails after a green run; keep the session alive with `git config --local core.sshCommand "ssh -o ServerAliveInterval=30"`, or push over HTTPS.
 
 4. **Create a Branch**
 
@@ -100,10 +96,12 @@ Follow the [Conventional Commits](https://www.conventionalcommits.org/) specific
 - `feat`: New feature
 - `fix`: Bug fix
 - `docs`: Documentation changes
-- `style`: Code style changes (formatting, missing semicolons, etc.)
-- `refactor`: Code refactoring
 - `test`: Test additions or modifications
+- `refactor`: Code refactoring
 - `chore`: Maintenance tasks
+- `ci`: CI configuration
+
+The subject is imperative and at most 50 characters long. Commits are small and focused; name the task of `docs/TASK_BOARD.md` the work belongs to in the body.
 
 **Examples**:
 
@@ -129,10 +127,10 @@ Fixes #456
 
 ### Python Style
 
-We follow PEP 8 with enforcement through Ruff.
+Ruff is the only linter and the only formatter (`[tool.ruff]` in `pyproject.toml`): do not reintroduce black or flake8. `Tests/` is excluded from ruff.
 
 **Key Guidelines**:
-- Maximum line length: 210 characters (Ruff is the source of truth for lint and format)
+- Maximum line length: 210 characters
 - Use 4 spaces for indentation (no tabs)
 - Use snake_case for functions and variables
 - Use PascalCase for classes
@@ -207,13 +205,14 @@ uv run pre-commit run --all-files
 # Format code
 uv run ruff format .
 
-# Check code quality
+# Check the code and the formatting without changing anything
 uv run ruff check .
+uv run ruff format --check .
 
 # Auto-fix issues
 uv run ruff check . --fix
 
-# Type checking (advisory: legacy type errors do not block commits)
+# Type check (advisory: it does not block commits; it is clean today, keep it so)
 uv run mypy src
 ```
 
@@ -222,10 +221,11 @@ uv run mypy src
 ### Test Coverage
 
 - All new features must include tests
-- Aim for 90%+ test coverage for new code
 - Test both common cases and edge cases
 - Include integration tests for ETL pipelines
 - Never call real external services from unit tests: use fixtures and stubs
+- Never read or write the real `data/` or `logs/` of the checkout: fixtures and pytest's `tmp_path` only. `Tests/conftest.py` fails any test that leaves a file there (T-218)
+- Tests live under `Tests/`, grouped by area (`unit/`, `etl/`, `api/`, `dashboard/`, ...)
 - The only registered pytest markers are `e2e` and `slow`. `--strict-markers` is on, so any other marker is an error.
 
 ### Writing Tests
@@ -287,59 +287,35 @@ uv run pytest -v
 1. **Ensure All Checks Pass**
 
 ```bash
-uv run pre-commit run --all-files
-uv run pytest
 uv run ruff check .
-uv run mypy src
+uv run ruff format --check .
+uv run pytest
+uv run pre-commit run --all-files
 ```
+
+`uv run mypy src` is advisory. For anything in the dashboard, look at it in a browser before you call it done, and say at which widths you did.
 
 2. **Update Documentation**
 
 - Update relevant documentation files
 - Add docstrings to new code
 - Update README.md if adding new features
-- Record the work on the task board (`docs/TASK_BOARD.md`); closed tasks and the changelog live in `docs/TASK_BOARD_ARCHIVE.md`
+- Record the work on the task board (`docs/TASK_BOARD.md`); one task is `in-progress` at a time, and closed tasks live in `docs/TASK_BOARD_ARCHIVE.md`. The `task-board` skill (`.agents/skills/task-board/SKILL.md`) has the rules.
 
 3. **Create Pull Request**
 
-- Use a clear, descriptive title
-- Fill out the pull request description using the template in step 4
+- Use a clear, descriptive title in Conventional Commits form
+- GitHub pre-fills the description with `.github/pull_request_template.md`: fill it in (what and why, the tasks of `docs/TASK_BOARD.md` it closes, how it was verified)
 - Reference related issues (e.g., "Closes #123")
 - Include screenshots for UI changes
 - Ensure CI checks pass
-
-4. **PR Description Template**
-
-```markdown
-## Description
-Brief description of changes
-
-## Type of Change
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Breaking change
-- [ ] Documentation update
-
-## Testing
-- [ ] Unit tests added/updated
-- [ ] Integration tests added/updated
-- [ ] Manual testing completed
-
-## Checklist
-- [ ] Code follows project style guidelines
-- [ ] Self-review completed
-- [ ] Comments added for complex code
-- [ ] Documentation updated
-- [ ] Tests pass locally
-- [ ] No new warnings generated
-```
+- The repository is public: no address, hostname or credential in the description, a screenshot or a comment
 
 ### Review Process
 
 1. Maintainers will review your PR
 2. Address any requested changes
-3. Once approved, PR will be merged
-4. Your contribution will be acknowledged in release notes
+3. Once approved, the PR will be merged
 
 ## Documentation
 
@@ -364,16 +340,12 @@ When adding new features or changing behavior:
 
 ### Getting Help
 
-- **Questions**: [GitHub Discussions](https://github.com/josmerod/watchtower/discussions)
-- **Bug Reports**: [GitHub Issues](https://github.com/josmerod/watchtower/issues)
-- **Real-time Chat**: Discord/Slack (if available)
+- **Questions and bug reports**: [GitHub Issues](https://github.com/josmerod/watchtower/issues)
+- **Documentation**: [docs/INDEX.md](INDEX.md) lists every document
 
 ### Recognition
 
-Contributors will be:
-- Listed on the repository's Contributors page on GitHub
-- Acknowledged in release notes
-- Given credit in relevant documentation
+Contributors are listed on the repository's Contributors page on GitHub.
 
 ## Development Principles
 
@@ -392,24 +364,26 @@ Contributors will be:
 
 ### Security Best Practices
 
+- **The repository is public.** Never write a LAN address, a private hostname or a credential into a tracked file, a commit message, a PR or an issue; use a placeholder such as `<host>`
 - Never commit sensitive data (API keys, passwords)
 - Use environment variables for secrets
 - Validate all external input
-- Follow OWASP top 10 guidelines
 - Implement rate limiting for external APIs
 
 ## Specific Contribution Areas
 
 ### Adding New ETL Pipelines
 
-1. Inherit from `BaseETL`
+1. Read a sibling in the target subpackage and copy its style, output path and file name: inherit from `BaseETL` or follow the plain-module style
 2. Implement `extract()`, `transform()`, `load()` methods
 3. Add Pydantic models for data validation
-4. Include comprehensive tests
+4. Add a test under `Tests/etl/`
 5. Document data source and usage
 6. Add the script to `ETL_SCRIPTS` in `run_all_etl_orchestrator.py`; the ETL cycle only runs listed scripts
+7. Wire a consumer in the same change (the tab's source list, `NEWS_SOURCES_CONFIG` in `src/services/data_loader.py`, the API) and `SOURCE_FILES` in `src/watchers/data_freshness_watcher.py`: a registered script whose output nothing reads is an invisible source
+8. A new data source needs no API key unless the maintainer opts in: RSS feeds and public endpoints first
 
-See [ETL Development Guide](technical/ETL_DEVELOPMENT_GUIDE.md) for details.
+The `etl-pipeline` skill (`.agents/skills/etl-pipeline/SKILL.md`) is the short procedure; the [ETL Development Guide](technical/ETL_DEVELOPMENT_GUIDE.md) has the background.
 
 ### Adding New Watchers
 
@@ -425,21 +399,19 @@ The contract is defined in `src/watchers/base_watcher.py`; the existing watchers
 
 1. Follow Dash component patterns
 2. Load data with the helpers in `src/services/data_loader.py`, or with a `BaseRepository` subclass when the tab needs caching (see `docs/REPOSITORY_PATTERN.md`)
-3. Use single-callback pattern
+3. Single Callback Pattern: one callback per output component, with `prevent_initial_call=True`; the layout draws the default view itself
 4. Include error boundaries
-5. Ensure mobile responsiveness
+5. Ensure mobile responsiveness; components look premium and stay minimalist
 
-See [Dashboard Development Guide](technical/DASHBOARD_DEVELOPMENT_GUIDE.md) for details.
+The `dashboard-tab` skill (`.agents/skills/dashboard-tab/SKILL.md`) is the short procedure; the [Dashboard Development Guide](technical/DASHBOARD_DEVELOPMENT_GUIDE.md) has the background.
 
 ## License
 
-By contributing to Watchtower, you agree that your contributions will be licensed under the MIT License declared in `pyproject.toml`.
+By contributing to Watchtower, you agree that your contributions will be licensed under the MIT License in [`LICENSE`](../LICENSE).
 
 ## Questions?
 
 Don't hesitate to ask questions! We're here to help:
-- Open a [GitHub Discussion](https://github.com/josmerod/watchtower/discussions)
-- Comment on relevant issues
-- Reach out to maintainers
+- Open or comment on a [GitHub Issue](https://github.com/josmerod/watchtower/issues)
 
 Thank you for contributing to Watchtower! 🎯
