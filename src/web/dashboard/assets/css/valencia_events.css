@@ -231,3 +231,38 @@ html body #valencia-results table th:first-child,
 html body #valencia-results table td:first-child {
     min-width: 12rem;
 }
+
+/* «Para ti» (T-219): the chips of the choice, a category or a zone with its count; they wrap, and the chosen
+   ones are filled with the accent, like the active button of the view switch. The fill outranks the blanket
+   background of style.css by specificity alone (four classes and two elements against its four). */
+html body .valencia-pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+}
+html body .valencia-pick .valencia-pick-chip {
+    border-radius: 999px;
+    border-color: rgba(163, 127, 255, 0.4);
+    background: transparent !important;
+    color: inherit !important;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    padding: 0.1rem 0.65rem;
+    white-space: nowrap;
+}
+html body .valencia-pick .valencia-pick-chip:hover {
+    border-color: rgba(163, 127, 255, 0.8);
+}
+html body .valencia-pick .valencia-pick-chip.btn.is-on {
+    background: #a37fff !important;
+    border-color: #a37fff !important;
+    color: #1b1b1f !important;
+    font-weight: 600;
+}
+/* On a phone the chips of a row share its width: no ragged rows of two or three. */
+@media (max-width: 767.98px) {
+    html body .valencia-pick .valencia-pick-chip {
+        flex: 1 1 auto;
+    }
+}

@@ -45,6 +45,7 @@ from dash.exceptions import PreventUpdate
 
 from src.repositories import BaseRepository
 from src.utils.text import plain_excerpt
+from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.table import paginate, pagination_controls, render_items_table
 from src.web.dashboard.search_utils import create_search_input
 from src.web.dashboard.utils import get_data_path
@@ -154,12 +155,13 @@ STRIP_ID = "valencia-today-body"
 TODAY_ID = "valencia-today-view"
 # The tab as the dashboard names it: the link of the Digest block opens it (valencia_state.js).
 VALENCIA_TAB_ID = "tab-valencia"
-# The views of the results area (T-219): the list, or the month calendar above the list of a day. «Para ti» and
-# the map (T-219, items 5 and 6) are views too. The calendar column and its three buttons are always in the page
-# (hidden in the list view): the buttons are Inputs of the controller, and a callback whose Input is missing never runs.
+# The views of the results area (T-219): the list; the month calendar above the list of a day; «Para ti», the
+# starred events and what starts in the chosen categories. The map (T-219, item 6) is a view too. The calendar
+# column and its three buttons are always in the page (hidden in the list view): the buttons are Inputs of the
+# controller, and a callback whose Input is missing never runs.
 VIEW_ID = "valencia-view"
-LIST_VIEW, CALENDAR_VIEW = "list", "calendar"
-VIEWS = [{"label": "Lista", "value": LIST_VIEW}, {"label": "Calendario", "value": CALENDAR_VIEW}]
+LIST_VIEW, CALENDAR_VIEW, FOR_YOU_VIEW = "list", "calendar", "for_you"
+VIEWS = [{"label": "Lista", "value": LIST_VIEW}, {"label": "Calendario", "value": CALENDAR_VIEW}, {"label": "Para ti", "value": FOR_YOU_VIEW}]
 _VIEW_VALUES = {option["value"] for option in VIEWS}
 RESULTS_COL_ID = "valencia-results-col"
 CAL_COL_ID = "valencia-cal-col"
@@ -173,6 +175,15 @@ CAL_MONTH_ID = "valencia-cal-month"
 # in the calendar view only, and the renderer refuses a pattern Input that matches nothing in the page, which
 # would silence the whole controller in the list view.
 DAY_STORE_ID = "valencia-day-picked"
+# «Para ti» (T-219): the choice lives in the browser with the rest (``for_you`` of the preferences: the
+# categories, and the zones when the user narrowed them), the stars in data/garden/saved_items.json through
+# saved_items. A star is the garden's (T-136): a plain button kg_state.js flips, which writes the click into a
+# request store of this tab and reads the state back in an outcome element of this tab.
+SAVE_REQUEST_ID = "valencia-save-request"
+SAVE_OUTCOME_ID = "valencia-save-outcome"
+SAVED_TAB = "valencia"  # the origin written on every saved record of the tab
+FOR_YOU_DAYS = 7  # «lo que empieza en los próximos días»: the window of the tab's default period
+_STAR_CLASS = "ms-1 p-0 border-0 btn btn-sm"  # the garden's star (T-136), so kg_state.js flips these too
 # The two columns of the results area: stacked below 992 px, side by side from there, the calendar on the left.
 CAL_COL_CLASSES = "col-12 col-lg-5"
 CAL_COL_HIDDEN = f"{CAL_COL_CLASSES} d-none"
@@ -764,10 +775,28 @@ def _category_cell(event: dict[str, Any]) -> dbc.Badge:
     return dbc.Badge(category, color=_CATEGORY_COLORS.get(category, "secondary"), pill=True, className="px-2 py-1 text-uppercase small")
 
 
+def _star(event: dict[str, Any]) -> html.Button:
+    """The star of a row: the garden's (T-136), a plain button ``kg_state.js`` flips; not an Input of any callback.
+
+    The item is registered for a later toggle, as every tab that stars does; the record it saves
+    names the tab and the agenda the event came from.
+    """
+    metadata = _metadata(event)
+    item = {"title": str(event.get("title") or ""), "url": str(event.get("url") or ""), "source": str(metadata.get("source_label") or event.get("source") or "")}
+    saved = saved_items.is_saved(saved_items.register_candidate(item, tab=SAVED_TAB))
+    star = html.Button("★" if saved else "☆", className=f"{_STAR_CLASS} {'btn-warning' if saved else 'btn-outline-secondary'}", title="Quitar de guardados" if saved else "Guardar para luego")
+    # Set after construction: Dash serializes data-* wildcards added this way.
+    setattr(star, "data-kg-hash", saved_items.item_hash(item["url"], item["title"]))
+    setattr(star, "data-kg-saved", "1" if saved else "0")
+    setattr(star, "data-kg-store", SAVE_REQUEST_ID)
+    return star
+
+
 def build_events_table(events: list[dict[str, Any]], term: str = "", now: datetime | None = None) -> Any:
-    """The table of one page of events; an alert when the page is empty."""
+    """The table of one page of events: a star, then the event; an alert when the page is empty."""
     now = now or _now()
     columns = [
+        {"header": "", "cell": _star, "td_kwargs": {"style": {"width": "2rem"}}},
         {"header": "Evento", "cell": lambda event: _event_cell(event, term)},
         {"header": "Cuándo", "cell": lambda event: _when_cell(event, now)},
         {"header": "Dónde", "cell": lambda event: _where_cell(event, term)},
@@ -1143,6 +1172,139 @@ def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, An
     return results, pagination_controls("valencia", page, total_pages, len(page_items), len(ordered), id_prefix="valencia", label=label), page
 
 
+# --- «Para ti» (T-219): the starred events and what starts in the chosen categories -----------------------------------------
+
+
+def _choice(value: Any) -> dict[str, list[str]] | None:
+    """The choice of «Para ti» as the browser holds it, ``{"categories": [...], "zones": [...]}``; None until it names a category."""
+    if not isinstance(value, dict):
+        return None
+    raw_categories, raw_zones = value.get("categories"), value.get("zones")
+    categories = [str(item) for item in raw_categories if item] if isinstance(raw_categories, list) else []
+    zones = [str(item) for item in raw_zones if item] if isinstance(raw_zones, list) else []
+    return {"categories": categories, "zones": zones} if categories else None
+
+
+def _is_starred(event: dict[str, Any], saved: set[str]) -> bool:
+    return saved_items.item_hash(str(event.get("url") or ""), str(event.get("title") or "")) in saved
+
+
+def _saved_hashes() -> set[str]:
+    """The hashes of the saved items, as the garden's file holds them."""
+    return {str(record.get("hash")) for record in saved_items.load_saved()}
+
+
+def for_you_events(events: list[dict[str, Any]], *, now: datetime, choice: dict[str, list[str]] | None, saved: set[str], include_permanent: bool = False) -> list[dict[str, Any]]:
+    """The events of «Para ti», by date: the starred ones still on, and what starts in the coming days in the chosen categories.
+
+    A starred event is the user's, whatever its category, its zone or the permanent switch: a starred
+    offer stays, and the stars are listed even before a category is chosen. What is not starred
+    follows the switch, must be in a chosen category, and in a chosen zone when the user narrowed the
+    zones (an event without a zone matches none), and must either start within :data:`FOR_YOU_DAYS`
+    or be a permanent offer while the offers are shown: an offer is on every day of that window. What
+    is over is never shown.
+
+    Args:
+        events: Raw event dictionaries from the repository.
+        now: The current moment, aware.
+        choice: What :func:`_choice` reads, or None when nothing is chosen yet.
+        saved: The hashes of the saved items.
+        include_permanent: Count the permanent offers among what is on in the chosen categories.
+
+    Returns:
+        The matching events, nearest first; a new list.
+    """
+    if not choice or not choice.get("categories"):
+        choice = None  # zones alone narrow nothing: nothing is chosen yet
+    categories = set(choice["categories"]) if choice else set()
+    zones = set(choice.get("zones") or []) if choice else set()
+    chosen = choice is not None
+    today = now.date()
+    last = today + timedelta(days=FOR_YOU_DAYS - 1)
+    matched = []
+    for event in events:
+        if _is_past(event, now):
+            continue
+        start = _start(event)
+        starting_soon = start is not None and today <= start.date() <= last
+        on_every_day = include_permanent and _is_permanent(event)
+        in_choice = _category(event) in categories and (not zones or _zone(event) in zones)
+        if _is_starred(event, saved) or (chosen and (starting_soon or on_every_day) and in_choice):
+            matched.append(event)
+    return sort_events(matched, "start", first_day=today, now=now)
+
+
+def _pick_chips(group: str, options: list[dict[str, Any]], chosen: list[str]) -> list[html.Button]:
+    """The chips of one group of the choice: every value with its count, the chosen ones filled; valencia_state.js hands a click over."""
+    chips: list[html.Button] = []
+    for option in options[1:]:  # the first option is "Todas ...", not a value
+        value = str(option["value"])
+        on = value in chosen
+        # data-* and aria-* wildcard props are valid at runtime but absent from Dash's generated stubs.
+        props: dict[str, Any] = {"data-wt-pick": group, "data-wt-value": value, "aria-pressed": on}
+        chips.append(html.Button(option["label"], className="valencia-pick-chip btn btn-sm" + (" is-on" if on else ""), **props))
+    return chips
+
+
+def _for_you_view(events: list[dict[str, Any]], *, now: datetime, choice: dict[str, list[str]] | None, saved: set[str], page: int, per_page: int, include_permanent: bool = False) -> tuple[list[Any], Any, int]:
+    """What the results area shows in «Para ti»: the chips of the choice, always at hand, and the table of the events by date.
+
+    The view follows the choice and the stars, not the filters of the list: the panel says so. Until a
+    category is chosen it asks for the choice, and lists the starred events if there are any.
+    """
+    live = _live_events(events, now, include_permanent)
+    chosen = choice or {"categories": [], "zones": []}
+    ordered = for_you_events(events, now=now, choice=choice, saved=saved, include_permanent=include_permanent)
+    starred = sum(1 for event in ordered if _is_starred(event, saved))
+    panels: list[Any] = []
+    if choice is None:
+        panels.append(
+            dbc.Alert(
+                [
+                    html.Strong("Para ti. "),
+                    f"Elige una o varias categorías (y las zonas, si quieres): aquí verás lo que empieza en los próximos {FOR_YOU_DAYS} días, además de los eventos que marques con una estrella en cualquier vista.",
+                ],
+                color="info",
+                className="mb-3",
+            )
+        )
+    else:
+        count = f"{len(ordered)} eventos" if len(ordered) != 1 else "1 evento"
+        saved_count = f"{starred} guardado" if starred == 1 else f"{starred} guardados"
+        panels.append(
+            html.Div(
+                [
+                    html.Strong("Para ti"),
+                    html.Span(f" · {count} · {saved_count}", className="text-muted"),
+                    html.Div("No sigue los filtros de arriba: sigue tus categorías, tus zonas y tus estrellas.", className="small text-muted"),
+                ],
+                className="mb-2",
+            )
+        )
+    panels.append(
+        html.Div([html.Div([html.Span("Categorías", className="small text-muted me-2"), *_pick_chips("categories", _category_options(live), chosen["categories"])], className="valencia-pick")], className="mb-2")
+    )
+    without_zone = sum(1 for event in live if _zone(event) == NO_ZONE)
+    panels.append(
+        html.Div(
+            [
+                html.Div([html.Span("Zonas (opcional)", className="small text-muted me-2"), *_pick_chips("zones", _zone_options(live), chosen["zones"])], className="valencia-pick"),
+                html.Div(f"Al elegir zonas desaparecen los eventos sin zona ({without_zone} entre los eventos vigentes).", className="small text-muted"),
+            ],
+            className="mb-3",
+        )
+    )
+    page_items, total_pages, page = paginate(ordered, page, per_page)
+    if page_items:
+        panels.append(build_events_table(page_items, "", now))
+        label = f"Mostrando {(page - 1) * per_page + 1}–{(page - 1) * per_page + len(page_items)} de {len(ordered)} · Página {page} de {total_pages}"
+    else:
+        if choice is not None:
+            panels.append(html.Div(f"Nada empieza en los próximos {FOR_YOU_DAYS} días en las categorías y zonas elegidas, y no hay ninguna estrella todavía.", className="text-muted my-3"))
+        label = "0 eventos"
+    return panels, pagination_controls("valencia", page, total_pages, len(page_items), len(ordered), id_prefix="valencia", label=label), page
+
+
 # --- «Hoy en València» (T-219): the strip at the top of the tab, and the block of the Digest ----------------------------------------
 
 
@@ -1446,7 +1608,7 @@ def _calendar_box() -> dbc.Col:
 
 
 def _view_switch() -> html.Div:
-    """«Lista» or «Calendario»: a radio group that reads as a button group (the ``btn-check`` pattern of Bootstrap)."""
+    """«Lista», «Calendario» or «Para ti»: a radio group that reads as a button group (the ``btn-check`` pattern of Bootstrap)."""
     return html.Div(
         [
             html.Span("Vista", className="small text-muted me-2"),
@@ -1491,6 +1653,10 @@ def render_valencia_events_tab() -> html.Div:
                 dcc.Store(id=PREFS_ID),
                 dcc.Store(id=CAL_MONTH_ID),
                 dcc.Store(id=DAY_STORE_ID),
+                # The stars: kg_state.js writes a click to the store and reads the answer in the hidden span
+                # (the contract of the garden, T-136). A store of the tab's own: the garden's is not in the page.
+                dcc.Store(id=SAVE_REQUEST_ID),
+                html.Span(id=SAVE_OUTCOME_ID, hidden=True, className="wt-save-outcome"),
             ],
             className="p-4",
         )
@@ -1507,11 +1673,11 @@ def _visit_stamp(data: Any) -> datetime | None:
 
 
 def _remembered(data: Any) -> dict[str, Any]:
-    """What valencia_state.js hands over through the preferences store: ``{"show_permanent": bool, "per_page": int, "view": str, "n": n}``.
+    """What valencia_state.js hands over through the preferences store: ``{"show_permanent": bool, "per_page": int, "view": str, "for_you": dict, "n": n}``.
 
     Only the keys that are present are remembered, a page size that is not one of the choices (or is
     the default) is not, and so is the list view, the one the tab opens with: an empty dict means
-    "nothing to restore".
+    "nothing to restore". The choice of «Para ti» is kept as far as it names a category (:func:`_choice`).
     """
     if not isinstance(data, dict):
         return {}
@@ -1522,6 +1688,8 @@ def _remembered(data: Any) -> dict[str, Any]:
         remembered["per_page"] = size
     if data.get("view") in _VIEW_VALUES and data["view"] != LIST_VIEW:
         remembered["view"] = data["view"]
+    if choice := _choice(data.get("for_you")):
+        remembered["for_you"] = choice
     return remembered
 
 
@@ -1594,14 +1762,16 @@ def _ics_state(events: list[dict[str, Any]], now: datetime, include_permanent: b
 
 
 def register_valencia_events_callbacks(app: Dash) -> None:
-    """Wire the tab: one controller for the table and the filters, one callback for the "new since your last visit" notice.
+    """Wire the tab: one controller for the table and the filters, one callback for the "new since your last visit" notice, one for the stars.
 
     The controller also answers the preferences store (one call for every choice the browser remembers:
-    the permanent switch, the page size and the view) and, when the permanent offers are shown or hidden,
-    re-renders what depends on it: the strip, the cards, the counts of the selects and the .ics
-    export. The «Ver hoy» button of the strip sets the filters of the table. In the calendar view it
-    renders the month, moves the months with the three buttons of the calendar, and filters the
-    list to the day that valencia_state.js hands over through the store of the picked day.
+    the permanent switch, the page size, the view and the choice of «Para ti») and, when the permanent
+    offers are shown or hidden, re-renders what depends on it: the strip, the cards, the counts of the
+    selects and the .ics export. The «Ver hoy» button of the strip sets the filters of the table. In
+    the calendar view it renders the month, moves the months with the three buttons of the calendar,
+    and filters the list to the day that valencia_state.js hands over through the store of the picked
+    day. In «Para ti» it renders what the choice and the saved items give, whatever the filters. The
+    stars are the garden's (T-136): kg_state.js writes the click to the store and reads the answer.
     """
 
     @app.callback(
@@ -1728,8 +1898,8 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 SHOW_PERMANENT_ID: shown_switch,
             }
             if triggered == PREFS_ID:
-                if not remembered:
-                    raise PreventUpdate  # nothing remembered that differs from the opening state
+                if not remembered or (set(remembered) == {"for_you"} and view != FOR_YOU_VIEW):
+                    raise PreventUpdate  # nothing remembered that changes what the tab shows
                 page = 1
                 # The filters are as they stand; only what the browser remembers changes.
                 shown_switch = [PERMANENT_VALUE] if remembered.get("show_permanent") else []
@@ -1749,7 +1919,11 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 month = now.date().replace(day=1)
             include_permanent = PERMANENT_VALUE in controls[SHOW_PERMANENT_ID]
             visit = _visit_stamp(last_visit)
-            results, pager, page = _view(events, now=now, controls=controls, last_visit=visit, page=page, per_page=size, include_permanent=include_permanent)
+            if view == FOR_YOU_VIEW:
+                # «Para ti» follows the choice the browser remembers and the stars, not the filters of the list.
+                results, pager, page = _for_you_view(events, now=now, choice=remembered.get("for_you"), saved=_saved_hashes(), page=page, per_page=size, include_permanent=include_permanent)
+            else:
+                results, pager, page = _view(events, now=now, controls=controls, last_visit=visit, page=page, per_page=size, include_permanent=include_permanent)
             # What depends on the switch is re-rendered only when the switch moved: the browser holds the rest.
             if triggered in (SHOW_PERMANENT_ID, PREFS_ID):
                 stats, category_options, zone_options, source_options = _side_panels(events, now, include_permanent)
@@ -1800,6 +1974,28 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         if not notice:
             return "", True, dash.no_update
         return notice, False, label
+
+    @app.callback(
+        Output(SAVE_OUTCOME_ID, "children"),
+        Input(SAVE_REQUEST_ID, "data"),
+        prevent_initial_call=True,
+    )
+    def toggle_saved_item(request: Any) -> Any:
+        """Persist a star click ``kg_state.js`` sends; answer ``n|hash|saved`` for the script to apply to every star of the item.
+
+        The saved file wins over the registry of the render (the record there is complete); a hash the page never
+        showed toggles nothing, and the answer says so.
+        """
+        if not isinstance(request, dict) or not request.get("hash"):
+            raise PreventUpdate
+        h = str(request["hash"])
+        try:
+            record = saved_items.lookup_candidate(h)
+            saved = saved_items.toggle_saved(record) if record is not None else saved_items.is_saved(h)
+        except Exception:  # the star stays as the file says
+            logger.exception(f"Valencia events: the star {h} could not be toggled")
+            saved = saved_items.is_saved(h)
+        return f"{request.get('n')}|{h}|{int(saved)}"
 
 
 # --- the clientside .ics export (T-068) -------------------------------------------------------------

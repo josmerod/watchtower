@@ -25,13 +25,24 @@
  *
  * What the user chose for the tab and did not ask to forget (the switch of the
  * permanent offers, "Mostrar ofertas permanentes"; the page size, "Por
- * página"; and the view, "Lista" or "Calendario") lives in localStorage too
+ * página"; the view, "Lista", "Calendario" or "Para ti"; and the choice of
+ * «Para ti», its categories and zones) lives in localStorage too
  * ("wt_valencia_prefs", a JSON object). The tab always renders with its
  * opening state; when the tab is rendered and something remembered differs
  * from it, the script hands the whole object over ONCE through the store
  * #valencia-prefs, and the controller renders the remembered state in one
  * call. The script writes the object when the user moves a control, never
  * when the server does.
+ *
+ * «Para ti» (T-219): its chips (a button with data-wt-pick="categories|zones"
+ * and data-wt-value) are not Inputs of the controller, they are re-created on
+ * every render; a click toggles the value in the stored choice, and the whole
+ * choice travels through the preferences store, like the rest. The stars of the
+ * rows are the garden's (kg_state.js, T-136): they write to the store named in
+ * data-kg-store and read the server's answer in the hidden #valencia-save-outcome.
+ * A star in «Para ti» changes that view (a starred event joins, an unstarred one
+ * leaves), so when an answer lands and the view is «Para ti», the view is asked
+ * for again through the preferences store.
  *
  * Purely client-side glue; re-applied after Dash re-renders (tab switches,
  * filters, pagination) through a debounced MutationObserver on the tab
@@ -52,7 +63,12 @@
   var PER_PAGE_ID = "valencia-per-page";
   var DEFAULT_PER_PAGE = 25; // what the tab renders with; any other size is worth restoring
   var VIEW_ID = "valencia-view";
-  var DEFAULT_VIEW = "list"; // the tab renders with the list; the calendar is worth restoring
+  var DEFAULT_VIEW = "list"; // the tab renders with the list; the calendar and «Para ti» are worth restoring
+  var FOR_YOU_VIEW = "for_you";
+  var PICK_ATTR = "data-wt-pick";
+  var PICK_SEL = "[data-wt-pick]";
+  var SAVE_OUTCOME_ID = "valencia-save-outcome";
+  var ON_CLASS = "is-on";
   var DAY_STORE_ID = "valencia-day-picked";
   var DAY_SEL = "button.valencia-cal-day[data-day]";
   var ROW_SEL = "[data-valencia-detected]";
@@ -72,6 +88,7 @@
   var pushes = 0;
   var prefPushes = 0;
   var dayPicks = 0;
+  var outcomeSeen = "";
 
   function readStamp() {
     try {
@@ -141,8 +158,22 @@
     }
   }
 
+  // The choice of «Para ti» as the server reads it: {categories: [...], zones: [...]}, and only
+  // while it names a category (zones alone narrow nothing).
+  function readChoice(prefs) {
+    var raw = prefs.for_you;
+    if (!raw || typeof raw !== "object") return null;
+    function values(list) {
+      return Array.isArray(list) ? list.filter(function (value) { return !!value; }).map(String) : [];
+    }
+    var categories = values(raw.categories);
+    return categories.length ? { categories: categories, zones: values(raw.zones) } : null;
+  }
+
   // Only what differs from the opening state is worth a call: the tab renders the offers
-  // hidden, 25 per page and the list. Every choice travels in one object, so one call restores all.
+  // hidden, 25 per page, the list and no choice. Every choice travels in one object, so one call
+  // restores all. The choice travels even outside «Para ti»: the store keeps the last object, and
+  // the view must find it there when the user switches to it (the radio is an Input of its own).
   function restorePrefs() {
     var prefs = readPrefs();
     var data = {};
@@ -150,6 +181,8 @@
     var size = Number(prefs.per_page);
     if (prefs.per_page !== undefined && isFinite(size) && size !== DEFAULT_PER_PAGE) data.per_page = size;
     if (typeof prefs.view === "string" && prefs.view !== DEFAULT_VIEW) data.view = prefs.view;
+    var choice = readChoice(prefs);
+    if (choice) data.for_you = choice;
     if (!Object.keys(data).length) return;
     var setProps = window.dash_clientside && window.dash_clientside.set_props;
     if (!setProps) return;
@@ -238,9 +271,42 @@
     setProps(DAY_STORE_ID, { data: { day: day, n: dayPicks } });
   }
 
+  // A chip of «Para ti»: the button carries its group (data-wt-pick) and its value (data-wt-value);
+  // a click toggles the value in the stored choice, and the whole choice goes through the
+  // preferences store, like the rest of what the tab remembers. The server renders the chips
+  // again with the new state. Delegated like the rest: the panel is re-created on every render.
+  function onPick(event) {
+    var target = event.target;
+    var chip = target && target.closest ? target.closest(PICK_SEL) : null;
+    if (!chip) return;
+    var group = chip.getAttribute(PICK_ATTR);
+    var value = chip.getAttribute("data-wt-value");
+    if (!group || !value) return;
+    var prefs = readPrefs(); // a fresh parse: changing it changes nothing behind our back
+    var stored = prefs.for_you && typeof prefs.for_you === "object" ? prefs.for_you : {};
+    var choice = { categories: Array.isArray(stored.categories) ? stored.categories.slice() : [], zones: Array.isArray(stored.zones) ? stored.zones.slice() : [] };
+    var at = choice[group].indexOf(value);
+    if (at === -1) choice[group].push(value);
+    else choice[group].splice(at, 1);
+    writePrefs({ for_you: choice });
+    restorePrefs();
+  }
+
+  // A star in «Para ti» changes the view: a starred event joins it, an unstarred one leaves. The
+  // server's answer to the star (kg_state.js applies it to the stars) lands in the hidden outcome
+  // element; once per answer, and only while the view is «Para ti», the view is asked for again.
+  function followStar() {
+    var outcome = document.getElementById(SAVE_OUTCOME_ID);
+    if (!outcome || !outcome.textContent || outcome.textContent === outcomeSeen) return;
+    outcomeSeen = outcome.textContent;
+    var checked = document.querySelector("#" + VIEW_ID + " input:checked");
+    if (checked && checked.value === FOR_YOU_VIEW) restorePrefs();
+  }
+
   function refresh() {
     openVisit();
     applyNewBadges();
+    followStar();
   }
 
   function scheduleRefresh() {
@@ -257,6 +323,7 @@
     document.addEventListener("click", onMarkSeen);
     document.addEventListener("click", onOpenTab);
     document.addEventListener("click", onDayPick);
+    document.addEventListener("click", onPick);
     document.addEventListener("change", onPrefsChange);
     refresh();
     var target = document.getElementById("tab-content") || document.body;

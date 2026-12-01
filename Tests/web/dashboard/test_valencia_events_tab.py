@@ -9,6 +9,7 @@ Fixtures only: ``load_valencia_events`` and ``load_sources_status`` are replaced
 
 import inspect
 import json
+from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -18,6 +19,7 @@ import dash_bootstrap_components as dbc
 import pytest
 from dash import html
 
+from src.web.dashboard.components import saved_items
 from src.web.dashboard.components import valencia_events_new_tab as vet
 
 MADRID = ZoneInfo("Europe/Madrid")
@@ -125,10 +127,15 @@ def _under(period: str = "all", **filters) -> list[str]:
 
 
 @pytest.fixture(autouse=True)
-def _hermetic(monkeypatch: pytest.MonkeyPatch) -> None:
+def _hermetic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in EVENTS])
     monkeypatch.setattr(vet, "load_sources_status", lambda: {})
     monkeypatch.setattr(vet, "_now", lambda: NOW)
+    # The stars of the tab write data/garden/saved_items.json through saved_items: never the file of the checkout.
+    monkeypatch.setattr(saved_items, "SAVED_FILE", tmp_path / "garden" / "saved_items.json")
+    saved_items.SAVE_CANDIDATES.clear()
+    yield
+    saved_items.SAVE_CANDIDATES.clear()
 
 
 # --- reading a rendered tree -------------------------------------------------------------------------
@@ -168,6 +175,20 @@ def _flat(node) -> list[str]:
 
 def _texts(node) -> str:
     return " | ".join(_flat(node))
+
+
+def _typed(node):
+    """Every serialized component of a tree (``{"type", "props"}``), a rendered component or an answer alike."""
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _typed(item)
+    elif hasattr(node, "to_plotly_json"):
+        yield from _typed(node.to_plotly_json())
+    elif isinstance(node, dict) and "type" in node and "props" in node:
+        yield node
+        yield from _typed(node["props"])
+    elif isinstance(node, dict):
+        yield from _typed(node.get("children"))
 
 
 def _plain(node) -> str:
@@ -883,7 +904,7 @@ def test_the_calendar_view_shows_the_month_next_to_the_list() -> None:
     ids = _ids(layout)
     assert ids.index(vet.CAL_COL_ID) < ids.index(vet.RESULTS_ID) < ids.index(vet.PAGER_ID)  # below 992 px the calendar stacks above the list
     assert ids.index(vet.VIEW_ID) < ids.index(vet.CAL_COL_ID)
-    assert _options(layout, vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar")] and _find(layout, vet.VIEW_ID)["value"] == "list"
+    assert _options(layout, vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you")] and _find(layout, vet.VIEW_ID)["value"] == "list"
     assert {vet.CAL_PREV_ID, vet.CAL_TODAY_ID, vet.CAL_NEXT_ID, vet.CAL_MONTH_ID, vet.CAL_LABEL_ID, vet.RESULTS_COL_ID, vet.DAY_STORE_ID} <= set(ids)
 
 
@@ -945,6 +966,139 @@ def test_the_calendar_follows_the_switch_and_the_view_is_remembered(monkeypatch:
     assert _prop(restored, vet.VIEW_ID, "value") == "calendar" and _prop(restored, vet.CAL_COL_ID, "className") == vet.CAL_COL_CLASSES and len(_cells(_prop(restored, vet.CAL_GRID_ID, "children"))) == 42
     assert _drive(app, prefs={"view": "list", "n": 1}, changed=f"{vet.PREFS_ID}.data") == {} and _drive(app, prefs={"view": "mapa", "n": 1}, changed=f"{vet.PREFS_ID}.data") == {}
     assert vet._remembered({"view": "calendar", "per_page": 50}) == {"per_page": 50, "view": "calendar"} and vet._remembered({"view": "list"}) == {}
+
+
+# --- «Para ti» (T-219): the starred events and what starts in the chosen categories ---------------------------------------
+
+
+def _hash_of(key: str) -> str:
+    event = next(event for event in EVENTS if event["title"] == T[key])
+    return saved_items.item_hash(event["url"], event["title"])
+
+
+def _chips(answer: dict) -> dict[str, list[tuple[str, bool]]]:
+    """``{group: [(value, on)]}`` of the chips of the panel, in order."""
+    panel = _table(answer)
+    groups: dict[str, list[tuple[str, bool]]] = {}
+    for props in _walk(panel):
+        if str(props.get("className", "")).startswith("valencia-pick-chip"):
+            groups.setdefault(str(props["data-wt-pick"]), []).append((str(props["data-wt-value"]), " is-on" in props["className"]))
+    return groups
+
+
+def test_para_ti_shows_the_starred_events_and_what_starts_in_the_chosen_categories() -> None:
+    music = {"categories": ["música"]}
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved=set())) == _names("AL")  # what starts within seven days, by date
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved={_hash_of("E")})) == _names("ALE")  # a starred event of another category, in its place by date
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved={_hash_of("K")})) == _names("AL")  # a starred event that is over is not shown
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=music, saved={_hash_of("D")})) == _names("ALD")  # a starred offer stays whatever the switch says
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={"categories": ["otro"]}, saved={_hash_of("I")})) == _names("I")  # starred, without a date: last
+    # Zones narrow the choice; an event without a zone matches no zone.
+    kids = {"categories": ["infantil", "tech"]}
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=kids, saved=set())) == _names("BJG")
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={**kids, "zones": ["Ruzafa"]}, saved=set())) == _names("G")
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={"categories": ["música"], "zones": ["Ruzafa"]}, saved=set())) == _names("A")
+    # Without a category nothing is chosen yet; the stars are listed all the same; the offers follow the switch for what is not starred.
+    assert vet.for_you_events(EVENTS, now=NOW, choice=None, saved=set()) == [] and vet.for_you_events(EVENTS, now=NOW, choice={"zones": ["Ruzafa"]}, saved=set()) == []
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice=None, saved={_hash_of("E")})) == _names("E") and _titles(vet.for_you_events(EVENTS, now=NOW, choice=None, saved={_hash_of("D")})) == _names("D")
+    assert _titles(vet.for_you_events(EVENTS, now=NOW, choice={"categories": ["arte"]}, saved=set(), include_permanent=True)) == _names("D")
+    # The choice is read from what the browser hands over, and only when it holds a category.
+    assert vet._remembered({"for_you": {"categories": ["música", "tech"], "zones": ["Ruzafa"], "n": 1}}) == {"for_you": {"categories": ["música", "tech"], "zones": ["Ruzafa"]}}
+    assert vet._remembered({"for_you": {"categories": [], "zones": ["Ruzafa"]}}) == {} and vet._remembered({"for_you": "música"}) == {} and vet._remembered({"for_you": {"categories": ["música", 3]}}) == {"for_you": {"categories": ["música", "3"], "zones": []}}
+
+
+def test_every_row_has_a_star_the_garden_script_flips() -> None:
+    table = vet.build_events_table([EVENTS[0], EVENTS[1]])
+    stars = [props for props in _walk(table) if str(props.get("data-kg-store", "")) == vet.SAVE_REQUEST_ID]
+
+    assert [star["data-kg-hash"] for star in stars] == [_hash_of("A"), _hash_of("B")] and all(star["data-kg-saved"] == "0" and star["children"] == "☆" for star in stars)
+    assert all("btn-outline-secondary" in star["className"] for star in stars) and "btn-warning" not in stars[0]["className"]
+    assert [th["props"]["children"] for th in _typed(table) if th["type"] == "Th"] == ["", "Evento", "Cuándo", "Dónde", "Precio", "Categoría"]  # the star leads, unnamed
+    assert set(saved_items.SAVE_CANDIDATES) == {_hash_of("A"), _hash_of("B")} and saved_items.SAVE_CANDIDATES[_hash_of("A")]["tab"] == "valencia"
+    assert "Concierto en Ruzafa" == saved_items.SAVE_CANDIDATES[_hash_of("A")]["title"]
+    # A saved event shows its filled star.
+    saved_items.toggle_saved({**EVENTS[0], "tab": "valencia"})
+    filled = [props for props in _walk(vet.build_events_table([EVENTS[0]])) if str(props.get("data-kg-store", "")) == vet.SAVE_REQUEST_ID][0]
+    assert filled["data-kg-saved"] == "1" and filled["children"] == "★" and "btn-warning" in filled["className"]
+
+
+def test_a_star_click_reaches_the_saved_file_and_the_script_gets_the_state_back() -> None:
+    app = _app()
+    assert saved_items.load_saved() == []
+
+    first = call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"hash": _hash_of("A"), "n": 1})], [f"{vet.SAVE_REQUEST_ID}.data"])
+    assert first == {vet.SAVE_OUTCOME_ID: {"children": f"1|{_hash_of('A')}|1"}}
+    record = saved_items.load_saved()[0]
+    assert record["hash"] == _hash_of("A") and record["tab"] == "valencia" and record["title"] == T["A"] and record["url"] == EVENTS[0]["url"] and record["source"] == "fixture"
+    second = call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"hash": _hash_of("A"), "n": 2})], [f"{vet.SAVE_REQUEST_ID}.data"])
+    assert second == {vet.SAVE_OUTCOME_ID: {"children": f"2|{_hash_of('A')}|0"}} and saved_items.load_saved() == []
+    # A hash the page never showed toggles nothing; a request without a hash is not answered.
+    assert call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"hash": "no-such-hash", "n": 3})], [f"{vet.SAVE_REQUEST_ID}.data"]) == {vet.SAVE_OUTCOME_ID: {"children": "3|no-such-hash|0"}}
+    assert call(app, find(app, f"{vet.SAVE_OUTCOME_ID}.children"), [entry(vet.SAVE_REQUEST_ID, "data", {"n": 4})], [f"{vet.SAVE_REQUEST_ID}.data"]) == {}
+    # The layout carries the store the script writes to, and the outcome the script reads.
+    layout = vet.render_valencia_events_tab()
+    assert vet.SAVE_REQUEST_ID in _ids(layout) and _find(layout, vet.SAVE_OUTCOME_ID)["className"] == "wt-save-outcome" and _find(layout, vet.SAVE_OUTCOME_ID)["hidden"] is True
+
+
+def test_para_ti_asks_for_the_choice_until_one_is_made() -> None:
+    app = _app()
+    answer = _drive(app, view=vet.FOR_YOU_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    text = _texts(_table(answer))
+    assert "Para ti" in text and "Elige" in text and "próximos 7 días" in text and "estrella" in text
+    chips = _chips(answer)
+    assert [value for value, _ in chips["categories"]] == ["infantil", "música", "cine", "deporte", "ferias", "fiestas", "otro", "tech", "visitas y rutas"]  # every category still on, the most frequent first, without the hidden offer
+    assert [value for value, _ in chips["zones"]] == ["Ciutat Vella", "Ruzafa", "Extramurs", "Paterna", "Pla del Real", "Quatre Carreres", vet.NO_ZONE] and "Ciutat Vella (2)" in text
+    assert not any(on for group in chips.values() for _, on in group)
+    assert "0 eventos" in _pager(answer) and "oferta permanente" not in text
+    assert _options(vet.render_valencia_events_tab(), vet.VIEW_ID) == [("Lista", "list"), ("Calendario", "calendar"), ("Para ti", "for_you")]  # the third view of the switch
+    assert _prop(answer, vet.CAL_COL_ID, "className") == vet.CAL_COL_HIDDEN and _prop(answer, vet.RESULTS_COL_ID, "className") == vet.RESULTS_COL_WIDE
+
+
+def test_para_ti_lists_the_stars_even_before_a_category_is_chosen() -> None:
+    saved_items.toggle_saved({**EVENTS[4], "tab": "valencia"})  # E, starred from the list
+    answer = _drive(_app(), view=vet.FOR_YOU_VIEW, changed=f"{vet.VIEW_ID}.value")
+
+    assert "Elige" in _texts(_table(answer)) and _listed(_table(answer)) == _names("E") and _pager(answer) == "Mostrando 1–1 de 1 · Página 1 de 1"
+
+
+def test_para_ti_lists_what_starts_in_the_chosen_categories_with_the_starred_events(paged: dash.Dash) -> None:
+    saved_items.toggle_saved({**EVENTS[4], "tab": "valencia"})  # E, "visitas y rutas": starred
+    prefs = {"view": "for_you", "for_you": {"categories": ["música"]}, "n": 1}
+    answer = _drive(paged, prefs=prefs, changed=f"{vet.PREFS_ID}.data")
+
+    assert _prop(answer, vet.VIEW_ID, "value") == "for_you" and _listed(_table(answer)) == _names("ALE")
+    text = _texts(_table(answer))
+    assert "Para ti" in text and "3 eventos" in text and "1 guardado" in text and "música" in text and "No sigue los filtros" in text
+    assert [value for value, on in _chips(answer)["categories"] if on] == ["música"] and not any(on for _, on in _chips(answer)["zones"])
+    assert _pager(answer) == "Mostrando 1–3 de 3 · Página 1 de 1" and answer[vet.PAGE_STORE_ID] == {"data": 1}
+    # The choice stays with the view through the store, and the view ignores the filters of the list.
+    later = _drive(paged, view=vet.FOR_YOU_VIEW, prefs=prefs, controls={vet.PERIOD_ID: "today", vet.CATEGORY_ID: "arte"}, changed=f"{vet.FROM_ID}.value")
+    assert _listed(_table(later)) == _names("ALE") and vet.CATEGORY_ID not in later  # the filters stand as they are: the view ignores them
+    # Unstarred from the file, the event leaves with the next render.
+    saved_items.toggle_saved({**EVENTS[4], "tab": "valencia"})
+    assert _listed(_table(_drive(paged, view=vet.FOR_YOU_VIEW, prefs=prefs, changed=f"{vet.VIEW_ID}.value"))) == _names("AL")
+    # A zone choice narrows the view, and the chips say which are on.
+    zoned = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": {"categories": ["música"], "zones": ["Ruzafa"]}}, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(zoned)) == _names("A") and ("Ruzafa", True) in _chips(zoned)["zones"] and ("Ciutat Vella", False) in _chips(zoned)["zones"]
+    # Pages walk as in the list: the week's seven events and the thirty extras (day 5, "otro") in every category, 25 per page.
+    every = {"categories": ["música", "infantil", "cine", "deporte", "ferias", "fiestas", "otro", "tech", "visitas y rutas"]}
+    first = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": every}, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(first)) == _names("BALEJGC") + [f"Extra {index}" for index in range(18)] and _pager(first) == "Mostrando 1–25 de 37 · Página 1 de 2"
+    second = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": every}, page=1, clicks={NEXT: 1}, changed=f"{NEXT}.n_clicks")
+    assert _listed(_table(second)) == [f"Extra {index}" for index in range(18, 30)] and _pager(second) == "Mostrando 26–37 de 37 · Página 2 de 2"
+    # The offers follow the switch: with it on, the offer of a chosen category is on every day of the window.
+    shown = _drive(paged, view=vet.FOR_YOU_VIEW, prefs=prefs, show_permanent=True, controls={vet.CATEGORY_ID: "arte"}, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(shown)) == _names("AL")  # "arte" is a filter of the list, not of the view
+    arte = _drive(paged, view=vet.FOR_YOU_VIEW, prefs={**prefs, "for_you": {"categories": ["arte", "música"]}}, show_permanent=True, changed=f"{vet.VIEW_ID}.value")
+    assert _listed(_table(arte)) == _names("ALD")
+
+
+def test_the_script_hands_the_chips_to_the_preferences_store() -> None:
+    script = JS_PATH.read_text(encoding="utf-8")
+
+    assert "for_you" in script and '"data-wt-pick"' in script and "data-wt-value" in script
+    assert vet.SAVE_OUTCOME_ID in script and vet.FOR_YOU_VIEW in script  # a star answered in «Para ti» renders the view again
 
 
 # --- the orders --------------------------------------------------------------------------------------
@@ -1414,8 +1568,8 @@ def test_one_callback_per_output_and_none_at_loading() -> None:
     app = _app()
     outputs = [output for cb in app._callback_list for output in (cb["output"][2:-2].split("...") if cb["output"].startswith("..") else [cb["output"]])]
 
-    assert len(app._callback_list) == 2
-    assert len(outputs) == len(set(outputs)) == 33  # 30 of the controller and 3 of the notice
+    assert len(app._callback_list) == 3  # the controller, the notice, the star
+    assert len(outputs) == len(set(outputs)) == 34  # 30 of the controller, 3 of the notice, 1 of the star
     assert all(cb["prevent_initial_call"] for cb in app._callback_list)
 
 
