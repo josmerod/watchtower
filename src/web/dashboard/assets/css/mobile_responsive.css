@@ -8,7 +8,8 @@
    ========================================================================== */
 
 /* Mobile Navigation Breakpoint - Simplified Approach */
-@media (max-width: 768px) {
+/* 768.2px: Firefox's layout viewport at a 768 px window is 768.17 px, so 768px left Firefox on the desktop layout (T-266) */
+@media (max-width: 768.2px) {
     /* Hide desktop navigation tabs on mobile - More specific selectors */
     #dashboard-tabs,
     .nav-tabs,
@@ -84,7 +85,7 @@
    RESPONSIVE HEADER LAYOUT
    ========================================================================== */
 
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     /* Header layout adjustments */
     .dashboard-header {
         flex-direction: column !important;
@@ -118,7 +119,7 @@
    RESPONSIVE FILTER CONTROLS
    ========================================================================== */
 
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     /* Filter controls container */
     .filter-controls {
         flex-direction: column !important;
@@ -231,7 +232,7 @@
     }
 }
 
-@media (min-width: 577px) and (max-width: 768px) {
+@media (min-width: 577px) and (max-width: 768.2px) {
     /* Small devices (tablets) - 2 columns */
     .card-grid .col-sm-6,
     .row > [class*="col-sm-6"] {
@@ -262,7 +263,7 @@
 }
 
 /* Force responsive layout for all Bootstrap grid systems */
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     .row {
         margin-left: -0.25rem !important;
         margin-right: -0.25rem !important;
@@ -280,7 +281,7 @@
    ========================================================================== */
 
 /* Ensure all interactive elements meet minimum touch target requirements */
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     /* Buttons */
     .btn,
     button,
@@ -363,7 +364,7 @@
 }
 
 /* Optimize images for mobile */
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     .card img,
     .thumbnail {
         max-width: 100% !important;
@@ -381,7 +382,7 @@
    ACCESSIBILITY IMPROVEMENTS
    ========================================================================== */
 
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     /* Focus indicators */
     .mobile-filter-toggle:focus,
     .btn:focus,
@@ -418,7 +419,7 @@
     display: none !important;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     .mobile-only {
         display: block !important;
     }
@@ -429,7 +430,7 @@
 }
 
 /* Improve spacing on mobile */
-@media (max-width: 768px) {
+@media (max-width: 768.2px) {
     .container,
     .container-fluid {
         padding-left: 1rem !important;

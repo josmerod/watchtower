@@ -724,7 +724,8 @@ a:hover, .btn-link:hover {
 }
 
 /* Responsive adjustments */
-@media screen and (max-width: 768px) {
+/* 768.2px: Firefox's layout viewport at a 768 px window is 768.17 px, so 768px left Firefox on the desktop layout (T-266) */
+@media screen and (max-width: 768.2px) {
     .nav-tabs .nav-item .nav-link {
         padding: 8px 12px !important;
         font-size: 0.9rem !important;
@@ -1112,7 +1113,7 @@ h1::after, .h1::after {
 }
 
 /* Mobile Responsiveness Improvements */
-@media screen and (max-width: 768px) {
+@media screen and (max-width: 768.2px) {
     .container-fluid {
         padding-left: 1rem !important;
         padding-right: 1rem !important;
