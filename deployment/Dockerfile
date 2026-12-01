@@ -1,4 +1,4 @@
-# The official Python image, as in the root Dockerfile. The uv image that
+# The official Python image, not the one uv ships. The uv image that
 # ships Python (ghcr.io/astral-sh/uv:python3.11-bookworm-slim) is not rebuilt
 # for every Python release: on 2026-11-24 it still held 3.11.14 on Debian 12,
 # three patch releases behind the image then running in production.

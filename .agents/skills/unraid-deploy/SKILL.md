@@ -229,17 +229,18 @@ applies.
   `logs/`: how to read the result, and how to restore, in
   `references/backups.md`.
 
-## The compose recipe is different
+## The compose recipe is the same one
 
-`docker-compose.yml` and the root `Dockerfile` are a separate path. The
-commands above assume the production container:
+`docker-compose.yml` builds `deployment/Dockerfile` from the checkout,
+and `.dockerignore` keeps the context to `INCLUDE_PATHS`: the same image,
+container name, ports, volumes and restart policy as the deploy. The
+commands above read the same in both. What differs:
 
 | | `deployment/deploy.py` | Compose |
 | :--- | :--- | :--- |
-| Container | `watchtower` | `watchtower-app` |
-| Dashboard port | host **7777** → container **7780** | `7777:7777` (`WATCHTOWER_DASHBOARD_PORT=7777`) |
-| Image contents | the deploy archive (`COPY . .`) | a hand-picked file list, **plus `secrets/`** |
+| Context | the deploy archive, text normalised to LF | the working tree; CRLF bytes stay when `core.autocrlf=true` |
 | Settings | only the names in `CONTAINER_ENV_KEYS` travel, through `--env-file`; `UNRAID_*` stay on the dev machine | `env_file: .env` passes the whole file to the container |
+| `BROWSERLESS_ENDPOINT` | forwarded; derived from `UNRAID_HOST` when unset | only what `.env` holds |
 
 ## Safety rules
 
