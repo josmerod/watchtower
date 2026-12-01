@@ -32,6 +32,14 @@ COPY pyproject.toml uv.lock ./
 # the virtual environment it installs from it
 RUN uv sync --frozen --no-install-project --no-cache
 
+# Install the browser for the Playwright-backed ETLs (chromium only to save space).
+# It belongs to the dependency layer: the browser build is fixed by the playwright
+# version in uv.lock, so it changes exactly when the dependencies above do, and
+# a code-only change no longer downloads it again. It is the virtual environment's
+# own binary and not `uv run`, which would sync the project that is not copied
+# yet. --with-deps installs the system libraries Chromium needs (apt-get, as root).
+RUN .venv/bin/playwright install --with-deps chromium
+
 # Copy the rest of the application
 COPY . .
 
@@ -43,9 +51,6 @@ RUN dos2unix run_all_etl.sh && chmod +x run_all_etl.sh
 
 # Create directory for supervisor logs
 RUN mkdir -p /app/logs
-
-# Install the browser for the Playwright-backed ETLs (chromium only to save space)
-RUN uv run playwright install --with-deps chromium
 
 # Copy configuration files
 COPY deployment/supervisord.conf /etc/supervisor/conf.d/supervisord.conf

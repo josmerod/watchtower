@@ -189,6 +189,36 @@ def test_production_image_declares_the_healthcheck_deploy_waits_on():
     assert f"-p {deploy.API_PORT}:{deploy.API_PORT}" in deploy.docker_run_command("watchtower", SETTINGS.browserless_endpoint)
 
 
+def _dockerfile_steps() -> list[str]:
+    """The Dockerfile's FROM, RUN and COPY lines in build order, continuation lines joined."""
+    dockerfile = (REPO_ROOT / "deployment" / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+    return [line for line in dockerfile.splitlines() if line.split()[:1] and line.split()[0] in {"FROM", "RUN", "COPY"}]
+
+
+def test_chromium_is_installed_in_the_dependency_layer():
+    """The browser is installed right after the first `uv sync`, before any code is copied.
+
+    The browser build is fixed by the playwright version in uv.lock, so there
+    the step is cached with the dependencies. After `COPY . .` it was rebuilt,
+    and Chromium (about 170 MB) downloaded again, on every code change. The
+    venv's own binary is used and not `uv run`, which would sync the project
+    the first sync deliberately leaves out.
+    """
+    steps = _dockerfile_steps()
+    first_sync = steps.index("RUN uv sync --frozen --no-install-project --no-cache")
+    browser_steps = [step for step in steps if "playwright install" in step]
+    assert browser_steps == ["RUN .venv/bin/playwright install --with-deps chromium"]
+    assert steps.index(browser_steps[0]) == first_sync + 1
+    assert first_sync + 1 < steps.index("COPY . .")
+    # libatomic1 stays in the apt layer: the node binary bundled with Playwright needs it to start at all.
+    apt = next(step for step in steps if step.startswith("RUN apt-get"))
+    assert "libatomic1" in apt
+    assert steps.index(apt) < first_sync
+    # playwright is a runtime dependency, so the first sync installs its console script without the project.
+    runtime = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8").partition("[dependency-groups]")[0]
+    assert re.search(r'^\s*"playwright[>=\[]', runtime, flags=re.MULTILINE)
+
+
 # ---------------------------------------------------------------------------
 # The remote commands, executed by bash against a fake `docker`
 # ---------------------------------------------------------------------------
