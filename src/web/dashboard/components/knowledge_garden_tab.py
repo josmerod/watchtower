@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from functools import partial
@@ -695,7 +696,7 @@ def create_knowledge_source_tab_content(source_keys, combined_name=None):
             ),
             dcc.Store(id=f"{tab_search_id}-page"),  # empty until the table is first built
             dcc.Store(id=f"{tab_search_id}-view", data="list"),
-            # Set to 1 by the dispatcher when the subtab is first opened.
+            # Set to 1 by the dispatcher each time the subtab is opened: the controller builds the table then.
             dcc.Store(id=f"{tab_search_id}-activate", data=0),
         ]
     )
@@ -705,8 +706,9 @@ def _kg_activation(active_tab: str | None) -> tuple[Any, ...]:
     """Activation values for the subtab stores, in ``KNOWLEDGE_TAB_DEFINITIONS`` order.
 
     1 for the open subtab, ``no_update`` for the rest: only the store that
-    changes triggers its controller, so a subtab that is opened again keeps
-    the table it already has.
+    changes triggers its controller. A subtab that is opened again gets the 1
+    again and builds its table once more: the one it had was dropped when it
+    was left (T-168).
     """
     return tuple(1 if _knowledge_tab_id(tab_def) == active_tab else dash.no_update for tab_def in KNOWLEDGE_TAB_DEFINITIONS)
 
@@ -716,14 +718,18 @@ def _kg_controller_plan(triggered_id, activated, current_page, current_view, sea
 
     A subtab's table is built lazily, when the dispatcher first marks it as
     activated: until then its page store is empty and the controller stays
-    idle. Afterwards only its own controls act. Opening another subtab does
-    not reach this controller, and coming back leaves the table as it was;
-    Refresh reloads it (T-136).
+    idle. Afterwards only its own controls act, and opening another subtab
+    does not reach this controller (T-136). Coming back builds it again where
+    it was left: leaving a subtab drops its table from the page, since every
+    Dash answer costs the renderer a pass over what is mounted (T-168).
+    Refresh reloads it from disk.
     """
     if not current_page:
         return (1, "list", False) if activated else None
     page = int(current_page)
     view = current_view if current_view in KG_VIEWS else "list"
+    if triggered_id == f"{search_id}-activate":
+        return page, view, False  # opened again: the page and the view it was left in
     if triggered_id == f"{search_id}-prev":
         return page - 1, view, False
     if triggered_id == f"{search_id}-next":
@@ -985,6 +991,25 @@ def register_knowledge_garden_callbacks(app):
     )
     def dispatch_kg_activation(active_tab):
         return _kg_activation(active_tab)
+
+    # Leaving a subtab drops its table from the page (T-168). Every Dash answer costs the renderer a pass over the
+    # components mounted, and the tables of the subtabs left behind made the twelfth one answer in 256 ms where the
+    # first took 93 (measured locally with copies of the production files): one table on the page at a time keeps
+    # the cost of the first. A subtab opened again is rebuilt by its controller, at the page and view it was left
+    # in (its stores stay). Clientside, so it costs no request; idle on insertion, when there is nothing to drop.
+    app.clientside_callback(
+        f"""
+        function(activeTab) {{
+            var tabIds = {json.dumps([_knowledge_tab_id(tab_def) for tab_def in KNOWLEDGE_TAB_DEFINITIONS])};
+            return tabIds.map(function(tabId) {{
+                return tabId === activeTab ? window.dash_clientside.no_update : [];
+            }});
+        }}
+        """,
+        [Output(f"{_knowledge_search_id(tab_def)}-results", "children", allow_duplicate=True) for tab_def in KNOWLEDGE_TAB_DEFINITIONS],
+        Input(KG_TABS_ID, "active_tab"),
+        prevent_initial_call=True,
+    )
 
     # Save/unsave toggle (spec 03 F3): one callback for every star of the tab
     @app.callback(

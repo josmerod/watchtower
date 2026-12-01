@@ -115,3 +115,17 @@ def test_the_script_that_names_the_tab_links_is_served_and_watches_every_render(
     assert "new MutationObserver(apply).observe(target, { childList: true, subtree: true })" in js
     assert "if (named && link.id !== named) link.id = named;" in js
     assert 'link.setAttribute("aria-controls", panel.id)' in js
+
+
+def test_the_script_brings_the_active_link_of_a_bar_that_scrolls_into_view():
+    """T-169: the bar of the Garden opens on «Open Source», the ninth link, out of sight on a phone. The pass scrolls the bar, never the page, and only when the active link changes: a bar the reader is scrolling by hand is left alone."""
+    from pathlib import Path
+
+    from src.web.dashboard import app as dashboard_app
+
+    js = (Path(dashboard_app.__file__).parent / "assets" / "js" / "tab_ids.js").read_text(encoding="utf-8")
+
+    assert 'bar.querySelector(\'.nav-link.active[role="tab"]\')' in js  # dbc 2.0 marks the link with the class alone, no aria-selected
+    assert "if (bar.dataset.wtActiveLink === active.id) return;" in js  # once per change, not after every render
+    assert "scroller.scrollLeft" in js and "scrollIntoView" not in js  # the bar alone: the page does not jump
+    assert js.index("forEach(nameLinks)") < js.index("forEach(revealActive)")  # the ids are copied first: a change is told by them

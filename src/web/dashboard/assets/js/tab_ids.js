@@ -30,8 +30,32 @@
     }
   }
 
+  // The active link of a bar that does not fit is brought into view, once each time it changes
+  // (T-169): the bar of the Garden opens on «Open Source», the ninth link, out of sight on a phone.
+  // Only the bar scrolls, never the page; between changes a bar the reader scrolls by hand is
+  // left alone.
+  function revealActive(bar) {
+    // dbc 2.0 marks the link with the class alone: it carries no aria-selected.
+    var active = bar.querySelector('.nav-link.active[role="tab"]');
+    if (!active) return;
+    if (bar.dataset.wtActiveLink === active.id) return;
+    bar.dataset.wtActiveLink = active.id;
+    var scroller = bar;
+    while (scroller && scroller !== document.body) {
+      var style = window.getComputedStyle(scroller);
+      if (/(auto|scroll)/.test(style.overflowX) && scroller.scrollWidth > scroller.clientWidth + 1) break;
+      scroller = scroller.parentElement;
+    }
+    if (!scroller || scroller === document.body) return;
+    var box = scroller.getBoundingClientRect();
+    var link = active.getBoundingClientRect();
+    if (link.left < box.left) scroller.scrollLeft -= box.left - link.left + 8;
+    else if (link.right > box.right) scroller.scrollLeft += link.right - box.right + 8;
+  }
+
   function apply() {
     document.querySelectorAll('[role="tablist"]').forEach(nameLinks);
+    document.querySelectorAll('[role="tablist"]').forEach(revealActive);
   }
 
   function init() {

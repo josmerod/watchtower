@@ -167,8 +167,8 @@ def _cards(component) -> list[dict]:
 
 
 def _callback(app, marker: str) -> dict:
-    """The callback whose output spec contains ``marker``, as the app lists it for the renderer."""
-    return next(entry for entry in app._callback_list if marker in entry["output"])
+    """The server callback whose output spec contains ``marker``, as the app lists it for the renderer (a clientside one, the prune of T-168 among them, is passed over)."""
+    return next(entry for entry in app._callback_list if marker in entry["output"] and not entry["clientside_function"])
 
 
 def _post_endpoint(app, entry, values: dict, changed, states: dict | None = None) -> dict:
@@ -268,8 +268,8 @@ def test_the_table_is_not_built_until_the_subtab_is_opened(app):
 def test_one_controller_is_wired_and_idle_on_insertion(app):
     listening = [entry for entry in app._callback_list if f"{SEARCH}-results.children" in entry["output"]]
 
-    assert len(listening) == 1
-    (controller,) = listening
+    assert len(listening) == 2  # the controller, and the prune that drops the table when the subtab is left (T-168)
+    (controller,) = [entry for entry in listening if not entry["clientside_function"]]
     assert controller["prevent_initial_call"] is True
     assert [spec["id"] for spec in controller["inputs"]] == [SEARCH, f"{SEARCH}-prev", f"{SEARCH}-next", f"{SEARCH}-refresh", f"{SEARCH}-view-toggle", f"{SEARCH}-activate"]
     assert [spec["id"] for spec in controller["state"]] == [f"{SEARCH}-page", f"{SEARCH}-view"]

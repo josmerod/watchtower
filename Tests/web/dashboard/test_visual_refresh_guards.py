@@ -404,8 +404,13 @@ def test_the_overlay_navigation_of_the_phones_is_gone_with_its_script():
     assert not hidden, f"a container nothing fills is back in the layout: {hidden}"
 
 def test_the_legacy_scripts_dash_never_served_are_gone():
-    """`legacy_assets/js/` held four scripts outside the folder Dash serves, with the bar of another era in one of them and a test pinning that bar (T-232)."""
+    """`legacy_assets/js/` held four scripts outside the folder Dash serves, with the bar of another era in one of them and a test pinning that bar (T-232).
+
+    `assets/js/items_per_page.js` was served on every load and logged on each: a page-size preference in localStorage that no tab reads (they keep their own constants), left from the
+    customize-tabs modal (T-169).
+    """
     dashboard = ASSETS.parent
     assert not (dashboard / "legacy_assets").exists()
+    assert not (dashboard / "assets" / "js" / "items_per_page.js").exists()
     assert not list(dashboard.glob("**/tab_preferences*"))
     assert not list((Path(get_project_root()) / "Tests").glob("**/test_tab_preferences_manager.py"))

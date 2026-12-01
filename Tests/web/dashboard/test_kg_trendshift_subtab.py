@@ -203,8 +203,8 @@ def _cards(component) -> list[dict]:
 
 
 def _callback(app, marker: str) -> dict:
-    """The callback whose output spec contains ``marker``, as the app lists it for the renderer."""
-    return next(entry for entry in app._callback_list if marker in entry["output"])
+    """The server callback whose output spec contains ``marker``, as the app lists it for the renderer (a clientside one, the prune of T-168 among them, is passed over)."""
+    return next(entry for entry in app._callback_list if marker in entry["output"] and not entry["clientside_function"])
 
 
 def _post(app, entry, values: dict, changed, states: dict | None = None) -> dict:
@@ -302,8 +302,8 @@ def test_the_table_is_not_built_until_the_subtab_is_opened(app):
 def test_one_controller_is_wired_and_idle_on_insertion(app):
     listening = [entry for entry in app._callback_list if f"{SEARCH}-results.children" in entry["output"]]
 
-    assert len(listening) == 1
-    (controller,) = listening
+    assert len(listening) == 2  # the controller, and the prune that drops the table when the subtab is left (T-168)
+    (controller,) = [entry for entry in listening if not entry["clientside_function"]]
     assert controller["prevent_initial_call"] is True
     assert [spec["id"] for spec in controller["inputs"]] == [SEARCH, f"{SEARCH}-prev", f"{SEARCH}-next", f"{SEARCH}-refresh", f"{SEARCH}-view-toggle", f"{SEARCH}-activate", *BUTTONS.values()]
     assert [spec["id"] for spec in controller["state"]] == [f"{SEARCH}-page", f"{SEARCH}-view", PERIOD]
@@ -546,17 +546,19 @@ def test_a_period_button_nobody_clicked_changes_nothing(app):
     assert _post(app, controller, {f"{SEARCH}-period-yearly.n_clicks": 1}, [f"{SEARCH}-period-yearly.n_clicks"], states) == {}
 
 
-def test_coming_back_to_the_subtab_keeps_its_table_whatever_the_period(app):
+def test_coming_back_to_the_subtab_rebuilds_the_table_in_the_period_it_was_left_in(app):
     _open(app)
     _pick(app, "weekly")
     dispatch = _callback(app, f"{SEARCH}-activate.data")
 
     _post(app, dispatch, {f"{tab.KG_TABS_ID}.active_tab": "knowledge-tab-lesswrong"}, [f"{tab.KG_TABS_ID}.active_tab"])
 
-    # The dispatcher marks the subtab again with the value its store already holds, which sets nothing in motion…
+    # The dispatcher marks the subtab again with the value its store already holds…
     assert _post(app, dispatch, {f"{tab.KG_TABS_ID}.active_tab": SUBTAB}, [f"{tab.KG_TABS_ID}.active_tab"]) == {f"{SEARCH}-activate": {"data": 1}}
-    # …and were the controller asked, there is nothing for it to do: the table is built and the weekly rows stay.
-    assert _actuate(app, activate=1, page=1, period="weekly", changed=f"{SEARCH}-activate.data") == {}
+    # …and its controller builds the table again from the period picked before: the one it had was dropped when the subtab was left (T-168).
+    rebuilt = _actuate(app, activate=1, page=1, period="weekly", changed=f"{SEARCH}-activate.data")
+    assert _names(rebuilt[f"{SEARCH}-results"]["children"]) == ["pingdotgg/t3code", "storytold/craft-anything"]  # the weekly ranking
+    assert rebuilt[PERIOD] == {"data": "weekly"} and rebuilt[BUTTONS["weekly"]] == {"color": "primary"}
 
 
 def test_every_other_control_keeps_the_period(app):
