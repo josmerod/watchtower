@@ -24,6 +24,18 @@ Ejemplos:
 - [ ] 2026-08-27 — El tab Y tarda mucho en cargar.
 -->
 
+## 2026-12-01 (tarde) — Tus doce decisiones, anotadas
+
+> Notas del agente para tu revisión. Cada punto ya está triajeado (tarea en el board), por eso van marcados.
+
+- [x] **Lo que depende de ti (en tu `.env`, nunca por el chat):** crear la «app» tipo script de Reddit y poner `REDDIT_CLIENT_ID` y `REDDIT_CLIENT_SECRET`; pedir la clave gratuita de OpenAlex y poner `OPENALEX_API_KEY`. Hasta que estén, ese código lo pruebo con dobles y el ensayo real queda a la espera. Las otras cuatro (`GITHUB_TOKEN`, `API_ITAD_KEY`, `FANATICAL_API_KEY` y `ABTORRENTS_RSS_URL`) siguen siendo tuyas también.
+- [x] **Reddit (T-260):** una «app» gratuita propia; el ETL leerá la API con ella. **OpenAlex (T-259):** clave gratuita. **Precios (T-251):** escondida en la URL pública, visible desde tu red.
+- [x] **CORS (T-115):** fuera las dos direcciones de tu red del repo. **Dependabot (T-120):** también Pillow 13, `filelock` 4 y `soupsieve` 4; `openai` 2→3 fuera por ahora.
+- [x] **Servidor (T-125):** sin tocar. **NVD (T-261):** sección «Últimos CVE» en Security. **Idioma (T-248):** todo al español, subtabs de ArXiv y Benchmarks incluidos.
+- [x] **YouTube (T-247):** los 27 canales fuera de la lista; te dejaré aquí los nombres con su tema. **Aviso de versión (T-238):** sí.
+- [x] **Artificial Analysis (T-038):** busco una fuente de datos de modelos sin clave y te cuento antes de cambiar nada. **Repo (T-119):** licencia MIT, código de conducta y plantilla de PR.
+- [x] **Lo que queda pendiente sin decisión:** 38 filas, en `docs/TASK_BOARD.md` y en la hoja de ruta. Empiezo por lo que se ve en el dashboard (NVD, traducciones, Precios, aviso de versión, radar, Valencia, Skills & MCPs, la hoja de estilos), sigo con los ETL (YouTube, Reddit, OpenAlex, frescura de los 23 ficheros, BridgeBench) y acabo con infra y calidad (dependencias, imagen, ensayos, suite).
+
 ## 2026-12-01 (mediodía) — Valencia Events completa: la parte 3 de la oleada 6
 
 > Notas del agente para tu revisión. Cada punto ya está triajeado (tarea en el board), por eso van marcados.

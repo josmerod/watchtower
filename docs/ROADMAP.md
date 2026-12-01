@@ -190,7 +190,6 @@ cerrado).
 | :--- | :--- |
 | Google News tech RSS | Duplicaría la cobertura de las fuentes del radar |
 | Papers With Code | API muerta (302 → HF); sustituido por HF Daily Papers (T-040) |
-| Reddit OAuth | RSS + pacing adaptativo cubre la necesidad; OAuth añade complejidad sin beneficio |
 | Twitter/X, LinkedIn, APIs financieras premium, Semantic Scholar, Ticketmaster | Requieren API key — contra la restricción keyless del usuario |
 | DeepLearning.AI scrape con Playwright | Implementado vía sitemap estático (T-069), sin navegador; toda la fuente se retiró de Learning el 2026-11-26 (T-128) |
 | Epic free games | Endpoint comunitario muerto (NXDOMAIN global) |
@@ -226,9 +225,9 @@ cerrado).
 | Horizonte | Tareas |
 | :--- | :--- |
 | **Ahora (P1)** | Nada de la libreta: sus filas P1 (T-129, T-131, T-138 y T-153) se cerraron el 2026-12-01 con el PR #55. **Hallazgos abiertos de P1:** ninguno. Cerradas antes: T-137 (skills y agentes), T-199 (los gráficos tapados), T-204 (Open Source congelado desde el 29 de abril) |
-| **Después (P2)** | **Libreta:** toda en producción (las tres partes de la oleada 6, PR #55, #57 y #59). **Hallazgos:** T-260 Reddit sin vía sin clave desde el 2026-11-17 (espera decisión) · T-251 Precios es pública (espera decisión) · T-259 OpenAlex sin clave: presupuesto diario compartido agotado (espera decisión) · T-174 duración del ciclo (en régimen el ciclo dura lo que YouTube: 1.754 s con el ETL en 1.672 s, y el pool lo esperó 16 min; el primero con la parte 3, 1.788 s) · T-234 los otros 23 ficheros de fuentes sin vigilar. **Anteriores:** T-109 receta de imagen única · T-115 CORS sin direcciones de LAN · T-120 alerts de Dependabot · T-124 LinkedIn Learning con consumidor · T-125 copia heredada y `.env` viejo en el servidor |
-| **Más adelante (P3)** | T-047 BridgeBench vía browserless · T-096 convención de logging · T-114 dos planificadores · T-117 ensayo en el repo · T-119 higiene · T-121 paleta pública · T-123 capa de Playwright · T-158 docs caducadas · T-180 paradas de 4 s · T-207 importar `src` crea carpetas · T-237 límite del radar · T-238 recarga ociosa: ampliaciones · T-240 coste del motor de deduplicación · T-241 errata `WATCHTOWER__LOGS_DIR` · T-242 los siete ETL de portales comparten `name` · T-243 `utcnow()` obsoleto · T-244 deduplicación sin la consulta del enlace · T-245 convocatorias de la GVA sin leer · T-246 `/api/v1/knowledge-garden` cortado a 10.000 · T-247 canales de YouTube no encontrados · T-248 lo que sigue en inglés (espera decisión) · T-249 el fichero de Reddit de XTeink no existe · T-250 Skills & MCPs con seis tablas montadas · T-253 las reglas universales `!important` de `style.css` · T-254 la barra del paginador de Precios tras una búsqueda · T-255 Notifications con `rules.json` relativo al directorio de trabajo · T-256 reglas de precio rehechas cada ciclo · T-257 la tarjeta de «por debajo del objetivo» sin tope · T-261 la salida de NVD sin consumidor (espera decisión) · T-262 la categoría de Visit València por palabras del título · T-263 el aviso de Starlette en cada pytest · T-264 el feed de cultura de la UPV, agenda opcional · T-265 Valencia: eventos sin coordenadas y el zoom inicial del mapa · T-266 cobertura de navegador solo Chromium · T-267 el patrón de Artifactory de detect-secrets · T-268 Tech Radar: dos nombres de un renglón se tocan a 1100 y 1000 px |
-| **Bloqueado** | T-038 Artificial Analysis (clave del usuario) |
+| **Después (P2)** | **Libreta:** toda en producción (las tres partes de la oleada 6, PR #55, #57 y #59). **Hallazgos:** T-260 Reddit por una «app» gratuita propia (decidido el 2026-12-01; pendiente de implantar) · T-251 Precios escondida en la URL pública (decidido el 2026-12-01; pendiente de implantar) · T-259 OpenAlex con clave gratuita (decidido el 2026-12-01; pendiente de implantar) · T-174 duración del ciclo (en régimen el ciclo dura lo que YouTube: 1.754 s con el ETL en 1.672 s, y el pool lo esperó 16 min; el primero con la parte 3, 1.788 s) · T-234 los otros 23 ficheros de fuentes sin vigilar. **Anteriores:** T-109 receta de imagen única · T-115 CORS sin direcciones de LAN · T-120 alerts de Dependabot · T-124 LinkedIn Learning con consumidor · T-125 copia heredada y `.env` viejo en el servidor |
+| **Más adelante (P3)** | T-047 BridgeBench vía browserless · T-096 convención de logging · T-114 dos planificadores · T-117 ensayo en el repo · T-119 higiene · T-121 paleta pública · T-123 capa de Playwright · T-158 docs caducadas · T-180 paradas de 4 s · T-207 importar `src` crea carpetas · T-237 límite del radar · T-238 recarga ociosa: ampliaciones · T-240 coste del motor de deduplicación · T-241 errata `WATCHTOWER__LOGS_DIR` · T-242 los siete ETL de portales comparten `name` · T-243 `utcnow()` obsoleto · T-244 deduplicación sin la consulta del enlace · T-245 convocatorias de la GVA sin leer · T-246 `/api/v1/knowledge-garden` cortado a 10.000 · T-247 canales de YouTube no encontrados · T-248 lo que sigue en inglés (decidido el 2026-12-01: todo al español) · T-249 el fichero de Reddit de XTeink no existe · T-250 Skills & MCPs con seis tablas montadas · T-253 las reglas universales `!important` de `style.css` · T-254 la barra del paginador de Precios tras una búsqueda · T-255 Notifications con `rules.json` relativo al directorio de trabajo · T-256 reglas de precio rehechas cada ciclo · T-257 la tarjeta de «por debajo del objetivo» sin tope · T-261 la salida de NVD sin consumidor (decidido el 2026-12-01: sección en Security) · T-262 la categoría de Visit València por palabras del título · T-263 el aviso de Starlette en cada pytest · T-264 el feed de cultura de la UPV, agenda opcional · T-265 Valencia: eventos sin coordenadas y el zoom inicial del mapa · T-266 cobertura de navegador solo Chromium · T-267 el patrón de Artifactory de detect-secrets · T-268 Tech Radar: dos nombres de un renglón se tocan a 1100 y 1000 px |
+| **Bloqueado** | T-038 Artificial Analysis (clave de pago; decidido el 2026-12-01: primero se busca una fuente sin clave) |
 
 Cerradas entre el 2026-11-24 y el 2026-12-01: T-129, T-131…T-133, T-135,
 T-138, T-141, T-145, T-148, T-152…T-154, T-157, T-167…T-169, T-191, T-196,
@@ -237,17 +236,10 @@ T-202, T-206, T-209, T-211, T-213…T-233, T-235, T-239, T-252, T-258. Sus filas
 
 Fuera del board y pendiente del usuario: añadir a `.env` las claves que quiera
 (hoy solo están las tres variables de despliegue: sin `ABTORRENTS_RSS_URL`,
-`FANATICAL_API_KEY`, `API_ITAD_KEY` y `GITHUB_TOKEN` esos ETL no piden nada) y
-redesplegar para que lleguen al contenedor; decidir sobre T-251 (la pestaña
-Precios es pública: la lista de productos se verá en la URL pública en cuanto
-exista; ¿se queda así?), T-260 (Reddit sin vía sin clave desde el 2026-11-17:
-una «app» gratuita propia o esconder sus fuentes), T-261 (la salida de NVD
-CVE, que ya trae registros: una sección en Security o retirar el ETL), T-125
-(limpiar la carpeta de la app en el servidor: la copia vieja del repo, el
-`.env` de root y los ficheros heredados de `data/scavenging/`) y decir qué
-hacer con T-248 (traducir lo que sigue en inglés: cabecera de la página,
-cabeceras de Learning, Games, ArXiv y Benchmarks, Metrics entera,
-Notifications, 4chan Generals y media de Markets), T-259 (clave gratuita de
-OpenAlex o retirar su ETL), T-247 (los 27 canales de YouTube que el ETL no
-encuentra) y las Dependabot #51–#54 (134 vulnerabilidades; `openai` 2→3 es un
-salto de versión mayor).
+`FANATICAL_API_KEY`, `API_ITAD_KEY` y `GITHUB_TOKEN` esos ETL no piden nada;
+desde la oleada 7 también `OPENALEX_API_KEY` y las de Reddit,
+`REDDIT_CLIENT_ID` y `REDDIT_CLIENT_SECRET`) y redesplegar para que lleguen al
+contenedor. Las doce filas que esperaban una decisión quedaron resueltas el
+2026-12-01 (ver el changelog del board): ninguna espera ya una respuesta.
+T-125 (la copia vieja del repo y el `.env` de root en el servidor) se queda
+como está por decisión del usuario.
