@@ -5,7 +5,7 @@ Displays model performance across multiple benchmark sources:
   (no-auth, always-available aggregate of public sources)
 - LiveBench: contamination-free LLM benchmark with per-category scores
   (reasoning, coding, agentic coding, mathematics, ...)
-- BridgeBench.ai: AI coding benchmarks (Overall, Security, Debugging, etc.)
+- BridgeBench.ai: AI coding benchmarks (the V3 leaderboard: its overall score and nine axes, plus the Security and Reasoning rankings)
 - New Models: OpenRouter catalog diff — models added to the public listing
   since the previous run (keyless, with per-Mtok pricing and context)
 - Artificial Analysis: LLM benchmarks (intelligence, coding, math, pricing, speed)
@@ -62,64 +62,45 @@ class _BenchmarkCategory(TypedDict):
 BENCHMARK_CATEGORIES: dict[str, _BenchmarkCategory] = {
     "overall": {
         "label": "🏆 General",
-        "description": "Clasificación compuesta de todas las suites de BridgeBench. Ordenada por calidad (media de las puntuaciones normalizadas de la cohorte en 7 benchmarks de calidad).",
-        "columns": ["rank", "model", "quality", "vibe", "coverage", "security", "debugging", "refactoring", "hallucination", "reasoning", "ui", "speed"],
-        "numeric_cols": {"quality", "vibe", "security", "debugging", "refactoring", "hallucination", "reasoning", "ui"},
+        "description": "Clasificación de BridgeBench V3: la nota global de cada modelo y sus nueve ejes. El color compara cada nota con la mejor y la peor de su columna.",
+        "columns": ["rank", "model", "overall", "reasoning", "frontend", "backend", "one_shot", "security", "trustworthiness", "efficiency", "speed", "cost"],
+        "numeric_cols": {"overall", "reasoning", "frontend", "backend", "one_shot", "security", "trustworthiness", "efficiency", "speed", "cost"},
     },
     "security": {
         "label": "🔒 Seguridad",
-        "description": "Benchmark de seguridad del código con IA: detección de vulnerabilidades y programación segura.",
-        "columns": ["rank", "model", "score"],
-        "numeric_cols": {"score"},
-    },
-    "debugging": {
-        "label": "🐛 Depuración",
-        "description": "Benchmark de depuración con IA: precisión corrigiendo errores en distintas bases de código.",
-        "columns": ["rank", "model", "score"],
-        "numeric_cols": {"score"},
-    },
-    "refactoring": {
-        "label": "♻️ Refactorización",
-        "description": "Benchmark de refactorización con IA: transformaciones de código que conservan el comportamiento.",
-        "columns": ["rank", "model", "score"],
-        "numeric_cols": {"score"},
-    },
-    "hallucination": {
-        "label": "🎭 Alucinaciones",
-        "description": "Benchmark de alucinaciones de la IA: invenciones y generación de código incorrecto.",
+        "description": "Eje de seguridad del código con IA: detección de vulnerabilidades y programación segura.",
         "columns": ["rank", "model", "score"],
         "numeric_cols": {"score"},
     },
     "reasoning": {
         "label": "🧠 Razonamiento",
-        "description": "Benchmark de razonamiento de la IA: razonamiento lógico y resolución de problemas en código.",
+        "description": "Eje de razonamiento de la IA: razonamiento lógico y resolución de problemas en código.",
         "columns": ["rank", "model", "score"],
         "numeric_cols": {"score"},
     },
 }
 
-# The tab's words, in Spanish. "Vibe", "UI" and "BS" are the names BridgeBench gives its own metrics.
+# The tab's words, in Spanish. "Front End" and "Back End" are the names BridgeBench gives two of its axes.
 COLUMN_LABELS = {
     "rank": "#",
     "model": "Modelo",
-    "quality": "Calidad",
-    "vibe": "Vibe",
-    "coverage": "Cob.",
-    "security": "Seg.",
-    "debugging": "Depur.",
-    "refactoring": "Refac.",
-    "hallucination": "Aluc.",
+    "overall": "General",
     "reasoning": "Razon.",
-    "ui": "UI",
-    "bs": "BS",
+    "frontend": "Front End",
+    "backend": "Back End",
+    "one_shot": "1 intento",
+    "security": "Seg.",
+    "trustworthiness": "Confianza",
+    "efficiency": "Efic.",
     "speed": "Veloc.",
+    "cost": "Coste",
     "score": "Puntuación",
 }
 
 
-def _score_cell(value: str, col: str, is_numeric: bool) -> html.Td:
-    """Style a score cell with color coding."""
-    if not is_numeric or value in ("—", "", "—"):
+def _score_cell(value: str, is_numeric: bool, scale: tuple[float, float] | None = None) -> html.Td:
+    """Style a score cell: coloured against the column's best and worst when `scale` is given, else printed as it is."""
+    if not is_numeric or value in ("—", ""):
         return html.Td(value, style={"textAlign": "center"})
 
     try:
@@ -127,12 +108,10 @@ def _score_cell(value: str, col: str, is_numeric: bool) -> html.Td:
     except (ValueError, TypeError):
         return html.Td(value, style={"textAlign": "center"})
 
-    if col == "coverage":
+    if scale is None:
         return html.Td(value, style={"textAlign": "center"})
-    if col == "speed":
-        return html.Td(value, style={"textAlign": "center", "fontSize": "0.85rem"})
-
-    norm = min(max(score, 0), 100)
+    low, high = scale
+    norm = (score - low) / (high - low) * 100 if high > low else 50.0
 
     if norm >= 80:
         bg, color = "rgba(40, 167, 69, 0.15)", "#28a745"
@@ -165,6 +144,7 @@ def _build_table(models: list[dict], category: str) -> html.Div | html.Table:
     config = BENCHMARK_CATEGORIES[category]
     columns = config["columns"]
     numeric_cols = config["numeric_cols"]
+    scales = {col: (min(values), max(values)) for col in columns if col in numeric_cols and (values := [float(m[col]) for m in models if isinstance(m.get(col), (int, float))])}
 
     header_cells = [html.Th(COLUMN_LABELS.get(c, c.title()), style={"textAlign": "center" if c != "model" else "left", "fontSize": "0.85rem", "textTransform": "uppercase"}) for c in columns]
     thead = html.Thead(html.Tr(header_cells))
@@ -182,7 +162,7 @@ def _build_table(models: list[dict], category: str) -> html.Div | html.Table:
             elif col == "model":
                 cells.append(html.Td(val, style={"fontWeight": "600", "fontSize": "0.9rem"}))
             else:
-                cells.append(_score_cell(val, col, col in numeric_cols))
+                cells.append(_score_cell(val, col in numeric_cols, scales.get(col)))
         rows.append(html.Tr(cells))
 
     tbody = html.Tbody(rows)
@@ -223,7 +203,7 @@ def _build_category_tab(category: str) -> html.Div:
         meta_items.append(f"Modelos: {len(models)}")
 
     meta_text = " · ".join(meta_items)
-    source_link = html.A("BridgeBench.ai", href=f"https://bridgebench.ai/{category}", target="_blank", rel="noopener noreferrer", style={"color": "#6c757d"})
+    source_link = html.A("BridgeBench.ai", href="https://www.bridgebench.ai/leaderboard", target="_blank", rel="noopener noreferrer", style={"color": "#6c757d"})
 
     return html.Div(
         [
@@ -252,11 +232,11 @@ def _render_bridgebench_section() -> html.Div:
     """Render the BridgeBench.ai section with summary cards and sub-tabs."""
     overall_models = _load_benchmark_category("overall")
 
-    top_quality = overall_models[0] if overall_models else None
-    vibe_leader = max(overall_models, key=lambda m: _safe_float(m.get("vibe"))) if overall_models else None
+    overall_leader = overall_models[0] if overall_models else None
+    frontend_leader = max(overall_models, key=lambda m: _safe_float(m.get("frontend"))) if overall_models else None
 
     summary_cards = []
-    if top_quality:
+    if overall_leader:
         summary_cards.extend(
             [
                 dbc.Card(
@@ -275,9 +255,9 @@ def _render_bridgebench_section() -> html.Div:
                     [
                         dbc.CardBody(
                             [
-                                html.Small("Líder en calidad", className="text-muted"),
-                                html.H6(top_quality.get("model", "—"), className="mb-0", style={"fontWeight": "700"}),
-                                html.Span(f"{top_quality.get('quality', '—')} pts", className="badge bg-success"),
+                                html.Small("Líder general", className="text-muted"),
+                                html.H6(overall_leader.get("model", "—"), className="mb-0", style={"fontWeight": "700"}),
+                                html.Span(f"{overall_leader.get('overall', '—')} pts", className="badge bg-success"),
                             ],
                             className="text-center py-2",
                         ),
@@ -288,9 +268,9 @@ def _render_bridgebench_section() -> html.Div:
                     [
                         dbc.CardBody(
                             [
-                                html.Small("Líder en vibe", className="text-muted"),
-                                html.H6(vibe_leader.get("model", "—") if vibe_leader else "—", className="mb-0", style={"fontWeight": "700", "fontSize": "0.85rem"}),
-                                html.Span(f"{vibe_leader.get('vibe', '—') if vibe_leader else '—'} pts", className="badge bg-info"),
+                                html.Small("Líder en Front End", className="text-muted"),
+                                html.H6(frontend_leader.get("model", "—") if frontend_leader else "—", className="mb-0", style={"fontWeight": "700", "fontSize": "0.85rem"}),
+                                html.Span(f"{frontend_leader.get('frontend', '—') if frontend_leader else '—'} pts", className="badge bg-info"),
                             ],
                             className="text-center py-2",
                         ),

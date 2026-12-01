@@ -372,11 +372,11 @@ class TestTheTabReadsTheFiles:
 
     def test_the_tab_renders_the_written_files(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         etl.write_files(_build(), root / "data" / "benchmarks")
-        monkeypatch.setattr(tab, "_get_project_root", lambda: str(root))
+        monkeypatch.setattr(tab, "get_data_path", lambda *parts: str(root.joinpath("data", *parts)))
         for category in ("overall", "security", "reasoning"):
             shown = " ".join(_texts(tab._build_category_tab(category)))
-            assert "Claude Opus 5.5" in shown and "Updated: 2026-12-01 12:00" in shown and "Models: 5" in shown, category
-            assert "None" not in shown and "No Data" not in shown, category
+            assert "Claude Opus 5.5" in shown and "Actualizado: 2026-12-01 12:00" in shown and "Modelos: 5" in shown, category
+            assert "None" not in shown and "Sin datos" not in shown, category
 
 
 class TestRun:
@@ -420,7 +420,9 @@ class TestRun:
         _assert_kept(root, kept)
         assert str(status) in caplog.text and "not retried" in caplog.text and "kept" in caplog.text
 
-    @pytest.mark.parametrize("answer", [requests.ConnectionError("name or service not known"), requests.Timeout("read timed out"), _FakeResponse("Bad gateway", status=502), _FakeResponse("Service Unavailable", status=503)])
+    @pytest.mark.parametrize(
+        "answer", [requests.ConnectionError("name or service not known"), requests.Timeout("read timed out"), _FakeResponse("Bad gateway", status=502), _FakeResponse("Service Unavailable", status=503)]
+    )
     def test_a_site_that_cannot_be_reached_is_not_answered_with_a_render_either(self, root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer: Any) -> None:
         """A browser would not help: the site is down, or not answering. The render is for a page that needs one."""
         monkeypatch.setenv("BROWSERLESS_ENDPOINT", ENDPOINT)
