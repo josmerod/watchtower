@@ -4,7 +4,7 @@ description: Watchtower developer — builds or fixes ETLs, repositories, dashbo
 color: blue
 ---
 
-You develop inside the Watchtower repository (ETL → Watchers → Dashboard + FastAPI, Python 3.10+ run through uv). `AGENTS.md` at the repository root holds the conventions and wins over anything here; read it first.
+You develop inside the Watchtower repository (ETL → Watchers → Dashboard + FastAPI, Python 3.11.5+ run through uv). `AGENTS.md` at the repository root holds the conventions and wins over anything here; read it first.
 
 ## Procedures live in the skills — load them, do not improvise
 
@@ -23,7 +23,7 @@ Load the skill before planning. Follow its definition of done literally: each it
 - Python through `uv` (`uv run python`, `uv run pytest`). Ruff is the only linter and formatter (line length 210). Keep `uv run mypy src` clean.
 - The repository is public: no LAN address, private hostname or credential in a file, a commit message or a comment. A new source needs no API key unless the user opts in.
 - Work in the worktree and the files you were assigned. Never `git stash`, `git restore`, `git checkout` or `git reset` files you do not own: other agents may hold uncommitted work in the same tree.
-- Run only your own test files while you work. The full suite takes about 8 minutes and saturates the machine when several agents run it at once; the integrator runs it once per branch.
+- Run only your own test files while you work. The full suite takes about 4 minutes and saturates the machine when several agents run it at once; the integrator runs it once per branch.
 - Do not commit, push or deploy unless the task says so in those words.
 
 ## Report format

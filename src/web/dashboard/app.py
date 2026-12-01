@@ -1,6 +1,10 @@
 import hashlib
 import logging
 import os
+import sys
+import threading
+import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -566,6 +570,101 @@ def callback_request_refused(error: Exception):
         {name: asked.get(name) for name in ("output", "outputs")},
     )
     return "", 204
+
+
+# --- Slow renders (T-180) -------------------------------------------------------------------------------
+# On 2026-11-27 two tab renders took 4.3 s in production and nothing could say why: the log held a loader's two lines
+# 4 s apart, no more. A whole cycle watched on 2026-12-01 (97 renders, the host sampled every 2 s) did not reproduce
+# it, so the dashboard keeps watch itself. A callback request still running after SLOW_RENDER_SECONDS gets the stacks of
+# every thread written to the log while it runs (that is what a py-spy dump would have shown), and one line when it
+# ends: how long it took and what it asked for. Other paths are not timed.
+
+SLOW_RENDER_SECONDS = 2.0
+
+_render_started: dict[int, tuple[float, dict]] = {}  # the thread of a running callback request -> when it started, what it asked for
+_render_stacks_written: set[int] = set()  # the threads whose stacks were written while their request ran
+_render_lock = threading.Lock()
+_render_watchdog: threading.Thread | None = None
+_render_watchdog_stop = threading.Event()
+
+
+def _callback_outputs(asked: dict) -> dict:
+    """What a callback request asked for, the way the refused-callback line says it."""
+    return {name: asked.get(name) for name in ("output", "outputs")}
+
+
+@server.before_request
+def _callback_request_started() -> None:
+    """Note when a callback request starts and what it asks for (the body is read here, before the callback runs)."""
+    if request.path == "/_dash-update-component":
+        asked = request.get_json(silent=True) or {}
+        with _render_lock:
+            _render_started[threading.get_ident()] = (time.perf_counter(), {"asked": _callback_outputs(asked), "changed": asked.get("changedPropIds")})  # ids only: input values may be the user's own text
+
+
+@server.after_request
+def _slow_callback_request(response):
+    """One line for a callback request that took ``SLOW_RENDER_SECONDS`` or more."""
+    with _render_lock:
+        noted = _render_started.get(threading.get_ident())
+    if noted is not None and time.perf_counter() - noted[0] >= SLOW_RENDER_SECONDS:
+        logger.warning("Slow render: %.2f s for %s, changed %s.", time.perf_counter() - noted[0], noted[1]["asked"], noted[1]["changed"])
+    return response
+
+
+@server.teardown_request
+def _callback_request_finished(_error: BaseException | None = None) -> None:
+    """Forget the request of this thread whatever happened in it: teardown runs after errors too."""
+    with _render_lock:
+        _render_started.pop(threading.get_ident(), None)
+        _render_stacks_written.discard(threading.get_ident())
+
+
+def _write_stacks_of_slow_renders(now: float | None = None) -> int:
+    """Write the stacks of every thread once per callback request still running after ``SLOW_RENDER_SECONDS``; how many."""
+    now = time.perf_counter() if now is None else now
+    with _render_lock:
+        slow = [(ident, now - noted[0]) for ident, noted in _render_started.items() if now - noted[0] >= SLOW_RENDER_SECONDS and ident not in _render_stacks_written]
+        for ident, _ in slow:
+            _render_stacks_written.add(ident)
+    frames = sys._current_frames()
+    names = {thread.ident: thread.name for thread in threading.enumerate()}
+    for ident, elapsed in slow:
+        lines = [f"A render is still running after {elapsed:.1f} s in thread {names.get(ident, ident)}; the stacks of every thread follow."]
+        for thread_ident, frame in frames.items():
+            lines.append(f"--- thread {names.get(thread_ident, thread_ident)}")
+            lines.extend(traceback.format_stack(frame))
+        logger.warning("\n%s", "".join(lines))
+    return len(slow)
+
+
+def _watch_slow_renders(interval: float) -> None:
+    """The loop of the watch: look every ``interval`` seconds until told to stop; a failure costs one line, not the watch."""
+    while not _render_watchdog_stop.wait(interval):
+        try:
+            _write_stacks_of_slow_renders()
+        except Exception:  # the watch must outlive a bad round
+            logger.exception("The slow-render watch failed on one round and goes on.")
+
+
+def start_slow_render_watchdog(interval: float = 0.5) -> threading.Thread:
+    """Start the watch for this process (the dashboard launcher does); started again, it is the same thread."""
+    global _render_watchdog
+    with _render_lock:
+        if _render_watchdog is None or not _render_watchdog.is_alive():
+            _render_watchdog_stop.clear()
+            _render_watchdog = threading.Thread(target=_watch_slow_renders, args=(interval,), name="slow-render-watch", daemon=True)
+            _render_watchdog.start()
+        return _render_watchdog
+
+
+def stop_slow_render_watchdog() -> None:
+    """End the watch and wait for its thread (tests use it; the process ends with the thread still there)."""
+    with _render_lock:
+        thread = _render_watchdog
+    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+        _render_watchdog_stop.set()
+        thread.join(timeout=5)
 
 
 @server.route("/api-docs")

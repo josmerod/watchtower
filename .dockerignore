@@ -1,33 +1,41 @@
-.git
-.venv
-.venv_main
-.venv_test
-__pycache__
-*.pyc
-*.pyo
-*.pyd
-.Python
-env/
-venv/
-pip-log.txt
-pip-delete-this-directory.txt
-.tox
-.coverage
-.coverage.*
-.cache
-nosetests.xml
-coverage.xml
-*.cover
-*.log
-.git
-.mypy_cache
-.pytest_cache
-.ruff_cache
-.bmad
-.cursor
-.gemini
-tmp/
-# Exclude local data, we will mount it
-data/
-# Exclude artifacts
-deployment/deploy.ps1
+# A build from the checkout (docker compose) must see what the deploy archive
+# holds: the INCLUDE_PATHS of deployment/deploy.py, without bytecode or tool
+# caches. So everything is left out first and only what the container runs
+# comes back. What is not re-included here never reaches the image: not data/,
+# logs/, docs/, scripts/, .git, the agent tooling (.agents, .zcode, .claude,
+# .cursor, .gemini, .playwright-mcp, .bmad) nor any other file of the tree.
+#
+# Docker matches these lines from the root of the context: `*` covers one path
+# segment, `**/` any depth, and the last line that matches a path wins. The
+# archive also rewrites text to LF, which no ignore file can: a build from a
+# checkout with core.autocrlf=true copies CRLF bytes instead.
+# Tests/unit/test_docker_context.py checks this file against the archive.
+*
+!src
+!deployment
+!config
+!Tests
+!pyproject.toml
+!uv.lock
+!run_all_etl.sh
+!run_watchtower_dashboard.py
+!run_all_etl_orchestrator.py
+!run_backup.py
+!README.md
+!GEMINI.md
+!changelog.json
+
+# Bytecode and tool caches: the archive drops the same (archive_filter).
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.venv
+**/*.pyc
+**/*.pyo
+
+# Never in an image, whatever a checkout holds. The star above already keeps
+# them out; they are repeated after the re-includes so that they are the last
+# word on their own paths.
+.env
+secrets/

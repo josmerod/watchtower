@@ -85,8 +85,8 @@ Steps 1–5, plus:
 | Failure | a stage raises `ETLError` after its retries, so the script exits 1 | whatever `main()` does — often exit 0 |
 | Fits when | the source is flaky or heavy and you want that machinery | fetch → normalize → write the files a tab reads |
 
-Of the 119 entries on 2026-12-01 — two watchers and one miner among them —
-the 116 ETLs split into 33 in the `BaseETL` family and 83 plain. Copy a
+Of the 123 entries on 2026-12-01 — two watchers and one miner among them —
+the 120 ETLs split into 35 in the `BaseETL` family and 85 plain. Copy a
 sibling of the subpackage you are editing: its style, output path and file
 name are the convention there.
 

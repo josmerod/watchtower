@@ -1,0 +1,171 @@
+{
+ "features": [
+  {
+   "name": "model_name",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "organization",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "license",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_lower",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rating_upper",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "variance",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "vote_count",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "rank",
+   "type": {
+    "dtype": "float64",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "category",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  },
+  {
+   "name": "leaderboard_publish_date",
+   "type": {
+    "dtype": "string",
+    "_type": "Value"
+   }
+  }
+ ],
+ "rows": [
+  {
+   "row_idx": 9115,
+   "row": {
+    "model_name": "Gemini 4 Argon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1544.5478778780655,
+    "rating_lower": 1528.4330564082202,
+    "rating_upper": 1560.6626993479106,
+    "variance": 67.60126377146997,
+    "vote_count": 1486.0,
+    "rank": 1.0,
+    "category": "math",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 9116,
+   "row": {
+    "model_name": "Gemini 4 Neon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1543.6863795010315,
+    "rating_lower": 1503.947384568191,
+    "rating_upper": 1583.4253744338723,
+    "variance": 411.0906278013907,
+    "vote_count": 216.0,
+    "rank": 2.0,
+    "category": "math",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 9117,
+   "row": {
+    "model_name": "Claude Fable 5.1 (Max)",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1533.8054969252887,
+    "rating_lower": 1516.029350696658,
+    "rating_upper": 1551.5816431539195,
+    "variance": 82.25817052610448,
+    "vote_count": 1124.0,
+    "rank": 3.0,
+    "category": "math",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 9134,
+   "row": {
+    "model_name": "Kimi K3 (Max)",
+    "organization": "moonshot",
+    "license": "Kimi K3 license",
+    "rating": 1494.9442021437092,
+    "rating_lower": 1481.5439184595277,
+    "rating_upper": 1508.3444858278904,
+    "variance": 46.744638221603694,
+    "vote_count": 2062.0,
+    "rank": 20.0,
+    "category": "math",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 9136,
+   "row": {
+    "model_name": "Claude Fable 5.2 (Max)",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1492.2132158477145,
+    "rating_lower": 1458.2970149892553,
+    "rating_upper": 1526.129416706174,
+    "variance": 299.445792435569,
+    "vote_count": 286.0,
+    "rank": 22.0,
+    "category": "math",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  }
+ ],
+ "num_rows_total": 410,
+ "num_rows_per_page": 100,
+ "partial": false
+}

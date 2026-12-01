@@ -4,17 +4,19 @@
 This script runs the newly implemented ETLs from the brainstorm ideas:
 2. Enhanced Free Games Intelligence - Never miss a free game
 3. ADHD-Friendly Location Intelligence - Making the world neurodivergent-friendly
-4. Artificial Analysis Benchmarks - Comprehensive AI model benchmarks
+4. Model Leaderboard - Keyless AI model leaderboard (OpenRouter, models.dev, LMArena)
 
 These can be integrated into the main Watchtower ETL scheduler.
 """
 
 import argparse
+import json
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-# Add the project root to the path
+from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
 logger = get_logger("NewWatchtowerETLs")
@@ -62,31 +64,30 @@ def run_adhd_locations():
         return {"name": "adhd_locations", "status": "failed", "error": str(e)}
 
 
-def run_artificial_analysis():
-    """Run the Artificial Analysis Benchmarks ETL."""
-    logger.info("📊 Starting Artificial Analysis Benchmarks...")
+def run_model_leaderboard():
+    """Run the keyless model leaderboard ETL, which needs no API key."""
+    logger.info("📊 Starting the model leaderboard...")
 
     try:
-        from src.etl.benchmarks.artificial_analysis_etl import run
+        from src.etl.benchmarks.model_leaderboard_etl import run
 
-        results = run()
+        exit_code = run()
 
-        if results:
-            ok = sum(1 for v in results.values() if v == "success")
-            total = len(results)
-            logger.info(f"✅ Artificial Analysis completed: {ok}/{total} endpoints succeeded")
-            return {
-                "name": "artificial_analysis",
-                "status": "success",
-                "records": sum(1 for v in results.values() if v == "success"),
-                "details": results,
-            }
-        else:
-            return {"name": "artificial_analysis", "status": "failed", "error": "No results returned"}
+        records = 0
+        leaderboard_file = Path(get_project_root()) / "data" / "benchmarks" / "model_leaderboard_latest.json"
+        if leaderboard_file.is_file():
+            with open(leaderboard_file, encoding="utf-8") as f:
+                records = int(json.load(f).get("count", 0))
+
+        if exit_code == 0:
+            logger.info(f"✅ Model leaderboard completed: {records} models")
+            return {"name": "model_leaderboard", "status": "success", "records": records}
+        logger.error("❌ Model leaderboard failed: no file could be written")
+        return {"name": "model_leaderboard", "status": "failed", "error": "No file could be written"}
 
     except Exception as e:
-        logger.error(f"❌ Artificial Analysis failed: {e}")
-        return {"name": "artificial_analysis", "status": "failed", "error": str(e)}
+        logger.error(f"❌ Model leaderboard failed: {e}")
+        return {"name": "model_leaderboard", "status": "failed", "error": str(e)}
 
 
 def run_all_new_etls() -> list[dict[str, Any]]:
@@ -96,7 +97,7 @@ def run_all_new_etls() -> list[dict[str, Any]]:
     results = []
 
     # Run all ETLs
-    etl_functions = [run_enhanced_free_games, run_adhd_locations, run_artificial_analysis]
+    etl_functions = [run_enhanced_free_games, run_adhd_locations, run_model_leaderboard]
 
     for etl_func in etl_functions:
         try:
@@ -148,7 +149,7 @@ def print_summary(results: list[dict[str, Any]]):
         print("\n🎯 Check these directories for new data:")
         print("- data/enhanced_free_games/output/ - Free games recommendations")
         print("- data/adhd_friendly_locations/output/ - Neurodivergent-friendly spaces")
-        print("- data/benchmarks/ - AI model benchmarks (Artificial Analysis)")
+        print("- data/benchmarks/ - Model leaderboard, Arena scores and image arena (no key needed)")
 
     print("\n💡 Integration opportunities:")
     print("- Add to main ETL scheduler")
@@ -168,7 +169,7 @@ Examples:
   python run_new_watchtower_etls.py --etl memes        # Run only meme economics
   python run_new_watchtower_etls.py --etl games        # Run only free games
   python run_new_watchtower_etls.py --etl adhd         # Run only ADHD locations
-  python run_new_watchtower_etls.py --etl benchmarks   # Run only Artificial Analysis benchmarks
+  python run_new_watchtower_etls.py --etl benchmarks   # Run only the model leaderboard
         """,
     )
 
@@ -198,7 +199,7 @@ Examples:
     elif args.etl == "adhd":
         results = [run_adhd_locations()]
     elif args.etl == "benchmarks":
-        results = [run_artificial_analysis()]
+        results = [run_model_leaderboard()]
 
     # Print summary
     if not args.quiet:

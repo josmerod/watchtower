@@ -16,12 +16,14 @@ def main():
     print("-" * 60)
     try:
         # Clean import using the src package structure
-        from src.web.dashboard.app import app
+        from src.web.dashboard.app import app, start_slow_render_watchdog
 
         print("Successfully loaded Watchtower Dashboard")
         print(f"Starting server on http://0.0.0.0:{port}")
         print(f"Dashboard available at: http://localhost:{port}")
         print("Press Ctrl+C to stop the server")
+        # A tab render still running after two seconds gets the stacks of every thread written to the log (T-180)
+        start_slow_render_watchdog()
         # Run the app (Dash >=3 uses app.run, older versions use app.run_server)
         if hasattr(app, "run"):
             app.run(debug=False, port=port, host="0.0.0.0")

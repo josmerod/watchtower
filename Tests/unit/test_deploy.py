@@ -6,6 +6,7 @@ exactly. The remote commands are real shell, so they are also executed by bash
 against a fake ``docker`` binary.
 """
 
+import ast
 import importlib
 import inspect
 import os
@@ -37,9 +38,9 @@ DELIBERATELY_NOT_SHIPPED: set[str] = set()
 # Repo-root files the code names but the container must or need not have.
 # .env: deploy.py loads it here for the Unraid credentials. The file never
 # ships — only the names in CONTAINER_ENV_KEYS travel, through --env-file.
-# docker-compose*.yml: src/launcher starts compose on a developer's
-# machine; the production path is deploy.py.
-NOT_SHIPPED_ROOT_FILES = {".env", "docker-compose.yml", "docker-compose.dev.yml"}
+# docker-compose.yml: src/launcher starts compose on a developer's machine,
+# with the recipe the deploy archive builds; the production path is deploy.py.
+NOT_SHIPPED_ROOT_FILES = {".env", "docker-compose.yml"}
 
 SETTINGS = deploy.DeploySettings(server_ip="unraid.invalid", username="root", password=None, browserless_endpoint="ws://unraid.invalid:3000")
 ENV_FILE = deploy.CONTAINER_ENV_VOLUME
@@ -189,6 +190,86 @@ def test_production_image_declares_the_healthcheck_deploy_waits_on():
     assert f"-p {deploy.API_PORT}:{deploy.API_PORT}" in deploy.docker_run_command("watchtower", SETTINGS.browserless_endpoint)
 
 
+def _dockerfile_steps() -> list[str]:
+    """The Dockerfile's FROM, RUN and COPY lines in build order, continuation lines joined."""
+    dockerfile = (REPO_ROOT / "deployment" / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+    return [line for line in dockerfile.splitlines() if line.split()[:1] and line.split()[0] in {"FROM", "RUN", "COPY"}]
+
+
+def test_chromium_is_installed_in_the_dependency_layer():
+    """The browser is installed right after the first `uv sync`, before any code is copied.
+
+    The browser build is fixed by the playwright version in uv.lock, so there
+    the step is cached with the dependencies. After `COPY . .` it was rebuilt,
+    and Chromium (about 170 MB) downloaded again, on every code change. The
+    venv's own binary is used and not `uv run`, which would sync the project
+    the first sync deliberately leaves out.
+    """
+    steps = _dockerfile_steps()
+    first_sync = steps.index("RUN uv sync --frozen --no-install-project --no-dev --no-cache")
+    browser_steps = [step for step in steps if "playwright install" in step]
+    assert browser_steps == ["RUN .venv/bin/playwright install --with-deps chromium"]
+    assert steps.index(browser_steps[0]) == first_sync + 1
+    assert first_sync + 1 < steps.index("COPY . .")
+    # libatomic1 stays in the apt layer: the node binary bundled with Playwright needs it to start at all.
+    apt = next(step for step in steps if step.startswith("RUN apt-get"))
+    assert "libatomic1" in apt
+    assert steps.index(apt) < first_sync
+    # playwright is a runtime dependency, so the first sync installs its console script without the project.
+    runtime = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8").partition("[dependency-groups]")[0]
+    assert re.search(r'^\s*"playwright[>=\[]', runtime, flags=re.MULTILINE)
+
+
+def test_production_image_leaves_the_dev_group_out():
+    """Both `uv sync` steps install without the dev group, and no `uv run` can add it back.
+
+    The first sync decides whether the dev tree is in the venv at all: measured
+    on uv 0.12.3, it installs 114 distributions with the group and 78 without.
+    The last sync is exact with the dev group selected by default, so it needs
+    --no-dev as much as the first. UV_NO_DEV and UV_FROZEN are set before the
+    first sync and so hold for every `uv run` at run time: the supervisord
+    programs and the orchestrator, which starts each ETL with `uv run python`.
+    uv syncs the project before each command it runs, so without UV_NO_DEV the
+    first ETL would install the dev tools into the running container.
+    """
+    lines = (REPO_ROOT / "deployment" / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    syncs = [line for line in lines if line.startswith("RUN uv sync")]
+    assert len(syncs) == 2, syncs
+    assert syncs[0].startswith("RUN uv sync --frozen --no-install-project --no-dev"), syncs[0]
+    assert all("--no-dev" in line and "--frozen" in line for line in syncs), syncs
+    assert not [line for line in lines if line.startswith(("RUN uv sync --dev", "RUN uv sync --only-dev", "RUN uv sync --all-groups"))]
+    envs = {line.split()[1] for line in lines if line.startswith("ENV ")}
+    assert {"UV_NO_DEV=1", "UV_FROZEN=1"} <= envs, envs
+    first_env = min(i for i, line in enumerate(lines) if line.startswith("ENV UV_"))
+    first_sync = min(i for i, line in enumerate(lines) if line.startswith("RUN uv sync"))
+    assert first_env < first_sync
+
+
+# The declared dev tools, by import name (ruff, mypy and pytest also under _pytest).
+DEV_TOOL_IMPORTS = frozenset("ruff pytest _pytest mypy pre_commit codespell codespell_lib shellcheck_py detect_secrets pandas_stubs pytest_playwright pytest_cov".split())
+
+
+def test_shipped_code_imports_no_dev_tool():
+    """Nothing the container runs imports a dev tool: the image no longer has them.
+
+    Scans src/, deployment/ and the three root scripts with the AST, imports
+    nested in functions included. The transitive tree of the group (virtualenv,
+    filelock, pyyaml, coverage, ...: 36 distributions) was checked against uv's
+    own export when the group left the image (T-109): no importer.
+    """
+    shipped = sorted(REPO_ROOT.glob("src/**/*.py")) + sorted(REPO_ROOT.glob("deployment/**/*.py")) + [REPO_ROOT / name for name in ("run_all_etl_orchestrator.py", "run_backup.py", "run_watchtower_dashboard.py")]
+    offenders = []
+    for path in shipped:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        imported = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+        imported |= {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module and node.level == 0}
+        hit = imported & DEV_TOOL_IMPORTS
+        if hit:
+            offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}: {', '.join(sorted(hit))}")
+    assert not offenders, offenders
+    assert len(shipped) > 300  # the scan really walked the tree
+
+
 # ---------------------------------------------------------------------------
 # The remote commands, executed by bash against a fake `docker`
 # ---------------------------------------------------------------------------
@@ -240,14 +321,26 @@ def test_build_tags_the_running_image_then_builds(monkeypatch: pytest.MonkeyPatc
     """The image being replaced is kept as rollback *before* the build moves the tag."""
     code, calls = _run_in_sandbox(monkeypatch, tmp_path, deploy.build_command)
     assert code == 0
-    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build -t watchtower -f deployment/Dockerfile ."]
+    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build --pull -t watchtower -f deployment/Dockerfile ."]
 
 
 def test_build_tolerates_having_nothing_to_tag(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """A clean host has no image to tag; that must not stop the deploy."""
     code, calls = _run_in_sandbox(monkeypatch, tmp_path, deploy.build_command, failing="tag")
     assert code == 0
-    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build -t watchtower -f deployment/Dockerfile ."]
+    assert calls == ["docker tag watchtower:latest watchtower:previous", "docker build --pull -t watchtower -f deployment/Dockerfile ."]
+
+
+def test_build_pulls_the_base_images():
+    """`docker build --pull`: every base image is re-resolved on its registry at build time.
+
+    Without it a base image pulled once is reused for as long as it stays on
+    the server, so a rebuilt `python:3.11-slim` or `uv` image — a security fix
+    in the base — never reaches production, whatever the Dockerfile pins.
+    """
+    builds = [step for step in deploy.build_command().split(" && ") if step.startswith("docker build")]
+    assert len(builds) == 1, builds
+    assert builds[0].split()[2:4] == ["--pull", "-t"], builds[0]
 
 
 def test_build_stops_at_its_first_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

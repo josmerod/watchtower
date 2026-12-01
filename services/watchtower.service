@@ -14,8 +14,8 @@ RestartSec=10
 
 # Environment variables
 Environment=WATCHTOWER_MODE=production
-Environment=WATCHTOWER_ETL_INTERVAL=3600
-Environment=WATCHTOWER_DASHBOARD_PORT=7777
+Environment=WATCHTOWER_ETL_INTERVAL=7200
+Environment=WATCHTOWER_DASHBOARD_PORT=7780
 Environment=WATCHTOWER_LOG_LEVEL=INFO
 
 # Security settings

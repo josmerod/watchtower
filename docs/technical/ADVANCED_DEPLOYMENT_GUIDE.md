@@ -22,14 +22,14 @@ uv run python src/launcher/cli.py etl
 uv run python src/launcher/cli.py dashboard
 ```
 
-### Option 2: Podman Compose (Recommended for Production)
+### Option 2: Podman Compose (the production container, on this machine)
 
 ```bash
-# Development deployment
-uv run python src/launcher/cli.py podman-dev --build
-
-# Production deployment
+# Build the one image from the checkout and start the container
 uv run python src/launcher/cli.py podman-prod --build
+
+# Dashboard at http://localhost:7777, API health at http://localhost:45714/health
+# `docker compose up -d --build` does the same without podman-compose
 
 # Stop containers
 uv run python src/launcher/cli.py podman-stop
@@ -61,17 +61,17 @@ In the container, `deployment/supervisord.conf` starts three programs with `auto
 
 ## 📋 Deployment Options Overview
 
-| Method | Best For | Auto-start | Hot Reload | Resource Usage | Setup Complexity |
-|--------|----------|------------|------------|----------------|------------------|
-| **CLI** | Development | ❌ Manual | ✅ Yes | Low | Very Low |
-| **Podman** | Production | ✅ Containers | ❌ No | Medium | Medium |
+| Method | Best For | Auto-start | Change watcher | Resource Usage | Setup Complexity |
+|--------|----------|------------|----------------|----------------|------------------|
+| **CLI** | Development | ❌ Manual | ✅ `dev` only, logs changes | Low | Very Low |
+| **Podman** | The production container, on this machine | ✅ Containers | ❌ No | Medium | Medium |
 | **Service** | Servers | ✅ System | ❌ No | Low | High |
 
 ## 🔧 Detailed Setup Instructions
 
 ### Prerequisites
 
-1. **Python 3.10+** with UV package manager
+1. **Python 3.11.5 or later** (`requires-python` in `pyproject.toml`) with the uv package manager
 2. **Dependencies installed**: `uv sync`
 3. **Optional**: Podman and podman-compose for containerized deployment
 
@@ -90,44 +90,29 @@ uv run python src/launcher/cli.py dev --background
 uv run python src/launcher/cli.py status
 ```
 
-**Features:**
-- ✅ Hot reload on code changes (development mode only)
-- ✅ Automatic ETL scheduling
-- ✅ Health monitoring and recovery
-- ✅ Parallel ETL execution
-- ✅ Comprehensive logging
+**What the launcher does:**
 
-### Podman Compose Deployment (Production)
+- Dashboard and ETLs in one process tree: `dev` and `prod` start both, `etl` and `dashboard` one of the two. `data/` and `logs/` are those of the repository root, whatever the working directory.
+- The ETL step runs exactly `ETL_SCRIPTS` from `run_all_etl_orchestrator.py`, the list production runs. It is imported at each cycle, never copied, so a script registered later runs at the next cycle. The scripts start four at a time, each with its own log under `logs/launcher/`.
+- A first cycle runs at start; the next one starts `WATCHTOWER_ETL_INTERVAL` seconds after the previous one ends.
+- A script that exits with an error is started again when the rest of its batch is over, three times at most per cycle; one that runs past 30 minutes is stopped, to run again at the next cycle.
+- `dev` watches `src/` and logs every change to `logs/launcher.log` when `WATCHTOWER_HOT_RELOAD` is true (the default in `dev`). Nothing is restarted: restart the launcher to apply a change.
+- A health check every 30 seconds writes `logs/health_metrics.jsonl` and logs what is wrong (see "Monitoring and Health Checks").
 
-For production deployments, Podman Compose provides containerized, isolated execution:
+### Podman Compose (the production container, on this machine)
 
-#### Development Containers
-
-```bash
-# Build and start development containers
-uv run python src/launcher/cli.py podman-dev --build
-
-# Access dashboard at http://localhost:7780
-# View logs: podman-compose -f docker-compose.dev.yml logs -f
-```
-
-#### Production Containers
+`docker-compose.yml` builds `deployment/Dockerfile` from the checkout: the one recipe, the one `deployment/deploy.py` builds on the server and CI builds from the deploy archive. `.dockerignore` reduces the build context to what the deploy archive carries, so a build from a checkout gets the same files. The container is the production one, with its ports and volumes:
 
 ```bash
-# Build and start production containers
+# Build the image and start the container
 uv run python src/launcher/cli.py podman-prod --build
 
-# Dashboard available at http://localhost:7780
+# Dashboard at http://localhost:7777 (the app listens on 7780), API health at http://localhost:45714/health
 # Check container status: podman-compose ps
 # View logs: podman-compose logs -f
 ```
 
-**Features:**
-- ✅ Complete isolation from host system
-- ✅ Consistent environment across machines
-- ✅ Easy scaling and load balancing
-- ✅ Health checks built-in
-- ✅ Automatic restart policies
+Without `--build` the command starts the image already built. A `.env` next to the compose file, when there is one, is passed to the container whole, `UNRAID_*` included: on a machine that runs compose, use a `.env` without them. Inside, `deployment/supervisord.conf` starts the dashboard, the API and the ETL scheduler as on the server; the scheduler runs the whole cycle when it starts and then every `WATCHTOWER_ETL_INTERVAL` seconds.
 
 ### System Service Deployment (Production Servers)
 
@@ -162,7 +147,7 @@ uv run python src/launcher/cli.py service start
 uv run python src/launcher/cli.py service status
 
 # View logs
-tail -f ~/Library/LaunchAgents/com.watchtower.platform.plist logs
+tail -f /opt/watchtower/logs/launchd.out.log /opt/watchtower/logs/launchd.err.log
 ```
 
 #### Windows (Service)
@@ -177,8 +162,8 @@ uv run python src/launcher/cli.py service start
 # Check status
 uv run python src/launcher/cli.py service status
 
-# View logs
-Get-EventLog -LogName Application -Source WatchtowerPlatform
+# View logs (the launcher's own log, wherever it runs from)
+Get-Content -Wait -Tail 50 logs\launcher.log
 ```
 
 ## ⚙️ Configuration
@@ -187,47 +172,53 @@ Get-EventLog -LogName Application -Source WatchtowerPlatform
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `WATCHTOWER_MODE` | development | Execution mode (development/production/etl_only/dashboard_only) |
+| `WATCHTOWER_MODE` | development | Execution mode (development/production/etl_only/dashboard_only); each CLI command sets it, the default applies when the launcher is run directly |
 | `WATCHTOWER_ETL_INTERVAL` | 7200 | Pause in seconds between the end of one ETL cycle and the start of the next (`deployment/etl_scheduler.py`); a cycle takes about 47 minutes |
 | `WATCHTOWER_DASHBOARD_PORT` | 7780 | Dashboard port |
 | `WATCHTOWER_LOG_LEVEL` | INFO | Logging level (DEBUG/INFO/WARNING/ERROR) |
-| `WATCHTOWER_HOT_RELOAD` | false | Enable hot reload (development mode only) |
+| `WATCHTOWER_HOT_RELOAD` | false | Watch `src/` and log changes (development mode only; `dev` sets it to `true`) |
 
 ### Custom Configuration
 
-You can override any configuration by setting environment variables:
+The launcher reads these variables as the caller sets them, and a command only fills what is relevant to it and unset (`dev` sets `WATCHTOWER_HOT_RELOAD=true` and `WATCHTOWER_LOG_LEVEL=DEBUG`). A flag on the command line (`--interval`, `--port`, `--log-level`) wins over the variable:
 
 ```bash
 # Custom ETL interval (30 minutes)
 WATCHTOWER_ETL_INTERVAL=1800 uv run python src/launcher/cli.py prod
+# or
+uv run python src/launcher/cli.py etl --interval 1800
 
 # Debug logging
-WATCHTOWER_LOG_LEVEL=DEBUG uv run python src/launcher/cli.py dev
+WATCHTOWER_LOG_LEVEL=DEBUG uv run python src/launcher/cli.py prod
 
 # Custom dashboard port
 WATCHTOWER_DASHBOARD_PORT=8080 uv run python src/launcher/cli.py dashboard
+# or
+uv run python src/launcher/cli.py dashboard --port 8080
 ```
 
 ## 🔍 Monitoring and Health Checks
 
 ### Health Monitoring Features
 
-The new deployment system includes comprehensive health monitoring:
+Every 30 seconds the launcher checks:
 
-- **Process Health**: Monitors dashboard and ETL processes
-- **System Resources**: CPU, memory, and disk usage tracking
-- **Data Integrity**: Validates data directory structure and recent files
-- **Network Connectivity**: Tests external service availability
-- **External Dependencies**: Verifies required modules are available
+- **Dashboard**: answers on its port, when the launcher runs one
+- **ETL processes**: whether a script of the cycle ended with an error
+- **System resources**: CPU under 90 %, memory under 85 %, and the disk that holds the repository under 90 %
+- **Data directory**: that `data/` has files (it is read, never written)
+- **Network**: that `google.com` resolves and `https://httpbin.org/get` answers
+
+The result goes to `logs/health_metrics.jsonl`, and what is wrong to `logs/launcher.log`. In `etl` and `dashboard` mode, the half that is not running is not checked.
 
 ### Automatic Recovery
 
-When health issues are detected, the system automatically:
+The launcher does two things on its own:
 
-1. **Restarts failed processes** with exponential backoff
-2. **Cleans up disk space** when usage is high (>85%)
-3. **Restarts categories** of ETL processes when individual ones fail
-4. **Provides detailed logging** for troubleshooting
+1. **Starts again** a script that exited with an error, three times at most per cycle
+2. **Deletes logs** under `logs/` that are older than a week, when the disk is above 85 % full; nothing under `data/` is ever deleted
+
+A dashboard that does not answer is logged, not restarted. When the checks keep failing, `logs/launcher.log` asks for a restart of the launcher: with a service, `uv run python src/launcher/cli.py service stop` and `service start`.
 
 ### Status Checking
 
@@ -235,11 +226,11 @@ When health issues are detected, the system automatically:
 # Check overall status
 uv run python src/launcher/cli.py status
 
-# View health metrics (JSON format)
+# Dashboard health (the launcher's port, 7780 by default)
 curl http://localhost:7780/health
 
-# Check Docker container health
-docker-compose ps
+# Container status, with compose
+podman-compose ps
 ```
 
 ## 🚨 Troubleshooting
@@ -277,11 +268,9 @@ uv run python src/launcher/cli.py podman-prod --build
 ```bash
 # Check system resources
 uv run python src/launcher/cli.py status
-
-# The system will automatically clean up old files
-# Manual cleanup if needed
-find data -type f -mtime +30 -delete
 ```
+
+Above 85 % disk the launcher deletes the logs under `logs/` that are older than a week, and nothing else. `data/` is the platform's history: the launcher never deletes from it, and do not do it by hand to gain space.
 
 #### 4. ETL Processes Failing
 
@@ -289,10 +278,10 @@ find data -type f -mtime +30 -delete
 # Check which processes are running
 uv run python src/launcher/cli.py status
 
-# View ETL logs
-tail -f logs/etl_*.log
+# View ETL logs: one file per script under logs/launcher/
+tail -f logs/launcher/<script>.log
 
-# Restart ETL processes
+# Run the ETL cycle alone
 uv run python src/launcher/cli.py etl
 ```
 
@@ -300,8 +289,9 @@ uv run python src/launcher/cli.py etl
 
 - **Main logs**: `logs/launcher.log`
 - **Health metrics**: `logs/health_metrics.jsonl`
-- **ETL process logs**: `logs/etl_*.log`
-- **System logs**: `/var/log/watchtower.log` (system service)
+- **Dashboard log**: `logs/launcher/dashboard.log`
+- **ETL process logs**: `logs/launcher/<script>.log`, one per script of the cycle
+- **System service**: `journalctl -u watchtower` (systemd); `/opt/watchtower/logs/launchd.out.log` and `launchd.err.log` (launchd)
 
 ## 🔄 Migration from Old System
 
@@ -353,19 +343,20 @@ The new deployment system provides significant improvements over the old batch f
 ```bash
 # Run ETL every 30 minutes
 WATCHTOWER_ETL_INTERVAL=1800 uv run python src/launcher/cli.py prod
-
-# Run only specific ETL categories
-# (Configure in src/launcher/main.py ETLScheduler.etl_categories)
+# or
+uv run python src/launcher/cli.py etl --interval 1800
 ```
+
+The launcher runs the whole `ETL_SCRIPTS` list; there is no category to choose from. To run one script: `uv run python <script>`, as in the README.
 
 ### Multiple Instances
 
 ```bash
-# Run dashboard on different port
-WATCHTOWER_DASHBOARD_PORT=7780 uv run python src/launcher/cli.py dashboard
+# Run dashboard on a different port
+WATCHTOWER_DASHBOARD_PORT=8080 uv run python src/launcher/cli.py dashboard
 
-# Run ETL with different intervals
-WATCHTOWER_ETL_INTERVAL=7200 uv run python src/launcher/cli.py etl
+# Run ETL with a different interval
+WATCHTOWER_ETL_INTERVAL=3600 uv run python src/launcher/cli.py etl
 ```
 
 ### Development Workflow
@@ -374,8 +365,8 @@ WATCHTOWER_ETL_INTERVAL=7200 uv run python src/launcher/cli.py etl
 # Start development environment
 uv run python src/launcher/cli.py dev
 
-# Make code changes - automatic hot reload
-# Check status
+# Make code changes: the watcher logs them, nothing restarts
+# Restart the launcher to apply them, then check status
 uv run python src/launcher/cli.py status
 
 # View logs

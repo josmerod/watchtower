@@ -8,9 +8,19 @@ from src.api.routers import router
 from src.api.search import search_router
 from src.config.settings import get_settings
 
+API_DESCRIPTION = """API for accessing Watchtower news and knowledge data. Every route is a GET.
+
+**Reading it from a script:** behind its public name the API sits behind Cloudflare, which answers 403 to Python's
+default `urllib` User-Agent (browsers and `curl` pass). Send a `User-Agent` that says what you are:
+
+```python
+request = urllib.request.Request(url, headers={"User-Agent": "my-script/1.0 (+https://github.com/<you>/my-script)"})
+```
+"""
+
 app = FastAPI(
     title="Watchtower API",
-    description="API for accessing Watchtower news and knowledge data.",
+    description=API_DESCRIPTION,
     version="0.1.0",
 )
 

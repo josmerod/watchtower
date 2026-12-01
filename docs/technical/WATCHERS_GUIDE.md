@@ -416,11 +416,7 @@ class AggregationWatcher(BaseWatcher):
 #### Single Execution
 
 ```bash
-# With UV (recommended)
 uv run python src/watchers/run_watcher.py ms_applied_skills --once
-
-# Traditional method
-python src/watchers/run_watcher.py ms_applied_skills --once
 ```
 
 #### Continuous Monitoring
@@ -441,61 +437,13 @@ uv run python src/watchers/run_watcher.py --list
 
 `run_watcher.py` is the manual runner. `list_available_watchers()` returns only `ms_applied_skills`, so that is the only watcher it can launch; `--interval` sets the seconds between checks (default: 3600) and `--num-runs` limits a continuous run.
 
-The runner is not how the repository's watchers run in production. There is no watchers service: `deployment/supervisord.conf` starts three programs, `dashboard`, `api` and `etl_scheduler`, and the scheduler (`deployment/etl_scheduler.py`) runs `./run_all_etl.sh` when it starts and then every 2 hours. That cycle is the list `ETL_SCRIPTS` in `run_all_etl_orchestrator.py`, which includes `src/watchers/ms_skills_watcher.py`, `src/watchers/courses_watcher.py` and `src/watchers/data_freshness_watcher.py`: `MSAppliedSkillsWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` each run once per invocation and exit. `ArxivWatcher` is not run on its own; `src/etl/arxiv/arxiv_etl.py` creates it and calls `watcher.run(continuous=False, max_runs=1)`.
+The runner is not how the repository's watchers run in production. There is no watchers service: `deployment/supervisord.conf` starts three programs, `dashboard`, `api` and `etl_scheduler`, and the scheduler (`deployment/etl_scheduler.py`) runs `./run_all_etl.sh` when it starts and then every 2 hours (`WATCHTOWER_ETL_INTERVAL`, 7200 seconds when unset). That cycle is the list `ETL_SCRIPTS` in `run_all_etl_orchestrator.py`, which includes `src/watchers/ms_skills_watcher.py` and `src/watchers/courses_watcher.py`: `MSAppliedSkillsWatcher` and `CoursesWatcher` each run once per invocation and exit. `DataFreshnessWatcher` is not in that list: it flags the sources that failed to refresh in the current run, so the orchestrator runs `src/watchers/data_freshness_watcher.py` once more, after every ETL of the pool has finished writing (T-111). `ArxivWatcher` is not run on its own; `src/etl/arxiv/arxiv_etl.py` creates it and calls `watcher.run(continuous=False, max_runs=1)`.
 
-### Systemd Service (Linux)
+### Outside the Cycle
 
-Create `/etc/systemd/system/watchtower-watchers.service`:
+A watcher of your own that must run on its own schedule, on a machine of your own, is a job for that machine's scheduler around the runner. On Windows, Task Scheduler takes the program `uv`, with the arguments `run python src/watchers/run_watcher.py --once` and *Start in* set to the repository root.
 
-```ini
-[Unit]
-Description=Watchtower Watchers Service
-After=network.target
-
-[Service]
-Type=simple
-User=watchtower
-Group=watchtower
-WorkingDirectory=/opt/watchtower
-Environment=PATH=/opt/watchtower/.venv/bin
-ExecStart=/opt/watchtower/.venv/bin/python src/watchers/run_watcher.py
-Restart=on-failure
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start:
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable watchtower-watchers
-sudo systemctl start watchtower-watchers
-```
-
-### Windows Task Scheduler
-
-Use the command-line runner with Task Scheduler:
-
-1. Open Task Scheduler
-2. Create Basic Task
-3. Trigger: Daily or On startup
-4. Action: Start a program
-5. Program: `uv`, with the arguments `run python src/watchers/run_watcher.py --once` and *Start in* set to the repository root
-
-### Docker Deployment
-
-```yaml
-# docker-compose.yml
-services:
-  watchers:
-    build: .
-    command: ["uv", "run", "python", "src/watchers/run_watcher.py", "--interval", "3600"]
-    volumes:
-      - ./data:/app/data
-      - ./logs:/app/logs
-    restart: unless-stopped
-```
+The repository ships no service for this. `docker-compose.yml` declares one service, `watchtower`, and the systemd unit `services/watchtower.service` starts the launcher, not the runner: in the container, watchers only run inside the ETL cycle described above.
 
 ## Best Practices
 
@@ -554,8 +502,7 @@ class RateLimitedWatcher(BaseWatcher):
 Implement intelligent caching for expensive operations:
 
 ```python
-from functools import lru_cache
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 class CachedWatcher(BaseWatcher):
     def __init__(self, name: str, url: str, cache_duration: int = 300):
@@ -566,7 +513,7 @@ class CachedWatcher(BaseWatcher):
 
     def extract_value(self, html_content: str) -> Any:
         """Get value with caching."""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
 
         if (self._cache is not None and
             self._cache_time is not None and

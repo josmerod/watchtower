@@ -14,7 +14,7 @@ multi-source ETL read from, so nothing it listed disappears here).
 Until T-142 this module ran six sources (BDNS, GVA, DOGV, València, Burjassot, LABORA) and fetched up
 to 100 LABORA detail pages per run. The five other sources are now read by the per-portal ETLs of this
 package, from each portal's structured data; this module keeps only LABORA, the source no other portal
-covers. It stays at this path because ``src/launcher/main.py`` runs it by name.
+covers. It keeps this path because ``run_all_etl_orchestrator.py`` lists it there in ``ETL_SCRIPTS``.
 
 Output: ``data/spanish_public_aid/output/spanish_public_aid_labora_latest.json``.
 """
@@ -90,9 +90,8 @@ class LaboraAidsETL(PortalAidETL):
 
     def __init__(self) -> None:
         super().__init__()
-        # Kept from the former multi-source ETL: the shared settings block still exists.
-        self.config = self.settings.spanish_public_aid
-        self.request_delay_seconds = float(getattr(self.config, "request_delay_seconds", self.request_delay_seconds))
+        # LABORA waits 2 s between requests (the portals wait 1 s): WATCHTOWER_SPANISH_PUBLIC_AID__REQUEST_DELAY_SECONDS changes it.
+        self.request_delay_seconds = float(self.settings.spanish_public_aid.request_delay_seconds)
 
     def extract(self) -> list[dict[str, Any]]:
         """Read last year's page, the current one's and the next one's."""

@@ -23,9 +23,9 @@
         <key>WATCHTOWER_MODE</key>
         <string>production</string>
         <key>WATCHTOWER_ETL_INTERVAL</key>
-        <string>3600</string>
+        <string>7200</string>
         <key>WATCHTOWER_DASHBOARD_PORT</key>
-        <string>7777</string>
+        <string>7780</string>
         <key>WATCHTOWER_LOG_LEVEL</key>
         <string>INFO</string>
         <key>PATH</key>

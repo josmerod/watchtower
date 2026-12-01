@@ -1,563 +1,342 @@
 # Configuration Guide
 
-Comprehensive guide to configuring the Watchtower platform.
+How Watchtower reads its configuration: what exists, how to set it, and which code reads each value.
+
+The source of truth is the code: `Settings` in `src/config/settings.py` and the component models in `src/config/models.py`. Every value and every "read by" below was taken from those files and from a search of `src/`, and the examples were run. Where this guide and the code disagree, the code wins and this guide is wrong.
 
 ## Table of Contents
 
 - [Overview](#overview)
-- [Configuration Architecture](#configuration-architecture)
-- [Environment Variables](#environment-variables)
-- [Settings System](#settings-system)
-- [Component Configuration](#component-configuration)
-- [Deployment Configurations](#deployment-configurations)
-- [Best Practices](#best-practices)
+- [How a setting is read](#how-a-setting-is-read)
+- [Application settings](#application-settings)
+- [Component settings](#component-settings)
+- [The .env file](#the-env-file)
+- [Variables read outside Settings](#variables-read-outside-settings)
+- [Using settings in code](#using-settings-in-code)
+- [Testing](#testing)
+- [Troubleshooting](#troubleshooting)
+- [Adding a setting](#adding-a-setting)
 
 ## Overview
 
-Watchtower uses a sophisticated configuration system built on Pydantic Settings with support for:
-- Environment variables with `.env` files
-- Nested configuration models
-- Auto-discovery of project paths
-- Type validation and coercion
-- Component-specific configurations
-
-## Configuration Architecture
+Watchtower configures itself with Pydantic Settings. `Settings` holds seven application values and seven component models:
 
 ```
-┌──────────────────────────┐
-│  Environment Variables   │
-│     (.env file)          │
-└───────────┬──────────────┘
-            │
-┌───────────▼──────────────┐
-│   Pydantic Settings      │
-│  (src/config/settings.py)│
-└───────────┬──────────────┘
-            │
-┌───────────▼──────────────┐
-│  Configuration Models    │
-│ (src/config/models.py)   │
-└───────────┬──────────────┘
-            │
-┌───────────▼──────────────┐
-│   Component Configs      │
-│ ETL│Watcher│Dashboard│DB │
-└──────────────────────────┘
+Environment variables (WATCHTOWER_*)          .env and .env.local
+                 \                             /
+                  v                           v
+               Settings (src/config/settings.py)
+      logging   scraping   api   etl   google_drive
+      spanish_public_aid   llm
+                           |
+                           v
+         get_settings(): one instance per process
 ```
 
-## Environment Variables
+Every value has a default, so nothing has to be configured for a keyless run: `uv sync` and the commands of `AGENTS.md` work on a fresh clone. A `.env` file holds what someone wants to change, mostly the API keys of the sources that need one.
 
-Variable names carry the `WATCHTOWER_` prefix. A setting inside a component config is addressed as `WATCHTOWER_<COMPONENT>__<SETTING>`, with a double underscore as the delimiter; a top-level setting is `WATCHTOWER_<SETTING>`. `Settings` reads the process environment and two files, `.env` and `.env.local` (the process environment wins, and `.env.local` overrides `.env`); no other `.env.*` file is read. Names are case-insensitive, and unknown keys are silently ignored (`extra = "ignore"`).
+There is no database configuration and no dashboard configuration model: data is JSON under `data/`, and the dashboard takes its port from a variable it reads itself (see [Variables read outside Settings](#variables-read-outside-settings)).
 
-### Creating .env File
+## How a setting is read
 
-Create a `.env` file in the project root:
-
-```bash
-# Copy example if exists
-cp .env.example .env
-
-# Or create manually
-nano .env
-```
-
-### Basic Configuration
-
-```bash
-# .env
-# Python environment
-WATCHTOWER_ENVIRONMENT=development  # or production, staging
-
-# Logging
-WATCHTOWER_LOGGING__LEVEL=INFO
-WATCHTOWER_LOGGING__FORMAT=json  # or text
-
-# Data directories
-WATCHTOWER_DATA_DIR=./data
-WATCHTOWER_LOGS_DIR=./logs
-
-# Dashboard
-WATCHTOWER_DASHBOARD_PORT=7780
-WATCHTOWER_DASHBOARD__DEBUG=True
-```
-
-### API Keys (Optional)
-
-```bash
-# GitHub (for trending repositories)
-GITHUB_TOKEN=ghp_your_token_here
-
-# Reddit (for specific subreddits)
-REDDIT_CLIENT_ID=your_client_id
-REDDIT_CLIENT_SECRET=your_secret
-REDDIT_USER_AGENT=watchtower:v1.0
-
-# Cloud Platforms (optional)
-AWS_ACCESS_KEY_ID=your_access_key
-AZURE_SUBSCRIPTION_ID=your_subscription_id
-GCP_PROJECT_ID=your_project_id
-```
-
-### Database Configuration (Future)
-
-```bash
-# PostgreSQL (when implemented)
-DATABASE_URL=postgresql://user:password@localhost:5432/watchtower
-
-# Or SQLite
-DATABASE_URL=sqlite:///./data/watchtower.db
-```
-
-## Settings System
-
-### Accessing Settings
+`Settings` declares where to look in one block (`src/config/settings.py`):
 
 ```python
-from src.config.settings import get_settings
-
-# Get singleton settings instance
-settings = get_settings()
-
-# Access configuration
-print(settings.data_dir)  # Path to data directory
-print(settings.etl.batch_size)  # ETL batch size
-print(settings.database.url)  # Database URL
-```
-
-### Settings Structure
-
-```python
-# src/config/settings.py
-from pydantic_settings import BaseSettings
-from pydantic import Field
-
-class Settings(BaseSettings):
-    """Main application settings."""
-
-    # Environment
-    python_env: str = Field(default="development")
-
-    # Paths
-    project_root: Path = Field(default_factory=discover_project_root)
-    data_dir: Path = Field(default="data")
-    logs_dir: Path = Field(default="logs")
-
-    # Nested configs
-    etl: ETLConfig = Field(default_factory=ETLConfig)
-    watcher: WatcherConfig = Field(default_factory=WatcherConfig)
-    database: DatabaseConfig = Field(default_factory=DatabaseConfig)
-    dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
-
     class Config:
+        """Pydantic configuration."""
+
         env_file = [".env", ".env.local"]
         env_prefix = "WATCHTOWER_"
         env_file_encoding = "utf-8"
-        env_nested_delimiter = "__"  # Use double underscore for nested configs
+        env_nested_delimiter = "__"
         case_sensitive = False
-        extra = "ignore"  # Unknown keys are ignored instead of raising a validation error
+        extra = "ignore"  # Allow extra fields to be ignored instead of causing validation errors
 ```
 
-## Component Configuration
+**Names.** A variable carries the prefix and the name of the field, in upper case: `WATCHTOWER_DEBUG` for `debug`. A value inside a component model adds the name of the component and a double underscore: `WATCHTOWER_ETL__BATCH_SIZE` for `etl.batch_size`, `WATCHTOWER_API__NEWS_API_KEY` for `api.news_api_key`.
 
-### ETL Configuration
+**Precedence**, highest first:
 
-```python
-# src/config/models.py
-class ETLConfig(BaseModel):
-    """ETL pipeline configuration."""
+1. A keyword argument to `Settings(...)`.
+2. A variable of the process environment.
+3. `.env.local`.
+4. `.env`.
+5. The default of the field.
 
-    batch_size: int = Field(default=100, ge=1)
-    retry_attempts: int = Field(default=3, ge=1)
-    retry_delay: int = Field(default=5, ge=1)
-    timeout: int = Field(default=30, ge=1)
-    enable_checkpoints: bool = Field(default=True)
-    checkpoint_dir: Path = Field(default="data/checkpoints")
-```
+So `.env.local` holds what one machine or one person wants on top of `.env`. Both files are looked up in the working directory, and no other `.env.*` file is read: `.env.production` is not a thing here.
 
-**Environment Variables**:
+**Values.**
+
+- Names are case-insensitive (`watchtower_etl__batch_size` works). Values are not: `WATCHTOWER_ENVIRONMENT=production` and `WATCHTOWER_LOGGING__LEVEL=DEBUG` have to be written exactly.
+- Booleans take `true` or `false`, numbers are converted, and lists take JSON: `WATCHTOWER_API__CORS_ORIGINS=["http://localhost:3000"]`.
+- A value outside the declared range (`etl.batch_size` goes from 10 to 10000) raises `pydantic.ValidationError` the first time `get_settings()` runs, naming the field.
+- A variable that matches no field is ignored without a word, whether it is a stray name or a misspelling. See [Troubleshooting](#troubleshooting).
+
+**Paths.** `data_dir`, `logs_dir` and `logging.file_path` become absolute paths against `project_root` when they are relative. `project_root` comes from `WATCHTOWER_PROJECT_ROOT`, or else from the first parent directory of `src/config/settings.py` that holds `pyproject.toml`, `README.md`, `.git` or `requirements.txt`, or else from the working directory.
+
+## Application settings
+
+The seven top-level fields of `Settings`:
+
+| Field | Default | Variable | Read by |
+| :--- | :--- | :--- | :--- |
+| `app_name` | `"Watchtower"` | `WATCHTOWER_APP_NAME` | nothing yet |
+| `app_version` | `"0.1.0"` | `WATCHTOWER_APP_VERSION` | nothing yet |
+| `environment` | `development` (one of `development`, `testing`, `staging`, `production`) | `WATCHTOWER_ENVIRONMENT` | nothing yet |
+| `debug` | `False` | `WATCHTOWER_DEBUG` | nothing yet |
+| `project_root` | detected (see above) | `WATCHTOWER_PROJECT_ROOT` | `BaseETL` (`src/etl/base.py:209`) |
+| `data_dir` | `"data"` | `WATCHTOWER_DATA_DIR` | `Settings.create_directories()` only |
+| `logs_dir` | `"logs"` | `WATCHTOWER_LOGS_DIR` | `Settings.create_directories()` only |
+
+`create_directories()` creates `data_dir`, `logs_dir` and `logging.file_path`, and `setup_logging` calls it (`src/utils/logging.py:90`): a fresh checkout gets its `data/` and `logs/` the first time a logger is configured.
+
+Two things the names do not say:
+
+- `data_dir` does not move the data of an ETL. A `BaseETL` writes under `<project_root>/data/<name>/` (`src/etl/base.py:209`), and the plain-module ETLs and the dashboard locate the repository from the location of their own file: `get_project_root()` in `src/utils/file_system.py` and in `src/web/dashboard/utils.py` read no variable.
+- `WATCHTOWER_PROJECT_ROOT` therefore moves every `BaseETL`, and the `data/` and `logs/` that `setup_logging` creates, but it moves no plain-module ETL and no dashboard read. The temporary-root scripts of the `etl-pipeline` and `dashboard-tab` skills redirect all three helpers; run anything that writes through them.
+
+## Component settings
+
+Each model lives in `src/config/models.py`. "Nothing yet" in the last column means the field is validated when `Settings` is built and then read by no code under `src/`: setting it changes nothing today.
+
+### Logging
+
+`settings.logging`, variables `WATCHTOWER_LOGGING__*`. All eight fields are read by `setup_logging` (`src/utils/logging.py:94-126`).
+
+| Field | Default | Note |
+| :--- | :--- | :--- |
+| `level` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`, in upper case |
+| `format` | `%(asctime)s - %(name)s - %(levelname)s - %(message)s` | A Python log format string, used when `structured` is `False` |
+| `structured` | `False` | `True` logs JSON |
+| `console_enabled` | `True` | |
+| `file_enabled` | `True` | The file is `watchtower.log` inside `file_path` |
+| `file_path` | `"logs"` | A directory, resolved against `project_root` |
+| `file_max_bytes` | `10485760` | At least 1024 |
+| `file_backup_count` | `5` | From 1 to 50 |
+
+`WATCHTOWER_LOGGING__FORMAT=json` does not turn JSON logging on: it makes the word `json` the format string, and every line reads `json`. The switch is `WATCHTOWER_LOGGING__STRUCTURED=true`.
+
+### Scraping
+
+`settings.scraping`, variables `WATCHTOWER_SCRAPING__*`. Only `proxies` is read (`src/etl/proxy_manager.py:23`).
+
+| Field | Default | Range | Read by |
+| :--- | :--- | :--- | :--- |
+| `user_agent` | `"Watchtower/1.0 (+https://github.com/watchtower)"` | | nothing yet |
+| `timeout` | `30` | 5 to 300 seconds | nothing yet |
+| `max_retries` | `3` | 0 to 10 | nothing yet |
+| `retry_delay` | `5` | 1 to 60 seconds | nothing yet |
+| `concurrent_limit` | `10` | 1 to 100 | nothing yet |
+| `rate_limit` | `1.0` | 0.1 to 60 requests per second | nothing yet |
+| `playwright_headless` | `True` | | nothing yet |
+| `playwright_timeout` | `30000` | 5000 to 300000 milliseconds | nothing yet |
+| `proxies` | `[]` | List of proxy URLs | `ProxyManager` |
+
+### API
+
+`settings.api`, variables `WATCHTOWER_API__*`.
+
+| Field | Default | Read by |
+| :--- | :--- | :--- |
+| `host` | `"0.0.0.0"` | nothing yet: the command line of uvicorn decides |
+| `port` | `8000` (1000 to 65535) | nothing yet: the command line of uvicorn decides |
+| `reload` | `False` | nothing yet |
+| `workers` | `1` (1 to 32) | nothing yet |
+| `cors_origins` | `http://localhost:45714`, `http://localhost:7780` and the public dashboard's origin | `src/api/main.py:21` |
+| `cors_methods` | `["GET"]` | `src/api/main.py:23` |
+| `news_api_key` | `None` | `src/etl/news/news_get_newsapi.py:292`, `src/etl/expanded/newsapi_etl.py:62` |
+| `stackexchange_key` | `None` | `src/etl/expanded/stackexchange_etl.py:66` |
+
+The API is started with `uv run uvicorn src.api.main:app --port 45714` (`AGENTS.md`; the container runs it with `--host 0.0.0.0 --port 45714`, `deployment/supervisord.conf`), so `WATCHTOWER_API__HOST` and `WATCHTOWER_API__PORT` do not change where it listens.
+
+The two keys default to `None`. Without `news_api_key`, `news_get_newsapi.py` logs a warning, skips the collection and writes empty output files (`src/etl/news/news_get_newsapi.py`, lines 293 to 297); the Stack Exchange ETL runs without its key.
+
+### ETL
+
+`settings.etl`, variables `WATCHTOWER_ETL__*`.
+
+| Field | Default | Range | Read by |
+| :--- | :--- | :--- | :--- |
+| `batch_size` | `1000` | 10 to 10000 | `BaseETL.__init__` (`src/etl/base.py:197`), as the default batch size of a pipeline |
+| `max_workers` | `4` | 1 to 32 | nothing yet: the orchestrator takes its worker count from `--workers` |
+| `checkpoint_enabled` | `True` | | nothing yet: a `BaseETL` checkpoints unless its constructor is told otherwise |
+| `cleanup_old_data_days` | `90` | 1 to 730 | the purge of old run artifacts in `BaseETL` (`src/etl/base.py:465`) |
+
+`./run_all_etl.sh` runs `run_all_etl_orchestrator.py --workers 4`, which reads no settings at all.
+
+### Google Drive
+
+`settings.google_drive`, variables `WATCHTOWER_GOOGLE_DRIVE__*`. Both fields are read by the backup upload in `src/utils/backup_utils.py` (lines 86 to 103) and by `run_backup.py`.
+
+| Field | Default | Note |
+| :--- | :--- | :--- |
+| `credentials_file` | `"client_secrets.json"` | Path to the credentials JSON, relative to `project_root` or absolute |
+| `backup_folder_id` | `""` | Folder ID of the Drive folder that receives backups |
+
+### Spanish public aid
+
+`settings.spanish_public_aid`, variables `WATCHTOWER_SPANISH_PUBLIC_AID__*`. One field is read, `request_delay_seconds` (`src/etl/spanish_public_aid/spanish_public_aid_etl.py:94-95`); the other eighteen are kept from the former multi-source ETL and are read by nothing.
+
+| Field | Default |
+| :--- | :--- |
+| `enabled_sources` | `["bdns", "gva", "dogv", "valencia", "burjassot", "labora"]` |
+| `max_aids_per_source` | `100` (10 to 1000) |
+| `data_quality_threshold` | `0.7` (0.0 to 1.0) |
+| `update_frequency_hours` | `6` (1 to 168) |
+| `enable_duplicate_detection` | `True` |
+| `max_description_length` | `2000` (100 to 10000) |
+| `bdns_enabled`, `gva_enabled`, `dogv_enabled`, `valencia_enabled`, `burjassot_enabled`, `labora_enabled` | `True` each |
+| `request_delay_seconds` | `2.0` (0.5 to 10.0), the one field that is read |
+| `max_retries_per_source` | `3` (1 to 10) |
+| `auto_categorize` | `True` |
+| `keyword_extraction` | `True` |
+| `notify_new_aids` | `False` |
+| `notify_closing_soon` | `False` |
+| `closing_soon_days` | `7` (1 to 30) |
+
+### LLM
+
+`settings.llm`, variables `WATCHTOWER_LLM__*`. Read by `src/intelligence/llm_client.py` (line 150 onwards): `provider`, `model`, `openai_api_key` and `openai_base_url`.
+
+| Field | Default | Note |
+| :--- | :--- | :--- |
+| `provider` | `mock` | One of `mock`, `openai`, `anthropic` |
+| `model` | `"gpt-4o-mini"` | |
+| `openai_api_key` | `None` | |
+| `openai_base_url` | `None` | For a compatible API |
+| `anthropic_api_key` | `None` | Nothing reads it yet |
+| `temperature` | `0.0` (0.0 to 2.0) | Nothing reads it yet |
+| `max_tokens` | `1000` (1 to 100000) | Nothing reads it yet |
+
+`get_llm_client()` (`src/intelligence/llm_client.py`, lines 146 to 164) builds one client from these: `mock` gives `MockLLMClient`, which needs no key; `openai` without a key and `anthropic`, which is not implemented yet, both log a warning and fall back to the mock client.
+
+## The .env file
 
 ```bash
-# .env
-WATCHTOWER_ETL__BATCH_SIZE=200
-WATCHTOWER_ETL__RETRY_ATTEMPTS=5
-WATCHTOWER_ETL__TIMEOUT=60
-WATCHTOWER_ETL__ENABLE_CHECKPOINTS=true
+# Start from the list of names the repository ships
+cp .env.example .env
 ```
 
-**Usage**:
+Everything in `.env.example` is optional. It mixes three kinds of names:
+
+- Settings of this page, all prefixed `WATCHTOWER_`, validated by `Settings`.
+- API keys and identifiers that ETLs read from the environment directly (`GITHUB_TOKEN`, `NVD_API_KEY`, `OPENALEX_MAILTO`, ...): these are not fields of `Settings`.
+- `UNRAID_*`, read by `deployment/deploy.py` and never forwarded to the container.
+
+Rules:
+
+- `.env` and `.env.local` are gitignored (`.gitignore` lines 57 to 59); `.env.example` is the only env file tracked. A real key never goes into a tracked file, a commit, an issue or a pull request: the repository is public.
+- `detect-secrets` runs on every commit, and `.secrets.baseline` is its allowlist.
+- A new data source needs no API key unless the maintainer opts in (`AGENTS.md`): RSS feeds and public endpoints first.
+
+**In the container**, a variable reaches the process only if its name is on `CONTAINER_ENV_KEYS` in `deployment/deploy.py` (line 87): `deploy.py` writes the names on that list that are set, to an owner-only file on the server. Of the settings on this page, the list carries `WATCHTOWER_API__NEWS_API_KEY`, `WATCHTOWER_API__STACKEXCHANGE_KEY` and `WATCHTOWER_ETL_INTERVAL`. Every other `WATCHTOWER_*` setting stays in the developer's `.env`. A new key needs its name there and in `.env.example`, and `Tests/unit/test_deploy.py` fails on a variable the ETLs read that is not forwarded. The deployment guides say the rest.
+
+## Variables read outside Settings
+
+Two variables decide how the repository runs, and `Settings` does not read them:
+
+| Variable | Default | Read by | Effect |
+| :--- | :--- | :--- | :--- |
+| `WATCHTOWER_DASHBOARD_PORT` | `7780` | `run_watchtower_dashboard.py` (line 13) | Port of the dashboard; the host is fixed to `0.0.0.0` |
+| `WATCHTOWER_ETL_INTERVAL` | `7200` | `deployment/etl_scheduler.py` (line 57) | Seconds between two ETL cycles in the container; a value that is not an integer falls back to 7200 |
+
+Neither script loads a `.env` file, so these two work from the shell's environment only.
+
+The optional launcher `src/launcher/main.py`, run through `src/launcher/cli.py`, reads five variables the same way: `WATCHTOWER_MODE`, `WATCHTOWER_LOG_LEVEL`, `WATCHTOWER_HOT_RELOAD`, and the two above with defaults of its own (`7777` and `3600`). The container does not use it: `deployment/supervisord.conf` starts `run_watchtower_dashboard.py`, `deployment/etl_scheduler.py` and uvicorn.
+
+## Using settings in code
 
 ```python
 from src.config.settings import get_settings
 
-settings = get_settings()
-batch_size = settings.etl.batch_size  # 200
-retry_attempts = settings.etl.retry_attempts  # 5
+settings = get_settings()  # the same instance for the whole process
+print(settings.project_root)
+print(settings.etl.batch_size)  # 1000 unless WATCHTOWER_ETL__BATCH_SIZE says otherwise
 ```
 
-### Watcher Configuration
+- Get settings through `get_settings()`, never by reading `WATCHTOWER_*` variables with `os.getenv`: a variable read that way skips validation, the `.env` files and the path resolution.
+- `get_settings()` is cached with `functools.lru_cache`: the first call reads the environment and every later call returns that instance. Code that must see a changed environment builds `Settings()` itself, or calls `get_settings.cache_clear()` first; `Tests/unit/test_config_comprehensive.py` does the latter.
+- `Settings()` read directly builds a fresh instance with the same rules.
+
+## Testing
+
+`Tests/unit/test_config_comprehensive.py` covers the defaults, the environment, nested access, the discovery of the project root and the resolution of paths. For a test of your own that needs other values, set the variables with `monkeypatch`, build a `Settings()` and pass `_env_file=None` so no `.env` file is read:
 
 ```python
-class WatcherConfig(BaseModel):
-    """Watcher system configuration."""
-
-    check_interval: int = Field(default=3600, ge=60)  # 1 hour
-    state_dir: Path = Field(default="data/watchers")
-    enable_notifications: bool = Field(default=False)
-    notification_email: str | None = None
-```
-
-**Environment Variables**:
-
-```bash
-WATCHTOWER_WATCHER__CHECK_INTERVAL=7200  # 2 hours
-WATCHTOWER_WATCHER__ENABLE_NOTIFICATIONS=true
-WATCHTOWER_WATCHER__NOTIFICATION_EMAIL=alerts@example.com
-```
-
-### Dashboard Configuration
-
-```python
-class DashboardConfig(BaseModel):
-    """Dashboard configuration."""
-
-    port: int = Field(default=7780, ge=1024, le=65535)
-    host: str = Field(default="<host>")
-    debug: bool = Field(default=False)
-    auto_reload: bool = Field(default=False)
-    cache_timeout: int = Field(default=300)  # 5 minutes
-```
-
-**Environment Variables**:
-
-```bash
-WATCHTOWER_DASHBOARD_PORT=8888
-WATCHTOWER_DASHBOARD__HOST=<host>
-WATCHTOWER_DASHBOARD__DEBUG=false
-WATCHTOWER_DASHBOARD__CACHE_TIMEOUT=600
-```
-
-### Database Configuration
-
-```python
-class DatabaseConfig(BaseModel):
-    """Database configuration."""
-
-    url: str = Field(default="sqlite:///./data/watchtower.db")
-    echo: bool = Field(default=False)
-    pool_size: int = Field(default=5, ge=1)
-    max_overflow: int = Field(default=10, ge=0)
-```
-
-**Environment Variables**:
-
-```bash
-WATCHTOWER_DATABASE__URL=postgresql://user:pass@localhost/watchtower
-WATCHTOWER_DATABASE__ECHO=true
-WATCHTOWER_DATABASE__POOL_SIZE=10
-```
-
-## Deployment Configurations
-
-### Development Configuration
-
-```bash
-# .env.development
-WATCHTOWER_ENVIRONMENT=development
-WATCHTOWER_LOGGING__LEVEL=DEBUG
-WATCHTOWER_DASHBOARD__DEBUG=True
-WATCHTOWER_DASHBOARD__AUTO_RELOAD=True
-WATCHTOWER_ETL__BATCH_SIZE=10
-WATCHTOWER_DATABASE__ECHO=True
-```
-
-### Production Configuration
-
-```bash
-# .env.production
-WATCHTOWER_ENVIRONMENT=production
-WATCHTOWER_LOGGING__LEVEL=INFO
-WATCHTOWER_DASHBOARD__DEBUG=False
-WATCHTOWER_DASHBOARD__HOST=<host>
-WATCHTOWER_DASHBOARD__AUTO_RELOAD=False
-WATCHTOWER_ETL__BATCH_SIZE=1000
-WATCHTOWER_ETL__RETRY_ATTEMPTS=5
-WATCHTOWER_DATABASE__URL=postgresql://user:pass@db-server/watchtower
-WATCHTOWER_DATABASE__POOL_SIZE=20
-```
-
-### Docker Configuration
-
-```bash
-# .env.docker
-WATCHTOWER_DATA_DIR=/app/data
-WATCHTOWER_LOGS_DIR=/app/logs
-WATCHTOWER_DASHBOARD__HOST=<host>
-WATCHTOWER_DATABASE__URL=postgresql://watchtower:password@postgres:5432/watchtower
-```
-
-## Advanced Configuration
-
-### Custom Validators
-
-```python
-from pydantic import validator
-
-class ETLConfig(BaseModel):
-    batch_size: int = 100
-
-    @validator('batch_size')
-    def validate_batch_size(cls, v):
-        """Ensure batch size is reasonable."""
-        if v > 10000:
-            raise ValueError("Batch size too large (max 10000)")
-        return v
-```
-
-### Dynamic Configuration
-
-```python
-from functools import lru_cache
-
-@lru_cache()
-def get_settings() -> Settings:
-    """
-    Get cached settings instance.
-
-    Returns:
-        Singleton settings instance
-    """
-    return Settings()
-
-# Settings are loaded once and cached
-settings = get_settings()
-```
-
-### Environment-Specific Settings
-
-```python
-import os
-from pathlib import Path
-
-def get_env_file() -> Path:
-    """Get environment-specific .env file."""
-    env = os.getenv("PYTHON_ENV", "development")
-    env_file = Path(f".env.{env}")
-
-    if env_file.exists():
-        return env_file
-
-    return Path(".env")
-
-class Settings(BaseSettings):
-    class Config:
-        env_file = get_env_file()
-```
-
-## Component-Specific Configuration Files
-
-### ETL Pipeline Configuration
-
-```python
-# src/etl/arxiv/config.py
-from pydantic import BaseModel
-
-class ArxivETLConfig(BaseModel):
-    """ArXiv ETL specific configuration."""
-
-    categories: list[str] = ["cs.AI", "cs.LG", "cs.CL"]
-    max_results: int = 100
-    sort_by: str = "submittedDate"
-    sort_order: str = "descending"
-```
-
-**Usage**:
-
-```python
-from src.etl.arxiv.config import ArxivETLConfig
-
-config = ArxivETLConfig(
-    categories=["cs.AI"],
-    max_results=50
-)
-```
-
-### Watcher Configuration
-
-```python
-# src/watchers/arxiv_watcher.py
-from pydantic import BaseModel
-
-class ArxivWatcherConfig(BaseModel):
-    """ArXiv watcher configuration."""
-
-    check_interval: int = 3600
-    categories: list[str] = ["cs.AI"]
-    notify_on_new_papers: bool = True
-```
-
-## Configuration Best Practices
-
-### 1. Use Type Hints
-
-```python
-class Config(BaseModel):
-    # Good: Type hints with validation
-    timeout: int = Field(default=30, ge=1, le=300)
-    api_key: str | None = None
-
-    # Avoid: No type hints
-    # timeout = 30
-```
-
-### 2. Provide Defaults
-
-```python
-class Config(BaseModel):
-    # Good: Sensible defaults
-    batch_size: int = Field(default=100)
-    enable_cache: bool = Field(default=True)
-
-    # Avoid: Required fields for optional configs
-    # batch_size: int  # No default, must be provided
-```
-
-### 3. Use Environment Variables for Secrets
-
-```python
-# Good: Secrets from environment
-api_key: str = Field(..., env="API_KEY")
-
-# Avoid: Hardcoded secrets
-# api_key: str = "hardcoded_key_123"
-```
-
-### 4. Validate Constraints
-
-```python
-class Config(BaseModel):
-    port: int = Field(default=7780, ge=1024, le=65535)
-    batch_size: int = Field(default=100, ge=1, le=10000)
-
-    @validator('port')
-    def validate_port_available(cls, v):
-        """Check if port is available."""
-        # Custom validation logic
-        return v
-```
-
-### 5. Document Configuration
-
-```python
-class ETLConfig(BaseModel):
-    """
-    ETL pipeline configuration.
-
-    Attributes:
-        batch_size: Number of items to process per batch (1-10000)
-        timeout: Request timeout in seconds (1-300)
-        enable_checkpoints: Enable checkpoint creation for resumability
-    """
-    batch_size: int = Field(
-        default=100,
-        ge=1,
-        le=10000,
-        description="Items per batch"
-    )
-```
-
-### 6. Use Config Hierarchy
-
-```python
-# Global settings
-settings = get_settings()
-
-# Component-specific config
-etl_config = settings.etl
-
-# Pipeline-specific config
-arxiv_config = ArxivETLConfig()
-```
-
-## Testing Configuration
-
-### Test Configuration
-
-```python
-# Tests/conftest.py
-import pytest
+# Tests/unit/test_my_feature.py
 from src.config.settings import Settings
 
-@pytest.fixture
-def test_settings():
-    """Override settings for testing."""
-    return Settings(
-        python_env="testing",
-        data_dir="Tests/data",
-        logs_dir="Tests/logs",
-        etl=ETLConfig(batch_size=10),
-        database=DatabaseConfig(url="sqlite:///:memory:")
-    )
+
+def test_batch_size_from_the_environment(monkeypatch, tmp_path):
+    """The environment sets a nested value and the project root resolves the paths."""
+    monkeypatch.setenv("WATCHTOWER_ETL__BATCH_SIZE", "200")
+    monkeypatch.setenv("WATCHTOWER_PROJECT_ROOT", str(tmp_path))
+
+    settings = Settings(_env_file=None)
+
+    assert settings.etl.batch_size == 200
+    assert settings.logs_dir == str(tmp_path / "logs")
 ```
 
-### Mock Configuration
-
-```python
-# Tests/test_etl.py
-from unittest.mock import patch
-
-def test_etl_with_custom_config():
-    """Test ETL with custom configuration."""
-    test_config = ETLConfig(batch_size=5)
-
-    with patch('src.config.settings.get_settings') as mock_settings:
-        mock_settings.return_value.etl = test_config
-        # Run test
-```
+`Tests/conftest.py` sends the log file of a test session to a temporary directory and fails the session if anything is left under `data/` or `logs/` of the checkout.
 
 ## Troubleshooting
 
-### Configuration Not Loading
+### A variable has no effect
 
-```python
-# Debug configuration loading
-from src.config.settings import get_settings
+Check, in this order:
 
-settings = get_settings()
-print(f"Config loaded from: {settings.Config.env_file}")
-print(f"Data dir: {settings.data_dir}")
-print(f"ETL batch size: {settings.etl.batch_size}")
-```
+1. **The name.** Only these spellings work, and a wrong one is ignored silently:
 
-### Environment Variables Not Working
+   ```bash
+   WATCHTOWER_ETL__BATCH_SIZE=200   # correct
+   ETL__BATCH_SIZE=200              # no prefix
+   ETL_BATCH_SIZE=200               # no prefix
+   WATCHTOWER_ETL_BATCH_SIZE=200    # single underscore: a top-level field that does not exist
+   WATCHTOWER_ETL__BATCHSIZE=200    # not the field's name
+   ```
 
-Check delimiter for nested configs:
+2. **The value.** `production`, not `prod`; `DEBUG`, not `debug`; `true` or `false` for a boolean; a JSON array for a list.
+3. **The precedence.** A variable of the process environment beats both files, and `.env.local` beats `.env`.
+4. **Whether something reads it.** The tables above say it; "nothing yet" means the value is accepted and unused.
+5. **Whether it is a `Settings` field at all.** `WATCHTOWER_DASHBOARD_PORT` and `WATCHTOWER_ETL_INTERVAL` are read by two scripts with `os.getenv`, and nothing loads `.env` into the environment for them: set them in the shell, not in a file.
+
+### See what was loaded
+
+Two commands that read and print, and create nothing:
 
 ```bash
-# Correct
-WATCHTOWER_ETL__BATCH_SIZE=200
+# The values in effect
+uv run python -c "from src.config.settings import get_settings; s = get_settings(); print(s.project_root, s.data_dir, s.logs_dir, s.etl.batch_size, s.logging.level)"
 
-# Incorrect
-ETL.BATCH_SIZE=200
-ETL_BATCH_SIZE=200
+# Where Settings looks
+uv run python -c "from src.config.settings import Settings; print(Settings.model_config['env_file'], Settings.model_config['env_prefix'], Settings.model_config['env_nested_delimiter'])"
 ```
 
-### Type Validation Errors
+The first prints five values that hold no secret. A full `model_dump()` would print the API keys too: do not paste one into an issue.
 
-```python
-# Check validation errors
-from pydantic import ValidationError
+### A validation error at start-up
 
-try:
-    config = ETLConfig(batch_size="invalid")
-except ValidationError as e:
-    print(e.json())
+The message names the field and the accepted range:
+
 ```
+pydantic_core._pydantic_core.ValidationError: 1 validation error for Settings
+etl.batch_size
+  Input should be greater than or equal to 10 [type=greater_than_equal, input_value='5', input_type=str]
+```
+
+## Adding a setting
+
+1. Add the field to the component model in `src/config/models.py`, with a default, a type, a range where one exists and a description: `batch_size: int = Field(default=1000, ge=10, le=10000, description="...")`. A new component is a new model and one more field in `Settings`.
+2. Give it a default that needs no key: the repository runs keyless.
+3. Read it through `get_settings()`. Use `@field_validator` for a custom rule: `@validator` is the Pydantic 1 spelling, and `Field(..., env=...)` belonged to pydantic-settings 1. On a `BaseSettings` subclass the variable name follows from the prefix and the field name, so there is no `env` argument to give: a field's variable is `WATCHTOWER_` plus its name.
+4. Add the name to `.env.example`, commented out unless a keyless run needs it, with a placeholder and never a real value.
+5. If the container must receive it, add the name to `CONTAINER_ENV_KEYS` in `deployment/deploy.py`; `Tests/unit/test_deploy.py` fails when a variable the ETLs read is missing there.
+6. Extend `Tests/unit/test_config_comprehensive.py`, and the table of this guide.
 
 ## Additional Resources
 
-- **Settings Source**: `src/config/settings.py`
-- **Config Models**: `src/config/models.py`
-- **Pydantic Settings Docs**: https://docs.pydantic.dev/latest/concepts/pydantic_settings/
-- **Environment Variables**: https://12factor.net/config
-
-This guide provides comprehensive coverage of the Watchtower configuration system. For component-specific configuration details, see individual component documentation.
+- `src/config/settings.py` and `src/config/models.py`: the settings and the models.
+- `.env.example`: the names the repository knows.
+- [Pydantic Settings documentation](https://docs.pydantic.dev/latest/concepts/pydantic_settings/).
+- [Deployment guides](DEPLOYMENT_GUIDE.md) for the container's environment.

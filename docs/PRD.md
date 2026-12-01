@@ -230,7 +230,7 @@ The project exists in the "platform/framework" category - it's as much about cre
 - **Styling**: Bootstrap 5 CSS with custom theme
 
 **Backend Stack:**
-- **Language**: Python 3.10+
+- **Language**: Python 3.11.5+
 - **Web Server**: Dash development server (production: Gunicorn/WSGI)
 - **Data Processing**: Pandas, Polars for high-performance data operations
 - **Validation**: Pydantic models for type safety
@@ -900,7 +900,7 @@ Receive Alert → Open Dashboard → Locate New Deal/News → Take Action
 ### Maintainability
 
 **NFR-16: Code Quality Standards**
-- **Type Hints**: 100% coverage for function signatures (Python 3.10+ syntax)
+- **Type Hints**: 100% coverage for function signatures (Python 3.11+ syntax)
 - **Linting**: Ruff configured with strict rules, zero violations allowed
 - **Formatting**: Ruff auto-formatting with consistent style
 - **Documentation**: Google-style docstrings for all public functions/classes
@@ -947,7 +947,7 @@ Receive Alert → Open Dashboard → Locate New Deal/News → Take Action
 
 **NFR-22: Platform Support**
 - **Operating Systems**: Windows 10+, macOS 11+, Linux (Ubuntu 20.04+)
-- **Python Version**: Python 3.10+ (f-strings, match statements, type hints)
+- **Python Version**: Python 3.11.5+ (f-strings, match statements, type hints)
 - **Browser Support**: Chrome/Edge (latest 2), Firefox (latest 2), Safari (latest 2)
 - **Deployment Targets**: Local development, Docker, UnRAID
 - **Rationale**: Support major platforms without extensive testing overhead

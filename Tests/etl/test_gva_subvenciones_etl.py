@@ -12,6 +12,7 @@ import pytest
 import requests
 
 from src.config.settings import get_settings
+from src.etl.spanish_public_aid import gva_subvenciones_etl as gva_module
 from src.etl.spanish_public_aid._portal_base import PortalRefusedError, PortalUnavailableError
 from src.etl.spanish_public_aid.gva_subvenciones_etl import (
     GVA_LOOKBACK_DAYS,
@@ -164,7 +165,10 @@ class TestExtract:
         assert etl.session.get.call_count == 1
 
     def test_window_is_the_last_lookback_days(self, etl, export_csv):
-        with patch.object(etl, "get", return_value=_response(export_csv.encode("utf-8"))) as get:
+        """The window ends today and starts 45 days back. Today is frozen at the day the fixture page was saved, so the
+        assertion does not rot with the calendar (it failed by itself on 2026-12-02)."""
+        with patch.object(gva_module, "date", wraps=date) as clock, patch.object(etl, "get", return_value=_response(export_csv.encode("utf-8"))) as get:
+            clock.today.return_value = date(2026, 12, 1)
             etl.extract()
         url = get.call_args.args[0]
         assert "%22fechaFinal%22%3A%222026-12-01%22" in url

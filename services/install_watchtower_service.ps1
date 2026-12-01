@@ -45,7 +45,7 @@ if (Test-Path $nssmPath) {
     & $nssmPath set $ServiceName DisplayName $ServiceDisplayName
     & $nssmPath set $ServiceName Description "Watchtower Intelligence Platform - Real-time data collection and monitoring"
     & $nssmPath set $ServiceName Start SERVICE_AUTO_START
-    & $nssmPath set $ServiceName AppEnvironmentExtra "WATCHTOWER_MODE=production,WATCHTOWER_ETL_INTERVAL=3600,WATCHTOWER_DASHBOARD_PORT=7777,WATCHTOWER_LOG_LEVEL=INFO"
+    & $nssmPath set $ServiceName AppEnvironmentExtra "WATCHTOWER_MODE=production,WATCHTOWER_ETL_INTERVAL=7200,WATCHTOWER_DASHBOARD_PORT=7780,WATCHTOWER_LOG_LEVEL=INFO"
 
     # Set failure actions
     & $nssmPath set $ServiceName AppRestartDelay 10000
@@ -71,7 +71,11 @@ cd /d "%~dp0"
 endlocal
 "@
 
-    $wrapperPath = "$PSScriptRoot\watchtower_service.bat"
+    # The wrapper names this machine's uv and python: it is written outside the checkout, never over
+    # the committed services/watchtower_service.bat, which names no machine.
+    $wrapperDirectory = Join-Path $env:ProgramData "Watchtower"
+    New-Item -ItemType Directory -Force -Path $wrapperDirectory | Out-Null
+    $wrapperPath = Join-Path $wrapperDirectory "watchtower_service.bat"
     $wrapperScript | Out-File -FilePath $wrapperPath -Encoding ASCII
 
     # Create service with sc.exe

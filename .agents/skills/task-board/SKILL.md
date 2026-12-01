@@ -103,7 +103,7 @@ directly under the heading:
      `unraid-deploy`.
 
    The **pre-push hook** runs the full pytest suite (`pytest-check` in
-   `.pre-commit-config.yaml`, about 8 minutes) when the push touches code, so
+   `.pre-commit-config.yaml`, about 4 minutes) when the push touches code, so
    a red suite blocks every push. A fresh clone has no hooks — the digest
    warns; install both stages with
    `uv run pre-commit install --hook-type pre-commit --hook-type pre-push`.

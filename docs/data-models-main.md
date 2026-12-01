@@ -1,12 +1,22 @@
 # Watchtower Data Models Documentation
 
+> Checked against the code on 2026-12-01 (T-158). "Domain-Specific Models" now lists what `src/models/` contains, read from the classes themselves: seven sections described modules that do not exist (`arxiv.py`, `anime.py`, `games.py`, `giveaways.py`, `security.py`, `technology.py`, `events.py`), and four others named a primary class its module does not define. The storage tree, the counts and a link to an API reference that was never written were corrected the same way. The general Pydantic sections ("Common Patterns" onward) stay, with one sentence fixed.
+
 ## Overview
 
 Watchtower uses **Pydantic 2.x** for all data models, providing runtime validation, type safety, and automatic serialization/deserialization. All models follow a consistent hierarchy and pattern.
 
-**Documentation Generated:** 2025-01-11
+Each module is imported straight from the package, because `src/models/__init__.py` exports nothing (`__all__` is empty):
+
+```python
+from src.models.course import CourseModel
+```
+
+Using the models is a convention, not something the framework enforces: `BaseETL.validate_data()` validates a list against a model class, but nothing forces an ETL to call it, and today only its own test does (`Tests/etl/test_base_etl.py`). The ETLs that use a model build and validate the instances themselves (see "Domain-Specific Models").
+
+**Checked against the code:** 2026-12-01
 **Project Type:** Data Processing & ETL Platform
-**Models Location:** `src/models/`
+**Models Location:** `src/models/` (23 modules: `base.py` and 22 others, holding 72 classes that derive from a base model or from another model)
 
 ---
 
@@ -36,8 +46,13 @@ Adds automatic timestamp tracking:
 | Field | Type | Description | Default |
 |-------|------|-------------|---------|
 | `id` | `str` | Unique identifier (UUID4) | Auto-generated |
-| `created_at` | `datetime` | Creation timestamp | Auto-set to UTC now |
-| `updated_at` | `datetime \| None` | Last update timestamp | Auto-set on update |
+| `created_at` | `datetime` | Creation timestamp (a naive UTC datetime, from `datetime.utcnow`) | Auto-set to UTC now |
+| `updated_at` | `datetime \| None` | Last update timestamp | Set to the current time by a validator when no value is given |
+| `duplicate_group_id` | `str \| None` | ID of the duplicate group when the item is a duplicate | `None` |
+| `is_duplicate` | `bool` | Whether the item is marked as a duplicate | `False` |
+| `quality_score` | `float \| None` | Quality score (0.0-100.0) for prioritization | `None` |
+
+The three last fields serve the deduplication of `BaseETL`, which only deduplicates the items that are `TimestampedModel` instances (`src/etl/base.py`, `_apply_deduplication`).
 
 ### StatusModel
 
@@ -86,172 +101,59 @@ Generic paginated response wrapper:
 | `pagination` | `PaginationModel` | Pagination information |
 | `metadata` | `dict[str, Any] \| None` | Additional response metadata |
 
+### AIEnhancedModel
+
+Mixin for models that accept AI enrichment:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `ai_summary` | `str \| None` | AI-generated summary |
+| `ai_tags` | `list[str] \| None` | AI-generated tags |
+| `ai_insight` | `str \| None` | AI-generated key insight or "why it matters" |
+| `ai_enriched_at` | `datetime \| None` | Timestamp of enrichment |
+
+`GitHubRepositoryModel` and `OpenSourceProjectItem` inherit it together with `TimestampedModel`; `src/intelligence/enrichment.py` is the module that fills the fields.
+
+`StatusModel`, `ErrorModel`, `PaginationModel` and `PaginatedResponse` are defined and tested, but nothing under `src/` outside `src/models/` uses them.
+
 ---
 
 ## Domain-Specific Models
 
-### ArXiv Research Papers (`src/models/arxiv.py`)
+The 22 modules below `base.py` and what each one defines, read from the code on 2026-12-01. A class without a base in parentheses derives from `TimestampedModel`. The last column lists the modules under `src/` that import from it and, where they use only some of its names, those names.
 
-**Primary Model:** `ArxivPaperModel(TimestampedModel)`
+| Module | Classes | Imported by |
+| :-- | :-- | :-- |
+| `adhd.py` | `ADHDPublication(BaseModel)`: a publication with its title, authors, dates, abstract, DOI, URL and source | `etl/adhd/adhd_publications_etl.py` |
+| `ai_research_model.py` | `AIResearchPaper`; the enums `ImplementationComplexity` and `ResearchDomain` | `intelligence/ai_engines.py`, `intelligence/recommendation_engine.py` |
+| `cinema.py` | `CinemaSession`: one screening, a film at a cinema on a day at a time; the helpers `session_key()`, `session_id()` and `sessions_key_of()` | `etl/cinema/cinema_sessions_etl.py` |
+| `course.py` | `CourseModel` and five subclasses, one per platform: `PluralsightCourseModel`, `MsAppliedSkillModel`, `AwsSkillBuilderModel`, `GcpSkillsBoostModel`, `LinkedInLearningCourseModel` | Five ETLs under `etl/courses/` and `etl/goldigging/goldigging_pluralsight_courses.py` |
+| `ecommerce.py` | Seven classes on `BaseModel`: `GumroadProduct` with `GumroadRawData`, `TravelDeal` with `TravelDealRawData`, `LifetimeDeal`, and `ShoppyProduct` with `ShoppyRawData` | `etl/goldigging/gumroad_scraper_etl.py`, `etl/goldigging/viajeros_piratas_etl.py`, `etl/deals/lifetimo_etl.py`; the two Shoppy classes by nothing |
+| `github.py` | `GitHubRepositoryModel(TimestampedModel, AIEnhancedModel)` with `GitHubRepositoryOwner(BaseModel)`, `GitHubTrendingFeed(BaseModel)` and `TrendshiftRepoModel(BaseModel)`; the enums `TrendingPeriod` and `RepositoryLanguage` | `etl/github/trendshift_etl.py` (`TrendshiftRepoModel` and `TrendingPeriod` only) |
+| `github_analytics.py` | `GithubRepoModel`, `GithubAnalyticsMetricsModel`; the enum `TrendDirection` | `etl/expanded/github_analytics_etl.py` |
+| `hashnode.py` | `HashnodePostModel`, `HashnodePublicationModel`, `HashnodeAuthorModel`, `HashnodeMetricsModel`; the enum `HashnodePublicationType` | `etl/expanded/hashnode_etl.py` |
+| `kaggle.py` | `KaggleDatasetModel`, `KaggleCompetitionModel`, `KaggleMetricsModel`; the enums `KaggleCompetitionStatus` and `KaggleContentType` | `etl/expanded/kaggle_etl.py` |
+| `museums.py` | `VirtualMuseumModel`: a museum with its coordinates, labels and Wikidata link | Nothing |
+| `news.py` | `FeedSourceModel`, `NewsArticleModel` (title, `HttpUrl` URL, publication date, source, category, language, status) and `ProductHuntModel(BaseModel)`; the enums `FeedType`, `ArticleStatus` and `ContentLanguage` | `etl/news/news_get_newsapi.py` (`NewsArticleModel` and `ContentLanguage` only) |
+| `newsapi.py` | `NewsArticleSourceModel`, `NewsApiArticleModel`, `NewsApiMetricsModel` | `etl/expanded/newsapi_etl.py` |
+| `openalex.py` | `OpenAlexWorkModel`, `OpenAlexAuthorModel`, `OpenAlexVenueModel`, `OpenAlexMetricsModel`; the enum `WorkType` | `etl/expanded/openalex_etl.py` |
+| `opensource_model.py` | `OpenSourceProjectItem(TimestampedModel, AIEnhancedModel)` | `etl/opensource/opensource_projects_etl.py` |
+| `package_registry.py` | `PackageModel`, `PackageMetricsModel`; the enums `PackageRegistry` and `PackageTrendDirection` | `etl/expanded/package_registry_etl.py` |
+| `price_tracker.py` | `ExchangeRate(BaseModel)` and `KeyShopDeal(BaseModel)` | `etl/games/exchange_rates.py`, `etl/games/games_get_eshop_jp.py`, `etl/games/games_tracker_common.py` |
+| `price_watch.py` | `WatchProduct(BaseModel)` and `PriceRow(BaseModel)`; the enum `Condition`; the helpers `rows_by_product()` and `best_offer()` | `etl/price_watch/price_watch_etl.py` and its four adapters |
+| `skills_mcp.py` | `RankedItemModel(BaseModel)` and seven subclasses, one per ranking: `SkillsShSkillModel`, `SmitheryServerModel`, `McpSoServerModel`, `GithubMcpServerModel`, `ArtifactaServerModel`, `LinklySkillModel`, `LinklyRepoModel` | The six ETLs under `etl/skills_mcp/` |
+| `spanish_public_aid.py` | `PortalAidModel(BaseModel)`: one call or grant exactly as a public portal publishes it. `SpanishPublicAidModel` with `RequirementModel`, `DocumentModel`, `ContactInfoModel`, `AmountModel`, `GeographicScopeModel`, `AidStatisticsModel` and `AidSearchFilter`. The enums `AidKind`, `AidTerritory`, `AidType`, `AidCategory`, `AidScope`, `AidStatus`, `BeneficiaryType` and `PaymentType`, and the constants `BDNS_ATTRIBUTION` and `BDNS_LEGAL_NOTICE_URL` | The eight modules under `etl/spanish_public_aid/`, `api/public.py` and `web/dashboard/components/spanish_public_aid_tab.py` (`PortalAidModel`, `AidKind`, `AidTerritory` and the two constants only) |
+| `stackexchange.py` | `StackExchangeQuestionModel`, `StackExchangeAnswerModel`, `StackExchangeTagModel`, `StackExchangeMetricsModel`; the enums `QuestionType` and `StackExchangeSite` | `etl/expanded/stackexchange_etl.py` |
+| `stl.py` | `StlModel(BaseModel)`: one printable model of a Printables or MakerWorld listing; the type aliases `StlSite` and `StlList` | `etl/stl/common.py`, `etl/stl/makerworld_etl.py`, `etl/stl/printables_etl.py` |
+| `user_profile_model.py` | `UserProfile` with `LearningGoal` and `ContentPreferences`; the enum `SkillLevel` | `intelligence/recommendation_engine.py` |
 
-**Key Features:**
-- Research paper metadata (title, authors, abstract, categories)
-- Classification using NLP
-- Technology Readiness Level (TRL) assessment
-- Commercial potential evaluation
-- GitHub repository integration
+Paths in the last column are relative to `src/`.
 
-**Enumerations:**
-- `TechnologyReadinessLevel` (TRL_1 to TRL_9)
-- `ResearchCategory` (AI, ML, Software Engineering, Data Engineering, etc.)
-- `CommercialPotential` (HIGH, MEDIUM, LOW, RESEARCH)
+Three things the table shows:
 
-**Related Models:**
-- `GitHubRepositoryModel` - GitHub repo metadata (stars, forks, issues)
-
-### Anime & Entertainment (`src/models/anime.py`)
-
-**Primary Model:** `AnimeModel(TimestampedModel)`
-
-**Features:**
-- Anime metadata from MyAnimeList
-- Episode tracking
-- Rating and score information
-- Genre and demographic classification
-- Airing schedule
-
-### News & Articles (`src/models/news.py`)
-
-**Primary Model:** `NewsArticleModel(TimestampedModel)`
-
-**Features:**
-- Multi-source news aggregation (HackerNews, Reddit, Medium, DEV)
-- URL validation
-- Publication date tracking
-- Source attribution
-- Content categorization
-
-### Games & Deals (`src/models/games.py`)
-
-**Primary Model:** `GameDealModel(TimestampedModel)`
-
-**Features:**
-- Game metadata (title, platform, genre)
-- Pricing information (current price, original price, discount percentage)
-- Store information (Steam, Epic, Humble Bundle)
-- Release date tracking
-- Deal expiration dates
-
-### Courses & Education (`src/models/course.py`)
-
-**Primary Model:** `CourseModel(TimestampedModel)`
-
-**Features:**
-- Course metadata (title, instructor, platform)
-- Pricing (free, paid, discounted)
-- Enrollment information
-- Platform support (Udemy, Coursera, DeepLearning.AI, Microsoft, Cloud providers)
-- Certificate availability
-
-### GitHub Repositories (`src/models/github.py`)
-
-**Primary Model:** `GitHubTrendingModel(TimestampedModel)`
-
-**Features:**
-- Repository trending data
-- Star history tracking
-- Language and framework detection
-- Topic classification
-- Contributor metrics
-
-### Giveaways & Free Items (`src/models/giveaways.py`)
-
-**Primary Model:** `GiveawayModel(TimestampedModel)`
-
-**Features:**
-- Giveaway metadata (platform, item, expiration)
-- Claim instructions
-- Geographic restrictions
-- Value estimation
-
-### Security Intelligence (`src/models/security.py`)
-
-**Primary Model:** `SecurityAlertModel(TimestampedModel)`
-
-**Features:**
-- CVE tracking
-- Severity classification (CRITICAL, HIGH, MEDIUM, LOW)
-- Affected packages and versions
-- Remediation guidance
-- CVSS scores
-
-### ADHD Research (`src/models/adhd.py`)
-
-**Primary Model:** `ADHDPublicationModel(TimestampedModel)`
-
-**Features:**
-- PubMed research paper metadata
-- ADHD-specific classification
-- Study type identification
-- Research findings extraction
-
-### Spanish Public Aid (`src/models/spanish_public_aid.py`)
-
-**Primary Model:** `SpanishPublicAidModel(TimestampedModel)`
-
-**Features:**
-- Government aid program metadata
-- Eligibility criteria
-- Application deadlines
-- Funding amounts
-- Geographic coverage (Valencia, Spain)
-
-### Technology Trends (`src/models/technology.py`)
-
-**Primary Model:** `TechnologyModel(TimestampedModel)`
-
-**Features:**
-- Technology trend tracking
-- Adoption lifecycle stage
-- Trend direction (RISING, STABLE, DECLINING)
-- Industry impact assessment
-
-**Enumerations:**
-- `TrendDirection` (RISING, STABLE, DECLINING, EMERGING, MATURE)
-- `AdoptionLevel` (EARLY_ADOPTER, MAINSTREAM, LEGACY)
-
-### E-commerce Deals (`src/models/ecommerce.py`)
-
-**Primary Model:** `EcommerceDealModel(TimestampedModel)`
-
-**Features:**
-- Product deal tracking across multiple platforms
-- Price history
-- Discount calculations
-- Product categories
-- Vendor information
-
-### Events & Activities (`src/models/events.py`)
-
-**Primary Model:** `EventModel(TimestampedModel)`
-
-**Features:**
-- Event metadata (title, date, location, venue)
-- Valencia-specific events
-- Cinema listings
-- Museum exhibitions
-- Cultural activities
-
-### Museums & Cultural (`src/models/museums.py`)
-
-**Primary Model:** `MuseumModel(TimestampedModel)`
-
-**Features:**
-- Museum information
-- Exhibition tracking
-- Visitor information (hours, pricing)
-- Location data
-- Special events
+- **Not every class is named `*Model`.** `ADHDPublication`, `CinemaSession`, `ExchangeRate`, `KeyShopDeal`, `WatchProduct` and `PriceRow` are models too; search by the module name when in doubt.
+- **Some classes have no consumer under `src/`.** `museums.py` is imported by nothing; neither are `ShoppyProduct`, `ShoppyRawData`, `GitHubRepositoryModel`, `GitHubRepositoryOwner`, `GitHubTrendingFeed`, `FeedSourceModel` and `ProductHuntModel`. `SpanishPublicAidModel` and its seven helper models are exercised by `Tests/models/test_spanish_public_aid_models.py` alone; the portal ETLs and the Ayudas tab work with `PortalAidModel`.
+- **An ETL that uses a model does so at both ends.** It builds instances and writes `[item.model_dump() for item in items]`, with `mode="json"` where a datetime must become a string (`etl/cinema/cinema_sessions_etl.py`, `etl/expanded/hashnode_etl.py`, `etl/skills_mcp/mcpso_etl.py`), and it reads back with `Model.model_validate(entry)`, skipping with a warning an entry that fails (`etl/price_watch/price_watch_etl.py`).
 
 ---
 
@@ -259,7 +161,7 @@ Generic paginated response wrapper:
 
 ### 1. Inheritance Pattern
 
-All domain models extend `TimestampedModel`:
+Most domain models extend `TimestampedModel`. A class with nothing of its own to timestamp or to deduplicate (an exchange rate, a row of a price snapshot, a page before parsing) extends `BaseModel` directly; the table under "Domain-Specific Models" says which.
 
 ```python
 class DomainModel(TimestampedModel):
@@ -267,6 +169,7 @@ class DomainModel(TimestampedModel):
     # - id: str (UUID4)
     # - created_at: datetime
     # - updated_at: datetime | None
+    # - duplicate_group_id, is_duplicate, quality_score
 
     # Domain-specific fields
     field1: str = Field(description="...")
@@ -337,37 +240,15 @@ def validate_email(cls, v: str) -> str:
 
 ## Data Storage Pattern
 
-All models are serialized to JSON and stored in `data/{etl_name}/`:
-
-```
-data/
-├── arxiv/
-│   └── arxiv_papers.json          # List of ArxivPaperModel
-├── anime/
-│   └── anime_list.json            # List of AnimeModel
-├── news/
-│   ├── hackernews_posts.json     # List of NewsArticleModel
-│   ├── reddit_posts.json
-│   └── medium_articles.json
-├── games/
-│   ├── free_games.json            # List of GameDealModel
-│   └── game_deals.json
-└── courses/
-    └── udemy_courses.json         # List of CourseModel
-```
+The ETLs write JSON under `data/`, following the layout `AGENTS.md` describes ("Data storage layout"): most scripts write one file per source, `<name>_latest.json` holds the newest run, and the ETLs built on `BaseETL` add `data/<name>/output/`. Two files that hold model records: `data/price_watch/products.json` (`WatchProduct`, written by `src/etl/price_watch/price_watch_etl.py`) and the cinema sessions file, `cinema_sessions_latest.json` in the data directory of `src/etl/cinema/cinema_sessions_etl.py` (`CinemaSession`).
 
 **Serialization:**
 ```python
-# Writing
-models_list = [model1, model2, ...]
-json_data = [m.model_dump() for m in models_list]
-with open(output_path, 'w') as f:
-    json.dump(json_data, f, indent=2, default=str)
+# Writing (src/etl/cinema/cinema_sessions_etl.py): mode="json" turns datetimes into strings
+records = [session.model_dump(mode="json") for session in data]
 
-# Reading
-with open(input_path, 'r') as f:
-    data = json.load(f)
-models = [DomainModel(**item) for item in data]
+# Reading (src/etl/price_watch/price_watch_etl.py): an entry that does not validate is skipped with a warning
+products.append(WatchProduct.model_validate(entry))
 ```
 
 ---
@@ -388,7 +269,7 @@ model = DomainModel(field1="value", field2="not_a_number")
 
 ### Type Hints
 
-All models use Python 3.10+ type hints:
+All models use Python 3.11+ type hints:
 
 ```python
 from typing import Any
@@ -423,24 +304,7 @@ tags: list[str] = Field(min_length=1, max_length=10)
 
 ## Model Registry
 
-**Total Models:** 15 domain-specific + 6 base models = **21 models**
-
-**Domain Coverage:**
-- Research & Academia (ArXiv, ADHD)
-- Entertainment (Anime, Games, Events, Museums)
-- Technology (GitHub, Technology Trends, Security)
-- Education (Courses)
-- News & Media (News Articles)
-- E-commerce (Games, Deals, Giveaways)
-- Public Services (Spanish Public Aid)
-
-**Base Infrastructure:**
-- TimestampedModel
-- StatusModel
-- ErrorModel
-- PaginationModel
-- PaginatedResponse
-- BaseModel
+**Counted on 2026-12-01:** 23 modules under `src/models/`: `base.py` with its 7 classes (`BaseModel` and the 6 that derive from it), and 22 modules with 72 classes that derive from a base model or from another model. The table under "Domain-Specific Models" is the registry; `AGENTS.md` keeps the module count.
 
 ---
 
@@ -528,11 +392,11 @@ model = Model(**old_data)  # field2 will be None (default)
 
 - [ETL Development Guide](./technical/ETL_DEVELOPMENT_GUIDE.md) - Using models in ETL pipelines
 - [Architecture Overview](./technical/ARCHITECTURE_OVERVIEW.md) - Data flow architecture
-- [API Reference](./technical/API_REFERENCE.md) - Model API methods _(To be generated)_
+- [Repository Pattern](./REPOSITORY_PATTERN.md) - How the dashboard reads the JSON the ETLs write
 
 ---
 
-**Last Updated:** 2025-01-11
-**Model Count:** 21 total (15 domain + 6 base)
-**Framework:** Pydantic 2.11.5+
-**Python Version:** 3.10+
+**Last Updated:** 2026-12-01
+**Model Count:** 23 modules: `base.py` (7 classes) and 22 modules (72 classes)
+**Framework:** Pydantic 2.x (`pydantic>=2.11.5` in `pyproject.toml`)
+**Python Version:** 3.11.5+

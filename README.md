@@ -56,7 +56,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 
 | Category | Technologies |
 |----------|-------------|
-| **Language** | Python 3.10+ |
+| **Language** | Python 3.11.5+ |
 | **Package Manager** | UV (10-100x faster than pip) |
 | **Data Processing** | pandas, NumPy, scikit-learn |
 | **Web Dashboard** | Dash + Bootstrap |
@@ -111,7 +111,7 @@ watchtower/
 
 ### Prerequisites
 
--   Python 3.10+
+-   Python 3.11.5+
 -   [UV](https://github.com/astral-sh/uv) (recommended package manager)
 
 ### Setup
@@ -155,6 +155,8 @@ uv run uvicorn src.api.main:app --port 45714
 # → http://localhost:45714/docs (interactive docs), /health, /api/v1/*
 ```
 
+Every route is a GET. Behind its public name the API sits behind Cloudflare, which answers 403 to Python's default `urllib` User-Agent (browsers and `curl` pass): a script that reads it sends a `User-Agent` that says what it is.
+
 ### ETL Pipelines
 
 ```bash
@@ -181,6 +183,24 @@ uv run python src/watchers/run_watcher.py
 
 `MSAppliedSkillsWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` each run once per invocation and are steps of the ETL cycle; `ArxivWatcher` is a component of the ArXiv ETL.
 
+### Launcher
+
+Runs the dashboard and the ETL cycle together on a developer machine, or the production container built from the checkout:
+
+```bash
+# Dashboard and the ETL cycle in one process tree; `prod` is the same without the change watcher and DEBUG logs
+uv run python src/launcher/cli.py dev
+
+# Only the ETL cycle, or only the dashboard
+uv run python src/launcher/cli.py etl
+uv run python src/launcher/cli.py dashboard
+
+# The production container on this machine: the image the Unraid deploy builds
+uv run python src/launcher/cli.py podman-prod --build
+```
+
+The launcher runs the ETL cycle exactly as `run_all_etl_orchestrator.py` lists it. Details: `docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md`.
+
 ### Testing & Quality
 
 ```bash
@@ -206,17 +226,13 @@ git clone https://github.com/josmerod/watchtower.git && cd watchtower
 cp .env.example .env   # defaults work; add API keys later for more sources
 # or: touch .env
 
-# Compose (dashboard :7777 + API :45714)
+# Compose: builds deployment/Dockerfile (dashboard :7777 + API :45714)
 docker compose up -d --build
-
-# Plain docker
-docker build -t watchtower-app .
-docker run -p 7780:7780 -p 45714:45714 --env-file .env watchtower-app
 ```
 
-The container starts the dashboard, the API and the ETL scheduler together; the scheduler runs every ETL as soon as it starts and then every 2 hours by default (`WATCHTOWER_ETL_INTERVAL`, in seconds).
+There is one image recipe, `deployment/Dockerfile`: `docker compose` builds it from the checkout, and `deployment/deploy.py` (below) builds it on the server from the deploy archive. `.dockerignore` keeps the build context to what that archive carries, so neither `.env` nor `secrets/` can end up in the image. The container starts the dashboard, the API and the ETL scheduler together; the scheduler runs every ETL as soon as it starts and then every 2 hours by default (`WATCHTOWER_ETL_INTERVAL`, in seconds).
 
-Secrets differ between the two Docker paths. The root `Dockerfile` (used by both `docker compose` and the plain `docker build` above) copies `./secrets/` into the image, and `docker-compose.yml` also mounts `./secrets` read-only. The Unraid path below (`deployment/Dockerfile` + `deploy.py`) ships no secrets as files: `.env` and `secrets/` are not part of the deploy archive, and only the `data` and `logs` volumes are mounted. API keys reach that container only through the allowlist `CONTAINER_ENV_KEYS` in `deployment/deploy.py` — the ones set in `.env` are passed with `docker run --env-file` (names in `.env.example`), and nothing else from `.env` travels.
+Secrets differ between the two paths. `docker-compose.yml` mounts `data/`, `logs/` and `backups/` and passes the whole `.env` to the container when the file exists: on a machine that runs compose, keep the `UNRAID_*` credentials out of it. The Unraid path ships no secrets as files: `.env` and `secrets/` are not part of the deploy archive, and API keys reach that container only through the allowlist `CONTAINER_ENV_KEYS` in `deployment/deploy.py` — the ones set in `.env` are passed with `docker run --env-file` (names in `.env.example`), and nothing else from `.env` travels.
 
 ### Unraid
 
@@ -232,12 +248,13 @@ Volume mappings used by `deploy.py`:
 volumes:
   - /mnt/user/appdata/watchtower/data:/app/data
   - /mnt/user/appdata/watchtower/logs:/app/logs
+  - /mnt/user/appdata/watchtower/backups:/app/backups
 ```
 
 ## Development Standards
 
 -   **UV First**: Always use `uv run` — never `pip install` or bare `python`
--   **Type Hints**: Full Python 3.10+ annotations required
+-   **Type Hints**: Full Python 3.11+ annotations required
 -   **Code Style**: PEP 8 via Ruff, Google-style docstrings
 -   **Pydantic**: All data structures and configuration use Pydantic models
 -   **Dash UI**: Single Callback Pattern, Bootstrap components, error boundaries

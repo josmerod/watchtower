@@ -896,3 +896,81 @@ def test_the_reddit_pulse_is_judged_by_its_age_and_the_unified_file_by_its_newes
     assert (record["status"], record["age_hours"]) == ("fresh", 1.0) and "content_age_hours" not in record
     _touch(tmp_path / pulse["path"], 200, now=NOW)
     assert assess_freshness([pulse], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "critical"
+
+
+# --- T-038: the model leaderboard and the two Arena boards ---
+
+
+def _write_board(path, dates, age_hours, field):
+    """A leaderboard file as the model leaderboard ETL writes it: an object whose one list holds the rows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"fetched_at": _ago(age_hours), "count": len(dates), "models": [{"name": f"model {i}", field: date} for i, date in enumerate(dates)]}), encoding="utf-8")
+    stamp = NOW - age_hours * 3600
+    os.utime(path, (stamp, stamp))
+
+
+def _record(entry, tmp_path):
+    return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+
+
+def _assert_an_arena_board_that_publishes_weekly(key, name, tmp_path):
+    """What both Arena entries must hold and do (the text board and the image board are judged alike)."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}[key]
+    assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == (f"benchmarks/{name}", 48, 336, "leaderboard_publish_date")
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (240, 504)
+    path = tmp_path / "benchmarks" / name
+
+    assert _record(entry, tmp_path)["status"] == "critical" and _record(entry, tmp_path)["exists"] is False  # never written
+    _write_board(path, [_ago(6 * 24)], age_hours=1, field="leaderboard_publish_date")  # Saturday: last Sunday's board, six days old
+    assert _record(entry, tmp_path)["status"] == "fresh"
+    _write_board(path, [_ago(8 * 24)], age_hours=1, field="leaderboard_publish_date")  # the Monday after a skipped week: eight days old, still on time
+    assert _record(entry, tmp_path)["status"] == "fresh"
+    _write_board(path, [_ago(11 * 24)], age_hours=1, field="leaderboard_publish_date")  # rewritten just now, but no new board for eleven days
+    stale = _record(entry, tmp_path)
+    assert (stale["status"], stale["age_hours"], stale["content_age_hours"]) == ("stale", 264.0, 264.0)
+    _write_board(path, [_ago(22 * 24)], age_hours=1, field="leaderboard_publish_date")
+    assert _record(entry, tmp_path)["status"] == "critical"
+    _write_board(path, [_ago(6 * 24)], age_hours=3 * 24, field="leaderboard_publish_date")  # a board on time, but the ETL has not written for three days
+    not_written = _record(entry, tmp_path)
+    assert (not_written["status"], not_written["age_hours"]) == ("stale", 72.0)
+
+
+def test_the_model_leaderboard_is_watched_by_its_age_and_by_its_newest_model(tmp_path):
+    """T-038: the Ranking de modelos tab reads ``model_leaderboard_latest.json``, which the keyless ETL rewrites on every
+    cycle while OpenRouter answers: a day without a rewrite is stale and a week dead, like a feed. The rows are dated by
+    the release of their newest model (46 of the 469 models came out in the 30 days to 2026-12-01, with at most six days
+    between two release days in the last ninety): a fortnight without a new model is stale, a month critical, which covers
+    an ETL that keeps saving the same page."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["model_leaderboard"]
+    assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == ("benchmarks/model_leaderboard_latest.json", 26, 168, "release_date")
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (336, 720)
+    path = tmp_path / entry["path"]
+
+    assert _record(entry, tmp_path)["status"] == "critical" and _record(entry, tmp_path)["exists"] is False  # never written: before the first run, or OpenRouter down for every run
+    _write_board(path, [_ago(300), _ago(2)], age_hours=1, field="release_date")  # rewritten an hour ago; its newest model came out two hours ago
+    assert _record(entry, tmp_path)["status"] == "fresh"
+    _write_board(path, [_ago(2)], age_hours=2 * 24, field="release_date")  # not rewritten for two days: OpenRouter down, or the cycle not running
+    stale = _record(entry, tmp_path)
+    assert (stale["status"], stale["age_hours"]) == ("stale", 48.0)
+    _write_board(path, [_ago(2)], age_hours=8 * 24, field="release_date")
+    assert _record(entry, tmp_path)["status"] == "critical"
+    _write_board(path, [_ago(15 * 24), _ago(20 * 24)], age_hours=1, field="release_date")  # rewritten just now, but its newest model is a fortnight old
+    frozen = _record(entry, tmp_path)
+    assert (frozen["status"], frozen["age_hours"], frozen["content_age_hours"]) == ("stale", 360.0, 360.0)
+    _write_board(path, [_ago(31 * 24)], age_hours=1, field="release_date")
+    assert _record(entry, tmp_path)["status"] == "critical"
+
+
+def test_the_text_arena_board_is_watched_on_its_weekly_publication(tmp_path):
+    """T-038: ``llm_leaderboard.json`` holds LMArena's text boards, which publish weekly, on Sundays, and the ETL rewrites the
+    file whenever its boards answer (in one of six live runs a board answered 5xx for the whole run): two days without a
+    rewrite is stale, two weeks critical. The publication date on the rows says whether LMArena still publishes: ten days
+    without a new board is stale (one missed publication is on time), three weeks critical."""
+    _assert_an_arena_board_that_publishes_weekly("llm_leaderboard", "llm_leaderboard.json", tmp_path)
+
+
+def test_the_image_arena_board_is_watched_on_its_weekly_publication(tmp_path):
+    """T-038: ``arena_image_latest.json`` holds LMArena's text-to-image board, judged like the text board: by the age of the
+    file the ETL rewrites (two days stale, two weeks critical) and by the date of the board's last publication (ten days
+    stale, three weeks critical)."""
+    _assert_an_arena_board_that_publishes_weekly("arena_image", "arena_image_latest.json", tmp_path)

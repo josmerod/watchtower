@@ -33,8 +33,10 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Install Playwright chromium
-        run: uv run playwright install chromium --with-deps
+      - name: Install Playwright browsers
+        # The three engines: Tests/e2e/test_browser_engines.py runs each build
+        # it finds and skips the ones it does not (T-266).
+        run: uv run playwright install --with-deps chromium firefox webkit
 
       - name: Lint (ruff check)
         run: uv run ruff check --output-format=github .
@@ -49,7 +51,7 @@ jobs:
       - name: Run tests
         run: uv run pytest Tests/ -v
         # T-049: blocking since the suite went green. Browser e2e (Tests/e2e)
-        # run for real: chromium is installed above; the conftest still guards
+        # run for real: the three engines are installed above; the conftest still guards
         # environments where the binary is missing (skip, not fail).
 
       - name: Deploy script against real paramiko

@@ -6,7 +6,7 @@ This guide covers deployment strategies, configuration, and operational procedur
 
 ### Prerequisites
 
-- **Python 3.10+** (required for modern type hints and performance)
+- **Python 3.11.5+** (required for modern type hints and performance)
 - **uv**, the package manager the project is locked with
 - **Git** for version control
 - **4GB+ RAM** recommended for processing large datasets
@@ -64,107 +64,22 @@ WATCHTOWER_SCRAPING__MAX_RETRIES=3
 
 ### Docker Deployment
 
-Create `Dockerfile`:
+The repository has one image recipe, `deployment/Dockerfile`. `deployment/deploy.py` builds it on the server and CI builds it from the deploy archive; `docker-compose.yml` builds it from a checkout, so a developer's machine runs the production container:
 
-```dockerfile
-FROM python:3.11-slim
+```bash
+# From the checkout: build deployment/Dockerfile and start the container
+docker compose up -d --build
 
-WORKDIR /app
-
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    curl \
-    git \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install UV
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="/root/.cargo/bin:$PATH"
-
-# Copy the dependency files and install them
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev
-
-# Install Playwright browsers
-RUN uv run playwright install --with-deps chromium
-
-# Copy application code
-COPY . .
-
-# Create data and logs directories
-RUN mkdir -p data logs
-
-# Set up non-root user for security
-RUN useradd -m -u 1000 watchtower && \
-    chown -R watchtower:watchtower /app
-USER watchtower
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:7780/health || exit 1
-
-# Default command
-CMD ["uv", "run", "python", "run_watchtower_dashboard.py"]
+# Dashboard at http://localhost:7777, API at http://localhost:45714
+docker compose ps
+docker compose logs -f
 ```
 
-Create `docker-compose.yml`:
+`docker-compose.yml` publishes the dashboard as 7777 → 7780 and the API as 45714 → 45714, mounts `./data`, `./logs` and `./backups`, sets `TZ=Europe/Madrid` and passes `.env` to the container when the file exists. `.dockerignore` reduces the build context to the paths of `INCLUDE_PATHS` in `deployment/deploy.py`, without bytecode or tool caches, so the image holds what the deploy archive holds; `.env` and `secrets/` never enter it. Two things differ from the server on purpose: the context is the working tree (uncommitted changes included), and the whole `.env` reaches the container, not only the names in `CONTAINER_ENV_KEYS`: on a machine that runs compose, keep the `UNRAID_*` credentials out of that file. `Tests/unit/test_docker_context.py` ties the compose file and the ignore file to `deploy.py`.
 
-```yaml
-version: '3.8'
+The image starts `deployment/supervisord.conf`, which runs the dashboard, the API and the ETL scheduler; the `HEALTHCHECK` of the image asks the API's `/health`. With podman-compose, `uv run python src/launcher/cli.py podman-prod --build` and `podman-stop` run the same compose file (`docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md`).
 
-services:
-  watchtower:
-    build: .
-    ports:
-      - "7780:7780"  # Dash dashboard
-    volumes:
-      - ./data:/app/data
-      - ./logs:/app/logs
-      - ./config:/app/config
-    environment:
-      - WATCHTOWER_ENVIRONMENT=production
-      - WATCHTOWER_DEBUG=false
-    env_file:
-      - .env
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:7780/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
-
-  # Optional: ETL scheduler service
-  etl-scheduler:
-    build: .
-    volumes:
-      - ./data:/app/data
-      - ./logs:/app/logs
-    environment:
-      - WATCHTOWER_ENVIRONMENT=production
-      - WATCHTOWER_DEBUG=false
-    env_file:
-      - .env
-    command: ["uv", "run", "python", "deployment/etl_scheduler.py"]
-    restart: unless-stopped
-    depends_on:
-      - watchtower
-
-  # Optional: Nginx reverse proxy
-  nginx:
-    image: nginx:alpine
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf
-      - ./ssl:/etc/ssl/certs
-    depends_on:
-      - watchtower
-    restart: unless-stopped
-```
-
-The repository ships its own image definition and deploy script under `deployment/`; the files above are a generic example, not what the server runs. To deploy:
+To deploy to the server:
 
 ```bash
 # Connection settings come from .env: UNRAID_HOST, UNRAID_USER and UNRAID_PASSWORD, or the SSH key ~/.ssh/id_ed25519
@@ -173,9 +88,9 @@ uv run --with paramiko python deployment/deploy.py
 
 `deployment/deploy.py` does the following, in this order:
 
-1. **Archive**: packs the working tree, limited to the paths in its `INCLUDE_PATHS` list (`src`, `deployment`, `config`, `Tests`, `pyproject.toml`, `uv.lock`, `run_all_etl.sh`, `run_watchtower_dashboard.py`, `run_all_etl_orchestrator.py`, `README.md`, `GEMINI.md` and `changelog.json`) and without bytecode or tool caches. The archive comes from the working tree, so uncommitted changes are deployed too; `.env` is not part of it.
-2. **Build**: uploads the archive over SSH, extracts it on the server, tags the running image as `watchtower:previous` and builds `deployment/Dockerfile` there as the new `watchtower` image. If the build fails, the running container is not touched.
-3. **Swap**: removes the running container and starts the new image with `docker run`, publishing the dashboard as 7777 → 7780 and the API as 45714 → 45714 and mounting only the `data` and `logs` volumes.
+1. **Archive**: packs the working tree, limited to the paths in its `INCLUDE_PATHS` list (`src`, `deployment`, `config`, `Tests`, `pyproject.toml`, `uv.lock`, `run_all_etl.sh`, `run_watchtower_dashboard.py`, `run_all_etl_orchestrator.py`, `run_backup.py`, `README.md`, `GEMINI.md` and `changelog.json`) and without bytecode or tool caches. The archive comes from the working tree, so uncommitted changes are deployed too; `.env` is not part of it. Text files are normalised to LF as the archive is packed.
+2. **Build**: uploads the archive over SSH, extracts it on the server, tags the running image as `watchtower:previous` and builds `deployment/Dockerfile` there, with `--pull`, as the new `watchtower` image. If the build fails, the running container is not touched.
+3. **Swap**: removes the running container and starts the new image with `docker run`, publishing the dashboard as 7777 → 7780 and the API as 45714 → 45714, mounting the `data`, `logs` and `backups` volumes and setting `TZ`; only the names in `CONTAINER_ENV_KEYS` travel, through `--env-file`.
 4. **Health check**: polls the container's health status every 5 seconds for up to 240 seconds. The `HEALTHCHECK` in `deployment/Dockerfile` calls `http://localhost:45714/health`, so the API is the gate.
 5. **Rollback**: if the new container does not become healthy and a previous image exists, that image is put back behind the container. When the new container is not healthy the script exits with code 1, whether or not a rollback happened; it exits with 0 only when the container is healthy.
 
@@ -236,6 +151,8 @@ sudo systemctl enable watchtower
 sudo systemctl start watchtower
 sudo systemctl status watchtower
 ```
+
+That unit runs the dashboard alone. To run the whole platform on a host, dashboard and ETL cycle, the repository ships service files that start the launcher, `uv run python src/launcher/main.py --mode production`: `services/watchtower.service` here, with a launchd and a Windows equivalent next to it. `uv run python src/launcher/cli.py service install` installs the one of the platform. The launcher runs the ETL cycle exactly as `run_all_etl_orchestrator.py` lists it; `docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md` describes it.
 
 ### ETL Scheduling
 
@@ -531,9 +448,9 @@ echo "0 12 * * * /usr/bin/certbot renew --quiet" | sudo crontab -
 
 2. **ETL failures**:
    ```bash
-   # Check ETL logs
+   # Check ETL logs: one file per script under logs/ (under logs/launcher/ when the launcher runs them)
    ls -la /opt/watchtower/logs/
-   tail -f /opt/watchtower/logs/etl_*.log
+   tail -f /opt/watchtower/logs/launcher/<script>.log
 
    # Test individual ETL
    cd /opt/watchtower

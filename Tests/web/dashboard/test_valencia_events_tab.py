@@ -323,6 +323,13 @@ def test_the_stat_cards_count_over_every_event_still_on() -> None:
     assert _cards(vet._stat_cards([_event("Sin precio", 1), _event("Otro", 2)], NOW))[1] == ("—", "Gratis (sin datos de precio)")
 
 
+def test_the_stat_cards_stay_out_of_the_performance_guard() -> None:
+    # The stylesheet stands an undrawn off-screen card in for 720 px; these are 84 to 110 px tall, and WebKit drew them
+    # one frame after the scroll that brought them in, 638 px under a pointer about to click (T-266).
+    cards = [props for props in _walk(vet._stat_cards(EVENTS, NOW)) if props.get("className") == "h-100 border border-secondary text-light"]
+    assert len(cards) == 4 and all(props["style"] == {"contentVisibility": "visible"} for props in cards)
+
+
 def test_dates_are_the_readable_local_form() -> None:
     assert vet._when_text(EVENTS[0]) == "sáb 28/11/2026 · 20:00"
     assert vet._when_text(EVENTS[2]) == "mar 01/12/2026 – 02/12/2026"  # an all-day span: the last day
