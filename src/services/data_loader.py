@@ -191,7 +191,8 @@ KNOWLEDGE_SOURCES_CONFIG = {
     "devto": {"path": get_data_path("devto", "devto.json"), "name": "Dev.to"},
     "hypeurls": {"path": get_data_path("reddit_unified", "reddit_news_latest.json"), "name": "HypeURLs"},
     # T-133: the "XTeink" subtab, the posts of the Xteink readers' subreddits with the releases of the third-party firmwares.
-    "reddit_xteink": {"path": get_data_path("reddit_unified", "reddit_xteink_latest.json"), "name": "Reddit XTeink"},
+    # T-249: "optional" — until the ETL produces the file the source is empty and says so at INFO, where a missing file of any other source is an error.
+    "reddit_xteink": {"path": get_data_path("reddit_unified", "reddit_xteink_latest.json"), "name": "Reddit XTeink", "optional": True},
     "xteink_firmware": {"path": get_data_path("xteink", "xteink_firmware_latest.json"), "name": "XTeink Firmware"},
     "lesswrong": {
         "path": get_data_path("lesswrong", "lesswrong_latest.json"),

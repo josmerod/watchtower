@@ -2,9 +2,10 @@
 
 The tab follows the Feeds pattern (T-136, T-170): the layout holds a shell per source, a dispatcher on the subtab
 bar marks the subtab opened and only its controller builds a page. skills.sh and Linkly have a ranking per period,
-switched with buttons the way Trendshift is in the garden (T-224). The callbacks are called the way the browser
-calls them, POST /_dash-update-component on a Dash app through Flask's test client, so what ``dash.ctx`` holds is
-Dash's own and not a mock.
+switched with buttons the way Trendshift is in the garden (T-224). One table is on the page at a time (T-250): a
+clientside prune drops the page of a subtab when it is left, and coming back builds it again where it was, as in
+the garden (T-168). The callbacks are called the way the browser calls them, POST /_dash-update-component on a Dash
+app through Flask's test client, so what ``dash.ctx`` holds is Dash's own and not a mock.
 Fixtures only: the ranking files live under tmp_path and the saved-items store is a temp file; nothing under data/
 is read or written.
 """
@@ -226,8 +227,12 @@ def _ranking_buttons(source: str) -> list[str]:
 
 
 def _callback(app, marker: str) -> dict:
-    """The callback whose output spec contains ``marker``, as the app lists it for the renderer."""
-    return next(cb for cb in app._callback_list if marker in cb["output"])
+    """The server callback whose output spec contains ``marker``, as the app lists it for the renderer.
+
+    The prune that empties the results of the subtabs left (T-250) is a clientside callback, and its outputs carry
+    the same marker as the controllers': it is passed over.
+    """
+    return next(cb for cb in app._callback_list if marker in cb["output"] and not cb["clientside_function"])
 
 
 def _outputs_of(cb) -> list[dict]:
@@ -236,7 +241,7 @@ def _outputs_of(cb) -> list[dict]:
     The output string of a duplicate output carries its ``@…`` suffix; the property the request lists does not.
     """
     if cb["output"].startswith(".."):
-        return [dict(zip(("id", "property"), part.rsplit(".", 1), strict=True)) for part in cb["output"][2:-2].split("...")]
+        return [dict(zip(("id", "property"), re.sub(r"@\w+$", "", part).rsplit(".", 1), strict=True)) for part in cb["output"][2:-2].split("...")]
     ident, prop = re.sub(r"@\w+$", "", cb["output"]).rsplit(".", 1)
     return [{"id": ident, "property": prop}]
 
@@ -569,15 +574,18 @@ def test_the_size_of_the_layout_does_not_follow_the_size_of_the_files(tmp_path, 
     tab._cache.invalidate()
 
 
-def test_every_input_of_every_controller_is_in_the_layout(rankings):
+def test_every_input_and_output_of_every_callback_is_in_the_layout(rankings):
+    """Dash refuses to fire a callback whose Input or Output is not in the page, and ``suppress_callback_exceptions`` keeps it silent."""
     layout = tab.render_skills_mcp_tab()
     app = _app()
     in_page = _ids(layout)
-    controllers = [cb for cb in app._callback_list if cb["output"].lstrip(".").startswith("skills-mcp-search-") and "-results.children" in cb["output"]]
+    mine = [cb for cb in app._callback_list if any(str(spec.get("id", "")).startswith(("skills-mcp-", TAB_BAR)) for spec in cb["inputs"] + cb["state"] + _outputs_of(cb))]
 
-    assert {cb["inputs"][0]["id"] for cb in controllers} == set(SID.values())  # one per source, file or not
-    for cb in controllers:
-        assert all(spec["id"] in in_page for spec in cb["inputs"] + cb["state"]), cb["output"]
+    assert {cb["inputs"][0]["id"] for cb in mine if not cb["clientside_function"] and "-results.children" in cb["output"]} == set(SID.values())  # one controller per source, file or not
+    assert len([cb for cb in mine if cb["clientside_function"]]) == 1  # the prune (T-250), and nothing else runs in the browser
+    for cb in mine:
+        for spec in cb["inputs"] + cb["state"] + _outputs_of(cb):
+            assert spec["id"] in in_page, (cb["output"], spec)
     for source in SOURCES:
         sid = SID[source]
         # Hidden while a ranking fits on one page, never absent: the controller listens to both buttons, and Dash
@@ -585,26 +593,62 @@ def test_every_input_of_every_controller_is_in_the_layout(rankings):
         assert [button.id for button in _walk(_by_id(layout, f"{sid}-pager")[0]) if isinstance(button, dbc.Button)] == [f"{sid}-prev", f"{sid}-next"]
 
 
+def test_the_pager_is_built_always_and_stays_outside_the_results(rankings):
+    """The prune empties the results of a subtab left and nothing else (T-250): the pager it shares its controls with belongs to the shell."""
+    layout = tab.render_skills_mcp_tab()
+    for source in SOURCES:
+        sid = SID[source]
+        results = _by_id(layout, f"{sid}-results")[0]
+        (shell,) = [node for node in _walk(layout) if isinstance(getattr(node, "children", None), (list, tuple)) and results in node.children]
+        assert _by_id(layout, f"{sid}-pager")[0] in shell.children  # a sibling of the results, never inside them
+        assert not [node for node in _walk(results) if getattr(node, "id", None) in (f"{sid}-prev", f"{sid}-next", f"{sid}-pager", sid, f"{sid}-view-toggle")]
+
+
 # ---------------------------------------------------------------------------
-# Wiring: one dispatcher on the bar, idle until its subtab is opened
+# Wiring: a dispatcher and a prune on the bar, idle until its subtab is opened
 # ---------------------------------------------------------------------------
 
 
-def test_only_the_dispatcher_listens_to_the_subtab_bar(rankings):
+def test_the_dispatcher_and_the_prune_are_the_only_listeners_of_the_subtab_bar(rankings):
     listening = [cb for cb in _app()._callback_list if {"id": TAB_BAR, "property": "active_tab"} in cb["inputs"]]
 
-    assert len(listening) == 1
-    assert [output["id"] for output in _outputs_of(listening[0])] == [f"{SID[source]}-activate" for source in SOURCES]
-    assert listening[0]["prevent_initial_call"] is False  # it also runs when the tab first renders, to open the subtab in view
+    assert len(listening) == 2  # the dispatcher, and the prune that drops the table of the subtab left (T-250)
+    (dispatcher,) = [cb for cb in listening if not cb["clientside_function"]]
+    assert [output["id"] for output in _outputs_of(dispatcher)] == [f"{SID[source]}-activate" for source in SOURCES]
+    assert dispatcher["prevent_initial_call"] is False  # it also runs when the tab first renders, to open the subtab in view
 
 
-def test_activation_marks_only_the_open_subtab():
+def test_the_prune_empties_the_results_of_every_subtab_but_the_open_one(rankings):
+    """Leaving a subtab drops its table from the page (T-250), as in the garden (T-168): one clientside callback over the results container of every subtab, so a switch costs no more than the dispatcher and the controller of the subtab opened."""
+    app = _app()
+    (prune,) = [cb for cb in app._callback_list if cb["clientside_function"]]
+
+    assert [spec["id"] for spec in prune["inputs"]] == [TAB_BAR] and prune["state"] == []  # it reads no table: the answer would carry them all
+    assert [(output["id"], output["property"]) for output in _outputs_of(prune)] == [(f"{SID[source]}-results", "children") for source in SOURCES]  # one per subtab, in the order of the bar
+    assert prune["prevent_initial_call"] is True  # idle on insertion: the tab opens with one subtab, nothing to drop
+    # Every output is a second writer of what a controller writes: Dash takes a duplicate only with allow_duplicate=True, and that only with prevent_initial_call=True
+    # (register_clientside_callback would have raised DuplicateCallback otherwise).
+    assert prune["output"].count("@") == len(SOURCES)
+    for source in SOURCES:
+        writers = [cb for cb in app._callback_list if f"{SID[source]}-results.children" in cb["output"]]
+        assert len(writers) == 2 and sum(bool(cb["clientside_function"]) for cb in writers) == 1  # its controller builds the page, the prune drops it
+
+    # Its function names every subtab in the order of its outputs, and keeps the open one.
+    (script,) = app._inline_scripts
+    assert json.dumps([TAB_ID[source] for source in SOURCES]) in script
+    assert "return tabId === activeTab ? window.dash_clientside.no_update : [];" in script
+
+
+def test_activation_marks_the_open_subtab_every_time_it_opens():
     no = dash.no_update
 
     assert tab._activation(TAB_ID["skills_sh"]) == (1, no, no, no, no, no)
     assert tab._activation(TAB_ID["artifacta"]) == (no, no, no, no, no, 1)
-    assert tab._activation(TAB_ID["skills_sh"], (1, 1, None, None, None, None)) == (no, no, no, no, no, no)  # opened again: its table is already there
-    assert tab._activation("tab-of-another-bar") == (no, no, no, no, no, no)
+    # Opened again: marked again, whatever its store holds already. The table it had was dropped when it was left, and
+    # only that mark makes its controller build it once more (T-250).
+    assert tab._activation(TAB_ID["skills_sh"], (1, 1, None, None, None, None)) == (1, no, no, no, no, no)
+    assert tab._activation(TAB_ID["artifacta"], (1, None, None, None, None, 1)) == (no, no, no, no, no, 1)
+    assert tab._activation("tab-of-another-bar", (1, 1, 1, 1, 1, 1)) == (no, no, no, no, no, no)  # the others keep their store
 
 
 def test_the_trigger_rule_of_a_controller():
@@ -612,8 +656,11 @@ def test_the_trigger_rule_of_a_controller():
     buttons = _ranking_buttons("smithery")
 
     assert tab._trigger(sid, 0, None, sid, buttons) is None  # not opened yet: nothing builds it
-    assert tab._trigger(activate, 1, None, sid, buttons) == sid  # first build: page 1
-    assert tab._trigger(activate, 1, 2, sid, buttons) is None  # marked again after it was built
+    assert tab._trigger(activate, 1, None, sid, buttons) == activate  # first build: the page store is empty, so page 1
+    assert tab._trigger(activate, 1, 2, sid, buttons) == activate  # opened again: the page it was left in (T-250)
+    # The activation keeps the page of the store where there is one, starts at 1 where there is none, and never runs past the last page
+    assert (tab._target_page(activate, sid, buttons, None, 3), tab._target_page(activate, sid, buttons, 2, 3), tab._target_page(activate, sid, buttons, 4, 2)) == (1, 2, 2)
+    assert tab._target_page(sid, sid, buttons, 2, 3) == 1  # a search term, on the other hand, starts over
     for own in (sid, f"{sid}-clear", f"{sid}-prev", f"{sid}-next"):
         assert tab._trigger(own, 1, 2, sid, buttons) == own
     assert tab._trigger(SID["mcpso"], 1, 2, sid, buttons) is None  # another subtab's control
@@ -640,7 +687,7 @@ def test_opening_the_tab_builds_the_first_subtab_and_only_that_one(rankings):
     assert _fire(app, "linkly") == {}
 
 
-def test_a_subtab_is_built_when_it_is_first_opened_and_kept_afterwards(rankings):
+def test_a_subtab_is_built_when_first_opened_and_again_when_reopened(rankings):
     app = _app()
     _build(app, "skills_sh")
     sid = SID["linkly"]
@@ -667,11 +714,70 @@ def test_a_subtab_is_built_when_it_is_first_opened_and_kept_afterwards(rankings)
     assert count["props"]["className"] == "align-middle small text-muted order-last order-sm-0"
     assert [(node["props"]["id"], node["props"]["className"]) for node in pager if node.get("type") == "Button"] == [(f"{sid}-prev", "text-nowrap"), (f"{sid}-next", "text-nowrap order-sm-last")]
 
-    # Back to a subtab that already has its table, with the stores as the page holds them: the dispatcher leaves
-    # every store alone, so nothing is sent again. (``_open`` without states: asked blind, the dispatcher answers 1.)
+    # Back to a subtab whose table the prune dropped (T-250): the dispatcher marks it again, whatever its stores hold,
+    # and its controller builds the page again — here the first, in the ranking and the view its stores kept.
     stores = [(SID["skills_sh"], 1), (SID["linkly"], 1)] + [(SID[source], None) for source in ("smithery", "mcpso", "github_mcp", "artifacta")]
-    assert _open(app, TAB_ID["skills_sh"], stores) == {}
-    assert _fire(app, "skills_sh", page=1, activate=1, changed=f"{SID['skills_sh']}-activate.data") == {}  # and a controller woken by its own store stays idle
+    assert _open(app, TAB_ID["skills_sh"], stores) == {f"{SID['skills_sh']}-activate.data": 1}
+    again = _fire(app, "skills_sh", page=1, ranking="trending", activate=1, changed=f"{SID['skills_sh']}-activate.data")
+    assert _json_rows(again[f"{SID['skills_sh']}-results.children"]) == 5 and "Skill 000" in _json_text(again[f"{SID['skills_sh']}-results.children"])
+    assert again[f"{SID['skills_sh']}-page.data"] == 1 and again[f"{SID['skills_sh']}-view.data"] == "list"
+    assert again[f"{SID['skills_sh']}-ranking.data"] == "trending" and again[f"{SID['skills_sh']}-ranking-trending.color"] == "primary"
+
+
+def test_a_subtab_opened_again_comes_back_at_its_page_view_ranking_and_search(rankings):
+    app = _app()
+    # Linkly: second page of three, as cards, with a search term in its box.
+    _build(app, "linkly")
+    _fire(app, "linkly", page=1, activate=1, clicks=(None, 1), changed=f"{SID['linkly']}-next.n_clicks")
+    _fire(app, "linkly", page=2, activate=1, view="list", view_clicks=1, changed=f"{SID['linkly']}-view-toggle.n_clicks")
+    _fire(app, "linkly", term="Best 11", page=2, view="cards", changed=f"{SID['linkly']}.value")  # ten skills: one page again
+    # Left for Smithery…
+    _build(app, "smithery")
+    # …and opened again: the dispatcher marks it, and its controller builds what its box and its stores still hold.
+    stores = [(SID["skills_sh"], None), (SID["linkly"], 1), (SID["smithery"], 1), (SID["mcpso"], None), (SID["github_mcp"], None), (SID["artifacta"], None)]
+    assert _open(app, TAB_ID["linkly"], stores) == {f"{SID['linkly']}-activate.data": 1}
+    again = _fire(app, "linkly", term="Best 11", page=1, view="cards", ranking="best_100", activate=1, changed=f"{SID['linkly']}-activate.data")
+    results = again[f"{SID['linkly']}-results.children"]
+    flat = _json_flat(results)  # the highlight splits a title into segments
+    assert _json_types(results).count("Card") == 10 and "Best 119" in flat and "Best 000" not in flat
+    assert "🔎 10 resultados en Linkly · Mejores skills para 'Best 11'" in _json_text(results)
+    assert again[f"{SID['linkly']}-view.data"] == "cards" and again[f"{SID['linkly']}-view-toggle.children"] == "☰ Lista"
+    assert _json_text(again[f"{SID['linkly']}-pager.children"]) == "← Anterior Se muestran 10 de 10 · Página 1 de 1 Siguiente →"
+
+    # skills.sh: left on Calientes, the ranking on screen when it comes back, its button filled.
+    _build(app, "skills_sh")
+    hot = f"{SID['skills_sh']}-ranking-hot"
+    _fire(app, "skills_sh", page=1, activate=1, ranking="trending", ranking_clicks=(None, 1, None), changed=f"{hot}.n_clicks")
+    _build(app, "mcpso")
+    assert _open(app, TAB_ID["skills_sh"]) == {f"{SID['skills_sh']}-activate.data": 1}
+    hot_again = _fire(app, "skills_sh", page=1, ranking="hot", activate=1, changed=f"{SID['skills_sh']}-activate.data")
+    hot_text = _json_text(hot_again[f"{SID['skills_sh']}-results.children"])
+    assert _json_rows(hot_again[f"{SID['skills_sh']}-results.children"]) == 3 and "Instalaciones 1 h" in hot_text and "Skill 000" not in hot_text
+    assert hot_again[f"{SID['skills_sh']}-ranking.data"] == "hot" and hot_again[f"{hot}.color"] == "primary" and hot_again[f"{SID['skills_sh']}-ranking-trending.color"] == "secondary"
+
+
+def test_the_star_toggle_keeps_working_after_the_page_is_built_again(rankings, saved_file):
+    """The stars are inside the results the prune empties, and come back with the next build: a star of the open subtab saves and unsaves after a rebuild too."""
+    app = _app()
+    sid = SID["skills_sh"]
+    built = _build(app, "skills_sh")
+    (star, *_) = [node for node in _json_all(built[f"{sid}-results.children"]) if node.get("type") == "Button" and "data-kg-hash" in node["props"]]
+    h = star["props"]["data-kg-hash"]
+    outcome = _callback(app, f"{tab.SAVE_OUTCOME_ID}.children")
+
+    def click(n):
+        return _post(app, outcome, [_entry(tab.SAVE_REQUEST_ID, "data", {"hash": h, "n": n})], [f"{tab.SAVE_REQUEST_ID}.data"])
+
+    assert click(1) == {f"{tab.SAVE_OUTCOME_ID}.children": f"1|{h}|1"} and len(json.loads(saved_file.read_text(encoding="utf-8"))) == 1
+
+    # Left for Linkly and opened again: the page is built once more, and its rows say what is saved.
+    _build(app, "linkly")
+    assert _open(app, TAB_ID["skills_sh"]) == {f"{sid}-activate.data": 1}
+    again = _fire(app, "skills_sh", page=1, ranking="trending", activate=1, changed=f"{sid}-activate.data")
+    stars = {node["props"]["data-kg-hash"]: (node["props"]["children"], node["props"].get("data-kg-saved")) for node in _json_all(again[f"{sid}-results.children"]) if node.get("type") == "Button" and "data-kg-hash" in node["props"]}
+    assert stars[h] == ("★", "1") and sum(state == "0" for _, state in stars.values()) == 4  # the four others were never saved
+
+    assert click(2) == {f"{tab.SAVE_OUTCOME_ID}.children": f"2|{h}|0"} and json.loads(saved_file.read_text(encoding="utf-8")) == []  # and it unsaves
 
 
 def test_prev_and_next_move_one_page_and_a_new_search_starts_over(rankings):

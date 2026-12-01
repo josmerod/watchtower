@@ -11,8 +11,14 @@ nothing reads ``data/`` and nothing touches the network.
 
 The records have the shape their ETLs store: ``src/etl/news/reddit_unified_etl.py``
 (no ``source`` of their own) and ``src/etl/news/xteink_firmware_etl.py``.
+
+The posts are an optional source (T-249): the file may not exist yet, and then
+it loads as empty without the subtab saying "sin datos" as a whole, because the
+releases are there to show. Only with neither of the two is the subtab empty.
 """
 
+import json
+import logging
 from pathlib import Path
 
 import dash
@@ -28,6 +34,7 @@ from src.web.dashboard.components.saved_items import SAVE_CANDIDATES
 
 SEARCH = "knowledge-search-reddit_xteink-xteink_firmware"
 SUBTAB = "knowledge-tab-xteink"
+OPTIONAL_LOGGER = "KnowledgeGardenRepository"
 
 
 def _post(subreddit: str, title: str, url: str, published: str) -> dict:
@@ -69,6 +76,9 @@ NEWEST_FIRST_DATES = ["2026-11-29T09:10:00+00:00", "2026-11-28T21:05:00+00:00", 
 # An item of a source that is not on this subtab.
 OTHER = {"title": "A post with a description", "url": "http://example.com/01", "source": "LessWrong", "published": "2026-12-01T00:00:00+00:00", "description": "Nothing of it belongs here"}
 
+# The rows that remain when the posts are empty (T-249): the three releases.
+RELEASE_ROWS = [row for row in ROWS if row[2] != "Reddit XTeink"]
+
 
 @pytest.fixture
 def saved_file(tmp_path, monkeypatch):
@@ -81,18 +91,29 @@ def saved_file(tmp_path, monkeypatch):
     SAVE_CANDIDATES.clear()
 
 
-@pytest.fixture
-def app(saved_file, monkeypatch):
-    """The Knowledge Garden app over fixture data, as its repositories hand it to the tab: the two XTeink sources and another one."""
-    def loaded(key: str, items: list[dict]) -> list[dict]:
-        return tab.KnowledgeGardenRepository("unread.json", KNOWLEDGE_SOURCES_CONFIG[key]["name"]).transform_data(items)
+def _loaded(key: str, items: list[dict]) -> list[dict]:
+    """Items as the source's repository hands them to the tab."""
+    return tab.KnowledgeGardenRepository("unread.json", KNOWLEDGE_SOURCES_CONFIG[key]["name"]).transform_data(items)
 
-    data = {"reddit_xteink": loaded("reddit_xteink", POSTS), "xteink_firmware": loaded("xteink_firmware", RELEASES), "lesswrong": loaded("lesswrong", [OTHER])}
-    monkeypatch.setattr(tab, "get_all_knowledge_data", lambda force_refresh=False: data)
+
+def _build_app() -> dash.Dash:
+    """The Knowledge Garden app, callbacks registered, over whatever the tab reads now."""
     application = dash.Dash("test-kg-xteink")
     tab.register_knowledge_garden_callbacks(application)
     application.layout = tab.render_knowledge_garden_tab()
     return application
+
+
+def _app_with(monkeypatch, data: dict[str, list[dict]]) -> dash.Dash:
+    """The app over the given items per source key (an empty list for a source with nothing)."""
+    monkeypatch.setattr(tab, "get_all_knowledge_data", lambda force_refresh=False: data)
+    return _build_app()
+
+
+@pytest.fixture
+def app(saved_file, monkeypatch):
+    """The Knowledge Garden app over fixture data, as its repositories hand it to the tab: the two XTeink sources and another one."""
+    return _app_with(monkeypatch, {"reddit_xteink": _loaded("reddit_xteink", POSTS), "xteink_firmware": _loaded("xteink_firmware", RELEASES), "lesswrong": _loaded("lesswrong", [OTHER])})
 
 
 # --- Trees as Dash serializes them: dictionaries, lists and strings ---
@@ -357,3 +378,68 @@ def test_starring_a_post_or_a_release_saves_its_link(app):
     assert by_title[POSTS[0]["title"]]["url"] == POSTS[0]["url"]
     assert by_title["BookFusion Ink 20261126.3"]["url"] == "https://bookfusion.ink/app.html"
     assert all(candidate["tab"] == "knowledge_garden" for candidate in SAVE_CANDIDATES.values())
+
+
+# --- The posts are an optional source: no file yet is not "sin datos" for the subtab (T-249) ---
+
+
+def test_the_config_marks_the_posts_optional_and_the_releases_not():
+    assert KNOWLEDGE_SOURCES_CONFIG["reddit_xteink"]["optional"] is True
+    assert "optional" not in KNOWLEDGE_SOURCES_CONFIG["xteink_firmware"]
+
+
+def test_without_the_posts_the_subtab_shows_the_releases_and_no_empty_notice(monkeypatch):
+    application = _app_with(monkeypatch, {"reddit_xteink": [], "xteink_firmware": _loaded("xteink_firmware", RELEASES)})
+
+    answer = _open(application)
+    results = answer[f"{SEARCH}-results"]["children"]
+
+    rows = _rows(results)
+    assert [_concat(_links(row)[0]) for row in rows] == [title for title, _url, _source, _date in RELEASE_ROWS]
+    assert [_text(_components(row, "Td")[2]) for row in rows] == ["BookFusion Ink", "VCodex", "Duet"]  # the Source column of each release
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 3 de 3 · Página 1 de 1"
+    assert _components(results, "Alert") == []  # one of the two sources is empty, not the subtab
+    assert "todavía" not in _text(results) and "Sin datos" not in _text(results)
+
+
+def test_with_neither_posts_nor_releases_the_empty_notice_shows_once(monkeypatch):
+    application = _app_with(monkeypatch, {"reddit_xteink": [], "xteink_firmware": []})
+
+    answer = _open(application)
+    results = answer[f"{SEARCH}-results"]["children"]
+
+    assert [(_text(alert), alert["props"]["color"]) for alert in _components(results, "Alert")] == [("No hay datos de XTeink todavía.", "info")]
+    assert _rows(results) == [] and _cards(results) == []
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Sin elementos."
+    assert answer[f"{SEARCH}-prev"] == {"disabled": True} and answer[f"{SEARCH}-next"] == {"disabled": True}
+
+
+def test_a_missing_posts_file_is_logged_as_info_once_and_the_releases_show(tmp_path, monkeypatch, saved_file, caplog):
+    """The path production takes: the controller reads the real repositories, and the posts file was never written."""
+    posts_file = tmp_path / "reddit_xteink_latest.json"
+    releases_file = tmp_path / "xteink_firmware_latest.json"
+    releases_file.write_text(json.dumps(RELEASES), encoding="utf-8")
+    monkeypatch.setattr(tab, "_repositories", {"reddit_xteink": tab.KnowledgeGardenRepository(str(posts_file), "Reddit XTeink", optional=True), "xteink_firmware": tab.KnowledgeGardenRepository(str(releases_file), "XTeink Firmware")})
+    tab._knowledge_cache.invalidate()  # the 60 s module cache is shared between tests
+    try:
+        with caplog.at_level(logging.ERROR):
+            application = _build_app()
+            first = _open(application)
+            tab._knowledge_cache.invalidate()
+            second = _open(application)  # opened again: the repositories are read again, still within their cache period
+        assert caplog.records == []  # nothing at ERROR from any logger: the optional source is not an error any more
+        for answer in (first, second):
+            assert [_concat(_links(row)[0]) for row in _rows(answer[f"{SEARCH}-results"]["children"])] == [title for title, _url, _source, _date in RELEASE_ROWS]
+            assert _components(answer[f"{SEARCH}-results"]["children"], "Alert") == []
+
+        for repo in tab._repositories.values():  # a new cache period: each line is written again, once
+            repo.clear_cache()
+        with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+            tab._load_all_knowledge_data()
+            tab._load_all_knowledge_data()
+        assert [record.getMessage() for record in caplog.records] == [
+            f"Reddit XTeink: no file yet (optional source, the ETL has not produced it): {posts_file}",
+            f"Loading data from {releases_file}",
+        ]
+    finally:
+        tab._knowledge_cache.invalidate()
