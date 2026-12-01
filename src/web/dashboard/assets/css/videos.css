@@ -1,0 +1,68 @@
+/**
+ * Videos tab: the seen / watch-later toolbar that video_state.js fills.
+ *
+ * This sheet is listed by Dash among its automatic assets, so it loads before
+ * zz_visual_refresh.css, the sheet the index links by hand: nothing here wins
+ * by order. Every rule that paints a background or a colour carries
+ * !important and outranks what it has to outrank by specificity alone:
+ * `*:not(.table):not(.alert):not(.card):not(.nav-tabs)` of style.css (0,4,0),
+ * which paints every background the page colour, and the `.btn-outline-secondary`
+ * rules of the final sheet (0,1,0 and 0,2,0 on hover).
+ */
+
+/* A filter that is on reads as filled (T-220). Bootstrap's btn-secondary and
+   btn-outline-secondary both end up the page colour under the blanket rules,
+   so the active button looked the same as the idle one. */
+html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active,
+html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"] {
+    background: #a37fff !important;
+    background-color: #a37fff !important;
+    border-color: #a37fff !important;
+    color: #0f172a !important;
+}
+
+html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active:hover,
+html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]:hover {
+    background: #b9a3ff !important;
+    background-color: #b9a3ff !important;
+    border-color: #b9a3ff !important;
+    color: #0f172a !important;
+}
+
+/* The keyboard focus, on either state. */
+html body #videos-state-toolbar .btn.wt-video-toggle:focus-visible {
+    outline: 2px solid #a37fff !important;
+    outline-offset: 2px !important;
+}
+
+/* The NUEVO count: a line of its own under the buttons, never broken between
+   them, in the accent colour while there is something to count (T-220). */
+html body #videos-state-toolbar #wt-video-counts {
+    white-space: nowrap;
+}
+
+html body #videos-state-toolbar #wt-video-counts.wt-video-has-new {
+    color: #a37fff !important;
+    font-weight: 600;
+}
+
+/* The count line. Its verb and its number are spans, so that video_state.js can
+   rewrite them to what it left visible; the blanket rule of style.css would paint
+   each of them the page colour inside the green alert, and recolour their text. */
+html body #videos-count-line span {
+    background: transparent !important;
+    background-color: transparent !important;
+    color: inherit !important;
+}
+
+/* The notice for a page the seen / watch-later filters left empty (T-220). */
+html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice {
+    background: var(--wt-surface-raised, #1f2a3d) !important;
+    background-color: var(--wt-surface-raised, #1f2a3d) !important;
+    border: 1px solid #a37fff !important;
+    border-radius: 8px;
+    box-shadow: none !important;
+    color: var(--wt-text, #f8fafc) !important;
+    padding: 10px 12px;
+    margin-top: 8px;
+}

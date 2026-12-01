@@ -50,10 +50,11 @@ def no_channels(monkeypatch: pytest.MonkeyPatch):
 def test_empty_state_names_the_real_etl(no_channels):
     joined = " ".join(_texts(no_channels))
 
-    assert "No video data found" in joined
+    assert "No hay datos de vídeos" in joined
     assert tab._YOUTUBE_ETL_SCRIPT in joined  # src/etl/goldigging/goldigging_youtube_posts.py
     assert f"uv run python {tab._YOUTUBE_ETL_SCRIPT}" in joined  # how to run it by hand
     assert tab._YOUTUBE_OUTPUT_PATH in joined
+    assert "--topics <tema>" in joined  # the option the ETL takes to fetch one theme
     assert "youtube_shorts" not in joined  # the ETL it used to recommend is gone
 
 
@@ -61,7 +62,7 @@ def test_empty_state_says_the_orchestrator_runs_it_every_cycle(no_channels):
     joined = " ".join(_texts(no_channels))
 
     assert tab._ORCHESTRATOR_SCRIPT in joined
-    assert "every ETL cycle" in joined
+    assert "en cada ciclo de ETL" in joined
     assert tab._YOUTUBE_ETL_LOG in joined  # where a failed run leaves its trace
 
 

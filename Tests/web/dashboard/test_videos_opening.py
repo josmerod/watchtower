@@ -11,12 +11,17 @@ Three guards, in the order in which they matter:
 - should the controller be asked anyway (its outputs landing, buttons just inserted, a filter losing its value as it
   mounts), it answers nothing.
 
+The tab opens on the main themes (T-138, T-174), the keys of ``channels.json`` under ``aa-``, and on the filters the
+browser saved in a cookie: the page is the one the controller would paint, so the request that renders the tab is still
+the only one, saved filters or not.
+
 The controller is called the way the browser calls it, POST /_dash-update-component on a Dash app through Flask's test
 client, so what ``dash.ctx`` holds is Dash's own and not a mock (same harness as test_inserted_buttons.py). Fixtures
 only: the frames are hand-built and swapped into the module-level VideoManager, and the theme keys come from a pinned
 table; nothing under ``data/`` is read or written and no network is touched.
 """
 
+import base64
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -36,14 +41,20 @@ CONTAINER, PAGER, PAGE = "videos-container", "videos-pagination", "videos-page"
 CONTROLLER = f"{CONTAINER}.children"
 NEXT = {"dir": "next", "type": "videos-page-btn"}
 PREV = {"dir": "prev", "type": "videos-page-btn"}
-THEME_KEY = "aa-gen-ai"  # a key of channels.json: the name of the directory its ETL writes
+MAIN_THEME, OTHER_MAIN_THEME = "aa-gen-ai", "aa-dev"  # keys of channels.json: the names of the directories the ETL writes
+DAILY_THEME = "zz-python"
+LEGACY = "MatthewBerman"  # a directory that is no theme: what the per-channel layout used to write
+TOPICS = {MAIN_THEME: {"description": "Generative AI", "channels": []}, OTHER_MAIN_THEME: {"description": "Dev", "channels": []}, DAILY_THEME: {"description": "Python", "channels": []}}
 THEME_VIDEOS = 20
-CHANNEL_VIDEOS = 60  # with the theme's: two pages of 48, so the pager is on screen from the start
-TOTAL_VIDEOS = CHANNEL_VIDEOS + THEME_VIDEOS
-MARKED = 5  # videos of the channel whose title says "kubernetes"
+DEV_VIDEOS = 60  # with the theme's: 80, two pages of 48, so the pager is on screen from the start
+MAIN_VIDEOS = THEME_VIDEOS + DEV_VIDEOS
+DAILY_VIDEOS = 10
+LEGACY_VIDEOS = 60
+FEED_VIDEOS = MAIN_VIDEOS + DAILY_VIDEOS + LEGACY_VIDEOS
+MARKED = 5  # videos of aa-dev whose title says "kubernetes"
 
 # What the controller reads when the tab has just landed.
-START = {CHANNEL: "all", THEME: "all", SEARCH: None, DATE: "all", SORT: "date_desc", PAGE_SIZE: 48, "refresh": 0, "clicks": (None, None), "page": 1}
+START = {CHANNEL: "all", THEME: "main", SEARCH: None, DATE: "all", SORT: "date_desc", PAGE_SIZE: 48, "refresh": 0, "clicks": (None, None), "page": 1}
 
 
 def _days_ago(n: int) -> str:
@@ -51,15 +62,18 @@ def _days_ago(n: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d")
 
 
-def _frame(prefix: str, count: int, marked: int = 0) -> pd.DataFrame:
-    """A channel DataFrame the same way VideoManager.load_data builds it; the first ``marked`` titles say kubernetes."""
+def _frame(prefix: str, count: int, marked: int = 0, age: int = 0) -> pd.DataFrame:
+    """A channel DataFrame the same way VideoManager.load_data builds it; the first ``marked`` titles say kubernetes.
+
+    ``age`` days are added to every date, so one directory's videos can be older than another's.
+    """
     rows = [
         {
             "title": f"kubernetes {prefix} video {n}" if n < marked else f"{prefix} video {n}",
             "url": f"https://www.youtube.com/watch?v={prefix[0]}{n:010d}",  # an 11-character video id, as the card reads them
             "thumbnail": "",
-            "channel": "fixture",
-            "published_at": _days_ago(n + 1),
+            "channel": f"{prefix.title()} Channel",
+            "published_at": _days_ago(n + 1 + age),
             "description": "",
             "views": 10,
             "length": 120,
@@ -71,13 +85,16 @@ def _frame(prefix: str, count: int, marked: int = 0) -> pd.DataFrame:
     return frame
 
 
+def _videos() -> dict:
+    return {MAIN_THEME: _frame("gen", THEME_VIDEOS, age=200), OTHER_MAIN_THEME: _frame("dev", DEV_VIDEOS, MARKED), DAILY_THEME: _frame("py", DAILY_VIDEOS, age=200), LEGACY: _frame("mb", LEGACY_VIDEOS, MARKED, age=100)}
+
+
 @pytest.fixture
 def videos(monkeypatch) -> dash.Dash:
-    """A Dash app with the Videos callbacks over in-memory videos, and one theme key standing in for channels.json."""
-    monkeypatch.setattr(tab.video_manager, "video_data", {"MatthewBerman": _frame("mb", CHANNEL_VIDEOS, MARKED), THEME_KEY: _frame("gen", THEME_VIDEOS)})
+    """A Dash app with the Videos callbacks over in-memory videos, and three theme keys standing in for channels.json."""
+    monkeypatch.setattr(tab.video_manager, "video_data", _videos())
     monkeypatch.setattr(tab.video_manager, "ensure_loaded", lambda force_refresh=False: None)
-    topics = {THEME_KEY: {"description": "Generative AI", "channels": []}}
-    monkeypatch.setattr(channel_topics, "load_channel_topics", lambda: topics)
+    monkeypatch.setattr(channel_topics, "load_channel_topics", lambda: TOPICS)
     # The helper caches the file per process: drop the cache before and after
     channel_topics._read_topics.cache_clear()
     app = dash.Dash("test-videos-opening", external_stylesheets=[dbc.themes.BOOTSTRAP])
@@ -137,12 +154,21 @@ def _call(app, changed, **values) -> dict:
 
 
 def _walk(node):
+    """Every node of a component tree, as components or as the plain dictionaries they travel as; a list of them is walked through."""
+    if isinstance(node, (list, tuple)):
+        for child in node:
+            yield from _walk(child)
+        return
     yield node
-    children = getattr(node, "children", None)
+    children = node.get("props", {}).get("children") if isinstance(node, dict) else getattr(node, "children", None)
     if children is None:
         return
-    for child in children if isinstance(children, (list, tuple)) else [children]:
-        yield from _walk(child)
+    yield from _walk(children)
+
+
+def _prop(node, name: str):
+    """A component's prop, from the component or from the plain dictionary it travels as."""
+    return node.get("props", {}).get(name) if isinstance(node, dict) else getattr(node, name, None)
 
 
 def _plain(value):
@@ -157,23 +183,33 @@ def _plain(value):
 
 
 def _texts(value) -> list[str]:
-    """Every text the tree shows: a component's own string, or a piece of one in a list."""
+    """Every text the tree shows: a component's own string or number (the count line's number is a span of its own), or a piece of one in a list."""
     if isinstance(value, str):
         return [value]
-    if isinstance(value, list):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [str(value)]
+    if isinstance(value, (list, tuple)):
         return [text for item in value for text in _texts(item)]
     if isinstance(value, dict):
         return _texts(value.get("props", {}).get("children"))
+    if hasattr(value, "children"):
+        return _texts(value.children)  # a component not yet serialized
     return []
 
 
 def _flat(value) -> str:
-    return " ".join(_texts(value))
+    """Every text the tree shows, in one line: a piece's own spacing is not what a test is about."""
+    return " ".join(" ".join(_texts(value)).split())
 
 
 def _cards(value) -> int:
     """Video cards on a page: each carries exactly one ``data-video-hash``."""
     return json.dumps(_plain(value)).count('"data-video-hash"')
+
+
+def _titles(page) -> list[str]:
+    """The titles of the cards on a page, in the order the page shows them."""
+    return [_texts(_prop(node, "children"))[0] for node in _walk(page) if _prop(node, "className") == "card-title"]
 
 
 def _dropdowns(layout) -> dict:
@@ -204,6 +240,14 @@ def _requests_to_open(app, layout) -> list[str]:
     return requests
 
 
+def _render_in_a_request(cookie: str | None = None):
+    """The tab as the callback of app.py renders it: inside a request, which may carry the cookie of the saved filters."""
+    app = dash.Dash("test-videos-request")
+    headers = {"Cookie": f"{tab._FILTERS_COOKIE}={cookie}"} if cookie is not None else {}
+    with app.server.test_request_context("/", headers=headers):
+        return tab.render_videos_tab()
+
+
 # --- One opening, one request ---
 
 
@@ -220,12 +264,33 @@ def test_each_filter_starts_on_an_option_it_offers(videos, dropdown_id):
     assert dropdown.value in offered
 
 
-def test_the_theme_filter_starts_on_every_theme_not_on_one_of_them(videos):
-    """The first option is the whole feed: a tab that opened on a theme would hide most of its videos."""
+def test_the_tab_opens_on_the_main_themes(videos):
+    """The first option is the main themes, and the tab starts there: the feed of every theme is the second option (T-138, T-174)."""
     theme = _dropdowns(tab.render_videos_tab())[THEME]
 
-    assert [option["value"] for option in theme.options] == ["all", THEME_KEY]
-    assert theme.value == "all"
+    assert [option["value"] for option in theme.options] == ["main", "all", *sorted((MAIN_THEME, OTHER_MAIN_THEME, DAILY_THEME))]
+    assert [option["label"] for option in theme.options[:2]] == ["Temas principales", "Todos los temas"]
+    assert theme.value == "main"
+
+
+def test_the_opening_page_shows_the_main_themes_alone(videos):
+    """What counts videos counts what is on screen: the page holds the two main themes and nothing of the other two."""
+    page = _on_screen(CONTAINER)
+
+    assert _cards(page) == 48
+    assert {title.split(" video")[0].removeprefix("kubernetes ") for title in _titles(page)} == {"dev"}  # the 48 newest of the 80 are aa-dev's
+    assert "📺 Se muestran 48 de 80 vídeos de los temas principales" in _flat(page)
+    assert "Página 1 de 2 · 80 vídeos" in _flat(_on_screen(PAGER))
+    assert _on_screen(PAGER) is not None
+
+
+def test_the_whole_feed_is_a_choice_that_shows_every_directory(videos):
+    """``Todos los temas`` is a real option: chosen, it repaints with the daily theme and the directory that is no theme."""
+    answered = _call(videos, [f"{THEME}.value"], **{THEME: "all"})
+
+    assert _cards(answered[CONTAINER]["children"]) == 48
+    assert f"📺 Se muestran 48 de {FEED_VIDEOS} vídeos de todos los temas" in _flat(answered[CONTAINER]["children"])
+    assert f"Página 1 de 4 · {FEED_VIDEOS} vídeos" in _flat(answered[PAGER]["children"])
 
 
 def test_the_layout_already_shows_what_the_controller_paints_for_the_start(videos):
@@ -238,17 +303,17 @@ def test_the_layout_already_shows_what_the_controller_paints_for_the_start(video
     assert answered[PAGE]["data"] == _on_screen(PAGE) == 1
     # Compared above is the opening page, not an empty notice: the fixtures fill it and the pager.
     assert _cards(answered[CONTAINER]["children"]) == 48
-    assert "📺 Showing 48 of 80 videos from all channels" in _flat(answered[CONTAINER]["children"])
-    assert "Page 1 of 2 · 80 videos" in _flat(answered[PAGER]["children"])
+    assert "📺 Se muestran 48 de 80 vídeos de los temas principales" in _flat(answered[CONTAINER]["children"])
+    assert "Página 1 de 2 · 80 vídeos" in _flat(answered[PAGER]["children"])
 
 
 def test_the_pager_is_on_screen_from_the_start_only_when_there_is_a_second_page(videos, monkeypatch):
-    assert "Page 1 of 2 · 80 videos" in _flat(_on_screen(PAGER))
+    assert "Página 1 de 2 · 80 vídeos" in _flat(_on_screen(PAGER))
 
-    monkeypatch.setattr(tab.video_manager, "video_data", {"MatthewBerman": _frame("mb", 7)})
+    monkeypatch.setattr(tab.video_manager, "video_data", {OTHER_MAIN_THEME: _frame("dev", 7)})
 
     assert _on_screen(PAGER) is None
-    assert _cards(_on_screen(CONTAINER)) == 7  # the info line is a text, so it counts no card
+    assert _cards(_on_screen(CONTAINER)) == 7  # the count line is a text, so it counts no card
 
 
 # --- Should the controller be asked anyway ---
@@ -279,18 +344,26 @@ def test_the_refresh_button_mounting_paints_nothing_either(videos):
 
 
 def test_choosing_a_theme_repaints(videos):
-    answered = _call(videos, [f"{THEME}.value"], **{THEME: THEME_KEY})
+    answered = _call(videos, [f"{THEME}.value"], **{THEME: MAIN_THEME})
 
     assert set(answered) == {CONTAINER, PAGER, PAGE}
     assert answered[PAGER]["children"] is None  # one page: the pager goes, as an empty container rather than no write
     assert _cards(answered[CONTAINER]["children"]) == THEME_VIDEOS
-    assert f"📺 Showing {THEME_VIDEOS} of {THEME_VIDEOS} videos from all channels (tema 'Generative AI ({THEME_KEY})')" in _flat(answered[CONTAINER]["children"])
+    assert "📺 Se muestran 20 de 20 vídeos del tema «Generative AI (aa-gen-ai)»" in _flat(answered[CONTAINER]["children"])
     assert answered[PAGE]["data"] == 1
 
 
-def test_going_back_to_the_whole_feed_is_a_choice_and_repaints_it(videos):
-    """``all`` is a real option: choosing it after a theme repaints the page, it is not a reset."""
-    by_theme = _call(videos, [f"{THEME}.value"], **{THEME: THEME_KEY})
+def test_a_daily_theme_is_still_one_choice(videos):
+    """The themes that are not main keep their own option, named as before."""
+    answered = _call(videos, [f"{THEME}.value"], **{THEME: DAILY_THEME})
+
+    assert _cards(answered[CONTAINER]["children"]) == DAILY_VIDEOS
+    assert "📺 Se muestran 10 de 10 vídeos del tema «Python (zz-python)»" in _flat(answered[CONTAINER]["children"])
+
+
+def test_going_back_to_the_main_themes_is_a_choice_and_repaints_them(videos):
+    """``main`` is a real option: choosing it after a theme repaints the page, it is not a reset."""
+    by_theme = _call(videos, [f"{THEME}.value"], **{THEME: MAIN_THEME})
     assert _cards(by_theme[CONTAINER]["children"]) == THEME_VIDEOS
 
     back = _call(videos, [f"{THEME}.value"])
@@ -300,11 +373,11 @@ def test_going_back_to_the_whole_feed_is_a_choice_and_repaints_it(videos):
 
 
 def test_choosing_a_channel_and_a_page_size_repaint(videos):
-    answered = _call(videos, [f"{CHANNEL}.value"], **{CHANNEL: "MatthewBerman", PAGE_SIZE: 12})
+    answered = _call(videos, [f"{CHANNEL}.value"], **{CHANNEL: LEGACY, THEME: "all", PAGE_SIZE: 12})
 
     assert _cards(answered[CONTAINER]["children"]) == 12
-    assert "Showing 12 of 60 videos from 'MatthewBerman'" in _flat(answered[CONTAINER]["children"])
-    assert "Page 1 of 5 · 60 videos" in _flat(answered[PAGER]["children"])
+    assert "Se muestran 12 de 60 vídeos del canal «MatthewBerman»" in _flat(answered[CONTAINER]["children"])
+    assert "Página 1 de 5 · 60 vídeos" in _flat(answered[PAGER]["children"])
 
 
 @pytest.mark.parametrize("cleared", [None, ""], ids=["none", "empty"])
@@ -313,20 +386,27 @@ def test_typing_still_filters_and_clearing_the_box_restores_the_page(videos, cle
     filtered = _call(videos, [f"{SEARCH}.value"], **{SEARCH: "kubernetes"})
 
     assert _cards(filtered[CONTAINER]["children"]) == MARKED
-    assert f"Showing {MARKED} of {MARKED} videos from all channels (matching 'kubernetes')" in _flat(filtered[CONTAINER]["children"])
+    assert f"Se muestran {MARKED} de {MARKED} vídeos de los temas principales (que contienen «kubernetes»)" in _flat(filtered[CONTAINER]["children"])
 
     restored = _call(videos, [f"{SEARCH}.value"], **{SEARCH: cleared})
 
     assert _cards(restored[CONTAINER]["children"]) == 48
-    assert "Page 1 of 2 · 80 videos" in _flat(restored[PAGER]["children"])
+    assert "Página 1 de 2 · 80 vídeos" in _flat(restored[PAGER]["children"])
+
+
+def test_the_search_matches_the_channel_name_the_videos_carry(videos):
+    """A card names the channel YouTube reports, not the directory: the search finds a video by it."""
+    answered = _call(videos, [f"{SEARCH}.value"], **{SEARCH: "Gen Channel"})
+
+    assert _cards(answered[CONTAINER]["children"]) == THEME_VIDEOS
 
 
 def test_next_and_prev_still_move_through_the_pages(videos):
     second = _call(videos, [_key(NEXT, "n_clicks")], clicks=(None, 1))
 
     assert second[PAGE]["data"] == 2
-    assert _cards(second[CONTAINER]["children"]) == TOTAL_VIDEOS - 48
-    assert "Page 2 of 2 · 80 videos" in _flat(second[PAGER]["children"])
+    assert _cards(second[CONTAINER]["children"]) == MAIN_VIDEOS - 48
+    assert "Página 2 de 2 · 80 vídeos" in _flat(second[PAGER]["children"])
 
     first = _call(videos, [_key(PREV, "n_clicks")], clicks=(1, 1), page=2)
 
@@ -336,7 +416,7 @@ def test_next_and_prev_still_move_through_the_pages(videos):
 
 def test_the_refresh_button_still_reloads_the_videos_and_repaints(videos, monkeypatch):
     """A refresh bypasses the cache: frames swapped in after the first paint show up in the answer."""
-    source = {"MatthewBerman": _frame("mb", CHANNEL_VIDEOS), THEME_KEY: _frame("gen", THEME_VIDEOS)}
+    source = _videos()
 
     def load_data() -> None:
         tab.video_manager.video_data = dict(source)  # what the real loader does: read everything again, then replace
@@ -346,27 +426,91 @@ def test_the_refresh_button_still_reloads_the_videos_and_repaints(videos, monkey
     before = _call(videos, [f"{SEARCH}.value"], **{SEARCH: "fresh"})
     assert _cards(before[CONTAINER]["children"]) == 0
 
-    source["MatthewBerman"] = _frame("mb", CHANNEL_VIDEOS + 3)
+    source[OTHER_MAIN_THEME] = _frame("dev", DEV_VIDEOS + 3)
 
     without = _call(videos, [f"{SEARCH}.value"])  # a filter change keeps the frames loaded
-    assert "Showing 48 of 80 videos" in _flat(without[CONTAINER]["children"])
+    assert "Se muestran 48 de 80 vídeos" in _flat(without[CONTAINER]["children"])
     refreshed = _call(videos, [_key(REFRESH, "n_clicks")], refresh=1)
-    assert "Showing 48 of 83 videos" in _flat(refreshed[CONTAINER]["children"])
+    assert "Se muestran 48 de 83 vídeos" in _flat(refreshed[CONTAINER]["children"])
 
 
 def test_a_card_that_fails_to_build_does_not_take_the_page_down(videos, monkeypatch):
-    """The painter the layout and the controller share keeps its fallback card on every page, not only on the first."""
+    """The painter the layout and the controller share keeps its fallback card on every page, not only on first."""
     real_builder = tab.create_video_card
 
     def build(video):
-        if video["title"] == "mb video 30":  # on the first page: the newest 48 of the channel
+        if video["title"] == "dev video 30":  # on the first page: the newest 48 of the theme
             raise ValueError("broken record")
         return real_builder(video)
 
     monkeypatch.setattr(tab, "create_video_card", build)
 
-    page = _call(videos, [f"{CHANNEL}.value"], **{CHANNEL: "MatthewBerman"})[CONTAINER]["children"]
+    page = _call(videos, [f"{CHANNEL}.value"], **{CHANNEL: OTHER_MAIN_THEME})[CONTAINER]["children"]
 
     assert _cards(page) == 47  # the 47 sound cards of the page; the fallback is a card of another shape
-    assert _flat(page).count("Video Load Error") == 1 and "Failed to load: mb video 30" in _flat(page)
-    assert "Error loading videos" not in _flat(page)  # the whole page is not replaced by the error notice
+    assert _flat(page).count("No se pudo cargar el vídeo") == 1 and "Con este registro: dev video 30" in _flat(page)
+    assert "Error al cargar los vídeos" not in _flat(page)  # the whole page is not replaced by the error notice
+
+
+# --- The filters a browser saved are the ones it reopens on, at no extra request ---
+
+
+_COOKIE_KEYS = {CHANNEL: "channel", THEME: "theme", SEARCH: "search", DATE: "date", SORT: "sort", PAGE_SIZE: "per_page"}
+
+
+def _cookie(**controls) -> str:
+    """The cookie the page writes for the filters those controls hold: base64 of the JSON object, keyed by filter."""
+    filters = {**tab._DEFAULT_FILTERS, **{_COOKIE_KEYS[ident]: value for ident, value in controls.items()}}
+    return base64.b64encode(json.dumps(filters).encode("utf-8")).decode("ascii")
+
+
+@pytest.mark.parametrize(
+    "filters,dropdowns",
+    [
+        ({THEME: DAILY_THEME, PAGE_SIZE: 12}, {THEME: DAILY_THEME, PAGE_SIZE: 12}),
+        ({THEME: "all", CHANNEL: LEGACY, SEARCH: "kubernetes", DATE: "7", SORT: "most_viewed", PAGE_SIZE: 96}, {THEME: "all", CHANNEL: LEGACY, SEARCH: "kubernetes", DATE: "7", SORT: "most_viewed", PAGE_SIZE: 96}),
+    ],
+    ids=["a-daily-theme", "every-filter"],
+)
+def test_the_tab_reopens_on_the_filters_the_browser_saved(videos, filters, dropdowns):
+    """Every filter is back in its control, and the opening page is the one they select."""
+    with dash.Dash("test-videos-cookie").server.test_request_context("/", headers={"Cookie": f"{tab._FILTERS_COOKIE}={_cookie(**filters)}"}):
+        layout = tab.render_videos_tab()
+        controls = _dropdowns(layout)
+        (search,) = [node for node in _walk(layout) if getattr(node, "id", None) == SEARCH]
+        for ident, value in dropdowns.items():
+            assert (search if ident == SEARCH else controls[ident]).value == value, ident
+        assert _requests_to_open(videos, layout) == ["tab-content.children"]  # still one request
+        values = {**START, **filters}
+        answered = _call(videos, [_key(REFRESH, "n_clicks")], **values)  # what the controller paints for exactly those filters
+        assert _plain(answered[CONTAINER]["children"]) == _plain(_on_screen_in(layout, CONTAINER)), "the opening page is not the saved filters' page"
+
+
+def _on_screen_in(layout, ident: str):
+    (node,) = [node for node in _walk(layout) if getattr(node, "id", None) == ident]
+    return node.children
+
+
+def test_without_a_cookie_the_tab_opens_on_the_defaults(videos):
+    controls = _dropdowns(_render_in_a_request())
+
+    assert controls[THEME].value == "main" and controls[CHANNEL].value == "all" and controls[PAGE_SIZE].value == 48
+
+
+def test_a_search_that_matches_nothing_still_opens_on_it_and_says_so(videos):
+    layout = _render_in_a_request(_cookie(**{SEARCH: "nothing like this"}))
+
+    assert _cards(_on_screen_in(layout, CONTAINER)) == 0
+    assert "No hay vídeos que cumplan estos filtros." in _flat(_on_screen_in(layout, CONTAINER))
+
+
+def test_the_page_writes_the_filters_into_the_cookie_as_they_change(videos):
+    """One clientside callback reads the six filters and writes the cookie the layout reads; it starts nothing on its own."""
+    saver = next(cb for cb in videos._callback_list if cb["output"] == f"{tab._FILTERS_STORE}.data")
+
+    assert [f"{ident}.value" for ident in (CHANNEL, THEME, SEARCH, DATE, SORT, PAGE_SIZE)] == [f"{entry['id']}.{entry['property']}" for entry in saver["inputs"]]
+    assert saver["clientside_function"] is not None and saver["prevent_initial_call"] is True
+    # The function travels as an inline script that registers it under the name the callback list holds.
+    name = saver["clientside_function"]["function_name"]
+    source = next(script for script in videos._inline_scripts if name in script)
+    assert tab._FILTERS_COOKIE in source and "document.cookie" in source and "btoa(" in source

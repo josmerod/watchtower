@@ -123,15 +123,16 @@ def test_is_theme_channel_needs_the_key_not_a_prefix():
     assert _is_theme_channel("aa-unlisted-videos") is False
 
 
-def test_extract_theme_options_sorted_with_default_first():
+def test_extract_theme_options_main_first_then_the_whole_feed_then_themes_sorted():
+    """Two standing options, the main themes the tab opens on and the whole feed, then one per theme bucket by key (T-138, T-174)."""
     options = _extract_theme_options(["zz-python", "MatthewBerman", "aa-gen-ai", "aa-gen-ai"])
-    assert [o["value"] for o in options] == ["all", "aa-gen-ai", "zz-python"]
-    assert options[0]["label"] == "Todos los temas"
-    assert [o["label"] for o in options[1:]] == ["aa-gen-ai", "zz-python"]
+    assert [o["value"] for o in options] == ["main", "all", "aa-gen-ai", "zz-python"]
+    assert [o["label"] for o in options] == ["Temas principales", "Todos los temas", "aa-gen-ai", "zz-python"]
 
 
-def test_extract_theme_options_without_themes():
-    assert _extract_theme_options(["MatthewBerman", "TwoMinutePapers"]) == [{"label": "Todos los temas", "value": "all"}]
+@pytest.mark.parametrize("channels", [["MatthewBerman", "TwoMinutePapers"], [], ["zz-unlisted"]])
+def test_extract_theme_options_without_themes_keeps_the_two_standing_options(channels):
+    assert _extract_theme_options(channels) == [{"label": "Temas principales", "value": "main"}, {"label": "Todos los temas", "value": "all"}]
 
 
 def test_extract_theme_options_labels_a_theme_with_its_description(monkeypatch):
@@ -143,11 +144,7 @@ def test_extract_theme_options_labels_a_theme_with_its_description(monkeypatch):
     finally:
         channel_topics._read_topics.cache_clear()
 
-    assert options[1:] == [{"label": "Food Reviews (zz-food)", "value": "zz-food"}]
-
-
-def test_extract_theme_options_empty_input():
-    assert _extract_theme_options([]) == [{"label": "Todos los temas", "value": "all"}]
+    assert options[2:] == [{"label": "Food Reviews (zz-food)", "value": "zz-food"}]
 
 
 def test_channel_matches_theme():
@@ -155,6 +152,15 @@ def test_channel_matches_theme():
     assert _channel_matches_theme("aa-gen-ai-videos", "aa-gen-ai") is True  # variant dir folds in
     assert _channel_matches_theme("zz-python", "aa-gen-ai") is False
     assert _channel_matches_theme("MatthewBerman", "aa-gen-ai") is False
+
+
+def test_a_main_theme_directory_is_known_by_the_shared_rule(fixture_channels):
+    """``main`` holds the directories of the themes whose key is under ``aa-``, variant names included, and no other."""
+    assert tab._is_main_theme_channel("aa-gen-ai") is True
+    assert tab._is_main_theme_channel("aa-gen-ai-videos") is True
+    assert tab._is_main_theme_channel("zz-python") is False
+    assert tab._is_main_theme_channel("MatthewBerman") is False
+    assert tab._is_main_theme_channel("aa-unlisted") is False  # the prefix alone makes no theme
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +172,19 @@ def test_theme_filter_restricts_to_theme_bucket(fixture_channels):
     videos = tab.video_manager.get_videos(channel="all", theme_filter="aa-gen-ai")
     assert len(videos) == 3  # 2 from aa-gen-ai + 1 from the aa-gen-ai-videos variant dir
     assert {v["channel"] for v in videos} == {"aa-gen-ai", "aa-gen-ai-videos"}
+
+
+def test_main_theme_filter_holds_every_main_theme_and_nothing_else(fixture_channels):
+    """The opening view: the videos of the main themes, the daily theme and the directory that is no theme left out."""
+    videos = tab.video_manager.get_videos(channel="all", theme_filter="main")
+
+    assert {v["channel"] for v in videos} == {"aa-gen-ai", "aa-gen-ai-videos"}
+    assert len(videos) == 3
+
+
+def test_main_theme_filter_composes_with_the_channel_as_an_intersection(fixture_channels):
+    assert len(tab.video_manager.get_videos(channel="aa-gen-ai", theme_filter="main")) == 2
+    assert tab.video_manager.get_videos(channel="zz-python", theme_filter="main") == []
 
 
 def test_theme_filter_other_bucket(fixture_channels):
@@ -209,10 +228,10 @@ def test_render_videos_tab_includes_theme_dropdown(fixture_channels):
     dropdowns = _by_id(layout, "videos-theme-dropdown")
     assert len(dropdowns) == 1
     dropdown = dropdowns[0]
-    assert dropdown.value == "all"
+    assert dropdown.value == "main"  # the tab opens on the main themes
     assert dropdown.clearable is False
-    assert [o["value"] for o in dropdown.options] == ["all", "aa-gen-ai", "zz-python"]
-    assert dropdown.options[0]["label"] == "Todos los temas"
+    assert [o["value"] for o in dropdown.options] == ["main", "all", "aa-gen-ai", "zz-python"]
+    assert [o["label"] for o in dropdown.options[:2]] == ["Temas principales", "Todos los temas"]
 
 
 def test_theme_dropdown_wired_into_combined_controller(fixture_channels):

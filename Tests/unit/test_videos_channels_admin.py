@@ -110,7 +110,8 @@ def test_render_videos_tab_shows_channels_section(fixture_channels):
     assert len(collapse) == 1 and collapse[0].is_open is False
     # Counts and dates from the fixture appear inside the summary table
     assert "MatthewBerman" in texts
-    assert "aa-gen-ai" in texts
+    assert "Generative AI (aa-gen-ai)" in texts  # a theme reads as what it is about, never as its bare key (T-138)
+    assert "aa-gen-ai" not in texts
     assert "2026-08-27" in texts
     assert "tema" in texts and "canal" in texts  # type badges
     assert "6 vídeos" in " ".join(texts)  # header total: 3 + 3

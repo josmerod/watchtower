@@ -8,10 +8,15 @@ the YouTube channels that belong to it::
 ``goldigging_youtube_posts.py`` takes every key as a topic and writes one
 directory per key, ``data/youtube/<key>/youtube_videos.json``. A theme is
 therefore a key of this file, whatever its prefix: ``aa-``, ``z-``, ``zz-`` and
-``zzz-`` only order the keys, and no code reads them. The Videos tab asks
-``is_theme`` which directories under ``data/youtube/`` are themes and reads
-each one's ``theme_description`` for its dropdown, so the tab and the ETL
+``zzz-`` only order the keys, and a theme is a theme without them. The Videos
+tab asks ``is_theme`` which directories under ``data/youtube/`` are themes and
+reads each one's ``theme_description`` for its dropdown, so the tab and the ETL
 cannot disagree about it.
+
+One prefix does mean something: a key under ``aa-`` is a *main theme*
+(``is_main_theme``). The ETL fetches those on every run and the others once a
+day, and the Videos tab opens on them. The rule lives here for the same reason:
+one definition that both read.
 """
 
 import json
@@ -23,6 +28,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 CHANNELS_JSON = Path(__file__).with_name("channels.json")
+
+#: The prefix of the main themes: fetched by the ETL on every run, and what the Videos tab opens on.
+MAIN_THEME_PREFIX = "aa-"
 
 
 def load_channel_topics() -> dict[str, Any]:
@@ -70,6 +78,21 @@ def theme_names() -> frozenset[str]:
 def is_theme(name: str) -> bool:
     """Whether ``name`` is a theme: a key of ``channels.json``, so a directory the ETL writes."""
     return name in theme_names()
+
+
+def is_main_theme(name: str) -> bool:
+    """Whether ``name`` is a main theme: a theme whose key starts with ``MAIN_THEME_PREFIX``.
+
+    The ETL fetches a main theme on every run and any other theme once a day; the Videos tab opens on the main themes
+    alone, which is why the two read the rule from here rather than each writing its own.
+
+    Args:
+        name: A theme key.
+
+    Returns:
+        True for a listed key under the prefix, False for any other name (listed or not).
+    """
+    return name.startswith(MAIN_THEME_PREFIX) and is_theme(name)
 
 
 def theme_description(name: str) -> str:
