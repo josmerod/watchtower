@@ -3,8 +3,8 @@
 GVA Oberta (https://gvaoberta.gva.es) publishes ONE kind: subsidies **granted** by the Generalitat
 (concessions since 2015 for legal persons, since 2016 for individuals), fed by the Intervención
 General. Each grant carries its concession date, beneficiary (CIF, or NIF masked as ``***4567**``),
-granted and paid amount, granting body and call. It publishes no open calls: the GVA calls an
-applicant can answer are in BDNS, read by the state-wide ETL.
+granted and paid amount, granting body and call. It publishes no open calls: the Generalitat's calls
+are in BDNS under ``tipoAdministracion=A`` (every region together), which no ETL of this package reads.
 
 Reading pattern — one request per run. The search page's CSV export returns the whole window with 25
 columns (more than the 18 its help documents), so no pagination is needed::
