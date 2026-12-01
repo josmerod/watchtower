@@ -42,16 +42,16 @@ class BaseRepository(ABC, Generic[T]):
 
 ## Usage in the dashboard
 
-Seven dashboard components under `src/web/dashboard/components/` use the pattern, with ten subclasses between them:
+Seven dashboard components under `src/web/dashboard/components/` use the pattern, with seven direct subclasses of `BaseRepository` between them; `cinema_tab.py` derives two more from its own:
 
 | Component | Subclass of `BaseRepository` | Data |
 | :-- | :-- | :-- |
-| `cinema_tab.py` | `CinemaSessionsRepository`, `CinemaStatusRepository` | Cinema sessions (one record per screening) and the status of the last run |
+| `cinema_tab.py` | `CinemaFileRepository`, with `CinemaSessionsRepository` and `CinemaStatusRepository` derived from it | Cinema sessions (one record per screening) and the status of the last run |
 | `fourchan_tab.py` | `FourChanRepository` | 4chan generals |
 | `games_tab.py` | `GamesRepository` | Game deals, bundles and itch.io trending |
 | `knowledge_garden_tab.py` | `KnowledgeGardenRepository` | One instance per configured source |
 | `shortcuts_tab.py` | `ShortcutsRepository` | Predefined and custom shortcuts |
-| `spanish_public_aid_tab.py` | `SpanishAidRepository`, `SpanishAidStatsRepository`, `BdnsConvocatoriasRepository` | Aid items, aid statistics and BDNS convocatorias |
+| `spanish_public_aid_tab.py` | `AidRecordsRepository` | The records of each aid portal file: one instance per entry of `AID_FILES` |
 | `valencia_events_new_tab.py` | `ValenciaEventsNewRepository` | Valencia events |
 
 This is the Valencia events repository, shortened, from `valencia_events_new_tab.py`:
@@ -94,7 +94,7 @@ def load_valencia_events() -> list[dict[str, Any]]:
 
 Two components go one step further:
 
-- `knowledge_garden_tab.py` creates one `KnowledgeGardenRepository` for each source in `KNOWLEDGE_SOURCES_CONFIG` (14 instances today), and `_load_all_knowledge_data()` calls `get()` on every one of them.
+- `knowledge_garden_tab.py` creates one `KnowledgeGardenRepository` for each source in `KNOWLEDGE_SOURCES_CONFIG` (21 instances today), and `_load_all_knowledge_data()` calls `get()` on every one of them.
 - `spanish_public_aid_tab.py` passes `force_refresh=True` when its refresh button triggers the table callback, and `shortcuts_tab.py` calls `clear_cache()` on its custom-shortcuts repository after saving the user's edits.
 
 ## Adding a repository to a component

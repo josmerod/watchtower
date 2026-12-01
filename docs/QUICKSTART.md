@@ -38,10 +38,10 @@ uv run playwright install
 ### 2. Configure (Optional)
 
 ```bash
-# Copy example environment file (if exists)
+# Copy the example environment file
 cp .env.example .env
 
-# Edit .env with your API keys (optional for basic usage)
+# Edit .env with your API keys (all optional: nothing in it is required for a keyless run)
 # nano .env
 ```
 
@@ -65,6 +65,15 @@ uv run python src/etl/games/games_get_deals.py
 uv run python run_watchtower_dashboard.py
 
 # Open browser to: http://localhost:7780
+```
+
+### 5. Start the API (Optional)
+
+```bash
+# Start the read-only API
+uv run uvicorn src.api.main:app --port 45714
+
+# Open browser to: http://localhost:45714/docs (interactive documentation); /health and /api/v1/* answer there too
 ```
 
 ## What's Next?
@@ -112,7 +121,7 @@ Edit `src/etl/news/` to add or remove news sources.
 
 ### 2. Set Up Scheduling
 
-In production the container's scheduler (`deployment/etl_scheduler.py`) runs all ETLs on start and then every 2 hours. Locally, schedule `./run_all_etl.sh` with cron or Task Scheduler.
+In production the container's scheduler (`deployment/etl_scheduler.py`) runs all ETLs on start and then every 2 hours (`WATCHTOWER_ETL_INTERVAL`, in seconds; 7200 when unset). Locally, schedule `./run_all_etl.sh` with cron or Task Scheduler.
 
 ### 3. Configure Watchers
 

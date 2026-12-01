@@ -9,7 +9,7 @@ Python 3.10+ with UV. Data persists as timestamped JSON under `data/` (gitignore
 | :-- | :-- |
 | [Quickstart](QUICKSTART.md) | Install and run in 10 minutes |
 | [FAQ](FAQ.md) | Frequently asked questions |
-| [Contributing](CONTRIBUTING.md) | How to contribute |
+| [Contributing](CONTRIBUTING.md) | How to contribute; pull requests follow the template in `.github/pull_request_template.md` |
 | [Architecture Overview](technical/ARCHITECTURE_OVERVIEW.md) | System architecture (3 layers) |
 | [CODEBASE_SUMMARY.md](../CODEBASE_SUMMARY.md) | What the platform is made of: layers, entry points, deployment |
 | [PRD.md](PRD.md) | Product requirements |
@@ -37,6 +37,12 @@ Python 3.10+ with UV. Data persists as timestamped JSON under `data/` (gitignore
 | [Repository Pattern](REPOSITORY_PATTERN.md) | Data repositories |
 | [Data Models](data-models-main.md) | Pydantic model reference |
 
+## Dashboard tab specifications
+
+| Doc | What it covers |
+| :-- | :-- |
+| [tab-specs/](tab-specs/00-INDICE.md) | Improvement specifications per dashboard tab, in Spanish; each describes August 2026 and carries its dated updates on top |
+
 ## Source research
 
 | Doc | Topic |
@@ -52,6 +58,9 @@ Python 3.10+ with UV. Data persists as timestamped JSON under `data/` (gitignore
 | [AGENTS.md](../AGENTS.md) | AI-agent workspace instructions |
 | [CODEBASE_SUMMARY](../CODEBASE_SUMMARY.md) | Map of the codebase as it is today |
 | [API_DOCS](../API_DOCS.md) | REST API reference |
+| [LICENSE](../LICENSE) | The MIT License |
+| [Code of Conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant, version 2.1 |
+| [Agent skills](../.agents/skills/) | The procedures agents follow: `etl-pipeline`, `dashboard-tab`, `unraid-deploy`, `task-board` |
 
 ## Archive
 

@@ -2,9 +2,11 @@
 
 This guide provides comprehensive instructions for developing new ETL processes in the Watchtower platform.
 
+Two styles coexist under `src/etl/`: scripts that inherit `BaseETL`, and plain modules with a `main()` that fetch, transform and write JSON (the majority; `src/etl/news/news_get_changelog.py` is the example `AGENTS.md` points at). This guide covers the `BaseETL` style. The `etl-pipeline` skill (`.agents/skills/etl-pipeline/SKILL.md`) is the short procedure for either, and where this guide and it differ the skill wins.
+
 ## BaseETL Framework Overview
 
-The `BaseETL` class (`src/etl/base.py`) provides a robust foundation for all data processing pipelines. It implements the Template Method pattern with built-in features for metrics, checkpointing, error handling, and data validation.
+The `BaseETL` class (`src/etl/base.py`) provides a robust foundation for data processing pipelines. It implements the Template Method pattern with built-in features for metrics, checkpointing, error handling, and data validation.
 
 ### Core Features
 
@@ -12,7 +14,7 @@ The `BaseETL` class (`src/etl/base.py`) provides a robust foundation for all dat
 - **Metrics Collection**: Automatic performance tracking and success rate calculation
 - **Checkpointing System**: Resumable operations for long-running processes
 - **Retry Mechanisms**: Exponential backoff for handling transient failures
-- **Batch Processing**: Memory-efficient processing of large datasets
+- **Batch Helper**: A `batch_size` and `process_in_batches`, which applies a function slice by slice
 - **Data Validation**: Pydantic model validation with detailed error reporting
 - **Error Handling**: Custom exception hierarchy with contextual information
 
@@ -49,7 +51,8 @@ class MyCustomETL(BaseETL[dict[str, Any], MyDomainModel]):
             max_retries=3,
             retry_delay=5
         )
-        self.api_key = self.settings.my_custom_api.api_key
+        # A public endpoint needs no key: a new source has none unless the maintainer opts in (AGENTS.md).
+        # Step 3 shows the opt-in, and only then does `self.settings` hold a key for it.
 
     def extract(self) -> list[dict[str, Any]]:
         """Extract data from the external API."""
@@ -58,7 +61,6 @@ class MyCustomETL(BaseETL[dict[str, Any], MyDomainModel]):
         # API request with proper error handling
         response = requests.get(
             "https://api.example.com/data",
-            headers={"Authorization": f"Bearer {self.api_key}"},
             timeout=30
         )
         response.raise_for_status()
@@ -167,6 +169,14 @@ ETL_SCRIPTS = [
 ]
 ```
 
+Registration is half of it. The dashboard and the API load data by exact path, so an output nothing reads is an invisible source. In the same change:
+
+1. Wire a consumer: the tab's source list, `NEWS_SOURCES_CONFIG` in `src/services/data_loader.py`, or an API endpoint.
+2. Add the output to `SOURCE_FILES` in `src/watchers/data_freshness_watcher.py`, or the freshness watcher will never report it stale.
+3. Add a test under `Tests/etl/` (see [Testing ETL Processes](#testing-etl-processes)).
+
+The `etl-pipeline` skill (`.agents/skills/etl-pipeline/SKILL.md`) is the short procedure. It comes with a script that runs an ETL against a temporary project root, so that nothing lands in the checkout's `data/`. This guide is the background; where the two differ, the skill wins.
+
 ### Step 2: Create Data Models
 
 Define Pydantic models for your data:
@@ -196,9 +206,9 @@ class MyDomainModel(TimestampedModel):
         }
 ```
 
-### Step 3: Configuration Setup
+### Step 3: Configuration Setup (Only With an Opted-in Key)
 
-Add configuration settings if needed:
+A keyless source needs no setting: the ETL of Step 1 runs as it is. A new data source needs no API key unless the maintainer opts in (`AGENTS.md`); RSS feeds and public endpoints come first. When a source truly cannot work without one and the opt-in is given, give the key a field in the component model it belongs to (a new component is a new model), with a default of `None` so that everything else keeps running keyless:
 
 ```python
 # src/config/models.py (add to existing file)
@@ -210,11 +220,6 @@ class MyCustomAPIConfig(BaseModel):
         default="https://api.example.com",
         description="Base URL for the API"
     )
-    timeout: int = Field(default=30, ge=5, le=300, description="Request timeout")
-    rate_limit: float = Field(
-        default=1.0, ge=0.1, le=10.0,
-        description="Requests per second limit"
-    )
 ```
 
 ### Step 4: Add to Main Settings
@@ -223,6 +228,8 @@ class MyCustomAPIConfig(BaseModel):
 # src/config/settings.py (add to Settings class)
 my_custom_api: MyCustomAPIConfig = Field(default_factory=MyCustomAPIConfig)
 ```
+
+The ETL then reads it as `self.settings.my_custom_api.api_key`, the variable is `WATCHTOWER_MY_CUSTOM_API__API_KEY`, and the container receives it only once its name is on `CONTAINER_ENV_KEYS` in `deployment/deploy.py`. The [Configuration Guide](CONFIGURATION_GUIDE.md#adding-a-setting) has the six steps.
 
 ## Advanced ETL Patterns
 
@@ -358,11 +365,19 @@ class RobustETL(BaseETL[dict[str, Any], MyDomainModel]):
 
 ### Unit Testing
 
+A `BaseETL` builds every path it writes from the cached settings singleton: its data directory, the circuit-breaker state, the checkpoints, the run summaries and the aggregated metrics. A test that constructs one sends all of that to `tmp_path` first, or it writes into the checkout's `data/` and `Tests/conftest.py` fails the session.
+
 ```python
 # Tests/etl/test_my_custom_etl.py
 import pytest
 from unittest.mock import Mock, patch
+from src.config.settings import get_settings
 from src.etl.my_domain.my_custom_etl import MyCustomETL
+
+@pytest.fixture(autouse=True)
+def _isolated_data_root(tmp_path, monkeypatch):
+    """Send every write of a BaseETL to tmp_path."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
 
 class TestMyCustomETL:
     """Test suite for MyCustomETL."""
@@ -424,29 +439,26 @@ class TestMyCustomETL:
 ### Integration Testing
 
 ```python
-# Tests/integration/test_my_custom_etl_integration.py
-import pytest
-import tempfile
+# Tests/etl/test_my_custom_etl_integration.py
 import json
+import pytest
 from pathlib import Path
 from unittest.mock import patch
 
+from src.config.settings import get_settings
 from src.etl.my_domain.my_custom_etl import MyCustomETL
+
+@pytest.fixture(autouse=True)
+def _isolated_data_root(tmp_path, monkeypatch):
+    """Send every write of a BaseETL to tmp_path: the ETL's output_dir is already under it."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
 
 class TestMyCustomETLIntegration:
     """Integration tests for complete ETL workflow."""
 
-    @pytest.fixture
-    def temp_output_dir(self):
-        """Create temporary output directory."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            yield Path(tmpdir)
-
-    def test_full_etl_workflow(self, temp_output_dir):
+    def test_full_etl_workflow(self):
         """Test complete ETL workflow from extract to load."""
-        # Create ETL with temporary output directory
         etl = MyCustomETL()
-        etl.output_dir = temp_output_dir
 
         # Mock external dependencies if needed
         with patch.object(etl, 'extract') as mock_extract:
@@ -462,11 +474,12 @@ class TestMyCustomETLIntegration:
             assert metrics.records_loaded == 1
             assert metrics.is_successful
 
-            # Verify output files exist
-            assert (temp_output_dir / "my_custom_data_latest.json").exists()
+            # Verify output files exist, under the isolated root
+            assert etl.output_dir.is_relative_to(Path(etl.settings.project_root))
+            assert (etl.output_dir / "my_custom_data_latest.json").exists()
 
             # Verify output content
-            with open(temp_output_dir / "my_custom_data_latest.json") as f:
+            with open(etl.output_dir / "my_custom_data_latest.json") as f:
                 data = json.load(f)
                 assert len(data) == 1
                 assert data[0]['title'] == 'Test'
