@@ -252,7 +252,7 @@ def test_clear_button_empties_the_search_box(patched_data):
 
 # --- The tab's words are Spanish (T-248) ---
 SPANISH_BAR = [
-    "🔥 Tendencias de HF",
+    "🔥 HF Trending",  # the source's own name, which the glossary keeps like Hacker News or LiveBench
     "Todos los artículos",
     "Aprendizaje automático",
     "Visión por computador",
@@ -271,13 +271,13 @@ def test_every_category_has_a_spanish_name_and_one_added_later_keeps_its_own():
     """The bar is translated here, not in the shared source config: no category can be missed, and one added later still has a name."""
     assert set(tab._CATEGORY_LABELS) == set(tab.ARXIV_SOURCES_CONFIG)
     assert [tab._category_label(key) for key in tab.ARXIV_SOURCES_CONFIG] == SPANISH_BAR
-    assert "Trending" not in " ".join(SPANISH_BAR) and " Papers" not in " ".join(SPANISH_BAR) and "Computing" not in " ".join(SPANISH_BAR)
+    assert "🔥 HF Trending" in SPANISH_BAR and " Papers" not in " ".join(SPANISH_BAR) and "Computing" not in " ".join(SPANISH_BAR) and "Security" not in " ".join(SPANISH_BAR)
     with unittest.mock.patch.dict(tab.ARXIV_SOURCES_CONFIG, {"new_field": {"path": "nowhere.json", "name": "New Field"}}):
         assert tab._category_label("new_field") == "New Field"  # the name it carries in the config
 
 
 def test_the_search_box_names_the_category_in_spanish():
-    assert tab._arxiv_placeholder("hf_trending") == "Filtrar Tendencias de HF por título, autor o resumen…"
+    assert tab._arxiv_placeholder("hf_trending") == "Filtrar HF Trending por título, autor o resumen…"
     assert tab._arxiv_placeholder("all_arxiv") == "Filtrar Todos los artículos por título, autor o resumen…"
     assert tab._arxiv_placeholder("machine_learning") == "Filtrar Aprendizaje automático por título, autor o resumen…"
     with unittest.mock.patch.dict(tab.ARXIV_SOURCES_CONFIG, {"new_field": {"path": "nowhere.json", "name": "New Field"}}):

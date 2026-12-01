@@ -1,4 +1,4 @@
-"""Render tests for the 📝 Citas column in the 🔥 Tendencias de HF subtab (T-058, T-079).
+"""Render tests for the 📝 Citas column in the 🔥 HF Trending subtab (T-058, T-079).
 
 Fixture-based — monkeypatches the tab's data loader, never reads data/ files
 and never touches the network.
