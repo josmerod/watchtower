@@ -56,7 +56,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 
 | Category | Technologies |
 |----------|-------------|
-| **Language** | Python 3.10+ |
+| **Language** | Python 3.11.5+ |
 | **Package Manager** | UV (10-100x faster than pip) |
 | **Data Processing** | pandas, NumPy, scikit-learn |
 | **Web Dashboard** | Dash + Bootstrap |
@@ -111,7 +111,7 @@ watchtower/
 
 ### Prerequisites
 
--   Python 3.10+
+-   Python 3.11.5+
 -   [UV](https://github.com/astral-sh/uv) (recommended package manager)
 
 ### Setup
@@ -252,7 +252,7 @@ volumes:
 ## Development Standards
 
 -   **UV First**: Always use `uv run` — never `pip install` or bare `python`
--   **Type Hints**: Full Python 3.10+ annotations required
+-   **Type Hints**: Full Python 3.11+ annotations required
 -   **Code Style**: PEP 8 via Ruff, Google-style docstrings
 -   **Pydantic**: All data structures and configuration use Pydantic models
 -   **Dash UI**: Single Callback Pattern, Bootstrap components, error boundaries

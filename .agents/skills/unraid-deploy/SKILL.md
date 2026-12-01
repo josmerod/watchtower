@@ -258,7 +258,7 @@ commands above read the same in both. What differs:
   `data/` directory.
 - If `deploy.py` exits non-zero, report its output verbatim; do not guess.
 - Do not bypass the pre-push hook and do not push straight to `main`: the
-  pre-push hook runs the full test suite (about 8 minutes) when the push
+  pre-push hook runs the full test suite (about 4 minutes) when the push
   touches code; over SSH GitHub closes the idle session before it ends, and
   the push then fails after a green run — set it once per clone with
   `git config --local core.sshCommand "ssh -o ServerAliveInterval=30"`, or

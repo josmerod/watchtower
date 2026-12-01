@@ -269,7 +269,7 @@ model = DomainModel(field1="value", field2="not_a_number")
 
 ### Type Hints
 
-All models use Python 3.10+ type hints:
+All models use Python 3.11+ type hints:
 
 ```python
 from typing import Any
@@ -399,4 +399,4 @@ model = Model(**old_data)  # field2 will be None (default)
 **Last Updated:** 2026-12-01
 **Model Count:** 23 modules: `base.py` (7 classes) and 22 modules (72 classes)
 **Framework:** Pydantic 2.x (`pydantic>=2.11.5` in `pyproject.toml`)
-**Python Version:** 3.10+
+**Python Version:** 3.11.5+

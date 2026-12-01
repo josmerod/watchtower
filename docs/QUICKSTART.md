@@ -4,7 +4,7 @@ Get up and running with Watchtower in 10 minutes.
 
 ## Prerequisites
 
-- Python 3.10 or higher
+- Python 3.11.5 or higher
 - Git
 - 5-10 GB free disk space
 

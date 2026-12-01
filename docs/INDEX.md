@@ -1,7 +1,7 @@
 # Watchtower — Documentation Index
 
 Documentation for the Watchtower data intelligence platform (ETL → Watchers → Dashboard).
-Python 3.10+ with UV. Data persists as timestamped JSON under `data/` (gitignored).
+Python 3.11.5+ with UV. Data persists as timestamped JSON under `data/` (gitignored).
 
 ## Start here
 

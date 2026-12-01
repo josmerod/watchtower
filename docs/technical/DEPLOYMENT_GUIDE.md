@@ -6,7 +6,7 @@ This guide covers deployment strategies, configuration, and operational procedur
 
 ### Prerequisites
 
-- **Python 3.10+** (required for modern type hints and performance)
+- **Python 3.11.5+** (required for modern type hints and performance)
 - **uv**, the package manager the project is locked with
 - **Git** for version control
 - **4GB+ RAM** recommended for processing large datasets

@@ -23,7 +23,7 @@ This project adopts the [Contributor Covenant](../CODE_OF_CONDUCT.md), version 2
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Python 3.11.5 or higher
 - Git
 - UV package manager
 - Basic knowledge of Python, ETL concepts, and web scraping
