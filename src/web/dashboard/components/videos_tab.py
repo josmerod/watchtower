@@ -14,6 +14,7 @@ from dash import ALL, Input, Output, State, dcc, html
 from flask import has_request_context, request
 
 from src.etl.goldigging import channel_topics
+from src.etl.goldigging.theme_groups import GROUPS, entry_script
 from src.web.dashboard.components.items_per_page_selector import register_items_per_page_callback
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate
@@ -1088,10 +1089,13 @@ def _channels_admin_section(stats: list[dict]) -> dbc.Card:
 
 
 # The ETL behind this tab and how production runs it. The empty state names
-# both: it used to send the user to youtube_shorts_etl, which no longer exists,
-# and the orchestrator derives the log name from the script's name.
+# both: it used to send the user to youtube_shorts_etl, which no longer exists.
+# A cycle does not run the ETL itself but its group entry scripts (theme_groups,
+# one process per group, T-174), and the orchestrator derives each log name
+# from the script's name.
 _YOUTUBE_ETL_SCRIPT = "src/etl/goldigging/goldigging_youtube_posts.py"
-_YOUTUBE_ETL_LOG = f"logs/{Path(_YOUTUBE_ETL_SCRIPT).stem}.log"
+_YOUTUBE_GROUP_SCRIPTS = tuple(f"src/etl/goldigging/{entry_script(group)}" for group in GROUPS)
+_YOUTUBE_GROUP_LOGS = tuple(f"logs/{Path(script).stem}.log" for script in _YOUTUBE_GROUP_SCRIPTS)
 _YOUTUBE_OUTPUT_PATH = "data/youtube/<theme>/youtube_videos.json"
 _ORCHESTRATOR_SCRIPT = "run_all_etl_orchestrator.py"
 
@@ -1136,7 +1140,8 @@ def render_videos_tab():
                             html.P(
                                 [
                                     f"Esta pestaña muestra lo que escribe {Path(_YOUTUBE_ETL_SCRIPT).name} bajo {_YOUTUBE_OUTPUT_PATH}. ",
-                                    f"En producción el orquestador ({_ORCHESTRATOR_SCRIPT}) lo ejecuta en cada ciclo de ETL, así que la pestaña se llena sola tras el siguiente; su registro es {_YOUTUBE_ETL_LOG}. ",
+                                    f"En producción el orquestador ({_ORCHESTRATOR_SCRIPT}) lo ejecuta en cada ciclo de ETL en {len(_YOUTUBE_GROUP_SCRIPTS)} grupos, uno por proceso ({', '.join(Path(script).name for script in _YOUTUBE_GROUP_SCRIPTS)}), "
+                                    f"así que la pestaña se llena sola tras el siguiente; sus registros son {', '.join(_YOUTUBE_GROUP_LOGS)}. ",
                                     "Para ejecutarlo a mano desde la raíz del proyecto, añade --topics <tema> para un solo tema:",
                                     html.Br(),
                                     html.Code(f"uv run python {_YOUTUBE_ETL_SCRIPT}", className="small"),

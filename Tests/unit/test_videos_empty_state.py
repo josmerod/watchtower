@@ -1,8 +1,8 @@
 """The empty state of the Videos tab names the ETL that fills it and how production runs it (T-138).
 
 It used to tell the user to run ``src.etl.youtube_shorts.youtube_shorts_etl``, which no longer exists. The script it names now
-is checked against the orchestrator's ``ETL_SCRIPTS``, so a renamed or unregistered ETL breaks this test instead of the
-message. Fixture-based: the manager reports no channels, so nothing under ``data/`` is read and no network is touched.
+and the group entry scripts a cycle runs instead of it (T-174) are checked against the orchestrator's ``ETL_SCRIPTS``,
+so a renamed or unregistered script breaks this test instead of the message. Fixture-based: the manager reports no channels, so nothing under ``data/`` is read and no network is touched.
 """
 
 import re
@@ -63,7 +63,9 @@ def test_empty_state_says_the_orchestrator_runs_it_every_cycle(no_channels):
 
     assert tab._ORCHESTRATOR_SCRIPT in joined
     assert "en cada ciclo de ETL" in joined
-    assert tab._YOUTUBE_ETL_LOG in joined  # where a failed run leaves its trace
+    assert "grupos" in joined
+    for script, log in zip(tab._YOUTUBE_GROUP_SCRIPTS, tab._YOUTUBE_GROUP_LOGS, strict=True):
+        assert Path(script).name in joined and log in joined  # the group's entry script, and where its failed run leaves its trace
 
 
 def test_the_empty_state_keeps_the_marker_the_render_smoke_test_skips_on(no_channels):
@@ -71,11 +73,16 @@ def test_the_empty_state_keeps_the_marker_the_render_smoke_test_skips_on(no_chan
     assert any("wt-icon-video-off" in str(getattr(node, "className", "")) for node in _walk(no_channels))
 
 
-def test_the_named_etl_exists_and_runs_every_cycle():
-    script = tab._YOUTUBE_ETL_SCRIPT
+def test_the_named_etl_exists_and_runs_every_cycle_through_its_groups():
+    """A cycle does not run the ETL itself but its group entry scripts (T-174): one process per group, each calling the ETL."""
+    registered = _registered_scripts()
 
-    assert (REPO_ROOT / script).is_file()
-    assert script in _registered_scripts()
+    assert (REPO_ROOT / tab._YOUTUBE_ETL_SCRIPT).is_file()
+    assert tab._YOUTUBE_ETL_SCRIPT not in registered, "listed too, the ETL would fetch every theme once more per cycle"
+    assert len(tab._YOUTUBE_GROUP_SCRIPTS) == len(tab.GROUPS) > 1
+    for script in tab._YOUTUBE_GROUP_SCRIPTS:
+        assert script in registered, script
+        assert Path(tab._YOUTUBE_ETL_SCRIPT).stem in (REPO_ROOT / script).read_text(encoding="utf-8"), script
 
 
 def test_the_named_etl_is_the_one_that_writes_what_the_tab_reads():
@@ -89,7 +96,7 @@ def test_the_named_etl_is_the_one_that_writes_what_the_tab_reads():
     assert f'"{file_name}"' in etl
 
 
-def test_the_named_log_follows_the_orchestrator_naming():
+def test_the_named_logs_follow_the_orchestrator_naming():
     """The orchestrator logs each script to logs/<script name without .py>.log."""
-    assert tab._YOUTUBE_ETL_LOG == f"logs/{Path(tab._YOUTUBE_ETL_SCRIPT).stem}.log"
+    assert tab._YOUTUBE_GROUP_LOGS == tuple(f"logs/{Path(script).stem}.log" for script in tab._YOUTUBE_GROUP_SCRIPTS)
     assert 'log_dir = "logs"' in ORCHESTRATOR.read_text(encoding="utf-8")
