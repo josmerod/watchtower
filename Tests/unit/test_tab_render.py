@@ -31,6 +31,7 @@ RENDERERS = [
     ("markets_tab", "render_markets_tab", ["markets-portfolio-toggle", "markets-portfolio-table"]),
     ("security_tab", "render_security_tab", []),
     ("games_tab", "render_games_tab", ["games-sub-tabs"]),
+    ("price_watch_tab", "render_price_watch_tab", ["price-watch-search", "price-watch-results"]),
     ("notifications_tab", "render_notifications_tab", []),
     ("metrics_tab", "render_metrics_tab", ["metrics-table-container", "metrics-update-interval"]),
     ("digest_tab", "render_digest_tab", ["digest-content"]),
