@@ -4,6 +4,8 @@ Fixture-based — monkeypatches the tab's data loader, never reads data/ files
 and never touches the network.
 """
 
+import unittest.mock
+
 import dash
 import pytest
 
@@ -77,7 +79,7 @@ def test_rows_expandable_with_abstract_collapsed_by_default(patched_data):
     # The abstract text is present in the (hidden) detail rows
     texts = _texts(layout)
     assert _ABSTRACT in texts
-    assert "Abstract" in texts
+    assert "Resumen" in texts
     # Cluster metadata renders when the ETL provided it
     assert "🧩 clustering" in texts
     assert "kmeans" in texts and "embeddings" in texts
@@ -94,14 +96,14 @@ def test_detail_degrades_without_cluster_fields(patched_data):
 def test_detail_placeholder_when_no_abstract(patched_data):
     patched_data([_paper("Empty Paper", summary="")])
     layout = tab.create_arxiv_category_tab_content("all_arxiv")
-    assert "Sin abstract ni cluster para este paper." in _texts(layout)
+    assert "Sin resumen ni clúster para este artículo." in _texts(layout)
 
 
 def test_table_header_keeps_canonical_columns(patched_data):
     patched_data([_paper("Header Paper")])
     layout = tab.create_arxiv_category_tab_content("all_arxiv")
     texts = _texts(layout)
-    assert "Title" in texts and "Authors" in texts and "Published Date" in texts
+    assert "Título" in texts and "Autores" in texts and "Fecha de publicación" in texts
 
 
 def test_expand_toggle_callback_registered():
@@ -151,7 +153,8 @@ def test_tab_bar_lists_every_category_and_no_table(patched_data, monkeypatch):
     assert tab_ids[:2] == [f"{tab.ARXIV_TAB_ID_PREFIX}hf_trending", f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv"]
     assert bar.active_tab == tab_ids[0]  # given: the bar would otherwise set it on mount and run the controller once more
     assert all(t.children is None for t in bar.children)  # the content is rendered by the controller, never by the bar
-    assert [t.label for t in bar.children] == [tab.ARXIV_SOURCES_CONFIG[key]["name"] for key in tab._arxiv_source_keys()]
+    assert [t.label for t in bar.children] == [tab._category_label(key) for key in tab._arxiv_source_keys()]
+    assert [t.label for t in bar.children] == SPANISH_BAR  # a common noun is translated, HF stays as the source's name (T-248)
 
 
 def test_search_box_stays_outside_the_table_container(patched_data, monkeypatch):
@@ -173,7 +176,7 @@ def test_controller_shows_the_category_that_was_opened(patched_data, monkeypatch
     assert len(_by_id_type(content, tab.ARXIV_EXPAND_BTN_TYPE)) == 4
     assert search_value is dash.no_update  # nothing to clear
     assert placeholder == tab._arxiv_placeholder("all_arxiv")
-    assert "All Papers" in placeholder
+    assert "Todos los artículos" in placeholder
 
 
 def test_controller_empties_the_search_box_when_switching_with_a_term(patched_data, monkeypatch):
@@ -187,7 +190,7 @@ def test_controller_filters_on_typing_and_leaves_the_box_alone(patched_data, mon
     _sources(monkeypatch, all_arxiv=[_paper("Alpha One"), _paper("Beta Two"), _paper("Gamma Three")])
     content, search_value, placeholder = tab._arxiv_category_update(tab.ARXIV_SEARCH_ID, f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv", "two")
     assert len(_by_id_type(content, tab.ARXIV_EXPAND_BTN_TYPE)) == 1
-    assert "📰 Found 1 papers matching 'two'" in _texts(content)
+    assert "📰 1 artículo coincide con 'two'" in _texts(content)
     assert search_value is dash.no_update and placeholder is dash.no_update
 
 
@@ -195,20 +198,20 @@ def test_search_never_lists_more_than_the_default_view(patched_data, monkeypatch
     _sources(monkeypatch, all_arxiv=[_paper(f"Shared Word {i}") for i in range(tab.MAX_PAPERS_PER_TAB + 10)])
     content, _, _ = tab._arxiv_category_update(tab.ARXIV_SEARCH_ID, f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv", "shared")
     assert len(_by_id_type(content, tab.ARXIV_EXPAND_BTN_TYPE)) == tab.MAX_PAPERS_PER_TAB
-    assert f"Found {tab.MAX_PAPERS_PER_TAB + 10} papers matching 'shared' — showing the first {tab.MAX_PAPERS_PER_TAB}" in " ".join(_texts(content))
+    assert f"📰 {tab.MAX_PAPERS_PER_TAB + 10} artículos coinciden con 'shared' · se muestran los primeros {tab.MAX_PAPERS_PER_TAB}" in " ".join(_texts(content))
 
 
 def test_search_without_matches_says_so(patched_data, monkeypatch):
     _sources(monkeypatch, all_arxiv=[_paper("Alpha One")])
     content, _, _ = tab._arxiv_category_update(tab.ARXIV_SEARCH_ID, f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv", "zzz")
-    assert f"No papers matching 'zzz' in {tab.ARXIV_SOURCES_CONFIG['all_arxiv']['name']}." in _texts(content)
+    assert "Sin resultados para 'zzz' en Todos los artículos." in _texts(content)
     assert not _by_id_type(content, tab.ARXIV_EXPAND_BTN_TYPE)
 
 
 def test_empty_category_shows_an_alert(patched_data, monkeypatch):
     _sources(monkeypatch, hf_trending=[_paper("Trend")], all_arxiv=[])
     content, _, _ = tab._arxiv_category_update(tab.ARXIV_TABS_ID, f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv", None)
-    assert f"No papers available for {tab.ARXIV_SOURCES_CONFIG['all_arxiv']['name']}." in _texts(content)
+    assert "Todos los artículos: sin artículos todavía." in _texts(content)
 
 
 def test_unknown_tab_id_falls_back_to_the_first_category(patched_data, monkeypatch):
@@ -245,3 +248,78 @@ def test_clear_button_empties_the_search_box(patched_data):
     clear = app.callback_map[next(k for k in app.callback_map if k.startswith(f"{tab.ARXIV_SEARCH_ID}.value@"))]["callback"].__wrapped__
     assert clear(1) == ""
     assert clear(0) is dash.no_update
+
+
+# --- The tab's words are Spanish (T-248) ---
+SPANISH_BAR = [
+    "🔥 Tendencias de HF",
+    "Todos los artículos",
+    "Aprendizaje automático",
+    "Visión por computador",
+    "PLN",
+    "Redes neuronales",
+    "Robótica",
+    "Aprendizaje por refuerzo e IA",
+    "Seguridad y privacidad",
+    "Sistemas y nube",
+    "Computación cuántica",
+    "Ingeniería de datos",
+]
+
+
+def test_every_category_has_a_spanish_name_and_one_added_later_keeps_its_own():
+    """The bar is translated here, not in the shared source config: no category can be missed, and one added later still has a name."""
+    assert set(tab._CATEGORY_LABELS) == set(tab.ARXIV_SOURCES_CONFIG)
+    assert [tab._category_label(key) for key in tab.ARXIV_SOURCES_CONFIG] == SPANISH_BAR
+    assert "Trending" not in " ".join(SPANISH_BAR) and " Papers" not in " ".join(SPANISH_BAR) and "Computing" not in " ".join(SPANISH_BAR)
+    with unittest.mock.patch.dict(tab.ARXIV_SOURCES_CONFIG, {"new_field": {"path": "nowhere.json", "name": "New Field"}}):
+        assert tab._category_label("new_field") == "New Field"  # the name it carries in the config
+
+
+def test_the_search_box_names_the_category_in_spanish():
+    assert tab._arxiv_placeholder("hf_trending") == "Filtrar Tendencias de HF por título, autor o resumen…"
+    assert tab._arxiv_placeholder("all_arxiv") == "Filtrar Todos los artículos por título, autor o resumen…"
+    assert tab._arxiv_placeholder("machine_learning") == "Filtrar Aprendizaje automático por título, autor o resumen…"
+    with unittest.mock.patch.dict(tab.ARXIV_SOURCES_CONFIG, {"new_field": {"path": "nowhere.json", "name": "New Field"}}):
+        assert tab._arxiv_placeholder("new_field") == "Filtrar New Field por título, autor o resumen…"
+
+
+def test_the_authors_are_trimmed_with_a_spanish_more(patched_data):
+    patched_data([_paper("Many Authors", authors=["Ana", "Bob", "Carol", "Dan", "Eve"]), _paper("Two Authors"), _paper("One Author", authors=["Ana"])])
+    texts = _texts(tab.create_arxiv_category_tab_content("all_arxiv"))
+    assert "Ana, Bob, Carol +2 más" in texts
+    assert "Ana, Bob" in texts and "Ana" in texts
+
+
+def test_the_github_link_and_the_expander_of_a_row_speak_spanish(patched_data):
+    patched_data([_paper("With Code", github_html_url="https://github.com/example/repo"), _paper("With Code Too", github_html_url="https://github.com/example/two")])
+    layout = tab.create_arxiv_category_tab_content("all_arxiv")
+    links = [n for n in _walk(layout) if str(getattr(n, "href", "")).startswith("https://github.com/")]
+    assert {link.title for link in links} == {"Ver el repositorio en GitHub"}
+    assert {button.title for button in _by_id_type(layout, tab.ARXIV_EXPAND_BTN_TYPE)} == {"Mostrar resumen y clúster"}
+
+
+def test_a_paper_without_a_title_says_so_in_spanish(patched_data):
+    missing, blank = _paper("Gone"), _paper("Blank Title")
+    del missing["title"]  # no title at all
+    blank["title"] = "   "  # a title that is only spaces
+    patched_data([missing, blank, _paper("Named")])
+    cells = [n for n in _walk(tab.create_arxiv_category_tab_content("all_arxiv")) if isinstance(n, str)]
+    assert cells.count("Sin título") == 2
+    assert "Named" in cells
+
+
+def test_a_category_without_papers_or_a_tab_without_categories_says_so_in_spanish(patched_data, monkeypatch):
+    patched_data([])
+    assert _texts(tab.create_arxiv_category_tab_content("machine_learning")) == ["Aprendizaje automático: sin artículos todavía."]
+    monkeypatch.setattr(tab, "_arxiv_source_keys", lambda: [])
+    assert "No hay categorías de ArXiv configuradas." in _texts(tab.render_arxiv_research_tab())
+
+
+def test_an_error_while_filtering_is_said_in_spanish(monkeypatch):
+    def boom(source_key, search_term=""):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(tab, "create_arxiv_category_tab_content", boom)
+    content, _, _ = tab._arxiv_category_update(tab.ARXIV_SEARCH_ID, f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv", "x")
+    assert _texts(content) == ["Error al filtrar los artículos: boom"]

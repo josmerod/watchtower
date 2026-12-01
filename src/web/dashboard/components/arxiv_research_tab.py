@@ -5,6 +5,7 @@ Tabbed interface per category, mirroring the News tab style.
 
 import hashlib
 import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -69,10 +70,39 @@ CITATIONS_SOURCE_KEY = "hf_trending"
 
 # Provenance tooltip per citation_source value ("openalex" | "doi" | "title")
 _CITATION_SOURCE_TOOLTIPS = {
-    "openalex": "OpenAlex citation count · matched by title",
-    "doi": "CrossRef citation count · matched by DOI",
-    "title": "CrossRef citation count · matched by title",
+    "openalex": "Citas según OpenAlex · coincidencia por título",
+    "doi": "Citas según CrossRef · coincidencia por DOI",
+    "title": "Citas según CrossRef · coincidencia por título",
 }
+_CITATION_TOOLTIP_FALLBACK = "Número de citas"
+
+# The names of the categories as the bar, the search box and the alerts say them, in Spanish: a common noun is
+# translated (T-248), and HF stays as the source's name. ``ARXIV_SOURCES_CONFIG`` keeps its English names: the API
+# serves them, and the tab must not change what another reader sees. A category added there later keeps its name.
+_CATEGORY_LABELS = {
+    "hf_trending": "🔥 Tendencias de HF",
+    "all_arxiv": "Todos los artículos",
+    "machine_learning": "Aprendizaje automático",
+    "computer_vision": "Visión por computador",
+    "nlp": "PLN",
+    "neural_networks": "Redes neuronales",
+    "robotics": "Robótica",
+    "reinforcement_learning": "Aprendizaje por refuerzo e IA",
+    "security": "Seguridad y privacidad",
+    "systems_cloud": "Sistemas y nube",
+    "quantum": "Computación cuántica",
+    "data_engineering": "Ingeniería de datos",
+}
+
+
+def _category_label(source_key: str) -> str:
+    """The name of a category as the bar shows it; the name in the source config for a category not named above."""
+    return _CATEGORY_LABELS.get(source_key) or ARXIV_SOURCES_CONFIG[source_key]["name"]
+
+
+def _category_name(source_key: str) -> str:
+    """The name of a category as a sentence says it (the search box, the alerts): the label without its emoji."""
+    return re.sub(r"^\W+", "", _category_label(source_key))
 
 
 def format_article_date(paper):
@@ -90,7 +120,7 @@ def citation_count_display(paper):
 
 def citation_tooltip_label(source):
     """Return the provenance line for the citation badge tooltip (source-aware)."""
-    return _CITATION_SOURCE_TOOLTIPS.get(source, "Citation count")
+    return _CITATION_SOURCE_TOOLTIPS.get(source, _CITATION_TOOLTIP_FALLBACK)
 
 
 def render_citation_cell(paper):
@@ -124,7 +154,7 @@ def render_citation_cell(paper):
 
 def arxiv_table_header(show_citations):
     """Build the table header row, with the optional 📝 Citas column appended."""
-    columns = [html.Th(""), html.Th("Title"), html.Th("Authors"), html.Th("Published Date")]
+    columns = [html.Th(""), html.Th("Título"), html.Th("Autores"), html.Th("Fecha de publicación")]
     if show_citations:
         columns.append(html.Th("📝 Citas"))
     return [html.Thead(html.Tr(columns))]
@@ -174,7 +204,7 @@ def _render_paper_detail(paper: dict) -> dbc.Card:
         body.append(
             html.Div(
                 [
-                    html.Span("Abstract", className="text-uppercase small text-muted me-2"),
+                    html.Span("Resumen", className="text-uppercase small text-muted me-2"),
                     html.P(summary, className="mb-2", style={"whiteSpace": "pre-line", "fontSize": "0.85rem"}),
                 ]
             )
@@ -187,7 +217,7 @@ def _render_paper_detail(paper: dict) -> dbc.Card:
         body.append(html.Div(cluster_bits, className="mb-1"))
 
     if not body:
-        body.append(html.P("Sin abstract ni cluster para este paper.", className="text-muted small mb-0"))
+        body.append(html.P("Sin resumen ni clúster para este artículo.", className="text-muted small mb-0"))
 
     return dbc.Card(dbc.CardBody(body), color="dark", outline=True, className="m-2")
 
@@ -214,12 +244,12 @@ def _build_paper_rows(papers: list, show_citations: bool, trending_map: dict) ->
         trend_record = match_item_trend(paper, trending_map)
         trend_badge = render_trend_badge(trend_record)
 
-        title = str(paper.get("title", "Unknown Title")).replace("\n", " ").strip()
+        title = str(paper.get("title") or "").replace("\n", " ").strip() or "Sin título"  # a paper without one says so, not an empty cell
         url = paper.get("link") or paper.get("id")
         github_url = paper.get("github_html_url")
 
         authors_list = paper.get("authors", [])
-        authors_display = ", ".join(authors_list[:3]) + (f" +{len(authors_list) - 3} more" if len(authors_list) > 3 else "") if isinstance(authors_list, list) else str(authors_list)
+        authors_display = ", ".join(authors_list[:3]) + (f" +{len(authors_list) - 3} más" if len(authors_list) > 3 else "") if isinstance(authors_list, list) else str(authors_list)
 
         date_display = format_article_date(paper)
         row_class = "trending-item" if trend_record is not None else ""
@@ -234,7 +264,7 @@ def _build_paper_rows(papers: list, show_citations: bool, trending_map: dict) ->
                     icon("github", "ms-2 text-dark"),
                     href=github_url,
                     target="_blank",
-                    title="View GitHub Repository",
+                    title="Ver el repositorio en GitHub",
                     className="text-decoration-none",
                 )
             )
@@ -248,7 +278,7 @@ def _build_paper_rows(papers: list, show_citations: bool, trending_map: dict) ->
             n_clicks=0,
             type="button",
             className="btn btn-sm btn-outline-secondary py-0 px-2",
-            title="Mostrar abstract y cluster",
+            title="Mostrar resumen y clúster",
             style={"fontSize": "0.7rem", "lineHeight": 1.4},
         )
 
@@ -299,14 +329,14 @@ def create_arxiv_category_tab_content(source_key: str, search_term: str = "") ->
         An info alert when the category has no papers (or none matches), otherwise the count alert
         (only while searching) and the table in its scroll container.
     """
-    source_display_name = ARXIV_SOURCES_CONFIG[source_key]["name"]
+    category = _category_name(source_key)
     # A copy: the cached list stays as the loader left it
     papers = sorted(get_all_arxiv_data().get(source_key, []), key=get_sortable_date, reverse=True)
     if not papers:
-        return dbc.Alert(f"No papers available for {source_display_name}.", color="info", className="mt-3")
+        return dbc.Alert(f"{category}: sin artículos todavía.", color="info", className="mt-3")
     matches = _match_papers(papers, search_term)
     if not matches:
-        return dbc.Alert(f"No papers matching '{search_term}' in {source_display_name}.", color="info", className="mt-3")
+        return dbc.Alert(f"Sin resultados para '{search_term}' en {category}.", color="info", className="mt-3")
 
     # Citations column only exists for the CrossRef-enriched HF Trending feed
     show_citations = source_key == CITATIONS_SOURCE_KEY
@@ -328,11 +358,8 @@ def create_arxiv_category_tab_content(source_key: str, search_term: str = "") ->
     children: list[Any] = []
     if search_term:
         # A search never lists more than the default view: every paper is two pattern-matching ids
-        children.append(
-            dbc.Alert(
-                f"📰 Found {len(matches)} papers matching '{search_term}'" + (f" — showing the first {MAX_PAPERS_PER_TAB}" if len(matches) > MAX_PAPERS_PER_TAB else ""), color="success", className="mb-3 mt-3"
-            )
-        )
+        found = f"1 artículo coincide con '{search_term}'" if len(matches) == 1 else f"{len(matches)} artículos coinciden con '{search_term}'"
+        children.append(dbc.Alert(f"📰 {found}" + (f" · se muestran los primeros {MAX_PAPERS_PER_TAB}" if len(matches) > MAX_PAPERS_PER_TAB else ""), color="success", className="mb-3 mt-3"))
     children.append(table)
 
     return html.Div(
@@ -355,7 +382,7 @@ def _arxiv_source_key(active_tab) -> str:
 
 def _arxiv_placeholder(source_key: str) -> str:
     """What the search box says for a category."""
-    return f"Filter {ARXIV_SOURCES_CONFIG[source_key]['name']} by title, author, or abstract..."
+    return f"Filtrar {_category_name(source_key)} por título, autor o resumen…"
 
 
 def _arxiv_category_update(triggered_id, active_tab, search_term) -> tuple[Any, Any, Any]:
@@ -371,7 +398,7 @@ def _arxiv_category_update(triggered_id, active_tab, search_term) -> tuple[Any, 
         content = create_arxiv_category_tab_content(source_key, "" if switched else (search_term or "").strip())
     except Exception as e:
         logger.error(f"Error showing the ArXiv category {source_key}: {e}")
-        content = dbc.Alert(f"Error filtering papers: {e}", color="danger")
+        content = dbc.Alert(f"Error al filtrar los artículos: {e}", color="danger")
     if switched:
         return content, "" if search_term else dash.no_update, _arxiv_placeholder(source_key)
     return content, dash.no_update, dash.no_update
@@ -433,15 +460,16 @@ def render_arxiv_research_tab():
         return html.Div(
             [
                 html.H3([icon("graduation-cap", "me-2 text-primary"), "ArXiv Research"], className="mb-3"),
-                dbc.Alert("No ArXiv sources are configured.", color="info"),
+                dbc.Alert("No hay categorías de ArXiv configuradas.", color="info"),
             ]
         )
     first = keys[0]
+    # "ArXiv Research" is the main tab's name, the one the user chose (T-248); the categories are the tab's words
     return html.Div(
         [
             html.H3([icon("graduation-cap", "me-2 text-primary"), "ArXiv Research"], className="mb-3"),
             dbc.Tabs(
-                [dbc.Tab(label=ARXIV_SOURCES_CONFIG[key]["name"], tab_id=f"{ARXIV_TAB_ID_PREFIX}{key}") for key in keys],
+                [dbc.Tab(label=_category_label(key), tab_id=f"{ARXIV_TAB_ID_PREFIX}{key}") for key in keys],
                 id=ARXIV_TABS_ID,
                 # Given, the bar does not set it on mount: that update would run the controller on insertion
                 active_tab=f"{ARXIV_TAB_ID_PREFIX}{first}",
