@@ -249,13 +249,14 @@ class TestOneNamePerPortal:
         assert etl.latest_file == etl.records_dir / "spanish_public_aid_fake_latest.json"
         assert (etl.circuit_breaker.etl_name, etl.circuit_breaker.state_file) == ("spanish_public_aid:fake", root / "data" / "spanish_public_aid" / "circuit_breakers" / "fake" / "circuit_breaker.json")
 
-    def test_the_seven_portals_have_seven_distinct_names(self):
+    def test_the_eight_portals_have_eight_distinct_names(self):
         names = {name: getattr(spanish_public_aid, name)().name for name in spanish_public_aid.__all__}
         assert sorted(names.values()) == [
             "spanish_public_aid_burjassot",
             "spanish_public_aid_espana_concesiones",
             "spanish_public_aid_espana_convocatorias",
             "spanish_public_aid_godella",
+            "spanish_public_aid_gva_convocatorias",
             "spanish_public_aid_gva_oberta",
             "spanish_public_aid_labora",
             "spanish_public_aid_valencia",

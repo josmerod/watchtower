@@ -443,6 +443,17 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 1440,
         "content_critical_hours": 2880,
     },
+    # The Generalitat's calls (T-245) come from BDNS, which registers them on working days (measured 2026-12-01: the newest 100
+    # were registered from 2026-11-11 to 2026-11-30, none on a weekend). The defaults judge the content: stale after a week
+    # without a newer call, critical after a month.
+    {
+        "key": "spanish_aid_gva_convocatorias",
+        "label": "Comunitat Valenciana · convocatorias (BDNS)",
+        "path": "spanish_public_aid/output/spanish_public_aid_gva_convocatorias_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_date",
+    },
     # LABORA publishes a handful of calls a year and no date: judged by the file's age only.
     {"key": "spanish_aid_labora", "label": "Comunitat Valenciana · convocatorias (LABORA)", "path": "spanish_public_aid/output/spanish_public_aid_labora_latest.json", "warn_hours": 26, "critical_hours": 168},
     {

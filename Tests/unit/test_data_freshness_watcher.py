@@ -154,6 +154,30 @@ def test_every_aid_file_is_registered():
     assert len({entry["key"] for entry in SOURCE_FILES}) == len(SOURCE_FILES)  # one alert rule per source
 
 
+def test_the_gva_calls_are_watched_by_the_age_of_their_newest_call():
+    """The Generalitat's calls (T-245) are a portal file like the others: judged by its age, and by the registration day of its newest call."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["spanish_aid_gva_convocatorias"]
+
+    assert entry["path"] == "spanish_public_aid/output/spanish_public_aid_gva_convocatorias_latest.json"
+    assert (entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == (26, 168, "published_date")
+    assert entry.get("content_warn_hours", 168) == 168 and entry.get("content_critical_hours", 720) == 720  # a week and a month, the defaults
+
+
+def test_the_bridgebench_file_is_judged_by_when_its_models_were_last_read():
+    """BridgeBench (T-047) is rewritten after every cycle that reads it: the file's age says whether the ETL writes, "generated_at" when a model was last read."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["bridgebench"]
+
+    assert entry["path"] == "benchmarks/bridgebench_overall.json"
+    assert (entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == (26, 168, "generated_at")
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (168, 336)  # a week and two: the file may be rewritten, the read may not be fresh
+
+
+def test_the_homelab_pulse_is_watched_like_its_three_siblings():
+    """The radar's community pulse (`homelab_latest.json`, the fourth file of the Reddit ETL) was the only one without an entry."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["homelab"]
+    assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == ("reddit_unified/homelab_latest.json", 26, 168, "published")
+
+
 def test_watcher_writes_summary_and_state(tmp_path, monkeypatch):
     """Summary, state, and initial-alert event land under the injected tmp dirs."""
     watcher, _, _ = _run_check(tmp_path, monkeypatch, age_hours=30)
@@ -785,13 +809,14 @@ def test_the_benchmark_categories_are_judged_by_their_age(tmp_path):
     leaderboard (debugging, refactoring and hallucination went with V2, and their entries with them). No date in their items:
     the age of the file, on the overall ranking's thresholds."""
     entries = {entry["key"]: entry for entry in SOURCE_FILES}
-    for category in ("security", "debugging", "refactoring", "hallucination", "reasoning"):
+    assert not {"bridgebench_debugging", "bridgebench_refactoring", "bridgebench_hallucination"} & entries.keys()  # never written again
+    for category in ("security", "reasoning"):
         entry = entries[f"bridgebench_{category}"]
-        assert (entry["path"], entry["warn_hours"], entry["critical_hours"]) == (f"benchmarks/bridgebench_{category}.json", 336, 1440)
+        assert (entry["path"], entry["warn_hours"], entry["critical_hours"]) == (f"benchmarks/bridgebench_{category}.json", 26, 168)
         assert "content_date" not in entry
 
     entry = entries["bridgebench_reasoning"]
-    for age, expected in ((300, "fresh"), (400, "stale"), (1500, "critical")):
+    for age, expected in ((2, "fresh"), (30, "stale"), (200, "critical")):
         _touch(tmp_path / entry["path"], age, now=NOW)
         record = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
         assert (record["status"], record["age_hours"]) == (expected, float(age))
