@@ -568,13 +568,13 @@ def test_the_abtorrents_subtab_pages_and_searches_like_its_siblings(tmp_path, mo
     first = _fire(app, SID_ABT, activate=1, changed=f"{SID_ABT}-activate.data")
     assert _json_rows(first[f"{SID_ABT}-results.children"]) == tab.MAX_ITEMS_PER_TAB
     assert "Book 119" in _json_text(first[f"{SID_ABT}-results.children"]) and "Book 019" not in _json_text(first[f"{SID_ABT}-results.children"])  # newest first
-    assert _json_text(first[f"{SID_ABT}-pager.children"]) == "« Anterior Se muestran 100 de 120 · Página 1 de 2 Siguiente »"
+    assert _json_text(first[f"{SID_ABT}-pager.children"]) == "« Anterior Mostrando 100 de 120 · Página 1 de 2 Siguiente »"
     assert first[f"{SID_ABT}-page.data"] == 1
 
     second = _fire(app, SID_ABT, activate=1, page=1, clicks=(None, 1), changed=f"{SID_ABT}-next.n_clicks")
     assert _json_rows(second[f"{SID_ABT}-results.children"]) == 20 and "Book 000" in _json_text(second[f"{SID_ABT}-results.children"])
     assert second[f"{SID_ABT}-page.data"] == 2
-    assert _json_text(second[f"{SID_ABT}-pager.children"]) == "« Anterior Se muestran 20 de 120 · Página 2 de 2 Siguiente »"
+    assert _json_text(second[f"{SID_ABT}-pager.children"]) == "« Anterior Mostrando 20 de 120 · Página 2 de 2 Siguiente »"
 
     # A search starts over on the first page: Book 110 to Book 119 (Book 011 does not contain "Book 11").
     found = _fire(app, SID_ABT, term="Book 11", activate=1, page=2, clicks=(1, 1), changed=f"{SID_ABT}.value")
