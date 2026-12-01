@@ -44,3 +44,10 @@ def test_only_the_shape_of_the_search_endpoint_makes_a_row():
         '"Cargando…"',  # the glossary's «mientras carga», while the search is on its way
     ):
         assert needle in js, needle
+
+
+def test_the_page_tells_the_palette_where_the_api_lives():
+    """T-121: the palette reads the tag first. On the public dashboard the page's own ``/api/*`` is the dashboard's HTML, and the API
+    lives on another hostname; without the tag the palette tries the page's address and shows nothing."""
+    page = dashboard_app.server.test_client().get("/").get_data(as_text=True)
+    assert '<meta name="wt-api-base" content="https://watchtower-api.josmerod.es">' in page
