@@ -7,11 +7,20 @@
  * T-057 — global content search: typing also debounces (~250ms) a query to
  * the keyless API endpoint GET /api/v1/search, rendering hits under a
  * "Resultados" group (click/Enter navigates in the SAME tab). The API runs on
- * a different port than the dashboard, so the base URL is probed: same-origin
- * first (works when a reverse proxy routes /api), then the LAN port-swap
- * (dashboard :7780 -> API :45714). Every failure path is silent: if the API
- * is unreachable, blocked by CORS or returns garbage, the palette behaves
- * exactly as the shortcuts-only version.
+ * a different port than the dashboard, so the base URL is probed. Every
+ * failure path is silent: if the API is unreachable, blocked by CORS or
+ * returns garbage, the palette behaves exactly as the shortcuts-only version,
+ * under "Sin resultados.".
+ *
+ * T-121 — where the API is. The page says it in <meta name="wt-api-base"
+ * content="https://..."> (app.py): that base is tried first. On the public
+ * dashboard it is another hostname, and the page's own /api/* answers the
+ * dashboard's HTML with a 200. Without the tag, the candidates are those of
+ * before: the origin of the page (works when a reverse proxy routes /api),
+ * then the LAN port-swap (dashboard :7780 -> API :45714). Only the shape the
+ * search endpoint answers makes a row: {"items": [{"title", "url", ...}]} with
+ * an http(s) link. Anything else — HTML included, whatever its status — is no
+ * result.
  */
 (function () {
   var overlay = null;
@@ -22,7 +31,8 @@
   var selected = 0;
 
   /* --- T-057: remote content-search state -------------------------------- */
-  var remoteResults = [];
+  var remoteResults = []; // the hits of the last search, each {title, url, kind, source}
+  var remoteState = "idle"; // "idle": no search asked; "pending": on its way; "done": answered, or nothing usable came back
   var selectable = []; // rendered rows in nav order: shortcuts first, then remote hits
   var rowEls = []; // DOM element per selectable row (group headers excluded)
   var remoteSeq = 0; // guards against stale fetch responses
@@ -30,20 +40,48 @@
   var apiBase = null; // cached working API base URL
   var apiDeadUntil = 0; // epoch ms; skip probing after total failure
   var API_PORT = "45714";
+  var API_META = "wt-api-base";
   var API_SEARCH_PATH = "/api/v1/search?q=";
   var REMOTE_LIMIT = 10;
   var DEBOUNCE_MS = 250;
   var API_BACKOFF_MS = 30000;
 
+  // The base the page declares for the API (T-121), without its trailing slashes; "" when the page says nothing.
+  function declaredBase() {
+    var meta = document.querySelector('meta[name="' + API_META + '"]');
+    var content = meta ? String(meta.content || "").trim() : "";
+    return content.replace(/\/+$/, "");
+  }
+
   function apiCandidates() {
     var loc = window.location;
     var same = loc.origin;
     var swapped = loc.protocol + "//" + loc.hostname + ":" + API_PORT;
-    return same === swapped ? [same] : [same, swapped];
+    var rest = same === swapped ? [same] : [same, swapped];
+    var declared = declaredBase();
+    if (!declared) return rest;
+    return [declared].concat(rest.filter(function (c) { return c !== declared; }));
+  }
+
+  // A hit is a row only with a title and a link the page may open. The index keeps entries without a link and passes on
+  // whatever link a feed carries: neither opens anything from here.
+  function searchHits(body) {
+    if (!body || !Array.isArray(body.items)) return [];
+    return body.items
+      .filter(function (item) {
+        return !!item && typeof item.title === "string" && item.title.trim() !== "" && typeof item.url === "string" && /^https?:\/\//i.test(item.url);
+      })
+      .map(function (item) {
+        return { title: item.title, url: item.url, kind: typeof item.kind === "string" ? item.kind : "", source: typeof item.source === "string" ? item.source : "" };
+      });
   }
 
   function fetchRemote(term) {
-    if (Date.now() < apiDeadUntil) return;
+    if (Date.now() < apiDeadUntil) {
+      remoteState = "done"; // every candidate failed a moment ago: no result, and no wait
+      renderList();
+      return;
+    }
     var seq = ++remoteSeq;
     var candidates = apiBase ? [apiBase] : apiCandidates();
     tryNext(0);
@@ -52,23 +90,23 @@
       if (i >= candidates.length) {
         apiBase = null;
         apiDeadUntil = Date.now() + API_BACKOFF_MS;
-        if (remoteResults.length) {
-          remoteResults = [];
-          renderList();
-        }
+        remoteResults = [];
+        remoteState = "done";
+        renderList();
         return;
       }
       fetch(candidates[i] + API_SEARCH_PATH + encodeURIComponent(term) + "&limit=" + REMOTE_LIMIT)
         .then(function (res) {
           if (!res.ok) throw new Error("http " + res.status);
           var ct = res.headers.get("content-type") || "";
-          if (ct.indexOf("json") === -1) throw new Error("not json");
+          if (ct.indexOf("json") === -1) throw new Error("not json"); // the dashboard's own HTML answers 200 on the public hostname
           return res.json();
         })
         .then(function (body) {
           if (seq !== remoteSeq) return;
           apiBase = candidates[i];
-          remoteResults = (body && body.items) || [];
+          remoteResults = searchHits(body);
+          remoteState = "done";
           renderList();
         })
         .catch(function () {
@@ -78,17 +116,15 @@
     }
   }
 
+  // The hits of the term before are not the hits of this one: the list shows the search as pending from the first keystroke.
   function scheduleRemote() {
     if (debounceTimer) clearTimeout(debounceTimer);
+    remoteSeq++;
+    remoteResults = [];
+    remoteState = (input.value || "").trim().length >= 2 ? "pending" : "idle";
     debounceTimer = setTimeout(function () {
       var term = (input.value || "").trim();
-      if (term.length < 2) {
-        remoteSeq++;
-        remoteResults = [];
-        renderList();
-        return;
-      }
-      fetchRemote(term);
+      if (term.length >= 2) fetchRemote(term);
     }, DEBOUNCE_MS);
   }
 
@@ -132,8 +168,8 @@
       if (e.target === overlay) hide();
     });
     input.addEventListener("input", function () {
+      scheduleRemote(); // first: the hits of the term before leave the list before it is drawn again
       renderList();
-      scheduleRemote();
     });
     input.addEventListener("keydown", function (e) {
       if (e.key === "ArrowDown") {
@@ -190,6 +226,13 @@
     selectable.push(entry);
   }
 
+  function appendNote(text) {
+    var note = document.createElement("div");
+    note.textContent = text;
+    note.style.cssText = "padding:12px 18px;color:#7f849c;font-size:13px;";
+    listEl.appendChild(note);
+  }
+
   function renderList() {
     var term = (input.value || "").trim().toLowerCase();
     filtered = items.filter(function (s) {
@@ -201,33 +244,34 @@
     selectable = [];
     var shortcutRows = filtered.slice(0, 30);
     var remoteRows = remoteResults.slice(0, REMOTE_LIMIT);
-    var grouped = remoteRows.length > 0;
-    if (grouped && shortcutRows.length) appendGroupHeader("Atajos");
+    var remoteGroup = remoteRows.length > 0 || remoteState !== "idle"; // a search asked for is shown, with or without hits
+    if (remoteGroup && shortcutRows.length) appendGroupHeader("Atajos");
     shortcutRows.forEach(function (s) {
       appendRow({ name: s.name || s.url, url: s.url, category: s.category || "", remote: false });
     });
-    if (grouped) {
+    if (remoteGroup) {
       appendGroupHeader("Resultados");
-      remoteRows.forEach(function (r) {
-        appendRow({ name: r.title, url: r.url, category: (r.kind ? r.kind + " · " : "") + (r.source || ""), remote: true });
-      });
+      if (remoteRows.length) {
+        remoteRows.forEach(function (r) {
+          appendRow({ name: r.title, url: r.url, category: (r.kind ? r.kind + " · " : "") + (r.source || ""), remote: true });
+        });
+      } else {
+        appendNote(remoteState === "pending" ? "Cargando…" : "Sin resultados."); // an answer that is not the endpoint's JSON lands here
+      }
     }
-    if (!selectable.length) {
-      var empty = document.createElement("div");
-      empty.textContent = "Sin atajos que coincidan.";
-      empty.style.cssText = "padding:12px 18px;color:#7f849c;font-size:13px;";
-      listEl.appendChild(empty);
-    }
+    if (!selectable.length && !remoteGroup) appendNote("Sin atajos que coincidan.");
     highlight();
   }
 
   function show() {
     ensureOverlay();
     loadItems();
+    if (debounceTimer) clearTimeout(debounceTimer);
     overlay.style.display = "flex";
     input.value = "";
     remoteSeq++;
     remoteResults = [];
+    remoteState = "idle";
     renderList();
     setTimeout(function () {
       input.focus();
