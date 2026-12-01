@@ -18,8 +18,9 @@ from typing import Any
 
 import pytest
 
+from src.etl.news import reddit_oauth
 from src.etl.news import reddit_unified_etl as reddit
-from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG
+from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG, get_item_dedupe_key
 from src.web.dashboard.components import tech_radar_tab
 
 FEEDS = list(reddit.SUBREDDITS_CONFIG)
@@ -247,3 +248,263 @@ def test_each_record_keeps_the_date_of_its_own_entry(monkeypatch: pytest.MonkeyP
     assert newest < datetime.now(timezone.utc) - timedelta(days=1)
     assert all(post["author"] == "/u/TheStartupChime" and post["subreddit"] == "hypeurls" for post in posts)
     assert posts[1]["url"] == "https://www.reddit.com/r/hypeurls/comments/1xk0is6/linode_security_incident/"
+
+
+# --- T-260: with the user's app, the JSON API first and RSS as the fallback ---
+
+# A page of /r/hypeurls/new as the JSON API serves it, trimmed to what the ETL reads. The first three
+# posts are the three entries of HYPEURLS_FEED (same links, same seconds); then a self post whose text
+# is markdown, with no author, and a stickied post of a deleted account.
+OAUTH_LISTING = json.loads((Path(__file__).parent / "fixtures" / "reddit_oauth_new_listing.json").read_text(encoding="utf-8"))
+OAUTH_POSTS = OAUTH_LISTING["data"]["children"]
+# Made-up values for the doubles: no Reddit app exists yet, and no test reads the real environment.
+_APP_ID, _APP_PW, _TOKEN = "made-up-client-id", "made-up-not-a-real-one", "made-up-bearer-token-two"
+RSS_RECORD_KEYS = ["subreddit", "title", "url", "published", "summary", "author", "fetch_method"]
+
+
+@pytest.fixture()
+def credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No Reddit app in the environment: the test sets one itself, or wants none."""
+    for name in ("REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET", "REDDIT_USER_AGENT"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _with_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REDDIT_CLIENT_ID", _APP_ID)
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET", _APP_PW)
+
+
+class _Reply:
+    """What the token endpoint and a listing answer, as far as the client reads them."""
+
+    def __init__(self, status_code: int, payload: Any = None) -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.headers: dict[str, str] = {}
+
+    def json(self) -> Any:
+        if self._payload is None:
+            raise ValueError("no body")
+        return self._payload
+
+
+def _listing_for(subreddit: str, after: str | None) -> dict[str, Any]:
+    """The fixture page as r/<subreddit> serves it: every permalink under that group."""
+    page = json.loads(json.dumps(OAUTH_LISTING))
+    for child in page["data"]["children"]:
+        data = child["data"]
+        data["permalink"] = f"/r/{subreddit}/comments/" + data["permalink"].split("/comments/", 1)[1]
+    page["data"]["after"] = after
+    return page
+
+
+def _group_of(url: str) -> str:
+    """The group a listing URL asks."""
+    return url.split("/r/", 1)[1].split("/", 1)[0]
+
+
+def _reddit(monkeypatch: pytest.MonkeyPatch, *, token_status: int = 200, refused: frozenset[str] | set[str] = frozenset(), after: str | None = None) -> dict[str, Any]:
+    """Reddit behind the JSON API: a token endpoint answering ``token_status`` (200 gives a token), listings of the
+    fixture that answer 403 for the groups in ``refused`` and name ``after`` as their cursor. Returns the calls."""
+    calls: dict[str, Any] = {"posts": 0, "gets": [], "params": []}
+
+    def fake_post(url: str, **kwargs: Any) -> _Reply:
+        calls["posts"] += 1
+        if token_status == 200:
+            return _Reply(200, {"access_token": _TOKEN, "token_type": "bearer", "expires_in": 3600})
+        return _Reply(token_status)
+
+    def fake_get(url: str, **kwargs: Any) -> _Reply:
+        calls["gets"].append(url)
+        calls["params"].append(kwargs.get("params"))
+        subreddit = _group_of(url)
+        return _Reply(403) if subreddit in refused else _Reply(200, _listing_for(subreddit, after))
+
+    monkeypatch.setattr(reddit_oauth.requests, "post", fake_post)
+    monkeypatch.setattr(reddit_oauth.requests, "get", fake_get)
+    return calls
+
+
+def _no_token_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reddit is asked for no token and through no JSON endpoint: the run stays on RSS."""
+
+    def must_not_be_called(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Reddit was asked for a token or through the JSON endpoint")
+
+    monkeypatch.setattr(reddit_oauth.requests, "post", must_not_be_called)
+    monkeypatch.setattr(reddit_oauth.requests, "get", must_not_be_called)
+
+
+def _fallback_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if "fetched through RSS instead" in record.getMessage()]
+
+
+def test_without_credentials_a_good_run_is_the_rss_run_and_no_token_is_asked(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None) -> None:
+    _no_token_endpoint(monkeypatch)
+    asked = answer_with(monkeypatch, empty=set())
+
+    posts = reddit.fetch_all_subreddits()
+
+    assert asked == FEEDS  # every group through the RSS fetcher, in the order of the list
+    assert posts == {name: [{"title": f"from r/{name}", "url": f"https://www.reddit.com/r/{name}/1", "category": reddit.SUBREDDITS_CONFIG[name]["category"]}] for name in FEEDS}
+    assert waits == [3.0] * len(FEEDS)  # the pacing of before, nothing added
+
+
+@pytest.mark.parametrize("app_id, app_pw", [("", _APP_PW), (_APP_ID, ""), ("   ", _APP_PW), (_APP_ID, " ")])
+def test_a_blank_credential_is_no_credential(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, app_id: str, app_pw: str) -> None:
+    monkeypatch.setenv("REDDIT_CLIENT_ID", app_id)
+    monkeypatch.setenv("REDDIT_CLIENT_SECRET", app_pw)
+    _no_token_endpoint(monkeypatch)
+    asked = answer_with(monkeypatch, empty=set(FEEDS))
+
+    posts = reddit.fetch_all_subreddits()
+
+    assert asked == FEEDS[:3] and posts == {name: [] for name in FEEDS[:3]}  # the run Reddit refuses, as before
+    assert waits == [3.0, 4.0]
+
+
+def test_with_credentials_the_json_api_comes_first_for_every_group(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None) -> None:
+    _with_credentials(monkeypatch)
+    calls = _reddit(monkeypatch)
+    saved: list[dict] = []
+    monkeypatch.setattr(reddit, "save_state", saved.append)
+    monkeypatch.setattr(reddit, "fetch_subreddit_rss", lambda *args, **kwargs: pytest.fail("RSS is the fallback, not the first choice"))
+
+    posts = reddit.fetch_all_subreddits()
+
+    assert list(posts) == FEEDS  # every group read, in the order of the list
+    assert [_group_of(url) for url in calls["gets"]] == FEEDS  # one page per group...
+    assert calls["posts"] == 1  # ...under one token for the run
+    assert all([post["subreddit"] for post in group] == [name] * len(OAUTH_POSTS) for name, group in posts.items())
+    assert all(post["fetch_method"] == "json" and post["category"] == reddit.SUBREDDITS_CONFIG[name]["category"] for name, group in posts.items() for post in group)
+    assert waits == [3.0] * len(FEEDS)  # the pacing between the groups is the one of the RSS run
+    assert saved == [{"hypeurls": "t3_1xk0isc"}]  # the group that pages checkpoints its newest post; nothing else is kept
+
+
+def test_the_group_that_pages_reads_up_to_three_pages_and_stops_at_its_checkpoint(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None) -> None:
+    _with_credentials(monkeypatch)
+    calls = _reddit(monkeypatch, after="t3_older")  # every page names a next one
+    state: dict[str, str] = {}
+    monkeypatch.setattr(reddit, "load_state", lambda: dict(state))
+    monkeypatch.setattr(reddit, "save_state", state.update)
+
+    def pages_asked() -> list[dict[str, Any] | None]:
+        return [params for url, params in zip(calls["gets"], calls["params"], strict=True) if _group_of(url) == "hypeurls"]
+
+    reddit.fetch_all_subreddits()
+
+    assert pages_asked() == [{"limit": 100}, {"limit": 100, "after": "t3_older"}, {"limit": 100, "after": "t3_older"}]  # no checkpoint yet: the cap
+    assert pages_asked()[-1] is not None and len(pages_asked()) == reddit.JSON_MAX_PAGES == 3
+    assert [wait for wait in waits if wait != 3.0] == [1.0, 1.0]  # a pause between the pages; the pacing of the groups is the RSS run's
+    assert state == {"hypeurls": "t3_1xk0isc"}  # the newest post of the first page is the new checkpoint
+
+    asked_before = len(calls["gets"])
+    second = reddit.fetch_all_subreddits()
+
+    assert len(calls["gets"]) - asked_before == len(FEEDS)  # one listing per group, again
+    assert second["hypeurls"][0]["id"] == "t3_1xk0isc" and state == {"hypeurls": "t3_1xk0isc"}  # the checkpoint is in the first page: no second one
+
+
+def test_a_record_of_the_json_api_is_shaped_like_one_of_the_feed(monkeypatch: pytest.MonkeyPatch, credentials: None) -> None:
+    """The same three posts of r/hypeurls, as the feed serves them and as the API does: the readers see one record."""
+    from src.web.dashboard.components.saved_items import item_hash
+
+    monkeypatch.setattr(reddit.requests, "get", lambda *args, **kwargs: SimpleNamespace(content=HYPEURLS_FEED, raise_for_status=lambda: None))
+
+    from_feed = reddit.fetch_subreddit_rss("hypeurls")
+    from_api = [reddit.map_json_post(child["data"], "hypeurls") for child in OAUTH_POSTS[:3]]
+
+    assert list(from_feed[0]) == RSS_RECORD_KEYS
+    assert all(list(post)[:7] == RSS_RECORD_KEYS for post in from_api)  # the same keys in the same order, then what only the API tells
+    assert all(list(post)[7:] == ["id", "score", "upvote_ratio", "num_comments"] for post in from_api)
+    shared = ("subreddit", "title", "url", "published", "author")
+    for mine, theirs in zip(from_api, from_feed, strict=True):
+        assert {key: mine[key] for key in shared} == {key: theirs[key] for key in shared}
+        assert (mine["fetch_method"], theirs["fetch_method"]) == ("json", "rss")
+        assert item_hash(mine["url"], mine["title"]) == item_hash(theirs["url"], theirs["title"])  # a post saved yesterday is saved today
+        assert get_item_dedupe_key(mine) == get_item_dedupe_key(theirs)  # and the API dedupes it the same way
+    assert [post["published"] for post in from_api] == HYPEURLS_DATES  # the same instants, to the second
+    assert from_api[2]["title"] == "Google’s satellite AI server transmits its first response to Earth"
+
+
+def test_the_mapping_reads_what_the_listing_says() -> None:
+    link, other_link, third_link, self_post, gone = (reddit.map_json_post(child["data"], "homelab") for child in OAUTH_POSTS)
+
+    # A link post points at its own page, as the feed does, not at the link it carries: the saved stars and the dedupe hang on it
+    assert link["url"] == "https://www.reddit.com/r/hypeurls/comments/1xk0isc/flock_camera_searches_fell_95_after_a/"
+    assert link["summary"] == ""  # a link post has no text (the feed keeps its "submitted by ... [link] [comments]" table here)
+    assert (link["id"], link["score"], link["upvote_ratio"], link["num_comments"]) == ("t3_1xk0isc", 42, 0.97, 3)
+    assert (other_link["id"], third_link["id"]) == ("t3_1xk0is6", "t3_1xjzoce")
+    # A self post: its markdown as plain text, and no author is "Anonymous", as in the feed
+    assert self_post["summary"] == "What I run, in one box: a readme.md, the stack notes and a script called file_name.sh. The list a > b, and a < b Proxmox & TrueNAS one UPS"
+    assert (self_post["author"], self_post["subreddit"], self_post["title"]) == ("Anonymous", "homelab", "What I run on my homelab, and why")
+    assert self_post["url"] == "https://www.reddit.com/r/homelab/comments/1xk0self/what_i_run_on_my_homelab_and_why/"
+    assert self_post["published"] == "2026-10-31T05:00:00+00:00"
+    # A deleted account is named as the API names it, a stickied post is a post
+    assert gone["author"] == "/u/[deleted]" and gone["title"] == "Rules of r/hypeurls: links & context, no edits after 10 min"
+    assert gone["published"] == "2026-10-31T05:30:00+00:00"
+
+
+def test_a_refused_token_sends_the_whole_run_to_rss_with_one_warning(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, caplog: pytest.LogCaptureFixture) -> None:
+    _with_credentials(monkeypatch)
+    calls = _reddit(monkeypatch, token_status=401)
+    asked = answer_with(monkeypatch, empty=set(FEEDS))
+
+    with caplog.at_level(logging.WARNING, logger="RedditUnifiedETL"):
+        posts = reddit.fetch_all_subreddits()
+
+    assert asked == FEEDS[:3] and posts == {name: [] for name in FEEDS[:3]}  # today's run, early stop included
+    assert calls["posts"] == 1 and calls["gets"] == []  # the token asked once, for the whole run
+    assert waits == [3.0, 4.0]
+    warnings = _fallback_warnings(caplog)
+    assert len(warnings) == 1 and "HTTP 401" in warnings[0]  # one warning for the run, naming why
+    assert _APP_ID not in caplog.text and _APP_PW not in caplog.text
+
+
+def test_a_group_the_api_refuses_is_fetched_through_rss_and_only_that_one(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, caplog: pytest.LogCaptureFixture) -> None:
+    _with_credentials(monkeypatch)
+    calls = _reddit(monkeypatch, refused={"hypeurls", "XTEINK"})
+    asked = answer_with(monkeypatch, empty=set())
+
+    with caplog.at_level(logging.WARNING, logger="RedditUnifiedETL"):
+        posts = reddit.fetch_all_subreddits()
+
+    assert asked == ["hypeurls", "XTEINK"]  # only the two refused groups, each once
+    assert [_group_of(url) for url in calls["gets"]] == FEEDS  # one listing per group: a 403 is not retried
+    assert {name: posts[name] for name in asked} == {name: [{"title": f"from r/{name}", "url": f"https://www.reddit.com/r/{name}/1", "category": reddit.SUBREDDITS_CONFIG[name]["category"]}] for name in asked}
+    assert all(posts[name][0]["fetch_method"] == "json" for name in FEEDS if name not in asked)
+    assert waits == [3.0] * len(FEEDS)
+    warnings = _fallback_warnings(caplog)
+    assert len(warnings) == 1 and "HTTP 403" in warnings[0] and "r/hypeurls" in warnings[0] and "r/XTEINK" in warnings[0]
+
+
+def test_the_files_of_a_json_run_feed_the_garden_the_radar_and_the_api(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, tmp_path: Path) -> None:
+    """The records change shape (the API's), the files do not: every reader opens the names it opened before."""
+    from src.api.routers import _load_and_process_items
+    from src.web.dashboard.components.knowledge_garden_tab import KnowledgeGardenRepository
+
+    _with_credentials(monkeypatch)
+    _reddit(monkeypatch)
+    (tmp_path / "data" / "reddit_unified").mkdir(parents=True)
+    monkeypatch.setattr(reddit, "get_project_root", lambda: tmp_path)
+    monkeypatch.setattr(reddit, "ensure_directories", lambda folders: None)
+
+    reddit.save_reddit_data(reddit.fetch_all_subreddits())
+
+    folder = tmp_path / "data" / "reddit_unified"
+    written = {path.name for path in folder.iterdir() if path.name.endswith("_latest.json")}
+    assert written >= GARDEN_FILES | RADAR_FILES  # every file the garden and the radar open, the XTeink one included
+
+    # The garden's «XTeink» subtab opens this exact file
+    items = KnowledgeGardenRepository(str(folder / "reddit_xteink_latest.json"), "Reddit XTeink").get()
+    assert {item["subreddit"] for item in items} == {name for name, config in reddit.SUBREDDITS_CONFIG.items() if config["category"] == "xteink"}
+    assert all(item["source_display_name"] == "Reddit XTeink" and item["_kg_sort"].year == 2026 for item in items)
+
+    # The public API
+    api_items = _load_and_process_items({"reddit_tech": {"path": str(folder / "reddit_tech_latest.json"), "name": "Reddit Tech"}})
+    assert len(api_items) == 6 * len(OAUTH_POSTS) and all(item.source == "Reddit Tech" for item in api_items)
+    assert all(item.published_at and item.published_at.startswith("2026-10-31") for item in api_items)
+
+    # The radar's community pulse: its line out of the score and the comments, as the dead JSON fetcher's records gave it
+    homelab = json.loads((folder / "homelab_latest.json").read_text(encoding="utf-8"))
+    assert tech_radar_tab._normalize_article(dict(homelab[0]))["summary"] == "⬆ 42 · 💬 3 · r/homelab"

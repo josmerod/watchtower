@@ -22,6 +22,7 @@ from src.models.openalex import (
     WorkType,
 )
 from src.utils.logging import get_logger
+from src.utils.openalex_auth import openalex_api_key, openalex_auth_headers
 
 
 class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
@@ -130,7 +131,8 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
         }
 
         try:
-            response = self.http_session.get(url, params=params, timeout=30)
+            # The API key, when the user set one (T-259): a header, so it is in no URL that gets logged.
+            response = self.http_session.get(url, params=params, headers=openalex_auth_headers(), timeout=30)
             response.raise_for_status()
             data = response.json()
 
@@ -148,6 +150,9 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
             self.api_metrics.failed_requests += 1
             if e.response.status_code == 429:
                 self.logger.warning("Rate limited by OpenAlex API")
+            elif e.response.status_code in (401, 403) and openalex_api_key():
+                # A key that is not activated yet answers 403. The status is logged; the key never is.
+                self.logger.warning(f"OpenAlex refused the API key (HTTP {e.response.status_code}): check that it is activated")
             raise
         except Exception:
             self.api_metrics.failed_requests += 1
