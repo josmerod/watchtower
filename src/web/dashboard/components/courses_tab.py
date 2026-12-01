@@ -75,7 +75,7 @@ MS_CREDENTIAL_KINDS = {
         "search_id": "ms-certs-search-input",
         "table_id": "ms-certs-table-container",
         "unified_provider": "MS Certificación",
-        "placeholder": "Buscar por título o rol...",
+        "placeholder": "Buscar por título o rol…",
     },
     "applied": {
         "label": "MS Applied Skills",
@@ -83,7 +83,7 @@ MS_CREDENTIAL_KINDS = {
         "search_id": "ms-applied-search-input",
         "table_id": "ms-applied-table-container",
         "unified_provider": "MS Applied Skill",
-        "placeholder": "Buscar por título, tema o rol...",
+        "placeholder": "Buscar por título, tema o rol…",
     },
 }
 # What the catalog puts in front of a title when it names the kind of credential
@@ -250,10 +250,11 @@ def load_udemy_data():
     if "scraped_at" in df.columns:
         df = df.sort_values(by="scraped_at", ascending=False, na_position="last")
 
-    # Fill N/A for display
-    df["language"] = df["language"].fillna("Unknown")
-    df["category"] = df["category"].fillna("Other")
-    df["subcategory"] = df["subcategory"].fillna("Other")
+    # Fill N/A for display. The fillers are the tab's words (they are also the
+    # options of its dropdowns), not the ETL's: a Spanish tab says so.
+    df["language"] = df["language"].fillna("Desconocido")
+    df["category"] = df["category"].fillna("Otros")
+    df["subcategory"] = df["subcategory"].fillna("Otros")
 
     ALL_COURSES_DATA["udemy"] = df
     COURSES_DATA_LOADED["udemy"] = True
@@ -486,17 +487,17 @@ def format_coursera_display_date(dt_obj):
 
 def create_coursera_table(df_subset):
     if df_subset.empty:
-        return dbc.Alert("No Coursera courses match your criteria.", color="info")
+        return dbc.Alert("Sin resultados.", color="info")
 
     table_header = [
         html.Thead(
             html.Tr(
                 [
-                    html.Th("Title"),
-                    html.Th("Institution"),
-                    html.Th("Subject"),
-                    html.Th("Language"),
-                    html.Th("Duration"),
+                    html.Th("Título"),
+                    html.Th("Institución"),
+                    html.Th("Tema"),
+                    html.Th("Idioma"),
+                    html.Th("Duración"),
                 ]
             )
         )
@@ -537,9 +538,9 @@ def create_coursera_table(df_subset):
 def create_udemy_table(df_subset):
     """Create a table component for one page of Udemy courses."""
     if df_subset.empty:
-        return dbc.Alert("No Udemy courses match your criteria.", color="info")
+        return dbc.Alert("Sin resultados.", color="info")
 
-    table_header = [html.Thead(html.Tr([html.Th("Title"), html.Th("Language"), html.Th("Category"), html.Th("Subcategory"), html.Th("Date Added")]))]
+    table_header = [html.Thead(html.Tr([html.Th("Título"), html.Th("Idioma"), html.Th("Categoría"), html.Th("Subcategoría"), html.Th("Fecha de alta")]))]
     table_body_rows = []
     for row in df_subset.to_dict("records"):
         date_str = "N/A"
@@ -594,23 +595,28 @@ def _inactive(message: dbc.Alert, shell: list) -> html.Div:
 
 
 def _numbered_pager(prefix: str) -> html.Div:
-    """The pager of the Coursera and Udemy subtabs: previous/next and a box that jumps to a page."""
+    """The pager of the Coursera and Udemy subtabs: previous/next and a box that jumps to a page.
+
+    Like the shared bar (T-252), it breaks into lines on a phone instead of running past the edge of its pane.
+    """
     return html.Div(
         [
             html.Div(id=f"{prefix}-pagination-info", className="text-muted"),
             html.Div(
                 [
-                    dbc.Button("« Previous", id=f"{prefix}-prev-btn", size="sm", outline=True, color="primary", disabled=True),
+                    dbc.Button("« Anterior", id=f"{prefix}-prev-btn", size="sm", outline=True, color="primary", disabled=True),
                     dbc.Input(id=f"{prefix}-page-input", type="number", value=1, min=1, max=1, style={"width": "80px", "textAlign": "center"}, size="sm"),
-                    html.Span("of", className="mx-2 text-muted"),
-                    html.Span(id=f"{prefix}-total-pages", className="text-muted"),
-                    dbc.Button("Next »", id=f"{prefix}-next-btn", size="sm", outline=True, color="primary", disabled=True),
+                    html.Span("de", className="mx-2 text-muted"),
+                    html.Span(id=f"{prefix}-total-pages", className="mx-2 text-muted"),
+                    dbc.Button("Siguiente »", id=f"{prefix}-next-btn", size="sm", outline=True, color="primary", disabled=True),
                 ],
                 className="d-flex align-items-center gap-2",
+                style={"flexWrap": "wrap", "rowGap": "0.25rem", "whiteSpace": "nowrap"},
             ),
         ],
         id=f"{prefix}-pagination-wrapper",
         className="d-flex justify-content-between align-items-center mt-3",
+        style={"flexWrap": "wrap", "rowGap": "0.25rem"},
     )
 
 
@@ -626,10 +632,10 @@ def _coursera_shell(df) -> list:
     return [
         dbc.Row(
             [
-                dbc.Col(dbc.Input(id="coursera-search-input", placeholder="Search by title/description...", debounce=SEARCH_DEBOUNCE_MS), md=4, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="coursera-subject-dropdown", options=subject_options, placeholder="Filter by subject"), md=3, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="coursera-language-dropdown", options=language_options, placeholder="Filter by language"), md=3, className="mb-2"),
-                dbc.Col(dbc.Checkbox(id="coursera-free-checkbox", label="Only Free Courses"), md=2, className="mb-2 align-self-center"),
+                dbc.Col(dbc.Input(id="coursera-search-input", placeholder="Buscar por título o descripción…", debounce=SEARCH_DEBOUNCE_MS), md=4, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="coursera-subject-dropdown", options=subject_options, placeholder="Tema…"), md=3, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="coursera-language-dropdown", options=language_options, placeholder="Idioma…"), md=3, className="mb-2"),
+                dbc.Col(dbc.Checkbox(id="coursera-free-checkbox", label="Solo gratis"), md=2, className="mb-2 align-self-center"),
             ],
             className="mt-3 mb-3",
         ),
@@ -644,9 +650,9 @@ def render_coursera_courses_sub_tab(df):
     """The Coursera subtab: its filters and pager, and an empty table container its controller fills."""
     shell = _coursera_shell(df)
     if not COURSES_DATA_LOADED["coursera"]:
-        return _inactive(dbc.Alert("Coursera courses data failed to load. Check logs.", color="danger"), shell)
+        return _inactive(dbc.Alert("No se pudieron cargar los cursos de Coursera. Revisa los logs.", color="danger"), shell)
     if df.empty:
-        return _inactive(dbc.Alert("No Coursera courses data currently available (file might be empty or all data filtered out).", color="info"), shell)
+        return _inactive(dbc.Alert("Sin cursos de Coursera todavía (el archivo puede estar vacío o no quedar ninguno tras los filtros).", color="info"), shell)
     return html.Div(shell, className="mt-3")
 
 
@@ -657,9 +663,9 @@ def _udemy_shell(df) -> list:
     return [
         dbc.Row(
             [
-                dbc.Col(dbc.Input(id="udemy-search-input", placeholder="Search by title...", debounce=SEARCH_DEBOUNCE_MS), md=4, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="udemy-language-dropdown", options=language_options, placeholder="Filter by language"), md=3, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="udemy-category-dropdown", options=category_options, placeholder="Filter by category"), md=3, className="mb-2"),
+                dbc.Col(dbc.Input(id="udemy-search-input", placeholder="Buscar por título…", debounce=SEARCH_DEBOUNCE_MS), md=4, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="udemy-language-dropdown", options=language_options, placeholder="Idioma…"), md=3, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="udemy-category-dropdown", options=category_options, placeholder="Categoría…"), md=3, className="mb-2"),
             ],
             className="mt-3 mb-3",
         ),
@@ -674,9 +680,9 @@ def render_udemy_courses_sub_tab(df):
     """The Udemy subtab: its filters and pager, and an empty table container its controller fills."""
     shell = _udemy_shell(df)
     if not COURSES_DATA_LOADED["udemy"]:
-        return _inactive(dbc.Alert("Udemy courses data failed to load. Check logs.", color="danger"), shell)
+        return _inactive(dbc.Alert("No se pudieron cargar los cursos de Udemy. Revisa los logs.", color="danger"), shell)
     if df.empty:
-        return _inactive(dbc.Alert("No Udemy courses data currently available (file might be empty).", color="info"), shell)
+        return _inactive(dbc.Alert("Sin cursos de Udemy todavía (el archivo puede estar vacío).", color="info"), shell)
     return html.Div(shell, className="mt-3")
 
 
@@ -693,7 +699,11 @@ def split_ms_credentials(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def _search_ms_credentials(df: pd.DataFrame, search_term) -> pd.DataFrame:
-    """Keep the rows whose full title, subject or roles contain `search_term` (case-insensitive)."""
+    """Keep the rows whose full title, subject or roles contain `search_term` (case-insensitive).
+
+    The roles are searched twice: by the id of the catalog ("ai-engineer") and by the
+    Spanish name the table shows ("Ingeniero de IA"), so both find the credential.
+    """
     if not search_term:
         return df
 
@@ -704,11 +714,51 @@ def _search_ms_credentials(df: pd.DataFrame, search_term) -> pd.DataFrame:
 
     needle = str(search_term).lower()
     title, subject, roles = column("title"), column("subject"), column("roles")
-    return df[title.str.contains(needle, na=False) | subject.str.contains(needle, na=False) | roles.str.contains(needle, na=False)]
+    shown = df["roles"].map(lambda value: " ".join(_ms_role_label(role) for role in value) if isinstance(value, list) else "") if "roles" in df.columns else pd.Series("", index=df.index)
+    shown = shown.astype(str).str.lower()
+    return df[title.str.contains(needle, na=False) | subject.str.contains(needle, na=False) | roles.str.contains(needle, na=False) | shown.str.contains(needle, na=False)]
+
+
+# The Spanish name of every role id seen in the Microsoft Learn catalog (learn.microsoft.com/api/catalog). The
+# catalog's vocabulary is English; an id that is not here keeps its id as label, capitalized word by word.
+_MS_ROLE_LABELS = {
+    "administrator": "Administrador",
+    "developer": "Desarrollador",
+    "solution-architect": "Arquitecto de soluciones",
+    "ai-engineer": "Ingeniero de IA",
+    "functional-consultant": "Consultor funcional",
+    "business-user": "Usuario de negocio",
+    "devops-engineer": "Ingeniero de DevOps",
+    "maker": "Creador",
+    "business-analyst": "Analista de negocio",
+    "data-engineer": "Ingeniero de datos",
+    "database-administrator": "Administrador de bases de datos",
+    "security-engineer": "Ingeniero de seguridad",
+    "data-analyst": "Analista de datos",
+    "security-operations-analyst": "Analista de operaciones de seguridad",
+    "student": "Estudiante",
+    "ip-admin": "Administrador de IP",
+    "support-engineer": "Ingeniero de soporte",
+    "technology-manager": "Gerente de tecnología",
+    "business-leader": "Líder de negocio",
+    "ai-edge-engineer": "Ingeniero de IA perimetral",
+    "business-owner": "Propietario de negocio",
+    "identity-access-admin": "Administrador de identidades y acceso",
+    "platform-engineer": "Ingeniero de plataformas",
+    "service-adoption-specialist": "Especialista en adopción de servicios",
+    "network-engineer": "Ingeniero de redes",
+}
 
 
 def _ms_role_label(role_id: str) -> str:
-    """Turn a catalog role id into a label ("ai-edge-engineer" -> "AI Edge Engineer")."""
+    """Turn a catalog role id into the label the Roles column shows ("ai-engineer" -> "Ingeniero de IA").
+
+    A role the catalog adds later is shown, not dropped: its id, capitalized word by word
+    ("new-ai-role" -> "New AI Role"), until it gets a name of its own.
+    """
+    named = _MS_ROLE_LABELS.get(str(role_id))
+    if named:
+        return named
     return " ".join(_MS_ROLE_ACRONYMS.get(word, word.capitalize()) for word in str(role_id).split("-"))
 
 
@@ -752,7 +802,7 @@ def _ms_credentials_table(df: pd.DataFrame, kind: str, with_retired: bool = Fals
     label on every row. With ``with_retired`` the retired credentials of ``df``
     (listed last) are marked, with the date they were retired on.
     """
-    columns = ["Title", "Subject", "Level", "Roles", "First Detected"] if kind == "applied" else ["Title", "Level", "Roles", "First Detected"]
+    columns = ["Título", "Tema", "Nivel", "Roles", "Primera detección"] if kind == "applied" else ["Título", "Nivel", "Roles", "Primera detección"]
     if with_retired:
         columns.append("Retirada")
     header = [html.Thead(html.Tr([html.Th(name) for name in columns]))]
@@ -811,9 +861,9 @@ def render_ms_credentials_sub_tab(kind: str, df: pd.DataFrame):
     spec = MS_CREDENTIAL_KINDS[kind]
     shell = _ms_credentials_shell(kind, df)
     if not COURSES_DATA_LOADED["ms_skills"]:
-        return _inactive(dbc.Alert(f"{spec['label']} data failed to load. Check logs.", color="danger"), shell)
+        return _inactive(dbc.Alert(f"No se pudieron cargar los datos de {spec['label']}. Revisa los logs.", color="danger"), shell)
     if df.empty:
-        return _inactive(dbc.Alert(f"No {spec['label']} data currently available.", color="info"), shell)
+        return _inactive(dbc.Alert(f"Sin datos de {spec['label']} todavía.", color="info"), shell)
     return html.Div(shell)
 
 
@@ -834,7 +884,7 @@ def render_ms_credentials_tabs() -> list[dbc.Tab]:
     ]
 
 
-LANGUAGE_LABELS = {"es": "Español", "en": "English", "en+es": "English + Spanish"}
+LANGUAGE_LABELS = {"es": "Español", "en": "Inglés", "en+es": "Inglés + español"}
 
 
 def language_options(df):
@@ -853,12 +903,12 @@ def filter_by_language(df, language):
 
 
 def _language_dropdown(dropdown_id, df):
-    return dcc.Dropdown(id=dropdown_id, options=language_options(df), placeholder="Filter by language", clearable=True)
+    return dcc.Dropdown(id=dropdown_id, options=language_options(df), placeholder="Idioma…", clearable=True)
 
 
 def _aws_skills_table(df):
     """The AWS Skill Builder table for the rows left in `df`."""
-    header = [html.Thead(html.Tr([html.Th("Title"), html.Th("Info"), html.Th("First Detected")]))]
+    header = [html.Thead(html.Tr([html.Th("Título"), html.Th("Información"), html.Th("Primera detección")]))]
     rows = [
         html.Tr([html.Td(html.A(row.get("title", "N/A"), href=row.get("url"), target="_blank")), html.Td(row.get("description", "N/A")), html.Td(row.get("detected_str", "N/A"))])
         for row in df.to_dict("records")
@@ -868,7 +918,7 @@ def _aws_skills_table(df):
 
 def _gcp_skills_table(df):
     """The GCP Skills Boost table for the rows left in `df`."""
-    header = [html.Thead(html.Tr([html.Th("Title"), html.Th("Type"), html.Th("Description"), html.Th("Duration"), html.Th("Level"), html.Th("First Detected")]))]
+    header = [html.Thead(html.Tr([html.Th("Título"), html.Th("Tipo"), html.Th("Descripción"), html.Th("Duración"), html.Th("Nivel"), html.Th("Primera detección")]))]
     rows = [
         html.Tr(
             [
@@ -906,18 +956,18 @@ def _cloud_sub_tab(prefix: str, search_placeholder: str, dropdown_id: str, df, l
         _activate_store(prefix),
     ]
     if not loaded:
-        return _inactive(dbc.Alert(f"{label} data failed to load. Check logs.", color="danger"), shell)
+        return _inactive(dbc.Alert(f"No se pudieron cargar los datos de {label}. Revisa los logs.", color="danger"), shell)
     if df.empty:
-        return _inactive(dbc.Alert(f"No {label} data currently available.", color="info"), shell)
+        return _inactive(dbc.Alert(f"Sin datos de {label} todavía.", color="info"), shell)
     return html.Div(shell)
 
 
 def render_aws_skills_courses_sub_tab(df):
-    return _cloud_sub_tab("aws-skills", "Search by title...", "aws-skills-language-dropdown", df, COURSES_DATA_LOADED["aws_skills"], "AWS Skill Builder")
+    return _cloud_sub_tab("aws-skills", "Buscar por título…", "aws-skills-language-dropdown", df, COURSES_DATA_LOADED["aws_skills"], "AWS Skill Builder")
 
 
 def render_gcp_skills_courses_sub_tab(df):
-    return _cloud_sub_tab("gcp-skills", "Search by title or description...", "gcp-skills-language-dropdown", df, COURSES_DATA_LOADED["gcp_skills"], "GCP Skills Boost")
+    return _cloud_sub_tab("gcp-skills", "Buscar por título o descripción…", "gcp-skills-language-dropdown", df, COURSES_DATA_LOADED["gcp_skills"], "GCP Skills Boost")
 
 
 # --- LinkedIn Learning (T-124) ---
@@ -1009,13 +1059,11 @@ def _frame_view(frame: pd.DataFrame | list[dict], page: int, table, page_size: i
     return {"content": table(view), "page": page, "first": first, "last": first + len(positions) - 1, "showing": len(positions), "total": len(frame), "total_pages": total_pages}
 
 
-def _page_info(built: dict, spanish: bool = False) -> str:
+def _page_info(built: dict) -> str:
     """The line of the shared pager: which rows are shown of how many, and which page of how many."""
     if not built["total"]:
-        return "Sin cursos." if spanish else "No courses."
-    if spanish:
-        return f"{built['first']}–{built['last']} de {built['total']} · Página {built['page']} de {built['total_pages']}"
-    return f"Showing {built['first']}–{built['last']} of {built['total']} · Page {built['page']} of {built['total_pages']}"
+        return "Sin cursos."
+    return f"{built['first']}–{built['last']} de {built['total']} · Página {built['page']} de {built['total_pages']}"
 
 
 # --- Unified catalog ---
@@ -1070,12 +1118,12 @@ def _unified_courses_table(courses: list[dict]):
         return dbc.Alert("Sin resultados.", color="info")
     columns = [
         {
-            "header": "Title",
+            "header": "Título",
             "cell": lambda c: html.A(c["title"], href=c["url"] or "#", target="_blank", className="text-decoration-none") if c["url"] else c["title"],
         },
-        {"header": "Provider", "cell": lambda c: dbc.Badge(c["provider"], color="secondary")},
-        {"header": "Free", "cell": lambda c: "✅" if c["is_free"] else "—"},
-        {"header": "Date", "cell": lambda c: c["date"][:10] if c["date"] else ""},
+        {"header": "Proveedor", "cell": lambda c: dbc.Badge(c["provider"], color="secondary")},
+        {"header": "Gratis", "cell": lambda c: "✅" if c["is_free"] else "—"},
+        {"header": "Fecha", "cell": lambda c: c["date"][:10] if c["date"] else ""},
     ]
     return render_items_table(courses, columns, empty_message="Sin resultados.", wrap_scroll=False)
 
@@ -1123,7 +1171,7 @@ def render_courses_tab():
     # when there is not a single table to build.
     if not any(COURSES_DATA_LOADED.values()):
         return dbc.Alert(
-            "All course data failed to load. Please check data sources and ETLs.",
+            "No se pudo cargar ningún catálogo de cursos. Revisa las fuentes de datos y los ETL.",
             color="danger",
             className="mt-3",
         )
@@ -1211,11 +1259,11 @@ def _filter_udemy(df: pd.DataFrame, search_term, language, category) -> pd.DataF
 
 
 def _coursera_view(search_term, subject, language, free_only, page: int) -> dict:
-    return _frame_view(_filter_coursera(ALL_COURSES_DATA["coursera"], search_term, subject, language, free_only), page, create_coursera_table, PAGE_SIZE, "No Coursera courses match your filters.")
+    return _frame_view(_filter_coursera(ALL_COURSES_DATA["coursera"], search_term, subject, language, free_only), page, create_coursera_table, PAGE_SIZE, "Sin resultados.")
 
 
 def _udemy_view(search_term, language, category, page: int) -> dict:
-    return _frame_view(_filter_udemy(ALL_COURSES_DATA["udemy"], search_term, language, category), page, create_udemy_table, PAGE_SIZE, "No Udemy courses match your filters.")
+    return _frame_view(_filter_udemy(ALL_COURSES_DATA["udemy"], search_term, language, category), page, create_udemy_table, PAGE_SIZE, "Sin resultados.")
 
 
 def _unified_page(search_term, free_only: bool, page: int) -> dict:
@@ -1223,15 +1271,15 @@ def _unified_page(search_term, free_only: bool, page: int) -> dict:
 
 
 def _aws_page(search_term, language, page: int) -> dict:
-    return _cloud_view(ALL_COURSES_DATA["aws_skills"], search_term, language, page, _aws_skills_table, "No AWS Skill Builder course matches.")
+    return _cloud_view(ALL_COURSES_DATA["aws_skills"], search_term, language, page, _aws_skills_table, "Sin resultados.")
 
 
 def _gcp_page(search_term, language, page: int) -> dict:
-    return _cloud_view(ALL_COURSES_DATA["gcp_skills"], search_term, language, page, _gcp_skills_table, "No GCP Skills Boost course matches.", search_description=True)
+    return _cloud_view(ALL_COURSES_DATA["gcp_skills"], search_term, language, page, _gcp_skills_table, "Sin resultados.", search_description=True)
 
 
-def _register_pager_controller(app, prefix: str, results_id: str, filters: list[tuple[str, str]], build, label: str, spanish: bool = False) -> None:
-    """One controller for a subtab with the shared Prev/Next bar: the unified catalog, AWS Skill Builder and GCP Skills Boost."""
+def _register_pager_controller(app, prefix: str, results_id: str, filters: list[tuple[str, str]], build, label: str) -> None:
+    """One controller for a subtab with the shared Prev/Next bar: the unified catalog, LinkedIn Learning, AWS Skill Builder and GCP Skills Boost."""
     idle = (dash.no_update,) * 5
 
     @app.callback(
@@ -1248,17 +1296,17 @@ def _register_pager_controller(app, prefix: str, results_id: str, filters: list[
         # activate store, not when the subtab bar appears.
         prevent_initial_call=True,
     )
-    def update_table(*args, prefix=prefix, filters=tuple(filter_id for filter_id, _ in filters), build=build, label=label, spanish=spanish, idle=idle):
+    def update_table(*args, prefix=prefix, filters=tuple(filter_id for filter_id, _ in filters), build=build, label=label, idle=idle):
         *values, _prev, _next, activated, current_page = args
         try:
             page = _page_plan(dash.ctx.triggered_id, activated, current_page, prefix, filters)
             if page is None:
                 return idle
             built = build(*values, page)
-            return built["content"], built["page"], _page_info(built, spanish), built["page"] <= 1, built["page"] >= built["total_pages"]
+            return built["content"], built["page"], _page_info(built), built["page"] <= 1, built["page"] >= built["total_pages"]
         except Exception as e:
             logger.error(f"Error in the {prefix} table: {e}")
-            return dbc.Alert(f"Error loading {label} data: {e!s}", color="danger"), 1, "", True, True
+            return dbc.Alert(_load_error(label, e), color="danger"), 1, "", True, True
 
 
 def _register_numbered_pager_controller(app, prefix: str, filters: list[tuple[str, str]], build, label: str) -> None:
@@ -1289,14 +1337,19 @@ def _register_numbered_pager_controller(app, prefix: str, filters: list[tuple[st
             if page is None:
                 return idle
             built = build(*values, page)
-            showing = f"Showing {built['first']}-{built['last']} of {built['total']} courses" if built["total"] else ""
+            showing = f"Mostrando {built['first']}–{built['last']} de {built['total']} cursos" if built["total"] else ""
             # The box is rewritten only when it shows another page than the one
             # built: rewriting the page just typed would run this controller twice.
             shown = dash.no_update if str(typed_page) == str(built["page"]) else built["page"]
             return built["content"], built["page"], showing, str(built["total_pages"]), built["total_pages"], shown, built["page"] <= 1, built["page"] >= built["total_pages"]
         except Exception as e:
             logger.error(f"Error in the {prefix} table: {e}")
-            return dbc.Alert(f"Error loading {label} data: {e!s}", color="danger"), 1, "", "1", 1, dash.no_update, True, True
+            return dbc.Alert(_load_error(label, e), color="danger"), 1, "", "1", 1, dash.no_update, True, True
+
+
+def _load_error(label: str, error: Exception) -> str:
+    """What a controller answers when it could not build its page: whose data, and why."""
+    return f"Error al cargar los datos de {label}: {error!s}"
 
 
 def _register_ms_credentials_callback(app, kind: str):
@@ -1317,7 +1370,7 @@ def _register_ms_credentials_callback(app, kind: str):
             certs, applied = split_ms_credentials(ALL_COURSES_DATA["ms_skills"])
             df = certs if kind == "certs" else applied
             if df.empty:
-                return dbc.Alert("No data available.", color="warning")
+                return dbc.Alert("Sin datos.", color="warning")
             df = _credentials_in_view(df, bool(show_retired))
             if df.empty:
                 return dbc.Alert(f"Sin credenciales vigentes ({int(retired_mask(certs if kind == 'certs' else applied).sum())} retiradas).", color="info")
@@ -1327,7 +1380,7 @@ def _register_ms_credentials_callback(app, kind: str):
             return _ms_credentials_table(df, kind, with_retired=bool(show_retired))
         except Exception as e:
             logger.error(f"Error in the {prefix} table: {e}")
-            return dbc.Alert(f"Error loading {spec['label']} data: {e!s}", color="danger")
+            return dbc.Alert(_load_error(spec["label"], e), color="danger")
 
 
 def register_courses_callbacks(app):
@@ -1337,7 +1390,7 @@ def register_courses_callbacks(app):
     inputs are in the layout before any table exists; the renderer does not run a callback whose input or output is not
     in the page.
     """
-    _register_pager_controller(app, "courses-global", "courses-global-results", [("courses-global-search", "value"), ("courses-free-only", "value")], _unified_page, label="the unified catalog", spanish=True)
+    _register_pager_controller(app, "courses-global", "courses-global-results", [("courses-global-search", "value"), ("courses-free-only", "value")], _unified_page, label="todos los proveedores")
     _register_numbered_pager_controller(
         app,
         "coursera",
@@ -1347,7 +1400,7 @@ def register_courses_callbacks(app):
     )
     _register_numbered_pager_controller(app, "udemy", [("udemy-search-input", "value"), ("udemy-language-dropdown", "value"), ("udemy-category-dropdown", "value")], _udemy_view, label="Udemy")
     _register_pager_controller(
-        app, LINKEDIN_PREFIX, f"{LINKEDIN_PREFIX}-table-container", [(f"{LINKEDIN_PREFIX}-search-input", "value"), (f"{LINKEDIN_PREFIX}-free-only", "value")], _linkedin_page, label=LINKEDIN_LABEL, spanish=True
+        app, LINKEDIN_PREFIX, f"{LINKEDIN_PREFIX}-table-container", [(f"{LINKEDIN_PREFIX}-search-input", "value"), (f"{LINKEDIN_PREFIX}-free-only", "value")], _linkedin_page, label=LINKEDIN_LABEL
     )
     for _kind in MS_CREDENTIAL_KINDS:
         _register_ms_credentials_callback(app, _kind)

@@ -5,10 +5,13 @@ Pins which providers the tab offers, so a source that was removed on purpose
 does not creep back with a copied config block, and that the Microsoft Learn
 catalog is offered as two subtabs, certifications and applied skills, each with
 its own search box and table callback. LinkedIn Learning, read through Class
-Central, joined the bar after Udemy (T-124). Fixtures only: the in-memory data is
-stubbed and the loader is kept away from data/.
+Central, joined the bar after Udemy (T-124). The tab's chrome — headers,
+placeholders, labels, pagers and empty states — is Spanish (T-248); what a
+source says (titles, levels, the catalog's own lines) is data and stays.
+Fixtures only: the in-memory data is stubbed and the loader is kept away from data/.
 """
 
+import json
 import time
 
 import dash_bootstrap_components as dbc
@@ -19,6 +22,9 @@ from dash import Dash, html
 from src.web.dashboard.components import courses_tab
 
 EXPECTED_SUBTABS = ["🔎 Todos", "Coursera", "Udemy", "LinkedIn Learning", "MS Certificaciones", "MS Applied Skills", "AWS Skill Builder", "GCP Skills Boost"]
+# The search box of each Microsoft subtab: the id of its controls and its placeholder
+CERTS_SEARCH = courses_tab.MS_CREDENTIAL_KINDS["certs"]["search_id"]
+APPLIED_SEARCH = courses_tab.MS_CREDENTIAL_KINDS["applied"]["search_id"]
 
 # Shaped like ms_applied_skills.json after load_ms_applied_skills_data():
 # the ETL copies the credential type into `category`.
@@ -106,21 +112,21 @@ def test_ms_table_shows_the_subject_only_where_it_exists(monkeypatch):
     certs, applied = courses_tab.split_ms_credentials(pd.DataFrame(MS_CREDENTIALS))
 
     cert_header, cert_rows = _table_texts(courses_tab._ms_credentials_table(certs, "certs"))
-    assert cert_header == ["Title", "Level", "Roles", "First Detected"]  # certifications carry no subject: no all-"N/A" column
-    assert cert_rows[0][1:3] == ["Intermediate", "Administrator"]
+    assert cert_header == ["Título", "Nivel", "Roles", "Primera detección"]  # certifications carry no subject: no all-"N/A" column
+    assert cert_rows[0][1:3] == ["Intermediate", "Administrador"]  # the level is the catalog's value; the role label is the tab's
     assert cert_rows[0][0].children == "Azure Administrator Associate"  # the kind prefix only repeats the subtab label
     assert cert_rows[0][0].href == "https://learn.microsoft.com/a"
     assert cert_rows[1][0].children == "GitHub Administration"  # a title without the prefix is left alone
 
     applied_header, applied_rows = _table_texts(courses_tab._ms_credentials_table(applied, "applied"))
-    assert applied_header == ["Title", "Subject", "Level", "Roles", "First Detected"]
+    assert applied_header == ["Título", "Tema", "Nivel", "Roles", "Primera detección"]
     assert applied_rows[0][1:3] == ["Artificial Intelligence", "Intermediate"]
-    assert applied_rows[0][3] == "AI Engineer"
+    assert applied_rows[0][3] == "Ingeniero de IA"
     assert applied_rows[1][3] == "N/A"  # no roles
 
 
-def test_ms_role_labels_keep_the_acronyms_of_the_catalog_vocabulary():
-    # Every role id seen in the production catalog on 2026-11-26.
+def test_ms_role_labels_are_spanish_and_no_two_roles_collapse():
+    """Every role id seen in the production catalog on 2026-11-26, plus network-engineer, seen on 2026-12-01 (T-248)."""
     vocabulary = [
         "administrator",
         "developer",
@@ -146,13 +152,21 @@ def test_ms_role_labels_keep_the_acronyms_of_the_catalog_vocabulary():
         "identity-access-admin",
         "platform-engineer",
         "service-adoption-specialist",
+        "network-engineer",
     ]
 
     labels = [courses_tab._ms_role_label(role) for role in vocabulary]
 
-    assert "AI Engineer" in labels and "DevOps Engineer" in labels and "IP Admin" in labels
+    assert "Ingeniero de IA" in labels and "Ingeniero de DevOps" in labels and "Administrador de IP" in labels
+    assert labels == [courses_tab._MS_ROLE_LABELS[role] for role in vocabulary]  # every role of the catalog has a name of its own
     assert not [label for label in labels if "-" in label or label != label.strip()]
     assert len(set(labels)) == len(vocabulary)  # no two roles collapse into the same label
+
+
+def test_an_ms_role_the_catalog_adds_later_keeps_its_id_as_label():
+    """A role outside the map is shown, not dropped: its id, capitalized word by word, the way every role used to read."""
+    assert courses_tab._ms_role_label("quantum-solutions-architect") == "Quantum Solutions Architect"
+    assert courses_tab._ms_role_label("new-ai-role") == "New AI Role"
 
 
 def test_ms_search_matches_the_full_title_subject_and_roles(monkeypatch):
@@ -163,7 +177,8 @@ def test_ms_search_matches_the_full_title_subject_and_roles(monkeypatch):
 
     assert titles("microsoft applied") == ["Microsoft Applied Skills: Develop AI agents on Azure"]  # the prefix is gone from the link text, not from the search
     assert titles("intelligence") == ["Microsoft Applied Skills: Develop AI agents on Azure"]
-    assert titles("AI-ENGINEER") == ["Microsoft Applied Skills: Develop AI agents on Azure"]
+    assert titles("AI-ENGINEER") == ["Microsoft Applied Skills: Develop AI agents on Azure"]  # the catalog's own id still finds it
+    assert titles("ingeniero") == ["Microsoft Applied Skills: Develop AI agents on Azure"]  # and so does the Spanish label the table shows
     assert titles("nothing-matches") == []
     assert len(titles(None)) == 2
 
@@ -324,9 +339,9 @@ def test_aws_and_gcp_subtabs_offer_a_language_filter(monkeypatch):
     aws = _dropdown(layout, "aws-skills-language-dropdown")
     gcp = _dropdown(layout, "gcp-skills-language-dropdown")
 
-    assert [(option["label"], option["value"]) for option in aws.options] == [("Español", "es"), ("English", "en")]
-    assert [(option["label"], option["value"]) for option in gcp.options] == [("English", "en"), ("English + Spanish", "en+es")]
-    assert aws.placeholder == gcp.placeholder == "Filter by language"
+    assert [(option["label"], option["value"]) for option in aws.options] == [("Español", "es"), ("Inglés", "en")]
+    assert [(option["label"], option["value"]) for option in gcp.options] == [("Inglés", "en"), ("Inglés + español", "en+es")]
+    assert aws.placeholder == gcp.placeholder == "Idioma…"
 
 
 def test_a_catalog_written_before_the_language_existed_offers_no_filter():
@@ -349,12 +364,135 @@ def test_language_filter_keeps_only_the_courses_in_that_language():
 def test_cloud_tables_render_the_rows_they_are_given():
     header, rows = _table_texts(courses_tab._aws_skills_table(courses_tab.filter_by_language(AWS_COURSES, "en")))
 
-    assert header == ["Title", "Info", "First Detected"]
+    assert header == ["Título", "Información", "Primera detección"]
     assert rows[0][0].children == "Introduction to Blockchain" and rows[0][0].href == "https://www.classcentral.com/course/2"
-    assert rows[0][1] == "Beginner · 1 hour · 4.8/5 (8 ratings) · Free"
+    assert rows[0][1] == "Beginner · 1 hour · 4.8/5 (8 ratings) · Free"  # the catalog's own line: data, not the tab's chrome
     header, rows = _table_texts(courses_tab._gcp_skills_table(courses_tab.filter_by_language(GCP_COURSES, "en")))
-    assert header == ["Title", "Type", "Description", "Duration", "Level", "First Detected"]
+    assert header == ["Título", "Tipo", "Descripción", "Duración", "Nivel", "Primera detección"]
     assert [row[1] for row in rows] == ["lab"]
+
+
+# --- The tab's chrome is Spanish (T-248) -------------------------------------------------------------------------
+
+
+def _placeholders(layout):
+    return {component.id: component.placeholder for component in _walk(layout) if getattr(component, "placeholder", None)}
+
+
+def _texts(component):
+    """Every string a layout tree carries, in document order."""
+    if isinstance(component, str):
+        return [component]
+    children = getattr(component, "children", None)
+    if children is None:
+        return []
+    if not isinstance(children, (list, tuple)):
+        children = [children]
+    return [text for child in children for text in _texts(child)]
+
+
+def test_coursera_and_udemy_tables_have_spanish_headers_and_placeholders(monkeypatch):
+    """The two oldest subtabs read in English while the rest of the tab was translated (T-248)."""
+    coursera = pd.DataFrame([{"title": "A course", "url": "https://www.coursera.org/a", "institution": "Inst", "subject": "Data Science", "language": "English", "duration": "N/A", "is_free": False}])
+    udemy = pd.DataFrame([{"title": "A course", "url": "https://www.udemy.com/a", "language": "English", "category": "Development", "subcategory": "Web Development", "scraped_at": pd.Timestamp("2026-11-01")}])
+    layout = _stubbed_layout(monkeypatch, {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA} | {"coursera": coursera, "udemy": udemy})
+
+    header, _ = _table_texts(courses_tab.create_coursera_table(coursera))
+    assert header == ["Título", "Institución", "Tema", "Idioma", "Duración"]
+    header, rows = _table_texts(courses_tab.create_udemy_table(udemy))
+    assert header == ["Título", "Idioma", "Categoría", "Subcategoría", "Fecha de alta"]
+    assert rows[0][-1] == "2026-11-01"  # dates stay ISO, like the Primera detección column
+    assert _texts(courses_tab.create_coursera_table(coursera.iloc[0:0])) == ["Sin resultados."]
+    assert _texts(courses_tab.create_udemy_table(udemy.iloc[0:0])) == ["Sin resultados."]
+
+    assert _placeholders(layout) == {
+        "courses-global-search": "🔎 Buscar en 2 cursos de todos los proveedores…",
+        "coursera-search-input": "Buscar por título o descripción…",
+        "coursera-subject-dropdown": "Tema…",
+        "coursera-language-dropdown": "Idioma…",
+        "udemy-search-input": "Buscar por título…",
+        "udemy-language-dropdown": "Idioma…",
+        "udemy-category-dropdown": "Categoría…",
+        CERTS_SEARCH: "Buscar por título o rol…",
+        APPLIED_SEARCH: "Buscar por título, tema o rol…",
+        "aws-skills-search-input": "Buscar por título…",
+        "aws-skills-language-dropdown": "Idioma…",
+        "gcp-skills-search-input": "Buscar por título o descripción…",
+        "gcp-skills-language-dropdown": "Idioma…",
+        "linkedin-learning-search-input": "Buscar en LinkedIn Learning…",
+    }
+    assert {component.id: component.label for component in _walk(layout) if isinstance(component, dbc.Checkbox) and component.id == "coursera-free-checkbox"} == {"coursera-free-checkbox": "Solo gratis"}
+
+    texts = _texts(layout)
+    assert texts.count("« Anterior") == 6 and texts.count("Siguiente »") == 6  # the two numbered pagers and the four shared bars read alike
+    assert texts.count("de") == 2  # the "page X de Y" of the two numbered pagers
+    assert not [text for text in texts if text in ("Previous", "Next »", "of", "Only Free Courses", "Filter by language", "Filter by subject")]
+
+
+def test_a_subtab_without_a_table_says_why_in_spanish(monkeypatch):
+    frames = {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA}
+    loaded = dict.fromkeys(frames, True)
+    loaded["coursera"] = False
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", frames)
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", loaded)
+    monkeypatch.setattr(courses_tab, "_COURSES_LOADED_AT", time.time())
+    monkeypatch.setattr(courses_tab, "load_all_courses_data", lambda: None)
+
+    messages = [alert.children for alert in _walk(courses_tab.render_courses_tab()) if isinstance(alert, dbc.Alert)]
+
+    assert "No se pudieron cargar los cursos de Coursera. Revisa los logs." in messages
+    assert "Sin cursos de Udemy todavía (el archivo puede estar vacío)." in messages
+    assert "Sin cursos de LinkedIn Learning todavía." in messages
+    assert "Sin datos de MS Certificaciones todavía." in messages
+    assert "Sin datos de AWS Skill Builder todavía." in messages
+    assert "Sin datos de GCP Skills Boost todavía." in messages
+    assert not [message for message in messages if "failed to load" in message or "currently available" in message]
+
+
+def test_a_tab_where_nothing_loaded_says_so_in_spanish(monkeypatch):
+    frames = {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA}
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", frames)
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", dict.fromkeys(frames, False))
+    monkeypatch.setattr(courses_tab, "_COURSES_LOADED_AT", time.time())
+    monkeypatch.setattr(courses_tab, "load_all_courses_data", lambda: None)
+
+    assert _texts(courses_tab.render_courses_tab()) == ["No se pudo cargar ningún catálogo de cursos. Revisa las fuentes de datos y los ETL."]
+
+
+def test_the_numbered_pagers_wrap_on_a_phone_like_the_shared_bar():
+    """At 390 px the Coursera and Udemy pagers ran past the right edge of their pane and cut «Siguiente »» off (T-248, like T-252)."""
+    for prefix in ("coursera", "udemy"):
+        wrapper = courses_tab._numbered_pager(prefix)
+        controls = wrapper.children[1]
+        assert wrapper.style["flexWrap"] == "wrap" and wrapper.style["rowGap"], prefix  # the line of the pager goes under when it does not fit
+        assert controls.style["flexWrap"] == "wrap" and controls.style["whiteSpace"] == "nowrap", prefix  # the buttons break into lines, not their words
+
+
+def test_udemy_fillers_and_language_labels_are_spanish(monkeypatch, tmp_path):
+    """The Udemy loader writes the fillers the dropdowns and the cells show: they are the tab's words, not the ETL's."""
+    assert courses_tab.LANGUAGE_LABELS == {"es": "Español", "en": "Inglés", "en+es": "Inglés + español"}
+
+    path = tmp_path / "udemy_courses.json"
+    path.write_text(
+        json.dumps(
+            [
+                {"title": "A", "url": "https://udemy.com/a", "scraped_at": "2026-11-01T00:00:00Z"},
+                {"title": "B", "url": "https://udemy.com/b", "language": "English", "category": "Development", "subcategory": "Web Development", "scraped_at": "2026-11-02T00:00:00Z"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(courses_tab, "UDEMY_DATA_PATH", path)
+    frames = {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA}
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", frames)
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", dict.fromkeys(frames, False))
+
+    courses_tab.load_udemy_data()
+
+    assert courses_tab.COURSES_DATA_LOADED["udemy"] is True
+    shown = courses_tab.ALL_COURSES_DATA["udemy"].set_index("title")[["language", "category", "subcategory"]]
+    assert shown.loc["A"].tolist() == ["Desconocido", "Otros", "Otros"]  # what the ETL left empty
+    assert shown.loc["B"].tolist() == ["English", "Development", "Web Development"]  # what the ETL wrote: the source's words
 
 
 def _writes_to(key: str, component_id: str) -> bool:

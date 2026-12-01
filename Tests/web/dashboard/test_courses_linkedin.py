@@ -218,7 +218,7 @@ def test_the_page_filters_by_search_and_by_free_only(monkeypatch, tmp_path):
     assert titles(None, True) == ["Python for Data Analysis"]
     assert titles("excel", True) == []
     assert courses_tab._linkedin_page("zzqqxxvv", False, 1)["total"] == 0
-    assert courses_tab._page_info(courses_tab._linkedin_page("zzqqxxvv", False, 1), spanish=True) == "Sin cursos."
+    assert courses_tab._page_info(courses_tab._linkedin_page("zzqqxxvv", False, 1)) == "Sin cursos."
 
 
 def test_nothing_matching_says_so_in_spanish(monkeypatch, tmp_path):
@@ -237,7 +237,7 @@ def test_the_page_cuts_the_catalog_at_the_cloud_page_size(monkeypatch, tmp_path)
     second = courses_tab._linkedin_page(None, False, 2)
     assert first["showing"] == courses_tab.CLOUD_PAGE_SIZE and first["total"] == courses_tab.CLOUD_PAGE_SIZE + 10 and first["total_pages"] == 2
     assert second["showing"] == 10 and second["first"] == courses_tab.CLOUD_PAGE_SIZE + 1
-    assert courses_tab._page_info(second, spanish=True) == f"{courses_tab.CLOUD_PAGE_SIZE + 1}–{courses_tab.CLOUD_PAGE_SIZE + 10} de {courses_tab.CLOUD_PAGE_SIZE + 10} · Página 2 de 2"
+    assert courses_tab._page_info(second) == f"{courses_tab.CLOUD_PAGE_SIZE + 1}–{courses_tab.CLOUD_PAGE_SIZE + 10} de {courses_tab.CLOUD_PAGE_SIZE + 10} · Página 2 de 2"
     assert courses_tab._linkedin_page(None, False, 99)["page"] == 2  # beyond the last page: the last one
 
 

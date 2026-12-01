@@ -301,13 +301,13 @@ def test_a_subtab_without_data_says_so_and_keeps_its_shell_hidden(monkeypatch):
 
     (udemy_tab,) = [node for node in _walk(layout) if isinstance(node, dbc.Tab) and node.tab_id == "tab-udemy"]
     message, hidden = udemy_tab.children.children
-    assert "No Udemy courses data currently available (file might be empty)." in message.children
+    assert "Sin cursos de Udemy todavía (el archivo puede estar vacío)." in message.children
     assert hidden.hidden is True
     assert {"udemy-table-container", "udemy-search-input", "udemy-page", "udemy-activate", "udemy-page-input", "udemy-next-btn", "udemy-pagination-info"} <= _ids(hidden)
 
     # Opened all the same, its controller answers an empty state into the hidden container
     page = _fire(app, "udemy-pagination-info.children", activate=1)
-    assert _text(page["udemy-table-container.children"]) == "No Udemy courses match your filters."
+    assert _text(page["udemy-table-container.children"]) == "Sin resultados."
 
 
 def test_a_catalog_that_failed_to_load_says_so_and_keeps_its_shell_hidden(monkeypatch):
@@ -317,7 +317,7 @@ def test_a_catalog_that_failed_to_load_says_so_and_keeps_its_shell_hidden(monkey
     (coursera_tab,) = [node for node in _walk(courses_tab.render_courses_tab()) if isinstance(node, dbc.Tab) and node.tab_id == "tab-coursera"]
 
     message, hidden = coursera_tab.children.children
-    assert message.color == "danger" and "failed to load" in message.children
+    assert message.color == "danger" and "No se pudieron cargar los cursos de Coursera. Revisa los logs." in message.children
     assert hidden.hidden is True and "coursera-table-container" in _ids(hidden)
 
 
@@ -377,7 +377,7 @@ def test_activation_builds_the_first_page_of_each_subtab(monkeypatch):
     page = _fire(app, "coursera-pagination-info.children", activate=1)
     assert page["coursera-page.data"] == 1
     assert _rows(page["coursera-table-container.children"]) == courses_tab.PAGE_SIZE
-    assert _text(page["coursera-pagination-info.children"]) == f"Showing 1-{courses_tab.PAGE_SIZE} of {COURSERA_ROWS} courses"
+    assert _text(page["coursera-pagination-info.children"]) == f"Mostrando 1–{courses_tab.PAGE_SIZE} de {COURSERA_ROWS} cursos"
     assert page["coursera-total-pages.children"] == "8" and page["coursera-page-input.max"] == 8
     assert page["coursera-prev-btn.disabled"] is True and page["coursera-next-btn.disabled"] is False
 
@@ -448,7 +448,7 @@ def test_ms_subtabs_hide_retired_credentials_until_asked_for(monkeypatch):
     applied_marker = f"{APPLIED_TABLE}.children"
     built = _fire(app, applied_marker, {APPLIED: "AI-ENGINEER", f"{APPLIED}-retired": False}, activate=1)
     text = _text(built[applied_marker])
-    assert "Develop AI agents on Azure" in text and "Artificial Intelligence" in text and "AI Engineer" in text
+    assert "Develop AI agents on Azure" in text and "Artificial Intelligence" in text and "Ingeniero de IA" in text
 
 
 def test_the_ms_toggles_count_the_retired_credentials_of_their_own_kind(monkeypatch):
