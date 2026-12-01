@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -166,8 +167,18 @@ def batches_of(scripts: list[str], size: int) -> list[list[str]]:
     return [scripts[start : start + size] for start in range(0, len(scripts), size)]
 
 
+_ASYNCIO_RUN = asyncio.run  # taken once: the mode test below replaces asyncio.run with this helper
+
+
 def run(coro):
-    return asyncio.run(coro)
+    """Run a launcher coroutine to completion in a thread of its own.
+
+    The browser tests (Tests/e2e) keep Playwright's sync client started for the whole session, which leaves asyncio's
+    "running loop" marker set in pytest's thread: asyncio.run() refuses to start there from then on. The real
+    asyncio.run is taken once, above: looked up by name, the helper would call itself once the mode test has replaced it.
+    """
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(_ASYNCIO_RUN, coro).result()
 
 
 def no_main_loop_error(caplog: pytest.LogCaptureFixture) -> None:
@@ -487,6 +498,7 @@ def test_an_explicit_mode_wins_over_the_environment(monkeypatch: pytest.MonkeyPa
         async def run(self):
             return None
 
+    monkeypatch.setattr(asyncio, "run", run)  # main() runs its loop through the same thread
     monkeypatch.setattr(launcher, "WatchtowerLauncher", FakeLauncher)
     monkeypatch.setenv("WATCHTOWER_MODE", "production")
 
