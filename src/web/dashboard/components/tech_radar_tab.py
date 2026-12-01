@@ -24,6 +24,8 @@ import os
 import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from functools import cache
+from itertools import combinations
 from typing import Any
 
 import dash
@@ -562,27 +564,33 @@ _CHAR_EM = {
     "z": 500,
 }
 _NAME_SCALE = 1.23
-# A column of the plot is this wide on a screen about 1000 px across, the narrowest desktop the names are kept apart
-# for: on a wider one they only get more room.
-_COLUMN_PX = 200
+# A column of the plot is this wide on a screen 1000 px across, the narrowest desktop the names are kept apart for: on a wider
+# one the columns only get wider, and the names, which keep theirs, further apart. Measured on the radar in Chromium at 100 %
+# zoom (2026-12-01, T-268): the figure is 926 px wide there, and the plot 744, as 79 px go to the y-axis title and labels
+# and 103 to the right margin and the colour bar.
+_COLUMN_PX = 186
 _NAME_CLEARANCE = 7  # px of air between two names: rows are 92 px apart, so 6 is the most two big bubbles leave between a name under the upper one and a name over the lower one
 _BUBBLE_CLEARANCE = 2  # px of air between a name and a bubble: it must not touch the disc, and a name close to it reads all the same
 _OTHER = {"top": "bottom", "bottom": "top"}
+_SLIDE_STEP = 2  # px at the narrowest column between the spots a name may slide to, the nearest to its bubble first
+_SLIDE_COST = 1.0  # what a pixel of slide costs against the clash it takes away: nothing slides while no name meets another, and of two ways out the shorter one slides
+_PLOT_X = (-0.5, len(_QUADRANT_ORDER) - 0.5)  # the x axis, a column per quadrant: a slid name stays within it
 
 
+@cache
 def _name_width(name: str) -> float:
     """How wide a name comes out in pixels, on the wide side."""
     return sum(_CHAR_EM.get(character, 556) for character in name) * 11 / 1000 * _NAME_SCALE
 
 
-def _name_box(bubble: tuple[float, float, float, str], side: str, unit_px: float) -> tuple[float, float, float, float]:
+def _name_box(bubble: tuple[float, float, float, str], side: str, unit_px: float, shift: float = 0.0) -> tuple[float, float, float, float]:
     """Where the name of a bubble lands: (left, top, right, bottom) in pixels, from the top left of the plot.
 
-    ``bubble`` is (x in axis units, y in axis units, radius in px, name) and ``unit_px`` how many pixels a ring is
-    high once the axes are set.
+    ``bubble`` is (x in axis units, y in axis units, radius in px, name), ``unit_px`` how many pixels a ring is
+    high once the axes are set, and ``shift`` how far the name slides along its row, in pixels.
     """
     x, y, radius, name = bubble
-    half, centre_x, centre_y = _name_width(name) / 2, x * _COLUMN_PX, -y * unit_px
+    half, centre_x, centre_y = _name_width(name) / 2, x * _COLUMN_PX + shift, -y * unit_px
     if side == "top":
         return centre_x - half, centre_y - radius - _NAME_ABOVE - _NAME_HEIGHT, centre_x + half, centre_y - radius - _NAME_ABOVE
     return centre_x - half, centre_y + radius + _NAME_BELOW, centre_x + half, centre_y + radius + _NAME_BELOW + _NAME_HEIGHT
@@ -625,6 +633,110 @@ def _name_sides(bubbles: list[tuple[float, float, float, str]], preferred: list[
             break
         sides[index] = _OTHER[sides[index]]
     return sides
+
+
+def _name_slides(bubbles: list[tuple[float, float, float, str]], sides: list[str], unit_px: float, slides: list[float] | None = None) -> list[float]:
+    """How far along its row every name slides, in px at the narrowest column: nothing while no name meets another (T-268).
+
+    The sides are set, and two names of a row still meet: neighbours named on the same side have no better one
+    («raspberry pi» and «cloudflare», Trial in Plataformas, on 2026-12-01). So the name with the most to gain slides along
+    its row to the nearest spot where it meets no name and no bubble, and stays within the plot. A pixel of slide costs
+    ``_SLIDE_COST``, so of two ways out the shorter one slides; a name that meets no name stays on its bubble (a graze of
+    a bubble is the sides' business), and one that slid and no longer needs it comes back. ``slides`` is where to start,
+    for sides that changed little. A slid name keeps half of the narrower of itself and its bubble over the bubble. The
+    slide is a share of the column: on a wider screen it grows as the seats do, so what is clear at the narrowest column
+    is clear at every width.
+    """
+    slides = [0.0] * len(bubbles) if slides is None else list(slides)
+    boxes = [_name_box(bubble, side, unit_px, shift) for bubble, side, shift in zip(bubbles, sides, slides, strict=True)]  # where every name is now
+
+    def clash(index: int, shift: float, limit: float = math.inf) -> float:
+        """What the name meets at a shift, a bubble counting twice, and no further once it passes ``limit``."""
+        box = _name_box(bubbles[index], sides[index], unit_px, shift)
+        total = 0.0
+        for rank, other in enumerate(bubbles):
+            if rank != index:
+                total += _overlap(box, boxes[rank]) + 2 * _overlap_circle(box, other, unit_px)
+                if total >= limit:
+                    break
+        return total
+
+    def spots(index: int):
+        """The shifts a name may take, the nearest to its bubble first: within its cap, and never out of the plot nor further out than it already hangs."""
+        _x, _y, radius, name = bubbles[index]
+        left, _top, right, _bottom = _name_box(bubbles[index], sides[index], unit_px)
+        room = min(_PLOT_X[0] * _COLUMN_PX - left, 0.0), max(_PLOT_X[1] * _COLUMN_PX - right, 0.0)
+        cap = max(_name_width(name) / 2, radius)
+        yield 0.0
+        for step in range(1, int(cap / _SLIDE_STEP) + 1):
+            for shift in (step * _SLIDE_STEP, -step * _SLIDE_STEP):
+                if abs(shift) <= cap and room[0] <= shift <= room[1]:
+                    yield shift
+
+    def best_spot(index: int) -> tuple[float, float]:
+        """(price, shift) of the spot where a name does best: what it meets there plus what the slide costs. The nearest spot comes first and wins a tie."""
+        best = (math.inf, 0.0)
+        for shift in spots(index):
+            cost = _SLIDE_COST * abs(shift)
+            met = clash(index, shift, best[0] - cost)
+            if met + cost < best[0]:
+                best = (met + cost, shift)
+                if met <= 0:
+                    break  # every spot further out costs more, and none can meet less than nothing
+        return best
+
+    for _ in range(2 * len(bubbles)):
+        best = (0.0, -1, 0.0)
+        for index in range(len(bubbles)):
+            here = sum(_overlap(boxes[index], boxes[rank]) for rank in range(len(boxes)) if rank != index)  # the names it meets where it is
+            if here <= 0 and slides[index] == 0:
+                continue
+            value, shift = best_spot(index)
+            gain = here + _SLIDE_COST * abs(slides[index]) - value
+            if gain > best[0] + 1e-9:
+                best = (gain, index, shift)
+        if best[1] < 0:
+            break
+        slides[best[1]] = best[2]
+        boxes[best[1]] = _name_box(bubbles[best[1]], sides[best[1]], unit_px, best[2])
+    return slides
+
+
+def _place_names(bubbles: list[tuple[float, float, float, str]], preferred: list[str], unit_px: float) -> tuple[list[str], list[float]]:
+    """The side and the slide of every name: the sides as ``_name_sides`` sets them and the slides that follow, then a name that,
+    on its own seat, meets another name tries its other side with the slides computed again; the cheaper placement stays.
+
+    The sides are chosen without knowing that a name can slide. On 2026-12-01 that kept «cloudflare» over its bubble, where
+    it misses «home assistant» by a hair: the slide then cost 56 px, 44 of them «home assistant»'s, a name three times its
+    bubble wide, while under its bubble the row clears with 20. So such a name is tried on its other side (what meets a
+    bubble only was weighed already, a bubble counting twice), and the placement that costs least stays: in meetings, in
+    slides, and in names off the pattern of their row. Every change lowers the price, so the trials end.
+    """
+    sides = _name_sides(bubbles, preferred, unit_px)
+    slides = _name_slides(bubbles, sides, unit_px)
+
+    def drawn(sides: list[str], slides: list[float]) -> list[tuple[float, float, float, float]]:
+        return [_name_box(bubble, side, unit_px, shift) for bubble, side, shift in zip(bubbles, sides, slides, strict=True)]
+
+    def price(boxes: list[tuple[float, float, float, float]], slides: list[float], sides: list[str]) -> float:
+        meetings = sum(_overlap(first, second) for first, second in combinations(boxes, 2)) + 2 * sum(_overlap_circle(box, bubble, unit_px) for box, bubble in zip(boxes, bubbles, strict=True))
+        return meetings + _SLIDE_COST * sum(abs(shift) for shift in slides) + sum(side != wanted for side, wanted in zip(sides, preferred, strict=True))
+
+    for _ in range(len(bubbles)):
+        boxes, home = drawn(sides, slides), drawn(sides, [0.0] * len(bubbles))
+        best = (price(boxes, slides, sides), -1, sides, slides)
+        for index in range(len(bubbles)):
+            if not any(_overlap(home[index], boxes[rank]) for rank in range(len(boxes)) if rank != index):
+                continue
+            trial = sides[:index] + [_OTHER[sides[index]]] + sides[index + 1 :]
+            trial_slides = _name_slides(bubbles, trial, unit_px, slides)  # from where the names are: what the other side no longer needs comes back
+            value = price(drawn(trial, trial_slides), trial_slides, trial)
+            if value < best[0] - 1e-9:
+                best = (value, index, trial, trial_slides)
+        if best[1] < 0:
+            break
+        sides, slides = best[2], best[3]
+    return sides, slides
 
 
 def _axis_range(bubbles: list[tuple[float, float, float, str]], sides: list[str], lowest: float, highest: float) -> list[float]:
@@ -727,14 +839,13 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
         lowest = min(lowest, min(y for _, y in spots))
         highest = max(highest, max(y for _, y in spots))
 
-    # The sides are chosen on the axes the rows ask for, then again if the axes moved: a ring gets fewer pixels
-    # when an axis widens, and so does the air between two rows.
+    # The names are placed on the axes the rows ask for, then again if the axes moved: a ring gets fewer pixels when an
+    # axis widens, and so does the air between two rows.
     bubbles = [(x, y, size / 2, record["tech"]) for _, subset, spots, sizes, _ in cells for (x, y), size, record in zip(spots, sizes, subset, strict=True)]
     preferred = [position.split(" ")[0] for *_, positions in cells for position in positions]
     axis = _axis_range(bubbles, preferred, lowest, highest)
-    sides = list(preferred)
     for _ in range(2):
-        sides = _name_sides(bubbles, preferred, _PLOT_HEIGHT / (axis[1] - axis[0]))
+        sides, slides = _place_names(bubbles, preferred, _PLOT_HEIGHT / (axis[1] - axis[0]))
         wider = _axis_range(bubbles, sides, lowest, highest)
         settled = (wider[1] - wider[0] - (axis[1] - axis[0])) < 0.02 * (axis[1] - axis[0])
         axis = wider
@@ -744,6 +855,7 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
     first = 0
     for quadrant, subset, spots, sizes, _ in cells:
         positions = [f"{side} center" for side in sides[first : first + len(subset)]]
+        along = [slide / _COLUMN_PX for slide in slides[first : first + len(subset)]]  # a share of the column, as the seats are
         first += len(subset)
         fig.add_trace(
             go.Scatter(
@@ -751,9 +863,7 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
                 y=[y for _, y in spots],
                 text=[r["tech"] for r in subset],
                 customdata=[[r["mentions"], len(r["sources"]), ", ".join(r["sources"]), r["ring"], quadrant] for r in subset],
-                mode="markers+text",
-                textposition=positions,
-                textfont={"size": 11},
+                mode="markers",
                 marker={
                     "size": sizes,
                     "sizemode": "diameter",
@@ -767,13 +877,28 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
                 hovertemplate="<b>%{text}</b><br>%{customdata[3]} · %{customdata[4]}<br>Menciones: %{customdata[0]}<br>Fuentes (%{customdata[1]}): %{customdata[2]}<extra></extra>",
             )
         )
+        # The names ride a trace of their own, on markers the size of their bubbles that draw nothing: Plotly sets a name a
+        # quarter of a radius beyond the edge of the marker it belongs to, so they hang exactly where they did on the bubble
+        # itself, and the point of a name may sit anywhere along its row (T-268).
+        fig.add_trace(
+            go.Scatter(
+                x=[x + dx for (x, _), dx in zip(spots, along, strict=True)],
+                y=[y for _, y in spots],
+                text=[r["tech"] for r in subset],
+                mode="markers+text",
+                textposition=positions,
+                textfont={"size": 11},
+                marker={"size": sizes, "sizemode": "diameter", "color": "rgba(0, 0, 0, 0)", "opacity": 0},
+                hoverinfo="skip",
+            )
+        )
 
     # Numeric axes under the names: a category axis has no room for a bubble beside its category.
     fig.update_layout(
         **DARK_FIGURE,
         xaxis_title="Cuadrante",
         yaxis_title="Anillo (madurez estimada por menciones)",
-        xaxis={"tickvals": list(range(len(_QUADRANT_ORDER))), "ticktext": _QUADRANT_ORDER, "range": [-0.5, len(_QUADRANT_ORDER) - 0.5], "gridcolor": "rgba(204, 214, 240, 0.10)"},
+        xaxis={"tickvals": list(range(len(_QUADRANT_ORDER))), "ticktext": _QUADRANT_ORDER, "range": list(_PLOT_X), "gridcolor": "rgba(204, 214, 240, 0.10)"},
         yaxis={"tickvals": list(_RING_ROW.values()), "ticktext": list(_RING_ROW), "range": axis, "gridcolor": "rgba(204, 214, 240, 0.22)"},
         height=560,
         showlegend=False,  # the colour is the number of sources, and the column already names the quadrant

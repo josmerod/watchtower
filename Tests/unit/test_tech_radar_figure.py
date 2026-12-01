@@ -7,6 +7,7 @@ dark paper and a hover that indexed records as if they were lists.
 """
 
 from datetime import datetime
+from itertools import combinations
 from types import SimpleNamespace
 
 import dash_bootstrap_components as dbc
@@ -42,7 +43,7 @@ def _texts(value) -> list[str]:
 
 
 def _spots(fig):
-    return [(x, y) for trace in fig.data for x, y in zip(trace.x, trace.y, strict=True)]
+    return [(x, y) for trace in fig.data if trace.mode == "markers" for x, y in zip(trace.x, trace.y, strict=True)]
 
 
 def _layout(graph) -> dict:
@@ -204,21 +205,34 @@ def _records(data) -> list[dict]:
     return [{**RECORD, "tech": tech, "quadrant": quadrant, "mentions": mentions, "ring": "Adopt" if mentions >= 6 else "Trial" if mentions >= 3 else "Assess"} for tech, quadrant, mentions in data]
 
 
+def _bubbles(fig) -> list[tuple[float, float, float, str]]:
+    """(x, y, radius in px, name) of every bubble where it sits, from the traces that draw the bubbles."""
+    return [(x, y, size / 2, text) for trace in fig.data if trace.mode == "markers" for x, y, size, text in zip(trace.x, trace.y, trace.marker.size, trace.text, strict=True)]
+
+
 def _names(fig) -> list[tuple[float, float, float, str, str]]:
-    """One line per bubble: (x, y, radius in px, name, side its name hangs to)."""
-    return [(x, y, size / 2, text, position.split(" ")[0]) for trace in fig.data for x, y, size, text, position in zip(trace.x, trace.y, trace.marker.size, trace.text, trace.textposition, strict=True)]
+    """One line per bubble: (x, y, radius in px, name, side its name hangs to), from the trace that draws the name.
+
+    ``x`` is where the name is anchored: the seat of its bubble plus its slide.
+    """
+    return [(x, y, size / 2, text, position.split(" ")[0]) for trace in fig.data if "text" in trace.mode for x, y, size, text, position in zip(trace.x, trace.y, trace.marker.size, trace.text, trace.textposition, strict=True)]
+
+
+def _slides(fig) -> dict[str, float]:
+    """How far every name slides along its row, in px at the narrowest column."""
+    return {name: (name_x - seat_x) * tab._COLUMN_PX for (seat_x, _y, _radius, name), (name_x, *_rest) in zip(_bubbles(fig), _names(fig), strict=True)}
 
 
 def _meetings(fig) -> list[str]:
     """What the figure draws too close: names nearer than the clearance to another name, or to a bubble that is not theirs."""
     low, high = fig.layout.yaxis.range
     unit_px = tab._PLOT_HEIGHT / (high - low)
-    bubbles = [(x, y, radius, name) for x, y, radius, name, _ in _names(fig)]
-    sides = [side for *_, side in _names(fig)]
+    bubbles, sides = _bubbles(fig), [side for *_, side in _names(fig)]
+    shifts = list(_slides(fig).values())
     found = []
     for index, (bubble, side) in enumerate(zip(bubbles, sides, strict=True)):
-        box = tab._name_box(bubble, side, unit_px)
-        found += [f"{bubble[3]} meets {other[3]}" for other, other_side in zip(bubbles[index + 1 :], sides[index + 1 :], strict=True) if tab._overlap(box, tab._name_box(other, other_side, unit_px))]
+        box = tab._name_box(bubble, side, unit_px, shifts[index])
+        found += [f"{bubble[3]} meets {other[3]}" for other, other_side, shift in zip(bubbles[index + 1 :], sides[index + 1 :], shifts[index + 1 :], strict=True) if tab._overlap(box, tab._name_box(other, other_side, unit_px, shift))]
         found += [f"{bubble[3]} crosses {other[3]}" for rank, other in enumerate(bubbles) if rank != index and tab._overlap_circle(box, other, unit_px)]
     return found
 
@@ -258,8 +272,13 @@ def test_a_row_keeps_the_alternate_sides_when_nothing_meets():
     ],
 )
 def test_no_name_meets_another_nor_touches_a_bubble(data):
-    """Every name keeps the clearance from the other names and touches no bubble but its own, on a plot 200 px wide by the column (T-202)."""
+    """Every name keeps the clearance from the other names and touches no bubble but its own, on a plot 186 px wide by the column (T-202)."""
     assert _meetings(tab._build_radar_figure(_records(data))) == []
+
+
+def _rows_alone(monkeypatch) -> None:
+    """Leave every name where its row puts it: no side is changed and nothing slides."""
+    monkeypatch.setattr(tab, "_place_names", lambda bubbles, preferred, unit_px: (list(preferred), [0.0] * len(bubbles)))
 
 
 def test_a_crowd_the_plot_cannot_hold_meets_less_than_the_rows_alone(monkeypatch):
@@ -267,7 +286,7 @@ def test_a_crowd_the_plot_cannot_hold_meets_less_than_the_rows_alone(monkeypatch
     names still never meet one another, and fewer of them end on a bubble than with the rows alone."""
     fifteen = _records([(f"tech{index}", "Platforms", 70 - index) for index in range(15)])
     final = _meetings(tab._build_radar_figure(fifteen))
-    monkeypatch.setattr(tab, "_name_sides", lambda bubbles, preferred, unit_px: list(preferred))
+    _rows_alone(monkeypatch)
     rows_alone = _meetings(tab._build_radar_figure(fifteen))
 
     assert not [meeting for meeting in final if " meets " in meeting]
@@ -277,7 +296,7 @@ def test_a_crowd_the_plot_cannot_hold_meets_less_than_the_rows_alone(monkeypatch
 def test_the_names_the_rows_start_with_met_and_the_final_ones_do_not(monkeypatch):
     """A row between two rings is 0.4 of a ring under the ring above: its names over its bubbles land in the band of the names under the ring above,
     and «unraid» sat right on «home assistant». With the rows alone the names meet; with the sides chosen, they do not."""
-    monkeypatch.setattr(tab, "_name_sides", lambda bubbles, preferred, unit_px: list(preferred))
+    _rows_alone(monkeypatch)
     rows_alone = _meetings(tab._build_radar_figure(_records(REAL_DATA)))
     monkeypatch.undo()
 
@@ -306,7 +325,7 @@ def test_the_top_of_the_axes_keeps_room_for_a_name_above_the_highest_bubble():
     five = [{**RECORD, "tech": f"tech{index}", "mentions": 70 - index} for index in range(5)]  # a row of three, then two: the right one of the two is named above
     fig = tab._build_radar_figure(five)
 
-    assert fig.data[0].textposition[4] == "top center" and fig.data[0].marker.size[4] == pytest.approx(48)  # the widest bubble, in the highest row, named above
+    assert _names(fig)[4][2:] == (24, "tech4", "top")  # the widest bubble, 48 px, in the highest row, named above
     assert _room_above(fig) == pytest.approx(24 + tab._NAME_ROOM, abs=1)
 
 
@@ -314,6 +333,158 @@ def test_the_edge_keeps_the_air_it_had_when_no_name_hangs_towards_it():
     assert tab._edge_pad(0.0, 3.8) == tab._edge_pad(11.4 + tab._NAME_ROOM, 3.8) == 0.3  # the 0.3 units already hold the name of a small bubble
     assert tab._edge_pad(24 + tab._NAME_ROOM, 3.8) > 0.3  # a 48 px bubble needs more
     assert tab._build_radar_figure([RECORD]).layout.yaxis.range == pytest.approx([-0.3, 2.3])  # its name is under it: the axis is the one it always was
+
+
+# --- The names of 2026-12-01 at the widths of the strict walk (T-268) ---
+
+# The public dashboard's radar of 2026-12-01: 35 technologies, each cell in the order the figure seats it. «raspberry pi» and
+# «cloudflare» (five mentions each, Trial in Plataformas) are neighbours on their row and both names hang under their bubbles:
+# over «cloudflare» lands under «home assistant», and over «raspberry pi» the same, so no change of side parts them.
+RADAR_1201 = [
+    ("agent", "Techniques", 122), ("ci/cd", "Techniques", 4), ("serverless", "Techniques", 3), ("quantization", "Techniques", 2),
+    ("claude", "Tools", 21), ("gemini", "Tools", 14), ("postgres", "Tools", 8),
+    ("qwen", "Tools", 5), ("gpt", "Tools", 5), ("sqlite", "Tools", 4), ("docker compose", "Tools", 3), ("n8n", "Tools", 3),
+    ("deepseek", "Tools", 2), ("ollama", "Tools", 2), ("grafana", "Tools", 2), ("hugging face", "Tools", 2),
+    ("aws", "Platforms", 75), ("linux", "Platforms", 45), ("docker", "Platforms", 32), ("github", "Platforms", 31), ("unraid", "Platforms", 23),
+    ("kubernetes", "Platforms", 16), ("proxmox", "Platforms", 13), ("azure", "Platforms", 8), ("nginx", "Platforms", 7),
+    ("cloudflare", "Platforms", 5), ("raspberry pi", "Platforms", 5), ("gitlab", "Platforms", 3), ("home assistant", "Platforms", 3),
+    ("python", "Languages & Frameworks", 11), ("rust", "Languages & Frameworks", 7), ("typescript", "Languages & Frameworks", 7),
+    ("java", "Languages & Frameworks", 3), ("next.js", "Languages & Frameworks", 2), ("react", "Languages & Frameworks", 2),
+]
+
+# How the browser draws the figure, measured on the public dashboard in Chromium at 100 % zoom that day: the width of a column
+# of the plot at each width of the walk (the figure is 926 px wide at 1000 px; the y-axis title, the right margin and the
+# colour bar take the rest), the height of the plot (560 px minus the margins and the 13 px of the x-axis title), and Plotly's
+# way with a name: its near edge 1.25 radii from the centre of its bubble, 1.75 px further above than below, a line 13 px high.
+WALK_COLUMNS = {1000: 186.0, 1100: 209.75, 1280: 252.0, 1366: 272.25}
+DRAWN_HEIGHT, DRAWN_LINE, DRAWN_GAP, WALK_AIR = 477, 13, 1.75, 6
+# The width of every name as the browser drew it (Open Sans, 11 px).
+DRAWN_1201 = {
+    "agent": 32.0, "ci/cd": 26.5, "serverless": 55.9, "quantization": 68.1,
+    "claude": 36.2, "gemini": 37.1, "postgres": 47.7, "qwen": 29.4, "gpt": 18.7, "sqlite": 30.0,
+    "docker compose": 90.1, "n8n": 21.0, "deepseek": 52.6, "ollama": 36.6, "grafana": 42.0, "hugging face": 71.5,
+    "aws": 21.6, "linux": 27.0, "docker": 38.2, "github": 35.1, "unraid": 35.0, "kubernetes": 62.0, "proxmox": 48.9,
+    "azure": 31.0, "nginx": 30.8, "cloudflare": 54.4, "raspberry pi": 66.8, "gitlab": 30.8, "home assistant": 84.5,
+    "python": 38.3, "rust": 22.4, "typescript": 55.2, "java": 24.2, "next.js": 38.1, "react": 28.6,
+}
+
+
+def _drawn(fig, column: float) -> list[tuple[str, tuple[float, float, float, float], tuple[float, float, float]]]:
+    """Where the browser draws every name on a screen whose column is ``column`` px wide: the name, its box, and its bubble as (centre x, centre y, radius), from the top left of the plot."""
+    low, high = fig.layout.yaxis.range
+    unit = DRAWN_HEIGHT / (high - low)
+    drawn = []
+    for (seat, _y, _radius, _name), (x, y, radius, name, side) in zip(_bubbles(fig), _names(fig), strict=True):
+        half, centre_x, centre_y = DRAWN_1201[name] / 2, (x + 0.5) * column, (high - y) * unit
+        reach = 1.25 * radius
+        box = (centre_x - half, centre_y - reach - DRAWN_LINE - DRAWN_GAP, centre_x + half, centre_y - reach - DRAWN_GAP) if side == "top" else (centre_x - half, centre_y + reach - DRAWN_GAP, centre_x + half, centre_y + reach - DRAWN_GAP + DRAWN_LINE)
+        drawn.append((name, box, ((seat + 0.5) * column, centre_y, radius)))  # the bubble stays on its seat: only the name slides
+    return drawn
+
+
+def _strict_walk(drawn) -> list[str]:
+    """What the strict walk reports («Tech Radar: no two names within 6 px», radar_shot.py): every pair whose horizontal and vertical gaps are both under 6 px."""
+    near = []
+    for (name_a, a, _), (name_b, b, _) in combinations(drawn, 2):
+        dx, dy = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+        if dx > -WALK_AIR and dy > -WALK_AIR:
+            near.append(f"{name_a} / {name_b}: {min(-dx, -dy):.1f} px")
+    return near
+
+
+@pytest.mark.parametrize("width, column", WALK_COLUMNS.items())
+def test_no_two_names_come_within_6_px_at_the_widths_of_the_walk(width, column):
+    """The strict walk's check, on the radar of 2026-12-01 (T-268): it failed at 1100 and 1000 px, «raspberry pi» on «cloudflare»."""
+    assert _strict_walk(_drawn(tab._build_radar_figure(_records(RADAR_1201)), column)) == []
+
+
+def test_the_way_out_that_slides_least_is_the_one_taken():
+    """The sides come first and know nothing of the slide: on 2026-12-01 they kept «cloudflare» over its bubble, where it misses «home assistant»'s name
+    by a hair, and the slide then cost 56 px, 44 of them «home assistant»'s, a name three times its bubble wide. Under its bubble the row clears with
+    20 px between «cloudflare» and «raspberry pi»: so «cloudflare» ends where its row puts it, «home assistant» does not move, and the two
+    neighbours share those 20 px."""
+    fig = tab._build_radar_figure(_records(RADAR_1201))
+    slides = _slides(fig)
+
+    assert {name: side for *_, name, side in _names(fig)}["cloudflare"] == "bottom"
+    assert slides["home assistant"] == 0
+    assert abs(slides["cloudflare"]) + abs(slides["raspberry pi"]) == pytest.approx(20) and slides["cloudflare"] * slides["raspberry pi"] <= 0
+    assert sum(abs(slide) for slide in slides.values()) < 40
+
+
+# --- A name slides along its row (T-268) ---
+
+UNIT = 100.0  # px per ring in these placements
+RASPBERRY, CLOUDFLARE = (1.72, 1.0, 11.06, "raspberry pi"), (2.0, 1.0, 11.06, "cloudflare")  # neighbours on a row of Trial: 52 px apart at the narrowest column
+
+
+def _cap(bubble) -> float:
+    """How far a name may slide: half of the narrower of itself and its bubble."""
+    return max(tab._name_width(bubble[3]) / 2, bubble[2])
+
+
+def test_nothing_slides_while_no_name_meets_another():
+    apart = [(column, 2.0, 24.0, name) for column, name in enumerate(["aws", "linux", "docker", "python"])]
+
+    assert tab._name_slides(apart, ["bottom"] * 4, UNIT) == [0.0] * 4
+
+
+def test_a_name_that_only_grazes_a_bubble_does_not_slide():
+    """Crossing a bubble is the sides' business. A slide is for a name that meets a name, and where it lands must clear every bubble."""
+    upper, under = (1.0, 2.0, 24.0, "linux"), (1.0, 1.4, 24.0, "docker")  # the lower disc reaches into the band of «linux»'s name; four px of slide would clear it
+
+    assert tab._overlap_circle(tab._name_box(upper, "bottom", UNIT), under, UNIT) > 0
+    assert tab._name_slides([upper, under], ["bottom", "bottom"], UNIT) == [0.0, 0.0]
+
+
+def test_a_name_slides_to_the_nearest_spot_where_it_meets_no_name():
+    slides = tab._name_slides([RASPBERRY, CLOUDFLARE], ["bottom", "bottom"], UNIT)
+    needed = tab._name_width("raspberry pi") / 2 + tab._name_width("cloudflare") / 2 - 0.28 * tab._COLUMN_PX + tab._NAME_CLEARANCE  # what parts them: 20 px
+
+    assert slides[1] == 0 and slides[0] < 0  # «raspberry pi» gives way, to the left: further from «cloudflare»
+    assert -slides[0] >= needed > -slides[0] - tab._SLIDE_STEP  # the first spot that clears, none further
+    assert tab._overlap(tab._name_box(RASPBERRY, "bottom", UNIT, slides[0]), tab._name_box(CLOUDFLARE, "bottom", UNIT, slides[1])) == 0
+
+
+def test_the_name_whose_way_out_lies_over_a_bubble_stays():
+    """A disc reaches under the spot «raspberry pi» would slide to, so sliding there costs more than it takes away: «cloudflare» gives way instead."""
+    disc = (1.5, 0.6, 24.0, "docker")
+
+    assert tab._overlap_circle(tab._name_box(RASPBERRY, "bottom", UNIT, -20.0), disc, UNIT) > tab._overlap_circle(tab._name_box(RASPBERRY, "bottom", UNIT), disc, UNIT)
+    assert tab._name_slides([RASPBERRY, CLOUDFLARE, disc], ["bottom"] * 3, UNIT) == [0.0, 20.0, 0.0]
+
+
+def test_the_name_with_room_slides_not_the_one_hanging_at_the_edge_of_the_plot():
+    """The same two on the first column: «raspberry pi» hangs 5 px short of the left edge of the plot, with no room to slide that way, so «cloudflare» slides right."""
+    first, second = (-0.28, 1.0, 11.06, "raspberry pi"), (0.0, 1.0, 11.06, "cloudflare")
+
+    assert tab._name_slides([first, second], ["bottom", "bottom"], UNIT) == [0.0, 20.0]
+
+
+def test_a_slid_name_never_leaves_more_than_half_of_itself_off_its_bubble():
+    """Two names of 91 px on the 26 px seats of a row of four: parting them takes 76 px, and neither may slide past 45. So the first goes to the last
+    spot within its cap, 44, and the other 28 clear what is left. Neither hangs off its bubble by more than half of itself."""
+    pair = [(1.86, 1.0, 12.79, "home assistant"), (2.0, 1.0, 12.79, "home assistant")]
+    slides = tab._name_slides(pair, ["bottom", "bottom"], UNIT)
+
+    assert slides[0] < 0 and slides[1] > 0  # away from each other
+    assert max(map(abs, slides)) == tab._SLIDE_STEP * int(_cap(pair[0]) // tab._SLIDE_STEP) == 44 < 76
+    assert tab._overlap(tab._name_box(pair[0], "bottom", UNIT, slides[0]), tab._name_box(pair[1], "bottom", UNIT, slides[1])) == 0
+
+
+def test_a_name_that_no_longer_needs_its_slide_comes_back():
+    """The slides of the rows before, under sides that changed: nothing meets now, so nothing slides."""
+    assert tab._name_slides([RASPBERRY, CLOUDFLARE], ["bottom", "top"], UNIT, [-22.0, 0.0]) == [0.0, 0.0]
+
+
+def test_the_slide_is_a_share_of_the_column():
+    """The point a name hangs from moves by its slide as a share of the column, as the seats are laid out: the column grows with the screen, and the slide with it."""
+    fig = tab._build_radar_figure(_records(RADAR_1201))
+    slides = _slides(fig)
+
+    assert slides["cloudflare"] != 0
+    for (seat_x, _y, _radius, _name), (name_x, *_rest) in zip(_bubbles(fig), _names(fig), strict=True):
+        assert name_x == pytest.approx(seat_x + slides[_name] / tab._COLUMN_PX)
 
 
 # --- The hover ---
