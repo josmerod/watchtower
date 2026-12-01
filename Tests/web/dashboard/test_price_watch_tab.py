@@ -275,6 +275,12 @@ class TestLayout:
         assert len([component for component in walk(view) if "pw-card" in (getattr(component, "className", None) or "")]) == 8
 
 
+    def test_the_cards_stay_out_of_the_performance_guard(self, data_dir: Path):
+        # The stylesheet stands an undrawn off-screen card in for 720 px; these are a few lines tall, and on a phone the page collapsed by 4600 px at the first scroll (T-266).
+        cards = [component for component in walk(tab.render_price_watch_tab()) if isinstance(component, dbc.Card)]
+        assert cards and all(component.style == {"contentVisibility": "visible"} for component in cards)
+
+
 class TestEmptyState:
     def test_without_the_products_list_the_tab_says_where_it_goes_and_its_shape(self, tmp_path, monkeypatch):
         point_at(monkeypatch, seed(tmp_path, with_list=False))  # even with an old snapshot: the list decides

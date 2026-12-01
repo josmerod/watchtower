@@ -1005,6 +1005,13 @@ def _live_events(events: list[dict[str, Any]], now: datetime, include_permanent:
     return [event for event in events if not _is_past(event, now) and (include_permanent or not _is_permanent(event))]
 
 
+# The stylesheet's performance guard (`zz_visual_refresh.css`) stands an undrawn off-screen card in for 720 px. These
+# cards are 84 to 110 px tall: until the first scroll drew them each was a blank block six times its size, and WebKit
+# draws one frame after that scroll, so everything below moved up 638 px under a pointer about to click (T-266, the
+# «Limpiar» click at 1366 px). Four small cards cost less to lay out than to skip: they stay out of the guard.
+STAT_CARD_STYLE = {"contentVisibility": "visible"}
+
+
 def _stat_cards(events: list[dict[str, Any]], now: datetime, include_permanent: bool = False) -> dbc.Row:
     """Four counts over every event still on, whatever the filters say."""
     live = _live_events(events, now, include_permanent)
@@ -1024,7 +1031,11 @@ def _stat_cards(events: list[dict[str, Any]], now: datetime, include_permanent: 
     ]
     cards = [
         dbc.Col(
-            dbc.Card(dbc.CardBody([html.H4(value, className="card-title mb-0"), html.P(label, className="card-text text-muted small mb-0")]), className="h-100 border border-secondary text-light"),
+            dbc.Card(
+                dbc.CardBody([html.H4(value, className="card-title mb-0"), html.P(label, className="card-text text-muted small mb-0")]),
+                className="h-100 border border-secondary text-light",
+                style=STAT_CARD_STYLE,
+            ),
             xs=6,
             md=3,
             className="mb-3",
