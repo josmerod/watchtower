@@ -4,10 +4,10 @@
 > observados. La ejecución vive en `docs/TASK_BOARD.md`; el historial en
 > `docs/TASK_BOARD_ARCHIVE.md`; el feedback del usuario en `docs/FEEDBACK.md`.
 >
-> Estado al 2026-11-28, por la mañana (el 2026-11-27 por la noche y el 2026-11-28
-> por la mañana se actualizaron las filas Pipeline, Mercados, Comunidad,
-> Territorio, Juegos y cursos, Observabilidad, Calidad y Despliegue, y los
-> bloques A, B, E y F). Las cifras de la primera sección se midieron el
+> Estado al 2026-12-01, de madrugada (el 2026-12-01 se actualizaron las filas
+> Pipeline, Fuentes tech, Comunidad, Territorio, Juegos y cursos, API,
+> Observabilidad, Calidad y Despliegue, y los bloques E y F; el 2026-11-27 por
+> la noche y el 2026-11-28 por la mañana, las demás y los bloques A, B, E y F). Las cifras de la primera sección se midieron el
 > 2026-11-24 contra la API del contenedor recién desplegado, salvo las que
 > llevan su propia fecha; no se heredan de versiones anteriores de este
 > documento.
@@ -16,18 +16,18 @@
 
 | Área | Qué existe hoy | Evidencia (2026-11-24) |
 | :--- | :--- | :--- |
-| **Pipeline** | 103 entradas en el orquestador (100 ETLs, 2 watchers, 1 miner) más el watcher de frescura tras el pool: **104 scripts por ciclo** desde la segunda oleada de la libreta del 2026-11-28 (cinco entradas nuevas: Trendshift, tres trackers de juegos y las sesiones de cine), en producción desde el despliegue de las 09:47 CET; cada 2 horas, 4 workers | Tras el despliegue del 2026-11-28 a las 09:47 CET (`69dd89e`): `Successful: 104 \| Failed: 0` en el primer ciclo (09:46:55→10:33:24 CET, 2780,5 s). Antes: `99 \| 0` tras el despliegue de las 07:21 CET (`ef9f9a3`, 07:21:06→08:07:07 CET) y, tras el despliegue del 2026-11-27 a las 01:36 CET (`b928fa1`), `Successful: 102 \| Failed: 0` en el primer ciclo y en los tres siguientes (≈47 min cada uno), y también en el primero tras el segundo despliegue del día (10:49→11:36 CET), tras el tercero (13:07:05→13:53:50 CET, `e049c40`) y tras el cuarto (14:54:35→15:41:49 CET, `defdfc3`), los dos sin un solo aviso en el log, y lo mismo tras los tres de la tarde y la noche: 16:44:23→17:31 CET (`15bcdb1`), 18:38:06→19:23:55 CET (`d81e728`) y 20:34:50→21:20:52 CET (`50e639f`) y 03:45:05→04:30:57 CET del 2026-11-28 (`260bcf4`), 07:21:06→08:07:07 CET (`ef9f9a3`) y 09:46:55→10:33:24 CET (`69dd89e`), todos de ≈46 min; la duración la marca `goldigging_youtube_posts` (≈2700 s), porque `reddit_unified` (2284 s antes del corte de T-154) no recibe nada desde el 2026-11-17 y desde T-154 corta a los 188 s (→ T-174). Los anteriores: `108 \| 0` en 2799 s (2026-11-26) y `109 \| 0` en 2813 s (2026-11-24), en ambos con el watcher de frescura tras el pool y antes del resumen |
-| **Fuentes tech** | Tech Radar de 23 fuentes y feed unificado «Todas» | `/api/v1/radar` → JSON 200; `/api/v1/news` → 1087 items |
+| **Pipeline** | 112 entradas en el orquestador (109 ETLs, 2 watchers, 1 miner) más el watcher de frescura tras el pool: **113 scripts por ciclo** desde la oleada 6 de la libreta del 2026-12-01 (doce entradas nuevas sobre las 103 de antes: Medium, el firmware de XTeink, ABTorrents, Epic free, Fanatical, cinco ETL de portales de ayudas, Printables y MakerWorld; salen el Product Hunt de ejemplo, Metacritic y GOG), en producción desde el despliegue de las 06:01 CET; cada 2 horas, 4 workers | Tras el despliegue del 2026-12-01 a las 06:01 CET (`7d7546c`): `Successful: 113 \| Failed: 0` en el primer ciclo (06:01:24→06:48:17 CET, 2.804 s, `Found 112 ETL scripts`); la duración la sigue marcando `goldigging_youtube_posts`, que desde T-138 baja los cinco temas principales en cada ciclo y los otros once una vez al día. Antes: `104 \| 0` tras el despliegue del 2026-11-28 a las 09:47 CET (`69dd89e`, 09:46:55→10:33:24 CET, 2780,5 s) y `102 \| 0` tras el de las 01:36 CET (`b928fa1`), todos de ≈46 min. Los anteriores: `108 \| 0` en 2799 s (2026-11-26) y `109 \| 0` en 2813 s (2026-11-24) |
+| **Fuentes tech** | Tech Radar de 23 fuentes y feed unificado «Todas»; News con 11 subtabs; la pestaña «Feeds» con siete (T-131, cerrada el 2026-12-01) | `/api/v1/radar` → JSON 200; `/api/v1/news` → 857 items de 22 fuentes (2026-12-01, datos del ciclo de las 06:01:24) |
 | **Investigación** | ArXiv por categorías, HF Daily Papers con citas (OpenAlex, CrossRef de respaldo), tab de benchmarks | `/api/v1/benchmarks` → 146 modelos; BridgeBench y Artificial Analysis siguen sin datos propios (T-047, T-038) |
 | **Mercados** | Tab 📈 Markets con las 50 primeras monedas de CoinGecko y cartera local que añade y borra posiciones (T-186) | 50 monedas; en la URL pública (2026-11-27) «💼 Mi cartera» añade una posición con su valor al precio actual y la elimina — Añadir y Eliminar no hacían nada desde el 2026-09-10 — y «BTC Dominance» sale sin signo (58.75%, T-188) |
-| **Comunidad** | Pulso reddit por RSS, Knowledge Garden; desde el 2026-11-28 con el ranking diario de trendshift.io (T-134) y las cifras de GitHub bajo cada fila de Open Source (T-204) | `/api/v1/knowledge-garden` → JSON 200; 789 filas con fecha, chip «21 NUEVO» (2026-11-24). Desde T-136 (cerrada 2026-11-27) la pestaña abre con 3 peticiones y 169 KiB (antes 62 peticiones) y pinta una subtab por clic. En la URL pública (2026-11-28): la subtab «Trendshift» lista los 25 repositorios del día con sus cifras y «Open Source» «Showing 50 of 3192», con estrellas, forks, lenguaje y temas en 47 de las 50 primeras filas |
+| **Comunidad** | Pulso reddit por RSS; Knowledge Garden con Trendshift en tres periodos (T-134, T-224), XTeink (T-133) e «Impresión 3D» con Printables y MakerWorld (T-152), las cifras de GitHub bajo cada fila de Open Source (T-204) y una sola tabla en la página (T-168) | `/api/v1/knowledge-garden` → JSON 200 con 12.774 registros de 22 fuentes, pero sin filtrar se corta en 10.000 (T-246). En la URL pública (2026-12-01): «Trendshift» 25 filas en cada periodo, «XTeink» 15, «Impresión 3D» 44 + 44; «Open Source» «Mostrando 50 de N» |
 | **Seguridad** | CISA KEV, 3 feeds RSS, advisories OSV del propio stack y EOL del stack (endoflife.date) | 130 items (60 KEV, 70 noticias), 33 advisories OSV de severidad alta o crítica |
-| **Territorio** | Eventos en València con trece agendas, filtros y «Nuevos desde tu última visita» (T-143); la cartelera del día de 12 cines en la pestaña «🎬 Cine» (T-151); ayudas públicas (BDNS, GVA, DOGV y otros) | `/api/v1/valencia/events` → 522 eventos de 13 agendas (2026-11-28, datos de las 09:48 CET); `?from=2026-12-01&to=2026-12-10` → 97 y `?category=musica` → 136. En la URL pública: la pestaña avisa «🆕 Nuevos desde tu última visita: 522 eventos» y cada filtro responde con una petición; Cine enseña «Hoy, sábado 28 de noviembre · 44 películas · 386 sesiones · 12 cines». Ayudas cuenta 3 fuentes (T-183), pero la GVA aporta un solo registro (T-216) |
-| **Juegos y cursos** | Ofertas, paquetes y regalos de IsThereAnyDeal y paquetes de Humble con fecha y recuento reales (T-192, T-193 y T-195, cerradas 2026-11-27); cursos de varios proveedores | `/api/v1/games` → 206 items (2026-11-24). En el contenedor (2026-11-27, 20:44 CET): `deals.json` 150 ofertas del día en EUR (0,49 a 59,60 €), `bundles.json` 38, `giveaways.json` 5 y `humblebundles.json` 59 con fin (28/11 → 18/12) y número de juegos; hasta ese despliegue las ofertas eran las del 2026-07-22. Tres trackers sin clave desde el 2026-11-28 (T-139, T-140), cada uno en su subtab de Games: 180 ofertas de la eShop japonesa de Nintendo con su precio normal, 35 de la selección diaria de Instant Gaming y 55 tarjetas regalo por debajo de su valor facial (29 de España y 26 de Europa) |
-| **API** | FastAPI con 20 rutas GET (19 bajo `/api/v1` y `/health`), documentación in-app | Las 11 rutas que lista `/docs` devuelven JSON 200 contra el contenedor; la API pública responde en su propio hostname |
-| **Observabilidad** | DataFreshnessWatcher + card 🩺 en Metrics; retención de snapshots (`keep_last=30`); desde el 2026-11-27 vigila también las 21 fuentes de News y los dos feeds de Games (T-176, T-192), y desde el 2026-11-28 Open Source, Trendshift, los tres trackers de juegos, las sesiones de cine y los eventos de Valencia (T-204, T-134, T-140, T-151, T-143); 12 ficheros de Knowledge Garden siguen fuera (T-213) | 45 frescas, 0 obsoletas y 5 críticas (2026-11-28, 10:33 CET): los dos ficheros de Reddit (sin respuesta desde el 17/11), FutureTools, Indie Hackers y BridgeBench. El 2026-11-27 eran 38 / 0 / 5 y el 2026-11-24 20 / 0 / 3 con una lista más corta |
-| **Calidad** | Suite de 2520 tests, Ruff, mypy, hooks de commit y push, CI que construye la imagen desplegada; desde el 2026-11-28 `board_check.py` revisa los documentos de tareas antes de cada commit (T-137) | `2510 passed, 9 skipped, 1 xfailed` en local (2026-11-28, sobre el código de `3b0e336`) y otra vez en el hook de push (`2c247d6`); CI en Linux `ci` en 8m15s y `build` en 1m09s (PR #49); `uv run mypy src` limpio sobre 274 ficheros (PR #49); CI y `Docker Build` en verde sobre `main` (`69dd89e`) |
-| **Despliegue** | `deploy.py` con etiqueta `previous`, espera de salud, rollback y reenvío de claves por lista cerrada; imagen sobre `python:3.11-slim` + uv fijado; archivo normalizado a LF; copia diaria verificada de `data/` y `logs/` en un volumen propio desde el 2026-11-27 (T-106) | Contenedor `healthy`, `latest` y `previous` disponibles, rollback probado con SSH falso. Entre el 2026-11-27 y la mañana del 28, diez despliegues desde `main` entre ciclos: 01:36 CET (`b928fa1`, imagen `4c2e2732e449`), 10:49 CET (`b1841c2`, imagen `60180b9cdb72`), 13:07 CET (`e049c40`, imagen `e0793730de00`), 14:54 CET (`defdfc3`, imagen `5065b26ce8fc`), 16:44 CET (`15bcdb1`), 18:38 CET (`d81e728`, imagen `608d2531d03b`) y 20:35 CET (`50e639f`, imagen `a4dfa9218b02`) y 03:45 CET del 28 (`260bcf4`, imagen `fd5a68749990`), 07:21 CET (`ef9f9a3`, imagen `fcced961f688`) y 09:47 CET (`69dd89e`, imagen `34f97aa1d3fd`), los diez con exit 0, `healthy`, md5 de los ficheros cambiados igual al commit y las novedades comprobadas en el navegador de la URL pública (Scavenging, ArXiv, modal de vídeo, búsqueda de News, Knowledge Garden, filtro de idioma y menús desplegables, fechas de Valencia, tarjetas de Ayudas, subtabs y botones a 480 px; y por la tarde-noche «Mi cartera», la exportación a CSV de News, la hora de GCP, el aviso de fuente callada, el texto plano de Knowledge Garden, el paginador de Videos y los tres subtabs de Games; y en la madrugada del 28 el radar, las gráficas de Metrics y de Ayudas, la barra principal, Learning con las credenciales retiradas, el desplegable de Tema de Videos y los subtabs de Scavenging; y en la mañana del 28 Open Source con sus cifras, la subtab Trendshift, los tres trackers de Games, la pestaña Cine con datos, los filtros y el aviso de nuevos de Valencia Events, la columna Retirada de Learning, los títulos de Metrics, el radar sin alias duplicados y Videos con una sola petición) |
+| **Territorio** | Eventos en València con trece agendas, filtros y «Nuevos desde tu última visita» (T-143), la franja «Hoy en València» y las ofertas permanentes escondidas (T-219); la cartelera del día de los 11 cines de la ciudad en «🎬 Cine» (T-151, T-223); ayudas públicas de siete portales con filtro de territorio (T-142, T-216) | `/api/v1/valencia/events` → JSON 200 (2026-12-01); `/api/v1/spanish-aid/records` → 1.731 registros de 7 portales. En la URL pública: la franja «Hoy en València» (10 eventos hoy y 79 en los próximos 7 días); Ayudas «Mostrando 1–25 de 1.731 · Página 1 de 70» con las cuatro tarjetas; Cine, 29 días en 2 filas y «Todo el día» con 47 películas plegadas |
+| **Juegos y cursos** | Ofertas, paquetes y regalos de IsThereAnyDeal y paquetes de Humble con fecha y recuento reales (T-192, T-193 y T-195); tres trackers en su subtab (T-139, T-140): la eShop japonesa en yenes y en euros al tipo del BCE del día (T-225), la selección diaria de Instant Gaming y tarjetas regalo con España por defecto; Fanatical con la clave del usuario; Metacritic y GOG fuera (T-196); cursos de varios proveedores | `/api/v1/games` → 474 items (2026-12-01). En la URL pública: Key Shops 16 filas, Gift Cards 8, Nintendo eShop JP 88 (de 180 ofertas, a 50 % o más) |
+| **API** | FastAPI con 21 rutas GET (20 bajo `/api/v1` y `/health`), documentación in-app; `/api/v1/spanish-aid/records` desde el 2026-12-01 (T-142) | Las rutas GET contestan JSON 200 contra la API pública (2026-12-01; `/api/v1/search` pide `q` y contesta 422 sin él); `/api/v1/spanish-aid/records` → 1.731 registros de 7 portales con la atribución de la BDNS |
+| **Observabilidad** | DataFreshnessWatcher + card 🩺 en Metrics; retención de snapshots (`keep_last=30`); vigila las 21 fuentes de News, los feeds de Games, Open Source, Trendshift, los trackers, el cine, Valencia y, desde el 2026-12-01, todos los ficheros de Knowledge Garden y de Feeds, Epic free, los siete portales de ayudas, STL y el estado de YouTube (T-176, T-192, T-204, T-213); los otros 23 ficheros de fuentes siguen fuera (T-234) | 72 frescas, 0 obsoletas y 7 críticas (2026-12-01, tras el ciclo de las 06:48:17). El 2026-11-28 eran 45 frescas, 0 obsoletas y 5 críticas y el 2026-11-24 20 / 0 / 3, con listas más cortas |
+| **Calidad** | Suite de 3.481 tests, Ruff, mypy, hooks de commit y push, CI que construye la imagen desplegada; `board_check.py` revisa los documentos de tareas antes de cada commit (T-137); desde el 2026-12-01 el guard de T-218 en la suite y la suite sin esperas de reintento (T-235) | `3473 pasados y 8 saltados en 2:11` en Windows (2026-12-01, sobre `7d7546c`) y otra vez en el hook de push del PR #55; CI en Linux `3473 passed, 8 skipped` (PR #55, `ci` en 1m53s y `build` en 1m20s); `uv run mypy src` limpio sobre 289 ficheros (PR #55); CI y `Docker Build` en verde sobre `main` (`7d7546c`) |
+| **Despliegue** | `deploy.py` con etiqueta `previous`, espera de salud, rollback y reenvío de claves por lista cerrada; imagen sobre `python:3.11-slim` + uv fijado; archivo normalizado a LF; copia diaria verificada de `data/` y `logs/` en un volumen propio desde el 2026-11-27 (T-106) | Contenedor `healthy`, `latest` y `previous` disponibles, rollback probado con SSH falso. Entre el 2026-11-27 y el 2026-12-01, once despliegues desde `main` entre ciclos: 01:36 CET (`b928fa1`, imagen `4c2e2732e449`), 10:49 CET (`b1841c2`, imagen `60180b9cdb72`), 13:07 CET (`e049c40`, imagen `e0793730de00`), 14:54 CET (`defdfc3`, imagen `5065b26ce8fc`), 16:44 CET (`15bcdb1`), 18:38 CET (`d81e728`, imagen `608d2531d03b`) y 20:35 CET (`50e639f`, imagen `a4dfa9218b02`) y 03:45 CET del 28 (`260bcf4`, imagen `fd5a68749990`), 07:21 CET (`ef9f9a3`, imagen `fcced961f688`) 09:47 CET (`69dd89e`, imagen `34f97aa1d3fd`) y 06:01 CET del 2026-12-01 (`7d7546c`, imagen `c59aa2d2dd7a`), los once con exit 0, `healthy`, md5 de los ficheros cambiados igual al commit y las novedades comprobadas en el navegador de la URL pública (Scavenging, ArXiv, modal de vídeo, búsqueda de News, Knowledge Garden, filtro de idioma y menús desplegables, fechas de Valencia, tarjetas de Ayudas, subtabs y botones a 480 px; y por la tarde-noche «Mi cartera», la exportación a CSV de News, la hora de GCP, el aviso de fuente callada, el texto plano de Knowledge Garden, el paginador de Videos y los tres subtabs de Games; y en la madrugada del 28 el radar, las gráficas de Metrics y de Ayudas, la barra principal, Learning con las credenciales retiradas, el desplegable de Tema de Videos y los subtabs de Scavenging; y en la mañana del 28 Open Source con sus cifras, la subtab Trendshift, los tres trackers de Games, la pestaña Cine con datos, los filtros y el aviso de nuevos de Valencia Events, la columna Retirada de Learning, los títulos de Metrics, el radar sin alias duplicados y Videos con una sola petición; y el 2026-12-01, tras el despliegue de las 06:01 CET, Feeds, Shopping + Scavenging, los siete portales de ayudas, Trendshift, XTeink e «Impresión 3D», Cine plegado, el filtro de Videos con su aviso, el radar, los iconos, las barras que se parten y el móvil a 390 px) |
 
 Dos cosas de esa columna conviene no olvidarlas al leerla: las copias de
 seguridad viven en el mismo disco que `data/` — desde el 2026-11-27 sale una
@@ -121,9 +121,10 @@ pública: las fuentes de baja calidad de News, Knowledge Garden y Learning
 62 (→ **T-136, cerrada**). Arregladas igualmente: los eventos de hoy en
 Valencia Events (→ **T-160**), Humble Books con sus 451 libros (→ **T-149**),
 Audible con ventana móvil, 500 novedades y paginación (→ **T-150**) y MS Learn en dos
-subtabs (→ **T-144**). Lo que sigue roto: Indie Hackers no tiene fuente — la
-API de Reddit da 403 y sus feeds RSS también lo rechazan (→ **T-153 (P1)**) —
-y el ETL de ayudas no devuelve ni un registro de Burjassot (T-142). Arreglado
+subtabs (→ **T-144**). Arreglado el 2026-12-01 (PR #55, desplegado y comprobado
+en la URL pública): Indie Hackers lee su propia web (→ **T-153, cerrada**) y
+las ayudas públicas vienen de siete portales, Burjassot y Godella entre ellos
+(→ **T-142 y T-216, cerradas**). Arreglado
 el 2026-11-27 por la noche y comprobado en la URL pública: Ben's Bites y el
 aviso de fuente callada (→ **T-176, cerrada**), las columnas de Games y, detrás,
 cuatro meses de ofertas sin leer y las fechas inventadas de Humble (→ **T-155,
@@ -136,12 +137,18 @@ cerrada**), tres trackers de juegos sin clave (→ **T-139, cerrada en parte**,
 y **T-140, cerrada**), la pestaña «🎬 Cine» con 12 cines (→ **T-151,
 cerrada**) y Valencia Events con trece agendas, filtros y «Nuevos desde tu
 última visita» (→ **T-143, cerrada**); Open Source vuelve a tener datos (→
-**T-204, cerrada**). Lo que falta:
-una fuente viva detrás del nombre «FutureTools» (T-129), la sección de
-contenidos (T-131), los portales de transparencia, el resto del watch de
-precios (Fanatical, G2A, Kinguin y Driffle no dejan leer sin clave o sin
-navegador), XTeink y los audiolibros (T-132, T-133, T-135, T-141, T-142,
-T-145, T-148 y T-152, P2/P3).
+**T-204, cerrada**). En producción desde el 2026-12-01 y comprobado en la URL
+pública (PR #55): la subtab «AI News» con FutureTools leyendo su página de
+noticias (→ **T-129, cerrada**), la pestaña «Feeds» (→ **T-131, cerrada**),
+«Shopping + Scavenging» con Lifetimo y Product Hunt (→ **T-148 y T-132,
+cerradas**), la subtab de XTeink (→ **T-133, cerrada**), los tres periodos de
+Trendshift (→ **T-224, cerrada**), los trackers de Games con los yenes en
+euros (→ **T-225 y T-196, cerradas**), Cine con los cines de la ciudad y
+«Estrenos de la semana» (→ **T-223, cerrada**) e «Impresión 3D» con
+Printables y MakerWorld (→ **T-152, cerrada**). Lo que falta:
+el buscador de skills y MCPs (T-141), el watch de precios (T-145), el resto
+de Valencia Events (T-219) y las claves que el usuario aún no ha puesto
+(ABTorrents, Fanatical, IsThereAnyDeal y el token de GitHub).
 
 ### F. Rendimiento del dashboard y del ciclo
 
@@ -156,17 +163,16 @@ con 135 KiB frente a 3,9 MB (→ **T-170**), Learning con 2 peticiones frente a
 el camino aparecieron los gráficos tapados desde el 2025-08 (→ **T-199**) y la
 caché de los repositorios, que no miraba el fichero (→ **T-197**). Cerrada
 también el 2026-11-28 por la mañana la mitad de Videos de la repintada al
-abrir (una petición de 176 KB; Deals sigue con dos, → **T-211 (P3)**) y la hoja
-de estilos final, que llegaba dos veces (→ **T-205**). Abiertos el mismo día,
-vistos en la URL pública: la barra de «vistos» y «más tarde» de Videos (→
-**T-220 (P3)**), la lista de un día de Cine, 31.000 píxeles de alto (→
-**T-222 (P3)**) y las barras de subtabs que no caben, también en Knowledge
-Garden y en los días de Cine (→ **T-206 (P2)**). Queda: dos paradas de ≈4,3 s
-sin causa asignada (→ **T-180 (P3)**), una pestaña abierta durante un
-despliegue no responde hasta recargarla (→ **T-191 (P3)**) y, en el ciclo, un
-ETL que marca su duración: ≈45 de los ≈46 minutos (`goldigging_youtube_posts`;
-Reddit, que lo marcaba con él, no responde desde el 2026-11-17 y corta a los
-188 s) (→ **T-174 (P2)**). Las estrellas no gastan peticiones (T-189, medido y
+abrir (una petición de 176 KB; → **T-211**) y la hoja de estilos final, que
+llegaba dos veces (→ **T-205**). Cerrado el 2026-12-01 (PR #55, visto en la URL
+pública): la barra de «vistos» y «más tarde» de Videos (→ **T-220**), la lista
+de un día de Cine, de 31.000 a 2.489 píxeles en «Todo el día» (→ **T-222**), las barras
+de subtabs que se parten (→ **T-206**), Deals, que ya no existe como pestaña
+(→ **T-211**), el coste por respuesta del jardín (→ **T-168**) y la recarga
+tras un despliegue, solo con la pestaña oculta (→ **T-191**). Queda: dos
+paradas de ≈4,3 s sin causa asignada (→ **T-180 (P3)**) y, en el ciclo, el ETL
+de YouTube, que desde T-138 baja los cinco temas principales en cada ciclo y
+los otros once una vez al día: primer ciclo con el código final, 2.804 s (→ **T-174 (P2)**, a medir en el segundo). Las estrellas no gastan peticiones (T-189, medido y
 cerrado).
 
 ## 3. Anti-backlog (evaluado y descartado, con motivo)
@@ -206,32 +212,27 @@ cerrado).
 
 ## 5. Horizontes
 
-> Refrescado 2026-11-28. Fuente de ejecución: `docs/TASK_BOARD.md`.
+> Refrescado 2026-12-01. Fuente de ejecución: `docs/TASK_BOARD.md`.
 
 | Horizonte | Tareas |
 | :--- | :--- |
-| **Ahora (P1)** | **Libreta:** T-129 FutureTools (Ben's Bites vuelve a publicar) · T-131 sección de contenidos · T-138 canales de YouTube (el desplegable de tema y los presets ya están; quedan sus decisiones). **Hallazgos:** T-153 Indie Hackers sin fuente. Cerradas el 2026-11-28: T-137 (skills y agentes), T-199 (los gráficos tapados) y T-204 (Open Source congelado desde el 29 de abril) |
-| **Después (P2)** | **Libreta:** T-132 Product Hunt a «Shopping» · T-133 subtab de XTeink · T-135 ABTorrents · T-141 buscador de skills, MCPs y repos · T-142 portales de transparencia · T-145 watch de precios · T-148 nombre de Scavenging; cerradas el 2026-11-28 y a la espera de sus decisiones: T-134 (→ T-224), T-139 y T-140 (→ T-225), T-143 (→ T-219) y T-151 (→ T-223). **Hallazgos:** T-154 Reddit · T-166 guardados de producción · T-174 duración del ciclo · T-196 tres scripts de Games sin datos · T-206 barras de subtabs que no caben · T-213 12 ficheros de Knowledge Garden sin vigilar · T-214 varios ciclos a 0 registros cuentan como éxito · T-216 la fuente de la GVA en ayudas da 404 y un solo registro · T-218 un test escribe en `data/` del checkout. **Anteriores:** T-109 receta de imagen única · T-115 CORS sin direcciones de LAN · T-120 alerts de Dependabot · T-124 LinkedIn Learning con consumidor · T-125 copia heredada y `.env` viejo en el servidor |
-| **Más adelante (P3)** | T-047 BridgeBench vía browserless · T-096 convención de logging · T-114 dos planificadores · T-117 ensayo en el repo · T-119 higiene · T-121 paleta pública · T-123 capa de Playwright · T-152 STL · T-157 Scavenging sin datos · T-158 docs caducadas · T-167 iconos · T-168 coste por respuesta de KG · T-169 restos de T-136 · T-180 paradas de 4 s · T-191 recargar tras un despliegue · T-202 etiquetas del radar que se rozan · T-207 importar `src` crea carpetas · T-209 ids `tab-null` (solo un pase de JavaScript los arregla) · T-211 Deals repinta al abrir · T-215 fecha ISO sin zona: hora local en el dashboard y UTC en el watcher · T-217 cifras de GitHub a 30 repositorios por ciclo sin token · T-219 límites de Valencia Events · T-220 barra de «vistos» y «más tarde» de Videos · T-221 `requirements-txt-fixer` reescribe un fichero en Windows · T-222 la lista de un día de Cine es muy larga · T-223 decisiones de Cine · T-224 decisiones de Trendshift · T-225 decisiones de los trackers |
+| **Ahora (P1)** | Nada de la libreta: sus filas P1 (T-129, T-131, T-138 y T-153) se cerraron el 2026-12-01 con el PR #55. **Hallazgos abiertos de P1:** ninguno. Cerradas antes: T-137 (skills y agentes), T-199 (los gráficos tapados), T-204 (Open Source congelado desde el 29 de abril) |
+| **Después (P2)** | **Libreta, parte 2 de la oleada 6 (en curso):** T-141 buscador de skills, MCPs y repos (agente terminado, sin desplegar) · T-145 watch de precios (agente terminado, sin desplegar) · T-219 resto de Valencia Events (ítems 4–7 con agente). **Hallazgos:** T-174 duración del ciclo (a medir en el segundo ciclo con el código final) · T-234 los otros 23 ficheros de fuentes sin vigilar. **Anteriores:** T-109 receta de imagen única · T-115 CORS sin direcciones de LAN · T-120 alerts de Dependabot · T-124 LinkedIn Learning con consumidor · T-125 copia heredada y `.env` viejo en el servidor |
+| **Más adelante (P3)** | T-047 BridgeBench vía browserless · T-096 convención de logging · T-114 dos planificadores · T-117 ensayo en el repo · T-119 higiene · T-121 paleta pública · T-123 capa de Playwright · T-158 docs caducadas · T-180 paradas de 4 s · T-207 importar `src` crea carpetas · T-237 límite del radar · T-238 recarga ociosa: ampliaciones · T-240 coste del motor de deduplicación · T-241 errata `WATCHTOWER__LOGS_DIR` · T-242 los siete ETL de portales comparten `name` · T-243 `utcnow()` obsoleto · T-244 deduplicación sin la consulta del enlace · T-245 convocatorias de la GVA sin leer · T-246 `/api/v1/knowledge-garden` cortado a 10.000 · T-247 canales de YouTube no encontrados · T-248 lo que sigue en inglés (espera decisión) · T-249 el fichero de Reddit de XTeink no existe · T-250 Skills & MCPs con seis tablas montadas |
 | **Bloqueado** | T-038 Artificial Analysis (clave del usuario) |
 
-Cerradas entre el 2026-11-24 y el 2026-11-28: T-048, T-106, T-107, T-108,
-T-110, T-111, T-112, T-113, T-116, T-118, T-126, T-127, T-128, T-130, T-134,
-T-136, T-137, T-139, T-140, T-143, T-144, T-146, T-147, T-149, T-150, T-151,
-T-155, T-156, T-159, T-160, T-161, T-162, T-163, T-164, T-165, T-170, T-171,
-T-172, T-173, T-175, T-176, T-177, T-178, T-179, T-181, T-182, T-183, T-184,
-T-185, T-186, T-187, T-188, T-189, T-190, T-192…T-195, T-197…T-201, T-203,
-T-204, T-205, T-208, T-210, T-212 y T-226…T-231. Sus filas íntegras están en
-`docs/TASK_BOARD_ARCHIVE.md`.
+Cerradas entre el 2026-11-24 y el 2026-12-01: T-129, T-131…T-133, T-135,
+T-138, T-142, T-148, T-152…T-154, T-157, T-167…T-169, T-191, T-196, T-202,
+T-206, T-209, T-211, T-213…T-218, T-220…T-233, T-235, T-239. Sus filas
+íntegras están en `docs/TASK_BOARD_ARCHIVE.md`.
 
 Fuera del board y pendiente del usuario: añadir a `.env` las claves que quiera
-(hoy no hay ninguna) y redesplegar para que lleguen al contenedor; decidir
-sobre T-125 (limpiar la carpeta de la app en el servidor); responder las dudas
-de la libreta que frenan T-131, T-132, T-135, T-138, T-145, T-148, T-149, T-150
-y T-152 (dónde y cómo se llama la sección de contenidos, qué es «media» y los
-«STL», etc.); y decir qué hacer con T-153 (Indie Hackers se ha quedado sin
-fuente), T-129 (Ben's Bites vuelve a publicar: ¿basta con cambiar la
-etiqueta?), T-196 (tres scripts de Games: la clave gratuita de IsThereAnyDeal,
-otra fuente, o sacarlos del ciclo), T-191 (¿recargar sola la pestaña tras un
-despliegue?) y los 47 registros marcados como guardados en producción sin que
-él los marcara (T-166). Dudas abiertas el 2026-11-28: T-206 (las barras de subtabs de News, de Knowledge Garden y de los días de Cine, ¿en varias filas o con un desplegable «Más ▾»?), T-209 (¿el pase de JavaScript que da a cada pestaña el id de su panel?), T-217 (¿un token de solo lectura de GitHub, para que las cifras de Open Source lleguen diez veces más rápido?), T-219 (los 240 eventos de la agenda mensual de Visit València, muchos de ellos visitas y exposiciones de todo el año: ¿se quedan?) y lo que queda por decidir de Cine, Trendshift y los trackers (T-223, T-224 y T-225).
+(hoy solo están las tres variables de despliegue: sin `ABTORRENTS_RSS_URL`,
+`FANATICAL_API_KEY`, `API_ITAD_KEY` y `GITHUB_TOKEN` esos ETL no piden nada) y
+redesplegar para que lleguen al contenedor; decidir sobre T-125 (limpiar la
+carpeta de la app en el servidor: la copia vieja del repo, el `.env` de root y
+los ficheros heredados de `data/scavenging/`); y decir qué hacer con T-248
+(traducir lo que sigue en inglés: la cabecera de la página y las pestañas
+Learning, Games, Markets, Security, Benchmarks y ArXiv), T-247 (los 21 canales
+de YouTube que el ETL no encuentra) y las Dependabot #51–#54 (134
+vulnerabilidades; `openai` 2→3 es un salto de versión mayor).
