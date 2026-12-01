@@ -265,3 +265,76 @@ class TestStackEolRules:
         rules = load_rules(f)
         assert len(rules) == 1  # only the past-EOL product rules; untracked never
         assert "ya sin soporte" in rules[0]["description"]
+
+
+def _price_row(platform, price, under=True, product_id="mx-keys-s", target=80.0, name="Logitech MX Keys S"):
+    labels = {"amazon": "Amazon (camelcamelcamel)", "chollometro": "Chollometro", "shopmania": "ShopMania"}
+    return {"product_id": product_id, "name": name, "platform": platform, "platform_label": labels[platform], "price": price, "previous_price": price, "target_price": target, "currency": "EUR", "date": "2026-12-01", "under_target": under}
+
+
+class TestBuildPriceRule:
+    """Price-watch rules (T-145): one per product under its target, naming the cheapest platform."""
+
+    def test_rule_shape_names_the_cheapest_platform_and_the_others_under_target(self):
+        from src.alerts.rules_store import build_price_rule, price_rule_id
+
+        rows = [_price_row("chollometro", 79.99), _price_row("amazon", 29.99)]
+        rule = build_price_rule(rows)
+        assert rule["id"] == price_rule_id("mx-keys-s") == "price_mx-keys-s"
+        assert rule["name"] == "Precio: Logitech MX Keys S"
+        assert rule["description"] == "Logitech MX Keys S a 29,99 € en Amazon (camelcamelcamel) (objetivo 80,00 €); también en Chollometro"
+        assert (rule["severity"], rule["status"], rule["source"], rule["source_key"]) == ("medium", "under-target", "price_watch", "mx-keys-s")
+        assert (rule["platform"], rule["price"], rule["target_price"], rule["date"], rule["currency"]) == ("amazon", 29.99, 80.0, "2026-12-01", "EUR")
+        assert rule["active"] is True and rule["auto_managed"] is True
+
+    def test_one_platform_under_target_is_named_alone_and_a_platform_above_is_left_out(self):
+        from src.alerts.rules_store import build_price_rule
+
+        rule = build_price_rule([_price_row("chollometro", 79.99, under=False), _price_row("amazon", 29.99)])
+        assert rule["description"] == "Logitech MX Keys S a 29,99 € en Amazon (camelcamelcamel) (objetivo 80,00 €)"
+        assert build_price_rule([_price_row("chollometro", 95.0, under=False)]) is None
+        assert build_price_rule([]) is None
+
+    def test_amounts_are_written_the_spanish_way(self):
+        from src.alerts.rules_store import format_amount
+
+        assert format_amount(29.99, "EUR") == "29,99 €"
+        assert format_amount(1234.5, "EUR") == "1.234,50 €"
+        assert format_amount(25.59, "USD") == "25,59 USD"
+
+
+class TestSyncPriceRules:
+    """sync_price_rules: raise once per product, idempotent while under target, resolve above it or when gone."""
+
+    def test_raise_idempotent_resolve_lifecycle(self, tmp_path: Path):
+        from src.alerts.rules_store import sync_price_rules
+
+        f = tmp_path / "rules.json"
+        rows = [_price_row("chollometro", 79.99), _price_row("amazon", 29.99)]
+        assert sync_price_rules(rows, rules_file=f) == {"created": 1, "updated": 0, "unchanged": 0, "resolved": 0}
+        assert sync_price_rules(rows, rules_file=f)["unchanged"] == 1
+        cheaper = [_price_row("chollometro", 79.99), _price_row("amazon", 24.99)]
+        assert sync_price_rules(cheaper, rules_file=f)["updated"] == 1  # the rule tells the new price
+        above = [_price_row("chollometro", 95.0, under=False), _price_row("amazon", 85.0, under=False)]
+        assert sync_price_rules(above, rules_file=f)["resolved"] == 1
+        assert load_rules(f) == []
+
+    def test_two_products_get_a_rule_each_and_the_one_that_leaves_is_resolved(self, tmp_path: Path):
+        from src.alerts.rules_store import sync_price_rules
+
+        f = tmp_path / "rules.json"
+        rows = [_price_row("amazon", 29.99), _price_row("shopmania", 35.0, product_id="m705", target=40.0, name="Logitech M705")]
+        assert sync_price_rules(rows, rules_file=f)["created"] == 2
+        assert sorted(r["id"] for r in load_rules(f)) == ["price_m705", "price_mx-keys-s"]
+        assert sync_price_rules(rows[:1], rules_file=f)["resolved"] == 1
+        assert [r["id"] for r in load_rules(f)] == ["price_mx-keys-s"]
+
+    def test_other_namespaces_and_manual_rules_never_touched(self, tmp_path: Path):
+        from src.alerts.rules_store import save_rules, sync_price_rules
+
+        f = tmp_path / "rules.json"
+        sync_freshness_rules(_summary(_record()), rules_file=f)
+        save_rules([*load_rules(f), {"id": "manual", "name": "Manual", "active": True}], rules_file=f)
+        sync_price_rules([_price_row("amazon", 29.99)], rules_file=f)
+        sync_price_rules([], rules_file=f)
+        assert sorted(r["id"] for r in load_rules(f)) == ["data_freshness_t", "manual"]
