@@ -141,6 +141,12 @@ class TestHelpers:
         controls = pagination_controls("kg", page=5, total_pages=5, showing=10, total=50)
         assert controls.children[2].disabled
 
+    def test_pagination_controls_break_lines_not_words_on_a_phone(self):
+        # T-252: at 390 px each button took two lines; the bar breaks into lines instead of breaking its words.
+        controls = pagination_controls("kg", page=1, total_pages=5, showing=10, total=50)
+        assert controls.style["whiteSpace"] == "nowrap"
+        assert controls.style["flexWrap"] == "wrap"
+
 
 if __name__ == "__main__":
     pytest.main([__file__])
