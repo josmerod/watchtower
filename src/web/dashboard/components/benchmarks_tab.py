@@ -888,6 +888,11 @@ def _arena_rows(scores: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(scores, key=lambda entry: (entry.get("rank") is None, entry.get("rank") or 0, str(entry.get("model") or "")))
 
 
+def _rates_anything(scores: list[dict[str, Any]]) -> bool:
+    """Whether any entry carries a rating on a board. One that carries none is the file of the retired source (MT-bench and MMLU columns), still on disk until the ETL's first successful fetch rewrites it: the placeholder says what to run where rows of empty cells would say nothing."""
+    return any(_category(entry, name) for entry in scores for name in ("overall", "coding", "math"))
+
+
 def _build_arena_table(scores: list[dict[str, Any]]) -> html.Div:
     """The Arena table: the general board, and the coding and math rating of each model that is on those boards."""
     rows: list[html.Tr] = []
@@ -914,7 +919,7 @@ def _render_community_leaderboard_section(data: dict[str, Any] | None = None) ->
     """The community section: LMArena's text boards from the live dataset, with the date the board was published."""
     data = _load_community_leaderboard() if data is None else data
     scores = _arena_rows(data.get("scores") or [])
-    if not scores:
+    if not scores or not _rates_anything(scores):
         return _render_no_data("🌐 Ranking comunitario de LLM")
 
     on_overall = sum(1 for entry in scores if entry.get("rank") is not None)

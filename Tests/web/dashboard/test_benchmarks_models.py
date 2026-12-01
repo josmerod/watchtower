@@ -402,6 +402,27 @@ class TestArenaTable:
         assert "En la clasificación general 0" in text and " de " not in text.split("En la clasificación general")[1].split("Con modelo")[0]
         assert "Publicado: 22 nov 2026" in text
 
+    def test_the_file_of_the_retired_source_is_the_no_data_state(self):
+        """Production holds the old ``llm_leaderboard.json`` (a Space frozen on 2025-08-04: MT-bench and MMLU columns, no Arena rating, no publication date) until the new ETL's first successful fetch rewrites it. It names models and says nothing this table shows: the placeholder says what to run, where rows of empty cells would say nothing."""
+        retired = {
+            "source": "lmarena-ai/arena-leaderboard",
+            "fetched_at": "2026-08-10T02:11:54+00:00",
+            "scores_count": 2,
+            "scores": [
+                {"rank": 1, "model": "GPT-4-1106-preview", "mt_bench": 10.2, "mmlu": 88.4, "license": "Proprietary", "organization": "OpenAI"},
+                {"rank": 2, "model": "GPT-4-0613", "mt_bench": 9.8, "mmlu": 87.1, "license": "Proprietary", "organization": "OpenAI"},
+            ],
+            "pricing_count": 0,
+            "pricing": [],
+        }
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(tab, "_load_json_file", lambda name: retired)
+            tree = tab._render_community_leaderboard_section()
+            text = _text(tree)
+        assert "Ranking comunitario de LLM: sin datos" in text and _command(tree) == ETL_COMMAND and "No necesita ninguna clave." in text
+        assert "GPT-4-1106-preview" not in text and "Modelos en la tabla" not in text
+        assert tab._rates_anything(SCORES["scores"]) and tab._rates_anything(SCORES["scores"][2:])  # a run whose general board failed still rates something
+
     def test_no_pricing_subtab_and_no_pricing_table(self):
         with pytest.MonkeyPatch.context() as monkeypatch:
             monkeypatch.setattr(tab, "_load_json_file", lambda name: SCORES)
