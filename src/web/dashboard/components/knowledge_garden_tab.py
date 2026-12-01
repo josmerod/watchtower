@@ -326,7 +326,7 @@ def _save_button(article: dict, request_store: str = KG_SAVE_REQUEST_ID, tab: st
 
 # Friendly labels for the saved-record "tab" field (T-053: News / Tech Radar /
 # Markets now star into the same file). Old KG entries predate the field.
-_SAVED_TAB_LABELS = {"knowledge_garden": "garden", "news": "news", "tech_radar": "radar", "markets": "markets", "feeds": "feeds"}
+_SAVED_TAB_LABELS = {"knowledge_garden": "garden", "news": "news", "tech_radar": "radar", "markets": "markets", "feeds": "feeds", "skills_mcp": "skills & mcps"}
 
 
 def _saved_tab_badge(tab: str | None) -> dbc.Badge:
