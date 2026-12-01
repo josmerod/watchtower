@@ -321,7 +321,8 @@ DELETED_RECIPES = ("Dockerfile.dev", "docker-compose.dev.yml", "docker-compose.e
 # Where a deleted recipe would still be read: code, CI and tests. History and
 # the task documents (docs/archive, the board, the feedback notebook) may name it.
 CODE_PATHS = ("src", "services", "deployment", ".github", "Tests")
-THIS_TEST = "Tests/unit/test_docker_context.py"
+# The tests that name a deleted recipe only to assert that it is gone.
+ABSENCE_TESTS = ("Tests/unit/test_docker_context.py", "Tests/unit/test_launcher_cli.py")
 
 
 def _git(*args: str) -> str:
@@ -343,5 +344,5 @@ def test_only_the_one_recipe_is_tracked():
 
 def test_no_code_names_a_deleted_recipe():
     """No script, CI job or test still points at a recipe that was deleted."""
-    found = _git("grep", "-l", *(f"-e{name}" for name in DELETED_RECIPES), "--", *CODE_PATHS, f":(exclude){THIS_TEST}")
+    found = _git("grep", "-l", *(f"-e{name}" for name in DELETED_RECIPES), "--", *CODE_PATHS, *(f":(exclude){path}" for path in ABSENCE_TESTS))
     assert found.strip() == "", f"these files still name a deleted recipe:\n{found}"
