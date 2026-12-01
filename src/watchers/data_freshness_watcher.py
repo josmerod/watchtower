@@ -264,18 +264,26 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "reddit_opensource", "label": "Reddit Open Source", "path": "reddit_unified/reddit_opensource_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "reddit_tech", "label": "Reddit Tech", "path": "reddit_unified/reddit_tech_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "hypeurls", "label": "HypeURLs", "path": "reddit_unified/reddit_news_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
-    # Benchmarks (BridgeBench is known-flaky: site mid-V3 migration)
+    {"key": "homelab", "label": "Reddit homelab", "path": "reddit_unified/homelab_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    # Benchmarks. BridgeBench (T-047) rewrites its file after every cycle in which it reads the leaderboard, so its age says whether
+    # the ETL still writes (as every per-cycle file); "generated_at" is when each model was last read, and guards the day the file
+    # is rewritten without a fresh read: stale after a week, critical after two.
     {"key": "llm_leaderboard", "label": "LLM leaderboard", "path": "benchmarks/llm_leaderboard.json", "warn_hours": 72, "critical_hours": 336},
-    {"key": "bridgebench", "label": "BridgeBench Elo", "path": "benchmarks/bridgebench_overall.json", "warn_hours": 336, "critical_hours": 1440},
-    # T-234: the five category rankings the Benchmarks tab and /api/v1/benchmarks serve next to the overall ranking. Nothing writes
-    # them any more: today's ETL saves only the overall ranking, and these five were last written on 2026-08-20 (24 models each),
-    # so they are critical from the first check on, which is the truth. No date in their items: judged by their age, on the
+    {
+        "key": "bridgebench",
+        "label": "BridgeBench · clasificación de modelos",
+        "path": "benchmarks/bridgebench_overall.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "generated_at",
+        "content_warn_hours": 168,
+        "content_critical_hours": 336,
+    },
+    # T-234, then T-047: the two category rankings the V3 ETL writes next to the overall one, every cycle it reads (security and
+    # reasoning; debugging, refactoring and hallucination went with V2). No date in their items: the age of the file, on the
     # overall ranking's thresholds.
-    {"key": "bridgebench_security", "label": "BridgeBench (seguridad)", "path": "benchmarks/bridgebench_security.json", "warn_hours": 336, "critical_hours": 1440},
-    {"key": "bridgebench_debugging", "label": "BridgeBench (depuración)", "path": "benchmarks/bridgebench_debugging.json", "warn_hours": 336, "critical_hours": 1440},
-    {"key": "bridgebench_refactoring", "label": "BridgeBench (refactorización)", "path": "benchmarks/bridgebench_refactoring.json", "warn_hours": 336, "critical_hours": 1440},
-    {"key": "bridgebench_hallucination", "label": "BridgeBench (alucinaciones)", "path": "benchmarks/bridgebench_hallucination.json", "warn_hours": 336, "critical_hours": 1440},
-    {"key": "bridgebench_reasoning", "label": "BridgeBench (razonamiento)", "path": "benchmarks/bridgebench_reasoning.json", "warn_hours": 336, "critical_hours": 1440},
+    {"key": "bridgebench_security", "label": "BridgeBench (seguridad)", "path": "benchmarks/bridgebench_security.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "bridgebench_reasoning", "label": "BridgeBench (razonamiento)", "path": "benchmarks/bridgebench_reasoning.json", "warn_hours": 26, "critical_hours": 168},
     # T-234: the five sources of /api/v1/expanded, none of which had an entry. Measured on 2026-12-01. GitHub Trending, the
     # package registries and Kaggle rewrite their file on every run, so 26/168 says whether the run wrote; the dates in their
     # items are a repository's creation or a release's, which age with the source and not with the ETL, so no "content_date".

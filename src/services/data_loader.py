@@ -341,18 +341,6 @@ BENCHMARKS_SOURCES_CONFIG = {
         "path": get_data_path("benchmarks", "bridgebench_security.json"),
         "name": "Security Benchmark",
     },
-    "debugging": {
-        "path": get_data_path("benchmarks", "bridgebench_debugging.json"),
-        "name": "Debugging Benchmark",
-    },
-    "refactoring": {
-        "path": get_data_path("benchmarks", "bridgebench_refactoring.json"),
-        "name": "Refactoring Benchmark",
-    },
-    "hallucination": {
-        "path": get_data_path("benchmarks", "bridgebench_hallucination.json"),
-        "name": "Hallucination Benchmark",
-    },
     "reasoning": {
         "path": get_data_path("benchmarks", "bridgebench_reasoning.json"),
         "name": "Reasoning Benchmark",

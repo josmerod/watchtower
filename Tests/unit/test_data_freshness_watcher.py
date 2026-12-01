@@ -781,9 +781,9 @@ def test_the_arxiv_files_are_watched_on_the_rhythm_of_arxiv_announcements(tmp_pa
 
 
 def test_the_benchmark_categories_are_judged_by_their_age(tmp_path):
-    """T-234: the five category rankings that the Benchmarks tab and /api/v1/benchmarks serve next to the overall ranking. Nothing writes
-    them any more and they were last written on 2026-08-20, so they are critical from the first check on, which is the truth. No date
-    in their items: the age of the file, on the overall ranking's thresholds."""
+    """T-234, then T-047: the V3 ETL writes the security and reasoning rankings next to the overall one, every cycle it reads the
+    leaderboard (debugging, refactoring and hallucination went with V2, and their entries with them). No date in their items:
+    the age of the file, on the overall ranking's thresholds."""
     entries = {entry["key"]: entry for entry in SOURCE_FILES}
     for category in ("security", "debugging", "refactoring", "hallucination", "reasoning"):
         entry = entries[f"bridgebench_{category}"]
