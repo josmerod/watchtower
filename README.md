@@ -24,7 +24,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 
 -   **Automated Data Collection**: 23 ETL domains (100 scripts in the ETL orchestrator's list) scraping data from ArXiv, GitHub, Reddit, game stores, course platforms, AI platforms, security feeds, and more.
 -   **Change Detection**: Event-driven watchers monitor web pages for content changes with state persistence.
--   **Interactive Dashboard**: Modern Dash-based interface with 19 tabs, Bootstrap styling, and real-time data loading.
+-   **Interactive Dashboard**: Modern Dash-based interface with 21 tabs, Bootstrap styling, and real-time data loading.
 -   **JSON API**: A read-only FastAPI service serving the collected feeds under `/api/v1`.
 -   **Resilience**: `BaseETL` bundles circuit breakers, proxy rotation, retry logic, and checkpointing.
 
@@ -47,7 +47,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 
 ### Dashboard (19 Tabs)
 -   **Dash** (port **7780**) with Bootstrap styling
--   Tabs: News, Feeds, Knowledge Garden, Videos, Learning, 4chan Generals, Shopping + Scavenging, Valencia Events, Cine, Ayudas Públicas, ArXiv Research, Benchmarks, Markets, Security, Tech Radar, Games, Notifications, Metrics, Digest
+-   Tabs: News, Feeds, Knowledge Garden, Videos, Learning, 4chan Generals, Shopping + Scavenging, Valencia Events, Cine, Ayudas Públicas, ArXiv Research, Benchmarks, Markets, Security, Tech Radar, Skills & MCPs, Games, Precios, Notifications, Metrics, Digest
 
 ### API
 -   FastAPI service (port **45714**) with 21 GET routes: 20 under `/api/v1` plus `/health`
