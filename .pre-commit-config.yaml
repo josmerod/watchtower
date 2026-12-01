@@ -53,8 +53,8 @@ repos:
     rev: v2.3.0
     hooks:
     -   id: codespell
-        exclude: ^(src/miners/|\.bmad/|logs\.txt|.*\.log|docs/|data/)
-        args: [-L, "assertIn,hace,anual,indien,als,alle,wil,lokale,cursos,clases,traker,componentes,intelectual,optimice,potencial,braket,ehr,ser,funcional,re-use,searchin,sesion,carrer,calle,momento,skool,extensiones,valide,avance,controles,halp,desig,thi,architec,whethe,ond,inthe,learnin,onw,proffes,brin,bein,profies,fron,sence,vrsion,vesion,meu,cliente,Cliente,clientes,Clientes,varios,Comandos,comandos,medias,Oficial,oficial,Autor,autor,htts,THN,relevante,Relevante,crate,crates,fases,Fases,Serie,serie,vie,Comercial,socio-economic"]
+        exclude: ^(src/miners/|\.bmad/|logs\.txt|.*\.log|docs/archive/|docs/TASK_BOARD\.md|docs/TASK_BOARD_ARCHIVE\.md|docs/FEEDBACK\.md|docs/ROADMAP\.md|data/)
+        args: [-L, "assertIn,hace,anual,indien,als,alle,wil,lokale,cursos,clases,traker,componentes,intelectual,optimice,potencial,braket,ehr,ser,funcional,re-use,searchin,sesion,carrer,calle,momento,skool,extensiones,valide,avance,controles,halp,desig,thi,architec,whethe,ond,inthe,learnin,onw,proffes,brin,bein,profies,fron,sence,vrsion,vesion,meu,cliente,Cliente,clientes,Clientes,varios,Comandos,comandos,medias,Oficial,oficial,Autor,autor,htts,THN,relevante,Relevante,crate,crates,fases,Fases,Serie,serie,vie,Comercial,socio-economic,detecte,doble,falso,historial,ignora,amplitud,imposible,inicial,mata,mis,persisten,posible,procede,profesional,requiere,responde,visibles"]
         additional_dependencies:
           - tomli
 
