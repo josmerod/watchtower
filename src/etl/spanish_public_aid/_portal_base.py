@@ -1,0 +1,424 @@
+"""Shared plumbing of the per-portal aid ETLs (T-142).
+
+Each portal ETL reads what one public portal publishes — open calls («convocatorias») and
+granted subsidies («concesiones») — and writes one file under
+``data/spanish_public_aid/output/<file_stem>_latest.json`` shaped as
+``{"metadata": {...}, "items": [PortalAidModel...]}``.
+
+The rules every portal keeps live here, once:
+
+* one identifying User-Agent, about a second between requests, few requests per run;
+* a 4xx answer is a refusal: raised once, never retried, so the run exits 1 and the previous
+  file stays as it was;
+* a network failure or a 5xx gets one more attempt, then the run fails the same way;
+* an empty result writes nothing (exit 0): the freshness watcher is what flags the stale file;
+* every portal has its own circuit breaker, so one dead portal never silences the others.
+
+BDNS (Base de Datos Nacional de Subvenciones) is the structured source behind most of these
+portals — Burjassot and València publish links into it, the state portal routes to it — so the
+keyless BDNS helpers are kept here too. Reuse of BDNS data is subject to its legal notice
+(https://www.infosubvenciones.es/bdnstrans/GE/es/avisolegal): cite the attribution below, show
+the last-update date, do not suggest endorsement.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+from pydantic import ValidationError
+
+from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.base import BaseETL
+from src.etl.circuit_breaker import CircuitBreaker
+from src.exceptions.etl import ETLError
+from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel
+from src.utils.logging import get_logger
+
+# Every portal ETL shares the subpackage's data directory (sibling convention).
+AID_ETL_NAME = "spanish_public_aid"
+
+# --- Politeness / volume knobs ---
+PORTAL_USER_AGENT = SCRAPER_BRANDED_USER_AGENT
+PORTAL_REQUEST_DELAY_SECONDS = 1.0
+PORTAL_REQUEST_TIMEOUT_SECONDS = 30
+PORTAL_ATTEMPTS = 2  # network failure or 5xx: one retry after the delay. 4xx: never retried.
+
+# --- BDNS (SNPSAP) public API, keyless; spec: /bdnstrans/estaticos/doc/snpsap-api.json ---
+BDNS_API_BASE = "https://www.pap.hacienda.gob.es/bdnstrans/api"
+BDNS_CALLS_URL = f"{BDNS_API_BASE}/convocatorias/busqueda"
+BDNS_CONCESSIONS_URL = f"{BDNS_API_BASE}/concesiones/busqueda"
+BDNS_DETAIL_URL = f"{BDNS_API_BASE}/convocatorias"
+BDNS_ORGAN_CODE_URL = f"{BDNS_API_BASE}/organos/codigo"
+# Public portal page of one convocatoria (the item URL; concessions link to their call).
+BDNS_PORTAL_URL_TEMPLATE = "https://www.pap.hacienda.gob.es/bdnstrans/GE/es/bdnstrans/convocatorias/{bdns_id}"
+BDNS_PAGE_SIZE = 50
+
+
+def parse_bdns_date(value: Any) -> date | None:
+    """Parse a BDNS date tolerantly: ISO ``yyyy-MM-dd`` in payloads, Spanish ``dd/MM/yyyy`` in queries.
+
+    Args:
+        value: Raw date value of the API.
+
+    Returns:
+        The date, or None when missing or unusable.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+class PortalRefusedError(ETLError):
+    """The portal refused the request (4xx, 429 included). Not retried; the previous file is kept."""
+
+
+class PortalUnavailableError(ETLError):
+    """The portal could not be reached or answered 5xx after every attempt."""
+
+
+def bdns_public_url(bdns_id: str | int | None) -> str | None:
+    """Public BDNS page of a convocatoria, or None without a BDNS number."""
+    text = str(bdns_id or "").strip()
+    return BDNS_PORTAL_URL_TEMPLATE.format(bdns_id=text) if text else None
+
+
+def stable_id(prefix: str, *parts: Any) -> str:
+    """Deterministic id from the parts that identify a record at the portal."""
+    key = "|".join("" if part is None else str(part).strip() for part in parts)
+    return f"{prefix}:{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}"
+
+
+def new_record(**fields: Any) -> dict[str, Any]:
+    """A record dict with every ``PortalAidModel`` field present (None where the portal publishes nothing)."""
+    record: dict[str, Any] = dict.fromkeys(PortalAidModel.model_fields)
+    record.update(currency="EUR")
+    record.update(fields)
+    return record
+
+
+def parse_spanish_amount(value: Any) -> float | None:
+    """Parse amounts as Spanish portals print them (``20.000,00``, ``1.234``, ``350``); None when blank."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace("€", "").replace("\xa0", "").replace(" ", "")
+    if not text:
+        return None
+    negative = text.startswith("-")
+    text = text.lstrip("+-")
+    if "," in text:
+        whole, _, decimals = text.rpartition(",")
+        text = whole.replace(".", "") + "." + decimals
+    elif "." in text and len(text.rpartition(".")[2]) == 3 and text[:-3].replace(".", "").isdigit():
+        text = text.replace(".", "")  # "1.234" is one thousand two hundred thirty-four
+    try:
+        amount = float(text)
+    except ValueError:
+        return None
+    return -amount if negative else amount
+
+
+def sort_aids(records: list[PortalAidModel]) -> list[PortalAidModel]:
+    """Calls first (newest deadline/registration first), then grants (newest concession first)."""
+    order = {"convocatoria": 0, "concesion": 1}
+    return sorted(records, key=lambda r: (order[r.kind.value], -(r.reference_date or date.min).toordinal()))
+
+
+class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
+    """Base of the per-portal ETLs: polite HTTP, no retry on refusal, one output file per portal."""
+
+    portal: str = ""  # short portal id; also names its circuit-breaker folder
+    file_stem: str = ""  # output file stem, e.g. "spanish_public_aid_godella"
+    territory: AidTerritory
+    source_name: str = ""
+    attribution: str | None = None
+
+    def __init__(self) -> None:
+        super().__init__(name=AID_ETL_NAME, enable_checkpointing=False, max_retries=0, retry_delay=0, enable_deduplication=False)
+        self.logger = get_logger(f"ETL.{AID_ETL_NAME}.{self.portal}")
+        self.circuit_breaker = CircuitBreaker(etl_name=f"{AID_ETL_NAME}:{self.portal}", base_path=self.data_dir / "circuit_breakers" / self.portal)
+        self.request_delay_seconds = PORTAL_REQUEST_DELAY_SECONDS
+        self._last_request_at = 0.0
+        self.session = requests.Session()
+        self.session.headers.update({"User-Agent": PORTAL_USER_AGENT, "Accept-Language": "es-ES,es;q=0.9,en;q=0.6"})
+
+    # --- HTTP ---
+
+    def _wait_politely(self) -> None:
+        wait = self.request_delay_seconds - (time.monotonic() - self._last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request_at = time.monotonic()
+
+    def get(self, url: str, *, params: dict[str, Any] | None = None, accept: str | None = None) -> requests.Response:
+        """GET one page: one attempt more on network/5xx trouble, none on a 4xx refusal."""
+        headers = {"Accept": accept} if accept else {}
+        failure: Exception | None = None
+        for attempt in range(1, PORTAL_ATTEMPTS + 1):
+            self._wait_politely()
+            try:
+                response = self.session.get(url, params=params, headers=headers, timeout=PORTAL_REQUEST_TIMEOUT_SECONDS)
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                failure = exc
+                self.logger.warning("Attempt %s/%s failed for %s: %s", attempt, PORTAL_ATTEMPTS, url, exc)
+                continue
+            if 400 <= response.status_code < 500:
+                raise PortalRefusedError(f"HTTP {response.status_code} from {url}")
+            if response.status_code >= 500:
+                failure = PortalUnavailableError(f"HTTP {response.status_code} from {url}")
+                self.logger.warning("Attempt %s/%s got HTTP %s from %s", attempt, PORTAL_ATTEMPTS, response.status_code, url)
+                continue
+            return response
+        raise PortalUnavailableError(f"{url} unreachable after {PORTAL_ATTEMPTS} attempts: {failure}")
+
+    def get_json(self, url: str, *, params: dict[str, Any] | None = None) -> Any:
+        """GET a JSON document. "No Content" (204) is None; anything else that is not JSON is unavailable."""
+        response = self.get(url, params=params, accept="application/json, */*;q=0.8")
+        if response.status_code == 204 or not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise PortalUnavailableError(f"{url} did not return JSON") from exc
+
+    # --- Pipeline ---
+
+    def transform(self, data: list[dict[str, Any]]) -> list[PortalAidModel]:
+        """Validate the extracted dicts, drop invalid ones and duplicates, sort for display."""
+        models: list[PortalAidModel] = []
+        seen: set[str] = set()
+        invalid = 0
+        for raw in data:
+            try:
+                model = PortalAidModel.model_validate(raw)
+            except ValidationError:
+                invalid += 1
+                continue
+            if model.id in seen:
+                continue
+            seen.add(model.id)
+            models.append(model)
+        if invalid:
+            self.logger.warning("Skipped %s invalid %s records", invalid, self.portal)
+        return sort_aids(models)
+
+    @property
+    def latest_file(self) -> Path:
+        """The file consumers read."""
+        return self.output_dir / f"{self.file_stem}_latest.json"
+
+    def build_metadata(self, records: list[PortalAidModel]) -> dict[str, Any]:
+        """Metadata block written next to the items."""
+        return {
+            "component": self.file_stem,
+            "portal": self.portal,
+            "territory": self.territory.value,
+            "source_name": self.source_name,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "counts": {kind.value: sum(1 for r in records if r.kind is kind) for kind in AidKind},
+            "attribution": self.attribution,
+        }
+
+    def load(self, data: list[PortalAidModel]) -> None:
+        """Write the timestamped and latest files; an empty run leaves the previous files alone."""
+        if not data:
+            self.logger.info("No %s records to load; previous file kept", self.portal)
+            return
+        payload = {"metadata": self.build_metadata(data), "items": [model.model_dump(mode="json") for model in data]}
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        for target in (self.output_dir / f"{self.file_stem}_{timestamp}.json", self.latest_file):
+            with open(target, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2)
+        self.logger.info("Saved %s %s records to %s", len(data), self.portal, self.latest_file)
+
+
+def run_portal(etl: PortalAidETL) -> int:
+    """Run one portal ETL as a script: 0 on success, 1 when the portal refused or could not be read."""
+    try:
+        etl.run()
+    except ETLError as exc:
+        etl.logger.error("%s failed: %s", etl.portal, exc)
+        return 1
+    return 0
+
+
+# --- BDNS helpers (keyless public API) ---
+
+
+def bdns_page_params(
+    *, page: int = 0, page_size: int = BDNS_PAGE_SIZE, vpd: str | None = None, tipo_administracion: str | None = None, organos: list[int] | None = None, order: str = "fechaRecepcion"
+) -> dict[str, Any]:
+    """Query parameters of a BDNS search page, newest first."""
+    params: dict[str, Any] = {"page": page, "pageSize": page_size, "order": order, "direccion": "desc"}  # codespell:ignore direccion
+    if vpd:
+        params["vpd"] = vpd
+    if tipo_administracion:
+        params["tipoAdministracion"] = tipo_administracion
+    if organos:
+        params["organos"] = ",".join(str(o) for o in organos)
+    return params
+
+
+def bdns_organ_ids(etl: PortalAidETL, codigo: str) -> tuple[str, list[int]]:
+    """Administration type ('L' local, 'A' autonomous…) and internal BDNS ids of an organ, from the code the portal publishes (e.g. ``L01460787``)."""
+    data = etl.get_json(BDNS_ORGAN_CODE_URL, params={"codigo": codigo})
+    ids = data.get("ids") if isinstance(data, dict) else None
+    if not isinstance(ids, list) or not ids:
+        raise PortalUnavailableError(f"BDNS knows no organ with code {codigo}")
+    return str(data.get("tipoAdmon") or ""), [int(i) for i in ids]
+
+
+def bdns_calls_page(etl: PortalAidETL, **filters: Any) -> list[dict[str, Any]]:
+    """One page of BDNS convocatorias (list items)."""
+    data = etl.get_json(BDNS_CALLS_URL, params=bdns_page_params(**filters))
+    return [item for item in (data.get("content") or []) if isinstance(item, dict)] if isinstance(data, dict) else []
+
+
+def bdns_concessions_page(etl: PortalAidETL, **filters: Any) -> list[dict[str, Any]]:
+    """One page of BDNS concesiones (list items), newest concession first."""
+    filters.setdefault("order", "fechaConcesion")
+    data = etl.get_json(BDNS_CONCESSIONS_URL, params=bdns_page_params(**filters))
+    return [item for item in (data.get("content") or []) if isinstance(item, dict)] if isinstance(data, dict) else []
+
+
+def bdns_call_detail(etl: PortalAidETL, num_conv: str | int) -> dict[str, Any]:
+    """Detail of one convocatoria (deadline, budget, open flag, regiones); {} when BDNS has none."""
+    data = etl.get_json(BDNS_DETAIL_URL, params={"numConv": num_conv, "vpd": "GE"})
+    return data if isinstance(data, dict) else {}  # BDNS answers 204 when it has no detail
+
+
+def _text(value: Any) -> str:
+    return str(value).strip() if value is not None else ""
+
+
+def _as_float(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def bdns_call_status(deadline: date | None, opening: date | None, open_ended: bool | None, today: date) -> tuple[str | None, bool | None]:
+    """(status, open_for_applications) of a BDNS call as far as BDNS publishes it.
+
+    BDNS's ``abierto`` is not "open now": it is true for calls with no closing date (convenios,
+    nominative subsidies — «solicitable indefinidamente»), and false for ordinary calls whose
+    deadline is still ahead. Whether a call can be applied for is read from the dates: within the
+    application period, or open-ended. Nothing published → (None, None), never a guess.
+    """
+    if deadline is not None:
+        is_open = deadline >= today and (opening is None or opening <= today)
+        return ("Abierta" if is_open else "Cerrada"), is_open
+    if open_ended:
+        return "Abierta sin plazo", True
+    return None, None
+
+
+def bdns_call_record(item: dict[str, Any], *, territory: AidTerritory, source_name: str, detail: dict[str, Any] | None = None, url: str | None = None, today: date | None = None) -> dict[str, Any] | None:
+    """Portal record of one BDNS convocatoria; None without a title or a BDNS number."""
+    detail = detail or {}
+    bdns_id = _text(detail.get("codigoBDNS") or item.get("numeroConvocatoria"))
+    title = _text(detail.get("descripcion") or item.get("descripcion"))
+    if not bdns_id or not title:
+        return None
+    raw_organo = detail.get("organo")
+    organo: dict[str, Any] = raw_organo if isinstance(raw_organo, dict) else {}
+    regiones = [_text(r.get("descripcion")) for r in (detail.get("regiones") or []) if isinstance(r, dict) and r.get("descripcion")]
+    open_flag = detail.get("abierto")
+    open_ended = open_flag if isinstance(open_flag, bool) else None
+    deadline = parse_bdns_date(detail.get("fechaFinSolicitud"))
+    opening = parse_bdns_date(detail.get("fechaInicioSolicitud"))
+    status, is_open = bdns_call_status(deadline, opening, open_ended, today or date.today())
+    return new_record(
+        id=stable_id("bdns-convocatoria", bdns_id),
+        kind=AidKind.CALL.value,
+        territory=territory.value,
+        title=title,
+        source_name=source_name,
+        url=url or bdns_public_url(bdns_id),
+        bdns_id=bdns_id,
+        status=status,
+        open_for_applications=is_open,
+        open_ended=open_ended,
+        registered_date=parse_bdns_date(detail.get("fechaRecepcion") or item.get("fechaRecepcion")),
+        opening_date=opening,
+        deadline_date=deadline,
+        amount=_as_float(detail.get("presupuestoTotal")),
+        organizing_body=_text(organo.get("nivel3") or item.get("nivel3") or organo.get("nivel2") or item.get("nivel2")) or None,
+        region="; ".join(regiones) or _text(item.get("nivel2")) or None,
+        summary=_text(detail.get("descripcionFinalidad")) or None,
+    )
+
+
+def bdns_grant_record(item: dict[str, Any], *, territory: AidTerritory, source_name: str) -> dict[str, Any] | None:
+    """Portal record of one BDNS concesión; None without a beneficiary or an amount."""
+    beneficiary = _text(item.get("beneficiario"))
+    if not beneficiary:
+        return None
+    beneficiary_id, _, name = beneficiary.partition(" ")
+    amount = _as_float(item.get("importe"))
+    if amount is None:
+        amount = parse_spanish_amount(item.get("importe"))
+    bdns_id = _text(item.get("numeroConvocatoria"))
+    return new_record(
+        id=stable_id("bdns-concesion", item.get("codConcesion") or f"{bdns_id}-{beneficiary}-{item.get('fechaConcesion')}"),
+        kind=AidKind.GRANT.value,
+        territory=territory.value,
+        title=_text(item.get("convocatoria")) or "Concesión sin convocatoria publicada",
+        source_name=source_name,
+        url=bdns_public_url(bdns_id),
+        bdns_id=bdns_id or None,
+        status=_text(item.get("instrumento")).capitalize() or None,
+        concession_date=parse_bdns_date(item.get("fechaConcesion")),
+        amount=amount,
+        beneficiary=name.strip() or beneficiary,
+        beneficiary_id=beneficiary_id or None,
+        organizing_body=_text(item.get("nivel3")) or _text(item.get("nivel2")) or None,
+        region=_text(item.get("nivel2")) or None,
+    )
+
+
+def bdns_enrich_calls(etl: PortalAidETL, records: list[dict[str, Any]], *, max_details: int, source_name: str) -> list[dict[str, Any]]:
+    """Fill deadline, budget and open flag of the newest calls from the BDNS detail endpoint.
+
+    Only calls that carry a BDNS number and no deadline/open flag yet are looked up, newest first,
+    up to ``max_details`` requests.
+    """
+    filled = 0
+    for record in records:
+        bdns_id = record.get("bdns_id")
+        needs_detail = record.get("deadline_date") is None and record.get("open_for_applications") is None
+        if record.get("kind") != AidKind.CALL.value or not bdns_id or not needs_detail or filled >= max_details:
+            continue
+        detail = bdns_call_detail(etl, bdns_id)
+        filled += 1
+        if not detail:
+            continue
+        merged = bdns_call_record(
+            {"numeroConvocatoria": bdns_id, "descripcion": record.get("title"), "fechaRecepcion": record.get("registered_date"), "nivel3": record.get("organizing_body")},
+            territory=AidTerritory(record["territory"]),
+            source_name=source_name,
+            detail=detail,
+            url=record.get("url"),
+        )
+        if merged:
+            for key in ("title", "status", "open_for_applications", "open_ended", "registered_date", "opening_date", "deadline_date", "amount", "organizing_body", "region", "summary"):
+                if merged.get(key) is not None:
+                    record[key] = merged[key]
+    return records

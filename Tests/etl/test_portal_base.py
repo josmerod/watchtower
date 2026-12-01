@@ -1,0 +1,374 @@
+"""Tests for the shared plumbing of the per-portal aid ETLs (T-142).
+
+Fixture-based only: no network, no real ``data/`` (the project root is sent to tmp_path).
+"""
+
+import inspect
+import json
+from datetime import date
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+import requests
+
+from src.config.settings import get_settings
+from src.etl import spanish_public_aid
+from src.etl.spanish_public_aid import _portal_base
+from src.etl.spanish_public_aid._portal_base import (
+    PortalAidETL,
+    PortalRefusedError,
+    PortalUnavailableError,
+    bdns_call_record,
+    bdns_call_status,
+    bdns_concessions_page,
+    bdns_enrich_calls,
+    bdns_grant_record,
+    bdns_organ_ids,
+    bdns_page_params,
+    bdns_public_url,
+    parse_spanish_amount,
+    run_portal,
+    sort_aids,
+    stable_id,
+)
+from src.exceptions.etl import ETLError
+from src.models.spanish_public_aid import BDNS_ATTRIBUTION, AidKind, AidTerritory, PortalAidModel
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_root(tmp_path, monkeypatch):
+    """BaseETL resolves every path from the cached settings singleton: send them all to tmp_path."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+
+
+class FakePortal(PortalAidETL):
+    """Smallest concrete portal: records come from a list set by the test."""
+
+    portal = "fake"
+    file_stem = "spanish_public_aid_fake"
+    territory = AidTerritory.ESPANA
+    source_name = "Fake portal"
+
+    def __init__(self):
+        super().__init__()
+        self.request_delay_seconds = 0
+        self.extracted: list[dict] = []
+
+    def extract(self) -> list[dict]:
+        return self.extracted
+
+
+def _call(call_id: str, deadline: str | None = None, registered: str | None = None) -> dict:
+    return {"id": call_id, "kind": "convocatoria", "territory": "espana", "title": f"Call {call_id}", "source_name": "Fake portal", "deadline_date": deadline, "registered_date": registered}
+
+
+def _grant(grant_id: str, day: str) -> dict:
+    return {"id": grant_id, "kind": "concesion", "territory": "espana", "title": f"Grant {grant_id}", "source_name": "Fake portal", "concession_date": day, "amount": 10.0, "beneficiary": "X"}
+
+
+def _response(status: int) -> Mock:
+    response = Mock(spec=requests.Response)
+    response.status_code = status
+    return response
+
+
+class TestHelpers:
+    def test_parse_spanish_amount(self):
+        assert parse_spanish_amount("20.000,00") == 20000.0
+        assert parse_spanish_amount("250.000,00 €") == 250000.0
+        assert parse_spanish_amount("1.234") == 1234.0
+        assert parse_spanish_amount("350") == 350.0
+        assert parse_spanish_amount("7765.97") == 7765.97
+        assert parse_spanish_amount(623.54) == 623.54
+        assert parse_spanish_amount("") is None
+        assert parse_spanish_amount(None) is None
+        assert parse_spanish_amount("abc") is None
+        assert parse_spanish_amount(True) is None
+
+    def test_stable_id_is_deterministic_and_distinct(self):
+        assert stable_id("x", "a", 1) == stable_id("x", "a", 1)
+        assert stable_id("x", "a", 1) != stable_id("x", "a", 2)
+        assert stable_id("x", None) == stable_id("x", "")
+
+    def test_bdns_public_url(self):
+        assert bdns_public_url("926783").endswith("/convocatorias/926783")
+        assert bdns_public_url("") is None
+        assert bdns_public_url(None) is None
+
+    def test_bdns_page_params(self):
+        params = bdns_page_params(vpd="L462508", tipo_administracion="L", organos=[2308])
+        assert params == {"page": 0, "pageSize": 50, "order": "fechaRecepcion", "direccion": "desc", "vpd": "L462508", "tipoAdministracion": "L", "organos": "2308"}  # codespell:ignore direccion
+
+    def test_sort_aids_calls_first_then_grants_newest_first(self):
+        models = [
+            PortalAidModel.model_validate(_grant("g-old", "2026-01-01")),
+            PortalAidModel.model_validate(_call("c-soon", deadline="2026-12-05")),
+            PortalAidModel.model_validate(_grant("g-new", "2026-11-01")),
+            PortalAidModel.model_validate(_call("c-later", deadline="2026-12-31")),
+            PortalAidModel.model_validate(_call("c-undated", registered="2026-10-01")),
+        ]
+        assert [m.id for m in sort_aids(models)] == ["c-later", "c-soon", "c-undated", "g-new", "g-old"]
+
+
+class TestPoliteGet:
+    def test_client_error_is_a_refusal_and_is_never_retried(self):
+        etl = FakePortal()
+        for status in (403, 404, 429):
+            etl.session = Mock()
+            etl.session.get.return_value = _response(status)
+            with pytest.raises(PortalRefusedError):
+                etl.get("https://portal.example/x")
+            assert etl.session.get.call_count == 1
+
+    def test_refusal_is_an_etl_error(self):
+        assert issubclass(PortalRefusedError, ETLError)
+
+    def test_server_error_gets_one_more_attempt(self):
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(503), ok]
+        assert etl.get("https://portal.example/x") is ok
+        assert etl.session.get.call_count == 2
+
+    def test_server_error_twice_is_unavailable(self):
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(500), _response(502)]
+        with pytest.raises(PortalUnavailableError):
+            etl.get("https://portal.example/x")
+        assert etl.session.get.call_count == 2
+
+    def test_network_error_twice_is_unavailable(self):
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.side_effect = requests.ConnectionError("boom")
+        with pytest.raises(PortalUnavailableError):
+            etl.get("https://portal.example/x")
+        assert etl.session.get.call_count == 2
+
+    def test_identifying_user_agent_and_delay_between_requests(self):
+        etl = FakePortal()
+        sent_headers = dict(etl.session.headers)
+        etl.session = Mock()
+        etl.session.get.return_value = _response(200)
+        etl.get("https://portal.example/x")
+        etl.get("https://portal.example/y")
+        assert etl.session.get.call_args.kwargs["headers"] == {}
+        assert sent_headers["User-Agent"] == _portal_base.PORTAL_USER_AGENT
+        assert "Watchtower" in sent_headers["User-Agent"]
+        assert _portal_base.PORTAL_REQUEST_DELAY_SECONDS >= 1.0
+
+    def test_non_json_is_unavailable(self):
+        etl = FakePortal()
+        response = _response(200)
+        response.json.side_effect = ValueError("no json")
+        with patch.object(etl, "get", return_value=response), pytest.raises(PortalUnavailableError):
+            etl.get_json("https://portal.example/x")
+
+
+class TestPipeline:
+    def test_transform_drops_invalid_and_duplicates_and_sorts(self):
+        etl = FakePortal()
+        etl.extracted = [_grant("g", "2026-11-01"), _call("c", deadline="2026-12-01"), _call("c", deadline="2026-12-01"), {"id": "broken"}, {"kind": "concesion"}]
+        result = etl.transform(etl.extracted)
+        assert [m.id for m in result] == ["c", "g"]
+
+    def test_load_writes_latest_and_stamped_with_counts(self):
+        etl = FakePortal()
+        etl.attribution = BDNS_ATTRIBUTION
+        models = etl.transform([_call("c", deadline="2026-12-01"), _grant("g", "2026-11-01")])
+        etl.load(models)
+        latest = etl.latest_file
+        assert latest.name == "spanish_public_aid_fake_latest.json"
+        assert latest.parent == Path(get_settings().project_root) / "data" / "spanish_public_aid" / "output"
+        payload = json.loads(latest.read_text(encoding="utf-8"))
+        assert payload["metadata"]["counts"] == {"convocatoria": 1, "concesion": 1}
+        assert payload["metadata"]["territory"] == "espana"
+        assert payload["metadata"]["attribution"] == BDNS_ATTRIBUTION
+        assert [item["id"] for item in payload["items"]] == ["c", "g"]
+        assert payload["items"][0]["deadline_date"] == "2026-12-01"
+        assert payload["items"][1]["published_date"] == "2026-11-01"  # the date the freshness watcher ages
+        stamped = sorted(latest.parent.glob("spanish_public_aid_fake_2*.json"))
+        assert len(stamped) == 1
+
+    def test_empty_run_keeps_the_previous_file(self):
+        etl = FakePortal()
+        etl.load(etl.transform([_call("c")]))
+        before = etl.latest_file.read_text(encoding="utf-8")
+        etl.load([])
+        assert etl.latest_file.read_text(encoding="utf-8") == before
+
+    def test_run_writes_the_latest_file(self):
+        etl = FakePortal()
+        etl.extracted = [_grant("g", "2026-11-01")]
+        metrics = etl.run()
+        assert metrics.records_loaded == 1
+        assert etl.latest_file.exists()
+
+    def test_each_portal_has_its_own_circuit_breaker(self):
+        etl = FakePortal()
+        assert etl.circuit_breaker.state_file == Path(get_settings().project_root) / "data" / "spanish_public_aid" / "circuit_breakers" / "fake" / "circuit_breaker.json"
+
+    def test_run_portal_exit_codes(self):
+        failing = Mock()
+        failing.run.side_effect = PortalRefusedError("HTTP 403")
+        failing.logger.error = Mock()
+        assert run_portal(failing) == 1
+        assert run_portal(Mock()) == 0
+
+
+class TestBdnsRecords:
+    def test_call_record_from_list_item_only(self):
+        record = bdns_call_record(
+            {"numeroConvocatoria": "933172", "descripcion": "Décima convocatoria PEISS 2026", "fechaRecepcion": "2026-10-02", "nivel2": "BURJASSOT", "nivel3": "AYUNTAMIENTO DE BURJASSOT"},
+            territory=AidTerritory.BURJASSOT,
+            source_name="BDNS · Burjassot",
+        )
+        assert record["kind"] == AidKind.CALL.value
+        assert record["territory"] == "burjassot"
+        assert record["bdns_id"] == "933172"
+        assert record["registered_date"] == date(2026, 10, 2)
+        assert record["organizing_body"] == "AYUNTAMIENTO DE BURJASSOT"
+        assert record["region"] == "BURJASSOT"
+        assert record["url"].endswith("/convocatorias/933172")
+        assert record["deadline_date"] is None
+        assert record["open_for_applications"] is None
+        assert record["status"] is None
+
+    def test_call_record_with_detail(self):
+        with open(FIXTURES_DIR / "bdns_convocatoria_detail.json", encoding="utf-8") as handle:
+            detail = json.load(handle)
+        record = bdns_call_record({"numeroConvocatoria": "926783"}, territory=AidTerritory.ESPANA, source_name="BDNS", detail=detail)
+        assert record["bdns_id"] == "926783"
+        assert record["deadline_date"] == date(2026, 12, 31)
+        assert record["amount"] == 2400.76
+        assert record["open_ended"] is False  # BDNS abierto: has a closing date
+        assert record["open_for_applications"] is True
+        assert record["status"] == "Abierta"
+        assert record["region"].startswith("ES513")
+
+    def test_call_status_reads_the_dates_not_the_abierto_flag(self):
+        today = date(2026, 12, 1)
+        assert bdns_call_status(date(2026, 12, 18), None, False, today) == ("Abierta", True)  # Burjassot's ordinary calls
+        assert bdns_call_status(date(2026, 11, 30), None, False, today) == ("Cerrada", False)
+        assert bdns_call_status(date(2026, 12, 18), date(2027, 1, 1), False, today) == ("Cerrada", False)  # period not started yet
+        assert bdns_call_status(None, None, True, today) == ("Abierta sin plazo", True)  # convenios, nominative subsidies
+        assert bdns_call_status(None, None, False, today) == (None, None)  # BDNS publishes nothing usable
+        assert bdns_call_status(None, None, None, today) == (None, None)
+
+    def test_call_record_without_title_is_dropped(self):
+        assert bdns_call_record({"numeroConvocatoria": "1"}, territory=AidTerritory.ESPANA, source_name="BDNS") is None
+
+    def test_grant_record(self):
+        item = {
+            "codConcesion": "SB158009674",
+            "fechaConcesion": "2026-10-19",
+            "beneficiario": "B98707979 GRUPO A RIURE S.L.U",
+            "instrumento": "SUBVENCIÓN y ENTREGA DINERARIA SIN CONTRAPRESTACIÓN ",
+            "importe": 623.54,
+            "numeroConvocatoria": "904647",
+            "convocatoria": "AYUDAS SOCIALES 2026",
+            "nivel2": "BURJASSOT",
+            "nivel3": "AYUNTAMIENTO DE BURJASSOT",
+        }
+        record = bdns_grant_record(item, territory=AidTerritory.BURJASSOT, source_name="BDNS · Burjassot")
+        assert record["kind"] == AidKind.GRANT.value
+        assert record["concession_date"] == date(2026, 10, 19)
+        assert record["amount"] == 623.54
+        assert record["beneficiary"] == "GRUPO A RIURE S.L.U"
+        assert record["beneficiary_id"] == "B98707979"
+        assert record["bdns_id"] == "904647"
+        assert record["title"] == "AYUDAS SOCIALES 2026"
+        assert record["status"] == "Subvención y entrega dineraria sin contraprestación"
+        assert record["id"] == bdns_grant_record(item, territory=AidTerritory.BURJASSOT, source_name="other")["id"]
+
+    def test_grant_record_without_beneficiary_is_dropped(self):
+        assert bdns_grant_record({"importe": 1.0}, territory=AidTerritory.ESPANA, source_name="BDNS") is None
+
+    def test_organ_ids(self):
+        etl = FakePortal()
+        with open(FIXTURES_DIR / "bdns_organos_codigo_L01460787.json", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        with patch.object(etl, "get_json", return_value=payload) as get_json:
+            assert bdns_organ_ids(etl, "L01460787") == ("L", [2308])
+        assert get_json.call_args.kwargs["params"] == {"codigo": "L01460787"}
+
+    def test_organ_ids_unknown_code_is_unavailable(self):
+        etl = FakePortal()
+        with patch.object(etl, "get_json", return_value={"tipoAdmon": "L", "ids": []}), pytest.raises(PortalUnavailableError):
+            bdns_organ_ids(etl, "L00000000")
+
+    def test_pages_read_content_only(self):
+        etl = FakePortal()
+        with patch.object(etl, "get_json", return_value={"content": [{"id": 1}, "junk"], "totalElements": 2}) as get_json:
+            assert bdns_concessions_page(etl, vpd="L462508") == [{"id": 1}]
+        assert get_json.call_args.kwargs["params"]["order"] == "fechaConcesion"
+
+    def test_enrich_calls_fills_only_the_newest_undated_calls(self):
+        etl = FakePortal()
+        detail = {
+            "codigoBDNS": "1",
+            "descripcion": "Call 1 (detail)",
+            "abierto": False,
+            "fechaFinSolicitud": "2026-12-31",
+            "presupuestoTotal": 1000,
+            "organo": {"nivel3": "ORG"},
+            "regiones": [{"descripcion": "ES530 - Valencia"}],
+        }
+        asked: list[str] = []
+
+        def fake_detail(_etl, num_conv):
+            asked.append(num_conv)
+            return dict(detail, codigoBDNS=num_conv) if num_conv == "a" else {}
+
+        records = [_call("a", registered="2026-11-01"), _call("b", registered="2026-10-01"), _call("c", registered="2026-09-01"), _call("d", deadline="2026-12-15", registered="2026-08-01")]
+        for record in records:
+            record["bdns_id"] = record["id"]
+        with patch.object(_portal_base, "bdns_call_detail", side_effect=fake_detail):
+            result = bdns_enrich_calls(etl, records, max_details=2, source_name="Fake portal")
+        assert asked == ["a", "b"]
+        assert result[0]["title"] == "Call 1 (detail)"
+        assert result[0]["deadline_date"] == date(2026, 12, 31)
+        assert result[0]["amount"] == 1000
+        assert result[0]["open_for_applications"] is True
+        assert result[0]["status"] == "Abierta"  # deadline ahead
+        assert result[0]["open_ended"] is False
+        assert result[0]["organizing_body"] == "ORG"
+        assert result[0]["region"] == "ES530 - Valencia"
+        assert result[1]["deadline_date"] is None  # BDNS had no detail: left as it was
+        assert result[2]["bdns_id"] == "c" and result[2]["deadline_date"] is None
+        assert result[3]["deadline_date"] == "2026-12-15"  # already dated: never asked
+
+
+class TestPortalAidModel:
+    """The two dates every record offers: the one the tab shows and the one the freshness watcher ages."""
+
+    @staticmethod
+    def _model(**fields) -> PortalAidModel:
+        return PortalAidModel.model_validate(_portal_base.new_record(**fields))
+
+    def test_published_date_is_the_concession_or_the_registration(self):
+        grant = self._model(id="g", kind="convocatoria", territory="espana", title="t", source_name="s", concession_date="2026-11-01", registered_date="2026-10-01")
+        assert grant.published_date == date(2026, 11, 1)
+        call = self._model(id="c", kind="convocatoria", territory="espana", title="t", source_name="s", registered_date="2026-10-01", deadline_date="2027-01-01")
+        assert call.published_date == date(2026, 10, 1)  # never the deadline: it lies ahead and cannot age
+        assert self._model(id="u", kind="convocatoria", territory="espana", title="t", source_name="s").published_date is None
+
+    def test_reference_date_is_what_the_tab_shows(self):
+        grant = self._model(id="g", kind="concesion", territory="espana", title="t", source_name="s", concession_date="2026-11-01", registered_date="2026-10-01")
+        assert grant.reference_date == date(2026, 11, 1)
+        call = self._model(id="c", kind="convocatoria", territory="espana", title="t", source_name="s", registered_date="2026-10-01", deadline_date="2027-01-01")
+        assert call.reference_date == date(2027, 1, 1)
+        call.deadline_date = None
+        assert call.reference_date == date(2026, 10, 1)
+
+    def test_published_date_is_serialized_with_the_record(self):
+        model = self._model(id="g", kind="concesion", territory="valencia", title="t", source_name="s", concession_date="2026-11-01")
+        assert model.model_dump(mode="json")["published_date"] == "2026-11-01"
+
+    def test_territory_labels_are_spanish(self):
+        assert [territory.label for territory in AidTerritory] == ["Burjassot", "València", "Godella", "Comunitat Valenciana", "España"]
