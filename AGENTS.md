@@ -6,7 +6,7 @@ conflict, this file wins for this project. It is the single source of truth for
 conventions here: `CLAUDE.md`, `GEMINI.md` and `.cursorrules` only point back.
 
 Watchtower is a data-intelligence platform in three layers — **ETL → Watchers
-→ Dashboard** — plus a FastAPI. Python 3.10+ (3.11 in CI and production),
+→ Dashboard** — plus a FastAPI. Python 3.11.5+ (3.11 in CI and production),
 managed with **uv**. Data is JSON under `data/`, which is gitignored.
 
 **The repository is public.** Never write a LAN address, a private hostname or
@@ -48,6 +48,8 @@ ALWAYS run Python through **uv** so the locked environment is used.
 | Type check (advisory) | `uv run mypy src` |
 | All hooks | `uv run pre-commit run --all-files` |
 | Deploy (Unraid) | `uv run --with paramiko python deployment/deploy.py` |
+| Rehearse the image (Unraid) | `uv run --with paramiko python deployment/rehearse.py` |
+| The production container on this machine | `docker compose up -d --build` (dashboard on **7777**) |
 
 ## Code style
 
@@ -55,7 +57,7 @@ ALWAYS run Python through **uv** so the locked environment is used.
   line length **210**, double quotes, 4-space indent. `Tests/` is excluded from
   ruff. Do not reintroduce black or flake8.
 - Docstrings are Google-style by convention; the `D` rules are not enabled yet.
-- Type hints for **Python 3.10+**, modern syntax (`list[...]`, `X | None`).
+- Type hints for **Python 3.11+**, modern syntax (`list[...]`, `X | None`).
 - Resolve paths with `src.utils.file_system.get_project_root()` — never hardcode
   absolute paths.
 - Dependencies: runtime in `[project.dependencies]`, dev tools in
@@ -65,22 +67,23 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-01, after part 3 of wave 6; re-check before quoting them.
+Counts were measured on 2026-12-01, after part 3 of wave 7; re-check before quoting them.
 
-- **ETL** (`src/etl/`, 26 subpackages, 193 modules). Two styles coexist:
-  - **`BaseETL[I, O]`** (`src/etl/base.py`, 33 of the 116 ETL scripts). The
+- **ETL** (`src/etl/`, 26 subpackages, 202 modules). Two styles coexist:
+  - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 121 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
     breaker skips the run silently (exit code 0); any other failure raises
     `ETLError`.
-  - **Plain module with `main()`** (the other 83 ETL scripts, the majority).
+  - **Plain module with `main()`** (the other 86 ETL scripts, the majority).
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (119 entries: 116 ETLs, 2 watchers and
+    `run_all_etl_orchestrator.py` (124 entries: 121 ETLs, 2 watchers and
     1 miner; 4 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 120 scripts.
+    the pool, so a cycle is 125 scripts. The launcher (`src/launcher/`) reads
+    the same list at every cycle.
 - **Data models** (`src/models/`, 23 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
   `BaseETL.validate_data()` validates against them, but nothing forces it:
@@ -157,7 +160,8 @@ the tab's source list, and `SOURCE_FILES` in
    ```
 
 3. Add the script to `ETL_SCRIPTS` in `run_all_etl_orchestrator.py`. An
-   unlisted script never runs in production and its data goes stale.
+   unlisted script never runs in production and its data goes stale (the
+   launcher imports the list at run time, so it follows).
 4. Wire a consumer (see "Data storage layout") and the freshness watcher, in
    the same change as step 3: a registered script whose output nothing reads
    is an invisible source (`linkedin_learning_etl.py` stays unlisted for that
@@ -229,9 +233,9 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   branches `feat/`, `fix/`, `chore/`, `docs/` + kebab-case.
 - pre-commit (`.pre-commit-config.yaml`) runs on every commit: Ruff, codespell,
   detect-secrets, shellcheck and file hygiene hooks. The pre-push hook runs the
-  full pytest suite (about 8 minutes) when the push touches code — `src/`,
-  `Tests/`, `deployment/`, the root scripts, `pyproject.toml`, `uv.lock` or
-  the root `Dockerfile`; a docs-only push skips it. Over SSH, GitHub can close
+  full pytest suite (about 4 minutes on a laptop, 1 in CI) when the push
+  touches code — `src/`, `Tests/`, `deployment/`, the root scripts,
+  `pyproject.toml` or `uv.lock`; a docs-only push skips it. Over SSH, GitHub can close
   the idle session before the hook ends, and the push then fails after a green
   run: set it once per clone with
   `git config --local core.sshCommand "ssh -o ServerAliveInterval=30"`, or
@@ -283,9 +287,13 @@ Phrases the user uses to raise or lower the bar:
   from a clean tree on the branch you mean. Text files are normalized to LF
   as the archive is packed, so the bytes on the server match the commit even
   on a checkout with `core.autocrlf=true`.
+- `deployment/Dockerfile` is the one image recipe: `deploy.py`, CI, the
+  rehearsal and `docker-compose.yml` (the container on a developer's machine)
+  all build it. `.dockerignore` keeps the compose context to `INCLUDE_PATHS`,
+  and `Tests/unit/test_docker_context.py` checks both.
 - `deploy.py` uploads an archive of `INCLUDE_PATHS`, builds
-  `deployment/Dockerfile` on the server, swaps the container and waits for its
-  health check. On failure it rolls back to the image tagged
+  `deployment/Dockerfile` on the server (`--pull`, and without the `dev`
+  group), swaps the container and waits for its health check. On failure it rolls back to the image tagged
   `watchtower:previous` and exits non-zero. A script the container must run,
   or a repo-root file the code reads by name (`changelog.json`), belongs in
   `INCLUDE_PATHS`; `Tests/unit/test_deploy.py` enforces it.
@@ -297,13 +305,19 @@ Phrases the user uses to raise or lower the bar:
   `Tests/unit/test_deploy.py` fails on a variable the ETLs read that is not
   forwarded.
 - When `deployment/Dockerfile`, `pyproject.toml` or `uv.lock` change, rehearse
-  first: build the archive on the server under a throwaway tag and boot a
-  disposable container. CI builds the same image on its own runner and boots
+  first: `uv run --with paramiko python deployment/rehearse.py` builds the
+  archive on the server under the tag `watchtower:candidate` and boots
+  disposable containers — the API over production data read-only, then an
+  empty one that imports every module of `src` and runs three real ETLs. Its
+  last line is `REHEARSAL OK` or `REHEARSAL FAILED: …`, and it never touches the
+  running container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (120 scripts,
+- Every deploy or container restart starts a **full ETL cycle** (125 scripts,
   4 workers) before the scheduler settles into its 2-hour rhythm. Do not
-  restart casually, and deploy between cycles: one takes about 47 minutes and
-  the next starts 2 hours after it ends.
+  restart casually, and deploy between cycles: one takes about 30 minutes, the
+  first after a deploy a little more (the four YouTube groups fetch every
+  theme while their state files are new), and the next starts 2 hours after it
+  ends.
 - Exit 0 means the API answered `/health`. The health gate never opens the
   dashboard, and the public dashboard hostname answers every path —
   `/api/v1/*` included — with dashboard HTML and status 200. Read the API

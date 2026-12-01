@@ -4,7 +4,7 @@ Snapshot of the repository on 2026-11-26, counts re-measured that day. It maps w
 
 ## What the platform is
 
-Watchtower collects data from public web sources, normalizes it into JSON files under `data/`, and serves those files through a dashboard and a read-only HTTP API. Python 3.10 or later is required, the containers run Python 3.11, and dependencies are managed with `uv`.
+Watchtower collects data from public web sources, normalizes it into JSON files under `data/`, and serves those files through a dashboard and a read-only HTTP API. Python 3.11.5 or later is required, the containers run Python 3.11, and dependencies are managed with `uv`.
 
 | Layer | Package | Role |
 | :-- | :-- | :-- |
@@ -17,7 +17,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 
 | Path | Contents |
 | :-- | :-- |
-| `src/etl/` | 26 domain packages; 116 of their scripts are in the ETL cycle. Shared modules: `base.py` (`BaseETL`), `circuit_breaker.py`, `proxy_manager.py` |
+| `src/etl/` | 26 domain packages; 121 of their scripts are in the ETL cycle. Shared modules: `base.py` (`BaseETL`), `circuit_breaker.py`, `proxy_manager.py` |
 | `src/models/` | 23 Pydantic modules; the bases (`TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`) are in `base.py` |
 | `src/watchers/` | `base_watcher.py` (`BaseWatcher`), four watchers, the `run_watcher.py` runner |
 | `src/web/dashboard/` | `app.py` (layout and tab registry), `components/` (22 tab modules and shared helpers), `assets/` (CSS and JS) |
@@ -33,7 +33,6 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `src/constants/` | `etl.py`, constants shared by many ETLs |
 | `src/miners/` | `crypto_sentiment_miner.py` (in the ETL cycle) and the `udemy-universal/` subproject, which ruff and mypy skip |
 | `src/launcher/` | The launcher (`uv run python src/launcher/cli.py`) and its health monitor; used by the files in `services/`. Its ETL step imports `ETL_SCRIPTS` from `run_all_etl_orchestrator.py` at each cycle |
-| `src/analytics/` | Trends and models; nothing else under `src/` imports it |
 
 ## Entry points
 
@@ -46,7 +45,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `uv run python src/launcher/cli.py dev` | Starts the launcher on a developer machine: the dashboard and the ETL cycle (`ETL_SCRIPTS`, four at a time) in one process tree. Also `prod`, `etl`, `dashboard`, `podman-prod`, `podman-stop`, `service`, `status` |
 | `uv run --with paramiko python deployment/deploy.py` | Deploys to the Unraid server |
 
-The orchestrator runs the 119 entries of `ETL_SCRIPTS` (116 ETLs, 2 watchers, 1 miner), each as `uv run python <script>` in a pool of 4 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
+The orchestrator runs the 124 entries of `ETL_SCRIPTS` (121 ETLs, 2 watchers, 1 miner), each as `uv run python <script>` in a pool of 4 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
 
 ## Contracts to build on
 
@@ -59,14 +58,14 @@ The orchestrator runs the 119 entries of `ETL_SCRIPTS` (116 ETLs, 2 watchers, 1 
 
 ## Testing
 
-- 173 test files under `Tests/`, 69 of them in `Tests/unit/`. The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `analytics`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
+- 197 test files under `Tests/`, 79 of them in `Tests/unit/`. The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
 - `uv run pytest` runs everything; `uv run pytest --cov=src --cov-report=html` adds coverage.
 - The only registered markers are `e2e` and `slow`, and `--strict-markers` is on, so any other marker fails.
 - Unit tests must not call real services: use fixtures and stubs.
 
 ## Deployment
 
-- **Production (Unraid)**: `deployment/deploy.py` archives the paths in its `INCLUDE_PATHS` (`src`, `deployment`, `config`, `Tests` and the project files), uploads the archive over SSH, builds `deployment/Dockerfile` on the server and replaces the container. If the new container does not pass its health check, the previous image is restored. `.env` and `secrets/` are not part of the archive. The API keys reach the container only through the allowlist `CONTAINER_ENV_KEYS` in `deploy.py`: the ones set in `.env` are written to an owner-only file on the server and passed with `docker run --env-file`; nothing else from `.env` travels.
+- **Production (Unraid)**: `deployment/deploy.py` archives the paths in its `INCLUDE_PATHS` (`src`, `deployment`, `config`, `Tests` and the project files), uploads the archive over SSH, builds `deployment/Dockerfile` on the server (`--pull`, without the `dev` group) and replaces the container. If the new container does not pass its health check, the previous image is restored. `deployment/rehearse.py` builds the same archive under the tag `watchtower:candidate` and boots disposable containers (the API over production data read-only, then an empty one that imports every module and runs three real ETLs) without touching the running one; run it before a deploy that changes the image. `.env` and `secrets/` are not part of the archive. The API keys reach the container only through the allowlist `CONTAINER_ENV_KEYS` in `deploy.py`: the ones set in `.env` are written to an owner-only file on the server and passed with `docker run --env-file`; nothing else from `.env` travels.
 - **Inside the container**: `deployment/supervisord.conf` runs three programs: `dashboard`, `api` and `etl_scheduler`. The scheduler runs the whole ETL cycle when it starts and then every `WATCHTOWER_ETL_INTERVAL` seconds (2 hours by default), and restarts the API after each cycle. The host publishes the dashboard on 7777 and the API on 45714; the `data`, `logs` and `backups` volumes are mounted.
 - **Local Docker**: `docker-compose.yml` builds `deployment/Dockerfile` from the checkout, the one recipe; `.dockerignore` keeps the context to `INCLUDE_PATHS`, so `.env` and `secrets/` never enter the image. Same ports (7777 → 7780, 45714) and volumes (`data`, `logs`, `backups`) as `deploy.py`, but the whole `.env` reaches the container through `env_file`, not only `CONTAINER_ENV_KEYS`. `Tests/unit/test_docker_context.py` ties both files to `deploy.py`.
 - **CI**: on every push to `main` and on pull requests, the `CI` workflow runs `uv sync`, `ruff check`, `ruff format --check`, a bytecode compile of the shipped code and `uv run pytest Tests/`. The `Docker Build` workflow builds the image from the deploy archive and checks `/health`.

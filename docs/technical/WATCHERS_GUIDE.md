@@ -443,7 +443,7 @@ The runner is not how the repository's watchers run in production. There is no w
 
 A watcher of your own that must run on its own schedule, on a machine of your own, is a job for that machine's scheduler around the runner. On Windows, Task Scheduler takes the program `uv`, with the arguments `run python src/watchers/run_watcher.py --once` and *Start in* set to the repository root.
 
-The repository ships no service for this. `docker-compose.yml` and `docker-compose.dev.yml` declare one service, `watchtower`, and the systemd unit `services/watchtower.service` starts the launcher, not the runner: in the container, watchers only run inside the ETL cycle described above.
+The repository ships no service for this. `docker-compose.yml` declares one service, `watchtower`, and the systemd unit `services/watchtower.service` starts the launcher, not the runner: in the container, watchers only run inside the ETL cycle described above.
 
 ## Best Practices
 
