@@ -32,6 +32,7 @@ from dash import Dash, Input, Output, html
 
 from src.etl.security.stack_cves import total_stack_matches
 from src.utils.file_system import get_project_root
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
 
@@ -75,7 +76,7 @@ def _load_feed() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     if not path.exists():
         return [], []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, ValueError):
         return [], []
     if isinstance(data, dict):
@@ -99,7 +100,7 @@ def _load_osv_services() -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, ValueError):
         return []
     services = data.get("services") if isinstance(data, dict) else None
@@ -340,7 +341,7 @@ def _load_cves() -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, ValueError) as exc:
         logger.warning("NVD CVE file not readable at %s: %s", path, exc)
         return []

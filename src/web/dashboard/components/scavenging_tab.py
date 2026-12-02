@@ -40,6 +40,7 @@ from src.services.data_loader import (
     get_sortable_date,
     load_data_from_file,
 )
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.table import (
     pagination_controls,
     render_items_table,
@@ -262,7 +263,7 @@ def _read_records(path: Path) -> list[dict[str, Any]]:
     and wrong for a tracker, whose links differ only by ``?id=``: there it keeps one record out of a hundred.
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except (OSError, ValueError):
         return []
     if isinstance(data, dict):

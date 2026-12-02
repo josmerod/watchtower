@@ -20,6 +20,7 @@ from dash.dash_table.Format import Format, Group, Scheme
 
 from src.utils.etl_runs import dead_rows, registered_scripts
 from src.utils.file_system import get_project_root
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.utils import DARK_FIGURE, get_data_path
 
@@ -96,7 +97,7 @@ def _load_freshness_summary() -> dict | None:
     if not path.exists():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_text(path))
     except (OSError, ValueError):
         return None
 

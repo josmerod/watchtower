@@ -24,6 +24,7 @@ from dash.exceptions import PreventUpdate
 
 from src.utils.file_system import get_project_root
 from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.utils import only_inserted
@@ -41,7 +42,7 @@ def _load_digest() -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError) as e:
         logger.warning(f"Unreadable digest file {path}: {e}")
@@ -52,7 +53,7 @@ def _load_valencia_events() -> list[dict[str, Any]]:
     """The events of the Valencia Events tab (empty when the file is absent or unreadable)."""
     path = Path(get_project_root()) / "data" / VALENCIA_EVENTS_FILE
     try:
-        events = json.loads(path.read_text(encoding="utf-8"))
+        events = json.loads(read_text(path))
     except (OSError, ValueError):
         return []
     return [event for event in events if isinstance(event, dict)] if isinstance(events, list) else []

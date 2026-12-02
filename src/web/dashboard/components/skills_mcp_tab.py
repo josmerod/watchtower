@@ -32,7 +32,7 @@ from dash import Input, Output, State, dcc, html
 from src.services.data_loader import SKILLS_MCP_SOURCES_CONFIG
 from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import saved_items
-from src.web.dashboard.components.shared.cache import TTLDataCache
+from src.web.dashboard.components.shared.cache import TTLDataCache, read_text
 from src.web.dashboard.components.shared.table import render_items_table, title_cell
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.utils import clicked_prop
@@ -139,7 +139,7 @@ def _read_ranking(path: str | Path) -> list[dict[str, Any]]:
     Not ``load_data_from_file``: it keeps one record per address, and these rankings list servers, not addresses.
     """
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = json.loads(read_text(path))
     except (OSError, ValueError):
         return []
     return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []

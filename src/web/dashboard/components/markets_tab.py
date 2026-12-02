@@ -22,6 +22,7 @@ from dash import Input, Output, State, dcc, html
 
 from src.utils.file_system import get_project_root
 from src.web.dashboard.components import portfolio, saved_items
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
 from src.web.dashboard.utils import clicked_prop
@@ -56,7 +57,7 @@ def _load_coins() -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
         return data if isinstance(data, list) else []
     except (OSError, ValueError):
         return []

@@ -28,6 +28,7 @@ from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.alerts.rules_store import format_amount
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate, pagination_controls
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
@@ -75,7 +76,7 @@ EXAMPLE = """{
 def _read_json(parts: tuple[str, ...]) -> Any | None:
     """What ``data/<parts>`` holds; None when it is missing or unreadable."""
     try:
-        return json.loads(Path(get_data_path(*parts)).read_text(encoding="utf-8"))
+        return json.loads(read_text(get_data_path(*parts)))
     except (OSError, ValueError) as exc:
         logger.debug(f"Precios: could not read {'/'.join(parts)} ({type(exc).__name__})")
         return None
@@ -97,7 +98,7 @@ def load_snapshot() -> dict[str, Any] | None:
 def load_history(product_id: str) -> list[dict[str, Any]]:
     """The readings of one product, as the ETL appends them (skipping damaged lines)."""
     try:
-        text = Path(get_data_path("price_watch", "history", f"{product_id}.json")).read_text(encoding="utf-8")
+        text = read_text(get_data_path("price_watch", "history", f"{product_id}.json"))
     except OSError:
         return []
     readings = []
