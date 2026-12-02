@@ -672,6 +672,17 @@ def _format_views(views) -> str | None:
     return f"{count} visitas"
 
 
+class _LazyImage(html.Img):
+    """An ``html.Img`` that also takes ``loading``: dash 4.1.0 leaves the attribute out of its list, and the browser is the one that reads it (T-326)."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        loading = kwargs.pop("loading", None)
+        super().__init__(**kwargs)
+        if loading is not None:
+            self._prop_names.append("loading")  # the list is the instance's own, and it is what ``to_plotly_json`` reads
+            self.loading = loading
+
+
 def create_video_card(video):
     """Create a video card component.
 
@@ -722,12 +733,15 @@ def create_video_card(video):
         else None
     )
 
-    # Thumbnail
+    # Thumbnail. It loads lazily (T-326): a page holds 48 cards and asked YouTube for every thumbnail at each
+    # opening, and the ones of videos that no longer exist answer 404. The image is decorative, so it has no alt.
     if thumbnail_url:
         thumbnail = html.Div(
             [
-                html.Img(
+                _LazyImage(
                     src=thumbnail_url,
+                    alt="",
+                    loading="lazy",
                     style={
                         "width": "100%",
                         "height": "180px",

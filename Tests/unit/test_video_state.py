@@ -14,7 +14,9 @@ from types import SimpleNamespace
 
 import dash
 import pandas as pd
+import plotly
 import pytest
+from dash import html
 
 from src.web.dashboard.components.videos_tab import (
     _build_video_modal_content,
@@ -51,6 +53,39 @@ def test_card_hash_is_stable_and_url_derived():
     b = str(create_video_card({**_VIDEO, "title": "Renamed"}))
     hash_a, hash_b = _card_hash(a), _card_hash(b)
     assert hash_a == hash_b and len(hash_a) == 32  # md5 of the URL
+
+
+_THUMBNAIL = "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"
+
+
+def _images(node) -> list:
+    """Every ``img`` of a component tree."""
+    if node is None or isinstance(node, str):
+        return []
+    if isinstance(node, (list, tuple)):
+        return [image for child in node for image in _images(child)]
+    own = [node] if isinstance(node, html.Img) else []
+    return own + _images(getattr(node, "children", None))
+
+
+def test_a_card_with_a_thumbnail_loads_it_lazily():
+    """The thumbnail asks for its image when it nears the viewport, not as the page lands (T-326).
+
+    A page holds 48 cards and asked YouTube for every thumbnail at each opening; the ones of videos that no
+    longer exist answer 404. dash 4.1.0 lists no ``loading`` for ``html.Img``, so the card draws one that does.
+    """
+    card = create_video_card({**_VIDEO_YT, "thumbnail": _THUMBNAIL, "length": 300})
+    (image,) = _images(card)
+
+    assert isinstance(image, html.Img)
+    assert image.src == _THUMBNAIL and image.alt == ""  # decorative: the title under it names the video
+    assert "card-img-top" in image.className
+    assert image.to_plotly_json()["props"]["loading"] == "lazy"
+    assert '"loading":"lazy"' in plotly.io.json.to_json_plotly(card)  # the way a callback's answer travels
+
+
+def test_a_card_without_a_thumbnail_draws_its_placeholder_and_no_image():
+    assert _images(create_video_card(_VIDEO_YT)) == []
 
 
 def _serve_videos_from(monkeypatch, tmp_path, *themes: str):
