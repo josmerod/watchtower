@@ -18,9 +18,9 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, dash_table, dcc, html
 from dash.dash_table.Format import Format, Group, Scheme
 
+from src.utils.etl_runs import dead_rows, registered_scripts
+from src.utils.file_system import get_project_root
 from src.web.dashboard.components.shared.icons import icon
-
-# Import shared utilities
 from src.web.dashboard.utils import DARK_FIGURE, get_data_path
 
 # Configure logging
@@ -258,20 +258,16 @@ class MetricsManager:
         """Read the files the stamp names and build the per-source records and the run history."""
         runs_stamp, summaries = stamp
 
-        # 1) Latest run per ETL from the orchestrator aggregate
+        # 1) Latest run per ETL from the orchestrator aggregate, without the rows whose script left the cycle (T-303)
         latest_by_name: dict[str, dict] = {}
         if runs_stamp is not None:
             with open(runs_stamp[0], encoding="utf-8") as f:
                 payload = json.load(f)
             records = payload.get("runs", {}) if isinstance(payload, dict) else {}
-            if isinstance(records, dict):
-                for name, rec in records.items():
-                    if isinstance(rec, dict):
-                        latest_by_name[name] = rec
-            elif isinstance(records, list):
-                for rec in records:
-                    if isinstance(rec, dict) and rec.get("etl_name"):
-                        latest_by_name[rec["etl_name"]] = rec
+            records = records if isinstance(records, dict) else {}
+            dead = dead_rows(records, registered_scripts(Path(get_project_root())), now)
+            latest_by_name = {name: rec for name, rec in records.items() if isinstance(rec, dict) and name not in set(dead)}
+            logger.info(f"Latest-run records from orchestrator summary: {len(latest_by_name)}" + (f"; {len(dead)} left out, no registered script" if dead else ""))
         logger.info(f"Latest-run records from orchestrator summary: {len(latest_by_name)}")
 
         # 2) Recent run history (bounded by mtime window) for trends and error counts

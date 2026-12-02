@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from src.utils.datetime_utils import utc_now
+from src.utils.etl_runs import dead_rows, registered_scripts
+from src.utils.file_system import get_project_root
 from src.web.dashboard.models import (
     ETLHealthMetrics,
     HealthStatus,
@@ -48,6 +50,9 @@ class HealthMonitor:
     def read_latest_etl_metrics(self) -> dict[str, Any]:
         """Read latest ETL metrics from aggregated metrics file.
 
+        The rows whose script is not registered are left out (T-303): a source that left the cycle must not count
+        as a failure of today in the health of the dashboard.
+
         Returns:
             Dictionary containing latest ETL run metrics
         """
@@ -59,7 +64,11 @@ class HealthMonitor:
             with open(latest_metrics_file, encoding="utf-8") as f:
                 data = json.load(f)
 
-            return data.get("runs", {})
+            runs = data.get("runs", {})
+            if not isinstance(runs, dict):
+                return {}
+            dead = dead_rows(runs, registered_scripts(Path(get_project_root())))
+            return {name: row for name, row in runs.items() if name not in set(dead)}
         except Exception:
             return {}
 
