@@ -236,7 +236,6 @@ Each data domain has specialized models:
 ### Data Protection
 - **Input Validation**: The Pydantic models of `src/models/` validate the records of the ETLs that use them; each ETL builds the instances itself, since the framework enforces nothing (`BaseETL.validate_data()` was removed on 2026-12-02).
 - **XSS Prevention**: No component injects raw HTML (`dangerously_setInnerHTML` appears nowhere under `src/web/dashboard/`), so Dash escapes every value it renders.
-- **File Names**: `clean_filename` in `src/utils/file_system.py` strips the characters a file name cannot hold.
 
 ### Secrets
 - **API Keys**: Keys come from the environment or from `.env` (gitignored), and the container receives only the names on `CONTAINER_ENV_KEYS` in `deployment/deploy.py`.
