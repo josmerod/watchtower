@@ -89,8 +89,6 @@ class NVDEtl(BaseETL):
 
             # Filter out historical CVEs — only keep items published in the last 90 days.
             # This guards against NVD returning unexpected results when date filters fail.
-            from datetime import datetime, timedelta, timezone
-
             cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
             recent_vulns = []
             for v in vulnerabilities:
@@ -117,10 +115,17 @@ class NVDEtl(BaseETL):
         return extracted_data
 
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Transform NVD API CVE data."""
+        """Transform NVD API CVE data.
+
+        A CVE that NVD marks ``Rejected`` (withdrawn, or disputed by its vendor) is dropped here: it is not a
+        vulnerability in force, and «Últimos CVE» would show it like any other (T-269).
+        """
         self.logger.info(f"Transforming {len(data)} NVD CVE records")
         transformed = []
         for record in data:
+            if record.get("vulnStatus") == "Rejected":
+                self.logger.debug(f"Skipping a rejected CVE: {record.get('id', '?')}")
+                continue
             try:
                 # Extract Description
                 description = "No description available."

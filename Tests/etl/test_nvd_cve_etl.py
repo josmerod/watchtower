@@ -87,3 +87,17 @@ def test_extract_brings_nothing_when_the_window_is_empty(monkeypatch: pytest.Mon
     assert etl.extract() == []
     assert len(session.urls) == 1
     assert etl.metrics.records_extracted == 0
+
+
+def test_transform_drops_the_cves_that_nvd_rejected():
+    """A rejected CVE is not in force: it never reaches the file «Últimos CVE» reads (T-269)."""
+    etl = NVDEtl()
+    analyzed = {"id": "CVE-2026-0001", "vulnStatus": "Analyzed", "descriptions": [{"lang": "en", "value": "A flaw."}], "metrics": {}}
+    rejected = {"id": "CVE-2026-0002", "vulnStatus": "Rejected", "descriptions": [{"lang": "en", "value": "** REJECT ** DO NOT USE THIS CVE ID."}]}
+    awaiting = {"id": "CVE-2026-0003", "vulnStatus": "Awaiting Analysis"}
+
+    records = etl.transform([analyzed, rejected, awaiting])
+
+    assert [record["id"] for record in records] == ["CVE-2026-0001", "CVE-2026-0003"]
+    assert etl.metrics.records_transformed == 2
+    assert etl.metrics.records_failed == 0
