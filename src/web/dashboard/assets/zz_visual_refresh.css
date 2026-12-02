@@ -791,15 +791,7 @@ html body .btn-outline-primary:not(.table):not(.alert):not(.card):not(.nav-tabs)
     }
 }
 
-/* The marker of a film row takes the accent, as its chips do. And the legacy
-   mobile sheet indents a checkbox label 2 rem on a phone, which left
-   «Estrenos de la semana» hanging under its box. */
+/* The marker of a film row takes the accent, as its chips do. */
 .cinema-film > summary::marker {
     color: var(--wt-accent);
-}
-
-@media (max-width: 768.2px) {
-    #cinema-results .form-check-label {
-        padding-left: 0.75rem !important;
-    }
 }
