@@ -28,6 +28,20 @@ def _dump_item(item: TimestampedModel) -> dict[str, Any]:
     return cast("dict[str, Any]", item.model_dump() if hasattr(item, "model_dump") else item)
 
 
+_MISSING = object()
+
+
+def _item_id(item: TimestampedModel) -> Any:
+    """The item's ``id``, or the item as its own key when it has none.
+
+    ``getattr(item, "id", str(item))`` builds that text on every call, whether or not the item has an
+    ``id``: a Pydantic model serializes all its fields to be text, and the engine asked a million times for
+    5,500 items (T-240). The default is now built only when it is used.
+    """
+    item_id = getattr(item, "id", _MISSING)
+    return str(item) if item_id is _MISSING else item_id
+
+
 class DuplicateGroup(BaseModel):
     """Represents a group of duplicate content items."""
 
@@ -352,11 +366,11 @@ class DeduplicationEngine:
             title = getattr(item, "title", "")
             if title:
                 valid_items.append(item)
-                item_id = getattr(item, "id", str(item))
+                item_id = _item_id(item)
                 normalized_titles[item_id] = self._normalize_text(title)
 
         # Sort items by normalized title to bring similar items close together
-        valid_items.sort(key=lambda x: normalized_titles[getattr(x, "id", str(x))])
+        valid_items.sort(key=lambda x: normalized_titles[_item_id(x)])
 
         # Comparison window size - items further apart than this are unlikely to be duplicates
         # unless the dataset is extremely dense with very similar titles
@@ -364,24 +378,22 @@ class DeduplicationEngine:
 
         for i in range(len(valid_items)):
             item1 = valid_items[i]
-            item1_id = getattr(item1, "id", str(item1))
+            item1_id = _item_id(item1)
 
             if item1_id in processed_ids:
                 continue
 
-            getattr(item1, "title", "")
             norm_title1 = normalized_titles[item1_id]
             current_group = [item1]
 
             # Check only items within the window
             for j in range(i + 1, min(i + WINDOW_SIZE + 1, len(valid_items))):
                 item2 = valid_items[j]
-                item2_id = getattr(item2, "id", str(item2))
+                item2_id = _item_id(item2)
 
                 if item2_id in processed_ids:
                     continue
 
-                getattr(item2, "title", "")
                 norm_title2 = normalized_titles[item2_id]
 
                 # Optimization: Check length difference first on NORMALIZED titles
@@ -482,7 +494,7 @@ class DeduplicationEngine:
 
         for group_idx, group in enumerate(groups):
             for item in group:
-                item_id = getattr(item, "id", str(item))
+                item_id = _item_id(item)
                 item_to_groups[item_id].append(group_idx)
 
         # Merge overlapping groups
@@ -497,7 +509,7 @@ class DeduplicationEngine:
             merged_group = []
             seen_ids = set()
             for item in group:
-                item_id = getattr(item, "id", str(item))
+                item_id = _item_id(item)
                 if item_id not in seen_ids:
                     merged_group.append(item)
                     seen_ids.add(item_id)
@@ -515,7 +527,7 @@ class DeduplicationEngine:
                         continue
 
                     for item in groups[group_idx]:
-                        item_id = getattr(item, "id", str(item))
+                        item_id = _item_id(item)
 
                         # Find all groups containing this item
                         overlapping_groups = item_to_groups.get(item_id, [])
@@ -524,7 +536,7 @@ class DeduplicationEngine:
                                 groups_to_merge.add(overlap_idx)
                                 changed = True
                                 for new_item in groups[overlap_idx]:
-                                    new_item_id = getattr(new_item, "id", str(new_item))
+                                    new_item_id = _item_id(new_item)
                                     if new_item_id not in seen_ids:
                                         new_group_items.append(new_item)
                                         seen_ids.add(new_item_id)
@@ -644,6 +656,12 @@ class DeduplicationEngine:
         # Create duplicate group objects
         duplicate_groups = []
         processed_items = set()
+        # The ids each method grouped: a merged group takes the method of the first list it shares an item with
+        ids_by_method = [
+            ("title_similarity", {_item_id(item) for group in title_duplicates for item in group}),
+            ("content_hash", {_item_id(item) for group in hash_duplicates for item in group}),
+            ("url_match", {_item_id(item) for group in url_duplicates for item in group}),
+        ]
 
         for i, group in enumerate(merged_groups):
             if len(group) < 2:
@@ -653,14 +671,8 @@ class DeduplicationEngine:
             detection_method = "mixed"
 
             # Determine primary detection method
-            group_item_ids = {getattr(item, "id", str(item)) for item in group}
-
-            if any({getattr(item, "id", str(item)) for item in dup_group} & group_item_ids for dup_group in title_duplicates):
-                detection_method = "title_similarity"
-            elif any({getattr(item, "id", str(item)) for item in dup_group} & group_item_ids for dup_group in hash_duplicates):
-                detection_method = "content_hash"
-            elif any({getattr(item, "id", str(item)) for item in dup_group} & group_item_ids for dup_group in url_duplicates):
-                detection_method = "url_match"
+            group_item_ids = {_item_id(item) for item in group}
+            detection_method = next((method for method, ids in ids_by_method if ids & group_item_ids), "mixed")
 
             try:
                 duplicate_group = self._create_duplicate_group(group_id, group, detection_method)
@@ -668,7 +680,7 @@ class DeduplicationEngine:
 
                 # Mark all items in this group as processed
                 for item in group:
-                    processed_items.add(getattr(item, "id", str(item)))
+                    processed_items.add(_item_id(item))
 
             except Exception as e:
                 logger.error(f"Error creating duplicate group {group_id}: {e}")
@@ -676,8 +688,9 @@ class DeduplicationEngine:
 
         # Filter out duplicate items to get unique items
         unique_items = []
+        primary_ids = {group.primary_item.get("id") if isinstance(group.primary_item, dict) else _item_id(group.primary_item) for group in duplicate_groups}
         for item in content:
-            item_id = getattr(item, "id", str(item))
+            item_id = _item_id(item)
             if item_id not in processed_items:
                 # Add metadata for non-duplicate items
                 item.duplicate_group_id = None
@@ -685,13 +698,9 @@ class DeduplicationEngine:
                 if item.quality_score is None:
                     item.quality_score = self._calculate_quality_score(item)
                 unique_items.append(item)
-            else:
-                # Find the primary item from duplicate groups and add to unique items
-                for dup_group in duplicate_groups:
-                    primary_item_id = dup_group.primary_item.get("id") if isinstance(dup_group.primary_item, dict) else getattr(dup_group.primary_item, "id", str(dup_group.primary_item))
-                    if getattr(item, "id", str(item)) == primary_item_id:
-                        unique_items.append(item)
-                        break
+            elif _item_id(item) in primary_ids:
+                # The primary of its group stays among the unique items
+                unique_items.append(item)
 
         # Calculate processing time
         processing_time = (utc_now() - start_time).total_seconds()
