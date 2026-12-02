@@ -5,6 +5,7 @@ list (managed rules, T-256) and the ``_get_rule_id`` helper. Tests run against a
 temporary project root so no real alert state is touched.
 """
 
+import json
 import logging
 import re
 from datetime import datetime
@@ -74,10 +75,52 @@ def _post(app: dash.Dash, component_id: str, prop: str, inputs: dict[str, Any], 
     return response.get_json()["response"][component_id][prop]
 
 
+LIST_INPUTS = ("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel")
+
+
+def _sid(ident: dict[str, Any]) -> str:
+    """A pattern id as the renderer stringifies it: JSON, keys sorted, no spaces."""
+    return json.dumps(ident, sort_keys=True, separators=(",", ":"))
+
+
+def _action(action: str, rule_id: str) -> dict[str, str]:
+    return {"type": notifications_tab.RULE_ACTION_TYPE, "action": action, "rule": rule_id}
+
+
+def _confirm(rule_id: str) -> dict[str, str]:
+    return {"type": notifications_tab.RULE_CONFIRM_TYPE, "rule": rule_id}
+
+
+def _ask_list(app: dash.Dash, changed: list[str], screen: list[tuple[dict[str, Any], str, Any]] = (), headers: dict[str, str] | None = None) -> tuple[int, Any]:
+    """POST the rules-list callback the way the browser does; return the status and ``[list, status line]``.
+
+    ``changed`` are the ``id.prop`` keys the renderer reports: a button above the list (a literal id) or one of
+    a card's (a pattern id). ``screen`` lists every pattern button on the page with its count, as the renderer
+    sends them. A 204 is a callback that had nothing to change.
+    """
+    (callback,) = [entry for entry in app._callback_list if "rules-list-container.children" in entry["output"]]
+    literals = [key.rsplit(".", 1)[0] for key in changed if not key.startswith("{")]
+    inputs: list[Any] = [{"id": ident, "property": "n_clicks", "value": 1 if ident in literals else None} for ident in LIST_INPUTS]
+    inputs.append([{"id": _sid(ident), "property": "submit_n_clicks", "value": count} for ident, prop, count in screen if prop == "submit_n_clicks"])
+    inputs.append([{"id": _sid(ident), "property": "n_clicks", "value": count} for ident, prop, count in screen if prop == "n_clicks"])
+    body = {
+        "output": callback["output"],
+        "outputs": [{"id": ident, "property": "children"} for ident in ("rules-list-container", "rule-save-status")],
+        "inputs": inputs,
+        "changedPropIds": changed,
+        "state": [],
+    }
+    response = app.server.test_client().post("/_dash-update-component", json=body, headers=headers or {})
+    if response.status_code == 204:
+        return 204, None
+    assert response.status_code == 200, response.get_data(as_text=True)[-500:]
+    answer = response.get_json()["response"]  # an output left as no_update is left out of the answer
+    return 200, [answer.get(ident, {}).get("children") for ident in ("rules-list-container", "rule-save-status")]
+
+
 def _open_rules_list_through_the_endpoint() -> Any:
-    """Call the callback that redraws the rules list the way the browser does after a click above it."""
-    list_inputs = dict.fromkeys(("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel"), ("n_clicks", None))
-    return _post(_app(), "rules-list-container", "children", list_inputs)
+    """Call the callback that redraws the rules list the way the browser does after «Actualizar reglas»."""
+    return _ask_list(_app(), ["reload-rules-btn.n_clicks"])[1][0]
 
 
 def _json_texts(node: Any) -> Any:
@@ -245,7 +288,7 @@ class TestRenderFunctions:
         """T-330: both sections come with the layout instead of arriving in a request per opening."""
         NotificationsManager().save_rule({"id": "r1", "name": "Regla de prueba", "active": True})
 
-        by_id = {getattr(node, "id", None): node for node in _iter_components(render_notifications_tab()) if getattr(node, "id", None)}
+        by_id = {node.id: node for node in _iter_components(render_notifications_tab()) if isinstance(getattr(node, "id", None), str)}
 
         assert "Regla de prueba" in list(_iter_text(by_id["rules-list-container"]))
         assert any(text.startswith("Sin eventos en las últimas 24 h") for text in _iter_text(by_id["daily-summary-container"]))
@@ -345,10 +388,10 @@ def _iter_components(component: Any) -> Any:
 
 
 def _iter_buttons(component: Any) -> Any:
-    """Yield ``(id, label)`` for every Delete / Disable button in a Dash component tree."""
+    """Yield ``(action, rule id, label)`` for every rule button in a Dash component tree (their ids are patterns, T-285)."""
     comp_id = getattr(component, "id", None)
-    if isinstance(comp_id, str) and comp_id.startswith(("delete-rule-", "toggle-rule-")):
-        yield comp_id, "".join(_iter_text(component))
+    if isinstance(comp_id, dict) and comp_id.get("type") == notifications_tab.RULE_ACTION_TYPE:
+        yield comp_id["action"], comp_id["rule"], "".join(_iter_text(component))
     children = getattr(component, "children", None)
     if children is None:
         return
@@ -359,11 +402,12 @@ def _iter_buttons(component: Any) -> Any:
         yield from _iter_buttons(children)
 
 
-def _json_button_ids(node: Any) -> set[str]:
-    """Ids of the Buttons in a component tree as the endpoint serialises it."""
+def _json_button_ids(node: Any) -> set[tuple[str, str]]:
+    """The ``(action, rule id)`` of the rule Buttons in a component tree as the endpoint serialises it."""
     if isinstance(node, dict):
         props = node.get("props", {})
-        own = {props["id"]} if node.get("type") == "Button" and isinstance(props.get("id"), str) else set()
+        ident = props.get("id")
+        own = {(ident["action"], ident["rule"])} if node.get("type") == "Button" and isinstance(ident, dict) and ident.get("type") == notifications_tab.RULE_ACTION_TYPE else set()
         return own | _json_button_ids(props.get("children"))
     if isinstance(node, list):
         return set().union(*(_json_button_ids(child) for child in node)) if node else set()
@@ -375,7 +419,8 @@ class TestRenderManagedRules:
 
     ``rules_store.sync_price_rules`` and its siblings recreate every managed rule on each
     cycle, so a Delete or a Disable that worked on them would be undone minutes later. The
-    tab hides both buttons on ``auto_managed`` rules and says who manages them.
+    tab hides both buttons on ``auto_managed`` rules, says who manages them and offers
+    «Pausar» instead, the one thing every producer respects (T-291).
     """
 
     @staticmethod
@@ -392,11 +437,11 @@ class TestRenderManagedRules:
             ("stack_eol", "Gestionada por Tech Radar"),
         ],
     )
-    def test_managed_rule_hides_both_buttons_and_names_its_manager(self, source: str, mark: str) -> None:
+    def test_managed_rule_offers_only_pausar_and_names_its_manager(self, source: str, mark: str) -> None:
         card = render_rules_list([self._managed(source)])
 
         texts = list(_iter_text(card))
-        assert list(_iter_buttons(card)) == []
+        assert [(action, rule) for action, rule, _ in _iter_buttons(card)] == [("pause", f"{source}_x")]
         assert mark in texts
         assert "Managed" in texts  # only the buttons go: name, created line and the other badges stay
         assert any(text.startswith("Creada") for text in texts)
@@ -404,15 +449,33 @@ class TestRenderManagedRules:
     def test_managed_rule_of_an_unknown_source_is_still_marked(self) -> None:
         card = render_rules_list([self._managed("a_producer_added_later")])
 
-        assert list(_iter_buttons(card)) == []
+        assert [action for action, _, _ in _iter_buttons(card)] == ["pause"]
         assert "Gestionada automáticamente" in list(_iter_text(card))
 
     def test_hand_made_rule_keeps_both_buttons_and_carries_no_mark(self) -> None:
         card = render_rules_list([{"id": "rule_1", "name": "Mine", "active": True}])
 
-        assert [button_id for button_id, _ in _iter_buttons(card)] == ["delete-rule-rule_1", "toggle-rule-rule_1"]
+        assert [(action, rule) for action, rule, _ in _iter_buttons(card)] == [("delete", "rule_1"), ("toggle", "rule_1")]
         assert "Mine" in list(_iter_text(card))
         assert not any(text.startswith("Gestionada") for text in _iter_text(card))
+
+    def test_eliminar_asks_for_a_confirmation_that_names_the_rule(self) -> None:
+        """T-285: deleting cannot be undone, so the button sits behind a dialog that names what goes."""
+        (dialog,) = [node for node in _iter_components(render_rules_list([{"id": "rule_1", "name": "Mine", "active": True}])) if type(node).__name__ == "ConfirmDialogProvider"]
+
+        assert dialog.id == {"type": notifications_tab.RULE_CONFIRM_TYPE, "rule": "rule_1"}
+        assert dialog.message == "¿Eliminar la regla «Mine»? No se puede deshacer."
+
+    def test_a_paused_managed_rule_goes_last_and_offers_reanudar(self) -> None:
+        """T-291: a rule in pause reads «Pausada», goes under the heading «En pausa» and can be resumed."""
+        paused = {**self._managed("price_watch"), "paused": True}
+        live = {"id": "rule_1", "name": "Mine", "active": True}
+        card = render_rules_list([paused, live])
+
+        texts = list(_iter_text(card))
+
+        assert [(action, rule) for action, rule, _ in _iter_buttons(card)] == [("delete", "rule_1"), ("toggle", "rule_1"), ("resume", "price_watch_x")]
+        assert texts.index("Mine") < texts.index("En pausa") < texts.index("Pausada")
 
     def test_rule_flagged_as_not_managed_keeps_both_buttons(self) -> None:
         """Only ``auto_managed`` decides: a rule that says it is not managed keeps its buttons."""
@@ -420,15 +483,91 @@ class TestRenderManagedRules:
 
         assert len(list(_iter_buttons(render_rules_list([rule])))) == 2
 
-    def test_the_list_the_tab_fills_hides_them_too(self, isolated_data_root: Path) -> None:
-        """The rules list the callback builds when the tab opens is the one with the buttons hidden."""
+    def test_the_list_the_tab_fills_offers_the_same_buttons(self, isolated_data_root: Path) -> None:
+        """The rules list the callback builds offers the same buttons as the layout's."""
         rules_store.upsert_rule(self._managed("price_watch"))
         rules_store.upsert_rule({"id": "rule_1", "name": "Mine", "active": True})
 
         listed = _open_rules_list_through_the_endpoint()
 
-        assert _json_button_ids(listed) == {"delete-rule-rule_1", "toggle-rule-rule_1"}
+        assert _json_button_ids(listed) == {("pause", "price_watch_x"), ("delete", "rule_1"), ("toggle", "rule_1")}
 
+
+class TestTheButtonsAct:
+    """«Eliminar», «Desactivar», «Pausar» and «Reanudar» reach the store and draw the list again (T-285, T-291)."""
+
+    MANAGED = {"id": "price_watch_x", "name": "Precio de prueba", "active": True, "auto_managed": True, "source": "price_watch"}
+    MINE = {"id": "rule_1", "name": "Mine", "active": True}
+
+    def test_eliminar_confirmed_removes_the_rule(self, isolated_data_root: Path) -> None:
+        rules_store.upsert_rule(self.MANAGED)
+        rules_store.upsert_rule(self.MINE)
+
+        status, (listed, note) = _ask_list(_app(), [f"{_sid(_confirm('rule_1'))}.submit_n_clicks"], [(_confirm("rule_1"), "submit_n_clicks", 1)])
+
+        assert status == 200
+        assert [rule["id"] for rule in NotificationsManager().load_rules()] == ["price_watch_x"]
+        assert "Regla eliminada." in list(_json_texts(note))
+        assert _json_button_ids(listed) == {("pause", "price_watch_x")}
+
+    def test_a_rule_that_is_already_gone_is_said_so(self, isolated_data_root: Path) -> None:
+        """Two tabs open on the same store: a second «Eliminar» finds nothing and does not fail."""
+        rules_store.upsert_rule(self.MINE)
+        click = [f"{_sid(_confirm('rule_1'))}.submit_n_clicks"]
+        on_screen = [(_confirm("rule_1"), "submit_n_clicks", 1)]
+
+        assert "Regla eliminada." in list(_json_texts(_ask_list(_app(), click, on_screen)[1][1]))
+        status, (_, note) = _ask_list(_app(), click, on_screen)
+
+        assert status == 200
+        assert "La regla ya no estaba." in list(_json_texts(note))
+
+    def test_desactivar_and_activar_turn_the_flag(self, isolated_data_root: Path) -> None:
+        rules_store.upsert_rule(self.MINE)
+        app = _app()
+        click = [f"{_sid(_action('toggle', 'rule_1'))}.n_clicks"]
+        on_screen = [(_action("toggle", "rule_1"), "n_clicks", 1)]
+
+        _, (listed, note) = _ask_list(app, click, on_screen)
+
+        assert NotificationsManager().load_rules()[0]["active"] is False
+        assert "Regla desactivada." in list(_json_texts(note))
+        assert "Activar" in list(_json_texts(listed)) and "Desactivada" in list(_json_texts(listed))
+
+        _ask_list(app, click, on_screen)
+
+        assert NotificationsManager().load_rules()[0]["active"] is True
+
+    def test_pausar_and_reanudar_turn_the_pause(self, isolated_data_root: Path) -> None:
+        rules_store.upsert_rule(self.MANAGED)
+        app = _app()
+
+        _, (listed, note) = _ask_list(app, [f"{_sid(_action('pause', 'price_watch_x'))}.n_clicks"], [(_action("pause", "price_watch_x"), "n_clicks", 1)])
+
+        rule = NotificationsManager().load_rules()[0]
+        assert rule["paused"] is True and rule["paused_at"]
+        assert any("Regla en pausa" in text for text in _json_texts(note))
+        assert "En pausa" in list(_json_texts(listed)) and "Pausada" in list(_json_texts(listed))
+        assert _json_button_ids(listed) == {("resume", "price_watch_x")}
+
+        _, (listed, note) = _ask_list(app, [f"{_sid(_action('resume', 'price_watch_x'))}.n_clicks"], [(_action("resume", "price_watch_x"), "n_clicks", 1)])
+
+        rule = NotificationsManager().load_rules()[0]
+        assert "paused" not in rule and "paused_at" not in rule
+        assert "Regla reanudada." in list(_json_texts(note))
+        assert _json_button_ids(listed) == {("pause", "price_watch_x")}
+
+    def test_the_buttons_as_the_list_renders_them_change_nothing(self, isolated_data_root: Path) -> None:
+        """Dash shows the callback its freshly inserted buttons without a count: that is not a click (T-162)."""
+        rules_store.upsert_rule(self.MANAGED)
+        rules_store.upsert_rule(self.MINE)
+        before = rules_store.load_rules()
+        inserted = [(_action("pause", "price_watch_x"), "n_clicks", None), (_confirm("rule_1"), "submit_n_clicks", None), (_action("delete", "rule_1"), "n_clicks", None), (_action("toggle", "rule_1"), "n_clicks", None)]
+
+        status, answer = _ask_list(_app(), [f"{_sid(ident)}.{prop}" for ident, prop, _ in inserted], inserted)
+
+        assert (status, answer) == (204, None)
+        assert rules_store.load_rules() == before
 
 # What the tab said before T-248. None of it may come back on the tab, on a card, on the form or in a message.
 ENGLISH_LEFT = (
@@ -503,10 +642,11 @@ class TestSpanishCopy:
         cards = render_rules_list(self.RULES)
 
         assert list(_iter_buttons(cards)) == [
-            ("delete-rule-rule_1", "Eliminar"),
-            ("toggle-rule-rule_1", "Desactivar"),
-            ("delete-rule-rule_2", "Eliminar"),
-            ("toggle-rule-rule_2", "Activar"),
+            ("delete", "rule_1", "Eliminar"),
+            ("toggle", "rule_1", "Desactivar"),
+            ("delete", "rule_2", "Eliminar"),
+            ("toggle", "rule_2", "Activar"),
+            ("pause", "price_x", "Pausar"),
         ]
         texts = list(_iter_text(cards))
         assert texts.count("Activa") == 2

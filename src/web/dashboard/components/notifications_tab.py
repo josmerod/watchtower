@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import dash
 import dash_bootstrap_components as dbc
-from dash import Input, Output, State, callback_context, html
+from dash import ALL, Input, Output, State, callback_context, dcc, html
+from dash.exceptions import PreventUpdate
 
 from src.alerts import rules_store
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
@@ -54,6 +56,14 @@ MANAGED_RULE_SOURCES = {
 # The rules whose producer is the private tab «Precios» (T-251): they name what the user watches and what
 # it costs. The public hostname lists the other rules; the store is the same and nothing is deleted.
 PRIVATE_RULE_SOURCES = frozenset({"price_watch"})
+
+# The buttons of a rule's card carry a pattern id (T-285): the action and the rule it names. «Eliminar» sits
+# inside a confirmation dialog whose own id carries the rule alone: a cancellation never reaches the server.
+RULE_ACTION_TYPE = "rule-action"
+RULE_CONFIRM_TYPE = "rule-confirm"
+
+# What the public page says in place of the introduction: it lists the rules and changes none (T-285).
+INTRO_PUBLIC = "Las reglas de alerta de Watchtower, en solo lectura: en la página pública no se crean ni se cambian."
 
 
 def visible_rules(rules: list[Any]) -> list[Any]:
@@ -127,6 +137,20 @@ class NotificationsManager:
         except OSError:
             return False
 
+    def set_active(self, rule_id: str, active: bool) -> bool:
+        """Deactivate or reactivate a rule made by hand; ``False`` if it is absent or the write failed."""
+        try:
+            return rules_store.set_rule_active(rule_id, active, rules_file=self.rules_file)
+        except OSError:
+            return False
+
+    def set_paused(self, rule_id: str, paused: bool = True) -> bool:
+        """Pause or resume a managed rule (T-291); ``False`` if it is absent or the write failed."""
+        try:
+            return rules_store.pause_rule(rule_id, paused, rules_file=self.rules_file)
+        except OSError:
+            return False
+
 
 def render_notifications_tab() -> dbc.Container:
     """Render the main notifications tab content."""
@@ -139,7 +163,7 @@ def render_notifications_tab() -> dbc.Container:
                         [
                             html.H3("🔔 Reglas de alerta", className="mb-3"),
                             html.P(
-                                "Crea y gestiona reglas de alerta para recibir avisos del contenido que importa.",
+                                INTRO_PUBLIC if is_public_request() else "Crea y gestiona reglas de alerta para recibir avisos del contenido que importa.",
                                 className="text-muted mb-4",
                             ),
                         ],
@@ -194,12 +218,15 @@ def render_notifications_tab() -> dbc.Container:
                 [
                     dbc.Col(
                         [
+                            # Hidden under the public hostname (T-285), not dropped: the callbacks that list it as an Input
+                            # would fall silent for «Actualizar reglas» too.
                             dbc.Button(
                                 "Crear regla de alerta",
                                 id="create-rule-btn",
                                 color="primary",
                                 className="me-2",
                                 n_clicks=0,
+                                **({"style": {"display": "none"}} if is_public_request() else {}),
                             ),
                             dbc.Button(
                                 "Actualizar reglas",
@@ -263,7 +290,7 @@ def render_notifications_tab() -> dbc.Container:
 
 
 def render_rules_list(rules: list[Any]) -> dbc.Container:
-    """Render the list of alert rules."""
+    """Render the list of alert rules; the paused ones go last, under a muted heading (T-291)."""
     if not rules:
         return dbc.Container(
             [
@@ -276,119 +303,123 @@ def render_rules_list(rules: list[Any]) -> dbc.Container:
             fluid=True,
         )
 
-    rules_cards = []
-    for rule in rules:
-        rule_id = rule.get("id", "unknown")
-        rule_name = rule.get("name", "Regla sin nombre")
-        rule_description = rule.get("description", "")
-        is_active = rule.get("active", True)
-        created_at = rule.get("created_at", "")
-
-        status_badge = dbc.Badge(
-            "Activa" if is_active else "Desactivada",
-            color="success" if is_active else "secondary",
-            className="me-2",
-        )
-
-        # Watcher-managed rules (e.g. data freshness) carry a severity.
-        severity = str(rule.get("severity", "")).lower()
-        if severity:
-            status_badges = [
-                status_badge,
-                dbc.Badge(SEVERITY_ES.get(severity, severity.upper()), color="danger" if severity == "high" else "warning", className="ms-1"),
-            ]
-        else:
-            status_badges = [status_badge]
-
-        # A producer keeps a managed rule in step on every cycle (sync_price_rules and
-        # its siblings in rules_store recreate it), so deleting or disabling it here
-        # would be undone minutes later: the card offers neither button and names
-        # its manager instead (T-256).
-        is_managed = rule.get("auto_managed") is True
-        if is_managed:
-            manager = MANAGED_RULE_SOURCES.get(str(rule.get("source", "")))
-            status_badges.append(
-                dbc.Badge(
-                    f"Gestionada por {manager}" if manager else "Gestionada automáticamente",
-                    color="info",
-                    className="ms-1",
-                    title="Otra parte de Watchtower mantiene esta regla y la recrea en cada ciclo: eliminarla o desactivarla desde aquí no tendría efecto.",
-                )
-            )
-
-        actions: list[Any] = []
-        if not is_managed:
-            actions = [
-                dbc.ButtonGroup(
-                    [
-                        dbc.Button(
-                            "Eliminar",
-                            id=f"delete-rule-{rule_id}",
-                            color="danger",
-                            outline=True,
-                            size="sm",
-                            n_clicks=0,
-                        ),
-                        dbc.Button(
-                            "Activar" if not is_active else "Desactivar",
-                            id=f"toggle-rule-{rule_id}",
-                            color="success" if not is_active else "warning",
-                            outline=True,
-                            size="sm",
-                            n_clicks=0,
-                        ),
-                    ],
-                    className="mt-3",
-                ),
-            ]
-
-        card = dbc.Card(
-            [
-                dbc.CardBody(
-                    [
-                        dbc.Row(
-                            [
-                                dbc.Col(
-                                    [
-                                        html.H5(rule_name, className="mb-2"),
-                                        html.P(
-                                            rule_description or "Sin descripción",
-                                            className="text-muted mb-3",
-                                        ),
-                                    ],
-                                    width=8,
-                                ),
-                                dbc.Col(
-                                    [
-                                        *status_badges,
-                                    ],
-                                    width=4,
-                                    className="text-end",
-                                ),
-                            ]
-                        ),
-                        html.Div(
-                            [
-                                html.Small(
-                                    [
-                                        html.Strong("Creada: "),
-                                        _format_created(created_at),
-                                    ],
-                                    className="text-muted",
-                                ),
-                            ],
-                            className="mb-3",
-                        ),
-                        *actions,
-                    ]
-                ),
-            ],
-            className="mb-3",
-        )
-
-        rules_cards.append(card)
-
+    paused = [rule for rule in rules if isinstance(rule, dict) and rule.get("paused")]
+    rules_cards = [_rule_card(rule) for rule in rules if not (isinstance(rule, dict) and rule.get("paused"))]
+    if paused:
+        rules_cards += [html.Hr(className="mt-4"), html.H6("En pausa", className="text-muted mb-3"), *(_rule_card(rule) for rule in paused)]
     return dbc.Container(rules_cards, fluid=True)
+
+
+def _rule_card(rule: Any) -> dbc.Card:
+    """One rule's card: its state, who manages it, and the buttons that apply to it (T-285)."""
+    rule_id = rule.get("id", "unknown")
+    rule_name = rule.get("name", "Regla sin nombre")
+    rule_description = rule.get("description", "")
+    is_active = rule.get("active", True)
+    created_at = rule.get("created_at", "")
+
+    is_paused = bool(rule.get("paused"))
+    status_badge = dbc.Badge(
+        "Pausada" if is_paused else "Activa" if is_active else "Desactivada",
+        color="secondary" if is_paused or not is_active else "success",
+        className="me-2",
+    )
+
+    # Watcher-managed rules (e.g. data freshness) carry a severity.
+    severity = str(rule.get("severity", "")).lower()
+    if severity:
+        status_badges = [
+            status_badge,
+            dbc.Badge(SEVERITY_ES.get(severity, severity.upper()), color="danger" if severity == "high" else "warning", className="ms-1"),
+        ]
+    else:
+        status_badges = [status_badge]
+
+    # A producer keeps a managed rule in step on every cycle (sync_price_rules and its siblings in
+    # rules_store recreate it), so deleting or disabling it here would be undone minutes later: the card
+    # names its manager and offers «Pausar», the one thing every producer respects (T-256, T-291).
+    is_managed = rule.get("auto_managed") is True
+    if is_managed:
+        manager = MANAGED_RULE_SOURCES.get(str(rule.get("source", "")))
+        status_badges.append(
+            dbc.Badge(
+                f"Gestionada por {manager}" if manager else "Gestionada automáticamente",
+                color="info",
+                className="ms-1",
+                title="Otra parte de Watchtower mantiene esta regla en cada ciclo: eliminarla o desactivarla desde aquí no tendría efecto. En pausa la deja tranquila hasta que la reanudes o deje de aplicarse.",
+            )
+        )
+
+    # The public page lists the rules and changes none of them (T-285): it draws no button.
+    actions: list[Any] = []
+    if not is_public_request():
+        if is_managed:
+            actions = [_rule_button("Reanudar" if is_paused else "Pausar", "resume" if is_paused else "pause", rule_id, "success" if is_paused else "secondary")]
+        else:
+            actions = [
+                html.Div(
+                    [
+                        dcc.ConfirmDialogProvider(
+                            id={"type": RULE_CONFIRM_TYPE, "rule": str(rule_id)},
+                            message=f"¿Eliminar la regla «{rule_name}»? No se puede deshacer.",
+                            children=_rule_button("Eliminar", "delete", rule_id, "danger"),
+                        ),
+                        _rule_button("Activar" if not is_active else "Desactivar", "toggle", rule_id, "success" if not is_active else "warning"),
+                    ],
+                    className="mt-3 d-flex gap-2 flex-wrap",
+                ),
+            ]
+
+    card = dbc.Card(
+        [
+            dbc.CardBody(
+                [
+                    dbc.Row(
+                        [
+                            dbc.Col(
+                                [
+                                    html.H5(rule_name, className="mb-2"),
+                                    html.P(
+                                        rule_description or "Sin descripción",
+                                        className="text-muted mb-3",
+                                    ),
+                                ],
+                                width=8,
+                            ),
+                            dbc.Col(
+                                [
+                                    *status_badges,
+                                ],
+                                width=4,
+                                className="text-end",
+                            ),
+                        ]
+                    ),
+                    html.Div(
+                        [
+                            html.Small(
+                                [
+                                    html.Strong("Creada: "),
+                                    _format_created(created_at),
+                                ],
+                                className="text-muted",
+                            ),
+                        ],
+                        className="mb-3",
+                    ),
+                    *actions,
+                ]
+            ),
+        ],
+        className="mb-3 opacity-75" if is_paused else "mb-3",
+    )
+
+    return card
+
+
+def _rule_button(label: str, action: str, rule_id: Any, color: str) -> dbc.Button:
+    """A card's button, named by its action and by its rule: the list's callback reads both (pattern ids, T-285)."""
+    return dbc.Button(label, id={"type": RULE_ACTION_TYPE, "action": action, "rule": str(rule_id)}, color=color, outline=True, size="sm", n_clicks=0)
 
 
 def render_rule_form() -> dbc.Container:
@@ -550,24 +581,72 @@ def daily_summary_content() -> Any:
         return dbc.Alert(f"Error al cargar el resumen diario: {e!s}", color="danger", dismissable=True, className="mb-0")
 
 
+def _clicked_action() -> dict[str, Any] | None:
+    """The pattern id of the rule button that was clicked, or of the dialog that was confirmed.
+
+    ``None`` when no card's button did: a click above the list, on a button with a plain id. The call Dash
+    makes when it shows the callback its freshly inserted buttons, each without a count, is not a click:
+    it is refused there and then, as ``only_inserted`` does for the other tabs (T-162). «Eliminar» never
+    counts a click of its own: the dialog around it answers with ``submit_n_clicks`` when it is accepted,
+    and with nothing when it is dismissed.
+    """
+    ids = dash.ctx.triggered_prop_ids
+    cards = [entry for entry in dash.ctx.triggered if isinstance(ids.get(str(entry.get("prop_id", ""))), dict)]  # a card's button has a pattern id
+    clicked = next((entry for entry in cards if isinstance(entry.get("value"), int) and not isinstance(entry["value"], bool) and entry["value"] >= 1), None)
+    if clicked is None:
+        if cards and all(entry.get("value") is None for entry in cards):
+            raise PreventUpdate
+        return None
+    return ids[str(clicked["prop_id"])]
+
+
+def _note(text: str, ok: bool = True) -> dbc.Alert:
+    """What became of an action, under the buttons of the tab."""
+    return dbc.Alert(text, color="success" if ok else "warning", dismissable=True, duration=3000, className="mt-3")
+
+
+def _act_on_rule(ident: dict[str, Any]) -> dbc.Alert:
+    """Delete, deactivate, pause or resume the rule a card's button named, and say what became of it (T-285, T-291)."""
+    if is_public_request():  # the public page lists the rules and changes none of them
+        raise PreventUpdate
+    rule_id = str(ident.get("rule") or "")
+    manager = NotificationsManager()
+    action = ident.get("action")
+    if action is None:  # «Eliminar» confirmed
+        return _note("Regla eliminada." if manager.delete_rule(rule_id) else "La regla ya no estaba.")
+    if action == "toggle":
+        rule = next((r for r in manager.load_rules() if r.get("id") == rule_id), None)
+        active = not bool((rule or {}).get("active", True))
+        return _note("Regla activada." if active else "Regla desactivada.", manager.set_active(rule_id, active))
+    if action == "pause":
+        return _note("Regla en pausa: quien la mantiene no la recordará hasta que la reanudes.", manager.set_paused(rule_id))
+    if action == "resume":
+        return _note("Regla reanudada.", manager.set_paused(rule_id, paused=False))
+    return _note("Acción desconocida.", ok=False)
+
+
 def register_notifications_callbacks(app):
     """Register all callbacks for the notifications tab."""
 
     @app.callback(
-        Output("rules-list-container", "children"),
+        [Output("rules-list-container", "children"), Output("rule-save-status", "children", allow_duplicate=True)],
         [
             Input("reload-rules-btn", "n_clicks"),
             Input("create-rule-btn", "n_clicks"),
             Input("rule-modal-save", "n_clicks"),
             Input("rule-modal-cancel", "n_clicks"),
+            Input({"type": RULE_CONFIRM_TYPE, "rule": ALL}, "submit_n_clicks"),
+            Input({"type": RULE_ACTION_TYPE, "action": ALL, "rule": ALL}, "n_clicks"),
         ],
         # The tab draws the list itself when it is rendered (``rules_list_content``); a fire on mount
         # asked for the same list once more, one request per opening (T-330).
         prevent_initial_call=True,
     )
-    def update_rules_list(reload_clicks, create_clicks, save_clicks, cancel_clicks):
-        """Draw the list again after a click of the buttons above it."""
-        return rules_list_content()
+    def update_rules_list(reload_clicks, create_clicks, save_clicks, cancel_clicks, confirmations, actions):
+        """Draw the rules list: after a click above it, and after an action on one of its cards (T-285, T-291)."""
+        clicked = _clicked_action()
+        note = dash.no_update if clicked is None else _act_on_rule(clicked)  # the action first: the list then shows what became of it
+        return rules_list_content(), note
 
     @app.callback(
         Output("rule-modal", "is_open"),
@@ -617,6 +696,8 @@ def register_notifications_callbacks(app):
     )
     def save_rule(n_clicks, name, description, is_active):
         """Save rule from modal form."""
+        if is_public_request():  # T-285: the public page creates no rule, as «Precios» answers nothing there
+            raise PreventUpdate
         if n_clicks == 0:
             return ""
 
