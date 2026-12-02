@@ -33,6 +33,21 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      - name: Cache the apt archives of the libraries
+        # The .deb files of the step after the next one, 138 MB on 2026-12-02. The mirror
+        # of the runner served them at 70 to 150 kB/s four times that day while its
+        # indexes came at 5 MB/s or more: two attempts of 10 minutes fit only from about
+        # 115 kB/s (T-341). With the archives cached, apt-get install finds them and
+        # downloads only the packages that changed version since: a few MB, whatever the
+        # mirror. The key follows uv.lock like the browsers; restore-keys gives back the
+        # previous set. The cache action reads and writes the home of the runner, not
+        # apt's directory, so the steps around the install carry the files across.
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/apt-archives
+          key: apt-archives-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: apt-archives-${{ runner.os }}-
+
       - name: Install the libraries of the three engines
         # The system packages of Chromium, Firefox and WebKit, apart from the browsers (T-338).
         # With `--with-deps` the installer ran apt-get through `sudo`, in a session of its
@@ -43,9 +58,12 @@ jobs:
         # nothing from the PATH of the runner: the entry point has an absolute shebang and
         # the rest is in sudo's secure_path. The libraries get their own budget — a slow
         # mirror stretches them, not the cached browsers — and dpkg finishes what a killed
-        # attempt began. Two attempts of 10 minutes.
+        # attempt began. Two attempts of 10 minutes, for a cold cache (T-341): the archives
+        # of the cache go into apt's directory first, where the runner cannot write.
         timeout-minutes: 21
         run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo cp "$HOME"/.cache/apt-archives/*.deb /var/cache/apt/archives/ 2>/dev/null || true
           sudo bash -c '
             for attempt in 1 2; do
               if timeout --kill-after=30 600 .venv/bin/playwright install-deps chromium firefox webkit; then exit 0; fi
@@ -54,6 +72,14 @@ jobs:
               dpkg --configure -a
             done
             exit 1'
+
+      - name: Keep the apt archives of the libraries for the next run
+        # apt leaves the .deb files it installed in its directory, world-readable; the copy
+        # in the home of the runner is what the cache saves at the end of a green job.
+        run: |
+          mkdir -p "$HOME"/.cache/apt-archives
+          cp /var/cache/apt/archives/*.deb "$HOME"/.cache/apt-archives/
+          echo "$(ls "$HOME"/.cache/apt-archives | wc -l) archives kept"
 
       - name: Cache the Playwright browsers
         # Their CDN answers in 47 s or in more than 25 minutes (T-332): with the cache the
