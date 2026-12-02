@@ -58,8 +58,10 @@ if ! (cd "$STAGE" && docker build --pull -t "$IMAGE" -f deployment/Dockerfile .)
 fi
 
 echo "== boot only the API of the candidate (production data read-only; no logs volume) =="
+# The port is published on loopback only (T-314): for the minutes of the rehearsal the candidate serves
+# production data, and without the address it answered on every interface of the server.
 { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
-if ! docker run -d --name "$NAME" -p "$PORT:45714" -v "$DATA_VOLUME:/app/data:ro" --entrypoint uv "$IMAGE" \
+if ! docker run -d --name "$NAME" -p "127.0.0.1:$PORT:45714" -v "$DATA_VOLUME:/app/data:ro" --entrypoint uv "$IMAGE" \
     run uvicorn src.api.main:app --host 0.0.0.0 --port 45714; then
     echo "REHEARSAL FAILED: the candidate API container did not start"
     exit 1

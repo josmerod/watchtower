@@ -349,8 +349,9 @@ def test_server_script_all_green_ends_with_rehearsal_ok(tmp_path: Path):
     builds = [call for call in calls if call.startswith("docker build")]
     assert builds == ["docker build --pull -t watchtower:candidate -f deployment/Dockerfile ."]
     runs = [call for call in calls if call.startswith("docker run")]
+    # The candidate's port is bound on loopback only (T-314): it serves production data for the minutes of the rehearsal.
     assert runs == [
-        f"docker run -d --name watchtower-candidate -p 45799:45714 -v {data_volume}:/app/data:ro --entrypoint uv watchtower:candidate run uvicorn src.api.main:app --host 0.0.0.0 --port 45714",
+        f"docker run -d --name watchtower-candidate -p 127.0.0.1:45799:45714 -v {data_volume}:/app/data:ro --entrypoint uv watchtower:candidate run uvicorn src.api.main:app --host 0.0.0.0 --port 45714",
         f"docker run -d --name watchtower-candidate-etl -v {_sandbox_path(tmp_path / 'stage')}/data:/app/data --entrypoint sleep watchtower:candidate infinity",
     ]
     assert calls[-1] == CLEANUP  # the trap: both throwaway containers go, on every exit
