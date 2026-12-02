@@ -6,7 +6,7 @@
 
 Watchtower uses **Pydantic 2.x** for all data models, providing runtime validation, type safety, and automatic serialization/deserialization. All models follow a consistent hierarchy and pattern.
 
-Each module is imported straight from the package, because `src/models/__init__.py` exports nothing (`__all__` is empty):
+Each module is imported straight from the package, because `src/models/__init__.py` imports nothing:
 
 ```python
 from src.models.course import CourseModel
