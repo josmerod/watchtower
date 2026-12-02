@@ -44,7 +44,13 @@ def _hide(page) -> None:
     page.evaluate("() => { window.__wtHidden = true; document.dispatchEvent(new Event('visibilitychange')); }")
 
 
-def test_a_page_in_front_asks_nothing_and_stays(stale_page):
+def test_a_page_in_front_asks_nothing_in_the_idle_rounds_and_stays(stale_page):
+    """The idle rounds come and go, and the page in front asks nothing through them and is not reloaded.
+
+    The idle reload is for a page that is not in front (T-191): with ``WT_RELOAD_POLL_MS`` at 300 ms, five rounds
+    pass in the wait. A page in front does ask for the build since T-238, every two minutes (``noticeTick``, 120 s
+    here, so not within the wait), and then only shows the notice: ``test_new_version_notice_e2e.py`` covers that.
+    """
     asked = []
     stale_page.on("request", lambda request: asked.append(request.url) if "/layout-build" in request.url else None)
 
