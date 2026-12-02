@@ -430,6 +430,15 @@ def test_a_call_whose_period_has_not_started_is_upcoming_not_closed() -> None:
     assert _cells(_rows(started)[0])[2:4] == ["Próxima", "Fin de plazo 09/02/2027 · quedan 15 díasRegistro 30/11/2026"]
 
 
+def test_one_day_reads_in_the_singular() -> None:
+    """«en 1 día», «queda 1 día»: the public tab said «Abre el 03/12/2026 · en 1 días» for a call opening the next day (T-339)."""
+    upcoming = _r("Abre mañana", status="Próxima", open_for_applications=False, opening_date="2026-12-02", deadline_date="2026-12-28")
+    closing = _r("Cierra mañana", open_for_applications=True, deadline_date="2026-12-02")
+
+    assert _cells(_rows(tab.build_aids_table([upcoming], today=TODAY))[0])[3] == "Abre el 02/12/2026 · en 1 díaFin de plazo 28/12/2026"
+    assert _cells(_rows(tab.build_aids_table([closing], today=TODAY))[0])[3] == "Fin de plazo 02/12/2026 · queda 1 día"
+
+
 def test_the_search_term_is_marked_in_the_title_and_the_beneficiary_without_accents() -> None:
     table = tab.build_aids_table([BY_LETTER["E"]], "veins")  # typed without the diaeresis
 
