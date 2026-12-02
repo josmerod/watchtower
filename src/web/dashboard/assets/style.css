@@ -415,16 +415,16 @@ a:hover, .btn-link:hover {
     font-family: 'Poppins', sans-serif !important;
 }
 
+/* No background or colour on a cell here: the sheet of the palette paints the rows, and the tables paint their own
+   bands inline (4chan's activity, Metrics' low rates). A colour forced with !important beat every one of them (T-287). */
 .dash-table-container .dash-cell {
-    background-color: #2D2B55 !important;
-    color: #CDD6F4 !important;
     border-right: 1px solid #3C3970 !important;
     font-family: 'Poppins', sans-serif !important;
 }
 
 .dash-table-container .dash-cell:hover {
-    background-color: #34325A !important;
-    box-shadow: inset 0 0 0 1px #A37FFF !important;
+    background-color: #24344f !important;
+    box-shadow: inset 0 0 0 1px var(--wt-accent-strong) !important;
 }
 
 /* Container fluid styling */

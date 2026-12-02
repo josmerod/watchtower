@@ -64,6 +64,8 @@ Click en fila → `dbc.Modal` con OP completo, stats del hilo (replies/images/ve
 ### FA4 — Velocidad de hilo (activity score)
 Columna derivada `replies / horas_desde_ultima_actividad` con color-coding; orden por defecto ya es actividad — hacerlo explícito y visible. Esfuerzo: B.
 
+Hecho. La escala es la de cada board desde T-287 (2026-12-02): verde el cuarto más activo, ámbar el cuarto siguiente, con suelos de 5 y 1 respuestas por hora; una línea bajo la tabla dice los dos umbrales de ese board. Hasta entonces dos reglas de las hojas de estilo forzaban el color de cada celda con `!important` y ningún color se veía.
+
 ### FA5 — Vista compacta "todos los boards"
 Tabla única con columna Board (badge) en vez de subtabs — mejor para dims de pantalla pequeñas y para FA1. Toggle subtabs/tabla. Esfuerzo: B.
 

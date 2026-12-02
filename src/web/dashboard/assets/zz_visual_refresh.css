@@ -538,11 +538,18 @@ select:focus,
 
 .table td,
 .table th,
-.dash-cell,
-.dash-spreadsheet-container td {
+.dash-spreadsheet-container td:not(.dash-cell) {
     border-color: var(--wt-border) !important;
     color: var(--wt-text) !important;
     background: transparent !important;
+    padding: 10px 12px !important;
+}
+
+/* A cell of a DataTable keeps its own colours: the tables paint their bands inline (4chan's activity, Metrics' low
+   rates) and a colour forced here with !important beat every one of them (T-287). The rows below still carry the
+   base colour the cells let through. */
+.dash-cell {
+    border-color: var(--wt-border) !important;
     padding: 10px 12px !important;
 }
 

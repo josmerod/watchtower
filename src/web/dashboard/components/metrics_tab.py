@@ -883,8 +883,6 @@ def create_metrics_table(metrics_data):
     # Prepare data for table
     table_data = []
     for metric in metrics_data:
-        status_class = "success" if metric["success_rate"] >= 95 else "danger"
-
         row = {
             "name": metric["name"],
             "last_run_time": _format_datetime(metric["last_run_time"]),
@@ -894,11 +892,12 @@ def create_metrics_table(metrics_data):
             "avg_duration": f"{metric['avg_duration']:.2f}".replace(".", ",") + " s",
             "error_count": metric["error_count"],
             "status": STATUS_ES.get(metric["status"], metric["status"]),
-            "status_class": status_class,
+            "low_rate": int(metric["success_rate"] < 95),  # a number the colour rule of the rate column can ask (the rate is shown as text)
         }
         table_data.append(row)
 
-    # Create DataTable
+    # Create DataTable. The cells are transparent over the rows the sheets paint, like every table of the dashboard,
+    # and the palette's variables do the rest; the rule of a low rate is an inline style on its cell.
     table = dash_table.DataTable(
         id="metrics-table",
         data=table_data,
@@ -911,24 +910,19 @@ def create_metrics_table(metrics_data):
             {"name": "Duración media", "id": "avg_duration", "deletable": False},
             {"name": "Errores (7 d)", "id": "error_count", "deletable": False, "type": "numeric", "format": count_format},
             {"name": "Estado", "id": "status", "deletable": False},
+            {"name": "", "id": "low_rate", "hidden": True, "type": "numeric"},  # for the colour rule only
         ],
         style_table={"overflowX": "auto"},
-        style_cell={"textAlign": "left"},
-        style_header={"backgroundColor": "rgb(230, 230, 230)", "fontWeight": "bold"},
+        style_cell={"textAlign": "left", "backgroundColor": "transparent", "color": "var(--wt-text)"},
+        style_header={"backgroundColor": "var(--wt-surface-raised)", "color": "var(--wt-text-strong)", "fontWeight": "bold"},
+        style_data={"backgroundColor": "transparent", "color": "var(--wt-text)"},
         style_data_conditional=[
+            {"if": {"row_index": "odd"}, "backgroundColor": "#1b263a"},  # the stripes of every table of the dashboard
             {
-                "if": {"row_index": "odd", "column_id": "status_class"},
-                "backgroundColor": "#f8f9fa",
-            },
-            {
-                "if": {"column_id": "status_class", "filter_query": "danger"},
-                "backgroundColor": "#f8d7da",
-                "color": "#721c24",
-            },
-            {
-                "if": {"column_id": "status_class", "filter_query": "success"},
-                "backgroundColor": "#d1e7dd",
-                "color": "#0f5132",
+                "if": {"filter_query": "{low_rate} > 0", "column_id": "success_rate"},
+                "backgroundColor": "color-mix(in srgb, var(--wt-bad) 18%, transparent)",
+                "color": "var(--wt-bad)",
+                "fontWeight": "600",
             },
         ],
         page_size=20,

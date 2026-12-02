@@ -256,10 +256,28 @@ class TestBoardTable:
         assert [row["activity"] for row in table.data] == [60.0, 6.0]  # the most active first
         assert table.columns[0]["type"] == "numeric"
         assert table.columns[0]["format"]["locale"] == {"decimal": ","} and table.columns[0]["format"]["specifier"] == ".2f"
+        # The bands are the board's own (T-287): of two threads, the hotter one is the hot band and the other the warm one
         assert [dict(rule["if"]) for rule in table.style_data_conditional if "filter_query" in rule["if"]] == [
-            {"filter_query": "{activity} >= 20", "column_id": "activity"},
-            {"filter_query": "{activity} >= 5 && {activity} < 20", "column_id": "activity"},
+            {"filter_query": "{activity} >= 60.00", "column_id": "activity"},
+            {"filter_query": "{activity} >= 6.00 && {activity} < 60.00", "column_id": "activity"},
         ]
+        layout = tab.render_fourchan_tab()
+        (legend,) = ["".join(_texts(p)) for p in _components(layout, "P") if "el cuarto más activo" in "".join(_texts(p))][:1]
+        assert legend == "● el cuarto más activo del board (≥ 60,00 respuestas/h) · ● el cuarto siguiente (≥ 6,00) · sin color, el resto"
+
+    def test_the_colours_are_the_palette_s_and_inline(self, data_file, clock):
+        """The cells are painted by the table itself with the palette's variables: no sheet forces a colour on them (T-287)."""
+        _write(data_file, _threads())
+        table = _table(tab.render_fourchan_tab(), "g")
+
+        hot = next(rule for rule in table.style_data_conditional if rule.get("fontWeight") == "600")
+        assert hot["color"] == "var(--wt-good)" and "var(--wt-good)" in hot["backgroundColor"]
+        assert table.style_cell["backgroundColor"] == "transparent" and table.style_cell["color"] == "var(--wt-text)"
+        assert table.style_data["backgroundColor"] == "transparent"
+        assert next(rule for rule in table.style_data_conditional if rule["if"] == {"row_index": "odd"})["backgroundColor"] == "#1b263a"
+        old = ("#2D2B55", "#CDD6F4", "#3C3970", "#A37FFF", "#252343")
+        shown = str((table.style_cell, table.style_header, table.style_data, table.css)).upper()
+        assert not any(colour in shown for colour in old), "a colour of the palette before part 3b is still in the table"
 
     def test_cells(self, data_file, clock):
         _write(data_file, _threads())
@@ -306,6 +324,28 @@ class TestBoardTable:
         monkeypatch.setitem(tab.DEFAULT_BOARDS, "yy", "Why no dash")
         assert tab.get_board_description("yy") == "Why no dash"
         assert tab.get_board_description("xx") == "Board /xx/"
+
+
+class TestActivityBands:
+    """T-287: the two bands are relative to the board, over absolute floors."""
+
+    def test_a_fast_board_bands_its_own_fourths(self):
+        scores = [round(1 + index * 0.5, 2) for index in range(100)]  # 1 … 50,5 replies an hour
+
+        hot, warm = tab._activity_bands(scores)
+
+        assert (hot, warm) == (38.0, 25.5)  # the 75th and the 50th of the board: the fixed 20 / 5 painted everything hot
+
+    def test_a_slow_board_keeps_the_floors(self):
+        assert tab._activity_bands([0.2, 0.4, 0.6, 0.8]) == (5.0, 1.0)  # nothing here is hot or warm
+        assert tab._activity_bands([0.2, 0.4, 0.6, 12.0]) == (5.0, 1.0)  # one busy thread: the floor, not its fourth, decides
+
+    def test_nothing_and_ties(self):
+        assert tab._activity_bands([]) == (5.0, 1.0)
+        assert tab._activity_bands([7.0] * 30) == (7.0, 7.0)  # a board where every thread moves alike: all hot, none warm
+
+    def test_the_two_threads_of_the_fixture(self):
+        assert tab._activity_bands([60.0, 6.0]) == (60.0, 6.0)
 
 
 class TestEmptyStates:
