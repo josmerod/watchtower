@@ -3,14 +3,19 @@
  * Modern, responsive design with smooth animations and improved UX
  */
 
-/* CRITICAL: Force dark theme on EVERYTHING first */
-* {
-    background-color: #1E1E2E !important;
-    color: #CDD6F4 !important;
-}
-
-/* Import Google Fonts - Poppins with extended weights */
-@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap');
+/*
+ * How this sheet paints (T-253): by concrete selector. Bootstrap is loaded in its light build; the page colour and the
+ * text colour come from `html`, `body` and the Bootstrap variables on `:root`, so that whatever Bootstrap paints with
+ * them is dark here as well, and what Bootstrap paints light on its own has a rule of its own below. Nothing selects
+ * every element: `*` only sets box-sizing. A universal rule under !important needs a rule of matching specificity to
+ * undo it, element by element, and that is what this file used to be.
+ *
+ * zz_visual_refresh.css loads last and refines what it needs. The responsive rules at the end are kept as they were.
+ *
+ * No font is imported. This file used to import Poppins from a third party after its first rule, which a browser
+ * ignores: the page never loaded it and never asked for it. The line is gone rather than left where its position
+ * could change; the rules below that name Poppins fall back to sans-serif, as they always did.
+ */
 
 /* CSS Custom Properties for easy theming */
 :root {
@@ -28,21 +33,83 @@
     --border-radius: 8px;
     --transition-speed: 0.3s;
     --font-family: 'Poppins', sans-serif;
+
+    /* Bootstrap's own variables, set once. What Bootstrap derives from them is dark without a rule each: inputs and
+       selects, checkboxes, modals, list groups, captions, secondary text, borders, the close button of a modal. */
+    color-scheme: dark;
+    --bs-body-bg: #1E1E2E;
+    --bs-body-bg-rgb: 30, 30, 46;
+    --bs-body-color: #CDD6F4;
+    --bs-body-color-rgb: 205, 214, 244;
+    --bs-body-secondary-color: #BAC2DE;
+    --bs-body-secondary-color-rgb: 186, 194, 222;
+    --bs-body-tertiary-color: #BAC2DE;
+    --bs-body-tertiary-color-rgb: 186, 194, 222;
+    --bs-body-emphasis-color: #FFFFFF;
+    --bs-body-emphasis-color-rgb: 255, 255, 255;
+    --bs-secondary-color: #BAC2DE;
+    --bs-secondary-color-rgb: 186, 194, 222;
+    --bs-secondary-bg: #3C3970;
+    --bs-secondary-bg-rgb: 60, 57, 112;
+    --bs-tertiary-color: #BAC2DE;
+    --bs-tertiary-color-rgb: 186, 194, 222;
+    --bs-tertiary-bg: #2D2B55;
+    --bs-tertiary-bg-rgb: 45, 43, 85;
+    --bs-emphasis-color: #FFFFFF;
+    --bs-emphasis-color-rgb: 255, 255, 255;
+    --bs-border-color: #3C3970;
+    --bs-border-color-rgb: 60, 57, 112;
+    --bs-border-color-translucent: rgba(205, 214, 244, 0.2);
+    --bs-heading-color: #A37FFF;
+    --bs-link-color: #A37FFF;
+    --bs-link-color-rgb: 163, 127, 255;
+    --bs-link-hover-color: #B792FF;
+    --bs-link-hover-color-rgb: 183, 146, 255;
+    --bs-code-color: #CDD6F4;
+    --bs-highlight-color: #CDD6F4;
+    --bs-highlight-bg: #2D2B55;
+
+    /* The colours Bootstrap names primary, success and danger, as its text utilities paint them (.text-primary, the
+       change of a price) and as a border utility (.border-success). Bootstrap's light-theme values read under 4.5:1
+       on this page (its green is 3.5:1 on a card); these clear 4.5:1 on a card, on a striped row and on a hovered
+       one. The green is the final sheet's --wt-good; the purple and the red are steps lighter than its accent and
+       its --wt-bad for that reason. */
+    --bs-primary-rgb: 183, 146, 255;
+    --bs-success-rgb: 34, 197, 94;
+    --bs-danger-rgb: 253, 164, 175;
 }
 
-/* Force dark theme on HTML and body */
+/* The root and the body. The colour and the background are plain on purpose: zz_visual_refresh.css loads last and
+   paints the root and the body with the colours of the final design under !important, so these two never showed.
+   What the rule still decides is the font and the box. */
 html, body {
-    background-color: #1E1E2E !important;
-    color: #CDD6F4 !important;
+    background-color: #1E1E2E;
+    color: #CDD6F4;
     font-family: 'Poppins', sans-serif !important;
     margin: 0 !important;
     padding: 0 !important;
 }
 
 body {
-    background-color: #1E1E2E !important; /* Dark background matching main app */
-    color: #CDD6F4 !important; /* Light text */
+    background-color: #1E1E2E; /* Dark background matching main app */
+    color: #CDD6F4; /* Light text */
     font-family: 'Poppins', sans-serif !important; /* Match main app font */
+
+    /* The design tokens of the components of Dash itself (the menu and the trigger of dcc.Dropdown, dcc.Input,
+       dcc.Tabs). Dash sets them on :root of a sheet it injects, for a light page: a white menu with dark text. The
+       values here hold for the whole document, portals included, and nothing of Dash's needs a rule of its own. */
+    --Dash-Fill-Inverse-Strong: #2D2B55;
+    --Dash-Fill-Interactive-Strong: #A37FFF;
+    --Dash-Fill-Interactive-Weak: rgba(163, 127, 255, 0.12);
+    --Dash-Fill-Primary-Hover: #3C3970;
+    --Dash-Fill-Primary-Active: #3C3970;
+    --Dash-Fill-Disabled: rgba(163, 127, 255, 0.15);
+    --Dash-Stroke-Strong: #3C3970;
+    --Dash-Stroke-Weak: #3C3970;
+    --Dash-Text-Primary: #CDD6F4;
+    --Dash-Text-Strong: #CDD6F4;
+    --Dash-Text-Weak: #BAC2DE;
+    --Dash-Text-Disabled: #BAC2DE;
 }
 
 /* Force dark theme on all containers and elements */
@@ -51,18 +118,7 @@ body {
     color: #CDD6F4 !important;
 }
 
-/* Force dark theme on all divs and common elements */
-div, section, main, article, aside {
-    background-color: #1E1E2E !important;
-    color: #CDD6F4 !important;
-}
-
 /* Override any white backgrounds */
-*:not(.table):not(.alert):not(.card):not(.nav-tabs) {
-    background-color: #1E1E2E !important;
-}
-
-/* Specific override for any rogue white backgrounds */
 .bg-white, .bg-light {
     background-color: #2D2B55 !important;
     color: #CDD6F4 !important;
@@ -265,21 +321,14 @@ a:hover, .btn-link:hover {
     border-right: none !important;
 }
 
+/* A link in a cell keeps the weight and the box of this rule; its colour, on hover too, is the one the final sheet
+   gives every link (#c4b5fd, 7:1 on a hovered row; the #A37FFF that was here read 4.2:1 there). The pill that the
+   hover rule below used to draw behind it is gone with it: the final sheet had been painting it over. */
 .table td a, .table th a {
-    color: #A37FFF !important;
-    text-decoration: none !important;
     font-weight: 500 !important;
     border-radius: 4px !important;
     padding: 2px 6px !important;
     transition: all 0.2s ease !important;
-}
-
-.table td a:hover, .table th a:hover {
-    color: #1E1E2E !important;
-    background-color: #A37FFF !important;
-    text-decoration: none !important;
-    box-shadow: 0 2px 4px rgba(163, 127, 255, 0.3) !important;
-    transform: translateY(-1px) !important;
 }
 
 /* Table striped rows - ensure dark theme */
@@ -795,17 +844,104 @@ a:hover, .btn-link:hover {
     box-sizing: border-box;
 }
 
-/* Force dark backgrounds on any missed containers */
-.row, .col, .col-1, .col-2, .col-3, .col-4, .col-5, .col-6,
-.col-7, .col-8, .col-9, .col-10, .col-11, .col-12,
-.col-sm, .col-sm-1, .col-sm-2, .col-sm-3, .col-sm-4, .col-sm-5, .col-sm-6,
-.col-sm-7, .col-sm-8, .col-sm-9, .col-sm-10, .col-sm-11, .col-sm-12,
-.col-md, .col-md-1, .col-md-2, .col-md-3, .col-md-4, .col-md-5, .col-md-6,
-.col-md-7, .col-md-8, .col-md-9, .col-md-10, .col-md-11, .col-md-12,
-.col-lg, .col-lg-1, .col-lg-2, .col-lg-3, .col-lg-4, .col-lg-5, .col-lg-6,
-.col-lg-7, .col-lg-8, .col-lg-9, .col-lg-10, .col-lg-11, .col-lg-12 {
-    background-color: #1E1E2E !important;
-    color: #CDD6F4 !important;
+/* ====================================================================
+   WHAT THE BLANKET RULES USED TO PAINT (T-253)
+   Bootstrap draws the following for a light page with a colour of its own, not through its variables (those are dark
+   through :root above). The blanket rules painted over them from here; each has its rule.
+   ================================================================== */
+
+/* Table cells: Bootstrap paints every cell with --bs-table-bg, and the rows of its light variant with #f8f9fa.
+   Transparent, so the striped and hovered rows show through as the final sheet paints them. */
+.table {
+    --bs-table-bg: transparent;
+    --bs-table-color: #CDD6F4;
+    --bs-table-striped-bg: #252343;
+    --bs-table-hover-bg: #34325A;
+    --bs-table-hover-color: #CDD6F4;
+}
+
+.table-light {
+    --bs-table-bg: transparent;
+    --bs-table-color: #CDD6F4;
+}
+
+/* The arrow of a select of Bootstrap is drawn dark */
+.form-select {
+    --bs-form-select-bg-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23CDD6F4' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+}
+
+/* The options of dcc.Dropdown: the option under the pointer or the focus gets a fill, the chosen one a tint.
+   Dash paints none of the three. */
+.dash-options-list-option:hover,
+.dash-options-list-option:focus-within {
+    background-color: #3C3970;
+}
+
+.dash-options-list-option.selected {
+    background-color: rgba(163, 127, 255, 0.18);
+}
+
+/* Checkboxes and radios: Bootstrap draws an unchecked box with --bs-border-color, too faint here, and a checked one
+   Bootstrap blue. The box takes the accent, on the tertiary fill. */
+.form-check-input {
+    border-color: #64748b;
+}
+
+.form-check-input:checked,
+.form-check-input:indeterminate {
+    background-color: #2D2B55;
+    border-color: #A37FFF;
+}
+
+/* The buttons of Bootstrap's other colours keep the flat look they had: the blanket rules painted their fill and
+   their text over. !important is Bootstrap's own on .btn-*:hover and on .btn:disabled. */
+.btn:is(.btn-success, .btn-warning, .btn-danger),
+.btn:is(.btn-outline-success, .btn-outline-warning, .btn-outline-danger) {
+    background-color: #1E1E2E;
+    color: #CDD6F4;
+}
+
+.btn:is(.btn-success, .btn-warning, .btn-danger):is(:hover, :focus, :active, :disabled, .disabled),
+.btn:is(.btn-outline-success, .btn-outline-warning, .btn-outline-danger):is(:hover, :focus, :active, :disabled, .disabled) {
+    background-color: #1E1E2E;
+    color: #CDD6F4;
+}
+
+/* The pager of the DataTable (dash-table brings its own styles, injected after every sheet of the page, so it wins
+   a tie): Dash prints the page number in black and gives its buttons the colours of the browser. The id of the root
+   in front makes these the later rule; the number keeps the selectors of Dash's rule. */
+#react-entry-point .dash-table-container .previous-next-container .page-number .current-page-container .current-page-shadow,
+#react-entry-point .dash-table-container .previous-next-container .page-number .current-page-container input.current-page,
+#react-entry-point .dash-table-container .previous-next-container .page-number .current-page-container .current-page-shadow::placeholder,
+#react-entry-point .dash-table-container .previous-next-container .page-number .current-page-container input.current-page::placeholder {
+    color: #CDD6F4;
+}
+
+#react-entry-point .dash-table-container .previous-next-container button {
+    background-color: #2D2B55;
+    color: #CDD6F4;
+    border-radius: 4px;
+}
+
+#react-entry-point .dash-table-container .previous-next-container button:hover:not(:disabled) {
+    color: #A37FFF;
+}
+
+#react-entry-point .dash-table-container .previous-next-container button:disabled {
+    background-color: #252343;
+    color: #6B7280;
+    cursor: not-allowed;
+}
+
+/* Two scripts write their colours inline; only !important reaches them. The category of a row of the command palette
+   (assets/js/command_palette.js) was 2.5:1 on the selected row. */
+#wt-palette-list > div > span:last-child {
+    color: #BAC2DE !important; /* the colour is inline */
+}
+
+/* The caption of a video card without a thumbnail (videos_tab.py) was 3.5:1 on its placeholder. */
+#videos-container .card > div:first-child > span[style*="color: rgb(163, 127, 255)"] {
+    color: #CDD6F4 !important; /* the colour is inline */
 }
 
 /* Dash specific overrides */
@@ -850,9 +986,8 @@ a:hover, .btn-link:hover {
     color: #BAC2DE !important;
 }
 
-/* Override any remaining background utilities */
-/* As specific as the blanket dark background at the top of this file: with less, the blanket paints over the accent and the dark text of .bg-primary is left on a dark badge. */
-:not(.table):not(.alert):not(.card):not(.nav-tabs).bg-primary {
+/* Override any remaining background utilities. !important is Bootstrap's own on these utilities. */
+.bg-primary {
     background-color: #A37FFF !important;
     color: #1E1E2E !important;
 }
@@ -899,11 +1034,9 @@ a:hover, .btn-link:hover {
     color: #CDD6F4 !important;
 }
 
-/* Enhanced Chart and Visualization Styling */
-.js-plotly-plot .plotly .main-svg {
-    background-color: rgba(30, 30, 46, 0.95) !important;
-}
-
+/* Enhanced Chart and Visualization Styling. The paper of a graph keeps its fill; the layer svgs are not painted:
+   a graph stacks three of them (the plot, the labels and the legend, the hover layer), and a background on the upper
+   two covers the plot (T-227). */
 .js-plotly-plot .plotly .bg {
     fill: rgba(30, 30, 46, 0.95) !important;
 }
