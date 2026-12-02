@@ -257,6 +257,26 @@ class TestLayout:
         point_at(pytest.MonkeyPatch(), seed(data_dir / "none", snapshot=snapshot, history={}))
         assert texts(by_id(tab.render_price_watch_tab(), "price-watch-under")) == "Nada por debajo del objetivo ahora mismo."
 
+    def test_a_long_list_of_products_under_target_folds_after_the_first_five(self, data_dir: Path):
+        """T-257: the card on top named every product under target, and a long one pushed the cards off the first screen."""
+        rows = [row(f"p-{i}", f"Producto {i}", "shopmania", 10.0, 20.0) for i in range(7)]
+        point_at(pytest.MonkeyPatch(), seed(data_dir / "fold", snapshot={"generated_at": SNAPSHOT["generated_at"], "products": 7, "rows": rows}, history={}))
+        card = by_id(tab.render_price_watch_tab(), "price-watch-under")
+        (fold,) = [component for component in walk(card) if isinstance(component, html.Details)]
+        shown, folded = [component for component in walk(card) if isinstance(component, html.Ul)]
+        assert texts(card).startswith("7 productos por debajo de su objetivo")
+        assert [texts(item) for item in shown.children] == [f"Producto {i} · 10,00 € en ShopMania (objetivo 20,00 €)" for i in range(5)]  # the five first, in the order of the list
+        assert getattr(fold, "open", None) is not True  # closed until the user opens it: the page's own fold, with no callback behind it
+        assert texts(fold.children[0]) == "Ver los otros 2 productos"
+        assert [texts(item) for item in folded.children] == [f"Producto {i} · 10,00 € en ShopMania (objetivo 20,00 €)" for i in (5, 6)]
+        assert len(links_of(card)) == 7  # every product stays one click away
+
+    def test_five_or_fewer_products_under_target_are_all_named_without_a_fold(self, data_dir: Path):
+        rows = [row(f"p-{i}", f"Producto {i}", "shopmania", 10.0, 20.0) for i in range(5)]
+        point_at(pytest.MonkeyPatch(), seed(data_dir / "five", snapshot={"generated_at": SNAPSHOT["generated_at"], "products": 5, "rows": rows}, history={}))
+        card = by_id(tab.render_price_watch_tab(), "price-watch-under")
+        assert len(links_of(card)) == 5 and not [component for component in walk(card) if isinstance(component, html.Details)]
+
     def test_the_search_box_the_page_store_and_the_footer(self, data_dir: Path):
         view = tab.render_price_watch_tab()
         assert by_id(view, "price-watch-search").placeholder == "Buscar en Precios…"
