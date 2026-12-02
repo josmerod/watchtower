@@ -29,15 +29,6 @@ def _rules() -> dict[str, str]:
     return {selector.strip(): declarations for selector, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", text)}
 
 
-def _specificity(selector: str) -> tuple[int, int, int]:
-    """(ids, classes, elements) of a selector, the classes inside ``:not()`` counted."""
-    ids = len(re.findall(r"#[\w-]+", selector))
-    classes = len(re.findall(r"\.[\w-]+", selector))
-    left = re.sub(r"[.#][\w-]+|::?[\w-]+(\([^)]*\))?", "", selector)
-    elements = len(re.findall(r"(?:^|[\s>+~])[a-zA-Z][\w-]*", left))
-    return ids, classes, elements
-
-
 def _props(component: Any) -> dict[str, Any]:
     return component.to_plotly_json()["props"]
 
@@ -75,12 +66,10 @@ def test_an_icon_is_an_em_box_masked_by_its_drawing():
         assert declaration in box, declaration
 
 
-def test_the_colour_of_the_strokes_outranks_the_blanket_rule_of_the_legacy_sheet():
-    """The legacy sheet paints the background of every element the page colour, with ``!important``: only a rule that outranks it gets the mask its colour."""
-    (blanket,) = BLANKET_RULE.findall(LEGACY_SHEET.read_text(encoding="utf-8"))
-    assert _specificity(blanket) == (0, 4, 0)
+def test_the_colour_of_the_strokes_needs_no_rule_to_outrank():
+    """The icons are a mask in the colour of the text. Until T-253 the legacy sheet painted the background of every element the page colour, with ``!important``, and this rule needed an id to outrank it; the blanket is gone, and this keeps the colour and its absence together."""
+    assert not BLANKET_RULE.search(LEGACY_SHEET.read_text(encoding="utf-8")), "the blanket rule of the legacy sheet is back"
     strokes = "#react-entry-point .wt-icon"
-    assert _specificity(strokes) == (1, 1, 0) > _specificity(blanket)
     assert "background-color: currentColor !important;" in _rules()[strokes]
 
 
