@@ -5,8 +5,9 @@ import shutil
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.exceptions.base import WatchtowerError
 
@@ -53,15 +54,16 @@ class DirectoryInfo(BaseModel):
     size_bytes: int | None = Field(default=None, description="Directory size in bytes")
     file_count: int | None = Field(default=None, description="Number of files in directory")
 
-    @validator("path", pre=True)
-    def convert_to_path(cls, v):
-        """Convert string to Path object."""
-        return Path(v)
+    @field_validator("path", mode="before")
+    @classmethod
+    def convert_to_path(cls, value: Any) -> Path:
+        """A string becomes a path; what is not one is refused as a validation error."""
+        try:
+            return Path(value)
+        except TypeError as error:
+            raise ValueError(f"not a path: {value!r}") from error
 
-    class Config:
-        """Pydantic configuration."""
-
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
 class FileSystemManager:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from src.models.ai_research_model import ResearchDomain
 from src.models.base import TimestampedModel
@@ -31,8 +31,8 @@ class LearningGoal(TimestampedModel):
     keywords: list[str] = Field(default=[], description="Keywords related to this goal")
     completed: bool = Field(default=False, description="Whether goal has been achieved")
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "examples": [
                 {
                     "goal_name": "Master Transformer Architectures",
@@ -43,6 +43,7 @@ class LearningGoal(TimestampedModel):
                 }
             ]
         }
+    )
 
 
 class ContentPreferences(TimestampedModel):
@@ -99,8 +100,8 @@ class UserProfile(TimestampedModel):
     )
     team_size: str | None = Field(default=None, description="Team size (Solo, Small 2-5, Medium 6-20, Large 20+)")
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "examples": [
                 {
                     "user_id": "user_123",
@@ -122,3 +123,4 @@ class UserProfile(TimestampedModel):
                 }
             ]
         }
+    )

@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, HttpUrl, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationInfo, field_validator
 
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
@@ -88,10 +88,8 @@ class FeedSourceModel(TimestampedModel):
             raise ValueError("Invalid URL format")
         return v
 
-    class Config:
-        """Pydantic configuration."""
-
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "examples": [
                 {
                     "name": "Hacker News",
@@ -105,6 +103,7 @@ class FeedSourceModel(TimestampedModel):
                 }
             ]
         }
+    )
 
 
 class NewsArticleModel(TimestampedModel):
@@ -244,10 +243,8 @@ class NewsArticleModel(TimestampedModel):
         parsed = urlparse(str(self.url))
         return parsed.netloc
 
-    class Config:
-        """Pydantic configuration."""
-
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "examples": [
                 {
                     "title": "New AI Model Achieves Breakthrough in Natural Language",
@@ -264,6 +261,7 @@ class NewsArticleModel(TimestampedModel):
                 }
             ]
         }
+    )
 
 
 class ProductHuntModel(BaseModel):

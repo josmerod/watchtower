@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 # Assuming TimestampedModel is defined in src.models.base
 from src.models.base import TimestampedModel
@@ -24,9 +24,7 @@ class VirtualMuseumModel(TimestampedModel):  # Ensure this class correctly inher
     data_source: str = "Wikidata"
     retrieved_at: datetime = Field(default_factory=utc_now)
 
-    class Config:
-        from_attributes = True
-        collection_name = "virtual_museums"
+    model_config = ConfigDict(from_attributes=True, collection_name="virtual_museums")
 
     def __hash__(self):
         # Using a combination of fields that are likely to be unique

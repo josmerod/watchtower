@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import Field, HttpUrl
+from pydantic import ConfigDict, Field, HttpUrl
 
 from src.models.base import TimestampedModel
 
@@ -72,8 +72,8 @@ class AIResearchPaper(TimestampedModel):
     # Opportunities
     implementation_opportunities: list[str] = Field(default=[], description="Identified implementation opportunities")
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "examples": [
                 {
                     "title": "Attention Is All You Need",
@@ -88,3 +88,4 @@ class AIResearchPaper(TimestampedModel):
                 }
             ]
         }
+    )
