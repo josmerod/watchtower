@@ -618,17 +618,27 @@ select:focus,
     display: none !important;
 }
 
-/* Performance guard: an off-screen card or table is not laid out until it is
-   scrolled to. Tab containers are left out of it, and so is any card that
-   holds a dropdown. `content-visibility: auto` turns an element into the
-   containing block of its `position: fixed` descendants, and Dash draws
-   dropdown menus as fixed boxes placed in viewport coordinates: inside such
-   a container every menu landed at the trigger plus the container's own
-   offset, off-screen on every tab. */
-.card:not(:has(.dash-dropdown)),
+/* Performance guard: an off-screen card that holds a table, a plot or a map is
+   not laid out until it is scrolled to, and neither is a table that scrolls in
+   its box. Tab containers are left out of it, and so is any card that holds a
+   dropdown. `content-visibility: auto` turns an element into the containing
+   block of its `position: fixed` descendants, and Dash draws dropdown menus as
+   fixed boxes placed in viewport coordinates: inside such a container every
+   menu landed at the trigger plus the container's own offset, off-screen on
+   every tab.
+
+   Only the tall cards. Until a skipped card is drawn the browser stands a
+   block of 720 px in its place, and WebKit draws it a frame after the scroll
+   that brings it in: a card a few lines tall came out a blank block six times
+   its size, everything under it moved up under a pointer about to click, and
+   in WebKit three of four clicks missed (T-266 in Valencia and «Precios»,
+   T-315 everywhere else). Valencia and «Precios» used to opt out inline; now
+   a card without a table, a plot or a map is never skipped. `auto` keeps the
+   size a card had once drawn, so the placeholder is 720 px once only. */
+.card:not(:has(.dash-dropdown)):has(.table, .dash-table-container, .js-plotly-plot, .leaflet-container),
 .table-responsive:not(:has(.dash-dropdown)) {
     content-visibility: auto;
-    contain-intrinsic-size: 1px 720px;
+    contain-intrinsic-size: auto 1px auto 720px;
 }
 
 /* Mobile readability */

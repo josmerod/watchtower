@@ -14,13 +14,14 @@ from typing import Any
 import dash
 import dash_bootstrap_components as dbc
 import pytest
-from dash import dcc, html
+from dash import dash_table, dcc, html
 
 from src.web.dashboard.components import price_watch_tab as tab
 
 DAY, BEFORE = "2026-12-01", "2026-11-30"
 PRODUCTS_FILE = Path("price_watch") / "products.json"
 SNAPSHOT_FILE = Path("price_watch") / "price_watch_latest.json"
+HEAVY = (dcc.Graph, dash_table.DataTable, dbc.Table, html.Table)  # what the stylesheet skips a card for
 
 
 def row(product_id: str, name: str, platform: str, price: float | None, target: float, **extra: Any) -> dict[str, Any]:
@@ -275,10 +276,12 @@ class TestLayout:
         assert len([component for component in walk(view) if "pw-card" in (getattr(component, "className", None) or "")]) == 8
 
 
-    def test_the_cards_stay_out_of_the_performance_guard(self, data_dir: Path):
-        # The stylesheet stands an undrawn off-screen card in for 720 px; these are a few lines tall, and on a phone the page collapsed by 4600 px at the first scroll (T-266).
+    def test_the_cards_are_never_skipped_by_the_performance_guard(self, data_dir: Path):
+        # The stylesheet skips an off-screen card that holds a table, a plot or a map and stands 720 px in its place; one that holds none
+        # is drawn with the page (T-315; T-266 had opted these out inline). A few lines tall, they must hold nothing heavy: a table in
+        # one would put it back under the guard, and on a phone the page collapsed by 4600 px at the first scroll to the pager.
         cards = [component for component in walk(tab.render_price_watch_tab()) if isinstance(component, dbc.Card)]
-        assert cards and all(component.style == {"contentVisibility": "visible"} for component in cards)
+        assert cards and not [node for card in cards for node in walk(card) if isinstance(node, HEAVY)]
 
 
 class TestEmptyState:

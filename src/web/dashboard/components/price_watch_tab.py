@@ -40,10 +40,6 @@ logger = logging.getLogger(__name__)
 PER_PAGE = 8  # products per page
 SEARCH_DEBOUNCE_MS = 300  # the search runs on the server: wait for a pause in typing
 SEARCH_ID = "price-watch-search"
-# The stylesheet's performance guard stands an undrawn off-screen card in for 720 px (`zz_visual_refresh.css`). These cards
-# are a few lines tall: on a phone the undrawn ones were blank blocks four times their size, and the page collapsed by
-# 4600 px at the first scroll to the pager, in every engine (T-266). Small cards cost less to lay out than to skip.
-CARD_STYLE = {"contentVisibility": "visible"}
 RESULTS_ID, PAGER_ID, PAGE_ID, UNDER_ID = "price-watch-results", "price-watch-pager", "price-watch-page", "price-watch-under"
 PREV_ID, NEXT_ID = "price-watch-prev", "price-watch-next"
 PRODUCTS_PARTS = ("price_watch", "products.json")
@@ -317,7 +313,6 @@ def product_card(product: dict[str, Any], query: str = "") -> dbc.Card:
             )
         ],
         className="pw-card mb-3",
-        style=CARD_STYLE,
     )
 
 
@@ -350,7 +345,6 @@ def under_card(products: list[dict[str, Any]]) -> dbc.Card | html.P:
         color="success",
         outline=True,
         className="mb-3",
-        style=CARD_STYLE,
     )
 
 
