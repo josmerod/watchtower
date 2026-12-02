@@ -16,7 +16,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
@@ -145,10 +145,10 @@ def region_scope(label: str | None) -> str:
 # --- Records ---
 def utc_now_iso(now: datetime | None = None) -> str:
     """The moment of the run in ISO 8601, UTC."""
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc).isoformat()
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat()
 
 
 def tracker_paths(name: str) -> tuple[str, str]:

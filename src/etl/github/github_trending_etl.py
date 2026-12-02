@@ -26,7 +26,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -83,7 +83,7 @@ def parse_trending_html(html: str, now: datetime | None = None) -> list[dict[str
     time keeps the unified radar feed correctly interleaved.
     """
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     records: list[dict[str, Any]] = []
     soup = BeautifulSoup(html, "html.parser")
     for row in soup.select("article.Box-row"):

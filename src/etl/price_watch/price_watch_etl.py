@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -220,7 +220,7 @@ def main() -> int:
         return 1
     platforms = sum(len(product.platforms) for product in products)
     logger.info(f"Price watch ETL: {len(products)} products on {platforms} platforms")
-    result = run_cycle(products, now=datetime.now(timezone.utc), fetcher=fetch, data_dir=common.data_dir(), rules_file=common.rules_path())
+    result = run_cycle(products, now=datetime.now(UTC), fetcher=fetch, data_dir=common.data_dir(), rules_file=common.rules_path())
     if result.failed:
         kept = "the snapshot keeps the rows of the others" if result.written else "nothing was written"
         logger.error(f"Price watch ETL: {len(result.refused)} of {result.asked} readings refused ({', '.join(result.refused)}); {kept}")

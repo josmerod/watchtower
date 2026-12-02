@@ -6,7 +6,7 @@ Part of Phase 1 ETL implementation for developer blog aggregation.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import Field
@@ -15,7 +15,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class HashnodePublicationType(str, Enum):
+class HashnodePublicationType(StrEnum):
     """Types of Hashnode publications."""
 
     BLOG = "blog"

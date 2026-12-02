@@ -30,7 +30,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -149,7 +149,7 @@ def parse_leaderboard(payload: dict[str, Any]) -> dict[str, Any] | None:
         "source": "livebench.ai",
         "source_url": LIVEBENCH_URL,
         "release": payload.get("release"),
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "fetched_at": datetime.now(UTC).isoformat(),
         "categories": categories,
         "cost_key": COST_KEY,
         "models_count": len(models),

@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from src.web.dashboard.utils import get_data_path, parse_date_universal
@@ -625,12 +625,12 @@ def get_sortable_date(article: dict[str, Any]) -> datetime:
         or article.get("date")
     )
     parsed = parse_date(date_str)
-    return parsed if parsed else datetime.min.replace(tzinfo=timezone.utc)
+    return parsed if parsed else datetime.min.replace(tzinfo=UTC)
 
 
 def format_article_date(article: dict[str, Any]) -> str:
     """Formats the date for display."""
     parsed_dt = get_sortable_date(article)
-    if parsed_dt == datetime.min.replace(tzinfo=timezone.utc):
+    if parsed_dt == datetime.min.replace(tzinfo=UTC):
         return "Sin fecha"
     return parsed_dt.strftime("%Y-%m-%d %H:%M UTC")

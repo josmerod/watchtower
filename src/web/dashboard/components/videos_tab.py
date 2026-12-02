@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import dash
@@ -243,7 +243,7 @@ def _date_sort_key(video: dict):
     """Sort key: dated videos first (newest), undated last."""
     date_value = video.get("published_date")
     if date_value is None or pd.isna(date_value):
-        return (0, datetime.min.replace(tzinfo=timezone.utc))
+        return (0, datetime.min.replace(tzinfo=UTC))
     return (1, date_value)
 
 
@@ -623,7 +623,7 @@ class VideoManager:
         if days_filter and days_filter != "all":
             try:
                 days = int(days_filter)
-                cutoff_date = datetime.now(timezone.utc) - pd.Timedelta(days=days)
+                cutoff_date = datetime.now(UTC) - pd.Timedelta(days=days)
                 filtered_videos = []
                 for video in all_videos:
                     pub_date = video.get("published_date")

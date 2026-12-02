@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import dash
@@ -705,7 +705,7 @@ def health():
             jsonify(
                 {
                     "status": "down",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                     "version": "1.0.0",
                     "error": str(e),
                 }
@@ -745,7 +745,7 @@ def metrics():
         return (
             jsonify(
                 {
-                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "generated_at": datetime.now(UTC).isoformat(),
                     "error": str(e),
                     "total_sources": 0,
                     "total_items": 0,

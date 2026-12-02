@@ -6,7 +6,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -194,7 +194,7 @@ class AwsSkillBuilderETL(BaseETL[dict[str, Any], dict[str, Any]]):
         """Keep the courses in Spanish or English, add them to the ones already known, and keep `first_detected_at` by URL."""
         previous = self._load_previous_records()
         detected_times = {url: course.get("first_detected_at") for url, course in previous.items()}
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         records: dict[str, dict[str, Any]] = dict(previous)
         dropped = new = 0
         for course in data:

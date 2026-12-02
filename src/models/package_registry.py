@@ -7,7 +7,7 @@ Includes: npm, PyPI, crates.io, RubyGems, NuGet, Go Packages.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import Field
@@ -16,7 +16,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class PackageRegistry(str, Enum):
+class PackageRegistry(StrEnum):
     """Package registry types."""
 
     NPM = "npm"
@@ -27,7 +27,7 @@ class PackageRegistry(str, Enum):
     GO = "go"
 
 
-class PackageTrendDirection(str, Enum):
+class PackageTrendDirection(StrEnum):
     """Package trend direction."""
 
     RISING = "rising"

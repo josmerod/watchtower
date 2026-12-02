@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -137,7 +137,7 @@ def parse_model(raw: dict[str, Any]) -> dict[str, Any] | None:
         "id": model_id,
         "name": name,
         "created": created,
-        "created_iso": datetime.fromtimestamp(created, tz=timezone.utc).isoformat() if created is not None else None,
+        "created_iso": datetime.fromtimestamp(created, tz=UTC).isoformat() if created is not None else None,
         "context_length": raw.get("context_length"),
         "prompt_price_per_mtok": parse_price_per_mtok(pricing.get("prompt")),
         "completion_price_per_mtok": parse_price_per_mtok(pricing.get("completion")),
@@ -220,7 +220,7 @@ def run() -> None:
         logger.warning("No OpenRouter catalog fetched — keeping existing files untouched.")
         return
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     models = sorted((parsed for parsed in (parse_model(r) for r in raw) if parsed), key=lambda m: m.get("created") or 0, reverse=True)
     if not models:
         logger.warning("OpenRouter catalog parsed to zero models — keeping existing files untouched.")

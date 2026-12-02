@@ -13,7 +13,7 @@ Output:
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -75,7 +75,7 @@ def fetch_markets() -> list[dict[str, Any]]:
                 "low_24h_usd": coin.get("low_24h"),
                 "ath_usd": coin.get("ath"),
                 "ath_change_pct": coin.get("ath_change_percentage"),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "coingecko",
                 "content_type": "market_quote",
                 "region": "global",

@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, TypedDict
 
 import feedparser
@@ -154,7 +154,7 @@ def fetch_subreddit_rss(subreddit: str, stats: dict[str, Any] | None = None) -> 
             parsed_date = getattr(entry, "published_parsed", None) or getattr(entry, "updated_parsed", None)
             if post["published"] and isinstance(parsed_date, time.struct_time):
                 try:
-                    post["published"] = datetime(*parsed_date[:6], tzinfo=timezone.utc).isoformat()
+                    post["published"] = datetime(*parsed_date[:6], tzinfo=UTC).isoformat()
                 except (TypeError, IndexError, ValueError, AttributeError):
                     post["published"] = ""
 
@@ -220,7 +220,7 @@ def fetch_subreddit_json(subreddit: str, limit: int = 25, use_pagination: bool =
                     "subreddit": subreddit,
                     "title": post_data.get("title", "No title"),
                     "url": post_data.get("url", ""),
-                    "published": datetime.fromtimestamp(post_data.get("created_utc", 0), tz=timezone.utc).isoformat(),
+                    "published": datetime.fromtimestamp(post_data.get("created_utc", 0), tz=UTC).isoformat(),
                     "score": score,
                     "upvote_ratio": upvote_ratio,
                     "num_comments": post_data.get("num_comments", 0),
@@ -294,7 +294,7 @@ def map_json_post(data: dict[str, Any], subreddit: str) -> dict[str, Any]:
       Tech Radar's community pulse reads.
     """
     created = data.get("created_utc")
-    published = datetime.fromtimestamp(created, tz=timezone.utc).isoformat() if isinstance(created, (int, float)) and not isinstance(created, bool) else ""
+    published = datetime.fromtimestamp(created, tz=UTC).isoformat() if isinstance(created, (int, float)) and not isinstance(created, bool) else ""
     author = str(data.get("author") or "").strip()
     permalink = str(data.get("permalink") or "")
     return {

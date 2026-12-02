@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -136,7 +136,7 @@ def assess_new_courses(
         dicts with provider/title/url/matched_keywords/message) and ``state``
         (per-provider label/status/count to persist in state.json).
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     first_run = not previous_catalogs
     new_matching: list[dict[str, Any]] = []
     providers: dict[str, Any] = {}
@@ -284,7 +284,7 @@ class CoursesWatcher(BaseWatcher):
         # Persist the current catalogs as the next run's snapshot. Providers that
         # were missing stay out of the snapshot so their return re-baselines.
         self.catalogs_file.write_text(json.dumps(current_catalogs, indent=2, ensure_ascii=False), encoding="utf-8")
-        new_state = {**result["state"], "first_seen": self.previous_state.get("first_seen", datetime.now(timezone.utc).isoformat())}
+        new_state = {**result["state"], "first_seen": self.previous_state.get("first_seen", datetime.now(UTC).isoformat())}
         self._save_state(new_state)
         self.previous_state = new_state
 

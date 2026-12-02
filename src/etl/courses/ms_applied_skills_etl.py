@@ -74,7 +74,7 @@ def retirement_notice(description: str | None, today: datetime.date | None = Non
         if _RETIRED_NOTICE.search(sentence):
             date = _notice_date(sentence)
             return True, date.isoformat() if date else None
-    today = today or datetime.datetime.now(datetime.timezone.utc).date()
+    today = today or datetime.datetime.now(datetime.UTC).date()
     for sentence in sentences:
         if _RETIRING_NOTICE.search(sentence):
             date = _notice_date(sentence)
@@ -151,7 +151,7 @@ class MsAppliedSkillsETL(BaseETL):
         """Transforms raw dict items into MsAppliedSkillModel objects."""
         self.logger.info("Transforming Applied Skills data...")
         transformed_data = []
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
 
         for item in data:
             try:

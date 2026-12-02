@@ -29,7 +29,7 @@ Usage:
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
@@ -634,7 +634,7 @@ def _date_epoch(value: Any) -> float | None:
         except (TypeError, ValueError):
             return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     return parsed.timestamp()
 
 
@@ -711,7 +711,7 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
 
     by_status = {s: [r for r in records if r["status"] == s] for s in ("fresh", "stale", "critical")}
     return {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "checked_at": datetime.now(UTC).isoformat(),
         # ``missing`` counts a subset of ``critical``: the sources whose file is not there at all (T-249).
         "counts": {s: len(v) for s, v in by_status.items()} | {"missing": sum(1 for r in records if r["missing"])},
         "sources": records,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import Field, field_validator
@@ -11,7 +11,7 @@ from pydantic import Field, field_validator
 from .base import AIEnhancedModel, BaseModel, TimestampedModel
 
 
-class TrendingPeriod(str, Enum):
+class TrendingPeriod(StrEnum):
     """Enum for GitHub trending periods."""
 
     DAILY = "daily"
@@ -19,7 +19,7 @@ class TrendingPeriod(str, Enum):
     MONTHLY = "monthly"
 
 
-class RepositoryLanguage(str, Enum):
+class RepositoryLanguage(StrEnum):
     """Enum for supported programming languages.
 
     This enum supports all major programming languages that GitHub tracks.

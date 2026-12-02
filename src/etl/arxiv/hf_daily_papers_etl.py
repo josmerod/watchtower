@@ -33,7 +33,7 @@ import json
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -107,7 +107,7 @@ def fetch_daily_papers() -> list[dict[str, Any]]:
                 "github_stars": paper.get("githubStars"),
                 "ai_keywords": paper.get("ai_keywords", [])[:8],
                 "num_comments": item.get("numComments", 0) or 0,
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "huggingface",
                 "content_type": "research_paper",
                 "language": "en",
@@ -395,7 +395,7 @@ def enrich_with_citations(
     openalex_fetcher = openalex_fetcher or fetch_citation_from_openalex
     doi_fetcher = doi_fetcher or fetch_citation_by_doi
     title_fetcher = title_fetcher or fetch_citation_by_title
-    now_ts = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+    now_ts = now_ts if now_ts is not None else datetime.now(UTC).timestamp()
     enriched = 0
     lookups = 0
 
@@ -431,7 +431,7 @@ def enrich_with_citations(
 
         if result is None:
             continue
-        cache[key] = {**result, "checked_at": datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat()}
+        cache[key] = {**result, "checked_at": datetime.fromtimestamp(now_ts, tz=UTC).isoformat()}
         record["citation_count"] = result["citation_count"]
         record["citation_source"] = result["citation_source"]
         record["citation_doi"] = result.get("citation_doi", "")

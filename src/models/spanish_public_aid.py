@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field, HttpUrl, computed_field, field_validator
@@ -14,7 +14,7 @@ from src.utils.datetime_utils import utc_now
 from .base import TimestampedModel
 
 
-class AidScope(str, Enum):
+class AidScope(StrEnum):
     """Geographic scope of the aid."""
 
     NATIONAL = "nacional"
@@ -24,7 +24,7 @@ class AidScope(str, Enum):
     EUROPEAN = "europea"
 
 
-class AidType(str, Enum):
+class AidType(StrEnum):
     """Type of aid."""
 
     SUBSIDY = "subvencion"
@@ -36,7 +36,7 @@ class AidType(str, Enum):
     DIRECT_PAYMENT = "pago_directo"
 
 
-class AidCategory(str, Enum):
+class AidCategory(StrEnum):
     """Category of aid."""
 
     HOUSING = "vivienda"
@@ -58,7 +58,7 @@ class AidCategory(str, Enum):
     OTHER = "otros"
 
 
-class AidStatus(str, Enum):
+class AidStatus(StrEnum):
     """Status of the aid convocation."""
 
     OPEN = "abierta"
@@ -70,7 +70,7 @@ class AidStatus(str, Enum):
     UPCOMING = "proxima"
 
 
-class BeneficiaryType(str, Enum):
+class BeneficiaryType(StrEnum):
     """Type of beneficiary."""
 
     INDIVIDUAL = "persona_fisica"
@@ -81,7 +81,7 @@ class BeneficiaryType(str, Enum):
     MIXED = "mixto"
 
 
-class PaymentType(str, Enum):
+class PaymentType(StrEnum):
     """Type of payment."""
 
     LUMP_SUM = "pago_unico"
@@ -287,14 +287,14 @@ class AidSearchFilter(TimestampedModel):
     only_active: bool = Field(default=True, description="Only show active aids")
 
 
-class AidKind(str, Enum):
+class AidKind(StrEnum):
     """What a portal publishes: a call open for applications or a granted subsidy."""
 
     CALL = "convocatoria"
     GRANT = "concesion"
 
 
-class PortalCallStatus(str, Enum):
+class PortalCallStatus(StrEnum):
     """The status the BDNS ETLs read from a call's dates; the other portals publish theirs as text.
 
     A call whose application period has not started is ``UPCOMING``: not closed, and not open for
@@ -314,7 +314,7 @@ BDNS_ATTRIBUTION = "Origen de los datos: Intervención General de la Administrac
 BDNS_LEGAL_NOTICE_URL = "https://www.infosubvenciones.es/bdnstrans/GE/es/avisolegal"
 
 
-class AidTerritory(str, Enum):
+class AidTerritory(StrEnum):
     """Territory a portal publishes for; the Ayudas tab filters by it."""
 
     BURJASSOT = "burjassot"

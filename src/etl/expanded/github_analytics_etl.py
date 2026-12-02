@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.etl.base import BaseETL
@@ -128,7 +128,7 @@ class GithubAnalyticsETL(BaseETL[dict[str, Any], GithubRepoModel]):
 
     def _fetch_github_search(self) -> list[dict[str, Any]]:
         """Fetch recently active popular repositories from GitHub Search API."""
-        pushed_after = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+        pushed_after = (datetime.now(UTC) - timedelta(days=30)).strftime("%Y-%m-%d")
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "WatchtowerBot/1.0 (GitHub analytics monitor)",

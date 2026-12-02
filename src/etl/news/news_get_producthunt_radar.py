@@ -21,7 +21,7 @@ Output:
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -74,7 +74,7 @@ def fetch_producthunt() -> list[dict[str, Any]]:
                 "author": author,
                 "categories": [t.get("term", "") for t in getattr(entry, "tags", [])],
                 "guid": entry.get("id", ""),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "product_hunt",
                 "content_type": "product_launch",
                 "language": "en",

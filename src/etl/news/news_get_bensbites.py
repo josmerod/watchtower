@@ -20,7 +20,7 @@ script exits with 1, the cycle lists it, and the previous file stays where it wa
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -72,7 +72,7 @@ def _published_iso(entry: Any) -> str:
     if not isinstance(parsed, time.struct_time):
         return ""
     try:
-        return datetime(*parsed[:6], tzinfo=timezone.utc).isoformat()
+        return datetime(*parsed[:6], tzinfo=UTC).isoformat()
     except (TypeError, IndexError, ValueError):  # a struct_time feedparser built from a date it did not validate
         return ""
 
@@ -108,7 +108,7 @@ def process_entries(entries: list[Any]) -> list[dict[str, Any]]:
                 "metadata": {
                     "api_source": "bensbites_rss",
                     "author": getattr(entry, "author", ""),
-                    "processed_at": datetime.now(timezone.utc).isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                 },
             }
         )

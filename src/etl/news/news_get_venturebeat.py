@@ -14,7 +14,7 @@ Output:
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -144,7 +144,7 @@ def fetch_venturebeat_feeds() -> list[dict[str, Any]]:
                 "author": author,
                 "categories": categories,
                 "guid": entry.get("id", entry.get("guid", "")),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "venturebeat",
                 "content_type": "business_tech_news",
                 "language": "en",

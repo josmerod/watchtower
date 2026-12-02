@@ -3,7 +3,7 @@
 """Fetch trending games from itch.io and save to JSON and CSV."""
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, cast
 
 import pandas as pd
@@ -64,7 +64,7 @@ def get_itchio_trending() -> None:
         return
 
     trending_list = []
-    fetched_at = datetime.now(timezone.utc).isoformat()
+    fetched_at = datetime.now(UTC).isoformat()
 
     for item in game_items[:20]:  # Limit to top 20 games
         try:

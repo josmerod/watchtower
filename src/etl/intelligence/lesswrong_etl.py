@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -108,7 +108,7 @@ def fetch_lesswrong() -> list[dict[str, Any]]:
                 "summary": plain_excerpt(post.get("htmlBody"), 2000),  # plain text, cut for file size
                 "author": author,
                 "guid": post.get("_id", link),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "content_type": "article",
                 "language": "en",
                 # Rich metadata

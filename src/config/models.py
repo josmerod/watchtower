@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
 
-class LogLevel(str, Enum):
+class LogLevel(StrEnum):
     """Logging levels."""
 
     DEBUG = "DEBUG"
@@ -17,7 +17,7 @@ class LogLevel(str, Enum):
     CRITICAL = "CRITICAL"
 
 
-class Environment(str, Enum):
+class Environment(StrEnum):
     """Application environments."""
 
     DEVELOPMENT = "development"
@@ -26,7 +26,7 @@ class Environment(str, Enum):
     PRODUCTION = "production"
 
 
-class LLMProvider(str, Enum):
+class LLMProvider(StrEnum):
     """Supported LLM providers."""
 
     OPENAI = "openai"

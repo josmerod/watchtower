@@ -10,7 +10,7 @@ with the ``date``, ``platform``, ``price`` and ``currency`` of one reading.
 from __future__ import annotations
 
 import re
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import Field, field_validator, model_validator
@@ -22,7 +22,7 @@ CONDITIONS = ("new", "used", "either")  # what a product's entry accepts as ``co
 _ID_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,63}")  # a letter first: a slug of digits and hyphens would look like a date to the retention
 
 
-class Condition(str, Enum):
+class Condition(StrEnum):
     """Whether a new offer, a used one or either counts for a product."""
 
     NEW = "new"

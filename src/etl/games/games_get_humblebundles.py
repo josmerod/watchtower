@@ -13,7 +13,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -77,7 +77,7 @@ def _iso_utc(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
+        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).astimezone(UTC).isoformat()
     except ValueError:
         return None
 
@@ -407,7 +407,7 @@ class HumbleBundleScraper:
                 {
                     "title": "Humble Bundle Scraping Failed",
                     "link": "https://www.humblebundle.com/",
-                    "end_date": datetime.now(timezone.utc).isoformat(),
+                    "end_date": datetime.now(UTC).isoformat(),
                     "price": "Unknown",
                     "games": ["Scraping Failed - Check https://www.humblebundle.com/ directly"],
                     "type": "error",
@@ -714,7 +714,7 @@ class HumbleBundleScraper:
                         if isinstance(date_val, int) or (isinstance(date_val, str) and date_val.isdigit()):
                             # Unix timestamp
                             end_ts = int(date_val)
-                            end_date = datetime.fromtimestamp(end_ts, tz=timezone.utc).isoformat()
+                            end_date = datetime.fromtimestamp(end_ts, tz=UTC).isoformat()
                         elif isinstance(date_val, str):
                             # ISO format string
                             end_date = datetime.fromisoformat(date_val).isoformat()
@@ -838,7 +838,7 @@ def get_humblebundle_data() -> list[dict[str, Any]]:
             {
                 "title": "Humble Bundle Scraping Failed",
                 "link": "https://www.humblebundle.com/",
-                "end_date": datetime.now(timezone.utc).isoformat(),
+                "end_date": datetime.now(UTC).isoformat(),
                 "price": "Unknown",
                 "games": ["Scraping Failed - Check https://www.humblebundle.com/ directly"],
                 "type": "error",

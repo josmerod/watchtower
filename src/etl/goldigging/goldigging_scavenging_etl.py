@@ -1,7 +1,7 @@
 import json
 import os
 import re
-from datetime import timezone
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -74,9 +74,9 @@ def parse_published(date_str: str) -> str:
     try:
         dt = date_parser.parse(date_str)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         else:
-            dt = dt.astimezone(timezone.utc)
+            dt = dt.astimezone(UTC)
         return dt.isoformat()
     except (ValueError, TypeError, OverflowError):
         return date_str  # Fallback to raw string

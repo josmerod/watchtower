@@ -13,7 +13,7 @@ and is told by how it starts.
 import json
 import re
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 import pandas as pd
@@ -50,7 +50,7 @@ def publication_window(today: date | None = None, days: int = DEFAULT_WINDOW_DAY
     It used to be a fixed pair of dates that expired, after which every run
     read the same old page.
     """
-    end = today or datetime.now(timezone.utc).date()
+    end = today or datetime.now(UTC).date()
     return end - timedelta(days=max(1, days) - 1), end
 
 
@@ -67,7 +67,7 @@ def parse_release_date(text: str) -> datetime | None:
         return None
     day, month, year = (int(part) for part in match.groups())
     try:
-        return datetime(2000 + year, month, day, tzinfo=timezone.utc)
+        return datetime(2000 + year, month, day, tzinfo=UTC)
     except ValueError:  # 31-02-26
         return None
 

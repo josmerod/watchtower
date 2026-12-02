@@ -27,7 +27,7 @@ import json
 import os
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html import unescape
 from pathlib import Path
 from typing import Any
@@ -78,7 +78,7 @@ _ENTITY = re.compile(r"&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);")
 
 def _utc_now() -> datetime:
     """Now in UTC as a naive datetime, the form the records keep their dates in."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def _linked_url(url: str) -> str:
@@ -128,7 +128,7 @@ def _utc(moment: Any) -> datetime | None:
     """A ``struct_time`` in UTC as a datetime that says so."""
     if not moment:
         return None
-    return datetime.fromtimestamp(calendar.timegm(moment), tz=timezone.utc)
+    return datetime.fromtimestamp(calendar.timegm(moment), tz=UTC)
 
 
 def _parse_datetime(value: Any) -> datetime | None:
@@ -146,7 +146,7 @@ def _parse_datetime(value: Any) -> datetime | None:
 def _naive_utc_text(value: Any) -> datetime | None:
     """The date as a naive datetime, for comparing records: one with a zone is taken to UTC, one without is kept as it comes."""
     moment = _parse_datetime(value)
-    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment and moment.tzinfo else moment
+    return moment.astimezone(UTC).replace(tzinfo=None) if moment and moment.tzinfo else moment
 
 
 def _site_clock(value: Any) -> datetime | None:
@@ -154,7 +154,7 @@ def _site_clock(value: Any) -> datetime | None:
     moment = _parse_datetime(value)
     if moment is None:
         return None
-    return (moment if moment.tzinfo else moment.replace(tzinfo=SITE_ZONE)).astimezone(timezone.utc)
+    return (moment if moment.tzinfo else moment.replace(tzinfo=SITE_ZONE)).astimezone(UTC)
 
 
 def _decoded_once(value: Any) -> Any:
@@ -313,9 +313,9 @@ def _sort_key(item: OpenSourceProjectItem) -> datetime:
     """The date a record sorts by, in UTC. One written without a zone is on the site's clock (every record before T-204)."""
     if not item.published_at:
         created = item.created_at
-        return (created if created.tzinfo else created.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+        return (created if created.tzinfo else created.replace(tzinfo=UTC)).astimezone(UTC)
     published = item.published_at
-    return (published if published.tzinfo else published.replace(tzinfo=SITE_ZONE)).astimezone(timezone.utc)
+    return (published if published.tzinfo else published.replace(tzinfo=SITE_ZONE)).astimezone(UTC)
 
 
 def _write_atomically(path: Path, text: str) -> None:

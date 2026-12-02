@@ -1,7 +1,7 @@
 import os
 import re  # For parsing prices
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import dash
@@ -1047,7 +1047,7 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
     table = dbc.Table(
         [
             html.Thead(html.Tr([html.Th(heading, className="text-nowrap") for _column, heading in columns])),
-            html.Tbody([html.Tr([_tracker_cell(row, column) for column, _heading in columns]) for row in rows.head(TRACKER_ROWS).to_dict("records")]),
+            html.Tbody([html.Tr([_tracker_cell(row, column) for column, _heading in columns]) for row in cast("list[dict[str, Any]]", rows.head(TRACKER_ROWS).to_dict("records"))]),  # a CSV's columns are str
         ],
         bordered=True,
         hover=True,

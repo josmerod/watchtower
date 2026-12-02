@@ -19,7 +19,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -119,7 +119,7 @@ class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
             the tab lists the cinemas in this order whatever the first day each of them has something on.
         """
         previous = self._previous_sessions()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         rank = {result.cinema: index for index, (_, _, result) in enumerate(self.listing_results)}
 
         sessions: list[CinemaSession] = []
@@ -149,7 +149,7 @@ class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
         records = [session.model_dump(mode="json") for session in data]
         _write_json(self.output_file, records)
         status = {
-            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "reference_day": today().isoformat(),
             "sessions": len(records),
             "listings": [

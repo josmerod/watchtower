@@ -27,7 +27,7 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -705,13 +705,13 @@ def _utc_moment(stamp: str | None) -> datetime | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
 
 
 def _as_utc(now: datetime) -> datetime:
     """A clock reading in UTC; a naive one is taken as UTC, the clock the state is kept on."""
-    return (now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    return (now if now.tzinfo is not None else now.replace(tzinfo=UTC)).astimezone(UTC)
 
 
 def theme_is_due(theme: str, state: dict[str, str], now: datetime) -> bool:
@@ -753,7 +753,7 @@ def run_order(themes: list[str], state: dict[str, str]) -> list[str]:
     Returns:
         ``themes`` in the order to fetch them.
     """
-    never = datetime.min.replace(tzinfo=timezone.utc)
+    never = datetime.min.replace(tzinfo=UTC)
     waiting = sorted((theme for theme in themes if not channel_topics.is_main_theme(theme)), key=lambda theme: _utc_moment(state.get(theme)) or never)
     return [theme for theme in themes if channel_topics.is_main_theme(theme)] + waiting
 
@@ -800,7 +800,7 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
             if topic not in CHANNEL_TOPICS:
                 logger.warning(f"Tema no reconocido: {topic}")
                 continue
-            if not force and not theme_is_due(topic, state, datetime.now(timezone.utc)):
+            if not force and not theme_is_due(topic, state, datetime.now(UTC)):
                 skipped += 1
                 logger.info(f"Tema {topic}: descargado por última vez el {state[topic]} UTC, al día, se omite")
                 continue
@@ -815,7 +815,7 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
             if not complete:
                 logger.warning(f"Tema {topic}: la descarga no está completa, no se anota y el tema se repite en el próximo ciclo")
                 continue
-            state = record_fetch(state, topic, datetime.now(timezone.utc))
+            state = record_fetch(state, topic, datetime.now(UTC))
             complete_count += 1
             # Written after each theme, not at the end: a theme fetched is a theme kept for the day even if the
             # budget or a crash ends the run before the next one.

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from playwright.sync_api import sync_playwright
@@ -89,7 +89,7 @@ def fetch_replicate_explore(max_items: int = 100) -> list[dict[str, Any]]:
                             "url": f"https://replicate.com/{norm}",
                             "platform": "replicate",
                             "content_type": "model",
-                            "fetched_at": datetime.now(timezone.utc).isoformat(),
+                            "fetched_at": datetime.now(UTC).isoformat(),
                         }
                     )
                     if len(items) >= max_items:

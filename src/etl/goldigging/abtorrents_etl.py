@@ -30,7 +30,7 @@ import os
 import re
 import sys
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -138,7 +138,7 @@ def _published(entry: Any) -> str:
     """The date of an entry as ISO 8601 in UTC; the raw text when the date of the feed could not be read."""
     moment = entry.get("published_parsed") or entry.get("updated_parsed")
     if moment:
-        return datetime(moment.tm_year, moment.tm_mon, moment.tm_mday, moment.tm_hour, moment.tm_min, moment.tm_sec, tzinfo=timezone.utc).isoformat()
+        return datetime(moment.tm_year, moment.tm_mon, moment.tm_mday, moment.tm_hour, moment.tm_min, moment.tm_sec, tzinfo=UTC).isoformat()
     return str(entry.get("published") or entry.get("updated") or "")
 
 

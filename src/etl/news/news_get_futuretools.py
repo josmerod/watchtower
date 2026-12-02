@@ -41,7 +41,7 @@ import json
 import os
 import re
 import time
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -112,7 +112,7 @@ def _day(value: str) -> date | None:
 
 def _published_iso(day: date | None) -> str:
     """A date as ISO 8601 at 00:00 UTC, zone written out; empty without a date."""
-    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).isoformat() if day else ""
+    return datetime(day.year, day.month, day.day, tzinfo=UTC).isoformat() if day else ""
 
 
 def _article_link(href: str) -> str:
@@ -209,8 +209,8 @@ def parse_news_page(html: str, *, now: datetime | None = None) -> list[dict[str,
             page, a bot check), when no heading has a card under it, or when no
             card yields an entry.
     """
-    moment = now or datetime.now(timezone.utc)
-    fetched_at = (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).isoformat()
+    moment = now or datetime.now(UTC)
+    fetched_at = (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).isoformat()
     soup = BeautifulSoup(html, "html.parser")
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -292,7 +292,7 @@ def fetch_news_pages() -> list[dict[str, Any]]:
             retries, was refused, or is not the list. Nothing is returned then:
             a run is whole or fails.
     """
-    moment = datetime.now(timezone.utc)
+    moment = datetime.now(UTC)
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
     for page in range(1, PAGES_TO_READ + 1):

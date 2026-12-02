@@ -30,7 +30,7 @@ import json
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -80,7 +80,7 @@ def _published_iso(entry: Any) -> str:
     parsed = entry.get("published_parsed") or entry.get("updated_parsed")
     if not parsed:
         return ""
-    return datetime(*parsed[:6]).replace(tzinfo=timezone.utc).isoformat()  # feedparser hands the instant over in UTC
+    return datetime(*parsed[:6]).replace(tzinfo=UTC).isoformat()  # feedparser hands the instant over in UTC
 
 
 def parse_tag_feed(feed_body: bytes, feed_url: str) -> list[dict[str, Any]]:
@@ -210,8 +210,8 @@ def process_medium_articles(articles: list[dict[str, Any]], *, now: datetime | N
         Processed article dictionaries.
     """
     logger.info(f"Processing {len(articles)} Medium articles")
-    moment = now or datetime.now(timezone.utc)
-    processed_at = (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).isoformat()
+    moment = now or datetime.now(UTC)
+    processed_at = (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).isoformat()
     processed_articles = []
     for article in articles:
         # The feed's summary is HTML around the cover image and a "Continue reading" link: the snippet alone, as plain text, cut like the RSS feeds (T-190)

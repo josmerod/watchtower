@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 from pydantic import ValidationError
@@ -26,7 +26,7 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
             df = pd.read_csv(self.csv_url)
             # Create a list of dicts. Fill na with empty string or None.
             df = df.where(pd.notna(df), None)
-            records = df.to_dict(orient="records")
+            records = cast("list[dict[str, Any]]", df.to_dict(orient="records"))  # a CSV's columns are str
             self.logger.info(f"Extracted {len(records)} records.")
             return records
         except Exception as e:

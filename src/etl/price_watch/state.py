@@ -8,7 +8,7 @@ last reading is of another UTC day — the first run after a deploy reads everyt
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,7 @@ def check_key(product_id: str, platform: str) -> str:
 
 
 def _utc(moment: datetime) -> datetime:
-    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 def _parse(stamp: Any) -> datetime | None:
@@ -45,8 +45,8 @@ def is_due(platform: str, last: Any, now: datetime) -> bool:
 
 def record(state: dict[str, Any], product_id: str, platform: str, now: datetime) -> dict[str, Any]:
     """A new state with the reading of ``product_id`` on ``platform`` stamped at ``now``; ``state`` is not changed."""
-    moment = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
-    return {**state, check_key(product_id, platform): moment.astimezone(timezone.utc).isoformat()}
+    moment = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
+    return {**state, check_key(product_id, platform): moment.astimezone(UTC).isoformat()}
 
 
 def read_state(path: Path) -> dict[str, str]:

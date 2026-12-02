@@ -32,7 +32,7 @@ import json
 import os
 import shutil
 import time
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 import requests
@@ -93,7 +93,7 @@ def _fetch_product(product: str) -> dict[str, Any]:
 
 def _today() -> date:
     """Return today's UTC date (EOL dates are dates, not datetimes)."""
-    return datetime.now(timezone.utc).date()
+    return datetime.now(UTC).date()
 
 
 def _parse_date(value: Any) -> date | None:
@@ -291,7 +291,7 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
     ensure_directories([output_dir])
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     envelope = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "source": "endoflife.date",
         "products": products,
     }
@@ -303,7 +303,7 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
     latest_file = os.path.join(output_dir, "eol_latest.json")
     shutil.copy2(snapshot_file, latest_file)
 
-    end_time = datetime.now(timezone.utc)
+    end_time = datetime.now(UTC)
     started = start_time or end_time
     run_summary = {
         "etl_name": "stack_eol",
@@ -332,7 +332,7 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
 def main() -> None:
     """Run the mi-stack EOL cycles ETL."""
     logger.info("Starting mi-stack EOL cycles ETL")
-    start_time = datetime.now(timezone.utc)
+    start_time = datetime.now(UTC)
     try:
         products, stats = fetch_stack_eol()
         if save_stack_eol(products, stats, start_time=start_time):

@@ -1,4 +1,5 @@
 import json
+from datetime import UTC
 
 import feedparser
 
@@ -29,16 +30,16 @@ class MicrosiervosETL(SimpleETL):
 
     def parse_date(self, date_str: str) -> str:
         """Parses date string to ISO format."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         try:
             # Common RSS formats
             dt = datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %z")
-            return dt.astimezone(timezone.utc).isoformat()
+            return dt.astimezone(UTC).isoformat()
         except ValueError:
             try:
                 dt = datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %Z")
-                return dt.replace(tzinfo=timezone.utc).isoformat()
+                return dt.replace(tzinfo=UTC).isoformat()
             except ValueError:
                 return date_str
 

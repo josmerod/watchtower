@@ -44,7 +44,7 @@ import math
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -404,7 +404,7 @@ def save_stack_advisories(services: list[dict[str, Any]]) -> bool:
         logger.warning("Every OSV service query failed — keeping previous latest file")
         return False
     payload = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "services": services,
         "total_advisories": total_advisories(services),
     }

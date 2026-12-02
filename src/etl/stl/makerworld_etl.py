@@ -47,7 +47,7 @@ Output:
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -316,7 +316,7 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
         in place.
     """
     folder = Path(output_dir) if output_dir is not None else common.data_folder()
-    snapshot_at = now or datetime.now(timezone.utc)
+    snapshot_at = now or datetime.now(UTC)
     # Every previous file is read before the first one is rewritten: a model that leaves one listing for the other in
     # this run keeps the sighting of the file that is about to go.
     stamps = common.load_first_seen([latest_path(folder, name) for name in listings])

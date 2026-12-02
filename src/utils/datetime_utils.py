@@ -1,6 +1,6 @@
 """Time helpers. One today: the UTC wall clock, naive, as the data files have always carried it."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def utc_now() -> datetime:
@@ -14,4 +14,4 @@ def utc_now() -> datetime:
 
     Use it wherever a value must stay naive. Where a whole path is aware, use ``datetime.now(timezone.utc)`` directly.
     """
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)

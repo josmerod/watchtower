@@ -26,7 +26,7 @@ import os
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +121,7 @@ def datetime_or_none(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def float_or_none(value: Any) -> float | None:
@@ -258,7 +258,7 @@ def run_rankings(rankings: tuple[Ranking, ...], *, source: str, now: datetime | 
         previous file was left in place.
     """
     folder = data_dir(output_dir)
-    snapshot_at = now or datetime.now(timezone.utc)
+    snapshot_at = now or datetime.now(UTC)
     # Every previous file is read before the first one is rewritten: an item that leaves one ranking for another in
     # this run keeps the sighting of the file that is about to go.
     stamps = load_first_seen(latest_path(folder, ranking.stem) for ranking in rankings)

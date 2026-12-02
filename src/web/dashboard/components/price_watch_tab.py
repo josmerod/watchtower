@@ -18,7 +18,7 @@ request that came through the public hostname.
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -184,7 +184,7 @@ def read_moment(stamp: Any) -> datetime | None:
         moment = datetime.fromisoformat(str(stamp))
     except (TypeError, ValueError):
         return None
-    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
 
 
 def footer_text(snapshot: dict[str, Any] | None, products: list[dict[str, Any]]) -> str:

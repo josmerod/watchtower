@@ -341,8 +341,9 @@ def _amount_cell(record: dict[str, Any]) -> Any:
 
 
 def _territory_cell(record: dict[str, Any]) -> dbc.Badge:
+    territory = record.get("territory")
     try:
-        label = AidTerritory(record.get("territory")).label
+        label = AidTerritory(territory).label if isinstance(territory, str) else "—"
     except ValueError:
         label = "—"
     return dbc.Badge(label, color="secondary", pill=True, className="px-2 py-1 small")

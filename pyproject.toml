@@ -131,7 +131,8 @@ dev = [
 # excluded "src" and "*.py", which silently disabled linting of all source.
 [tool.ruff]
 line-length = 210
-target-version = "py310"
+# The floor of requires-python: 3.11 in CI and production. With a lower target the two tools do not say what 3.11 makes obsolete (T-304).
+target-version = "py311"
 exclude = [
     ".bzr",
     ".direnv",
@@ -214,7 +215,8 @@ quote-style = "double"
 indent-style = "space"
 
 [tool.mypy]
-python_version = "3.10"
+# The floor of requires-python, the same as ruff's target-version (T-304).
+python_version = "3.11"
 warn_return_any = false
 warn_unused_configs = true
 disallow_untyped_defs = false

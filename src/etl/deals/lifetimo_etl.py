@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -81,7 +81,7 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                     try:
                         # Common format on Lifetimo seems to be DD/MM/YYYY
                         day, month, year = item["date_str"].split("/")
-                        published_at = datetime(int(year), int(month), int(day), tzinfo=timezone.utc)
+                        published_at = datetime(int(year), int(month), int(day), tzinfo=UTC)
                     except:
                         pass
 
@@ -92,7 +92,7 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                     description=item["description"],
                     categories=item["categories"],
                     published_at=published_at,
-                    last_checked_at=datetime.now(timezone.utc),
+                    last_checked_at=datetime.now(UTC),
                     source="lifetimo",
                 )
                 deal_dict = deal.model_dump()

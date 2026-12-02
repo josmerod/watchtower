@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 
@@ -13,7 +13,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class FeedType(str, Enum):
+class FeedType(StrEnum):
     """Feed type enumeration."""
 
     RSS = "rss"
@@ -23,7 +23,7 @@ class FeedType(str, Enum):
     API = "api"
 
 
-class ArticleStatus(str, Enum):
+class ArticleStatus(StrEnum):
     """Article status enumeration."""
 
     DRAFT = "draft"
@@ -32,7 +32,7 @@ class ArticleStatus(str, Enum):
     DELETED = "deleted"
 
 
-class ContentLanguage(str, Enum):
+class ContentLanguage(StrEnum):
     """Content language enumeration."""
 
     EN = "en"

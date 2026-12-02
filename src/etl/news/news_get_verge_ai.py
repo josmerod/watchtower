@@ -14,7 +14,7 @@ Output:
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -67,7 +67,7 @@ def fetch_verge_ai() -> list[dict[str, Any]]:
                 "author": authors,
                 "categories": [t.get("term", "") for t in getattr(entry, "tags", [])],
                 "guid": entry.get("id", ""),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "theverge",
                 "content_type": "news_article",
                 "language": "en",

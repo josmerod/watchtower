@@ -23,7 +23,7 @@ tab's one callback; the files are still read on each render and on each change.
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -117,13 +117,13 @@ def _parse_date(raw: str) -> datetime | None:
     except ValueError:
         return None
     # KEV dateAdded is date-only → naive; make it comparable with UTC "now"
-    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
 
 
 def _render_summary_cards(entries: list[dict[str, Any]]) -> dbc.Row:
     """Top-row cards: KEV shown, KEV last 7 days, ransomware-linked, news count."""
     kev = [e for e in entries if e.get("source") == "cisa_kev"]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     week_ago = now - timedelta(days=7)
     recent = [e for e in kev if (d := _parse_date(e.get("published", ""))) and d >= week_ago]
     ransomware = [e for e in kev if e.get("ransomware_use") == "Known"]
@@ -321,7 +321,7 @@ _RANK_OF_CHOICE = {choice: len(SEVERITY_LEVELS) - index for index, (choice, _, _
 _RANK_OF_NVD_LABEL = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1}
 _LABEL_OF_RANK = {**{_RANK_OF_CHOICE[choice]: label for choice, label, _ in SEVERITY_LEVELS}, 0: UNRATED_LABEL}
 _COLOR_OF_RANK = {**{_RANK_OF_CHOICE[choice]: color for choice, _, color in SEVERITY_LEVELS}, 0: UNRATED_COLOR}
-_NO_DATE = datetime.min.replace(tzinfo=timezone.utc)
+_NO_DATE = datetime.min.replace(tzinfo=UTC)
 
 
 def _load_cves() -> list[dict[str, Any]]:
