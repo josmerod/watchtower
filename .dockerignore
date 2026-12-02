@@ -2,8 +2,9 @@
 # holds: the INCLUDE_PATHS of deployment/deploy.py, without bytecode or tool
 # caches. So everything is left out first and only what the container runs
 # comes back. What is not re-included here never reaches the image: not data/,
-# logs/, docs/, scripts/, .git, the agent tooling (.agents, .zcode, .claude,
-# .cursor, .gemini, .playwright-mcp, .bmad) nor any other file of the tree.
+# logs/, docs/, scripts/, Tests/ (the image installs no pytest), .git, the
+# agent tooling (.agents, .zcode, .claude, .cursor, .gemini, .playwright-mcp,
+# .bmad) nor any other file of the tree.
 #
 # Docker matches these lines from the root of the context: `*` covers one path
 # segment, `**/` any depth, and the last line that matches a path wins. The
@@ -14,7 +15,6 @@
 !src
 !deployment
 !config
-!Tests
 !pyproject.toml
 !uv.lock
 !run_all_etl.sh

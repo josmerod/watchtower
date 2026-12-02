@@ -21,6 +21,31 @@ from sklearn.preprocessing import Normalizer
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
+# What the classifier tokenizes with, by the names NLTK 3.10 serves: ``word_tokenize`` reads ``punkt_tab``,
+# ``pos_tag`` the English perceptron tagger, ``extract_keywords`` the stopword list. The legacy ``punkt`` and
+# ``averaged_perceptron_tagger`` are pickle packages NLTK retired, so asking for them fails every time;
+# ``wordnet`` was listed here and never read. ``deployment/Dockerfile`` bakes exactly these into the image,
+# and a test keeps the two lists equal (T-301).
+NLTK_RESOURCES: tuple[tuple[str, str], ...] = (
+    ("stopwords", "corpora/stopwords"),
+    ("punkt_tab", "tokenizers/punkt_tab"),
+    ("averaged_perceptron_tagger_eng", "taggers/averaged_perceptron_tagger_eng"),
+)
+
+# The resources this process already looked for: one lookup, and so at most one request to the index, per resource.
+_LOOKED_FOR: set[str] = set()
+
+
+def _nltk_has(resource_path: str) -> bool:
+    """Whether NLTK finds the resource, as the folder its downloader unpacks or as the zip it keeps next to it."""
+    for candidate in (resource_path, f"{resource_path}.zip"):
+        try:
+            nltk.data.find(candidate)
+        except LookupError:
+            continue
+        return True
+    return False
+
 
 class NLPContentClassifier:
     """NLP-based classifier for text content.
@@ -55,26 +80,24 @@ class NLPContentClassifier:
         self.top_keywords_per_cluster: dict[int, list[str]] = {}
 
     def _download_nltk_resources(self):
-        """Download necessary NLTK resources."""
-        resources = [
-            ("punkt", "tokenizers/punkt"),
-            ("stopwords", "corpora/stopwords"),
-            ("wordnet", "corpora/wordnet"),
-            ("averaged_perceptron_tagger", "taggers/averaged_perceptron_tagger"),
-            (
-                "averaged_perceptron_tagger_eng",
-                "taggers/averaged_perceptron_tagger_eng",
-            ),  # Added specifically
-            ("punkt_tab", "tokenizers/punkt_tab"),
-        ]
+        """Make sure the NLTK data the classifier tokenizes with is there, downloading what is not.
 
-        for resource_name, resource_path in resources:
+        A resource is looked for once per process, at most (``_LOOKED_FOR``): until T-301 the lookup asked for a path
+        that never matched what NLTK installs, and every ``ArxivETL()`` asked the index again. In the image the data is
+        baked in (``deployment/Dockerfile``), so this finds everything and downloads nothing.
+        """
+        for resource_name, resource_path in NLTK_RESOURCES:
+            if resource_name in _LOOKED_FOR:
+                continue
+            _LOOKED_FOR.add(resource_name)
+            if _nltk_has(resource_path):
+                continue
+            self.logger.info(f"Downloading NLTK resource: {resource_name}")
             try:
-                # nltk.data.find checks various paths for the resource
-                nltk.data.find(resource_path)
-            except LookupError:
-                self.logger.info(f"Downloading NLTK resource: {resource_name}")
-                nltk.download(resource_name, quiet=True)
+                if not nltk.download(resource_name, quiet=True):
+                    self.logger.warning(f"NLTK did not serve {resource_name}: keyword extraction will fail until it is installed (the image bakes it in, T-301)")
+            except Exception as error:  # the index is a third party: being unreachable is an ordinary case offline
+                self.logger.warning(f"Could not ask NLTK for {resource_name} ({error!s}): keyword extraction will fail until it is installed (the image bakes it in, T-301)")
 
     def extract_keywords(self, text: str, top_n: int = 10) -> list[str]:
         """Extract most important keywords from text.

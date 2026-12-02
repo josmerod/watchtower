@@ -122,7 +122,7 @@ Each model lives in `src/config/models.py`. "Nothing yet" in the last column mea
 
 | Field | Default | Range | Read by |
 | :--- | :--- | :--- | :--- |
-| `user_agent` | `"Watchtower/1.0 (+https://github.com/watchtower)"` | | nothing yet |
+| `user_agent` | `"Watchtower/1.0 (+https://github.com/josmerod/watchtower)"` | | nothing yet |
 | `timeout` | `30` | 5 to 300 seconds | nothing yet |
 | `max_retries` | `3` | 0 to 10 | nothing yet |
 | `retry_delay` | `5` | 1 to 60 seconds | nothing yet |

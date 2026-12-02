@@ -1,54 +1,39 @@
-"""The warning filters of ``pyproject.toml`` silence what they mean to silence, and the reason of the odd line is on record (T-263)."""
+"""The HTTP client of ``starlette.testclient`` is ``httpx2``, on purpose (T-263, T-325).
 
-import builtins
-import re
+Without it Starlette falls back to ``httpx`` (the one ``openai`` brings) and warns on import with a ``UserWarning``,
+which the two ``ignore::DeprecationWarning`` lines of ``pyproject.toml`` do not cover. Until T-325 the warning was
+filtered and this file proved the filter matched; now the dev group names the package and the filter is gone.
+"""
+
 import tomllib
-import warnings
 from pathlib import Path
 
-from starlette.exceptions import StarletteDeprecationWarning
+import starlette.testclient as testclient_module
 
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
-# What starlette.testclient says when httpx2 is missing and it falls back to httpx: the same text from 1.2.0 to 1.10.0.
 MESSAGE = "Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead."
 
 
-def filters_of_pyproject() -> list[str]:
-    """The ``filterwarnings`` lines of the pytest section, as written."""
+def _pyproject() -> dict:
     with PYPROJECT.open("rb") as handle:
-        return tomllib.load(handle)["tool"]["pytest"]["ini_options"]["filterwarnings"]
+        return tomllib.load(handle)
 
 
-def seen_under(specifications: list[str]) -> list[str]:
-    """The messages of the warnings that one record of ``MESSAGE`` raises once ``specifications`` are applied.
-
-    As pytest does it: everything shown, then the lines of the file in their order, each one taking precedence over the
-    ones before it. A line is ``action:message:category:module:line``; the file uses the two-field and the three-field
-    forms with a builtin category, the message taken literally.
-    """
-    with warnings.catch_warnings(record=True) as seen:
-        warnings.simplefilter("always")
-        for specification in specifications:
-            action, message, category = (specification.split(":") + ["", "", ""])[:3]
-            warnings.filterwarnings(action, re.escape(message), getattr(builtins, category, Warning))
-        warnings.warn(MESSAGE, StarletteDeprecationWarning, stacklevel=2)
-    return [str(record.message) for record in seen]
+def test_httpx2_is_a_dev_dependency():
+    """It is a test-only client: the group, never the runtime dependencies the image installs."""
+    groups = _pyproject()["dependency-groups"]
+    assert any(name.startswith("httpx2") for name in groups["dev"])
+    runtime = _pyproject()["project"]["dependencies"]
+    assert not any(name.startswith("httpx2") for name in runtime)
 
 
-def test_the_warning_is_not_a_deprecation_warning():
-    """Why it got through ``ignore::DeprecationWarning``: ``StarletteDeprecationWarning`` inherits from ``UserWarning``.
-
-    The moment it fires has nothing to do with it: a filter matches on category, whenever the warning comes.
-    """
-    assert issubclass(StarletteDeprecationWarning, UserWarning)
-    assert not issubclass(StarletteDeprecationWarning, DeprecationWarning)
-    assert seen_under(["ignore::DeprecationWarning", "ignore::PendingDeprecationWarning"]) == [MESSAGE]
+def test_the_testclient_runs_on_httpx2():
+    """What Starlette imported in this process: the module it names ``httpx`` is the new client, not the old one."""
+    assert testclient_module.httpx.__name__ == "httpx2"
 
 
-def test_the_filters_of_pyproject_silence_it():
-    """The line is live: it matches the message starlette emits today.
-
-    An upgrade that changes the message fails this, and the line is then updated or dropped, the day ``httpx2`` is in
-    the dev dependencies.
-    """
-    assert seen_under(filters_of_pyproject()) == []
+def test_the_warning_is_no_longer_filtered():
+    """The line that silenced the fallback is gone: should Starlette fall back again, every test run says so."""
+    filters = _pyproject()["tool"]["pytest"]["ini_options"]["filterwarnings"]
+    assert not [line for line in filters if "httpx2" in line], filters
+    assert MESSAGE not in "\n".join(filters)

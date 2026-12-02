@@ -39,26 +39,22 @@ project root and add keys only for the sources you opt into. Settings are read
 from the environment as `WATCHTOWER_<COMPONENT>__<SETTING>` (`src/config/settings.py`); the defaults shown here are the ones the code already uses:
 
 ```bash
-# Core
-WATCHTOWER_ENVIRONMENT=production
-WATCHTOWER_DEBUG=false
-
 # Logging
 WATCHTOWER_LOGGING__LEVEL=INFO
 WATCHTOWER_LOGGING__FILE_ENABLED=true
 WATCHTOWER_LOGGING__CONSOLE_ENABLED=true
 
 # ETL
-WATCHTOWER_ETL__MAX_WORKERS=4
 WATCHTOWER_ETL__CLEANUP_OLD_DATA_DAYS=90
 
 # Dashboard port
 WATCHTOWER_DASHBOARD_PORT=7780
-
-# Scraping
-WATCHTOWER_SCRAPING__TIMEOUT=30
-WATCHTOWER_SCRAPING__MAX_RETRIES=3
 ```
+
+Only names something reads are listed (T-312). The rest of `Settings` — the
+environment, the debug flag, the ETL worker count, the scraping limits — is in
+`docs/technical/CONFIGURATION_GUIDE.md`, each field with what reads it, which
+for those is nothing yet: setting them changes nothing.
 
 ## Production Deployment
 
@@ -88,13 +84,13 @@ uv run --with paramiko python deployment/deploy.py
 
 `deployment/deploy.py` does the following, in this order:
 
-1. **Archive**: packs the working tree, limited to the paths in its `INCLUDE_PATHS` list (`src`, `deployment`, `config`, `Tests`, `pyproject.toml`, `uv.lock`, `run_all_etl.sh`, `run_watchtower_dashboard.py`, `run_all_etl_orchestrator.py`, `run_backup.py`, `README.md`, `GEMINI.md` and `changelog.json`) and without bytecode or tool caches. The archive comes from the working tree, so uncommitted changes are deployed too; `.env` is not part of it. Text files are normalised to LF as the archive is packed.
+1. **Archive**: packs the working tree, limited to the paths in its `INCLUDE_PATHS` list (`src`, `deployment`, `config`, `pyproject.toml`, `uv.lock`, `run_all_etl.sh`, `run_watchtower_dashboard.py`, `run_all_etl_orchestrator.py`, `run_backup.py`, `README.md`, `GEMINI.md` and `changelog.json`) and without bytecode or tool caches. The archive comes from the working tree, so uncommitted changes are deployed too; `.env` is not part of it. Text files are normalised to LF as the archive is packed.
 2. **Build**: uploads the archive over SSH, extracts it on the server, tags the running image as `watchtower:previous` and builds `deployment/Dockerfile` there, with `--pull`, as the new `watchtower` image. If the build fails, the running container is not touched.
 3. **Swap**: removes the running container and starts the new image with `docker run`, publishing the dashboard as 7777 → 7780 and the API as 45714 → 45714, mounting the `data`, `logs` and `backups` volumes and setting `TZ`; only the names in `CONTAINER_ENV_KEYS` travel, through `--env-file`.
 4. **Health check**: polls the container's health status every 5 seconds for up to 240 seconds. The `HEALTHCHECK` in `deployment/Dockerfile` calls `http://localhost:45714/health`, so the API is the gate.
 5. **Rollback**: if the new container does not become healthy and a previous image exists, that image is put back behind the container. When the new container is not healthy the script exits with code 1, whether or not a rollback happened; it exits with 0 only when the container is healthy.
 
-`deployment/deploy.ps1` is deprecated; its header says not to deploy with it and points to the command above.
+The archive holds only the paths in `INCLUDE_PATHS` of `deployment/deploy.py`: `src`, `deployment`, `config` and the root files the container reads. `Tests/` does not travel (the image installs no pytest), and nothing seeds the data volume: the archive carries no `data/`, and the `data` and `backups` volumes are created empty before the first container mounts them.
 
 Inside the container, `deployment/supervisord.conf` is the main process (the `CMD` of `deployment/Dockerfile`, which starts from a Python 3.11 image with `uv`) and starts three programs, all from `/app` and with `autorestart`:
 

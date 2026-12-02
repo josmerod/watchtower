@@ -3,7 +3,7 @@ name = "watchtower"
 version = "0.1.0"
 description = "A comprehensive monitoring and ETL framework for scraping, aggregating, and visualizing data from diverse online sources"
 authors = [
-    { name = "Watchtower Team", email = "team@watchtower.dev" }
+    { name = "Mejias Rodriguez, Jose Manuel", email = "6855753+josmerod@users.noreply.github.com" }
 ]
 readme = "README.md"
 license = "MIT"
@@ -53,12 +53,10 @@ dependencies = [
     # Additional dependencies for enhanced functionality
     "tenacity>=9.1.2",
     "certifi>=2025.1.31",
-    "pillow>=12.3.0",
     "urllib3>=2.7.0",
     # Additional UI components
     "dash>=2.0.0",
     "dash-bootstrap-components>=1.0.0",
-    "pytesseract>=0.3.13",
     "openai>=2.11.0",
     # API dependencies
     "fastapi>=0.136.3",
@@ -123,6 +121,9 @@ dev = [
     "pytest-playwright>=0.9.0",
     # Tests/unit/test_docker_context.py and test_launcher_cli.py read the compose file and the service units
     "pyyaml>=6.0",
+    # The HTTP client of starlette.testclient. Without it Starlette falls back to httpx (the one openai brings) and
+    # warns on every TestClient (T-263, T-325).
+    "httpx2>=2.0.0",
 ]
 
 # Ruff configuration.
@@ -161,8 +162,6 @@ exclude = [
     "site-packages",
     "venv",
     "Tests",   # tests have their own conventions (F841 in assertions, SIM117, etc.)
-    # Vendored / generated code we don't lint
-    "src/miners/udemy-universal",
 ]
 
 [tool.ruff.lint]
@@ -226,7 +225,6 @@ no_implicit_optional = false
 warn_redundant_casts = true
 warn_unused_ignores = true
 show_error_codes = true
-exclude = ["src/miners/udemy-universal"]
 
 # Third-party libraries that ship without type stubs. Listing them here clears
 # the [import-untyped] noise so mypy can surface the real type errors in src/.
@@ -237,12 +235,10 @@ module = [
     "plotly",
     "plotly.express",
     "plotly.graph_objects",
-    "plotly.subplots",
     "yt_dlp",
     "psutil",
     "cloudscraper",
     "nltk",
-    "pytesseract",
     "sklearn.preprocessing",
     "sklearn.feature_extraction.text",
 ]
@@ -257,10 +253,6 @@ addopts = "-v --tb=short --strict-config --strict-markers"
 filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::PendingDeprecationWarning",
-    # starlette.testclient falls back to httpx when httpx2 is not installed and says so. That warning is a UserWarning,
-    # not a DeprecationWarning, so the two lines above do not cover it. Only httpx2 in the dev dependencies retires it:
-    # starlette >= 1.2 prefers httpx2 and keeps this fallback up to 1.10.0, whatever fastapi or httpx are installed (T-263).
-    "ignore:Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead:UserWarning",
 ]
 markers = [
     "e2e: End-to-end tests",
@@ -275,7 +267,6 @@ omit = [
     "*/__pycache__/*",
     "*/venv/*",
     "*/.venv/*",
-    "src/miners/udemy-universal/*",
 ]
 
 [tool.coverage.report]

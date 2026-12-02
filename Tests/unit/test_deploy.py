@@ -207,9 +207,10 @@ def test_chromium_is_installed_in_the_dependency_layer():
     """
     steps = _dockerfile_steps()
     first_sync = steps.index("RUN uv sync --frozen --no-install-project --no-dev --no-cache")
-    browser_steps = [step for step in steps if "playwright install" in step]
-    assert browser_steps == ["RUN .venv/bin/playwright install --with-deps chromium"]
-    assert steps.index(browser_steps[0]) == first_sync + 1
+    browser_at = [i for i, step in enumerate(steps) if "playwright install" in step]
+    assert [" ".join(steps[i].split()) for i in browser_at] == ["RUN .venv/bin/playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*"]
+    # --with-deps runs apt-get again, and the lists it leaves go the way of the apt layer's (T-317).
+    assert browser_at == [first_sync + 1]
     assert first_sync + 1 < steps.index("COPY . .")
     # libatomic1 stays in the apt layer: the node binary bundled with Playwright needs it to start at all.
     apt = next(step for step in steps if step.startswith("RUN apt-get"))
@@ -285,17 +286,23 @@ def _bash() -> str | None:
 
 
 def _run_in_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: Callable[[], str], failing: str = "", fake_tar: bool = True) -> tuple[int, list[str]]:
-    """Run ``command()`` in bash with a fake ``docker`` on PATH; return (exit code, docker calls)."""
+    """Run ``command()`` in bash with a fake ``docker`` on PATH; return (exit code, docker calls).
+
+    With ``fake_tar`` a fake ``tar`` stands in as well, and the helper proves it ran: the fake touches a marker, and a
+    run where another ``tar`` came first on PATH (Git's, on some Windows shells) fails here instead of proving less
+    than it seems (T-318). Without it the real ``tar`` must be the one that ran, and the marker stays absent.
+    """
     bash = _bash()
     if bash is None:
         pytest.skip("needs bash to execute the remote commands")
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
+    marker = tmp_path / "tar.ran"
     for name in ("docker", "tar"):
         if name == "tar" and not fake_tar:
             continue  # let the real tar fail on the archive that was never uploaded
         script = fake_bin / name
-        script.write_text(FAKE_DOCKER if name == "docker" else "#!/usr/bin/env bash\n", encoding="utf-8", newline="\n")
+        script.write_text(FAKE_DOCKER if name == "docker" else f'#!/usr/bin/env bash\ntouch "{marker.as_posix()}"\n', encoding="utf-8", newline="\n")
         script.chmod(0o755)
     calls_log = tmp_path / "docker.log"
     # Point the commands at the sandbox: these four are read when they are built.
@@ -310,6 +317,9 @@ def _run_in_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: Ca
 
     env = {**os.environ, "PATH": f"{fake_bin.as_posix()}{os.pathsep}{os.environ.get('PATH', '')}", "DOCKER_CALLS_LOG": calls_log.as_posix(), "DOCKER_FAILS": failing}
     result = subprocess.run([bash, script_path.as_posix()], env=env, capture_output=True, text=True, timeout=60)
+    if "tar -xzf" in command():  # a swap never touches the archive: only the staging chain does
+        ran = marker.exists()
+        assert ran == fake_tar, f"the fake tar {'did not run: another tar comes first on PATH' if fake_tar else 'ran although it was not asked for'}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     return result.returncode, calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
 
 
@@ -354,10 +364,16 @@ def test_build_stops_at_its_first_failure(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert calls == []
 
 
-def test_build_seeds_data_without_clobbering_it():
-    text = deploy.build_command()
-    assert f"cp -rn {deploy.REMOTE_DIR}/data/* {deploy.DATA_VOLUME}/ || true" in text
-    assert "cp -r " not in text  # an unguarded copy would overwrite the historical data volume
+def test_build_seeds_nothing_into_the_volumes():
+    """The archive never carries ``data/`` (gitignored, historical), so nothing is copied into the data volume.
+
+    Until T-317 the chain held a ``cp -rn`` guarded by a folder that could not exist; the guard is gone with it, so
+    no future archive content can reach the historical volume by accident.
+    """
+    steps = deploy.build_command().split(" && ")
+    assert not [step for step in steps if step.startswith("cp ")], steps
+    assert not [step for step in steps if step.startswith("if [ -d")], steps
+    assert f"mkdir -p {deploy.DATA_VOLUME} {deploy.BACKUP_VOLUME}" in steps  # both exist, empty, before the first container
 
 
 def test_build_creates_the_backups_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -366,9 +382,7 @@ def test_build_creates_the_backups_folder(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert code == 0
     assert (tmp_path / "backups").is_dir()
     assert list((tmp_path / "backups").iterdir()) == []
-    # Only the data volume is ever seeded; the archives folder starts empty.
-    seeding = [step for step in deploy.build_command().split(" && ") if step.startswith("if [ -d")]
-    assert len(seeding) == 1 and deploy.BACKUP_VOLUME not in seeding[0]
+    assert (tmp_path / "data").is_dir() and list((tmp_path / "data").iterdir()) == []
 
 
 def test_container_gets_a_backups_volume_for_the_backup_script():
@@ -828,27 +842,51 @@ def _settings_secrets_read_by_the_cycle() -> set[str]:
     return read
 
 
-def _is_settings_name(name: str) -> bool:
-    """Whether ``WATCHTOWER_<SECTION>__<FIELD>`` (or ``WATCHTOWER_<FIELD>``) names a real setting."""
-    from pydantic import BaseModel
-
-    from src.config.settings import Settings
-
-    section, _, field = name.removeprefix("WATCHTOWER_").lower().partition("__")
-    if section not in Settings.model_fields:
-        return False
-    if not field:
-        return True
-    nested = Settings.model_fields[section].annotation
-    return isinstance(nested, type) and issubclass(nested, BaseModel) and field in nested.model_fields
+def _python_files() -> list[Path]:
+    """Every Python file that could read a variable: the package, the deploy tooling, the helper scripts and the root entry points."""
+    files = [path for folder in ("src", "deployment", "scripts") for path in (REPO_ROOT / folder).rglob("*.py") if "__pycache__" not in path.parts]
+    files += [REPO_ROOT / name_ for name_ in ("run_all_etl_orchestrator.py", "run_watchtower_dashboard.py", "run_backup.py") if (REPO_ROOT / name_).exists()]
+    return files
 
 
 def _is_read_by_code(name: str) -> bool:
     """Whether a Python file of the repository quotes the name: the non-settings variables are read by name."""
-    files = [path for folder in ("src", "deployment", "scripts") for path in (REPO_ROOT / folder).rglob("*.py") if "__pycache__" not in path.parts]
-    files += [REPO_ROOT / name_ for name_ in ("run_all_etl_orchestrator.py", "run_watchtower_dashboard.py", "run_backup.py") if (REPO_ROOT / name_).exists()]
     quoted = re.compile(rf"""["']{re.escape(name)}["']""")
-    return any(quoted.search(path.read_text(encoding="utf-8", errors="replace")) for path in files)
+    return any(quoted.search(path.read_text(encoding="utf-8", errors="replace")) for path in _python_files())
+
+
+def _settings_the_code_reads() -> tuple[set[str], set[tuple[str, str]]]:
+    """``(fields, section fields)`` the code reads: ``settings.<field>`` and ``settings.<section>.<field>``.
+
+    ``settings.py`` reads its own fields as ``self.<field>`` (``_update_paths``), so they count too. A section handed
+    on (``config = settings.llm``, ``getattr(settings.api, "news_api_key")``) counts through what is done with it:
+    a section read whole says nothing about each of its fields.
+    """
+    own_file = REPO_ROOT / "src" / "config" / "settings.py"
+    whole: set[str] = set()
+    dotted: set[tuple[str, str]] = set()
+    for path in _python_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        subject = r"(?:settings|self)" if path == own_file else r"settings"
+        whole |= set(re.findall(rf"\b{subject}\.([a-z_]+)\b(?!\.)", text))
+        dotted |= set(re.findall(rf"\b{subject}\.([a-z_]+)\.([a-z_]+)\b", text))
+        dotted |= set(re.findall(rf"getattr\({subject}\.([a-z_]+), [\"']([a-z_]+)[\"']", text))
+        for alias, section in re.findall(rf"\b(\w+) = (?:self\.)?{subject}\.([a-z_]+)\b(?!\.)", text):
+            dotted |= {(section, field) for field in re.findall(rf"\b{alias}\.([a-z_]+)\b", text)}
+    return whole, dotted
+
+
+def _is_setting_the_code_reads(name: str) -> bool:
+    """Whether ``WATCHTOWER_<SECTION>__<FIELD>`` (or ``WATCHTOWER_<FIELD>``) names a setting some code reads.
+
+    Being a field of ``Settings`` is not enough: eleven names in the example were fields nothing read, so a user set
+    them for nothing (T-312).
+    """
+    whole, dotted = _settings_the_code_reads()
+    section, _, field = name.removeprefix("WATCHTOWER_").lower().partition("__")
+    if not field:
+        return section in whole or any(read == section for read, _ in dotted)
+    return (section, field) in dotted
 
 
 def test_collect_container_env_forwards_the_allowlist_and_nothing_else(monkeypatch: pytest.MonkeyPatch):
@@ -1046,6 +1084,7 @@ def test_env_example_documents_every_forwarded_variable():
 
 
 def test_env_example_lists_only_names_something_reads():
-    """A key nothing reads is a key a user fills in for nothing: 17 of 44 were like that until 2026-11-26."""
-    unread = sorted(name for name in _env_example_names(commented_too=True) if not (_is_settings_name(name) or _is_read_by_code(name)))
+    """A key nothing reads is a key a user fills in for nothing: 17 of 44 were like that until 2026-11-26, and eleven
+    more were fields of ``Settings`` that no code read (T-312)."""
+    unread = sorted(name for name in _env_example_names(commented_too=True) if not (_is_setting_the_code_reads(name) or _is_read_by_code(name)))
     assert not unread, f"nothing reads these: {unread}"

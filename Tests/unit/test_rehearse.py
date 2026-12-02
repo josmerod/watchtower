@@ -54,10 +54,12 @@ case "$1" in
             *"import gate:"*) code=${GATE_EXIT:-0} ;;
             *"ok: chromium"*) code=${CHROMIUM_EXIT:-0} ;;
             *"from nltk import pathsec"*) code=${NLTK_EXIT:-0} ;;
+            *"baked gate:"*) code=${NLTK_DATA_EXIT:-0} ;;
         esac
         case "$*" in *"python src/etl/"*) code=${ETL_EXIT:-0} ;; esac
         case "$*" in
             *"uv pip list --format freeze"*) [ "${DEV_IN_IMAGE:-0}" = 1 ] && printf 'playwright==1.58.0\\npytest==9.2.0\\nruff==1.0.0\\n' ;;
+            *"ls -d /app/Tests"*) [ "${CARRIES:-0}" = 1 ] && echo /app/Tests ;;
         esac
         exit "$code" ;;
 esac
@@ -349,8 +351,9 @@ def test_server_script_all_green_ends_with_rehearsal_ok(tmp_path: Path):
     builds = [call for call in calls if call.startswith("docker build")]
     assert builds == ["docker build --pull -t watchtower:candidate -f deployment/Dockerfile ."]
     runs = [call for call in calls if call.startswith("docker run")]
+    # The candidate's port is bound on loopback only (T-314): it serves production data for the minutes of the rehearsal.
     assert runs == [
-        f"docker run -d --name watchtower-candidate -p 45799:45714 -v {data_volume}:/app/data:ro --entrypoint uv watchtower:candidate run uvicorn src.api.main:app --host 0.0.0.0 --port 45714",
+        f"docker run -d --name watchtower-candidate -p 127.0.0.1:45799:45714 -v {data_volume}:/app/data:ro --entrypoint uv watchtower:candidate run uvicorn src.api.main:app --host 0.0.0.0 --port 45714",
         f"docker run -d --name watchtower-candidate-etl -v {_sandbox_path(tmp_path / 'stage')}/data:/app/data --entrypoint sleep watchtower:candidate infinity",
     ]
     assert calls[-1] == CLEANUP  # the trap: both throwaway containers go, on every exit
@@ -401,10 +404,12 @@ def test_server_script_a_failed_build_stops_before_any_container_runs(tmp_path: 
         ({"GATE_EXIT": "1"}, "modules of src do not import in the candidate (see the lines above)"),
         ({"CHROMIUM_EXIT": "1"}, "the image's Chromium does not launch or render"),
         ({"NLTK_EXIT": "1"}, "nltk would refuse to download its data in this image (arxiv_etl fails at construction)"),
+        ({"NLTK_DATA_EXIT": "1"}, "the image does not bake the NLTK data the arXiv ETL tokenizes with"),
         ({"DEV_IN_IMAGE": "1"}, "the dev group is in the image (2 distributions)"),  # pytest and ruff; playwright is not a dev tool
+        ({"CARRIES": "1"}, "the image carries what the container cannot use: /app/Tests"),
         ({"ETL_EXIT": "1"}, "src/etl/benchmarks/openrouter_models_etl.py exited 1; src/etl/courses/udemy_spreadsheet_etl.py exited 1; src/etl/benchmarks/livebench_etl.py exited 1"),
     ],
-    ids=["import-gate", "chromium", "nltk", "dev-group", "etl"],
+    ids=["import-gate", "chromium", "nltk", "nltk-data", "dev-group", "carries", "etl"],
 )
 def test_server_script_a_failing_gate_fails_the_rehearsal_and_still_cleans_up(tmp_path: Path, switches: dict[str, str], reason: str):
     code, out, calls = _run_rehearsal(tmp_path, **switches)

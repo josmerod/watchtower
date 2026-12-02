@@ -151,7 +151,8 @@ def _context_files(root: Path, matcher: DockerIgnore) -> set[str]:
                 kept.add(rel)
 
     walk(root, "")
-    assert visited > 1000, visited  # the walk really went into src and Tests
+    tracked = _git("ls-files", "src", "deployment", "config").splitlines()
+    assert visited > len(tracked), (visited, len(tracked))  # the walk really went into src: every tracked file under it, its folders on top
     return kept
 
 

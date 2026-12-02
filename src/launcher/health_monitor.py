@@ -43,7 +43,6 @@ class HealthMetrics:
     system_resources_ok: bool = False
     data_integrity_ok: bool = False
     network_connectivity_ok: bool = False
-    external_services_ok: bool = False
 
     # Detailed metrics
     cpu_percent: float = 0.0
@@ -61,7 +60,6 @@ class HealthMetrics:
             "system_resources_ok": self.system_resources_ok,
             "data_integrity_ok": self.data_integrity_ok,
             "network_connectivity_ok": self.network_connectivity_ok,
-            "external_services_ok": self.external_services_ok,
             "cpu_percent": self.cpu_percent,
             "memory_percent": self.memory_percent,
             "disk_usage_percent": self.disk_usage_percent,
@@ -100,7 +98,6 @@ class HealthMonitor:
         self.dashboard_check_interval = 30  # seconds
         self.system_check_interval = 60  # seconds
         self.data_integrity_interval = 300  # seconds (5 minutes)
-        self.external_services_interval = 180  # seconds (3 minutes)
 
         # The network probe asks a third party (a name to resolve, a URL to fetch): off unless asked (T-319)
         self.network_check = bool(config.get("network_check", False))
@@ -247,21 +244,6 @@ class HealthMonitor:
             self.logger.warning("Network connectivity check failed: %s", error)
             return False
 
-    async def check_external_services(self) -> bool:
-        """Check external service dependencies."""
-        try:
-            # Check if we can import required modules (indicates dependencies are available)
-            import aiohttp
-            import pandas
-            import psutil
-            import requests
-
-            return True
-
-        except ImportError as error:
-            self.logger.error("External service check failed - missing dependency: %s", error)
-            return False
-
     async def perform_health_check(self, etl_scheduler: ETLScheduler | None = None) -> HealthMetrics:
         """Perform comprehensive health check."""
         metrics = HealthMetrics()
@@ -273,7 +255,6 @@ class HealthMonitor:
             self.check_system_resources(),
             self.check_data_integrity(),
             self.check_network_connectivity(),
-            self.check_external_services(),
         ]
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -296,8 +277,6 @@ class HealthMonitor:
         metrics.data_integrity_ok = cast(bool, data_integrity_result) if not isinstance(data_integrity_result, Exception) else False
         network_result = results[4]
         metrics.network_connectivity_ok = cast(bool, network_result) if not isinstance(network_result, Exception) else False
-        external_services_result = results[5]
-        metrics.external_services_ok = cast(bool, external_services_result) if not isinstance(external_services_result, Exception) else False
 
         # Store in history (keep last 100 checks)
         self.metrics_history.append(metrics)
@@ -450,8 +429,6 @@ class HealthMonitor:
                 issues.append("Data integrity issues")
             if not latest.network_connectivity_ok:
                 issues.append("Network connectivity issues")
-            if not latest.external_services_ok:
-                issues.append("External service dependencies failing")
 
             message = "; ".join(issues)
 

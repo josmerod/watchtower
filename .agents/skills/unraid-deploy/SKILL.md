@@ -9,10 +9,13 @@ One maintained path ships Watchtower to the Unraid server:
 `deployment/deploy.py`. It archives the working tree, builds the image on the
 server, swaps the container and reports success only when the new container
 is healthy. Success is the start of the check, not the end of the work: exit
-0 means the API answered `/health`, nothing more.
-
-`deployment/deploy.ps1` is **deprecated** (its header says so) — do not use
-or update it.
+0 means the API answered `/health`, nothing more. It is the only path left:
+the old deploy scripts (`deployment/deploy.ps1`,
+`scripts/deploy_watchtower_direct.py`, `scripts/finish_deployment*.py`) were
+removed on 2026-12-02, all of them building without `--pull` and none
+checking the container's health. The installer of a checkout went with them
+(`scripts/install_watchtower.py` and `scripts/deploy/`, one script per OS):
+`docs/QUICKSTART.md` is the install path.
 
 ## Before deploying — the gate
 
@@ -41,7 +44,7 @@ All six, or you stop and say which one fails:
 
 ## What a deploy does (`deployment/deploy.py`)
 
-1. **Archive.** Only `INCLUDE_PATHS`: `src`, `deployment`, `config`, `Tests`,
+1. **Archive.** Only `INCLUDE_PATHS`: `src`, `deployment`, `config`,
    `pyproject.toml`, `uv.lock`, `run_all_etl.sh`,
    `run_watchtower_dashboard.py`, `run_all_etl_orchestrator.py`,
    `run_backup.py`, `README.md`, `GEMINI.md`, `changelog.json` — minus

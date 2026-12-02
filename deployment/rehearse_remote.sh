@@ -58,8 +58,10 @@ if ! (cd "$STAGE" && docker build --pull -t "$IMAGE" -f deployment/Dockerfile .)
 fi
 
 echo "== boot only the API of the candidate (production data read-only; no logs volume) =="
+# The port is published on loopback only (T-314): for the minutes of the rehearsal the candidate serves
+# production data, and without the address it answered on every interface of the server.
 { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
-if ! docker run -d --name "$NAME" -p "$PORT:45714" -v "$DATA_VOLUME:/app/data:ro" --entrypoint uv "$IMAGE" \
+if ! docker run -d --name "$NAME" -p "127.0.0.1:$PORT:45714" -v "$DATA_VOLUME:/app/data:ro" --entrypoint uv "$IMAGE" \
     run uvicorn src.api.main:app --host 0.0.0.0 --port 45714; then
     echo "REHEARSAL FAILED: the candidate API container did not start"
     exit 1
@@ -102,12 +104,23 @@ docker exec "$NAME" bash -c 'cd /app && ls -1 run_all_etl.sh run_all_etl_orchest
 docker exec "$NAME" bash -c 'printf "tools: "; command -v dos2unix pkill curl git timeout | tr "\n" " "; echo'
 docker exec "$NAME" bash -c 'cd /app && bash -n run_all_etl.sh && echo "ok: run_all_etl.sh parses"'
 docker exec "$NAME" bash -c 'cd /app && uv run python run_all_etl_orchestrator.py --help | head -4'
-echo "packages the ETLs lean on, and the dev group (it must be absent: T-109):"
-docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -iE '^(playwright|fastapi|uvicorn|dash|pydantic|beautifulsoup4|soupsieve|nltk|aiohttp|urllib3|anyio|pillow)=='
+echo "packages the ETLs lean on, the dev group (it must be absent: T-109) and the two nothing imports (absent too: T-302):"
+docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -iE '^(playwright|fastapi|uvicorn|dash|pydantic|beautifulsoup4|soupsieve|nltk|aiohttp|urllib3|anyio)=='
 dev_tools=$(docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -ciE '^(pytest|ruff|mypy|pre-commit|virtualenv|filelock|pyyaml|coverage)==' || true)
 echo "dev-group distributions in the image: $dev_tools"
 if [ "$dev_tools" != 0 ]; then
     fail "the dev group is in the image ($dev_tools distributions)"
+fi
+unused=$(docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -ciE '^(pillow|pytesseract)==' || true)
+echo "distributions nothing imports (pillow, pytesseract): $unused"
+if [ "$unused" != 0 ]; then
+    fail "pillow or pytesseract is in the image ($unused distributions)"
+fi
+# Tests/ needs pytest, which the image does not install, and the Udemy miner was vendored and never run (T-317).
+carried=$(docker exec "$NAME" sh -c 'ls -d /app/Tests /app/src/miners/udemy-universal 2>/dev/null' || true)
+echo "paths the image must not carry (Tests/, the Udemy miner): '${carried}'"
+if [ -n "$carried" ]; then
+    fail "the image carries what the container cannot use: $carried"
 fi
 
 echo "== candidate container with an EMPTY data directory (production data is not mounted) =="
@@ -212,6 +225,29 @@ then
     :
 else
     fail "nltk would refuse to download its data in this image (arxiv_etl fails at construction)"
+fi
+
+echo "== the NLTK data baked into the image (T-301: the arXiv ETL must not ask the index at run time) =="
+if docker exec -i -w /app "$ETL_NAME" python - <<'PY'
+# baked gate: the three packages NLTK_RESOURCES of src/utils/nlp_classifier.py names, found where nltk.data looks
+import os
+import sys
+
+import nltk
+
+missing = []
+for path in ("corpora/stopwords", "tokenizers/punkt_tab", "taggers/averaged_perceptron_tagger_eng"):
+    try:
+        nltk.data.find(path)
+    except LookupError:
+        missing.append(path)
+print(f"ok: NLTK {nltk.__version__} data found by nltk.data.find; missing: {missing or 'none'}; NLTK_DATA={os.environ.get('NLTK_DATA')}")
+sys.exit(1 if missing else 0)
+PY
+then
+    :
+else
+    fail "the image does not bake the NLTK data the arXiv ETL tokenizes with"
 fi
 
 echo "== three real ETLs in the candidate image =="
