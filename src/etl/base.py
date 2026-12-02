@@ -738,8 +738,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
 
                 # Update global aggregated metrics (project_root is validator-backfilled, never None). One writer at
                 # a time under a lock, and the dead rows dropped (T-300, T-303); the row names its script.
-                metrics_dir = Path(cast("str", self.settings.project_root)) / "data" / "metrics"
-                record_run(Path(self.settings.project_root), self.name, run_summary, self._entry_script())
+                root = Path(cast("str", self.settings.project_root))
+                record_run(root, self.name, run_summary, self._entry_script())
+                metrics_dir = root / "data" / "metrics"
 
                 # Story 1.1: Save per-ETL metrics in data/metrics/{etl_name}/ pattern
                 etl_metrics_dir = metrics_dir / self.name
