@@ -191,7 +191,7 @@ def no_main_loop_error(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def test_the_plan_is_the_orchestrator_list_whatever_its_length(monkeypatch: pytest.MonkeyPatch):
-    """Whatever ``ETL_SCRIPTS`` holds today, the plan is that list, in that order, four per batch.
+    """Whatever ``ETL_SCRIPTS`` holds today, the plan is that list, in that order, ``DEFAULT_ETL_WORKERS`` per batch.
 
     The length is not written here: the list grows with every registered
     source, and the launcher used to run a hand copy of it that had drifted
@@ -206,7 +206,7 @@ def test_the_plan_is_the_orchestrator_list_whatever_its_length(monkeypatch: pyte
     assert len(scripts) == len(set(scripts))
     plan = launcher.ETLScheduler({}).plan()
     assert [script for batch in plan for script in batch] == list(scripts)
-    assert all(len(batch) == 4 for batch in plan[:-1]) and 0 < len(plan[-1]) <= 4
+    assert all(len(batch) == launcher.DEFAULT_ETL_WORKERS for batch in plan[:-1]) and 0 < len(plan[-1]) <= launcher.DEFAULT_ETL_WORKERS
 
     # Read from the file itself, independently: the same list. The read leaves
     # nothing behind in the interpreter: no cached module, no new entry on sys.path.
@@ -246,16 +246,16 @@ def test_a_changed_copy_of_the_list_changes_the_plan(fake_root: Path):
     scripts = launcher.load_etl_scripts()
     assert scripts == [added, *today]
     plan = launcher.ETLScheduler({}).plan()
-    assert plan[0] == [added, *today[:3]]
+    assert plan[0] == [added, *today[: launcher.DEFAULT_ETL_WORKERS - 1]]
     assert [script for batch in plan for script in batch] == scripts
 
 
 # ---------------------------------------------------------------------------
-# A cycle: every script, from the root, four at a time, its output in a file
+# A cycle: every script, from the root, five at a time, its output in a file
 # ---------------------------------------------------------------------------
 
 
-def test_a_cycle_starts_every_script_from_the_root_four_at_a_time(fake_root: Path, recorder: Recorder):
+def test_a_cycle_starts_every_script_from_the_root_five_at_a_time(fake_root: Path, recorder: Recorder):
     """Each script runs once, as ``uv run python <script>`` from the root, after the batch before it ended.
 
     The old launcher started every script of a category at once, with pipes
@@ -274,7 +274,7 @@ def test_a_cycle_starts_every_script_from_the_root_four_at_a_time(fake_root: Pat
         assert Path(start["stdout"].name) == fake_root / "logs" / "launcher" / f"{Path(script).stem}.log"
 
     events = recorder.timeline
-    batches = batches_of(TEN_SCRIPTS, 4)
+    batches = batches_of(TEN_SCRIPTS, launcher.DEFAULT_ETL_WORKERS)
     for number, batch in enumerate(batches[1:], start=1):
         first_start = events.index(("start", batch[0]))
         assert all(events.index(("end", script)) < first_start for script in batches[number - 1]), f"batch {number + 1} started before batch {number} ended"
@@ -388,8 +388,9 @@ def test_defaults_match_the_container(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("WATCHTOWER_ETL_INTERVAL", raising=False)
     monkeypatch.delenv("WATCHTOWER_DASHBOARD_PORT", raising=False)
     assert launcher.DEFAULT_ETL_INTERVAL == etl_scheduler.get_interval() == 7200
-    assert "--workers 4" in (REPO_ROOT / "run_all_etl.sh").read_text(encoding="utf-8")
-    assert launcher.DEFAULT_ETL_WORKERS == 4
+    assert "--workers 5" in (REPO_ROOT / "run_all_etl.sh").read_text(encoding="utf-8")  # five since T-327: the orchestrator's own default too
+    assert launcher.DEFAULT_ETL_WORKERS == 5
+    assert '--workers", type=int, default=5' in (REPO_ROOT / "run_all_etl_orchestrator.py").read_text(encoding="utf-8")
     assert '"7780"' in (REPO_ROOT / "run_watchtower_dashboard.py").read_text(encoding="utf-8")
     assert launcher.DEFAULT_DASHBOARD_PORT == 7780
 

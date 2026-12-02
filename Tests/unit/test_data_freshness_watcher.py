@@ -574,7 +574,10 @@ def test_the_youtube_state_is_watched_by_its_age_alone(tmp_path):
     """The Videos tab dates its themes with the state files of its groups under data/youtube/etl_state/ (T-174), rewritten after every fetch
     that counts: each file maps themes to dates, it is not a list of items, so only its age can say whether YouTube still answers."""
     entries = {entry["key"]: entry for entry in SOURCE_FILES}
-    for group in ("main_1", "main_2", "daily_1", "daily_2"):  # one entry per state file: a group that stops answering is seen alone
+    from src.etl.goldigging.theme_groups import GROUPS
+
+    assert len(GROUPS) >= 5
+    for group in GROUPS:  # one entry per state file: a group that stops answering is seen alone (main_0 and main_1 are aa-dev's two shards, T-327)
         assert entries[f"youtube_state_{group}"]["path"] == f"youtube/etl_state/{group}/etl_state.json"
     entry = entries["youtube_state_main_1"]
     assert "content_date" not in entry

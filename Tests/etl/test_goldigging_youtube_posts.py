@@ -1,4 +1,4 @@
-"""Tests for the fetch cadence of the goldigging YouTube ETL (T-138, T-174).
+"""Tests for the fetch cadence of the goldigging YouTube ETL (T-138, T-174, T-326, T-327).
 
 The main themes, the keys of ``channels.json`` under ``aa-``, are fetched on every run and every other theme once per UTC day.
 ``data/youtube/etl_state.json`` dates, per theme, the end of its last fetch that counts; one that failed (YouTube gave
@@ -14,6 +14,10 @@ test says so: it is a tracked config file.
 The themes are also fetched a group at a time, one process per group (T-174): ``main(topics, state_file, due_only=True)``
 takes a group's themes and dates them in the group's own state file. Two such runs are started as real processes over one
 temporary root, with the real file code, to show that two groups recording at the same time lose nothing.
+
+A theme in ``theme_groups.SHARDS`` is fetched by two of those processes, each every second channel of it (T-327): each
+writes its part, and the theme's file is composed from every part once they all exist. The run's exit code (T-326) says
+whether what it attempted counts for the day.
 """
 
 import json
@@ -851,8 +855,9 @@ def test_the_state_is_written_theme_by_theme_so_a_crash_keeps_what_was_done(proj
 
     monkeypatch.setattr(etl, "process_topic", crash_on_the_third)
     with caplog.at_level(logging.ERROR, logger=etl.logger.name):
-        etl.main()
+        code = etl.main()
 
+    assert code == 1  # a crash ends the run: the orchestrator counts the script as failed (T-326)
     assert _state(project) == {theme: STAMP_NOW for theme in ("aa-dev", "aa-economics")}  # the two themes before the crash
     assert "Error en el proceso ETL de YouTube" in caplog.text
 
@@ -910,6 +915,85 @@ def test_when_the_budget_runs_out_the_themes_left_are_neither_fetched_nor_dated(
 
     assert "aa-dev" in _state(project) and set(_state(project)) == {"aa-dev"}
     assert not fake.downloads["chill-only"] and not fake.downloads["anime-only"]
+
+
+# ---------------------------------------------------------------------------
+# The exit code of a run (T-326): what the orchestrator reads to count the script as failed
+# ---------------------------------------------------------------------------
+
+
+def test_the_exit_code_is_0_while_something_counts_or_nothing_was_attempted(project, youtube, monkeypatch):
+    assert etl.main() == 0  # every theme attempted counts
+    assert etl.main(["zz-nowhere"]) == 0  # nothing attempted: no theme to fail
+
+    silent = FakeYouTube({**youtube.answers, "anime-only": etl.ChannelFetch([], resolved=False)})
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", silent)
+    assert etl.main(["zz-chill", "zz-anime"]) == 0  # one of the two counts: the failure is in the log and in the state, the run is not a failure
+
+
+def test_the_exit_code_is_1_when_nothing_that_was_attempted_counts(project, youtube, monkeypatch, caplog):
+    """YouTube silent for every theme: the files stay as the previous fetch left them, and the orchestrator sees a failure."""
+    _previous_fetch(project, "zz-anime", _video("anime from yesterday", days=2))
+    silent = FakeYouTube({handle: etl.ChannelFetch([], resolved=False) for handle in MAIN_CHANNELS | DAILY_CHANNELS})
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", silent)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        assert etl.main(["zz-chill", "zz-anime"]) == 1
+
+    assert _state(project) == {} and _titles(project, "zz-anime") == ["anime from yesterday"]
+    assert "Ninguno de los 2 tema(s) que se intentaron cuenta como descargado: la ejecución sale con 1" in caplog.text
+
+
+# The ETL's own ``__main__`` block, in a process of its own: the root and the theme table as the group worker sets them, and
+# ``yt_dlp.YoutubeDL.extract_info`` refusing everything one level under the ETL, where a second run of the file still finds it.
+SCRIPT_WORKER = '''
+import json
+import runpy
+import sys
+from pathlib import Path
+
+root, themes, theme = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
+
+import src.utils.file_system as file_system
+
+file_system.get_file_system_manager().project_root = Path(root)
+
+import yt_dlp
+
+
+def refuse(self, *args, **kwargs):
+    raise RuntimeError("YouTube is down")
+
+
+yt_dlp.YoutubeDL.extract_info = refuse
+
+from src.etl.goldigging import channel_topics
+
+channel_topics.load_channel_topics = lambda: themes
+channel_topics._read_topics.cache_clear()
+
+import src.etl.goldigging.goldigging_youtube_posts as etl
+
+sys.argv = ["goldigging_youtube_posts.py", "--topics", theme]
+runpy.run_path(etl.__file__, run_name="__main__")
+'''
+
+
+def test_the_script_exits_with_the_code_of_its_run(project):
+    """``python goldigging_youtube_posts.py`` ends with ``SystemExit``: 0 when nothing was attempted, 1 when nothing counts.
+
+    The ETL is not replaced in the module under test (``runpy`` runs the file again as ``__main__``) but one level lower,
+    on ``yt_dlp.YoutubeDL`` itself, which the second run of the file imports from ``sys.modules``.
+    """
+    environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT), "WATCHTOWER_PROJECT_ROOT": str(project), "PYTHONIOENCODING": "utf-8"}
+    quiet = subprocess.run([sys.executable, str(REPO_ROOT / "src" / "etl" / "goldigging" / "goldigging_youtube_posts.py"), "--topics", "zz-nowhere"], cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert quiet.returncode == 0, f"exit {quiet.returncode}\nstdout:\n{quiet.stdout}\nstderr:\n{quiet.stderr[-3000:]}"
+    assert "Script ETL de YouTube completado" in quiet.stdout + quiet.stderr
+
+    loud = subprocess.run([sys.executable, "-c", SCRIPT_WORKER, str(project), json.dumps(THEMES), "aa-economics"], cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert loud.returncode == 1, f"exit {loud.returncode}\nstdout:\n{loud.stdout}\nstderr:\n{loud.stderr[-3000:]}"
+    assert "Script ETL de YouTube terminado con fallos" in loud.stdout + loud.stderr
+    assert not (project / "data" / "youtube" / "aa-economics" / "youtube_videos.json").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1009,21 +1093,26 @@ def test_a_theme_the_budget_cuts_in_a_group_run_is_dated_in_no_file(project, mon
     fake = FakeYouTube({handle: run_out_of_time for handle in MAIN_CHANNELS | DAILY_CHANNELS})
     monkeypatch.setattr(etl, "get_channel_videos_by_id", fake)
 
-    etl.main(["aa-dev", "aa-economics"], state_file=GROUP_FILE, due_only=True)
+    code = etl.main(["aa-dev", "aa-economics"], state_file=GROUP_FILE, due_only=True)
 
+    assert code == 1  # both were attempted and neither counts (T-326)
     assert set(fake.downloads) == {"shared", "dev-only"}  # cut inside its first theme; the second never started
     assert _group_state(project) == {} and not (project / "data" / "youtube" / "aa-dev" / "youtube_videos.json").exists()
 
 
 # Two group runs as real processes over one temporary root: the real read, the real write, the real replace, at the same time.
 # Each process waits, at its first channel, until every other one has started: both have read their state before either writes.
+# The two last arguments are the shards the run fetches (``main``'s ``shards``, empty for a whole theme) and, for a shard, a
+# part as an earlier fetch of the other shard left it, written before the run starts.
 GROUP_WORKER = '''
 import json
 import sys
 import time
+from hashlib import md5
 from pathlib import Path
 
 root, state_file, themes, name, expected, markers = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4], json.loads(sys.argv[5]), Path(sys.argv[6])
+shards, previous = json.loads(sys.argv[8]), json.loads(sys.argv[9])
 
 import src.utils.file_system as file_system
 
@@ -1037,6 +1126,16 @@ channel_topics._read_topics.cache_clear()
 import src.etl.goldigging.goldigging_youtube_posts as etl
 
 
+def record(handle):
+    return {"title": f"{handle} one", "url": f"https://www.youtube.com/watch?v={md5(handle.encode()).hexdigest()[:11]}", "channel": "fixture", "published_at": "2026-11-29T12:00:00Z", "description": "", "views": 1, "length": 60, "thumbnail": "", "metadata": {"api_source": "yt_dlp", "processed_at": "2026-11-29T12:00:00"}}
+
+
+if previous:
+    path = etl.part_path(previous["theme"], previous["shard"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([record(previous["handle"])]), encoding="utf-8")
+
+
 def answer(handle, published_after=None):
     (markers / f"{name}.started").write_text(handle, encoding="utf-8")
     deadline = time.monotonic() + 120
@@ -1044,26 +1143,27 @@ def answer(handle, published_after=None):
         if time.monotonic() > deadline:
             raise SystemExit(f"{name}: the other run never started")
         time.sleep(0.02)
-    return etl.ChannelFetch([
-        {"title": f"{handle} one", "url": f"https://www.youtube.com/watch?v=aaaaaaaaaaa", "channel": "fixture", "published_at": "2026-11-29T12:00:00Z", "description": "", "views": 1, "length": 60, "thumbnail": "", "metadata": {"api_source": "yt_dlp", "processed_at": "2026-11-29T12:00:00"}}
-    ])
+    return etl.ChannelFetch([record(handle)])
 
 
 etl.get_channel_videos_by_id = answer
-etl.main(topics=themes, state_file=state_file, due_only=True)
+code = etl.main(topics=themes, state_file=state_file, due_only=True, shards=shards or None)
+if code:
+    raise SystemExit(code)
 '''
 
 
-def _run_groups_at_the_same_time(project: Path, *runs: tuple[str, str, list[str]]) -> list[subprocess.CompletedProcess]:
-    """One process per ``(name, state file, themes)``, started together; what each printed is kept for the failure message."""
+def _run_groups_at_the_same_time(project: Path, *runs: tuple) -> list[subprocess.CompletedProcess]:
+    """One process per ``(name, state file, themes[, shards[, a part left by a previous fetch]])``, started together; what each printed is kept for the failure message."""
     markers = project / "markers"
     markers.mkdir()
-    expected = [f"{name}.started" for name, _, _ in runs]
+    expected = [f"{run[0]}.started" for run in runs]
     environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT), "WATCHTOWER_PROJECT_ROOT": str(project), "PYTHONIOENCODING": "utf-8"}
-    processes = [
-        subprocess.Popen([sys.executable, "-c", GROUP_WORKER, str(project), state_file, json.dumps(themes), name, json.dumps(expected), str(markers), json.dumps(THEMES)], cwd=REPO_ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
-        for name, state_file, themes in runs
-    ]
+    processes = []
+    for name, state_file, themes, *rest in runs:
+        shards, previous = (rest + [{}, None])[:2]
+        command = [sys.executable, "-c", GROUP_WORKER, str(project), state_file, json.dumps(themes), name, json.dumps(expected), str(markers), json.dumps(THEMES), json.dumps(shards), json.dumps(previous)]
+        processes.append(subprocess.Popen(command, cwd=REPO_ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"))
     results = []
     for process in processes:
         stdout, stderr = process.communicate(timeout=240)
@@ -1120,13 +1220,18 @@ def test_over_two_days_the_groups_together_fetch_what_one_process_would(monkeypa
 
         return Clock
 
+    def handles_of(group: str) -> set[str]:
+        """The handles a group's run asks for: its themes', and of a sharded theme only its shard's."""
+        shards = theme_groups.shard_requests(group)
+        return {handle for theme in theme_groups.themes_of(group) for handle in (etl.channels_of_shard(topics[theme]["channels"], *shards[theme]) if theme in shards else topics[theme]["channels"])}
+
     def run_groups() -> Counter:
         """Every group as its entry script runs it; how many times each handle was then downloaded."""
         downloaded = Counter()
-        for group, themes in theme_groups.GROUPS.items():
+        for group in theme_groups.GROUPS:
             fake.downloads.clear()
-            etl.main(topics=list(themes), state_file=etl.group_state_file(group), due_only=True)
-            assert set(fake.downloads) <= {handle for theme in themes for handle in topics[theme]["channels"]}  # a group fetches its themes' channels alone
+            code = etl.main(topics=theme_groups.themes_of(group), state_file=etl.group_state_file(group), due_only=True, shards=theme_groups.shard_requests(group))
+            assert code == 0 and set(fake.downloads) <= handles_of(group)  # a group fetches its themes' channels alone
             downloaded.update(fake.downloads)
         return downloaded
 
@@ -1143,7 +1248,7 @@ def test_over_two_days_the_groups_together_fetch_what_one_process_would(monkeypa
     def expected_downloads(groups: list[str]) -> Counter:
         counts: Counter = Counter()
         for name in groups:
-            counts.update({handle for theme in theme_groups.GROUPS[name] for handle in topics[theme]["channels"]})
+            counts.update(handles_of(name))
         return counts
 
     main_groups = [group for group in theme_groups.GROUPS if group.startswith(theme_groups.MAIN_GROUP_PREFIX)]
@@ -1153,6 +1258,12 @@ def test_over_two_days_the_groups_together_fetch_what_one_process_would(monkeypa
     assert due(_FrozenDatetime) == set(topics)  # nothing dated yet: everything is due, and everything is fetched
     assert run_groups() == expected_downloads(list(theme_groups.GROUPS))
     assert merged_state() == {theme: STAMP_NOW for theme in topics}
+    # aa-dev's two shards each wrote their part, and the theme's file came from both: every channel's video once. Every video
+    # here has one date, so the order is the parts': shard 0's channels, then shard 1's.
+    dealt = topics["aa-dev"]["channels"]
+    in_parts = [f"{handle} one" for shard in range(theme_groups.SHARDS["aa-dev"]) for handle in etl.channels_of_shard(dealt, shard, 2)]
+    assert [video["title"] for shard in range(2) for video in json.loads(etl.part_path("aa-dev", shard).read_text(encoding="utf-8"))] == in_parts
+    assert _titles(Path(etl.get_project_root()), "aa-dev") == in_parts and sorted(in_parts) == sorted(f"{handle} one" for handle in dealt)
 
     assert due(_FrozenDatetime) == main  # the same day: the daily themes are up to date in their own group's file, and no group fetches them
     assert run_groups() == expected_downloads(main_groups)
@@ -1163,3 +1274,140 @@ def test_over_two_days_the_groups_together_fetch_what_one_process_would(monkeypa
     assert run_groups() == expected_downloads(list(theme_groups.GROUPS))
     assert merged_state() == {theme: (NOW + timedelta(days=1)).isoformat(timespec="seconds") for theme in topics}
     assert not etl.fetch_state_path().exists()  # the single-process file is never written by a group
+
+
+# ---------------------------------------------------------------------------
+# A theme in shards: two processes, two parts, one file (T-327)
+#
+# aa-dev alone took 981 to 1,031 s of a cycle in one process (2026-12-02), the floor of the pool, so its channels are dealt
+# among two shards, each a group of its own with a state file of its own. A shard's run writes its part under
+# ``etl_state/parts/<theme>/`` and, once every part exists, composes the theme's file from them all. In the small theme table
+# aa-dev holds ``shared`` and ``dev-only``: the first is shard 0's and the second shard 1's.
+# ---------------------------------------------------------------------------
+
+FIRST_SHARD = etl.group_state_file("main_0")
+SECOND_SHARD = etl.group_state_file("main_1")
+
+
+def _part(project: Path, shard: int) -> list[dict]:
+    """What a shard's last fetch left in its part of aa-dev."""
+    return json.loads(etl.part_path("aa-dev", shard).read_text(encoding="utf-8"))
+
+
+def _previous_parts(project: Path, *videos: dict) -> None:
+    """What an earlier fetch of both shards left: the parts, and the theme's file composed from them."""
+    for shard in range(2):
+        path = etl.part_path("aa-dev", shard)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(list(videos)), encoding="utf-8")
+    _previous_fetch(project, "aa-dev", *videos)
+
+
+def test_a_shard_writes_its_part_and_no_theme_file_until_every_part_exists(project, youtube, caplog):
+    """The first shard to finish after a deploy finds no other part: it writes its own, and the theme's file is left as it was."""
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        code = etl.main(["aa-dev"], state_file=FIRST_SHARD, due_only=True, shards={"aa-dev": (0, 2)})
+
+    assert code == 0
+    assert youtube.downloads == {"shared": 1}  # every second channel from the first: ``dev-only`` is the other shard's
+    assert [video["title"] for video in _part(project, 0)] == ["shared one"] and not etl.part_path("aa-dev", 1).exists()
+    assert not (project / "data" / "youtube" / "aa-dev" / "youtube_videos.json").exists()
+    assert _group_state(project, FIRST_SHARD) == {"aa-dev": STAMP_NOW}  # the shard's fetch counts for its group
+    assert "Guardada la parte 1 de 2 del tema aa-dev: 1 videos" in caplog.text
+    assert "todavía no está la parte de todos sus fragmentos; el fichero sigue como lo dejó la descarga anterior" in caplog.text
+
+
+def test_the_last_shard_composes_the_theme_from_both_parts_newest_first(project, youtube, caplog):
+    etl.main(["aa-dev"], state_file=FIRST_SHARD, due_only=True, shards={"aa-dev": (0, 2)})
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        code = etl.main(["aa-dev"], state_file=SECOND_SHARD, due_only=True, shards={"aa-dev": (1, 2)})
+
+    assert code == 0 and youtube.downloads == {"shared": 1, "dev-only": 1}
+    assert _titles(project, "aa-dev") == ["dev-only one", "shared one"]  # shard 1's video is three days old and shard 0's five: newest first over both
+    assert (project / "data" / "youtube" / "aa-dev" / "youtube_videos.csv").exists()
+    assert _group_state(project, SECOND_SHARD) == {"aa-dev": STAMP_NOW} and _group_state(project, FIRST_SHARD) == {"aa-dev": STAMP_NOW}
+    assert "Compuestos 2 videos del tema aa-dev desde sus 2 fragmentos" in caplog.text
+    assert not (etl.part_path("aa-dev", 0).parent / etl._COMPOSE_LOCK).exists() and not list((project / "data" / "youtube" / "aa-dev").glob("*.tmp"))
+    assert not PurePosixPath("youtube/etl_state/parts/aa-dev/0.json").match(VIDEOS_GLOB)  # the search reads youtube/*/youtube_videos.json: a part is no theme file
+
+
+def test_a_shard_that_fails_keeps_its_part_and_the_theme_its_file(project, youtube, monkeypatch, caplog):
+    """YouTube silent for the second shard: its part of the previous fetch stays, nothing is composed from a half, and the shard is not dated."""
+    old = _video("shared from last week", days=8)
+    _previous_parts(project, old)
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({**youtube.answers, "dev-only": etl.ChannelFetch([], resolved=False)}))
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        code = etl.main(["aa-dev"], state_file=SECOND_SHARD, due_only=True, shards={"aa-dev": (1, 2)})
+
+    assert code == 1 and "la descarga no está completa" in caplog.text
+    assert _titles(project, "aa-dev") == ["shared from last week"] and _part(project, 1) == [old]
+    assert _group_state(project, SECOND_SHARD) == {}
+    assert not etl.part_path("aa-dev", 1).with_name("1.json.tmp").exists()
+
+
+def test_a_shard_whose_channels_answered_with_nothing_new_still_writes_its_part(project, monkeypatch):
+    """An empty part is a part: YouTube answered, and the theme counts for the day with nothing new to show."""
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", FakeYouTube({"shared": etl.ChannelFetch([]), "dev-only": etl.ChannelFetch([])}))
+    etl.main(["aa-dev"], state_file=FIRST_SHARD, due_only=True, shards={"aa-dev": (0, 2)})
+
+    assert etl.main(["aa-dev"], state_file=SECOND_SHARD, due_only=True, shards={"aa-dev": (1, 2)}) == 0
+    assert _part(project, 0) == [] and _part(project, 1) == []
+    assert json.loads((project / "data" / "youtube" / "aa-dev" / "youtube_videos.json").read_text(encoding="utf-8")) == []
+
+
+def test_a_video_two_parts_hold_is_written_once(project):
+    """A channel the theme lists under two spellings may be dealt to two shards, and both hold its videos: the file keeps it once."""
+    both = _video("shared one")
+    _previous_parts(project, both)
+    etl.part_path("aa-dev", 1).write_text(json.dumps([both, _video("dev-only one", days=2)]), encoding="utf-8")
+
+    assert etl.compose_theme("aa-dev", 2) is True
+    assert _titles(project, "aa-dev") == ["shared one", "dev-only one"]
+
+    no_url = {**_video("no url"), "url": ""}  # a record without a URL is no duplicate of another: kept as it comes
+    etl.part_path("aa-dev", 0).write_text(json.dumps([both, no_url]), encoding="utf-8")
+    etl.part_path("aa-dev", 1).write_text(json.dumps([both, no_url, _video("dev-only one", days=2)]), encoding="utf-8")
+    assert etl.compose_theme("aa-dev", 2) is True
+    assert _titles(project, "aa-dev") == ["shared one", "no url", "no url", "dev-only one"]  # equal dates keep the order of the parts
+
+
+def test_composing_without_every_part_writes_nothing(project):
+    etl.part_path("aa-dev", 1).parent.mkdir(parents=True)
+    etl.part_path("aa-dev", 1).write_text(json.dumps([_video("dev-only one")]), encoding="utf-8")
+
+    assert etl.compose_theme("aa-dev", 2) is False
+    assert not (project / "data" / "youtube" / "aa-dev").exists()
+
+
+def test_a_compose_lock_nobody_releases_is_taken_as_abandoned(project, monkeypatch, caplog):
+    """A process killed while composing leaves its lock behind: the next composer waits ``_COMPOSE_WAIT_SECONDS`` and takes it."""
+    etl.part_path("aa-dev", 0).parent.mkdir(parents=True)
+    for shard in range(2):
+        etl.part_path("aa-dev", shard).write_text(json.dumps([_video(f"part {shard} one")]), encoding="utf-8")
+    lock = etl.part_path("aa-dev", 0).parent / etl._COMPOSE_LOCK
+    lock.mkdir()
+    monkeypatch.setattr(etl, "_COMPOSE_WAIT_SECONDS", 0.0)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        assert etl.compose_theme("aa-dev", 2) is True
+
+    assert "el bloqueo de la composición llevaba más de 0 s; se toma por abandonado" in caplog.text
+    assert _titles(project, "aa-dev") == ["part 0 one", "part 1 one"] and not lock.exists()
+
+
+def test_two_shards_composing_at_the_same_time_leave_one_file_with_both_fresh_parts(tmp_path):
+    """Two processes, one temporary root, the real file code, both composing as soon as their part is written.
+
+    The part of the second shard is there from a previous fetch (the first process writes it before it starts), so that the
+    first shard composes at once instead of waiting for the other: both compose together, under the lock. Whatever the order,
+    the file ends with both fresh parts and the old video is gone from it.
+    """
+    previous = {"theme": "aa-dev", "shard": 1, "handle": "dev-only-old"}
+    _run_groups_at_the_same_time(tmp_path, ("first", FIRST_SHARD, ["aa-dev"], {"aa-dev": (0, 2)}, previous), ("second", SECOND_SHARD, ["aa-dev"], {"aa-dev": (1, 2)}))
+
+    assert sorted(_titles(tmp_path, "aa-dev")) == ["dev-only one", "shared one"]
+    assert [video["title"] for video in _part(tmp_path, 0)] == ["shared one"] and [video["title"] for video in _part(tmp_path, 1)] == ["dev-only one"]
+    first, second = _group_state(tmp_path, FIRST_SHARD), _group_state(tmp_path, SECOND_SHARD)
+    assert set(first) == set(second) == {"aa-dev"} and all(etl._utc_moment(when) is not None for when in (first["aa-dev"], second["aa-dev"]))  # each shard's group dated the theme
+    assert not (etl.part_path("aa-dev", 0).parent / etl._COMPOSE_LOCK).exists() and not list((tmp_path / "data" / "youtube" / "aa-dev").glob("*.tmp"))
