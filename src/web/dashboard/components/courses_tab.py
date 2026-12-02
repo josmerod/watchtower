@@ -19,7 +19,7 @@ import pandas as pd
 from dash import Input, Output, State, dcc, html
 
 from src.web.dashboard.components.shared.table import TABLE_SCROLL_STYLE, paginate, pagination_controls, render_items_table
-from src.web.dashboard.utils import file_exists, get_data_path, parse_date_universal
+from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
 
 logger = logging.getLogger(__name__)
 
@@ -633,8 +633,8 @@ def _coursera_shell(df) -> list:
         dbc.Row(
             [
                 dbc.Col(dbc.Input(id="coursera-search-input", placeholder="Buscar por título o descripción…", debounce=SEARCH_DEBOUNCE_MS), md=4, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="coursera-subject-dropdown", options=subject_options, placeholder="Tema…"), md=3, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="coursera-language-dropdown", options=language_options, placeholder="Idioma…"), md=3, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="coursera-subject-dropdown", options=subject_options, placeholder="Tema…", labels=DROPDOWN_LABELS), md=3, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="coursera-language-dropdown", options=language_options, placeholder="Idioma…", labels=DROPDOWN_LABELS), md=3, className="mb-2"),
                 dbc.Col(dbc.Checkbox(id="coursera-free-checkbox", label="Solo gratis"), md=2, className="mb-2 align-self-center"),
             ],
             className="mt-3 mb-3",
@@ -664,8 +664,8 @@ def _udemy_shell(df) -> list:
         dbc.Row(
             [
                 dbc.Col(dbc.Input(id="udemy-search-input", placeholder="Buscar por título…", debounce=SEARCH_DEBOUNCE_MS), md=4, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="udemy-language-dropdown", options=language_options, placeholder="Idioma…"), md=3, className="mb-2"),
-                dbc.Col(dcc.Dropdown(id="udemy-category-dropdown", options=category_options, placeholder="Categoría…"), md=3, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="udemy-language-dropdown", options=language_options, placeholder="Idioma…", labels=DROPDOWN_LABELS), md=3, className="mb-2"),
+                dbc.Col(dcc.Dropdown(id="udemy-category-dropdown", options=category_options, placeholder="Categoría…", labels=DROPDOWN_LABELS), md=3, className="mb-2"),
             ],
             className="mt-3 mb-3",
         ),
@@ -903,7 +903,7 @@ def filter_by_language(df, language):
 
 
 def _language_dropdown(dropdown_id, df):
-    return dcc.Dropdown(id=dropdown_id, options=language_options(df), placeholder="Idioma…", clearable=True)
+    return dcc.Dropdown(id=dropdown_id, options=language_options(df), placeholder="Idioma…", clearable=True, labels=DROPDOWN_LABELS)
 
 
 def _aws_skills_table(df):

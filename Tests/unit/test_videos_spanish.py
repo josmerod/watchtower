@@ -20,6 +20,7 @@ import pytest
 
 from src.etl.goldigging import channel_topics
 from src.web.dashboard.components import videos_tab as tab
+from src.web.dashboard.utils import DROPDOWN_LABELS
 
 # The theme keys of the fixture, as channels.json would list them, each with a description.
 TOPICS = {"aa-dev": "Programming and Development", "zz-python": "Python", "zz-cooking": "Cooking"}
@@ -29,8 +30,49 @@ RAW_ID = "UCmlC4U-_00j40kDagJZwwXQ"  # the raw id YouTube answers for the handle
 CARRIED = "Mugiwave"  # the name YouTube gives that channel, stored with each of its records
 
 # What used to be on screen in English. Case on purpose: "Videos", the title, is Spanish too.
-ENGLISH = ("Showing", "Channel:", "All Channels", "Search:", "Search videos", "Date Filter", "Sort:", "Items per page", " items", "Save preset", "Refresh:", "All Time", "Last 7", "No videos", "Prev", "Next »", "Page ", "Unknown channel", "No Title", "views", "Watch later", "Hide seen", "videos")
-SPANISH = ("Canal:", "Tema:", "Buscar:", "Fecha:", "Orden:", "Por página:", "Preset:", "Guardar preset", "Actualizar", "Todos los canales", "Temas principales", "Todos los temas", "Se muestran", "Página 1 de", "« Anterior", "Siguiente »")
+ENGLISH = (
+    "Showing",
+    "Channel:",
+    "All Channels",
+    "Search:",
+    "Search videos",
+    "Date Filter",
+    "Sort:",
+    "Items per page",
+    " items",
+    "Save preset",
+    "Refresh:",
+    "All Time",
+    "Last 7",
+    "No videos",
+    "Prev",
+    "Next »",
+    "Page ",
+    "Unknown channel",
+    "No Title",
+    "views",
+    "Watch later",
+    "Hide seen",
+    "videos",
+)
+SPANISH = (
+    "Canal:",
+    "Tema:",
+    "Buscar:",
+    "Fecha:",
+    "Orden:",
+    "Por página:",
+    "Preset:",
+    "Guardar preset",
+    "Actualizar",
+    "Todos los canales",
+    "Temas principales",
+    "Todos los temas",
+    "Se muestran",
+    "Página 1 de",
+    "« Anterior",
+    "Siguiente »",
+)
 
 
 def _frame(rows) -> pd.DataFrame:
@@ -41,7 +83,16 @@ def _frame(rows) -> pd.DataFrame:
 
 def _video(title, channel=HANDLE, days=0, views=1200, ident=None):
     """A record. ``ident`` names the video's URL where titles share their first eleven characters: the feed drops duplicates by URL."""
-    return {"title": title, "url": f"https://www.youtube.com/watch?v={(ident or title)[:11]:<11}".replace(" ", "_"), "thumbnail": "", "channel": channel, "published_at": f"2026-11-{30 - days:02d}", "description": "", "views": views, "length": 120}
+    return {
+        "title": title,
+        "url": f"https://www.youtube.com/watch?v={(ident or title)[:11]:<11}".replace(" ", "_"),
+        "thumbnail": "",
+        "channel": channel,
+        "published_at": f"2026-11-{30 - days:02d}",
+        "description": "",
+        "views": views,
+        "length": 120,
+    }
 
 
 def _walk(node):
@@ -157,11 +208,11 @@ def test_the_lists_the_dropdowns_open_speak_spanish(fixture_videos):
     assert len(dropdowns) == 6
     assert {dropdown.id for dropdown in dropdowns} == {"video-channel-dropdown-new", "videos-theme-dropdown", "video-date-filter-new", "videos-sort-by", "videos-items-per-page-select", "videos-preset-selector"}
     for dropdown in dropdowns:
-        assert dropdown.labels == tab._DROPDOWN_LABELS, dropdown.id
-    assert set(tab._DROPDOWN_LABELS) == {"select_all", "deselect_all", "selected_count", "search", "clear_search", "clear_selection", "no_options_found"}
-    assert tab._DROPDOWN_LABELS["search"] == "Buscar"
+        assert dropdown.labels == DROPDOWN_LABELS, dropdown.id
+    assert set(DROPDOWN_LABELS) == {"select_all", "deselect_all", "selected_count", "search", "clear_search", "clear_selection", "no_options_found"}
+    assert DROPDOWN_LABELS["search"] == "Buscar"
     for english in ("Search", "Select All", "Deselect All", "Clear search", "Clear selection", "No options found"):
-        assert english not in tab._DROPDOWN_LABELS.values(), english
+        assert english not in DROPDOWN_LABELS.values(), english
 
 
 def test_a_page_no_video_matches_is_announced_in_spanish(fixture_videos):
@@ -318,7 +369,10 @@ def test_the_admin_table_and_a_preset_name_a_raw_channel_id_by_its_name(fixture_
 def test_the_loader_stores_no_placeholder_and_falls_back_to_no_directory_name(tmp_path, monkeypatch):
     """The loader used to store "No Title" and the directory name for a record without them: both reached the cards, and the directory may be a raw id."""
     (tmp_path / "youtube" / RAW_ID).mkdir(parents=True)
-    (tmp_path / "youtube" / RAW_ID / "youtube_videos.json").write_text('[{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "published_at": "2026-11-20"}, {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "published_at": "2026-11-21", "channel": "Mugiwave"}]', encoding="utf-8")
+    (tmp_path / "youtube" / RAW_ID / "youtube_videos.json").write_text(
+        '[{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "published_at": "2026-11-20"}, {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "published_at": "2026-11-21", "channel": "Mugiwave"}]',
+        encoding="utf-8",
+    )
     monkeypatch.setattr(tab, "get_data_path", lambda *parts: tmp_path.joinpath(*parts))
     manager = tab.VideoManager()
 

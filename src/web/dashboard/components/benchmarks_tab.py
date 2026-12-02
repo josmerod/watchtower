@@ -26,7 +26,7 @@ from dash import Input, Output, dcc, html
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import create_search_input, filter_content
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 logger = logging.getLogger(__name__)
 
@@ -590,7 +590,8 @@ def _newest_published(rows: list[dict[str, Any]]) -> Any:
 
 
 def _dropdown(options: list[tuple[str, str]], value: str, **kwargs: Any) -> dcc.Dropdown:
-    return dcc.Dropdown(options=[{"label": label, "value": option} for option, label in options], value=value, clearable=False, **kwargs)
+    """A dropdown of the tab, with its words in Spanish; a caller may pass any other prop of the component."""
+    return dcc.Dropdown(options=[{"label": label, "value": option} for option, label in options], value=value, clearable=False, labels=DROPDOWN_LABELS, **kwargs)
 
 
 # --- the LLM table ---------------------------------------------------------------------------------------

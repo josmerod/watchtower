@@ -19,7 +19,7 @@ from src.web.dashboard.components.items_per_page_selector import register_items_
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -76,17 +76,6 @@ _SORT_OPTIONS = [
     {"label": "Más vistos", "value": "most_viewed"},
 ]
 _PER_PAGE_OPTIONS = [{"label": str(size), "value": size} for size in (12, 24, 48, 96)]
-# What the dropdowns say inside the list they open: the search box, the buttons that clear, the empty result.
-# Dash's own words are English, and it takes the whole set or none.
-_DROPDOWN_LABELS: dcc.Dropdown.Labels = {
-    "select_all": "Seleccionar todo",
-    "deselect_all": "Deseleccionar todo",
-    "selected_count": "{num_selected} seleccionados",
-    "search": "Buscar",
-    "clear_search": "Borrar la búsqueda",
-    "clear_selection": "Quitar la selección",
-    "no_options_found": "Sin resultados",
-}
 
 # What the tab opens on when this browser saved nothing, or nothing it can use.
 _DEFAULT_FILTERS = {"channel": _CHANNEL_ALL_VALUE, "theme": _THEME_DEFAULT_VALUE, "search": "", "date": "all", "sort": "date_desc", "per_page": _DEFAULT_PAGE_SIZE}
@@ -1110,7 +1099,7 @@ def _page_size_selector(value: int) -> dbc.Col:
                 options=_PER_PAGE_OPTIONS,
                 value=value,
                 clearable=False,
-                labels=_DROPDOWN_LABELS,
+                labels=DROPDOWN_LABELS,
                 className="mb-3 form-select form-select-sm",
                 style={"minWidth": "120px"},
             ),
@@ -1187,7 +1176,7 @@ def render_videos_tab():
                                 value=filters["channel"],
                                 placeholder="Elige un canal",
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1203,7 +1192,7 @@ def render_videos_tab():
                                 value=filters["theme"],
                                 placeholder=_THEME_MAIN_LABEL,
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1233,7 +1222,7 @@ def render_videos_tab():
                                 options=_DATE_OPTIONS,
                                 value=filters["date"],
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1248,7 +1237,7 @@ def render_videos_tab():
                                 options=_SORT_OPTIONS,
                                 value=filters["sort"],
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1259,7 +1248,7 @@ def render_videos_tab():
                     dbc.Col(
                         [
                             html.Label("Preset:", className="form-label small"),
-                            dcc.Dropdown(id="videos-preset-selector", options=[], placeholder="Presets guardados…", clearable=True, labels=_DROPDOWN_LABELS, className="mb-3"),
+                            dcc.Dropdown(id="videos-preset-selector", options=[], placeholder="Presets guardados…", clearable=True, labels=DROPDOWN_LABELS, className="mb-3"),
                         ],
                         width=12,
                         md=3,

@@ -45,7 +45,7 @@ import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, callback_context, dcc, html
 
 from src.repositories import BaseRepository, RepositoryError
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 logger = logging.getLogger(__name__)
 
@@ -602,11 +602,11 @@ def _bar(sessions: list[dict[str, Any]], cinema: str, version: str, window: str,
     its two labels it shows, so nothing in the line moves when it changes.
     """
     selectors = (
-        dcc.Dropdown(id="cinema-cinema-filter", options=cinema_options(sessions), value=cinema, clearable=False),
-        dcc.Dropdown(id="cinema-version-filter", options=version_options(sessions), value=version, clearable=False),
+        dcc.Dropdown(id="cinema-cinema-filter", options=cinema_options(sessions), value=cinema, clearable=False, labels=DROPDOWN_LABELS),
+        dcc.Dropdown(id="cinema-version-filter", options=version_options(sessions), value=version, clearable=False, labels=DROPDOWN_LABELS),
     )
     window_selector = (
-        dcc.Dropdown(id="cinema-window", options=WINDOW_OPTIONS, value=window, clearable=False, disabled=not today, className="flex-grow-1", style={"minWidth": WINDOW_MIN_WIDTH}),
+        dcc.Dropdown(id="cinema-window", options=WINDOW_OPTIONS, value=window, clearable=False, disabled=not today, className="flex-grow-1", style={"minWidth": WINDOW_MIN_WIDTH}, labels=DROPDOWN_LABELS),
         dbc.Checkbox(id="cinema-releases", label=RELEASES_LABEL, value=releases, className="mb-0", labelClassName="text-muted"),
     )
     return html.Div(

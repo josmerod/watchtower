@@ -41,7 +41,7 @@ from src.web.dashboard.components.shared.cache import TTLDataCache, read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
-from src.web.dashboard.utils import DARK_FIGURE
+from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -1356,10 +1356,21 @@ def render_tech_radar_tab() -> html.Div:
                             html.Div(id="tech-radar-momentum", children=_render_momentum_panel()),
                             dbc.Row(
                                 [
-                                    dbc.Col(dcc.Dropdown(id="tech-radar-source-filter", options=_unified_source_options(), value="all", clearable=False, placeholder="Fuente…"), width=12, md=4),
+                                    # T-316: the menu of a dcc.Dropdown is capped by the component itself (200 px, or the window less
+                                    # 100) and scrolls inside; the 960 px of 2026-12-01 was the list it holds, not the menu. Its texts
+                                    # come in Spanish (DROPDOWN_LABELS): the search box, the buttons that clear, and the empty result.
+                                    dbc.Col(
+                                        dcc.Dropdown(id="tech-radar-source-filter", options=_unified_source_options(), value="all", clearable=False, placeholder="Fuente…", labels=DROPDOWN_LABELS),
+                                        width=12,
+                                        md=4,
+                                    ),
                                     # The value must be one of the options: a dropdown resets any other value
                                     # right after mounting, and that runs the controller a second time (T-179).
-                                    dbc.Col(dcc.Dropdown(id="tech-radar-category-filter", options=_unified_category_options(), value="all", clearable=False, placeholder="Categoría…"), width=12, md=4),
+                                    dbc.Col(
+                                        dcc.Dropdown(id="tech-radar-category-filter", options=_unified_category_options(), value="all", clearable=False, placeholder="Categoría…", labels=DROPDOWN_LABELS),
+                                        width=12,
+                                        md=4,
+                                    ),
                                 ],
                                 className="mb-1 mt-2",
                             ),

@@ -5,6 +5,8 @@ Reusable component for selecting items per page in dashboard tabs
 import dash_bootstrap_components as dbc
 from dash import Input, Output, clientside_callback, dcc, html
 
+from src.web.dashboard.utils import DROPDOWN_LABELS
+
 
 def create_items_per_page_selector(tab_name, default_value=48):
     """Create an items-per-page selector component for a specific tab
@@ -36,6 +38,7 @@ def create_items_per_page_selector(tab_name, default_value=48):
                 clearable=False,
                 className="mb-3 form-select form-select-sm",
                 style={"minWidth": "120px"},
+                labels=DROPDOWN_LABELS,
             ),
         ],
         width=12,
