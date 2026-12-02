@@ -614,6 +614,14 @@ a:hover, .btn-link:hover {
     color: #BAC2DE !important; /* Muted text */
 }
 
+/* The neutral notice of the radar ("no data yet", "not enough history"). Bootstrap paints .alert-light near white;
+   until T-253 the blanket rule of this file painted it the page colour under the border of .alert, the look kept here. */
+.alert-light {
+    background-color: #1E1E2E !important;
+    border-color: #3C3970 !important;
+    color: #CDD6F4 !important;
+}
+
 /* Default alert fallback */
 .alert:not([class*="alert-"]) {
     background-color: rgba(45, 43, 85, 0.9) !important;
@@ -961,6 +969,11 @@ a:hover, .btn-link:hover {
 .modal-header {
     background-color: #3C3970 !important;
     border-bottom: 1px solid #A37FFF !important;
+}
+
+/* The close button of Bootstrap is a black cross for a light header. Inverted it reads on this one. */
+.modal-header .btn-close {
+    filter: invert(1) grayscale(100%);
 }
 
 .modal-body {
