@@ -5,6 +5,7 @@ list (managed rules, T-256) and the ``_get_rule_id`` helper. Tests run against a
 temporary project root so no real alert state is touched.
 """
 
+import logging
 import re
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ import dash_bootstrap_components as dbc
 import pytest
 
 from src.alerts import rules_store
+from src.services import watcher_events
 from src.services.watcher_events import EventGroup, WatcherEventsSummary
 from src.web.dashboard.components import notifications_tab
 from src.web.dashboard.components.notifications_tab import (
@@ -44,6 +46,12 @@ def isolated_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def isolated_events_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The watcher events are read under a temp root in every test: the tab draws its last-24h resumen itself (T-330)."""
+    monkeypatch.setattr(watcher_events, "get_project_root", lambda: str(tmp_path))
+
+
 def _app() -> dash.Dash:
     """A bare Dash app with the tab's callbacks registered, to call them the way the browser does."""
     app = dash.Dash("test-notifications", external_stylesheets=[dbc.themes.BOOTSTRAP], suppress_callback_exceptions=True)
@@ -67,7 +75,7 @@ def _post(app: dash.Dash, component_id: str, prop: str, inputs: dict[str, Any], 
 
 
 def _open_rules_list_through_the_endpoint() -> Any:
-    """Call the callback that fills the rules list the way the browser does when the tab opens."""
+    """Call the callback that redraws the rules list the way the browser does after a click above it."""
     list_inputs = dict.fromkeys(("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel"), ("n_clicks", None))
     return _post(_app(), "rules-list-container", "children", list_inputs)
 
@@ -232,6 +240,39 @@ class TestRenderFunctions:
         ]
         layout = render_rules_list(rules)
         assert layout is not None
+
+    def test_the_tab_draws_the_rules_of_the_store_and_the_resumen(self, isolated_data_root: Path) -> None:
+        """T-330: both sections come with the layout instead of arriving in a request per opening."""
+        NotificationsManager().save_rule({"id": "r1", "name": "Regla de prueba", "active": True})
+
+        by_id = {getattr(node, "id", None): node for node in _iter_components(render_notifications_tab()) if getattr(node, "id", None)}
+
+        assert "Regla de prueba" in list(_iter_text(by_id["rules-list-container"]))
+        assert any(text.startswith("Sin eventos en las últimas 24 h") for text in _iter_text(by_id["daily-summary-container"]))
+
+    def test_no_callback_of_the_tab_fires_on_load(self) -> None:
+        """T-330: a callback firing on mount asked for the list it had just drawn, one request per opening."""
+        assert all(entry["prevent_initial_call"] is True for entry in _app()._callback_list)
+
+    def test_the_tab_still_renders_when_the_store_cannot_be_read(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        def broken(*_: Any, **__: Any) -> list[dict[str, Any]]:
+            raise OSError("sin almacén")
+
+        monkeypatch.setattr(rules_store, "load_rules", broken)
+
+        with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.notifications_tab"):
+            texts = list(_iter_text(render_notifications_tab()))
+
+        assert "Error al cargar las reglas: sin almacén" in texts
+        assert "sin almacén" in caplog.text
+
+    def test_the_resumen_still_renders_when_the_events_cannot_be_read(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        def broken(*_: Any, **__: Any) -> WatcherEventsSummary:
+            raise RuntimeError("sin eventos")
+
+        monkeypatch.setattr(notifications_tab, "build_daily_summary", broken)
+
+        assert "Error al cargar el resumen diario: sin eventos" in list(_iter_text(render_notifications_tab()))
 
 
 def _iter_text(component: Any) -> Any:

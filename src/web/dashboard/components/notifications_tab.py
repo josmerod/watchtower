@@ -11,7 +11,10 @@ from dash import Input, Output, State, callback_context, html
 from src.alerts import rules_store
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
 from src.utils.datetime_utils import utc_now
+from src.utils.logging import get_logger
 from src.web.dashboard.visibility import is_public_request
+
+logger = get_logger(__name__)
 
 # Severity as the producers write it (``rules_store``) and as the dashboard says it; a level
 # missing here is shown as written, upper-cased as before.
@@ -175,7 +178,9 @@ def render_notifications_tab() -> dbc.Container:
                                             justify="between",
                                         )
                                     ),
-                                    dbc.CardBody(html.Div(id="daily-summary-container")),
+                                    # Both sections are drawn here, not by a callback firing on mount: that asked for the same page
+                                    # once more, one request per opening (T-330).
+                                    dbc.CardBody(html.Div(id="daily-summary-container", children=daily_summary_content())),
                                 ],
                                 className="mb-4",
                             ),
@@ -214,7 +219,7 @@ def render_notifications_tab() -> dbc.Container:
                 [
                     dbc.Col(
                         [
-                            html.Div(id="rules-list-container"),
+                            html.Div(id="rules-list-container", children=rules_list_content()),
                         ],
                         width=12,
                     ),
@@ -518,6 +523,33 @@ def render_daily_summary_section(summary: WatcherEventsSummary) -> html.Div:
     return html.Div([headline, dbc.ListGroup(rows, className="mb-2"), footer])
 
 
+def rules_list_content() -> Any:
+    """The list of alert rules as the tab shows it.
+
+    The tab draws it when it is rendered, and the buttons above it ask for it again (T-330). A store
+    that cannot be read is said on the tab and left in the log: the page still renders.
+    """
+    try:
+        manager = NotificationsManager()
+        return render_rules_list(visible_rules(manager.load_rules()))
+    except Exception as e:
+        logger.error("The list of alert rules could not be read: %s", e)
+        return dbc.Alert(f"Error al cargar las reglas: {e!s}", color="danger", dismissable=True, className="mb-0")
+
+
+def daily_summary_content() -> Any:
+    """The last-24h watcher-events resumen as the tab shows it.
+
+    The tab draws it when it is rendered, and «Actualizar» scans the event files again (T-330). A
+    resumen that cannot be built is said on the tab and left in the log: the page still renders.
+    """
+    try:
+        return render_daily_summary_section(build_daily_summary())
+    except Exception as e:
+        logger.error("The daily resumen could not be built: %s", e)
+        return dbc.Alert(f"Error al cargar el resumen diario: {e!s}", color="danger", dismissable=True, className="mb-0")
+
+
 def register_notifications_callbacks(app):
     """Register all callbacks for the notifications tab."""
 
@@ -529,12 +561,13 @@ def register_notifications_callbacks(app):
             Input("rule-modal-save", "n_clicks"),
             Input("rule-modal-cancel", "n_clicks"),
         ],
-        prevent_initial_call=False,
+        # The tab draws the list itself when it is rendered (``rules_list_content``); a fire on mount
+        # asked for the same list once more, one request per opening (T-330).
+        prevent_initial_call=True,
     )
     def update_rules_list(reload_clicks, create_clicks, save_clicks, cancel_clicks):
-        """Update the rules list display."""
-        manager = NotificationsManager()
-        return render_rules_list(visible_rules(manager.load_rules()))
+        """Draw the list again after a click of the buttons above it."""
+        return rules_list_content()
 
     @app.callback(
         Output("rule-modal", "is_open"),
@@ -629,22 +662,10 @@ def register_notifications_callbacks(app):
     @app.callback(
         Output("daily-summary-container", "children"),
         [Input("daily-summary-refresh-btn", "n_clicks")],
-        prevent_initial_call=False,
+        # The tab draws the resumen itself when it is rendered (``daily_summary_content``); only a
+        # click of «Actualizar» scans the event files again (T-330).
+        prevent_initial_call=True,
     )
     def update_daily_summary(refresh_clicks):
-        """Render the last-24h watcher-events resumen.
-
-        Follows the tab's existing reload pattern (cf. ``reload-rules-btn``):
-        ``prevent_initial_call=False`` populates the section on page load and
-        every click of ``Actualizar`` re-scans the event files. For a
-        daily-review view that refresh-on-load is the intended behaviour.
-        """
-        try:
-            return render_daily_summary_section(build_daily_summary())
-        except Exception as e:
-            return dbc.Alert(
-                f"Error al cargar el resumen diario: {e!s}",
-                color="danger",
-                dismissable=True,
-                className="mb-0",
-            )
+        """Draw the last-24h watcher-events resumen again after a click of «Actualizar»."""
+        return daily_summary_content()

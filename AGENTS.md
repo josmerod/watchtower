@@ -96,7 +96,12 @@ Counts were measured on 2026-12-02, after wave 9 (PRs #72–#75); re-check befor
 - **Dashboard** (`src/web/dashboard/`): Dash + Bootstrap, 21 registered tabs
   (22 tab modules) in `components/`. **Use the Single Callback Pattern** — one
   callback per output component, `prevent_initial_call=True` — to avoid
-  callback conflicts.
+  callback conflicts. The layout function draws a tab's first page itself;
+  the only callbacks that fire on load are the six that draw a tab
+  (`render_active_tab` in `app.py` and the subtab dispatcher of Courses,
+  Feeds, Knowledge Garden, Scavenging and Skills & MCPs, each with one
+  `active_tab` Input), and `Tests/unit/test_initial_calls.py` fails any
+  other (T-330).
   Components must look premium and stay minimalist and responsive. Seven tabs
   load their data through `BaseRepository` subclasses (`src/repositories/`,
   documented in `docs/REPOSITORY_PATTERN.md`).

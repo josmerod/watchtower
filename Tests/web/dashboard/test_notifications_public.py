@@ -107,3 +107,17 @@ class TestTheCallback:
 
         assert path.read_text(encoding="utf-8") == before
         assert len(rules_store.load_rules(path)) == 3
+
+
+class TestTheLayout:
+    """The tab draws the list when it is rendered (T-330): the page follows the same rule as the answer."""
+
+    @pytest.mark.parametrize(("host", "shown"), [(PUBLIC_HOST, False), (NETWORK_HOST, True)])
+    def test_the_page_drawn_under_a_host_lists_the_same_rules_as_the_callback(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, shown: bool) -> None:
+        _store(tmp_path, monkeypatch)
+
+        with dashboard_app.app.server.test_request_context("/", headers={"Host": host}):
+            rendered = str(tab.render_notifications_tab())
+
+        assert (PRODUCT_NAME in rendered) is shown
+        assert "Mi regla" in rendered and "Frescura" in rendered
