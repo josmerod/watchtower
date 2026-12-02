@@ -24,6 +24,15 @@ Ejemplos:
 - [ ] 2026-08-27 — El tab Y tarda mucho en cargar.
 -->
 
+## 2026-12-02 (madrugada, cierre: dos filas a mano, T-332 y T-295) — Sin despliegue, sin agentes
+
+> Notas del agente para tu revisión. Después de la nota de abajo, y antes de parar, dos filas pequeñas hechas a mano (bajo tu permiso de decidir por ti).
+
+- [x] **PR 70 (fusionado a las 06:03 CET, `main` `ad94dbd`): la CI cachea los navegadores de Playwright (T-332) y `/api/v1/sources` dice que sus nombres son datos (T-295).** Sin despliegue a propósito: es un fichero de CI y la descripción de un endpoint; la línea llega al `/docs` de producción con el próximo despliegue de código, y producción sigue con el código de `4f6a333`. La caché, probada en la propia CI del PR (run 46813243725): sin caché la instalación tardó 56 s; en la reejecución, «Cache hit for: playwright-Linux-…», 496 MB restaurados en 7 s e instalación en 28 s (las librerías de apt; no volvió a tocar el CDN de Playwright). Si vuelve el caso malo del CDN, solo se paga cuando cambie `uv.lock` (la primera ejecución después descarga) o cuando la entrada expire (7 días sin usarse); y el paso tiene dos intentos de 8 minutos, así que lo peor son 16 min y no los 45 del trabajo.
+- [x] **Decisión que tomé por ti (11): no desplegué por esto.** Un reinicio cuesta un ciclo completo (22 min hoy) por una línea de documentación que nadie ve hasta el próximo despliegue; va con el siguiente.
+- [x] **Suite y hooks:** `4667 passed, 9 skipped en 198 s (3:17, con el tope de memoria del job)` en Windows sobre `66d1c0b`, otra vez en el hook de push del PR 70; `4667 passed, 9 skipped, 7 subtests passed in 151.65s` en su CI; `ruff`, `mypy` (324 ficheros) y `pre-commit run --all-files` limpios.
+- [x] **Estado al cerrar la noche:** `main` `ad94dbd` = producción (`4f6a333`) + PR 69 (documentos) + PR 70; 62 filas abiertas, ninguna en curso; la API de arXiv seguía con 403 a las 05:40 CET (una petición desde casa, al ritmo de su etiqueta); el próximo ciclo de producción empieza a las 07:24 CET. Lo que es tuyo y te espera, en la nota de abajo.
+
 ## 2026-12-02 (madrugada tardía: parte 3b de la oleada 7 y oleada 8 de Valencia) — Lo hecho mientras no estabas, las decisiones que tomé por ti y lo que te espera
 
 > Notas del agente para tu revisión. Seguí trabajando solo con tu permiso («Tienes permiso para tomar decisiones por mi de mientras»); desde la una y media de la madrugada sin agentes (límite de uso), todo a mano. Cada punto ya está triajeado (tarea en el board), por eso van marcados.
