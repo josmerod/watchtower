@@ -40,6 +40,23 @@ STATUS_ES = {"success": "Correcta", "failed": "Fallida", "unknown": "Sin datos"}
 
 ERROR_DETAILS_HINT = "Pulsa una fila de la tabla para ver los detalles de sus errores."
 
+# The cell asked for (T-286). A rule on the active state wins over the stripes and the red of a low rate, so the table paints
+# that cell with the accent while its details are open. Closed, no rule of the table reaches it — the prop says that no cell is
+# active while dash-table remembers one and tints it — and one rule of the sheet does (``zz_visual_refresh.css``).
+ACTIVE_OPEN = "color-mix(in srgb, var(--wt-accent) 18%, transparent)"
+TABLE_STRIPES = {"if": {"row_index": "odd"}, "backgroundColor": "#1b263a"}  # the stripes of every table of the dashboard
+LOW_RATE_RULE = {
+    "if": {"filter_query": "{low_rate} > 0", "column_id": "success_rate"},
+    "backgroundColor": "color-mix(in srgb, var(--wt-bad) 18%, transparent)",
+    "color": "var(--wt-bad)",
+    "fontWeight": "600",
+}
+
+
+def _table_rules() -> list[dict[str, Any]]:
+    """The conditional styles of the table: the accent on its active cell first, then the stripes and the red of a low rate."""
+    return [{"if": {"state": "active"}, "backgroundColor": ACTIVE_OPEN}, TABLE_STRIPES, LOW_RATE_RULE]
+
 
 def _fmt_int(value) -> str:
     """A count the Spanish way: «1.800»."""
@@ -742,9 +759,10 @@ def register_metrics_callbacks(app):
 def _error_details_for(triggered_id: Any, active_cell: dict[str, Any] | None, close_clicks: int | None, table_data: list[dict[str, Any]] | None) -> tuple[Any, Any, Any]:
     """The error section's children, its container's style and the table's active cell for a firing.
 
-    A click on «Cerrar» hides the section and clears the active cell, so the same row can be asked again. A cell of
-    the table shows the errors of its row's source, and says so when it has none. A rebuilt table reports no active
-    cell: that is not a request, and whatever is open stays open.
+    A click on «Cerrar» hides the section and clears the active cell, so the same row can be asked again; the accent
+    leaves the cell with the rule of the sheet that matches the closed card. A cell of the table shows the errors of
+    its row's source, and says so when it has none. A rebuilt table reports no active cell: that is not a request,
+    and whatever is open stays open.
     """
     nothing = (dash.no_update,) * 3
     if triggered_id == "close-error-details":
@@ -916,15 +934,7 @@ def create_metrics_table(metrics_data):
         style_cell={"textAlign": "left", "backgroundColor": "transparent", "color": "var(--wt-text)"},
         style_header={"backgroundColor": "var(--wt-surface-raised)", "color": "var(--wt-text-strong)", "fontWeight": "bold"},
         style_data={"backgroundColor": "transparent", "color": "var(--wt-text)"},
-        style_data_conditional=[
-            {"if": {"row_index": "odd"}, "backgroundColor": "#1b263a"},  # the stripes of every table of the dashboard
-            {
-                "if": {"filter_query": "{low_rate} > 0", "column_id": "success_rate"},
-                "backgroundColor": "color-mix(in srgb, var(--wt-bad) 18%, transparent)",
-                "color": "var(--wt-bad)",
-                "fontWeight": "600",
-            },
-        ],
+        style_data_conditional=_table_rules(),
         page_size=20,
         sort_action="native",
     )

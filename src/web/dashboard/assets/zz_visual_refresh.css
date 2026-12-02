@@ -755,3 +755,20 @@ select:focus,
 .cinema-film > summary::marker {
     color: var(--wt-accent);
 }
+
+/* T-286: dash-table keeps the cell asked for in Metrics as its active one after «Cerrar» — its memory outlives the prop — and
+   tints it with a colour of its own, which no rule of the table reaches (the prop says that no cell is active). This is the one
+   rule of the sheets that paints a cell with ``!important``, it matches only while the details are closed, and it gives the cell
+   its row's colour through the variable below: the stripe of an odd row, nothing on an even one. Open, the table's own rule
+   paints the accent. */
+#metrics-table-container {
+    --wt-cell-closed: transparent;
+}
+
+#metrics-table-container tbody tr:nth-child(odd) {
+    --wt-cell-closed: #1b263a;
+}
+
+div:has(> #error-details-card[style*="display: none"]) #metrics-table-container .dash-cell.cell--selected {
+    background-color: var(--wt-cell-closed) !important;
+}

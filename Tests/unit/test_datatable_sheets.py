@@ -23,8 +23,15 @@ def _rules(sheet: str) -> list[tuple[str, str]]:
 
 
 def _reaches_a_cell(selector: str) -> bool:
-    """Whether one of the comma-separated selectors of a rule reaches the cells of a DataTable."""
+    """Whether one of the comma-separated selectors of a rule reaches the cells of a DataTable.
+
+    The active cell alone (``.cell--selected``, the state class dash-table puts on it) is not "the cells": the one rule that
+    paints it with ``!important`` gives it its row's colour once the details of Metrics are closed (T-286), and beats nothing
+    a conditional rule of a table may say while they are open.
+    """
     for part in selector.split(","):
+        if ".cell--selected" in part:
+            continue
         without_exceptions = re.sub(r":not\([^)]*\)", "", part)
         if ".dash-cell" in without_exceptions or (".dash-spreadsheet-container td" in part and ":not(.dash-cell)" not in part):
             return True
@@ -71,7 +78,8 @@ def test_the_metrics_table_paints_only_a_low_rate():
     assert [row["low_rate"] for row in table.data] == [0, 1]
     assert [column["id"] for column in table.columns if not column.get("hidden")] == ["name", "last_run_time", "runs_7d", "items_processed", "success_rate", "avg_duration", "error_count", "status"]
     assert [column["id"] for column in table.columns if column.get("hidden")] == ["low_rate"]
-    stripes, low_rate = table.style_data_conditional
+    (active, stripes, low_rate) = table.style_data_conditional
+    assert active == {"if": {"state": "active"}, "backgroundColor": "color-mix(in srgb, var(--wt-accent) 18%, transparent)"}  # T-286: the accent on the asked cell
     assert stripes == {"if": {"row_index": "odd"}, "backgroundColor": "#1b263a"}
     assert low_rate["if"] == {"filter_query": "{low_rate} > 0", "column_id": "success_rate"}
     assert low_rate["color"] == "var(--wt-bad)" and "var(--wt-bad)" in low_rate["backgroundColor"]

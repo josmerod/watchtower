@@ -7,6 +7,7 @@ details never opened. Fixtures only: the tab reads a temporary data root built h
 import json
 import logging
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -79,6 +80,13 @@ def _shown(node) -> list[str]:
     if isinstance(node, (list, tuple)):
         return [text for child in node for text in _shown(child)]
     return _shown(getattr(node, "children", None)) if isinstance(node, Component) else []
+
+
+def _table(manager) -> Component:
+    """The DataTable of the tab for this root's metrics."""
+    manager.load_data()
+    (table,) = [node for node in _components(tab.create_metrics_table(manager.metrics_data)) if getattr(node, "id", None) == "metrics-table"]
+    return table
 
 
 def _texts(node) -> list[str]:
@@ -187,3 +195,28 @@ class TestTheHint:
 
     def test_the_button_is_not_in_the_table(self, manager):
         assert "close-error-details" not in {getattr(node, "id", None) for node in _components(tab.create_metrics_table(manager.metrics_data))}
+
+
+class TestTheActiveCellFollowsTheDetails:
+    """dash-table keeps the asked cell as its active one after «Cerrar» (measured in a browser: its memory outlives the prop), tints it with a
+    colour no rule of the table reaches once the prop is cleared, and lets a rule on the active state beat the stripes and the red of a
+    low rate (measured too). So the table paints the accent, and one rule of the sheet — the only one allowed ``!important`` on a cell —
+    gives the closed cell its row's colour through a variable."""
+
+    SHEET = Path(__file__).resolve().parents[2] / "src" / "web" / "dashboard" / "assets" / "zz_visual_refresh.css"
+    EVEN = "#metrics-table-container {\n    --wt-cell-closed: transparent;\n}"
+    ODD = "#metrics-table-container tbody tr:nth-child(odd) {\n    --wt-cell-closed: #1b263a;\n}"
+    CLOSED = 'div:has(> #error-details-card[style*="display: none"]) #metrics-table-container .dash-cell.cell--selected {\n    background-color: var(--wt-cell-closed) !important;\n}'
+
+    def _rules(self) -> str:
+        return re.sub(r"/\*.*?\*/", "", self.SHEET.read_text(encoding="utf-8"), flags=re.S).replace("\r\n", "\n")
+
+    def test_the_sheet_closes_on_the_row_s_colour_and_only_when_closed(self):
+        rules = self._rules()
+
+        assert self.EVEN in rules and self.ODD in rules and self.CLOSED in rules
+
+    def test_the_table_paints_the_accent_on_its_active_cell(self, manager):
+        assert _table(manager).style_data_conditional == tab._table_rules()
+        (active, *rest) = tab._table_rules()
+        assert active == {"if": {"state": "active"}, "backgroundColor": tab.ACTIVE_OPEN} and rest == [tab.TABLE_STRIPES, tab.LOW_RATE_RULE]
