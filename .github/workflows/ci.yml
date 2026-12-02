@@ -33,6 +33,28 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      - name: Install the libraries of the three engines
+        # The system packages of Chromium, Firefox and WebKit, apart from the browsers (T-338).
+        # With `--with-deps` the installer ran apt-get through `sudo`, in a session of its
+        # own: when `timeout` ended a slow install, apt-get stayed alive with the dpkg lock
+        # and the retry died on it (2026-12-02, three times on a slow archive mirror; the wait
+        # for it that PR 76 added never saw it, run 46847573447). As root the installer runs
+        # apt-get itself, inside the tree of `timeout`, so a timeout ends it. Root needs
+        # nothing from the PATH of the runner: the entry point has an absolute shebang and
+        # the rest is in sudo's secure_path. The libraries get their own budget — a slow
+        # mirror stretches them, not the cached browsers — and dpkg finishes what a killed
+        # attempt began. Two attempts of 10 minutes.
+        timeout-minutes: 21
+        run: |
+          sudo bash -c '
+            for attempt in 1 2; do
+              if timeout --kill-after=30 600 .venv/bin/playwright install-deps chromium firefox webkit; then exit 0; fi
+              echo "attempt $attempt of the libraries failed or exceeded 10 minutes"
+              sleep 5
+              dpkg --configure -a
+            done
+            exit 1'
+
       - name: Cache the Playwright browsers
         # Their CDN answers in 47 s or in more than 25 minutes (T-332): with the cache the
         # download happens once per lock, not once per run. Any change to uv.lock misses the
@@ -47,23 +69,17 @@ jobs:
       - name: Install Playwright browsers
         # The three engines: Tests/e2e/test_browser_engines.py runs each build
         # it finds and skips the ones it does not (T-266).
+        # The download alone: the libraries come from the step above (T-338).
         # Two attempts of 8 minutes each, through the entry point of the venv that `uv sync`
         # just built, so that `timeout` signals the installer itself and not a wrapper around
         # it: a slow CDN costs at most 16 of the 45 minutes of the job instead of a cancel and
-        # a rerun by hand.
-        # `--kill-after` and the wait (T-338): an installer that ignores TERM left its apt-get
-        # behind on 2026-12-02, holding the dpkg lock the next attempt needs for its system
-        # packages. Thirty seconds after TERM it is killed, and the next attempt gives the
-        # package manager a minute at most to let go of the lock.
-        timeout-minutes: 22
+        # a rerun by hand. Nothing runs as root here, so the installer dies with its download
+        # and leaves nothing behind.
+        timeout-minutes: 18
         run: |
           for attempt in 1 2; do
-            if timeout --kill-after=30 480 .venv/bin/playwright install --with-deps chromium firefox webkit; then exit 0; fi
+            if timeout --kill-after=30 480 .venv/bin/playwright install chromium firefox webkit; then exit 0; fi
             echo "attempt $attempt of playwright install failed or exceeded 8 minutes"
-            for _ in $(seq 1 30); do
-              if ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null; then break; fi
-              sleep 2
-            done
           done
           exit 1
 
