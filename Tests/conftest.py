@@ -1,6 +1,7 @@
 """What every test in the suite shares."""
 
 import atexit
+import logging
 import os
 import shutil
 import tempfile
@@ -15,7 +16,8 @@ import pytest
 # tests of BaseETL did for months, mixes fixtures with real data and dirties the tree a deploy is
 # packed from. The logs of the session go to a temporary directory, and every test is checked
 # against a snapshot of both trees: the first snapshot is taken in pytest_configure, before any
-# test module is imported, so that what an import creates is caught too.
+# test module is imported, so that what an import creates is caught too. An empty data/ or logs/
+# is a tree left behind as well (T-241): the two folders are part of the snapshot.
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GUARDED_TREES = ("data", "logs")
@@ -24,12 +26,16 @@ _TREE_AT_START: frozenset[str] | None = None
 
 
 def _tree() -> frozenset[str]:
-    """What is under data/ and logs/ of the checkout: every file and folder, as a path relative to the checkout."""
+    """What is under data/ and logs/ of the checkout, the two folders themselves included when they exist, even empty.
+
+    Every path is relative to the checkout.
+    """
     found: set[str] = set()
     for name in GUARDED_TREES:
         base = REPO_ROOT / name
         if not base.is_dir():
             continue
+        found.add(name)
         for root, dirs, files in os.walk(base):
             here = Path(root)
             if len(here.relative_to(base).parts) >= TREE_DEPTH:
@@ -42,7 +48,7 @@ def _left_behind(before: frozenset[str]) -> list[str]:
     return sorted(_tree() - before)
 
 
-LEFT_BEHIND = "left under data/ or logs/ of the checkout: {listed}. A test writes under tmp_path (see the autouse fixture of Tests/etl/test_base_etl.py, T-108); a log goes where conftest.py sends it."
+LEFT_BEHIND = "left under data/ or logs/ of the checkout, or an empty one of the two: {listed}. A test writes under tmp_path (see the autouse fixture of Tests/etl/test_base_etl.py, T-108); a log goes where conftest.py sends it."
 
 # The variables that tie a git process to one repository: git's own list
 # (``local_repo_env`` in environment.c). A git hook exports them for
@@ -78,13 +84,23 @@ def drop_repo_env(environ: MutableMapping[str, str]) -> None:
 def _logs_elsewhere() -> None:
     """Send the logs of the session to a temporary directory instead of logs/ of the checkout.
 
-    Settings resolves both paths relative to the project root unless they are absolute, and the
-    first module that asks for a logger opens logs/watchtower.log at import. What the environment
-    already says is kept.
+    Settings resolves both paths relative to the project root unless they are absolute, and
+    logging opens ``<logging.file_path>/watchtower.log`` with the first record, which the
+    modules that log while they are imported write. What the environment already says is kept.
+    ``WATCHTOWER_LOGS_DIR`` is the name ``Settings`` reads for ``logs_dir``: its prefix is
+    ``WATCHTOWER_``, so ``WATCHTOWER__LOGS_DIR`` matched no field and ``logs_dir`` kept its
+    default, under the checkout (T-241).
+
+    The folder goes away at exit, once the log file is closed. ``logging`` registers its own
+    ``shutdown`` when it is first imported, long before this runs, and ``atexit`` calls the last
+    registered first: registering it again here puts it ahead of the removal (a second call
+    closes nothing more). Without that, the removal ran with the file still open, which on
+    Windows keeps the folder, and one ``watchtower-test-logs-*`` stayed behind per session.
     """
     logs = tempfile.mkdtemp(prefix="watchtower-test-logs-")
     atexit.register(shutil.rmtree, logs, ignore_errors=True)
-    os.environ.setdefault("WATCHTOWER__LOGS_DIR", logs)
+    atexit.register(logging.shutdown)
+    os.environ.setdefault("WATCHTOWER_LOGS_DIR", logs)
     os.environ.setdefault("WATCHTOWER_LOGGING__FILE_PATH", logs)
 
 

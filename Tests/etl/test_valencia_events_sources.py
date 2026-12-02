@@ -596,7 +596,7 @@ def test_toneladas_reads_the_cards_and_dates_them_by_their_weekday():
     ]
     assert all(record["all_day"] == (record["start_time"] == "") for record in records)
     assert all(record["venue"] == "16 Toneladas" and record["city"] == CITY_VALENCIA for record in records)
-    # whatever a band's name says: "APARTAMENTOS ACAPVLCO + TALLERES MOLINA" is a concert, not a workshop  # pragma: allowlist secret - a band's name, not an Artifactory password
+    # whatever a band's name says: "Apartamentos Acapvlco + Talleres Molina" is a concert, not a workshop
     assert all(record["category"] == "música" for record in records)
 
 

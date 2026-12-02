@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import Field
 
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 class StackExchangeSite(str, Enum):
@@ -87,7 +88,7 @@ class StackExchangeQuestionModel(TimestampedModel):
     # Creation timestamps
     api_created_at: datetime | None = Field(default=None, description="Question creation date from API")
     last_activity_at: datetime | None = Field(default=None, description="Last activity date")
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Identifiers
     original_id: str = Field(description="Original unique identifier")
@@ -146,7 +147,7 @@ class StackExchangeAnswerModel(TimestampedModel):
 
     # Creation timestamps
     api_created_at: datetime | None = Field(default=None, description="Answer creation date from API")
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When data was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Identifiers
     original_id: str = Field(description="Original unique identifier")

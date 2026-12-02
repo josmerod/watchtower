@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ISO_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -91,7 +92,7 @@ class CinemaSession(TimestampedModel):
     first_detected_at: datetime | None = Field(default=None, description="When Watchtower first saw the session; kept from run to run")
     # The base model means to stamp this field but pydantic does not run validators on a default, so it stays
     # None there. Every run writes its sessions anew: stamp them with the run that last listed the session.
-    updated_at: datetime = Field(default_factory=datetime.utcnow, description="When the last run that lists this session wrote it")
+    updated_at: datetime = Field(default_factory=utc_now, description="When the last run that lists this session wrote it")
 
     @field_validator("title", "cinema", "city", "date", "time", "source", mode="before")
     @classmethod

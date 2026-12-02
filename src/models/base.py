@@ -9,6 +9,8 @@ from typing import Any
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field, field_validator
 
+from src.utils.datetime_utils import utc_now
+
 
 class BaseModel(PydanticBaseModel):
     """Base model with common configuration and methods."""
@@ -53,7 +55,7 @@ class TimestampedModel(BaseModel):
     """Base model with automatic timestamp fields."""
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), description="Unique identifier")
-    created_at: datetime = Field(default_factory=datetime.utcnow, description="Creation timestamp")
+    created_at: datetime = Field(default_factory=utc_now, description="Creation timestamp")
     updated_at: datetime | None = Field(default=None, description="Last update timestamp")
 
     # Deduplication fields
@@ -72,7 +74,7 @@ class TimestampedModel(BaseModel):
         Returns:
             Current datetime or provided value.
         """
-        return v or datetime.utcnow()
+        return v or utc_now()
 
 
 class StatusModel(BaseModel):
@@ -81,7 +83,7 @@ class StatusModel(BaseModel):
     status: str = Field(description="Status value")
     message: str | None = Field(default=None, description="Status message")
     details: dict[str, Any] | None = Field(default=None, description="Additional status details")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Status timestamp")
+    timestamp: datetime = Field(default_factory=utc_now, description="Status timestamp")
 
 
 class ErrorModel(BaseModel):
@@ -92,7 +94,7 @@ class ErrorModel(BaseModel):
     error_type: str = Field(description="Error type/class")
     traceback: str | None = Field(default=None, description="Error traceback")
     context: dict[str, Any] | None = Field(default=None, description="Additional error context")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Error timestamp")
+    timestamp: datetime = Field(default_factory=utc_now, description="Error timestamp")
 
 
 class PaginationModel(BaseModel):

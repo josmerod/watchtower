@@ -17,6 +17,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.ecommerce import TravelDeal, TravelDealRawData
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 logger = get_logger("ViajerosPrivatasETL")
@@ -83,10 +84,10 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
     def _parse_relative_time(self, time_str: str) -> datetime:
         """Parse relative time strings like 'hace 21 horas' into datetime."""
         if not time_str:
-            return datetime.utcnow()
+            return utc_now()
 
         time_str = time_str.lower().strip()
-        now = datetime.utcnow()
+        now = utc_now()
 
         # Handle specific patterns
         if "hace" in time_str:
@@ -319,7 +320,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 link=link,
                 page_number=page_num,
                 position=position,
-                fetched_at=datetime.utcnow(),
+                fetched_at=utc_now(),
             )
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
@@ -394,8 +395,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
 
                                 self.current_checkpoint = ETLCheckpoint(
                                     etl_name=self.name,
-                                    checkpoint_id=f"{self.name}_{datetime.utcnow().isoformat()}",
-                                    timestamp=datetime.utcnow(),
+                                    checkpoint_id=f"{self.name}_{utc_now().isoformat()}",
+                                    timestamp=utc_now(),
                                     metadata={},
                                 )
                             self.current_checkpoint.metadata["current_page"] = page_num
@@ -489,7 +490,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 url=raw_deal.link,
                 published_at=published_time,
                 fetched_at=raw_deal.fetched_at,
-                parsed_at=datetime.utcnow(),
+                parsed_at=utc_now(),
                 page_number=raw_deal.page_number,
                 position=raw_deal.position,
                 source="viajeros_piratas",

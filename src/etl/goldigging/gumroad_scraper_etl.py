@@ -14,6 +14,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.ecommerce import GumroadProduct, GumroadRawData
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 logger = get_logger("GumroadETL")
@@ -131,7 +132,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                                 GumroadRawData(
                                     product_id=product_id,
                                     raw_content=raw_content,
-                                    fetched_at=datetime.utcnow(),
+                                    fetched_at=utc_now(),
                                     page_number=from_offset // self.items_per_page + 1,
                                     position=idx,
                                 )
@@ -333,8 +334,8 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                                 self.current_checkpoint = ETLCheckpoint(
                                     etl_name=self.name,
-                                    checkpoint_id=f"{self.name}_{datetime.utcnow().isoformat()}",
-                                    timestamp=datetime.utcnow(),
+                                    checkpoint_id=f"{self.name}_{utc_now().isoformat()}",
+                                    timestamp=utc_now(),
                                     metadata={},
                                 )
                             self.current_checkpoint.metadata["from_offset"] = from_offset
@@ -472,7 +473,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                 description=description,
                 url=product_url,
                 fetched_at=raw_product.fetched_at,
-                parsed_at=datetime.utcnow(),
+                parsed_at=utc_now(),
                 tags=None,  # Not available in JSON response
                 thumbnail_url=thumbnail_url,
                 rating=rating,

@@ -13,6 +13,8 @@ from typing import Any, Generic, TypeVar
 
 import pandas as pd
 
+from src.utils.datetime_utils import utc_now
+
 T = TypeVar("T")
 
 
@@ -31,7 +33,7 @@ class CacheEntry(Generic[T]):
 
     def __init__(self, data: T, ttl_seconds: int = 3600, source_stamp: tuple[int, int] | None = None):
         self.data = data
-        self.created_at = datetime.utcnow()
+        self.created_at = utc_now()
         self.ttl = timedelta(seconds=ttl_seconds)
         self.source_stamp = source_stamp
 
@@ -47,7 +49,7 @@ class CacheEntry(Generic[T]):
         Returns:
             True if the TTL is over or the file changed since the entry was filled
         """
-        if datetime.utcnow() - self.created_at > self.ttl:
+        if utc_now() - self.created_at > self.ttl:
             return True
         if source_stamp is not None and self.source_stamp is not None:
             return source_stamp != self.source_stamp
@@ -56,7 +58,7 @@ class CacheEntry(Generic[T]):
     def refresh(self, data: T, source_stamp: tuple[int, int] | None = None) -> None:
         """Refresh cached data."""
         self.data = data
-        self.created_at = datetime.utcnow()
+        self.created_at = utc_now()
         self.source_stamp = source_stamp
 
 

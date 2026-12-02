@@ -9,6 +9,7 @@ from pydantic import Field
 
 from src.models.ai_research_model import ResearchDomain
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 class SkillLevel(str, Enum):
@@ -88,8 +89,8 @@ class UserProfile(TimestampedModel):
     viewed_papers: dict[str, datetime] = Field(default={}, description="Paper IDs mapped to last viewed timestamp")
 
     # Metadata
-    profile_created_at: datetime = Field(default_factory=datetime.utcnow, description="When profile was created")
-    last_active_at: datetime = Field(default_factory=datetime.utcnow, description="Last time user was active")
+    profile_created_at: datetime = Field(default_factory=utc_now, description="When profile was created")
+    last_active_at: datetime = Field(default_factory=utc_now, description="Last time user was active")
 
     # Architecture Intelligence
     tech_stack: list[str] = Field(

@@ -94,17 +94,6 @@ class Settings(BaseSettings):
             if not os.path.isabs(self.logging.file_path):
                 self.logging.file_path = str(base_path / self.logging.file_path)
 
-    def create_directories(self) -> None:
-        """Create necessary directories if they don't exist."""
-        directories = [
-            self.data_dir,
-            self.logs_dir,
-            self.logging.file_path,
-        ]
-
-        for directory in directories:
-            Path(directory).mkdir(parents=True, exist_ok=True)
-
 
 @lru_cache
 def get_settings() -> Settings:

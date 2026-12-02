@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import Field, field_validator
 
+from src.utils.datetime_utils import utc_now
+
 from .base import TimestampedModel
 
 
@@ -24,7 +26,7 @@ class CourseModel(TimestampedModel):
     rating_count: int | None = Field(default=None, description="Number of ratings")
     is_free: bool = Field(default=False, description="Whether the course is free")
     published_date: datetime | None = Field(default=None, description="Course publication date")
-    scraped_at: datetime = Field(default_factory=datetime.utcnow, description="When the course was scraped")
+    scraped_at: datetime = Field(default_factory=utc_now, description="When the course was scraped")
     language: str | None = Field(default=None, description="Course language")
     category: str | None = Field(default=None, description="Course category")
     subcategory: str | None = Field(default=None, description="Course subcategory")

@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup, Tag
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.course import PluralsightCourseModel
+from src.utils.datetime_utils import utc_now
 
 
 class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
@@ -287,7 +288,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
 
             # Set provider and timestamp
             course_data["provider"] = "Pluralsight"
-            course_data["scraped_at"] = datetime.utcnow().isoformat()
+            course_data["scraped_at"] = utc_now().isoformat()
 
             return course_data
 

@@ -20,6 +20,7 @@ from src.models.package_registry import (
     PackageRegistry,
     PackageTrendDirection,
 )
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 
@@ -394,7 +395,7 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         packages_data = [pkg.model_dump(mode="json") for pkg in data]
 
         # Generate timestamp
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
 
         # Save main file
         main_file = self.output_dir / f"packages_{timestamp}.json"

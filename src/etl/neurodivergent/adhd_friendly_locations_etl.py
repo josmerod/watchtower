@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from src.etl.base import BaseETL
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 
@@ -153,7 +154,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                     "phone": "+34 96 352 54 78",
                     "website": "https://bibliotecas.valencia.es",
                 },
-                "extracted_at": datetime.utcnow().isoformat(),
+                "extracted_at": utc_now().isoformat(),
             },
             {
                 "data_type": "location",
@@ -180,7 +181,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                     "phone": "+34 96 351 73 36",
                     "website": "https://cafecentral.es",
                 },
-                "extracted_at": datetime.utcnow().isoformat(),
+                "extracted_at": utc_now().isoformat(),
             },
             {
                 "data_type": "location",
@@ -202,7 +203,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                     "phone": "+34 96 315 68 00",
                     "website": "https://jardinbotanico.org",
                 },
-                "extracted_at": datetime.utcnow().isoformat(),
+                "extracted_at": utc_now().isoformat(),
             },
         ]
 
@@ -235,8 +236,8 @@ class ADHDFriendlyLocationsETL(BaseETL):
                 "avoid_times": ["morning_rush_hour", "exam_periods"],
                 "accessibility_notes": "Elevator can be noisy but worth it for upper floor quiet areas",
                 "fidget_tolerance": "high",
-                "date_reviewed": datetime.utcnow().isoformat(),
-                "extracted_at": datetime.utcnow().isoformat(),
+                "date_reviewed": utc_now().isoformat(),
+                "extracted_at": utc_now().isoformat(),
             },
             {
                 "data_type": "neurodivergent_review",
@@ -266,8 +267,8 @@ class ADHDFriendlyLocationsETL(BaseETL):
                 "avoid_times": ["lunch_rush", "weekend_evenings"],
                 "accessibility_notes": "Ground floor accessible but bathrooms upstairs",
                 "fidget_tolerance": "very_high",
-                "date_reviewed": datetime.utcnow().isoformat(),
-                "extracted_at": datetime.utcnow().isoformat(),
+                "date_reviewed": utc_now().isoformat(),
+                "extracted_at": utc_now().isoformat(),
             },
         ]
 
@@ -282,7 +283,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
         daily_intelligence = {
             "data_type": "location_intelligence",
             "analysis_type": "daily_adhd_location_report",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": utc_now().isoformat(),
             "city": "Valencia",
             "total_locations_analyzed": 127,
             "adhd_friendly_locations": 89,
@@ -322,7 +323,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                 {"location": "Cafés", "score": 8},
                 {"location": "Libraries", "score": 7},
             ],
-            "extracted_at": datetime.utcnow().isoformat(),
+            "extracted_at": utc_now().isoformat(),
         }
 
         intelligence_data.append(daily_intelligence)
@@ -819,7 +820,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
         self.logger.info(f"Loading {len(data)} ADHD-friendly location records 💾")
 
         # Save complete data
-        output_file = self.output_dir / f"adhd_friendly_locations_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.json"
+        output_file = self.output_dir / f"adhd_friendly_locations_{utc_now().strftime('%Y%m%d_%H%M%S')}.json"
 
         try:
             with open(output_file, "w", encoding="utf-8") as f:

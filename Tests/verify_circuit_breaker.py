@@ -11,6 +11,17 @@ logger = logging.getLogger("VERIFY")
 
 from src.etl.base import SimpleETL
 
+import pytest
+
+from src.config.settings import get_settings
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_root(tmp_path, monkeypatch):
+    """Isolate every BaseETL write into pytest's tmp_path, as Tests/etl/test_base_etl.py does since T-108 (T-218)."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    yield
+
 
 class FailingETL(SimpleETL):
     def extract(self):

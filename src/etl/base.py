@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import time
 import urllib.error
@@ -26,9 +25,6 @@ from tenacity import (
     stop_after_attempt,
     wait_exponential,
 )
-
-# Module-level logger for tenacity retry callbacks (runs before instance exists)
-_retry_logger = logging.getLogger("ETL.retry")
 
 # Retryable exception types for HTTP requests
 _RETRYABLE_ERRORS = (
@@ -66,7 +62,12 @@ from src.etl.proxy_manager import ProxyManager
 from src.exceptions.base import WatchtowerError, handle_exception
 from src.exceptions.etl import CheckpointError, ETLError
 from src.models.base import TimestampedModel
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger, get_performance_logger
+
+# The logger of the tenacity retry callbacks, which run before any instance exists. It comes from get_logger like
+# every other logger of this file, and with the same name as before (T-096).
+_retry_logger = get_logger("ETL.retry")
 
 # Type variables for generic ETL
 InputType = TypeVar("InputType")
@@ -101,7 +102,7 @@ class ETLMetrics(BaseModel):
     deduplication_time_seconds: float = 0.0
 
     def finish(self) -> None:
-        self.end_time = datetime.utcnow()
+        self.end_time = utc_now()
         if self.start_time:
             self.duration_seconds = (self.end_time - self.start_time).total_seconds()
 
@@ -138,7 +139,7 @@ class ETLMetrics(BaseModel):
             input_data: Input data that caused the error (sanitized)
         """
         error_detail: dict[str, Any] = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": utc_now().isoformat(),
             "message": error_message,
             "type": error_type,
         }
@@ -203,7 +204,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         self.enable_enrichment = enable_enrichment
         self.logger = get_logger(f"ETL.{name}")
         self.perf_logger = get_performance_logger(f"ETL.{name}")
-        self.metrics = ETLMetrics(start_time=datetime.utcnow())
+        self.metrics = ETLMetrics(start_time=utc_now())
         self.current_checkpoint: ETLCheckpoint | None = None
         # settings' validator backfills project_root via _find_project_root(), so it is never None here
         self.data_dir = Path(cast("str", self.settings.project_root)) / "data" / name
@@ -470,7 +471,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             days = self.settings.etl.cleanup_old_data_days
             if days <= 0:
                 return
-            cutoff = datetime.utcnow().timestamp() - (days * 86400)
+            cutoff = utc_now().timestamp() - (days * 86400)
             for file_path in self.output_dir.glob("**/*"):
                 if not file_path.is_file():
                     continue
@@ -521,12 +522,12 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             return data
 
         # Apply deduplication
-        deduplication_start = datetime.utcnow()
+        deduplication_start = utc_now()
         try:
             result = self.deduplication_engine.find_duplicates(deduplicable_items)
 
             # Update metrics
-            deduplication_time = (datetime.utcnow() - deduplication_start).total_seconds()
+            deduplication_time = (utc_now() - deduplication_start).total_seconds()
             self.metrics.duplicates_found = len(result.duplicate_groups)
             self.metrics.duplicates_removed = result.duplicates_removed
             self.metrics.deduplication_time_seconds = deduplication_time
@@ -588,7 +589,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         """
         self.logger.info(f"Starting ETL process: {self.name}")
         self.perf_logger.start(f"ETL_{self.name}")
-        self.metrics = ETLMetrics(start_time=datetime.utcnow())
+        self.metrics = ETLMetrics(start_time=utc_now())
 
         # Story 7.1: Check Circuit Breaker
         if not self.circuit_breaker.can_proceed():
@@ -694,7 +695,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
 
             # Persist per-run summary (always attempt; best-effort)
             try:
-                ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+                ts = utc_now().strftime("%Y%m%d_%H%M%S")
                 run_summary = {
                     "etl_name": self.name,
                     "start_time": self.metrics.start_time.isoformat(),
@@ -735,8 +736,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 runs = existing.get("runs") or {}
                 if not isinstance(runs, dict):
                     runs = {}
-                runs[self.name] = run_summary | {"last_updated": datetime.utcnow().isoformat(timespec="seconds")}
-                existing["generated_at"] = datetime.utcnow().isoformat(timespec="seconds")
+                runs[self.name] = run_summary | {"last_updated": utc_now().isoformat(timespec="seconds")}
+                existing["generated_at"] = utc_now().isoformat(timespec="seconds")
                 existing["runs"] = runs
                 agg_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
@@ -745,7 +746,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 etl_metrics_dir.mkdir(parents=True, exist_ok=True)
 
                 # Create timestamped metrics file as specified in AC2
-                timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+                timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
                 per_etl_metrics_file = etl_metrics_dir / f"{timestamp}_metrics.json"
 
                 # Store full metrics object with enhanced details

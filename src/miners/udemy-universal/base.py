@@ -2367,7 +2367,7 @@ class Udemy:
         return dt.strftime("%B %d, %Y")
 
     def get_now_to_utc(self):
-        return datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # same string as the obsolete utcnow(): the zone is the literal Z
 
     def load_settings(self):
         """Load settings from file"""

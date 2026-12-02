@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from src.utils.datetime_utils import utc_now
+
 
 class HealthStatus(BaseModel):
     """Health check response model."""
@@ -56,4 +58,4 @@ class MetricsCacheEntry(BaseModel):
         """Check if cache entry is expired."""
         from datetime import timedelta
 
-        return datetime.utcnow() > (self.timestamp + timedelta(minutes=self.ttl_minutes))
+        return utc_now() > (self.timestamp + timedelta(minutes=self.ttl_minutes))

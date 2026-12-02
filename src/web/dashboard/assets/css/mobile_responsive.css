@@ -341,7 +341,9 @@
 
     .form-check-label {
         min-height: 44px !important;
-        padding: 0.75rem 0 0.75rem 2rem !important;
+        /* 0.75rem, not 2rem: the box already sits in the 1.5em padding of .form-check, and 2rem more pushed every
+           label 32 px away from its box on phones (T-298). */
+        padding: 0.75rem 0 0.75rem 0.75rem !important;
         display: flex !important;
         align-items: center !important;
     }

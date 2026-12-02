@@ -17,6 +17,7 @@ from typing import Any
 
 from src.etl.base import BaseETL
 from src.models.github_analytics import GithubAnalyticsMetricsModel, GithubRepoModel, TrendDirection
+from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
 
@@ -221,8 +222,8 @@ class GithubAnalyticsETL(BaseETL[dict[str, Any], GithubRepoModel]):
                     "trend_direction": "rising",
                     "position": position,
                     "data_source": "github_trending_html",
-                    "created_at": datetime.utcnow().isoformat(),
-                    "updated_at": datetime.utcnow().isoformat(),
+                    "created_at": utc_now().isoformat(),
+                    "updated_at": utc_now().isoformat(),
                 }
 
         return list(repos_by_full_name.values())[: self.max_repos_per_platform]
@@ -406,7 +407,7 @@ class GithubAnalyticsETL(BaseETL[dict[str, Any], GithubRepoModel]):
         repos_data = [repo.model_dump(mode="json") for repo in data]
 
         # Generate timestamp
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+        timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
 
         # Save main file
         main_file = self.output_dir / f"github_analytics_{timestamp}.json"

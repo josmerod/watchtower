@@ -11,6 +11,7 @@ from urllib3.util.retry import Retry
 
 from src.config.settings import get_settings
 from src.models.news import ContentLanguage, NewsArticleModel
+from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root
 
 # Add project root to Python path
@@ -179,7 +180,7 @@ def transform_articles_to_model(raw_articles: list[dict[str, Any]], query_source
                 # like "en"/"es" into the str-based ContentLanguage enum at validation.
                 language=cast(ContentLanguage, article_language),
                 original_id=url,  # URL is usually a good unique ID for news articles
-                scraped_at=datetime.utcnow(),
+                scraped_at=utc_now(),
                 metadata=raw_article,  # Store the whole raw article for now
             )
             transformed_articles.append(article_model)
@@ -196,7 +197,7 @@ def transform_articles_to_model(raw_articles: list[dict[str, Any]], query_source
 def process_articles(articles: list[NewsArticleModel]) -> list[dict[str, Any]]:
     logger.info(f"Processing {len(articles)} articles.")
     processed_data = []
-    current_time_iso = datetime.utcnow().isoformat()
+    current_time_iso = utc_now().isoformat()
     for article_model in articles:
         article_dict = article_model.model_dump(mode="json")  # Ensures datetime is ISO string
         article_dict["platform"] = "newsapi"
