@@ -286,17 +286,23 @@ def _bash() -> str | None:
 
 
 def _run_in_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: Callable[[], str], failing: str = "", fake_tar: bool = True) -> tuple[int, list[str]]:
-    """Run ``command()`` in bash with a fake ``docker`` on PATH; return (exit code, docker calls)."""
+    """Run ``command()`` in bash with a fake ``docker`` on PATH; return (exit code, docker calls).
+
+    With ``fake_tar`` a fake ``tar`` stands in as well, and the helper proves it ran: the fake touches a marker, and a
+    run where another ``tar`` came first on PATH (Git's, on some Windows shells) fails here instead of proving less
+    than it seems (T-318). Without it the real ``tar`` must be the one that ran, and the marker stays absent.
+    """
     bash = _bash()
     if bash is None:
         pytest.skip("needs bash to execute the remote commands")
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
+    marker = tmp_path / "tar.ran"
     for name in ("docker", "tar"):
         if name == "tar" and not fake_tar:
             continue  # let the real tar fail on the archive that was never uploaded
         script = fake_bin / name
-        script.write_text(FAKE_DOCKER if name == "docker" else "#!/usr/bin/env bash\n", encoding="utf-8", newline="\n")
+        script.write_text(FAKE_DOCKER if name == "docker" else f'#!/usr/bin/env bash\ntouch "{marker.as_posix()}"\n', encoding="utf-8", newline="\n")
         script.chmod(0o755)
     calls_log = tmp_path / "docker.log"
     # Point the commands at the sandbox: these four are read when they are built.
@@ -311,6 +317,9 @@ def _run_in_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: Ca
 
     env = {**os.environ, "PATH": f"{fake_bin.as_posix()}{os.pathsep}{os.environ.get('PATH', '')}", "DOCKER_CALLS_LOG": calls_log.as_posix(), "DOCKER_FAILS": failing}
     result = subprocess.run([bash, script_path.as_posix()], env=env, capture_output=True, text=True, timeout=60)
+    if "tar -xzf" in command():  # a swap never touches the archive: only the staging chain does
+        ran = marker.exists()
+        assert ran == fake_tar, f"the fake tar {'did not run: another tar comes first on PATH' if fake_tar else 'ran although it was not asked for'}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     return result.returncode, calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
 
 
