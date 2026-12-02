@@ -171,7 +171,9 @@ def pagination_controls(
     With ``label``, ``page=0`` and ``total_pages=0`` give two disabled buttons.
 
     On a phone the bar breaks into lines (``flex-wrap``) instead of breaking the words inside its buttons
-    (``white-space: nowrap``); at 390 px each button took two lines before T-252.
+    (``white-space: nowrap``); at 390 px each button took two lines before T-252. When the three pieces do not
+    fit, the sheet for phones (``.wt-pager`` / ``.wt-pager-info``) keeps the two buttons on the first line and
+    gives the information the second (T-293), without touching the order of the DOM.
     """
     if id_prefix:
         prev_id: dict[str, Any] | str = f"{id_prefix}-prev"
@@ -191,7 +193,7 @@ def pagination_controls(
                 disabled=page <= 1,
                 className="me-2",
             ),
-            html.Span(info, className="align-middle me-2 small text-muted", **info_kwargs),
+            html.Span(info, className="align-middle me-2 small text-muted wt-pager-info", **info_kwargs),
             dbc.Button(
                 "Siguiente »",
                 id=next_id,
@@ -200,6 +202,6 @@ def pagination_controls(
                 disabled=page >= total_pages,
             ),
         ],
-        className="d-flex align-items-center mb-2",
+        className="d-flex align-items-center mb-2 wt-pager",
         style={"flexWrap": "wrap", "rowGap": "0.25rem", "whiteSpace": "nowrap"},
     )

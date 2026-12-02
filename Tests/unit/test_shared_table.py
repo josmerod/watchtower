@@ -147,6 +147,20 @@ class TestHelpers:
         assert controls.style["whiteSpace"] == "nowrap"
         assert controls.style["flexWrap"] == "wrap"
 
+    def test_the_pager_wears_what_the_phone_sheet_orders(self):
+        """T-293: on a phone the two buttons stay on the first line and the information goes to the second, by CSS alone."""
+        from pathlib import Path
+
+        controls = pagination_controls("kg", page=1, total_pages=55, showing=100, total=5447)
+        assert "wt-pager" in controls.className.split()
+        assert "wt-pager-info" in controls.children[1].className.split()
+        assert [type(child).__name__ for child in controls.children] == ["Button", "Span", "Button"]  # the order of the DOM is the order the callbacks know
+
+        sheet = Path(__file__).resolve().parents[2] / "src" / "web" / "dashboard" / "assets" / "css" / "mobile_responsive.css"
+        phone_blocks = [block.split("}")[0] for block in sheet.read_text(encoding="utf-8").split("@media") if block.startswith(" (max-width: 576px)")]
+        rule = next((block for block in phone_blocks if ".wt-pager-info" in block), "")
+        assert "order: 1" in rule and "flex-basis: 100%" in rule, "the phone block of the sheet no longer orders the information last"
+
 
 if __name__ == "__main__":
     pytest.main([__file__])
