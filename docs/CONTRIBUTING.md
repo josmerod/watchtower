@@ -92,14 +92,20 @@ Follow the [Conventional Commits](https://www.conventionalcommits.org/) specific
 <footer>
 ```
 
-**Types**:
+**Types** (the ten of the specification this repository uses, plus `revert`):
 - `feat`: New feature
 - `fix`: Bug fix
 - `docs`: Documentation changes
 - `test`: Test additions or modifications
 - `refactor`: Code refactoring
-- `chore`: Maintenance tasks
+- `perf`: A performance improvement
+- `style`: Formatting, whitespace, naming — no change of meaning
+- `build`: The build system or the dependencies (`uv.lock`, `pyproject.toml`)
 - `ci`: CI configuration
+- `chore`: Maintenance tasks
+- `revert`: Reverts an earlier commit (its body names it)
+
+`deps:`, `quality:` and `infra:` appear in the history and are not used again: `build`, `refactor`/`test` and `ci`/`chore` say the same (T-311). The history is not rewritten.
 
 The subject is imperative and at most 50 characters long. Commits are small and focused; name the task of `docs/TASK_BOARD.md` the work belongs to in the body.
 
