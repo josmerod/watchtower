@@ -199,15 +199,13 @@ What `run()` does (`src/etl/base.py`):
 ## Step 2 — run one ETL, without touching the checkout's `data/`
 
 `data/` is historical, gitignored and never clobbered, and a check that runs
-an ETL "just to see" writes into it. Two different helpers decide where it
-is, and both have to be redirected:
+an ETL "just to see" writes into it. One lookup decides where it is —
+`find_project_root()` in `src/utils/file_system.py`, which
+`get_project_root()`, `BaseETL` (`Settings.project_root`) and the dashboard
+all ask — and it follows the environment variable `WATCHTOWER_PROJECT_ROOT`,
+from which `Settings` derives `data/`, `logs/` and the log file.
 
-- plain modules ask `get_project_root()` in `src/utils/file_system.py`;
-- `BaseETL` asks `Settings.project_root` (`src/config/settings.py`), which
-  reads the environment variable `WATCHTOWER_PROJECT_ROOT`, and derives from it
-  `data/`, `logs/` and the log file.
-
-The bundled script does both before anything under `src/` is imported:
+The bundled script sets the variable before anything under `src/` is imported:
 
 ```bash
 uv run python .agents/skills/etl-pipeline/scripts/run_etl_temp_root.py src/etl/news/news_get_devto.py

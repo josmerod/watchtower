@@ -3,6 +3,7 @@
 import os
 import shutil
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import BaseModel, Field, validator
@@ -14,6 +15,33 @@ class PathError(WatchtowerError):
     """Exception raised for path-related errors."""
 
     pass
+
+
+# What says a folder is the project: the nearest parent of this file holding one of them is the root.
+PROJECT_MARKERS = ("pyproject.toml", "README.md", ".git", "requirements.txt")
+
+
+@lru_cache(maxsize=1)
+def _root_of_the_package() -> Path:
+    """The nearest folder of this file with a project marker; the working directory when there is none."""
+    for parent in Path(__file__).resolve().parents:
+        if any((parent / marker).exists() for marker in PROJECT_MARKERS):
+            return parent
+    return Path.cwd()
+
+
+def find_project_root() -> Path:
+    """The project root: the one ``WATCHTOWER_PROJECT_ROOT`` names, else the folder of the package's own tree.
+
+    One lookup for the three that needed it (T-323). The settings followed the variable and the file-system manager
+    and the dashboard did not, so a launcher that redirected only one half read the real ``data/`` and wrote into
+    the checkout. A named root is taken as it is written, a relative one included, which is how the settings always
+    read it. The folder search runs once; the variable is read on every call.
+    """
+    named = os.environ.get("WATCHTOWER_PROJECT_ROOT")
+    if named:
+        return Path(named)
+    return _root_of_the_package()
 
 
 class DirectoryInfo(BaseModel):
@@ -48,18 +76,8 @@ class FileSystemManager:
         self.project_root = self._find_project_root() if project_root is None else Path(project_root)
 
     def _find_project_root(self) -> Path:
-        """Find the project root directory."""
-        current_path = Path(__file__).resolve()
-
-        # Look for project markers
-        markers = ["pyproject.toml", "README.md", ".git", "requirements.txt"]
-
-        for parent in current_path.parents:
-            if any((parent / marker).exists() for marker in markers):
-                return parent
-
-        # Fallback to current working directory
-        return Path.cwd()
+        """The project root every other module resolves too (``find_project_root``)."""
+        return find_project_root()
 
     def get_absolute_path(self, relative_path: str | Path) -> Path:
         """Get absolute path from relative path.

@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 import dash
 import pandas as pd
 
+from src.utils.file_system import find_project_root
+
 # What every graph states in its layout, as ``**DARK_FIGURE``. Plotly draws a figure for a white page unless told
 # otherwise, and the dashboard then shows dark text on a dark paper. The template brings the light text, the
 # axis lines and the legend colors; the two backgrounds stay transparent so the card shows through.
@@ -13,17 +15,8 @@ DARK_FIGURE = {"template": "plotly_dark", "paper_bgcolor": "rgba(0, 0, 0, 0)", "
 
 
 def get_project_root():
-    """Get the project root directory from any component file's location.
-
-    Assumes the calling file is in src/web/dashboard/components/
-    and needs to go up 4 levels to reach the project root.
-    """
-    # Get the directory of this utils.py file
-    current_file = os.path.abspath(__file__)
-    # From src/web/dashboard/utils.py, go up 4 levels to reach project root
-    # (dirname: utils.py -> dashboard -> web -> src -> project_root)
-    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(current_file))))
-    return project_root
+    """The project root, the one every other module resolves too (``find_project_root``)."""
+    return str(find_project_root())
 
 
 def get_data_path(*path_parts):

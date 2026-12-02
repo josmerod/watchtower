@@ -19,6 +19,7 @@ from src.config.models import (
     ScrapingConfig,
     SpanishPublicAidConfig,
 )
+from src.utils.file_system import find_project_root
 
 
 class Settings(BaseSettings):
@@ -66,18 +67,8 @@ class Settings(BaseSettings):
         self._update_paths()
 
     def _find_project_root(self) -> str:
-        """Find the project root directory."""
-        current_path = Path(__file__).resolve()
-
-        # Look for project markers
-        markers = ["pyproject.toml", "README.md", ".git", "requirements.txt"]
-
-        for parent in current_path.parents:
-            if any((parent / marker).exists() for marker in markers):
-                return str(parent)
-
-        # Fallback to current working directory
-        return os.getcwd()
+        """The project root every other module resolves too (``find_project_root``)."""
+        return str(find_project_root())
 
     def _update_paths(self) -> None:
         """Update relative paths to absolute paths based on project root."""
