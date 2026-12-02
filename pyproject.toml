@@ -3,7 +3,7 @@ name = "watchtower"
 version = "0.1.0"
 description = "A comprehensive monitoring and ETL framework for scraping, aggregating, and visualizing data from diverse online sources"
 authors = [
-    { name = "Watchtower Team", email = "team@watchtower.dev" }
+    { name = "Mejias Rodriguez, Jose Manuel", email = "6855753+josmerod@users.noreply.github.com" }
 ]
 readme = "README.md"
 license = "MIT"

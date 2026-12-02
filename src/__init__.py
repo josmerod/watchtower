@@ -7,8 +7,8 @@ from diverse online sources.
 """
 
 __version__ = "0.1.0"
-__author__ = "Watchtower Team"
-__email__ = "team@watchtower.dev"
+__author__ = "Mejias Rodriguez, Jose Manuel"
+__email__ = "6855753+josmerod@users.noreply.github.com"
 
 # Export main classes for easier imports
 # Temporarily comment out problematic imports for UV testing
