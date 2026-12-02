@@ -42,7 +42,8 @@ def test_an_empty_named_field_falls_back_to_the_usual_ones():
 def test_the_two_registries_name_their_field():
     assert EXPANDED_SOURCES_CONFIG["github_analytics"]["date_field"] == "pushed_at"
     assert EXPANDED_SOURCES_CONFIG["stackexchange"]["date_field"] == "last_activity_at"
-    assert all("date_field" not in config for key, config in EXPANDED_SOURCES_CONFIG.items() if key not in ("github_analytics", "stackexchange"))
+    assert EXPANDED_SOURCES_CONFIG["kaggle"]["date_field"] == "last_updated"
+    assert all("date_field" not in config for key, config in EXPANDED_SOURCES_CONFIG.items() if key not in ("github_analytics", "stackexchange", "kaggle"))
 
 
 def test_the_unified_item_says_the_last_push_of_a_repository(monkeypatch):

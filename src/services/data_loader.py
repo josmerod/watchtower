@@ -381,6 +381,7 @@ EXPANDED_SOURCES_CONFIG = {
     "kaggle": {
         "path": get_data_path("kaggle", "output", "kaggle_latest.json"),
         "name": "Kaggle Datasets",
+        "date_field": "last_updated",
     },
 }
 
