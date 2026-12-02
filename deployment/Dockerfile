@@ -61,7 +61,7 @@ RUN .venv/bin/playwright install --with-deps chromium \
 # resource the index does not serve fails the build: the image is not shipped
 # with the ETL about to fail on it.
 ENV NLTK_DATA=/usr/local/nltk_data
-RUN .venv/bin/python -c "import nltk; missing = [name for name in ('stopwords', 'punkt_tab', 'averaged_perceptron_tagger_eng') if not nltk.download(name, quiet=True)]; raise SystemExit(f'NLTK did not serve {missing}')"
+RUN .venv/bin/python -c "import sys, nltk; missing = [name for name in ('stopwords', 'punkt_tab', 'averaged_perceptron_tagger_eng') if not nltk.download(name, quiet=True)]; sys.exit(f'NLTK did not serve {missing}' if missing else None)"
 
 # Copy the rest of the application
 COPY . .

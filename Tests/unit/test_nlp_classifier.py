@@ -6,7 +6,10 @@ for paths that never matched what NLTK installs, so every construction asked the
 """
 
 import logging
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import nltk
@@ -60,6 +63,25 @@ def test_the_image_bakes_exactly_those_resources():
     baked = re.findall(r"'([a-z_]+)'", step)
     assert baked == [name for name, _ in NLTK_RESOURCES]
     assert "NLTK_DATA=" in DOCKERFILE.read_text(encoding="utf-8")  # and NLTK is told where to look
+
+
+def _bake_step(tmp_path: Path, served: dict[str, bool]) -> tuple[int, str]:
+    """Run the Dockerfile step's Python against an NLTK that answers ``served``: its exit code and its stderr."""
+    step = next(line for line in DOCKERFILE.read_text(encoding="utf-8").splitlines() if "nltk.download" in line)
+    payload = re.search(r'python -c "(.*)"$', step).group(1)
+    (tmp_path / "nltk.py").write_text(f"def download(name, quiet=False):\n    return {served!r}.get(name, False)\n", encoding="utf-8")
+    done = subprocess.run([sys.executable, "-c", payload], env={**os.environ, "PYTHONPATH": str(tmp_path)}, capture_output=True, text=True)
+    return done.returncode, done.stderr
+
+
+def test_the_bake_step_passes_when_the_index_served_everything(tmp_path):
+    """Exit code zero with the three resources served: the step raised on 2026-12-02 with nothing missing, and the image could not build."""
+    assert _bake_step(tmp_path, dict.fromkeys([name for name, _ in NLTK_RESOURCES], True)) == (0, "")
+
+
+def test_the_bake_step_fails_and_names_what_the_index_did_not_serve(tmp_path):
+    code, stderr = _bake_step(tmp_path, {"stopwords": True, "punkt_tab": False, "averaged_perceptron_tagger_eng": True})
+    assert code != 0 and "NLTK did not serve ['punkt_tab']" in stderr
 
 
 def test_a_missing_resource_is_asked_for_once_per_process(project, monkeypatch):
