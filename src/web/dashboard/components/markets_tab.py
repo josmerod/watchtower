@@ -62,8 +62,12 @@ def _load_coins() -> list[dict[str, Any]]:
         return []
 
 
+USD_SCALE = ((1e12, "B"), (1e9, " mil M"), (1e6, "M"), (1e3, "K"))  # the Spanish scale (T-292): a billón is 10¹², and 10⁹ is named in full
+ABBREVIATIONS_ES = "Cifras abreviadas: K = miles · M = millones · mil M = mil millones · B = billones (un billón es un millón de millones)."
+
+
 def _fmt_usd(value: Any, compact: bool = True) -> str:
-    """Format a USD amount, compact by default (1.2T / 340B / 12.4K)."""
+    """Format a USD amount, compact by default in the Spanish scale (1.60B / 30.51 mil M / 2.40M / 79.87K)."""
     if value is None:
         return "—"
     try:
@@ -71,8 +75,8 @@ def _fmt_usd(value: Any, compact: bool = True) -> str:
     except (TypeError, ValueError):
         return "—"
     if compact:
-        for threshold, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
-            if abs(amount) >= threshold:
+        for threshold, suffix in USD_SCALE:
+            if abs(amount) >= threshold * 0.999995:  # 999.995 of the unit below rounds to 1,000.00: it is this unit already
                 return f"${amount / threshold:,.2f}{suffix}"
         return f"${amount:,.2f}"
     return f"${amount:,.2f}"
@@ -454,6 +458,7 @@ def render_markets_tab() -> html.Div:
             _render_summary_cards(coins),
             _render_portfolio_section(coins),
             render_items_table(coins, columns, empty_message="Sin datos de mercados todavía. Ejecuta el ETL de CoinGecko (`uv run python -m src.etl.markets.coingecko_etl`)."),
+            *([html.P(ABBREVIATIONS_ES, className="text-muted small mt-2 mb-0")] if coins else []),
         ]
     )
 
