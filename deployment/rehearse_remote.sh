@@ -104,12 +104,23 @@ docker exec "$NAME" bash -c 'cd /app && ls -1 run_all_etl.sh run_all_etl_orchest
 docker exec "$NAME" bash -c 'printf "tools: "; command -v dos2unix pkill curl git timeout | tr "\n" " "; echo'
 docker exec "$NAME" bash -c 'cd /app && bash -n run_all_etl.sh && echo "ok: run_all_etl.sh parses"'
 docker exec "$NAME" bash -c 'cd /app && uv run python run_all_etl_orchestrator.py --help | head -4'
-echo "packages the ETLs lean on, and the dev group (it must be absent: T-109):"
-docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -iE '^(playwright|fastapi|uvicorn|dash|pydantic|beautifulsoup4|soupsieve|nltk|aiohttp|urllib3|anyio|pillow)=='
+echo "packages the ETLs lean on, the dev group (it must be absent: T-109) and the two nothing imports (absent too: T-302):"
+docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -iE '^(playwright|fastapi|uvicorn|dash|pydantic|beautifulsoup4|soupsieve|nltk|aiohttp|urllib3|anyio)=='
 dev_tools=$(docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -ciE '^(pytest|ruff|mypy|pre-commit|virtualenv|filelock|pyyaml|coverage)==' || true)
 echo "dev-group distributions in the image: $dev_tools"
 if [ "$dev_tools" != 0 ]; then
     fail "the dev group is in the image ($dev_tools distributions)"
+fi
+unused=$(docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -ciE '^(pillow|pytesseract)==' || true)
+echo "distributions nothing imports (pillow, pytesseract): $unused"
+if [ "$unused" != 0 ]; then
+    fail "pillow or pytesseract is in the image ($unused distributions)"
+fi
+# Tests/ needs pytest, which the image does not install, and the Udemy miner was vendored and never run (T-317).
+carried=$(docker exec "$NAME" sh -c 'ls -d /app/Tests /app/src/miners/udemy-universal 2>/dev/null' || true)
+echo "paths the image must not carry (Tests/, the Udemy miner): '${carried}'"
+if [ -n "$carried" ]; then
+    fail "the image carries what the container cannot use: $carried"
 fi
 
 echo "== candidate container with an EMPTY data directory (production data is not mounted) =="
