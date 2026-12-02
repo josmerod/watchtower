@@ -23,13 +23,13 @@ Object.defineProperty(document, 'visibilityState', { configurable: true, get: ()
 
 
 @pytest.fixture()
-def stale_page(page, dashboard_url):
+def stale_page(page, dashboard_url, wait_for_shell):
     """The dashboard in front, its build stale on the server, with a marker that only survives without a reload."""
     page.route("**/layout-build", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"build": "another-build"})))
     page.add_init_script("try { localStorage.setItem('wt_changelog_version', %s); } catch (e) {}" % json.dumps(_seen_version()))
     page.add_init_script(HOOKS)
     page.goto(dashboard_url, wait_until="domcontentloaded")
-    page.wait_for_selector(".nav-link", timeout=30_000)
+    wait_for_shell(page)
     page.wait_for_timeout(1500)  # the layout has mounted and its last request has landed
     page.evaluate("() => { window.__wtProbe = 1; }")
     return page
@@ -59,16 +59,16 @@ def test_a_page_in_front_asks_nothing_in_the_idle_rounds_and_stays(stale_page):
     assert asked == [] and stale_page.evaluate("() => window.__wtProbe") == 1
 
 
-def test_a_page_that_is_not_in_front_reloads_once_it_is_idle(stale_page):
+def test_a_page_that_is_not_in_front_reloads_once_it_is_idle(stale_page, wait_for_shell):
     _hide(stale_page)
 
     stale_page.wait_for_function("() => window.__wtProbe === undefined", timeout=10_000)  # the reload
-    stale_page.wait_for_selector(".nav-link", timeout=30_000)
+    wait_for_shell(stale_page)
 
     assert stale_page.evaluate("() => Number(sessionStorage.getItem('wt_idle_reload_at')) > 0")  # and the guard was written
 
 
-def test_a_page_that_is_not_in_front_but_busy_stays_until_it_is_idle(stale_page):
+def test_a_page_that_is_not_in_front_but_busy_stays_until_it_is_idle(stale_page, wait_for_shell):
     stale_page.evaluate("() => { window.__wtKeepAwake = setInterval(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })), 50); }")
     stale_page.wait_for_timeout(300)  # the first key has landed: the page was idle until it did
     _hide(stale_page)
@@ -77,14 +77,14 @@ def test_a_page_that_is_not_in_front_but_busy_stays_until_it_is_idle(stale_page)
     assert stale_page.evaluate("() => window.__wtProbe") == 1  # keys are still coming
     stale_page.evaluate("() => clearInterval(window.__wtKeepAwake)")
     stale_page.wait_for_function("() => window.__wtProbe === undefined", timeout=10_000)
-    stale_page.wait_for_selector(".nav-link", timeout=30_000)
+    wait_for_shell(stale_page)
 
 
-def test_a_page_does_not_reload_twice_in_ten_minutes(stale_page):
+def test_a_page_does_not_reload_twice_in_ten_minutes(stale_page, wait_for_shell):
     """Still stale after the reload (the test keeps answering another build): the guard holds the page."""
     _hide(stale_page)
     stale_page.wait_for_function("() => window.__wtProbe === undefined", timeout=10_000)
-    stale_page.wait_for_selector(".nav-link", timeout=30_000)
+    wait_for_shell(stale_page)
     stale_page.evaluate("() => { window.__wtProbe = 2; }")
 
     _hide(stale_page)

@@ -3,12 +3,12 @@
 Every spec runs once per engine and skips itself when that engine's build is not installed: CI installs Chromium
 only (``uv run playwright install firefox webkit`` adds the other two).
 
-The dashboard is one this module starts itself: the temp-root launcher
+The dashboard is one this module starts itself through the conftest's factory: the temp-root launcher
 (``.agents/skills/dashboard-tab/scripts/run_dashboard_temp_root.py``) over an empty ``tmp_path`` root that this
 module seeds with synthetic Valencia events and a synthetic «Precios» snapshot. Nothing here reads the checkout's
-``data/`` or the user's real product list (the conftest's ``dashboard_url`` serves the checkout: these specs do not
-use it), no spec clicks a star, and no request leaves the machine: external requests are aborted, so the map view
-shows its fallback instead of loading Leaflet from a CDN.
+``data/`` or the user's real product list (the conftest's ``dashboard_url`` serves an empty root: these specs need
+the seeded one), no spec clicks a star, and no request leaves the machine: external requests are aborted, so the
+map view shows its fallback instead of loading Leaflet from a CDN.
 
 The viewport is a phone (390 px), the width at which the engines differ most.
 """
@@ -16,18 +16,12 @@ The viewport is a phone (390 px), the width at which the engines differ most.
 from __future__ import annotations
 
 import json
-import socket
-import subprocess
-import sys
-import time
-import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import psutil
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, Playwright, Route
@@ -35,10 +29,8 @@ from playwright.sync_api import Page, Playwright, Route
 pytestmark = pytest.mark.e2e
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-LAUNCHER = PROJECT_ROOT / ".agents" / "skills" / "dashboard-tab" / "scripts" / "run_dashboard_temp_root.py"
 ENGINES = ("chromium", "firefox", "webkit")
 WIDTH, HEIGHT = 390, 844
-SERVER_START_TIMEOUT_SECONDS = 120
 MADRID = ZoneInfo("Europe/Madrid")
 NOW = datetime.now(MADRID)
 WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
@@ -146,30 +138,6 @@ def _seed(data: Path) -> None:
 # --- the dashboard --------------------------------------------------------------------------------
 
 
-def _free_port() -> int:
-    """A port the OS is not using right now."""
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def _stop_dashboard(pid: int, port: int) -> None:
-    """Stop the dashboard by process id, once its command line says it is ours: the launcher, on our port."""
-    try:
-        process = psutil.Process(pid)
-        command = " ".join(process.cmdline())
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return
-    if LAUNCHER.name not in command or f"--port {port}" not in command:
-        return  # not ours any more: never signal a process we cannot recognise
-    process.terminate()
-    try:
-        process.wait(timeout=15)
-    except psutil.TimeoutExpired:
-        process.kill()
-        process.wait(timeout=15)
-
-
 def _changelog_version() -> str:
     """The deployed changelog version, so the pages look like returning visitors and the 🆕 modal never auto-opens."""
     try:
@@ -179,34 +147,12 @@ def _changelog_version() -> str:
 
 
 @pytest.fixture(scope="session")
-def temp_dashboard_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """Start the dashboard once over a temporary root seeded with the synthetic data; yield its URL."""
+def temp_dashboard_url(tmp_path_factory: pytest.TempPathFactory, dashboard_factory) -> str:
+    """The dashboard of the conftest's factory, over a temporary root seeded with the synthetic data; its URL. The
+    conftest waits for it, counts its startup in the budget of the session and stops it at the end."""
     root = tmp_path_factory.mktemp("browser-engines")
     _seed(root / "data")
-    port = _free_port()
-    url = f"http://127.0.0.1:{port}"
-    process = subprocess.Popen(
-        [sys.executable, str(LAUNCHER), "--port", str(port), "--root", str(root), "--no-copy"],
-        cwd=str(PROJECT_ROOT),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.STDOUT,
-    )
-    try:
-        deadline = time.time() + SERVER_START_TIMEOUT_SECONDS
-        while time.time() < deadline:
-            if process.poll() is not None:
-                pytest.fail(f"the dashboard exited early with code {process.returncode}")
-            try:
-                with urllib.request.urlopen(f"{url}/", timeout=2) as response:
-                    if response.status == 200:
-                        break
-            except OSError:
-                time.sleep(1)
-        else:
-            pytest.fail(f"the dashboard did not answer within {SERVER_START_TIMEOUT_SECONDS}s")
-        yield url
-    finally:
-        _stop_dashboard(process.pid, port)
+    return dashboard_factory(root).url
 
 
 # --- the engines ----------------------------------------------------------------------------------
@@ -237,7 +183,7 @@ def _local_only(base: str) -> Callable[[Route], None]:
 
 
 @pytest.fixture(params=ENGINES)
-def engine_page(request: pytest.FixtureRequest, playwright: Playwright, temp_dashboard_url: str) -> Iterator[EnginePage]:
+def engine_page(request: pytest.FixtureRequest, playwright: Playwright, temp_dashboard_url: str, shell_budget) -> Iterator[EnginePage]:
     """A page of one engine, 390 px wide, on the dashboard; the engine's name is the parameter."""
     engine = request.param
     if not _engine_launchable(playwright, engine):
@@ -247,11 +193,12 @@ def engine_page(request: pytest.FixtureRequest, playwright: Playwright, temp_das
     context.add_init_script("try { localStorage.setItem('wt_changelog_version', %s); } catch (e) {}" % json.dumps(_changelog_version()))
     context.route("**/*", _local_only(temp_dashboard_url))
     page = context.new_page()
+    page.set_default_timeout(shell_budget.ms)  # the session's budget: a wait that names no timeout gets it (T-321)
     state = EnginePage(engine, page)
     page.on("pageerror", lambda exc: state.errors.append(str(exc)[:300]))
     try:
         page.goto(temp_dashboard_url, wait_until="domcontentloaded")
-        page.wait_for_selector("#dashboard-tabs a.nav-link", timeout=30_000)
+        page.wait_for_selector("#dashboard-tabs a.nav-link", timeout=shell_budget.ms)
         yield state
     finally:
         context.close()
@@ -280,7 +227,7 @@ def _painted(page: Page) -> None:
 
 def _click_callback(page: Page, selector: str) -> None:
     """Click an element that fires a Dash callback, and wait for that answer to be drawn."""
-    with page.expect_response(lambda response: DASH_CALLBACK in response.url, timeout=30_000) as answer:
+    with page.expect_response(lambda response: DASH_CALLBACK in response.url) as answer:  # the page's default: the budget of the session
         page.locator(selector).first.click()
     answer.value.body()  # the whole answer, not only its first bytes
     _settle(page)
@@ -291,13 +238,13 @@ def _dismiss_modal(page: Page) -> None:
     """Close the «Novedades» modal should it have opened by itself: nothing behind its backdrop can be clicked."""
     if page.locator(".modal.show").count():
         page.locator(".modal.show .btn-close").first.click()
-        page.wait_for_selector(".modal.show", state="hidden", timeout=10_000)
+        page.wait_for_selector(".modal.show", state="hidden")
 
 
 def _open_tab(page: Page, tab_id: str, wait_for: str) -> None:
     """Click a link of the tab bar and wait for the tab's content to be rendered."""
     _click_callback(page, f'#dashboard-tabs a.nav-link[id$="-tab-tab-{tab_id}"]')
-    page.wait_for_selector(wait_for, timeout=30_000)
+    page.wait_for_selector(wait_for)  # the page's default: the budget of the session
     _dismiss_modal(page)
 
 
@@ -332,19 +279,19 @@ def test_valencia_four_views(engine_page: EnginePage) -> None:
     assert page.locator("#valencia-results table tbody tr").count() == EVENTS
 
     _choose_view(page, "calendar")
-    page.wait_for_selector("#valencia-cal-grid .valencia-cal-day", timeout=15_000)
+    page.wait_for_selector("#valencia-cal-grid .valencia-cal-day")
     assert page.evaluate(CALENDAR_COLUMNS) == 7, "the month keeps its seven columns on a phone"
     assert page.locator("#valencia-cal-grid .valencia-cal-title, #valencia-cal-grid .valencia-cal-dot").count() > 0
 
     _choose_view(page, "for_you")
-    page.wait_for_selector("#tab-content button[data-wt-pick]", timeout=15_000)
+    page.wait_for_selector("#tab-content button[data-wt-pick]")
     assert "Para ti" in _text(page, "#valencia-results .alert")
     assert page.locator('#tab-content button[data-wt-pick="categories"]').count() == len(CATEGORIES)
 
     _choose_view(page, "map")
-    page.wait_for_selector("#valencia-map-col:not(.d-none)", timeout=15_000)
+    page.wait_for_selector("#valencia-map-col:not(.d-none)")
     # Leaflet is aborted on purpose: the view gives way to its notice, and the points are in the DOM all the same.
-    page.wait_for_selector("#valencia-map-notice", state="visible", timeout=15_000)
+    page.wait_for_selector("#valencia-map-notice", state="visible")
     assert "d-none" in _class_of(page, "#valencia-map")
     assert page.locator("#valencia-map-points .valencia-point").count() == EVENTS
     _dismiss_modal(page)
