@@ -39,26 +39,22 @@ project root and add keys only for the sources you opt into. Settings are read
 from the environment as `WATCHTOWER_<COMPONENT>__<SETTING>` (`src/config/settings.py`); the defaults shown here are the ones the code already uses:
 
 ```bash
-# Core
-WATCHTOWER_ENVIRONMENT=production
-WATCHTOWER_DEBUG=false
-
 # Logging
 WATCHTOWER_LOGGING__LEVEL=INFO
 WATCHTOWER_LOGGING__FILE_ENABLED=true
 WATCHTOWER_LOGGING__CONSOLE_ENABLED=true
 
 # ETL
-WATCHTOWER_ETL__MAX_WORKERS=4
 WATCHTOWER_ETL__CLEANUP_OLD_DATA_DAYS=90
 
 # Dashboard port
 WATCHTOWER_DASHBOARD_PORT=7780
-
-# Scraping
-WATCHTOWER_SCRAPING__TIMEOUT=30
-WATCHTOWER_SCRAPING__MAX_RETRIES=3
 ```
+
+Only names something reads are listed (T-312). The rest of `Settings` — the
+environment, the debug flag, the ETL worker count, the scraping limits — is in
+`docs/technical/CONFIGURATION_GUIDE.md`, each field with what reads it, which
+for those is nothing yet: setting them changes nothing.
 
 ## Production Deployment
 

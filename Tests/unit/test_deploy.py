@@ -842,27 +842,51 @@ def _settings_secrets_read_by_the_cycle() -> set[str]:
     return read
 
 
-def _is_settings_name(name: str) -> bool:
-    """Whether ``WATCHTOWER_<SECTION>__<FIELD>`` (or ``WATCHTOWER_<FIELD>``) names a real setting."""
-    from pydantic import BaseModel
-
-    from src.config.settings import Settings
-
-    section, _, field = name.removeprefix("WATCHTOWER_").lower().partition("__")
-    if section not in Settings.model_fields:
-        return False
-    if not field:
-        return True
-    nested = Settings.model_fields[section].annotation
-    return isinstance(nested, type) and issubclass(nested, BaseModel) and field in nested.model_fields
+def _python_files() -> list[Path]:
+    """Every Python file that could read a variable: the package, the deploy tooling, the helper scripts and the root entry points."""
+    files = [path for folder in ("src", "deployment", "scripts") for path in (REPO_ROOT / folder).rglob("*.py") if "__pycache__" not in path.parts]
+    files += [REPO_ROOT / name_ for name_ in ("run_all_etl_orchestrator.py", "run_watchtower_dashboard.py", "run_backup.py") if (REPO_ROOT / name_).exists()]
+    return files
 
 
 def _is_read_by_code(name: str) -> bool:
     """Whether a Python file of the repository quotes the name: the non-settings variables are read by name."""
-    files = [path for folder in ("src", "deployment", "scripts") for path in (REPO_ROOT / folder).rglob("*.py") if "__pycache__" not in path.parts]
-    files += [REPO_ROOT / name_ for name_ in ("run_all_etl_orchestrator.py", "run_watchtower_dashboard.py", "run_backup.py") if (REPO_ROOT / name_).exists()]
     quoted = re.compile(rf"""["']{re.escape(name)}["']""")
-    return any(quoted.search(path.read_text(encoding="utf-8", errors="replace")) for path in files)
+    return any(quoted.search(path.read_text(encoding="utf-8", errors="replace")) for path in _python_files())
+
+
+def _settings_the_code_reads() -> tuple[set[str], set[tuple[str, str]]]:
+    """``(fields, section fields)`` the code reads: ``settings.<field>`` and ``settings.<section>.<field>``.
+
+    ``settings.py`` reads its own fields as ``self.<field>`` (``_update_paths``), so they count too. A section handed
+    on (``config = settings.llm``, ``getattr(settings.api, "news_api_key")``) counts through what is done with it:
+    a section read whole says nothing about each of its fields.
+    """
+    own_file = REPO_ROOT / "src" / "config" / "settings.py"
+    whole: set[str] = set()
+    dotted: set[tuple[str, str]] = set()
+    for path in _python_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        subject = r"(?:settings|self)" if path == own_file else r"settings"
+        whole |= set(re.findall(rf"\b{subject}\.([a-z_]+)\b(?!\.)", text))
+        dotted |= set(re.findall(rf"\b{subject}\.([a-z_]+)\.([a-z_]+)\b", text))
+        dotted |= set(re.findall(rf"getattr\({subject}\.([a-z_]+), [\"']([a-z_]+)[\"']", text))
+        for alias, section in re.findall(rf"\b(\w+) = (?:self\.)?{subject}\.([a-z_]+)\b(?!\.)", text):
+            dotted |= {(section, field) for field in re.findall(rf"\b{alias}\.([a-z_]+)\b", text)}
+    return whole, dotted
+
+
+def _is_setting_the_code_reads(name: str) -> bool:
+    """Whether ``WATCHTOWER_<SECTION>__<FIELD>`` (or ``WATCHTOWER_<FIELD>``) names a setting some code reads.
+
+    Being a field of ``Settings`` is not enough: eleven names in the example were fields nothing read, so a user set
+    them for nothing (T-312).
+    """
+    whole, dotted = _settings_the_code_reads()
+    section, _, field = name.removeprefix("WATCHTOWER_").lower().partition("__")
+    if not field:
+        return section in whole or any(read == section for read, _ in dotted)
+    return (section, field) in dotted
 
 
 def test_collect_container_env_forwards_the_allowlist_and_nothing_else(monkeypatch: pytest.MonkeyPatch):
@@ -1060,6 +1084,7 @@ def test_env_example_documents_every_forwarded_variable():
 
 
 def test_env_example_lists_only_names_something_reads():
-    """A key nothing reads is a key a user fills in for nothing: 17 of 44 were like that until 2026-11-26."""
-    unread = sorted(name for name in _env_example_names(commented_too=True) if not (_is_settings_name(name) or _is_read_by_code(name)))
+    """A key nothing reads is a key a user fills in for nothing: 17 of 44 were like that until 2026-11-26, and eleven
+    more were fields of ``Settings`` that no code read (T-312)."""
+    unread = sorted(name for name in _env_example_names(commented_too=True) if not (_is_setting_the_code_reads(name) or _is_read_by_code(name)))
     assert not unread, f"nothing reads these: {unread}"

@@ -54,7 +54,7 @@ class ScrapingConfig(BaseModel):
     """Web scraping configuration model."""
 
     user_agent: str = Field(
-        default="Watchtower/1.0 (+https://github.com/watchtower)",
+        default="Watchtower/1.0 (+https://github.com/josmerod/watchtower)",
         description="User agent string for requests",
     )
     timeout: int = Field(default=30, ge=5, le=300, description="Request timeout in seconds")
