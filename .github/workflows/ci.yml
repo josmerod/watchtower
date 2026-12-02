@@ -51,11 +51,19 @@ jobs:
         # just built, so that `timeout` signals the installer itself and not a wrapper around
         # it: a slow CDN costs at most 16 of the 45 minutes of the job instead of a cancel and
         # a rerun by hand.
-        timeout-minutes: 20
+        # `--kill-after` and the wait (T-338): an installer that ignores TERM left its apt-get
+        # behind on 2026-12-02, holding the dpkg lock the next attempt needs for its system
+        # packages. Thirty seconds after TERM it is killed, and the next attempt gives the
+        # package manager a minute at most to let go of the lock.
+        timeout-minutes: 22
         run: |
           for attempt in 1 2; do
-            if timeout 480 .venv/bin/playwright install --with-deps chromium firefox webkit; then exit 0; fi
+            if timeout --kill-after=30 480 .venv/bin/playwright install --with-deps chromium firefox webkit; then exit 0; fi
             echo "attempt $attempt of playwright install failed or exceeded 8 minutes"
+            for _ in $(seq 1 30); do
+              if ! pgrep -x apt-get >/dev/null && ! pgrep -x dpkg >/dev/null; then break; fi
+              sleep 2
+            done
           done
           exit 1
 
