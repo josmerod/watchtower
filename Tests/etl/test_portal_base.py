@@ -342,10 +342,17 @@ class TestBdnsRecords:
         today = date(2026, 12, 1)
         assert bdns_call_status(date(2026, 12, 18), None, False, today) == ("Abierta", True)  # Burjassot's ordinary calls
         assert bdns_call_status(date(2026, 11, 30), None, False, today) == ("Cerrada", False)
-        assert bdns_call_status(date(2026, 12, 18), date(2027, 1, 1), False, today) == ("Cerrada", False)  # period not started yet
         assert bdns_call_status(None, None, True, today) == ("Abierta sin plazo", True)  # convenios, nominative subsidies
         assert bdns_call_status(None, None, False, today) == (None, None)  # BDNS publishes nothing usable
         assert bdns_call_status(None, None, None, today) == (None, None)
+
+    def test_a_call_whose_period_has_not_started_is_upcoming_not_closed(self):
+        """«Próxima», and not open for applications: GVA's 2027-01-19 → 2027-02-09 call read before its period (T-305)."""
+        today = date(2026, 12, 1)
+        assert bdns_call_status(date(2027, 2, 9), date(2027, 1, 19), False, today) == ("Próxima", False)
+        assert bdns_call_status(date(2027, 2, 9), date(2027, 1, 19), False, date(2027, 1, 19)) == ("Abierta", True)  # the first day of the period
+        assert bdns_call_status(date(2026, 11, 30), date(2026, 7, 13), False, today) == ("Cerrada", False)  # a deadline that passed is closed, whatever the opening
+        assert bdns_call_status(date(2027, 2, 9), None, False, today) == ("Abierta", True)  # no opening published: the deadline alone decides, as before
 
     def test_call_record_without_title_is_dropped(self):
         assert bdns_call_record({"numeroConvocatoria": "1"}, territory=AidTerritory.ESPANA, source_name="BDNS") is None

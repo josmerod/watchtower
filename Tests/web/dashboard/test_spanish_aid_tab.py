@@ -401,6 +401,35 @@ def test_a_deadline_that_is_today_says_so_and_a_grant_keeps_its_registration_out
     assert _cells(_rows(closing)[0])[3] == "Fin de plazo 01/12/2026 · hoyRegistro 01/11/2026"
 
 
+def test_a_call_whose_period_has_not_started_is_upcoming_not_closed() -> None:
+    """«Próxima» is neither open nor closed: after the open calls and before the closed ones, never under the open-only switch (T-305).
+
+    Until T-305 the tab showed such a call as «Cerrada» and sorted it with the closed ones.
+    """
+    first = _r("Fomento del Empleo", status="Próxima", open_for_applications=False, opening_date="2027-01-19", deadline_date="2027-02-09", registered_date="2026-11-30")
+    second = _r("Otra futura", status="Próxima", open_for_applications=False, opening_date="2027-03-01", deadline_date="2027-03-31")
+    closed = _r("Ya cerrada", status="Cerrada", open_for_applications=False, deadline_date="2026-11-10")
+    open_ = _r("Todavía abierta", status="Abierta", open_for_applications=True, deadline_date="2026-12-20")
+    records = [closed, second, open_, first]
+
+    ordered = tab.sort_records(records)
+    assert [record["title"] for record in ordered] == ["Todavía abierta", "Fomento del Empleo", "Otra futura", "Ya cerrada"]  # the nearest opening first
+    assert records[0]["title"] == "Ya cerrada"  # the input is left alone
+
+    table = tab.build_aids_table(ordered, today=TODAY)
+    assert [_cells(row)[2:4] for row in _rows(table)[1:3]] == [
+        ["Próxima", "Abre el 19/01/2027 · en 49 díasFin de plazo 09/02/2027Registro 30/11/2026"],
+        ["Próxima", "Abre el 01/03/2027 · en 90 díasFin de plazo 31/03/2027"],
+    ]
+    assert _cells(_rows(table)[3])[2:4] == ["Cerrada", "Cerrada el 10/11/2026"]  # a closed call still reads as before
+    assert tab.status_label(second) == ("Próxima", "info")
+    assert [record["title"] for record in tab.apply_filters(records, open_only=True)] == ["Todavía abierta"]
+
+    # Today decides the date cell, as for every call: once the period has started the deadline counts down, although the badge keeps what the last run read.
+    started = tab.build_aids_table([first], today=date(2027, 1, 25))
+    assert _cells(_rows(started)[0])[2:4] == ["Próxima", "Fin de plazo 09/02/2027 · quedan 15 díasRegistro 30/11/2026"]
+
+
 def test_the_search_term_is_marked_in_the_title_and_the_beneficiary_without_accents() -> None:
     table = tab.build_aids_table([BY_LETTER["E"]], "veins")  # typed without the diaeresis
 

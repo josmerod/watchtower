@@ -21,7 +21,7 @@ import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
-from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
+from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory, PortalCallStatus
 from src.repositories import BaseRepository
 from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
 from src.web.dashboard.components.shared.health import source_health_dots
@@ -195,28 +195,34 @@ def _ahead(value: Any) -> date:
 
 
 def _call_state(record: dict[str, Any]) -> int:
-    """0 for an open call, 1 when the source does not say, 2 for a closed one."""
+    """0 for an open call, 1 for one whose application period has not started, 2 when the source does not say, 3 for a closed one."""
     open_ = record.get("open_for_applications")
-    return 0 if open_ is True else 2 if open_ is False else 1
+    if open_ is True:
+        return 0
+    if open_ is False:
+        return 1 if record.get("status") == PortalCallStatus.UPCOMING.value else 3
+    return 2
 
 
 def sort_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Calls first, grants after; the input is left alone.
 
-    Among the calls: the open ones with the nearest deadline first, then the ones whose state the source does
-    not say (newest registration first), then the closed ones (most recently closed first). Grants go by
-    concession date, newest first.
+    Among the calls: the open ones with the nearest deadline first, then the upcoming ones (nearest
+    opening first), then the ones whose state the source does not say (newest registration first),
+    then the closed ones (most recently closed first). Grants go by concession date, newest first.
     """
     calls = [record for record in records if record.get("kind") != GRANT]
     grants = [record for record in records if record.get("kind") == GRANT]
     open_calls = [record for record in calls if _call_state(record) == 0]
-    unknown_calls = [record for record in calls if _call_state(record) == 1]
-    closed_calls = [record for record in calls if _call_state(record) == 2]
+    upcoming_calls = [record for record in calls if _call_state(record) == 1]
+    unknown_calls = [record for record in calls if _call_state(record) == 2]
+    closed_calls = [record for record in calls if _call_state(record) == 3]
     open_calls.sort(key=lambda record: _ahead(record.get("deadline_date")))
+    upcoming_calls.sort(key=lambda record: _ahead(record.get("opening_date")))
     unknown_calls.sort(key=lambda record: _day(record.get("registered_date")), reverse=True)
     closed_calls.sort(key=lambda record: _day(record.get("deadline_date")), reverse=True)
     grants.sort(key=lambda record: _day(record.get("concession_date")), reverse=True)
-    return open_calls + unknown_calls + closed_calls + grants
+    return open_calls + upcoming_calls + unknown_calls + closed_calls + grants
 
 
 # --- Cells -------------------------------------------------------------------------------------------
@@ -254,9 +260,11 @@ def status_label(record: dict[str, Any]) -> tuple[str, str]:
         return ("Concedida" if instrument == "Subvención" else instrument, "info")
     state = _call_state(record)
     if state == 0:
-        return ("Abierta sin plazo", "success") if record.get("open_ended") else ("Abierta", "success")
-    if state == 2:
-        return "Cerrada", "secondary"
+        return (PortalCallStatus.OPEN_ENDED.value, "success") if record.get("open_ended") else (PortalCallStatus.OPEN.value, "success")
+    if state == 1:
+        return PortalCallStatus.UPCOMING.value, "info"
+    if state == 3:
+        return PortalCallStatus.CLOSED.value, "secondary"
     return (_truncate(status), "info") if status else ("Sin estado", "secondary")
 
 
@@ -293,20 +301,31 @@ def _status_cell(record: dict[str, Any]) -> dbc.Badge:
 
 
 def _date_cell(record: dict[str, Any], today: date) -> html.Div:
-    """The date that matters: the concession for a grant; for a call, its deadline and how many days are left."""
+    """The date that matters: the concession for a grant; for a call, its deadline and how many days are left.
+
+    A call whose application period has not started says when it opens, with its deadline under it (T-305).
+    As for every call, today decides: the badge keeps what the last run read until the next one.
+    """
     if record.get("kind") == GRANT:
         day = _parse_date(record.get("concession_date"))
         return html.Div(html.Span(f"Concedida el {day:%d/%m/%Y}" if day else "Sin fecha de concesión", className="text-nowrap"), className="small")
     deadline = _parse_date(record.get("deadline_date"))
+    opening = _parse_date(record.get("opening_date"))
     registered = _parse_date(record.get("registered_date"))
+    upcoming = False
     if deadline is None:
         first = "Sin plazo (solicitable indefinidamente)" if record.get("open_ended") else "Sin fecha de plazo"
+    elif opening is not None and opening > today:
+        upcoming = True
+        first = f"Abre el {opening:%d/%m/%Y}" + (" · hoy" if (opening - today).days == 0 else f" · en {(opening - today).days} días")
     elif deadline >= today:
         left = (deadline - today).days
         first = f"Fin de plazo {deadline:%d/%m/%Y}" + (" · hoy" if left == 0 else f" · quedan {left} días")
     else:
         first = f"Cerrada el {deadline:%d/%m/%Y}"
     children: list[Any] = [html.Span(first, className="text-nowrap")]
+    if upcoming:
+        children.append(html.Div(f"Fin de plazo {deadline:%d/%m/%Y}", className="small text-muted"))
     if registered:
         children.append(html.Div(f"Registro {registered:%d/%m/%Y}", className="small text-muted"))
     return html.Div(children, className="small")

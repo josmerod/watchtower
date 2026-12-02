@@ -41,7 +41,7 @@ from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.etl.circuit_breaker import CircuitBreaker
 from src.exceptions.etl import ETLError
-from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel
+from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel, PortalCallStatus
 from src.utils.logging import get_logger
 
 # Every portal ETL shares the subpackage's data directory (sibling convention): the records of the
@@ -353,13 +353,17 @@ def bdns_call_status(deadline: date | None, opening: date | None, open_ended: bo
     BDNS's ``abierto`` is not "open now": it is true for calls with no closing date (convenios,
     nominative subsidies — «solicitable indefinidamente»), and false for ordinary calls whose
     deadline is still ahead. Whether a call can be applied for is read from the dates: within the
-    application period, or open-ended. Nothing published → (None, None), never a guess.
+    application period, or open-ended. A call whose period has not started yet is «Próxima», not
+    «Cerrada» (T-305). Nothing published → (None, None), never a guess.
     """
     if deadline is not None:
-        is_open = deadline >= today and (opening is None or opening <= today)
-        return ("Abierta" if is_open else "Cerrada"), is_open
+        if deadline < today:
+            return PortalCallStatus.CLOSED.value, False
+        if opening is not None and opening > today:
+            return PortalCallStatus.UPCOMING.value, False
+        return PortalCallStatus.OPEN.value, True
     if open_ended:
-        return "Abierta sin plazo", True
+        return PortalCallStatus.OPEN_ENDED.value, True
     return None, None
 
 
