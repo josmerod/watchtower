@@ -68,7 +68,7 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-01, after part 3 of wave 7; re-check before quoting them.
+Counts were measured on 2026-12-02, after wave 9 (PRs #72–#75); re-check before quoting them.
 
 - **ETL** (`src/etl/`, 26 subpackages, 201 modules). Two styles coexist:
   - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 120 ETL scripts). The
@@ -229,9 +229,12 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
 ## Commit & workflow
 
 - Branch off `main` before committing; commit and push only when asked.
-- Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `test:`,
-  `refactor:`, `ci:`), subject ≤50 chars, imperative; small, focused commits;
-  branches `feat/`, `fix/`, `chore/`, `docs/` + kebab-case.
+- Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`,
+  `perf:`, `style:`, `build:`, `ci:`, `chore:` and `revert:`; `deps:`,
+  `quality:` and `infra:` are in the history and are not used again
+  (`docs/CONTRIBUTING.md` says what replaces each). Subject ≤50 chars,
+  imperative; small, focused commits; branches `feat/`, `fix/`, `chore/`,
+  `docs/` + kebab-case.
 - pre-commit (`.pre-commit-config.yaml`) runs on every commit: Ruff, codespell,
   detect-secrets, shellcheck and file hygiene hooks. The pre-push hook runs the
   full pytest suite (about 4 minutes on a laptop, 1 in CI) when the push
