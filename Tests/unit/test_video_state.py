@@ -165,6 +165,18 @@ def test_modal_shell_starts_closed_with_slots():
     assert "is_open" in shell  # starts closed
 
 
+def test_the_cross_of_the_header_is_ours_and_speaks_spanish():
+    """T-316: dbc's own cross says "Close" and takes no label; the header draws one of the dashboard's, a static Input."""
+    from src.web.dashboard.components.videos_tab import _video_modal_layout
+
+    header = _video_modal_layout().children[0]
+    assert header.close_button is False  # nothing of dbc's behind ours, or the modal would have two crosses
+    cross = header.children[1]
+    assert (cross.id, cross.type, cross.className, cross.n_clicks) == ("wt-video-modal-x", "button", "btn-close", 0)
+    assert getattr(cross, "aria-label") == "Cerrar"
+    assert "Close" not in str(_video_modal_layout())
+
+
 def test_modal_in_layout_when_data_present(tmp_path, monkeypatch):
     """The modal shell is in the layout when the tab has data (T-065)."""
     from src.web.dashboard.components.videos_tab import render_videos_tab
@@ -234,6 +246,13 @@ def test_close_button_closes_the_modal(monkeypatch):
     assert _video_modal_update() == (False, *UNTOUCHED[1:])
 
 
+def test_the_cross_of_the_header_closes_the_modal_too(monkeypatch):
+    """T-316: the cross is the modal's second close button, and it alone was clicked."""
+    _as_dash(monkeypatch, [{"prop_id": "wt-video-modal-x.n_clicks", "value": 1}], "wt-video-modal-x")
+
+    assert _video_modal_update() == (False, *UNTOUCHED[1:])
+
+
 def test_click_on_a_card_the_registry_does_not_know_opens_nothing(monkeypatch):
     _as_dash(monkeypatch, [_preview_entry("0" * 32, 1)], {**_PREVIEW_ID, "index": "0" * 32})
 
@@ -256,11 +275,11 @@ def test_modal_callback_reads_the_click_from_the_context_not_from_the_input_list
 
     # The cards were rendered: the list has no click, and neither has the context
     _as_dash(monkeypatch, [_preview_entry(clicked, None), _preview_entry(other, None)], {**_PREVIEW_ID, "index": clicked})
-    assert controller([None, None], None) == UNTOUCHED
+    assert controller([None, None], None, None) == UNTOUCHED
 
     # A click on the second card: the list still carries the untouched first one
     _as_dash(monkeypatch, [_preview_entry(other, 1)], {**_PREVIEW_ID, "index": other})
-    is_open, title, _, _ = controller([None, 1], None)
+    is_open, title, _, _ = controller([None, 1], None, None)
     assert is_open is True and title == "Second"
 
 
@@ -271,6 +290,8 @@ def test_modal_callback_wiring():
     (entry,) = [e for e in app._callback_list if "wt-video-modal.is_open" in e["output"]]
     assert {"id": '{"index":["ALL"],"type":"wt-video-preview-btn"}', "property": "n_clicks"} in entry["inputs"]  # every card's ▶
     assert {"id": "wt-video-modal-close", "property": "n_clicks"} in entry["inputs"]
+    assert {"id": "wt-video-modal-x", "property": "n_clicks"} in entry["inputs"]  # the cross of the header (T-316)
+    assert len(entry["inputs"]) == 3
     assert entry["prevent_initial_call"] is True
     for slot in ("wt-video-modal.is_open", "wt-video-modal-title.children", "wt-video-modal-body.children", "wt-video-modal-footer.children"):
         assert slot in entry["output"]

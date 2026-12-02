@@ -358,8 +358,11 @@ def _build_video_modal_content(video: dict) -> tuple:
     return title, body, footer
 
 
+_VIDEO_CLOSE_BUTTONS = ("wt-video-modal-close", "wt-video-modal-x")  # the Cerrar of the footer and the cross of the header (T-316)
+
+
 def _video_modal_update() -> tuple:
-    """Open the embed modal for the card whose ▶ was clicked, close it on its Cerrar button, leave it alone otherwise.
+    """Open the embed modal for the card whose ▶ was clicked, close it on either of its two close buttons, leave it alone otherwise.
 
     The callback's first Input is pattern-matching, so it receives one n_clicks per card on screen and cannot tell
     which one changed: the click that set it running is in ``dash.ctx.triggered``, and only for the prop that did
@@ -372,7 +375,7 @@ def _video_modal_update() -> tuple:
         clicked = next((changed["value"] for changed in dash.ctx.triggered if isinstance(changed.get("value"), int) and changed["value"] >= 1), None)
         if not clicked:
             return untouched
-        if triggered_id == "wt-video-modal-close":
+        if triggered_id in _VIDEO_CLOSE_BUTTONS:
             return False, *untouched[1:]
         video_hash = triggered_id.get("index") if isinstance(triggered_id, dict) else None
         video = _video_registry.get(video_hash) if isinstance(video_hash, str) else None
@@ -1004,7 +1007,12 @@ def _video_modal_layout():
     """The embed-preview modal shell (spec 04 F3); content filled per video."""
     return dbc.Modal(
         [
-            dbc.ModalHeader(dbc.ModalTitle(id="wt-video-modal-title"), close_button=True),
+            # T-316: the cross is the dashboard's own, «Cerrar» for a screen reader: the one dbc 2.0.4 draws with
+            # close_button=True says "Close" and takes no label for it. A static Input, like the footer's button.
+            dbc.ModalHeader(
+                [dbc.ModalTitle(id="wt-video-modal-title"), html.Button("", id="wt-video-modal-x", type="button", className="btn-close", n_clicks=0, **{"aria-label": "Cerrar"})],
+                close_button=False,
+            ),
             dbc.ModalBody(id="wt-video-modal-body"),
             # The close button must exist statically in the layout: a Dash
             # callback Input with a string id that only appears inside another
@@ -1474,7 +1482,8 @@ def register_video_callbacks(app):
 
     # Embed-preview modal (spec 04 F3): one callback owns every modal output.
     # Pattern-matching Input on the per-card ▶ overlay buttons + the modal's
-    # own close button; is_open toggles and the content is rebuilt per video.
+    # two close buttons (the footer's Cerrar and the header's cross, T-316);
+    # is_open toggles and the content is rebuilt per video.
     @app.callback(
         Output("wt-video-modal", "is_open"),
         Output("wt-video-modal-title", "children"),
@@ -1482,12 +1491,14 @@ def register_video_callbacks(app):
         Output("wt-video-modal-footer", "children"),
         Input({"type": "wt-video-preview-btn", "index": ALL}, "n_clicks"),
         Input("wt-video-modal-close", "n_clicks"),
+        Input("wt-video-modal-x", "n_clicks"),
         prevent_initial_call=True,
     )
-    def toggle_video_preview_modal(preview_clicks, close_clicks):
+    def toggle_video_preview_modal(preview_clicks, close_clicks, cross_clicks):
         """Open the embed modal for the clicked card, or close it."""
         # The arguments are not read: the first one is the list of every card's
-        # n_clicks, which does not say which card was clicked.
+        # n_clicks, which does not say which card was clicked, and the click that
+        # closed the modal is told by the context as well.
         return _video_modal_update()
 
     # Register client-side callback for items-per-page preference saving

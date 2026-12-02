@@ -155,13 +155,19 @@ def render_changelog_elements(path: Path | None = None) -> list[Any]:
     modal = dbc.Modal(
         [
             dbc.ModalHeader(
-                dbc.ModalTitle(
-                    [
-                        "🆕 Novedades",
-                        dbc.Badge(f"v {version}", color="info", pill=True, className="ms-2 align-middle"),
-                    ]
-                ),
-                close_button=True,
+                [
+                    dbc.ModalTitle(
+                        [
+                            "🆕 Novedades",
+                            dbc.Badge(f"v {version}", color="info", pill=True, className="ms-2 align-middle"),
+                        ]
+                    ),
+                    # T-316: the cross dbc 2.0.4 draws with ``close_button=True`` says "Close" and takes no label to say
+                    # otherwise. This one is ours: «Cerrar» for a screen reader, the same cross for the eye (Bootstrap
+                    # styles every .btn-close of a header alike), and the callback below closes on it as on the footer's.
+                    html.Button("", id="changelog-modal-x", type="button", className="btn-close", n_clicks=0, **{"aria-label": "Cerrar"}),
+                ],
+                close_button=False,
             ),
             dbc.ModalBody(_render_entries(data["entries"])),
             dbc.ModalFooter(
@@ -178,6 +184,9 @@ def render_changelog_elements(path: Path | None = None) -> list[Any]:
     return [hidden_data, open_button, reload_notice, modal]
 
 
+_CLOSE_BUTTONS = ("changelog-modal-close", "changelog-modal-x")
+
+
 def _next_modal_state(triggered_id: Any, open_clicks: int | None, close_clicks: int | None) -> Any:
     """Decide the modal ``is_open`` value for a callback firing.
 
@@ -188,12 +197,13 @@ def _next_modal_state(triggered_id: Any, open_clicks: int | None, close_clicks: 
     Args:
         triggered_id: ``dash.ctx.triggered_id`` of the current firing.
         open_clicks: n_clicks of the 🆕 header button.
-        close_clicks: n_clicks of the modal's Cerrar button.
+        close_clicks: n_clicks of the close button that fired: the Cerrar of
+            the footer or the cross of the header.
 
     Returns:
         ``True``/``False`` to open/close, or ``dash.no_update`` otherwise.
     """
-    if triggered_id == "changelog-modal-close" and (close_clicks or 0) >= 1:
+    if triggered_id in _CLOSE_BUTTONS and (close_clicks or 0) >= 1:
         return False
     if triggered_id == "changelog-open-button" and (open_clicks or 0) >= 1:
         return True
@@ -207,8 +217,10 @@ def register_changelog_callbacks(app: dash.Dash) -> None:
         Output("changelog-modal", "is_open"),
         Input("changelog-open-button", "n_clicks"),
         Input("changelog-modal-close", "n_clicks"),
+        Input("changelog-modal-x", "n_clicks"),
         prevent_initial_call=True,
     )
-    def toggle_changelog_modal(open_clicks: int | None, close_clicks: int | None) -> Any:
-        """Open on 🆕 click, close on Cerrar click; anything else is a no-op."""
-        return _next_modal_state(dash.ctx.triggered_id, open_clicks, close_clicks)
+    def toggle_changelog_modal(open_clicks: int | None, close_clicks: int | None, cross_clicks: int | None) -> Any:
+        """Open on 🆕 click, close on either of the two close buttons; anything else is a no-op."""
+        triggered_id = dash.ctx.triggered_id
+        return _next_modal_state(triggered_id, open_clicks, cross_clicks if triggered_id == "changelog-modal-x" else close_clicks)
