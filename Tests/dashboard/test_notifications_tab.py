@@ -532,6 +532,15 @@ class TestSpanishCopy:
         assert "Escribe el nombre de la regla" in texts
         _assert_no_english(texts)
 
+    def test_the_modal_body_waits_for_the_modal_to_open(self) -> None:
+        """T-290: the modal is inserted closed, and a callback firing on mount spent a request per tab opening."""
+        app = _app()
+
+        (callback,) = [entry for entry in app._callback_list if entry["output"] == "rule-modal-body.children"]
+        assert callback["inputs"] == [{"id": "rule-modal", "property": "is_open"}]
+        assert callback["prevent_initial_call"] is True
+        assert list(_json_texts(_post(app, "rule-modal-body", "children", {"rule-modal": ("is_open", False)}))) == [""]  # a modal that closes empties its body
+
     def test_the_list_the_tab_fills(self, isolated_data_root: Path) -> None:
         for rule in self.RULES:
             rules_store.upsert_rule(rule)

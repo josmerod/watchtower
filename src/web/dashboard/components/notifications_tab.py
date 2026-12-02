@@ -560,7 +560,8 @@ def register_notifications_callbacks(app):
     @app.callback(
         Output("rule-modal-body", "children"),
         [Input("rule-modal", "is_open")],
-        prevent_initial_call=False,
+        # The modal is inserted closed: a fire on mount drew an empty body once per opening (T-290).
+        prevent_initial_call=True,
     )
     def update_modal_body(is_open):
         """Update modal body content."""
