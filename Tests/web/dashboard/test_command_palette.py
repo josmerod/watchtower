@@ -46,6 +46,18 @@ def test_only_the_shape_of_the_search_endpoint_makes_a_row():
         assert needle in js, needle
 
 
+def test_the_palette_keeps_the_focus_while_it_is_shown():
+    """T-342: a modal that had just closed gave the focus back 300 ms later, and a palette opened meanwhile lost its input. The script
+    brings the focus back whenever it goes elsewhere; the e2e test of the palette runs the race in a browser."""
+    js = SCRIPT.read_text(encoding="utf-8")
+
+    for needle in (
+        'document.addEventListener("focusin", keepFocus);',
+        'overlay.style.display === "flex" && !overlay.contains(e.target)) input.focus();',  # only while shown: a hidden palette lets the focus go
+    ):
+        assert needle in js, needle
+
+
 def test_the_page_tells_the_palette_where_the_api_lives():
     """T-121: the palette reads the tag first. On the public dashboard the page's own ``/api/*`` is the dashboard's HTML, and the API
     lives on another hostname; without the tag the palette tries the page's address and shows nothing."""
