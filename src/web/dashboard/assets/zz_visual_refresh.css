@@ -149,9 +149,12 @@ a:not(.btn):focus {
     border-color: #ddd6fe !important;
 }
 
+/* A secondary button, filled or outlined, is the design's secondary button: the same raised surface and the same
+   border. !important answers the fill and the text colour Bootstrap gives .btn-secondary. */
 .btn-outline-light,
 .dashboard-hero .btn-outline-light,
-.btn-outline-secondary {
+.btn-outline-secondary,
+.btn-secondary {
     color: var(--wt-text) !important;
     border-color: var(--wt-border-strong) !important;
     background: var(--wt-surface-raised) !important;
@@ -159,7 +162,8 @@ a:not(.btn):focus {
 
 .btn-outline-light:hover,
 .dashboard-hero .btn-outline-light:hover,
-.btn-outline-secondary:hover {
+.btn-outline-secondary:hover,
+.btn-secondary:hover {
     color: var(--wt-text-strong) !important;
     border-color: #94a3b8 !important;
     background: var(--wt-surface-soft) !important;
