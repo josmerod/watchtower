@@ -85,7 +85,7 @@ Counts were measured on 2026-12-02, after wave 9 (PRs #72–#75); re-check befor
     1 miner; 4 workers). The data-freshness watcher runs on its own after
     the pool, so a cycle is 124 scripts. The launcher (`src/launcher/`) reads
     the same list at every cycle.
-- **Data models** (`src/models/`, 24 modules): Pydantic, built on the bases
+- **Data models** (`src/models/`, 23 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
   Nothing forces an ETL to use them (the base class validates nothing:
   `BaseETL.validate_data()` went on 2026-12-02, only its test called it),

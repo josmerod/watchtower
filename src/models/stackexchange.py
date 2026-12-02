@@ -41,14 +41,6 @@ class StackExchangeSite(StrEnum):
     BLENDER = "blender"
 
 
-class QuestionType(StrEnum):
-    """Question types."""
-
-    QUESTION = "question"
-    ANSWER = "answer"
-    COMMENT = "comment"
-
-
 class StackExchangeQuestionModel(TimestampedModel):
     """Model for a Stack Exchange question.
 
@@ -115,77 +107,6 @@ class StackExchangeQuestionModel(TimestampedModel):
             True if score > 10 and has 2+ answers.
         """
         return self.score > 10 and self.answers_count >= 2
-
-
-class StackExchangeAnswerModel(TimestampedModel):
-    """Model for a Stack Exchange answer."""
-
-    # Core answer fields
-    answer_id: str = Field(description="Answer ID")
-    body: str | None = Field(default=None, description="Answer body content (HTML)")
-    excerpt: str | None = Field(default=None, description="Answer excerpt")
-    url: str = Field(description="Answer URL")
-
-    # Question reference
-    question_id: str = Field(description="Parent question ID")
-    question_title: str | None = Field(default=None, description="Parent question title")
-
-    # Author information
-    author_id: str = Field(description="Author user ID")
-    author_name: str = Field(description="Author display name")
-    author_reputation: int = Field(default=0, ge=0, description="Author reputation")
-
-    # Statistics
-    score: int = Field(default=0, description="Answer score (upvotes - downvotes)")
-    comments_count: int = Field(default=0, ge=0, description="Number of comments")
-
-    # Status
-    is_accepted: bool = Field(default=False, description="Whether this is the accepted answer")
-
-    # Site information
-    site: StackExchangeSite = Field(description="Stack Exchange site")
-
-    # Creation timestamps
-    api_created_at: datetime | None = Field(default=None, description="Answer creation date from API")
-    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
-
-    # Identifiers
-    original_id: str = Field(description="Original unique identifier")
-
-    # Extended metadata
-    metadata: dict[str, Any] | None = Field(default=None, description="API response data")
-
-
-class StackExchangeTagModel(TimestampedModel):
-    """Model for a Stack Exchange tag.
-
-    Represents a topic tag from any Stack Exchange site.
-    """
-
-    # Core tag fields
-    name: str = Field(description="Tag name")
-    site: StackExchangeSite = Field(description="Stack Exchange site")
-
-    # Statistics
-    count: int = Field(default=0, ge=0, description="Number of questions with this tag")
-    questions_today: int = Field(default=0, ge=0, description="Questions asked today")
-
-    # Popularity
-    is_required: bool = Field(default=False, description="Whether tag is required")
-    is_moderator_only: bool = Field(default=False, description="Whether tag is moderator-only")
-
-    # Metadata
-    excerpt: str | None = Field(default=None, description="Tag description")
-    wiki_body: str | None = Field(default=None, description="Tag wiki content")
-
-    # Synonyms
-    synonyms: list[str] = Field(default_factory=list, description="Tag synonyms")
-
-    # Identifiers
-    original_id: str = Field(description="Original unique identifier")
-
-    # Extended metadata
-    metadata: dict[str, Any] | None = Field(default=None, description="Additional data")
 
 
 class StackExchangeMetricsModel(TimestampedModel):

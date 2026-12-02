@@ -14,23 +14,6 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class NewsArticleSourceModel(TimestampedModel):
-    """Model for a news source (publisher/outlet)."""
-
-    source_id: str = Field(description="NewsAPI source ID")
-    name: str = Field(description="Source name")
-    description: str | None = Field(default=None, description="Source description")
-    url: str | None = Field(default=None, description="Source homepage URL")
-    category: str | None = Field(default=None, description="Source category (business, entertainment, etc.)")
-    language: str | None = Field(default=None, description="Source language (ISO 639-1)")
-    country: str | None = Field(default=None, description="Source country (ISO 3166-1 alpha-2)")
-
-    sort_priority: int = Field(default=0, description="Sort priority (higher = more important)")
-    is_active: bool = Field(default=True, description="Whether source is active")
-
-    metadata: dict[str, Any] | None = Field(default=None, description="Additional source metadata")
-
-
 class NewsApiArticleModel(TimestampedModel):
     """Enhanced model for NewsAPI articles.
 

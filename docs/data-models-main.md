@@ -120,7 +120,7 @@ Mixin for models that accept AI enrichment:
 
 ## Domain-Specific Models
 
-The 22 modules below `base.py` and what each one defines, read from the code on 2026-12-01. A class without a base in parentheses derives from `TimestampedModel`. The last column lists the modules under `src/` that import from it and, where they use only some of its names, those names.
+The 21 modules below `base.py` and what each one defines, read from the code on 2026-12-02, after the twenty classes nothing reached went (T-309). A class without a base in parentheses derives from `TimestampedModel`. The last column lists the modules under `src/` that import from it and, where they use only some of its names, those names.
 
 | Module | Classes | Imported by |
 | :-- | :-- | :-- |
@@ -129,21 +129,20 @@ The 22 modules below `base.py` and what each one defines, read from the code on 
 | `cinema.py` | `CinemaSession`: one screening, a film at a cinema on a day at a time; the helpers `session_key()`, `session_id()` and `sessions_key_of()` | `etl/cinema/cinema_sessions_etl.py` |
 | `course.py` | `CourseModel` and five subclasses, one per platform: `PluralsightCourseModel`, `MsAppliedSkillModel`, `AwsSkillBuilderModel`, `GcpSkillsBoostModel`, `LinkedInLearningCourseModel` | Five ETLs under `etl/courses/` and `etl/goldigging/goldigging_pluralsight_courses.py` |
 | `ecommerce.py` | Seven classes on `BaseModel`: `GumroadProduct` with `GumroadRawData`, `TravelDeal` with `TravelDealRawData`, `LifetimeDeal`, and `ShoppyProduct` with `ShoppyRawData` | `etl/goldigging/gumroad_scraper_etl.py`, `etl/goldigging/viajeros_piratas_etl.py`, `etl/deals/lifetimo_etl.py`; the two Shoppy classes by nothing |
-| `github.py` | `GitHubRepositoryModel(TimestampedModel, AIEnhancedModel)` with `GitHubRepositoryOwner(BaseModel)`, `GitHubTrendingFeed(BaseModel)` and `TrendshiftRepoModel(BaseModel)`; the enums `TrendingPeriod` and `RepositoryLanguage` | `etl/github/trendshift_etl.py` (`TrendshiftRepoModel` and `TrendingPeriod` only) |
+| `github.py` | `TrendshiftRepoModel(BaseModel)`; the type alias `TrendshiftPeriod` | `etl/github/trendshift_etl.py` |
 | `github_analytics.py` | `GithubRepoModel`, `GithubAnalyticsMetricsModel`; the enum `TrendDirection` | `etl/expanded/github_analytics_etl.py` |
-| `hashnode.py` | `HashnodePostModel`, `HashnodePublicationModel`, `HashnodeAuthorModel`, `HashnodeMetricsModel`; the enum `HashnodePublicationType` | `etl/expanded/hashnode_etl.py` |
-| `kaggle.py` | `KaggleDatasetModel`, `KaggleCompetitionModel`, `KaggleMetricsModel`; the enums `KaggleCompetitionStatus` and `KaggleContentType` | `etl/expanded/kaggle_etl.py` |
-| `museums.py` | `VirtualMuseumModel`: a museum with its coordinates, labels and Wikidata link | Nothing |
-| `news.py` | `FeedSourceModel`, `NewsArticleModel` (title, `HttpUrl` URL, publication date, source, category, language, status) and `ProductHuntModel(BaseModel)`; the enums `FeedType`, `ArticleStatus` and `ContentLanguage` | `etl/news/news_get_newsapi.py` (`NewsArticleModel` and `ContentLanguage` only) |
-| `newsapi.py` | `NewsArticleSourceModel`, `NewsApiArticleModel`, `NewsApiMetricsModel` | `etl/expanded/newsapi_etl.py` |
-| `openalex.py` | `OpenAlexWorkModel`, `OpenAlexAuthorModel`, `OpenAlexVenueModel`, `OpenAlexMetricsModel`; the enum `WorkType` | `etl/expanded/openalex_etl.py` |
+| `hashnode.py` | `HashnodePostModel`, `HashnodeMetricsModel`; the enum `HashnodePublicationType` | `etl/expanded/hashnode_etl.py` |
+| `kaggle.py` | `KaggleDatasetModel`, `KaggleMetricsModel` | `etl/expanded/kaggle_etl.py` |
+| `news.py` | `NewsArticleModel` (title, `HttpUrl` URL, publication date, source, category, language, status); the enums `ArticleStatus` and `ContentLanguage` | `etl/news/news_get_newsapi.py` (`NewsArticleModel` and `ContentLanguage` only) |
+| `newsapi.py` | `NewsApiArticleModel`, `NewsApiMetricsModel` | `etl/expanded/newsapi_etl.py` |
+| `openalex.py` | `OpenAlexWorkModel`, `OpenAlexMetricsModel`; the enum `WorkType` | `etl/expanded/openalex_etl.py` |
 | `opensource_model.py` | `OpenSourceProjectItem(TimestampedModel, AIEnhancedModel)` | `etl/opensource/opensource_projects_etl.py` |
 | `package_registry.py` | `PackageModel`, `PackageMetricsModel`; the enums `PackageRegistry` and `PackageTrendDirection` | `etl/expanded/package_registry_etl.py` |
 | `price_tracker.py` | `ExchangeRate(BaseModel)` and `KeyShopDeal(BaseModel)` | `etl/games/exchange_rates.py`, `etl/games/games_get_eshop_jp.py`, `etl/games/games_tracker_common.py` |
 | `price_watch.py` | `WatchProduct(BaseModel)` and `PriceRow(BaseModel)`; the enum `Condition`; the helpers `rows_by_product()` and `best_offer()` | `etl/price_watch/price_watch_etl.py` and its four adapters |
 | `skills_mcp.py` | `RankedItemModel(BaseModel)` and seven subclasses, one per ranking: `SkillsShSkillModel`, `SmitheryServerModel`, `McpSoServerModel`, `GithubMcpServerModel`, `ArtifactaServerModel`, `LinklySkillModel`, `LinklyRepoModel` | The six ETLs under `etl/skills_mcp/` |
 | `spanish_public_aid.py` | `PortalAidModel(BaseModel)`: one call or grant exactly as a public portal publishes it. `SpanishPublicAidModel` with `RequirementModel`, `DocumentModel`, `ContactInfoModel`, `AmountModel`, `GeographicScopeModel`, `AidStatisticsModel` and `AidSearchFilter`. The enums `AidKind`, `AidTerritory`, `AidType`, `AidCategory`, `AidScope`, `AidStatus`, `BeneficiaryType` and `PaymentType`, and the constants `BDNS_ATTRIBUTION` and `BDNS_LEGAL_NOTICE_URL` | The eight modules under `etl/spanish_public_aid/`, `api/public.py` and `web/dashboard/components/spanish_public_aid_tab.py` (`PortalAidModel`, `AidKind`, `AidTerritory` and the two constants only) |
-| `stackexchange.py` | `StackExchangeQuestionModel`, `StackExchangeAnswerModel`, `StackExchangeTagModel`, `StackExchangeMetricsModel`; the enums `QuestionType` and `StackExchangeSite` | `etl/expanded/stackexchange_etl.py` |
+| `stackexchange.py` | `StackExchangeQuestionModel`, `StackExchangeMetricsModel`; the enum `StackExchangeSite` | `etl/expanded/stackexchange_etl.py` |
 | `stl.py` | `StlModel(BaseModel)`: one printable model of a Printables or MakerWorld listing; the type aliases `StlSite` and `StlList` | `etl/stl/common.py`, `etl/stl/makerworld_etl.py`, `etl/stl/printables_etl.py` |
 | `user_profile_model.py` | `UserProfile` with `LearningGoal` and `ContentPreferences`; the enum `SkillLevel` | `intelligence/recommendation_engine.py` |
 
@@ -152,7 +151,7 @@ Paths in the last column are relative to `src/`.
 Three things the table shows:
 
 - **Not every class is named `*Model`.** `ADHDPublication`, `CinemaSession`, `ExchangeRate`, `KeyShopDeal`, `WatchProduct` and `PriceRow` are models too; search by the module name when in doubt.
-- **Some classes have no consumer under `src/`.** `museums.py` is imported by nothing; neither are `ShoppyProduct`, `ShoppyRawData`, `GitHubRepositoryModel`, `GitHubRepositoryOwner`, `GitHubTrendingFeed`, `FeedSourceModel` and `ProductHuntModel`. `SpanishPublicAidModel` and its seven helper models are exercised by `Tests/models/test_spanish_public_aid_models.py` alone; the portal ETLs and the Ayudas tab work with `PortalAidModel`.
+- **Some classes have no consumer under `src/`.** Until 2026-12-02 twenty classes more were named by nothing: `museums.py` whole, four classes and two enums of `github.py`, and some of `hashnode.py`, `kaggle.py`, `news.py`, `newsapi.py`, `openalex.py` and `stackexchange.py`; they went under T-309, and `Tests/unit/test_models_have_consumers.py` fails when a class of `src/models/` is named by no other code file. What stays is exercised by its tests alone: `ShoppyProduct`, `ShoppyRawData`, and `SpanishPublicAidModel` with its seven helper models (`Tests/models/`); the portal ETLs and the Ayudas tab work with `PortalAidModel`.
 - **An ETL that uses a model does so at both ends.** It builds instances and writes `[item.model_dump() for item in items]`, with `mode="json"` where a datetime must become a string (`etl/cinema/cinema_sessions_etl.py`, `etl/expanded/hashnode_etl.py`, `etl/skills_mcp/mcpso_etl.py`), and it reads back with `Model.model_validate(entry)`, skipping with a warning an entry that fails (`etl/price_watch/price_watch_etl.py`).
 
 ---
