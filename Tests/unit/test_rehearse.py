@@ -55,10 +55,20 @@ case "$1" in
             *"ok: chromium"*) code=${CHROMIUM_EXIT:-0} ;;
             *"from nltk import pathsec"*) code=${NLTK_EXIT:-0} ;;
             *"baked gate:"*) code=${NLTK_DATA_EXIT:-0} ;;
+            *"runtime closure gate:"*)
+                # The candidate holds the closure; DEV_IN_IMAGE puts two dev tools in it, CLOSURE_EXIT breaks the gate itself.
+                if [ "${DEV_IN_IMAGE:-0}" = 1 ]; then
+                    echo "installed 4 distributions; the runtime closure of uv.lock has 2"
+                    echo "outside the runtime closure: pytest, ruff"
+                    code=1
+                else
+                    echo "installed 2 distributions; the runtime closure of uv.lock has 2"
+                    code=${CLOSURE_EXIT:-0}
+                fi ;;
         esac
         case "$*" in *"python src/etl/"*) code=${ETL_EXIT:-0} ;; esac
         case "$*" in
-            *"uv pip list --format freeze"*) [ "${DEV_IN_IMAGE:-0}" = 1 ] && printf 'playwright==1.58.0\\npytest==9.2.0\\nruff==1.0.0\\n' ;;
+            *"uv pip list --format freeze"*) printf 'playwright==1.58.0\\nfastapi==0.115.0\\n' ;;
             *"ls -d /app/Tests"*) [ "${CARRIES:-0}" = 1 ] && echo /app/Tests ;;
         esac
         exit "$code" ;;
@@ -369,6 +379,7 @@ def test_server_script_all_green_ends_with_rehearsal_ok(tmp_path: Path):
     etl_runs = [call for call in calls if "python src/etl/" in call]
     assert [call.split("python ")[1] for call in etl_runs] == ["src/etl/benchmarks/openrouter_models_etl.py", "src/etl/courses/udemy_spreadsheet_etl.py", "src/etl/benchmarks/livebench_etl.py"]
     assert all(call.startswith("docker exec -w /app watchtower-candidate-etl uv run python ") for call in etl_runs)
+    assert "installed 2 distributions; the runtime closure of uv.lock has 2" in out  # the closure gate ran, on the candidate's own lock
 
 
 def test_server_script_a_route_answering_500_fails_the_rehearsal(tmp_path: Path):
@@ -405,11 +416,12 @@ def test_server_script_a_failed_build_stops_before_any_container_runs(tmp_path: 
         ({"CHROMIUM_EXIT": "1"}, "the image's Chromium does not launch or render"),
         ({"NLTK_EXIT": "1"}, "nltk would refuse to download its data in this image (arxiv_etl fails at construction)"),
         ({"NLTK_DATA_EXIT": "1"}, "the image does not bake the NLTK data the arXiv ETL tokenizes with"),
-        ({"DEV_IN_IMAGE": "1"}, "the dev group is in the image (2 distributions)"),  # pytest and ruff; playwright is not a dev tool
+        ({"DEV_IN_IMAGE": "1"}, "the image holds what the runtime closure of uv.lock does not give it: pytest, ruff"),  # the dev tools, named
+        ({"CLOSURE_EXIT": "1"}, "the image holds what the runtime closure of uv.lock does not give it: see the lines above"),  # the gate itself broke
         ({"CARRIES": "1"}, "the image carries what the container cannot use: /app/Tests"),
         ({"ETL_EXIT": "1"}, "src/etl/benchmarks/openrouter_models_etl.py exited 1; src/etl/courses/udemy_spreadsheet_etl.py exited 1; src/etl/benchmarks/livebench_etl.py exited 1"),
     ],
-    ids=["import-gate", "chromium", "nltk", "nltk-data", "dev-group", "carries", "etl"],
+    ids=["import-gate", "chromium", "nltk", "nltk-data", "dev-group", "gate-broken", "carries", "etl"],
 )
 def test_server_script_a_failing_gate_fails_the_rehearsal_and_still_cleans_up(tmp_path: Path, switches: dict[str, str], reason: str):
     code, out, calls = _run_rehearsal(tmp_path, **switches)
@@ -419,3 +431,96 @@ def test_server_script_a_failing_gate_fails_the_rehearsal_and_still_cleans_up(tm
     assert out.splitlines()[-1] == f"REHEARSAL FAILED: {reason}"  # ...and once more as the verdict
     assert calls[-1] == CLEANUP
     assert not (tmp_path / "stage").exists()
+
+
+# The closure gate itself: its program, taken out of the server script, against a small lock and fake distributions
+# ---------------------------------------------------------------------------------------------------------
+
+
+GATE = re.search(r"<<'PY'[^\n]*\n(# runtime closure gate:.*?)\nPY\n", SCRIPT, re.S).group(1)
+LOCK = """
+[[package]]
+name = "watchtower"
+version = "0"
+dependencies = [
+    { name = "filelock", specifier = ">=3.12" },
+    { name = "carried" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pre-commit", specifier = ">=3.0" },
+]
+
+[[package]]
+name = "filelock"
+version = "4.3.2"
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest" },
+]
+
+[[package]]
+name = "carried"
+version = "1"
+dependencies = [
+    { name = "pyyaml" },
+]
+
+[[package]]
+name = "pre-commit"
+version = "4.0"
+dependencies = [
+    { name = "filelock" },
+]
+
+[[package]]
+name = "pytest"
+version = "9"
+dependencies = [
+    { name = "filelock" },
+]
+
+[[package]]
+name = "pyyaml"
+version = "6"
+"""
+
+
+def _run_gate(tmp_path: Path, installed: list[str]) -> tuple[int, str]:
+    """Run the gate's own program on ``LOCK`` with ``installed`` as the distributions the candidate holds."""
+    lock = tmp_path / "uv.lock"
+    lock.write_text(LOCK, encoding="utf-8")
+    for name in installed:
+        metadata = tmp_path / "site" / f"{name}-1.0.dist-info"
+        metadata.mkdir(parents=True)
+        (metadata / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8")
+    # -S keeps the interpreter's own packages out: the fake ones arrive on PYTHONPATH, and nothing else is installed.
+    env = {**os.environ, "PYTHONPATH": (tmp_path / "site").as_posix()}
+    result = subprocess.run([sys.executable, "-S", "-X", "utf8", "-", lock.as_posix()], input=GATE, capture_output=True, text=True, env=env, encoding="utf-8", timeout=60, cwd=tmp_path)
+
+    return result.returncode, result.stdout + result.stderr
+
+
+def test_the_gate_accepts_the_runtime_closure_with_a_package_the_dev_group_also_brought(tmp_path: Path):
+    """filelock reached the image through pre-commit until #82 declared it: in the runtime closure it is no residue."""
+    code, out = _run_gate(tmp_path, ["watchtower", "filelock", "carried", "PyYAML"])  # the name as a dist-info spells it
+
+    assert code == 0
+    assert out == "installed 4 distributions; the runtime closure of uv.lock has 4\n"  # the project included
+
+
+def test_the_gate_names_every_distribution_outside_the_closure(tmp_path: Path):
+    code, out = _run_gate(tmp_path, ["watchtower", "filelock", "carried", "pytest", "pre-commit"])
+
+    assert code == 1
+    assert out.endswith("outside the runtime closure: pre-commit, pytest\n")
+
+
+def test_the_gate_does_not_walk_the_extras_of_a_runtime_package(tmp_path: Path):
+    """A dev group of a runtime package is not the runtime's: what it names stays outside the closure."""
+    code, out = _run_gate(tmp_path, ["watchtower", "carried", "pytest"])
+
+    assert code == 1
+    assert out.endswith("outside the runtime closure: pytest\n")

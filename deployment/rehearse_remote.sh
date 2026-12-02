@@ -104,12 +104,44 @@ docker exec "$NAME" bash -c 'cd /app && ls -1 run_all_etl.sh run_all_etl_orchest
 docker exec "$NAME" bash -c 'printf "tools: "; command -v dos2unix pkill curl git timeout | tr "\n" " "; echo'
 docker exec "$NAME" bash -c 'cd /app && bash -n run_all_etl.sh && echo "ok: run_all_etl.sh parses"'
 docker exec "$NAME" bash -c 'cd /app && uv run python run_all_etl_orchestrator.py --help | head -4'
-echo "packages the ETLs lean on, the dev group (it must be absent: T-109) and the two nothing imports (absent too: T-302):"
+echo "packages the ETLs lean on, and the two nothing imports (absent too: T-302; the dev group is the next gate):"
 docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -iE '^(playwright|fastapi|uvicorn|dash|pydantic|beautifulsoup4|soupsieve|nltk|aiohttp|urllib3|anyio)=='
-dev_tools=$(docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -ciE '^(pytest|ruff|mypy|pre-commit|virtualenv|filelock|pyyaml|coverage)==' || true)
-echo "dev-group distributions in the image: $dev_tools"
-if [ "$dev_tools" != 0 ]; then
-    fail "the dev group is in the image ($dev_tools distributions)"
+echo "what the image may hold: the runtime closure of uv.lock and nothing else (the dev group in particular: T-109)"
+# The closure is walked from the lock inside the candidate itself, so the gate cannot go stale: not when a package
+# moves from the dev group to the runtime ones (filelock did, #82), and not for a dev tool no fixed list names.
+closure_status=0
+closure_report=$(docker exec -i "$NAME" uv run --no-sync python - /app/uv.lock <<'PY' 2>&1
+# runtime closure gate: the installed distributions against the runtime closure of uv.lock
+import importlib.metadata
+import sys
+import tomllib
+
+
+def canonical(name: str) -> str:
+    return name.lower().replace("_", "-")
+
+
+with open(sys.argv[1], "rb") as handle:
+    by_name = {canonical(package["name"]): package for package in tomllib.load(handle)["package"]}
+closure, pending = {"watchtower"}, [by_name["watchtower"]]  # the project itself is installed, and so is what it reaches
+while pending:
+    for dependency in pending.pop().get("dependencies", []):  # the runtime edges alone: dev groups and extras are not walked
+        name = canonical(dependency["name"])
+        if name not in closure:
+            closure.add(name)
+            pending.append(by_name[name])
+installed = {canonical(name) for dist in importlib.metadata.distributions() if (name := dist.metadata["Name"])}
+print(f"installed {len(installed)} distributions; the runtime closure of uv.lock has {len(closure)}")
+extra = sorted(installed - closure)
+if extra:
+    print(f"outside the runtime closure: {', '.join(extra)}")
+    raise SystemExit(1)
+PY
+) || closure_status=$?
+echo "$closure_report"
+outside=$(printf '%s\n' "$closure_report" | sed -n 's/^outside the runtime closure: //p')
+if [ "$closure_status" != 0 ] || [ -n "$outside" ]; then
+    fail "the image holds what the runtime closure of uv.lock does not give it: ${outside:-see the lines above}"
 fi
 unused=$(docker exec "$NAME" uv pip list --format freeze 2>/dev/null | grep -ciE '^(pillow|pytesseract)==' || true)
 echo "distributions nothing imports (pillow, pytesseract): $unused"
