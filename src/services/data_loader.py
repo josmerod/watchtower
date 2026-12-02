@@ -359,13 +359,16 @@ AI_PLATFORMS_SOURCES_CONFIG = {
 # --- Expanded Intelligence (GitHub, StackExchange, OpenAlex, etc.) ---
 
 EXPANDED_SOURCES_CONFIG = {
+    # "date_field" is the field that dates a record of a source whose own name for it no reader looks for (T-307).
     "github_analytics": {
         "path": get_data_path("github_analytics", "output", "github_analytics_latest.json"),
         "name": "GitHub Trending",
+        "date_field": "pushed_at",  # its last push: created_at is the day the repository was born
     },
     "stackexchange": {
         "path": get_data_path("stackexchange", "output", "stackexchange_latest.json"),
         "name": "Stack Exchange",
+        "date_field": "last_activity_at",
     },
     "openalex": {
         "path": get_data_path("openalex", "output", "openalex_latest.json"),
@@ -605,32 +608,45 @@ def parse_date(date_str: Any) -> datetime | None:
     return parse_date_universal(date_str, "DataLoader")
 
 
-def get_sortable_date(article: dict[str, Any]) -> datetime:
-    """Get a sortable datetime object from an article dictionary."""
-    date_str = (
-        article.get("published_at")
-        or article.get("published")
-        or article.get("published_date")
-        or article.get("publication_date")
-        or article.get("created_at")
-        or article.get("created_utc")
-        or article.get("updated_at")
-        or article.get("updated")
-        or article.get("time")
-        or article.get("pubDate")
-        or article.get("release_date")
-        or article.get("fetched_at")
-        or article.get("extracted_at")
-        or article.get("first_seen")
-        or article.get("date")
-    )
+# The fields that date a record, in the order the readers try them. The Knowledge Garden keeps the same order
+# (``_KG_DATE_FIELDS``) so its NUEVO badge agrees with the sort.
+SORTABLE_DATE_FIELDS = (
+    "published_at",
+    "published",
+    "published_date",
+    "publication_date",
+    "created_at",
+    "created_utc",
+    "updated_at",
+    "updated",
+    "time",
+    "pubDate",
+    "release_date",
+    "fetched_at",
+    "extracted_at",
+    "first_seen",
+    "first_seen_date",
+    "date",
+)
+
+
+def get_sortable_date(article: dict[str, Any], date_field: str | None = None) -> datetime:
+    """Get a sortable datetime object from an article dictionary.
+
+    ``date_field`` is the field that dates the records of a source whose own name for it is none of the usual ones:
+    a Stack Exchange question by its last activity, a trending repository by its last push — its creation date says
+    nothing about why it trends (T-307). The usual fields are tried when it is empty or missing.
+    """
+    date_str = article.get(date_field) if date_field else None
+    if not date_str:
+        date_str = next((article.get(field) for field in SORTABLE_DATE_FIELDS if article.get(field)), None)
     parsed = parse_date(date_str)
     return parsed if parsed else datetime.min.replace(tzinfo=UTC)
 
 
-def format_article_date(article: dict[str, Any]) -> str:
-    """Formats the date for display."""
-    parsed_dt = get_sortable_date(article)
+def format_article_date(article: dict[str, Any], date_field: str | None = None) -> str:
+    """Formats the date for display; ``date_field`` as in ``get_sortable_date``."""
+    parsed_dt = get_sortable_date(article, date_field)
     if parsed_dt == datetime.min.replace(tzinfo=UTC):
         return "Sin fecha"
     return parsed_dt.strftime("%Y-%m-%d %H:%M UTC")

@@ -341,7 +341,8 @@ _TERRITORY_LABELS = {
 class PortalAidModel(BaseModel):
     """One call or grant exactly as a public portal publishes it (a row of the Ayudas tab).
 
-    Every field the portal does not publish stays ``None``/empty; nothing is inferred.
+    Every field the portal does not publish stays ``None``/empty; nothing is inferred. The one field of this
+    ETL's own is ``first_seen_date``, which says when it first saw a record the portal dates in no way.
     """
 
     id: str = Field(description="Stable id across runs, '<portal>:<id the portal gives>'")
@@ -358,6 +359,7 @@ class PortalAidModel(BaseModel):
     opening_date: date | None = Field(default=None, description="Application period start")
     deadline_date: date | None = Field(default=None, description="Application deadline")
     concession_date: date | None = Field(default=None, description="Date the grant was conceded")
+    first_seen_date: date | None = Field(default=None, description="Day the ETL first saw the record; set only when the portal gives it no date at all (T-307)")
     amount: float | None = Field(default=None, description="Euros: total budget of a call, granted amount of a grant")
     amount_paid: float | None = Field(default=None, description="Euros already paid, when published")
     currency: str = Field(default="EUR", description="ISO currency code")
@@ -369,10 +371,10 @@ class PortalAidModel(BaseModel):
 
     @property
     def reference_date(self) -> date | None:
-        """Date the tab shows: the concession date for grants, the deadline (or registration) for calls."""
+        """Date the tab shows: the concession date for grants; for calls, the deadline, the registration, else the day first seen."""
         if self.kind is AidKind.GRANT:
             return self.concession_date
-        return self.deadline_date or self.registered_date
+        return self.deadline_date or self.registered_date or self.first_seen_date
 
     @computed_field  # type: ignore[prop-decorator]
     @property

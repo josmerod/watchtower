@@ -65,7 +65,9 @@ def _load_and_process_items(config_dict: dict, source_filter: str | None = None,
             if not title:
                 continue
 
-            unified_item = UnifiedItem(title=title, url=url, source=source_config["name"], published_at=format_article_date(item), category=key)  # Use the config key as category for now
+            unified_item = UnifiedItem(
+                title=title, url=url, source=source_config["name"], published_at=format_article_date(item, source_config.get("date_field")), category=key
+            )  # Use the config key as category for now
             items.append(unified_item)
 
     # Sort items by some criteria? The dashboard sorts by date.

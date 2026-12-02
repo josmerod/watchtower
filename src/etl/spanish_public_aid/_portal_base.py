@@ -20,7 +20,9 @@ The rules every portal keeps live here, once:
 * every portal is its own ETL for ``BaseETL`` (T-242): name ``spanish_public_aid_<portal>``, so each has its
   own run summary under ``data/spanish_public_aid_<portal>/output/`` and its own key in the metrics, while
   the records of the seven stay together under ``data/spanish_public_aid/output/``, where every reader
-  opens them. The first cycle after that change creates the seven new folders.
+  opens them. The first cycle after that change creates the seven new folders;
+* a record the portal dates in no way (València's «en tramitación» list) gets ``first_seen_date``, the day this
+  ETL first saw it, carried over run after run (T-307): the tab and the API can order it, and a new one stands out.
 
 BDNS (Base de Datos Nacional de Subvenciones) is the structured source behind most of these
 portals — Burjassot and València publish links into it, the state portal routes to it — so the
@@ -162,6 +164,33 @@ def sort_aids(records: list[PortalAidModel]) -> list[PortalAidModel]:
     return sorted(records, key=lambda r: (order[r.kind.value], -(r.reference_date or date.min).toordinal()))
 
 
+# The dates a portal can give a record; one of them set means the record is dated and gets no ``first_seen_date``.
+PORTAL_DATES = ("registered_date", "opening_date", "deadline_date", "concession_date")
+
+
+def stamp_first_seen(models: list[PortalAidModel], previous: dict[str, date], today: date) -> int:
+    """Date the records the portal dates in no way by the day this ETL first saw them (T-307).
+
+    València's «ayudas en tramitación» list publishes titles and links alone: 81 of its 181 records carried
+    no date at all, so they could not be ordered and a new one looked like the rest. Each gets
+    ``first_seen_date``: the day the previous file already had for its id, else ``today``. Returns how
+    many were seen for the first time.
+
+    Args:
+        models: The validated records of this run.
+        previous: ``first_seen_date`` of the records in the file consumers read, keyed by id.
+        today: The day of this run.
+    """
+    first_time = 0
+    for model in models:
+        if any(getattr(model, field) is not None for field in PORTAL_DATES):
+            continue
+        seen = previous.get(model.id)
+        model.first_seen_date = seen or today
+        first_time += seen is None
+    return first_time
+
+
 class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
     """Base of the per-portal ETLs: polite HTTP, no retry on refusal, one output file and one ETL name per portal."""
 
@@ -240,7 +269,7 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
     # --- Pipeline ---
 
     def transform(self, data: list[dict[str, Any]]) -> list[PortalAidModel]:
-        """Validate the extracted dicts, drop invalid ones and duplicates, sort for display."""
+        """Validate the extracted dicts, drop invalid ones and duplicates, date the undated ones, sort for display."""
         models: list[PortalAidModel] = []
         seen: set[str] = set()
         invalid = 0
@@ -256,7 +285,24 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
             models.append(model)
         if invalid:
             self.logger.warning("Skipped %s invalid %s records", invalid, self.portal)
+        first_time = stamp_first_seen(models, self._previous_first_seen(), datetime.now(UTC).date())
+        if first_time:
+            self.logger.info("%s %s records seen for the first time", first_time, self.portal)
         return sort_aids(models)
+
+    def _previous_first_seen(self) -> dict[str, date]:
+        """``first_seen_date`` of the records in the file consumers read, keyed by id; empty when it cannot be read."""
+        try:
+            payload = json.loads(self.latest_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        items = payload.get("items") if isinstance(payload, dict) else payload
+        seen: dict[str, date] = {}
+        for item in items if isinstance(items, list) else []:
+            day = parse_bdns_date(item.get("first_seen_date")) if isinstance(item, dict) and item.get("id") else None
+            if day:
+                seen[str(item["id"])] = day
+        return seen
 
     @property
     def latest_file(self) -> Path:

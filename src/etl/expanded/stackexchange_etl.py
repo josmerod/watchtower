@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import time as _time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -282,7 +282,8 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
             metadata=raw,
         )
 
-    def _parse_date(self, date_str: str | None) -> datetime | None:
+    @staticmethod
+    def _parse_date(date_str: str | int | None) -> datetime | None:
         """Parse date string to datetime.
 
         Args:
@@ -294,9 +295,10 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
         if not date_str:
             return None
         try:
-            # Stack Exchange uses Unix timestamps
+            # Stack Exchange uses Unix timestamps. Read in UTC: naive, they came out in the local time of the
+            # machine (CET in the container) and the readers take a date without a zone for UTC (T-307).
             if isinstance(date_str, (int, float)) or date_str.isdigit():
-                return datetime.fromtimestamp(int(date_str))
+                return datetime.fromtimestamp(int(date_str), tz=UTC)
             return datetime.fromisoformat(date_str.replace("Z", "+00:00"))
         except (ValueError, OSError):
             return None

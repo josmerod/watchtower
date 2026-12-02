@@ -431,7 +431,8 @@ async def get_spanish_aid_records(
     Reads the eight files under ``data/spanish_public_aid/output/`` — one per portal, from Burjassot to the
     state-wide BDNS — and returns the records as stored, each with ``source`` (the key of its portal file),
     newest first by the day the record entered its source (``published_date``: the concession of a grant, the
-    registration of a call), the undated ones last. ``/spanish-aid`` maps the same files onto the generic item
+    registration of a call; a call the portal dates in no way by ``first_seen_date``), the undated ones last.
+    ``/spanish-aid`` maps the same files onto the generic item
     shape and drops dates, amounts and beneficiaries; this one keeps them. ``attribution`` and ``legal_notice``
     repeat what the Base de Datos Nacional de Subvenciones asks for when its data is reused; they are present
     only when the answer holds a record of it.
@@ -472,7 +473,8 @@ async def get_spanish_aid_records(
                 haystack = _fold(" ".join(str(item.get(field) or "") for field in AID_SEARCH_FIELDS))
                 if not all(word in haystack for word in words):
                     continue
-            rows.append((_sortable_date(record.get("published_date")), item))
+            # A record the portal dates in no way goes by the day it was first seen (T-307)
+            rows.append((_sortable_date(record.get("published_date") or record.get("first_seen_date")), item))
     if not found_any_file:
         return _not_found("No public aid data files found. Run the ETL pipelines first.")
     rows.sort(key=lambda row: row[0], reverse=True)
