@@ -520,9 +520,16 @@ def _label_sides(offsets: Sequence[float]) -> list[str]:
     return sides
 
 
-# The plot is 490 px tall (the 560 px figure minus its margins), whatever the axes span: the room a name needs is
-# measured in pixels and turned into axis units from the span it is drawn on.
-_PLOT_HEIGHT = 560 - 30 - 40
+# The plot keeps its scale whatever the rows ask: a ring 150 px high, so two rows stay 90 px apart and the name under
+# an upper bubble clears the lower one (rows are 0.6 of a ring apart). It used to be 490 px whatever the axes spanned,
+# and the room a name needs, which is measured in pixels, shrank with every row a cell added: three rows above the
+# Adopt line left 66 px between rows, and on the public radar of 2026-12-01 six names lay over foreign bubbles at
+# 1000 px (T-273); fifteen in one cell left 57 px and crushed the ring (T-237). The plot grows with the rows now, from
+# 490 px up to a ceiling; past it the scale gives way again. The room a name needs is turned into axis units from the
+# span it is drawn on.
+_RING_PX = 150
+_PLOT_MIN_HEIGHT, _PLOT_MAX_HEIGHT = 490, 900
+_MARGINS = {"l": 60, "r": 70, "t": 30, "b": 40}
 _NAME_ROOM = 22  # px from the edge of a bubble to the far side of its name: Plotly's gap, the 13 px line, and two to spare
 _EDGE_PAD = 0.3  # axis units of air around the outermost bubble when no name hangs towards that edge
 
@@ -741,22 +748,27 @@ def _place_names(bubbles: list[tuple[float, float, float, str]], preferred: list
     return sides, slides
 
 
-def _axis_range(bubbles: list[tuple[float, float, float, str]], sides: list[str], lowest: float, highest: float) -> list[float]:
-    """The y axis, from under the lowest name to over the highest: each end keeps room for the widest reach towards it."""
+def _axis_range(bubbles: list[tuple[float, float, float, str]], sides: list[str], lowest: float, highest: float, plot_height: float) -> list[float]:
+    """The y axis, from under the lowest name to over the highest: each end keeps room for the widest reach towards it, on a plot ``plot_height`` px tall."""
     span = highest - lowest
     up = max((radius + _NAME_ROOM for (_, y, radius, _), side in zip(bubbles, sides, strict=True) if y == highest and side == "top"), default=0.0)
     down = max((radius + _NAME_ROOM for (_, y, radius, _), side in zip(bubbles, sides, strict=True) if y == lowest and side == "bottom"), default=0.0)
-    return [lowest - _edge_pad(down, span), highest + _edge_pad(up, span)]
+    return [lowest - _edge_pad(down, span, plot_height), highest + _edge_pad(up, span, plot_height)]
 
 
-def _edge_pad(reach: float, span: float) -> float:
+def _plot_height(axis: Sequence[float]) -> int:
+    """How many pixels the plot is tall for this y axis: ``_RING_PX`` a ring, within the floor and the ceiling."""
+    return round(min(_PLOT_MAX_HEIGHT, max(_PLOT_MIN_HEIGHT, _RING_PX * (axis[1] - axis[0]))))
+
+
+def _edge_pad(reach: float, span: float, plot_height: float) -> float:
     """Axis units to leave at one end of the y axis.
 
     ``reach`` is how far in pixels the outermost bubble and the name it hangs towards that edge extend from the
     bubble's centre; ``span`` is the distance between the outermost bubbles. Widening the axis shrinks the unit,
-    which the formula accounts for.
+    which the formula accounts for, on a plot ``plot_height`` px tall.
     """
-    return max(_EDGE_PAD, reach * (span + _EDGE_PAD) / (_PLOT_HEIGHT - reach))
+    return max(_EDGE_PAD, reach * (span + _EDGE_PAD) / (plot_height - reach))
 
 
 # Precompiled word-boundary matchers for the curated dictionary — shared by the
@@ -815,7 +827,7 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
     lowest = highest = 0.0
     if not records:
         fig.add_annotation(x=0.5, y=0.5, xref="paper", yref="paper", text="Todavía no hay menciones detectadas — ejecuta los ETL del radar", showarrow=False)
-        fig.update_layout(**DARK_FIGURE, xaxis={"visible": False}, yaxis={"visible": False})
+        fig.update_layout(**DARK_FIGURE, xaxis={"visible": False}, yaxis={"visible": False}, height=_PLOT_MIN_HEIGHT + _MARGINS["t"] + _MARGINS["b"])
         return fig
 
     cells: list[tuple[str, list[dict[str, Any]], list[tuple[float, float]], list[float], list[str]]] = []
@@ -842,18 +854,28 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
         highest = max(highest, max(y for _, y in spots))
 
     # The names are placed on the axes the rows ask for, then again if the axes moved: a ring gets fewer pixels when an
-    # axis widens, and so does the air between two rows.
+    # axis widens, and so does the air between two rows. The plot follows the axis (a ring keeps its pixels), so the
+    # scale the names were placed at is the one they are drawn at.
     bubbles = [(x, y, size / 2, record["tech"]) for _, subset, spots, sizes, _ in cells for (x, y), size, record in zip(spots, sizes, subset, strict=True)]
     preferred = [position.split(" ")[0] for *_, positions in cells for position in positions]
-    axis = _axis_range(bubbles, preferred, lowest, highest)
-    for _ in range(2):
-        sides, slides = _place_names(bubbles, preferred, _PLOT_HEIGHT / (axis[1] - axis[0]))
-        wider = _axis_range(bubbles, sides, lowest, highest)
-        settled = (wider[1] - wider[0] - (axis[1] - axis[0])) < 0.02 * (axis[1] - axis[0])
-        axis = wider
+    axis, plot_height = _axis_range(bubbles, preferred, lowest, highest, _PLOT_MIN_HEIGHT), _PLOT_MIN_HEIGHT
+    for _ in range(3):
+        sides, slides = _place_names(bubbles, preferred, plot_height / (axis[1] - axis[0]))
+        wider = _axis_range(bubbles, sides, lowest, highest, plot_height)
+        taller = _plot_height(wider)
+        settled = abs(taller - plot_height) < 1 and (wider[1] - wider[0] - (axis[1] - axis[0])) < 0.02 * (axis[1] - axis[0])
+        axis, plot_height = wider, taller
         if settled:
             break
+    # Once more as the axes end up: the names at the scale they are drawn at, and the axis as their sides leave it.
+    sides, slides = _place_names(bubbles, preferred, plot_height / (axis[1] - axis[0]))
+    axis = _axis_range(bubbles, sides, lowest, highest, plot_height)
 
+    # One colour bar for the four traces (T-274): the colour of a bubble is its number of sources on the scale of the
+    # whole radar. Each trace used to carry its own, and the bar took the range of the last one, so a bubble of the same
+    # count came out a different colour in another quadrant.
+    fewest = min(len(record["sources"]) for record in records)
+    most = max(len(record["sources"]) for record in records)
     first = 0
     for quadrant, subset, spots, sizes, _ in cells:
         positions = [f"{side} center" for side in sides[first : first + len(subset)]]
@@ -871,9 +893,7 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
                     "sizemode": "diameter",
                     "opacity": 0.8,
                     "color": [len(r["sources"]) for r in subset],
-                    "colorscale": "Viridis",
-                    "showscale": quadrant == _QUADRANT_ORDER[-1],
-                    "colorbar": {"title": "Fuentes", "thickness": 12, "len": 0.75} if quadrant == _QUADRANT_ORDER[-1] else None,
+                    "coloraxis": "coloraxis",
                 },
                 name=quadrant,
                 hovertemplate="<b>%{text}</b><br>%{customdata[3]} · %{customdata[4]}<br>Menciones: %{customdata[0]}<br>Fuentes (%{customdata[1]}): %{customdata[2]}<extra></extra>",
@@ -902,9 +922,15 @@ def _build_radar_figure(records: list[dict[str, Any]]) -> go.Figure:
         yaxis_title="Anillo (madurez estimada por menciones)",
         xaxis={"tickvals": list(range(len(_QUADRANT_ORDER))), "ticktext": _QUADRANT_ORDER, "range": list(_PLOT_X), "gridcolor": "rgba(204, 214, 240, 0.10)"},
         yaxis={"tickvals": list(_RING_ROW.values()), "ticktext": list(_RING_ROW), "range": axis, "gridcolor": "rgba(204, 214, 240, 0.22)"},
-        height=560,
+        coloraxis={
+            "colorscale": "Viridis",
+            "cmin": fewest,
+            "cmax": max(most, fewest + 1),
+            "colorbar": {"title": "Fuentes", "thickness": 12, "len": 0.75, "tickvals": sorted({len(r["sources"]) for r in records} | {fewest + 1})},
+        },
+        height=plot_height + _MARGINS["t"] + _MARGINS["b"],
         showlegend=False,  # the colour is the number of sources, and the column already names the quadrant
-        margin={"l": 60, "r": 70, "t": 30, "b": 40},
+        margin=_MARGINS,
     )
     return fig
 
@@ -915,7 +941,8 @@ def _render_radar_plot() -> dbc.Card:
     return dbc.Card(
         [
             dbc.CardHeader(html.H6("📡 Radar — Tecnologías detectadas en las últimas publicaciones", className="mb-0")),
-            dbc.CardBody(dcc.Graph(id="tech-radar-plot", figure=_build_radar_figure(records), style={"height": "560px", "minWidth": f"{_FIGURE_MIN_WIDTH}px"}), style={"overflowX": "auto"}),
+            # The figure brings its own height now (T-237): the plot grows with its rows, and a fixed 560 px here would squeeze it back.
+            dbc.CardBody(dcc.Graph(id="tech-radar-plot", figure=_build_radar_figure(records), style={"minWidth": f"{_FIGURE_MIN_WIDTH}px"}), style={"overflowX": "auto"}),
             dbc.CardFooter(
                 html.Small(
                     f"{len(records)} tecnologías detectadas (diccionario curado v1, ≥2 menciones). Tamaño = menciones; color = numero de fuentes.",
