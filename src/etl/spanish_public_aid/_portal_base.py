@@ -486,11 +486,12 @@ def bdns_grant_record(item: dict[str, Any], *, territory: AidTerritory, source_n
     )
 
 
-def bdns_enrich_calls(etl: PortalAidETL, records: list[dict[str, Any]], *, max_details: int, source_name: str) -> list[dict[str, Any]]:
+def bdns_enrich_calls(etl: PortalAidETL, records: list[dict[str, Any]], *, max_details: int, source_name: str, today: date | None = None) -> list[dict[str, Any]]:
     """Fill deadline, budget and open flag of the newest calls from the BDNS detail endpoint.
 
     Only calls that carry a BDNS number and no deadline/open flag yet are looked up, newest first,
-    up to ``max_details`` requests.
+    up to ``max_details`` requests. ``today`` is the day the status of a filled call is read against;
+    the current one by default.
     """
     filled = 0
     for record in records:
@@ -508,6 +509,7 @@ def bdns_enrich_calls(etl: PortalAidETL, records: list[dict[str, Any]], *, max_d
             source_name=source_name,
             detail=detail,
             url=record.get("url"),
+            today=today,
         )
         if merged:
             for key in ("title", "status", "open_for_applications", "open_ended", "registered_date", "opening_date", "deadline_date", "amount", "organizing_body", "region", "summary"):

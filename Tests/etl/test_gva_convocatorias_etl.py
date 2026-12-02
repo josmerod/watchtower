@@ -79,7 +79,7 @@ def _on(day: str):
     """Freeze the day the records are judged on: BDNS dates are fixed, the calendar is not."""
     fixed = date.fromisoformat(day)
     real_record = _portal_base.bdns_call_record
-    return patch.object(_portal_base, "bdns_call_record", side_effect=lambda item, **fields: real_record(item, today=fixed, **fields))
+    return patch.object(_portal_base, "bdns_call_record", side_effect=lambda item, **fields: real_record(item, **(fields | {"today": fixed})))
 
 
 def _requests(get_json) -> list[tuple[str, dict]]:

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from src.etl.intelligence import nvd_cve_etl
 from src.etl.intelligence.nvd_cve_etl import NVDEtl, cves_endpoint
 
 
@@ -42,7 +43,16 @@ def _cve(number: int, published: str) -> dict[str, Any]:
     return {"cve": {"id": f"CVE-2026-{number:04d}", "published": published}}
 
 
+class _Clock(datetime):
+    """Stopped on 2026-12-01 08:17:42 UTC, the moment of the endpoint test: the answers' CVEs were published inside its window."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 1, 8, 17, 42, tzinfo=timezone.utc)
+
+
 def _etl_with(monkeypatch: pytest.MonkeyPatch, answers: list[dict[str, Any]]) -> tuple[NVDEtl, _Session]:
+    monkeypatch.setattr(nvd_cve_etl, "datetime", _Clock)  # the window and the 90-day guard read this clock, never the calendar (T-320)
     etl = NVDEtl()  # it names itself, as its entry point does
     session = _Session(answers)
     monkeypatch.setattr(etl.proxy_manager, "get_session", lambda **_: session)

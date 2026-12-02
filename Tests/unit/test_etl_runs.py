@@ -138,8 +138,9 @@ def test_a_row_whose_script_is_not_registered_is_dead(root):
     assert dead_rows(runs, None, now) == []  # an unknown registry drops nothing
 
 
-def test_writing_drops_the_dead_rows_and_keeps_the_live_ones(root):
+def test_writing_drops_the_dead_rows_and_keeps_the_live_ones(root, monkeypatch):
     now = datetime(2026, 12, 2, 16, tzinfo=UTC)
+    monkeypatch.setattr(etl_runs, "utc_now", lambda: now.replace(tzinfo=None))  # the grace is measured from this moment, whatever the day (T-320)
     path = runs_file(root)
     path.parent.mkdir(parents=True)
     path.write_text(
