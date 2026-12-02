@@ -800,7 +800,10 @@ def test_deploy_survives_a_dropped_connection(run_deploy: Callable[..., tuple[in
 # ---------------------------------------------------------------------------
 
 # Environment names the ETL cycle reads that deploy.py handles by other means.
-CYCLE_ENV_WAIVED = {"BROWSERLESS_ENDPOINT": "passed with -e by docker_run_command()"}
+CYCLE_ENV_WAIVED = {
+    "BROWSERLESS_ENDPOINT": "passed with -e by docker_run_command()",
+    "WATCHTOWER_PROJECT_ROOT": "find_project_root() reads it for the tests and the temp-root launchers (T-323); the container's root is the folder of its own package and the name never travels",
+}
 
 
 def _cycle_code() -> list[Path]:

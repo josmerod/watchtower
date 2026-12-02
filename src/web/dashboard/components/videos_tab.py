@@ -16,6 +16,7 @@ from flask import has_request_context, request
 from src.etl.goldigging import channel_topics
 from src.etl.goldigging.theme_groups import GROUPS, entry_script
 from src.web.dashboard.components.items_per_page_selector import register_items_per_page_callback
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate
 from src.web.dashboard.utils import get_data_path
@@ -440,8 +441,7 @@ class VideoManager:
                 continue
 
             try:
-                with open(json_file, encoding="utf-8") as f:
-                    videos = json.load(f)
+                videos = json.loads(read_text(json_file))
 
                 if not videos:
                     continue

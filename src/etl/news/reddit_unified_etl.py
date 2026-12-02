@@ -45,47 +45,45 @@ JSON_MAX_PAGES = 3
 # too. Since T-260 the JSON API is read through the user's OAuth "script" app
 # (src/etl/news/reddit_oauth.py) when REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET
 # are set, group by group, and a group the API refuses goes through its RSS
-# feed as before. ``type`` stays: "rss" is the path without the app and the
-# fallback, "json" the keyless fetcher Reddit refuses, which no group uses.
+# feed as before. The keyless ``hot.json`` fetcher went on 2026-12-02 (T-309):
+# Reddit refuses it from every address, and no group chose it.
 class _SubredditConfig(TypedDict, total=False):
-    """Per-subreddit feed wiring (rss vs json + dashboard category).
+    """Per-subreddit wiring: the dashboard category, and whether it pages.
 
     ``pagination`` is only present on the groups that page through their
     history (the HypeURLs account posts in bursts): with the app the JSON API
     follows its cursor up to ``JSON_MAX_PAGES`` pages and stops at the
-    checkpoint of the last run. ``type`` and ``category`` are always set on
-    every entry in practice.
+    checkpoint of the last run.
     """
 
-    type: str
     category: str
     pagination: bool
 
 
 SUBREDDITS_CONFIG: dict[str, _SubredditConfig] = {
     # Tech/Business: Knowledge Garden, "Reddit Tech" subtab (reddit_tech_latest.json)
-    "technology": {"type": "rss", "category": "tech"},
-    "tech": {"type": "rss", "category": "tech"},
-    "startups": {"type": "rss", "category": "tech"},
-    "entrepreneur": {"type": "rss", "category": "tech"},
-    "SideProject": {"type": "rss", "category": "tech"},
-    "Futurology": {"type": "rss", "category": "tech"},
+    "technology": {"category": "tech"},
+    "tech": {"category": "tech"},
+    "startups": {"category": "tech"},
+    "entrepreneur": {"category": "tech"},
+    "SideProject": {"category": "tech"},
+    "Futurology": {"category": "tech"},
     # DevOps/Infrastructure: the Tech Radar's community pulse reads homelab_latest.json
-    "homelab": {"type": "rss", "category": "devops"},
+    "homelab": {"category": "devops"},
     # Self-Hosting (spec 13: community pulse for the Tech Radar tab).
     # RSS type: reddit's JSON API 403-blocks some client IPs; the RSS feed
     # works from the same networks.
-    "SelfHosted": {"type": "rss", "category": "selfhosting"},
+    "SelfHosted": {"category": "selfhosting"},
     # News Aggregators: Knowledge Garden, "HypeURLs" subtab (reddit_news_latest.json)
-    "hypeurls": {"type": "rss", "category": "news", "pagination": True},
+    "hypeurls": {"category": "news", "pagination": True},
     # Open Source (Mapped to Knowledge Garden Open Source Tab)
-    "coolgithubprojects": {"type": "rss", "category": "opensource"},
-    "opensource": {"type": "rss", "category": "opensource"},
-    "github": {"type": "rss", "category": "opensource"},
+    "coolgithubprojects": {"category": "opensource"},
+    "opensource": {"category": "opensource"},
+    "github": {"category": "opensource"},
     # XTeink readers: Knowledge Garden, "XTeink" subtab, with the firmware releases (T-133)
-    "xteinkereader": {"type": "rss", "category": "xteink"},
-    "XTEINK": {"type": "rss", "category": "xteink"},
-    "xteinkHax": {"type": "rss", "category": "xteink"},
+    "xteinkereader": {"category": "xteink"},
+    "XTEINK": {"category": "xteink"},
+    "xteinkHax": {"category": "xteink"},
 }
 
 
@@ -166,88 +164,6 @@ def fetch_subreddit_rss(subreddit: str, stats: dict[str, Any] | None = None) -> 
     except Exception as e:  # broad by design: whole per-subreddit fetch wrapper incl. network
         logger.error(f"Error fetching r/{subreddit} via RSS: {e}")
         return []
-
-
-def fetch_subreddit_json(subreddit: str, limit: int = 25, use_pagination: bool = False, last_known_id: str | None = None) -> list[dict[str, Any]]:
-    """Fetch posts from subreddit JSON endpoint, optionally with pagination."""
-    headers = {"User-Agent": "web:watchtower.etl:v0.1 (by /u/watchtower)"}
-    base_url = f"https://www.reddit.com/r/{subreddit}/hot.json"
-
-    posts = []
-    after = None
-    fetched_count = 0
-    max_fetch_limit = 100 if use_pagination else limit  # Safety cap for pagination
-
-    while True:
-        try:
-            params = {"limit": limit}
-            if after:
-                params["after"] = after
-
-            response = requests.get(base_url, headers=headers, params=params, timeout=10)
-            response.raise_for_status()
-            data = response.json()
-
-            children = data.get("data", {}).get("children", [])
-            if not children:
-                break
-
-            batch_posts = []
-            stop_fetching = False
-
-            for child in children:
-                post_data = child.get("data", {})
-                post_id = post_data.get("name")  # format: t3_xxxxx
-
-                # Incremental stop condition
-                if use_pagination and last_known_id and post_id == last_known_id:
-                    logger.info(f"Reached last known ID {last_known_id} for r/{subreddit}. Stopping incremental fetch.")
-                    stop_fetching = True
-                    break
-
-                # Quality Filtering
-                score = post_data.get("score", 0)
-                upvote_ratio = post_data.get("upvote_ratio", 1.0)
-                is_stickied = post_data.get("stickied", False)
-
-                # Skip low quality or pinned posts (except for hypeurls which is an aggregator)
-                min_score = 0 if subreddit == "hypeurls" else 10
-                if score < min_score or is_stickied:
-                    continue
-
-                post = {
-                    "id": post_id,
-                    "subreddit": subreddit,
-                    "title": post_data.get("title", "No title"),
-                    "url": post_data.get("url", ""),
-                    "published": datetime.fromtimestamp(post_data.get("created_utc", 0), tz=UTC).isoformat(),
-                    "score": score,
-                    "upvote_ratio": upvote_ratio,
-                    "num_comments": post_data.get("num_comments", 0),
-                    "author": post_data.get("author", "Anonymous"),
-                    "selftext": post_data.get("selftext", ""),
-                    "fetch_method": "json",
-                }
-                batch_posts.append(post)
-
-            posts.extend(batch_posts)
-            fetched_count += len(children)  # Count raw items fetched
-
-            if stop_fetching or not use_pagination or fetched_count >= max_fetch_limit:
-                break
-
-            after = data.get("data", {}).get("after")
-            if not after:
-                break
-
-            time.sleep(1)  # Polite pagination delay
-
-        except Exception as e:  # broad by design: JSON API pagination page loop (network)
-            logger.error(f"Error fetching r/{subreddit} via JSON (page loop): {e}")
-            break
-
-    logger.info(f"Fetched {len(posts)} posts from r/{subreddit} via JSON (Paginated: {use_pagination})")
-    return posts
 
 
 # The markdown of a self post, as plain text: the marks the feed would not show either. Each pattern is
@@ -364,29 +280,11 @@ def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
                     fell_back.append((subreddit, str(exc).removeprefix(f"r/{subreddit}: ")))
                     posts = fetch_subreddit_rss(subreddit, stats=feed_stats)
                 else:
-                    # Checkpoint the newest post of a group that pages, as the keyless fetcher did
+                    # Checkpoint the newest post of a group that pages: the next run stops at it
                     if pages > 1 and posts and posts[0].get("id"):
                         state[subreddit] = posts[0]["id"]
-            elif config["type"] == "rss":
+            else:
                 posts = fetch_subreddit_rss(subreddit, stats=feed_stats)
-            else:  # json
-                use_pagination = config.get("pagination", False)
-                last_id = state.get(subreddit) if use_pagination else None
-
-                # If paginating, fetch more initially
-                limit = 100 if use_pagination else 25
-
-                posts = fetch_subreddit_json(subreddit, limit=limit, use_pagination=use_pagination, last_known_id=last_id)
-
-                # Update state with newest post ID if available
-                if use_pagination and posts:
-                    # Assuming posts are returned newest first (standard Reddit Hot/New)
-                    # We might want to sort to be sure, but usually 'hot' is roughly temporal or we just take the top one
-                    # from the first batch as the new marker.
-                    # Ideally we store the ID of the very first item we encountered (even if filtered out? No, filtered items are fine to skip).
-                    # Actually, we should probably grab the ID from the raw response if possible, but here we only have filtered posts.
-                    # Let's use the first post in our filtered list as the new checkpoint.
-                    state[subreddit] = posts[0].get("id")
 
             # Add category info to each post
             for post in posts:

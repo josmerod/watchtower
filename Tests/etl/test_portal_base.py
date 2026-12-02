@@ -396,7 +396,7 @@ class TestBdnsRecords:
     def test_call_record_with_detail(self):
         with open(FIXTURES_DIR / "bdns_convocatoria_detail.json", encoding="utf-8") as handle:
             detail = json.load(handle)
-        record = bdns_call_record({"numeroConvocatoria": "926783"}, territory=AidTerritory.ESPANA, source_name="BDNS", detail=detail)
+        record = bdns_call_record({"numeroConvocatoria": "926783"}, territory=AidTerritory.ESPANA, source_name="BDNS", detail=detail, today=date(2026, 12, 1))
         assert record["bdns_id"] == "926783"
         assert record["deadline_date"] == date(2026, 12, 31)
         assert record["amount"] == 2400.76
@@ -490,7 +490,7 @@ class TestBdnsRecords:
         for record in records:
             record["bdns_id"] = record["id"]
         with patch.object(_portal_base, "bdns_call_detail", side_effect=fake_detail):
-            result = bdns_enrich_calls(etl, records, max_details=2, source_name="Fake portal")
+            result = bdns_enrich_calls(etl, records, max_details=2, source_name="Fake portal", today=date(2026, 12, 1))  # the fixture's call is open on that day, whatever today is (T-320)
         assert asked == ["a", "b"]
         assert result[0]["title"] == "Call 1 (detail)"
         assert result[0]["deadline_date"] == date(2026, 12, 31)

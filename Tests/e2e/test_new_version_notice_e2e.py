@@ -25,12 +25,12 @@ OTHER_BUILD = "another-build"
 
 
 @pytest.fixture()
-def front_page(page, dashboard_url):
+def front_page(page, dashboard_url, wait_for_shell):
     """The dashboard in front, asking for the server's build every 300 ms, with a marker that only survives without a reload."""
     page.add_init_script("try { localStorage.setItem('wt_changelog_version', %s); } catch (e) {}" % json.dumps(_seen_version()))
     page.add_init_script(HOOKS)
     page.goto(dashboard_url, wait_until="domcontentloaded")
-    page.wait_for_selector(".nav-link", timeout=30_000)
+    wait_for_shell(page)
     page.wait_for_timeout(1500)  # the layout has mounted and its last request has landed
     page.evaluate("() => { window.__wtProbe = 1; }")
     return page
@@ -48,9 +48,9 @@ def _seen_version() -> str:
     return str(json.loads((Path(__file__).resolve().parents[2] / "changelog.json").read_text(encoding="utf-8"))["version"])
 
 
-def _reload_happened(page) -> None:
+def _reload_happened(page, wait_for_shell) -> None:
     page.wait_for_function("() => window.__wtProbe === undefined", timeout=10_000)
-    page.wait_for_selector(".nav-link", timeout=30_000)
+    wait_for_shell(page)
 
 
 def test_a_page_in_front_of_another_build_shows_the_notice_and_stays(stale_page):
@@ -65,13 +65,13 @@ def test_a_page_in_front_of_another_build_shows_the_notice_and_stays(stale_page)
     assert stale_page.evaluate("() => sessionStorage.getItem('wt_idle_reload_at')") is None
 
 
-def test_clicking_the_notice_reloads_once_and_it_does_not_come_back_for_the_same_builds(stale_page):
+def test_clicking_the_notice_reloads_once_and_it_does_not_come_back_for_the_same_builds(stale_page, wait_for_shell):
     """The server still answers another build after the reload (the test keeps it so): the notice stays away."""
     stale_page.wait_for_selector(NOTICE, state="visible", timeout=10_000)
     pair = stale_page.evaluate("() => document.querySelector('meta[name=\"wt-layout-build\"]').content + '>" + OTHER_BUILD + "'")
 
     stale_page.locator(NOTICE).click()
-    _reload_happened(stale_page)
+    _reload_happened(stale_page, wait_for_shell)
     stale_page.evaluate("() => { window.__wtProbe = 2; }")
     stale_page.wait_for_timeout(1500)
 

@@ -10,7 +10,7 @@ The ETL is given as a path or as a dotted module; anything after it is passed on
 
 ``--seed-data`` copies a ``data/`` into the root before the ETL starts, for an ETL that keeps state in its output (stamps of first detection, checkpoints): it shows what the ETL writes on top of existing output, which is what the next production cycle will do. The source is only read.
 
-Why: ``data/`` is historical and never clobbered, and two helpers decide where it is. Plain modules ask ``src.utils.file_system`` for the project root and ``BaseETL`` asks ``Settings.project_root``, read from ``WATCHTOWER_PROJECT_ROOT``. Both are redirected here before anything under ``src/`` is imported: redirecting only the first once left ``data/`` and ``logs/`` inside a worktree.
+Why: ``data/`` is historical and never clobbered, and the root decides where it is. ``WATCHTOWER_PROJECT_ROOT`` is set before anything under ``src/`` is imported, and since T-323 one lookup (``find_project_root``) answers the plain modules, ``BaseETL`` and the dashboard from it. Before that, redirecting only the settings once left ``data/`` and ``logs/`` inside a worktree.
 """
 
 import argparse
@@ -60,10 +60,6 @@ def main() -> None:
 
     sys.path.insert(0, str(root))
     os.environ["WATCHTOWER_PROJECT_ROOT"] = str(temp_root)
-
-    import src.utils.file_system as file_system
-
-    file_system.get_file_system_manager().project_root = temp_root
 
     module = module_name(options.target)
     sys.argv = [module, *options.forward]

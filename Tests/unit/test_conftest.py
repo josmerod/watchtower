@@ -1,12 +1,16 @@
 """The suite runs as if from a plain shell, even when a git hook started it, and leaves nothing behind: not under
-``data/`` or ``logs/`` of the checkout, not in the temporary folder of the session's logs."""
+``data/`` or ``logs/`` of the checkout, not in the temporary folder of the session's logs. And it starts a coroutine
+through the one helper that still works after the browser specs."""
 
+import asyncio
 import importlib.util
 import logging
 import os
 import shutil
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
 
@@ -60,6 +64,43 @@ def test_the_repository_of_a_hook_does_not_reach_a_test(conftest: ModuleType) ->
 def test_this_session_runs_without_them(conftest: ModuleType) -> None:
     """Fails under a hook if ``pytest_configure`` stops dropping them."""
     assert sorted(set(os.environ) & set(conftest.REPO_ENV)) == []
+
+
+def test_a_coroutine_runs_where_asyncio_run_refuses_to(conftest: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``run_coroutine`` is the one way the suite starts a coroutine (T-321).
+
+    After a browser spec, asyncio's marker says a loop is running in pytest's thread, and ``asyncio.run`` fails there
+    from then on. The helper runs the loop in a thread of its own, and took the real ``asyncio.run`` once: a test that
+    replaces ``asyncio.run`` with the helper (the launcher's mode test) does not make it call itself. The marker here
+    is planted in a thread that ends with the test, never in the one of the session.
+    """
+    seen: list[object] = []
+    loop = asyncio.new_event_loop()  # stands for a loop that is running: never started, closed below
+
+    async def thread_name() -> str:
+        return threading.current_thread().name
+
+    def in_a_marked_thread() -> None:
+        asyncio.events._set_running_loop(loop)
+        seen.append(threading.current_thread().name)
+        refused = thread_name()
+        try:
+            asyncio.run(refused)
+        except RuntimeError as exc:
+            seen.append(str(exc))
+        finally:
+            refused.close()  # never awaited: closed, so that nothing warns at its collection
+        seen.append(conftest.run_coroutine(thread_name()))
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(in_a_marked_thread).result()
+    loop.close()
+
+    assert seen[1] == "asyncio.run() cannot be called from a running event loop"
+    assert seen[2] != seen[0]  # the helper ran it in another thread all the same
+
+    monkeypatch.setattr(asyncio, "run", conftest.run_coroutine)  # as the launcher's mode test does
+    assert conftest.run_coroutine(thread_name()) != threading.main_thread().name  # the real one was taken once: no recursion
 
 
 def test_the_logs_of_the_session_go_where_settings_reads_them(conftest: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

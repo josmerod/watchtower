@@ -5,8 +5,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from pydantic import ValidationError
+
 from src.utils import file_system
 from src.utils.file_system import (
+    DirectoryInfo,
     FileSystemManager,
     ensure_directories,
     get_project_root,
@@ -68,6 +71,15 @@ class TestFileSystemUtils(unittest.TestCase):
 
         self.assertIsInstance(root, str)
         self.assertTrue(len(root) > 0)
+
+    def test_directory_info_in_the_style_of_pydantic_2(self):
+        """T-313: ``field_validator`` with ``classmethod`` and ``model_config``; a string still becomes a path, and what
+        is not a path is refused as before."""
+        info = DirectoryInfo(path=str(self.test_dir), exists=True, is_writable=True)
+        self.assertEqual(info.path, self.test_dir)
+        self.assertTrue(DirectoryInfo.model_config.get("arbitrary_types_allowed"))
+        with self.assertRaises(ValidationError):
+            DirectoryInfo(path=123, exists=True, is_writable=True)
 
     def test_copy_file_success(self):
         """Test copying file successfully."""

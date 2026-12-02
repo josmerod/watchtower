@@ -59,6 +59,7 @@ from dash.exceptions import PreventUpdate
 from src.repositories import BaseRepository
 from src.utils.text import plain_excerpt
 from src.web.dashboard.components import saved_items
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.table import paginate, pagination_controls, render_items_table
 from src.web.dashboard.search_utils import create_search_input
 from src.web.dashboard.utils import get_data_path
@@ -117,7 +118,7 @@ def load_valencia_events() -> list[dict[str, Any]]:
 def load_sources_status() -> dict[str, Any]:
     """How every source fared in the last run; ``{}`` when the file is absent or unreadable."""
     try:
-        data = json.loads(VALENCIA_SOURCES_STATUS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(read_text(VALENCIA_SOURCES_STATUS_FILE))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}

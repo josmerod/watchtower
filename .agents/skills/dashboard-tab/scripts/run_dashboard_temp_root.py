@@ -7,7 +7,7 @@ Usage, from the root of the checkout you are working in::
 
 Why a copy: the dashboard reads every file under ``data/`` and writes ``data/garden/saved_items.json`` when a star is clicked, so a check against the checkout's own ``data/`` edits the user's saved items. The copy is made once per root; pass ``--root`` to keep it between runs (delete it to copy again).
 
-Both project-root helpers are redirected before anything under ``src/`` is imported — ``get_data_path()`` in ``src/web/dashboard/utils.py`` and ``get_project_root()`` in ``src/utils/file_system.py`` — and ``WATCHTOWER_PROJECT_ROOT`` sends Settings' ``data/`` and ``logs/`` to the same root. The source ``data/`` is only read.
+``WATCHTOWER_PROJECT_ROOT`` is set before anything under ``src/`` is imported, and that is the whole redirection: since T-323 the settings, the file-system manager and the dashboard's ``get_data_path()`` resolve the root through one lookup that follows the variable. The source ``data/`` is only read.
 
 Stop the server with Ctrl+C. It runs with ``debug=False``: no reloader, so the port is free when the process ends.
 """
@@ -52,12 +52,6 @@ def main() -> None:
 
     sys.path.insert(0, str(repo_root))
     os.environ["WATCHTOWER_PROJECT_ROOT"] = str(root)
-
-    from src.utils import file_system
-    from src.web.dashboard import utils as dashboard_utils
-
-    file_system.get_project_root = lambda: str(root)
-    dashboard_utils.get_project_root = lambda: str(root)
 
     from src.web.dashboard.app import app, start_slow_render_watchdog
 

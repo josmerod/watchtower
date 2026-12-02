@@ -7,31 +7,12 @@ Includes datasets, competitions, kernels, and user profiles.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import StrEnum
 from typing import Any
 
 from pydantic import Field
 
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
-
-
-class KaggleContentType(StrEnum):
-    """Kaggle content types."""
-
-    DATASET = "dataset"
-    COMPETITION = "competition"
-    KERNEL = "kernel"
-    NOTEBOOK = "notebook"
-    MODEL = "model"
-
-
-class KaggleCompetitionStatus(StrEnum):
-    """Competition status."""
-
-    ACTIVE = "active"
-    UPCOMING = "upcoming"
-    COMPLETED = "completed"
 
 
 class KaggleDatasetModel(TimestampedModel):
@@ -75,57 +56,6 @@ class KaggleDatasetModel(TimestampedModel):
     # Timestamps
     api_created_at: datetime | None = Field(default=None, description="Creation date from API")
     last_updated: datetime | None = Field(default=None, description="Last update date")
-    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
-
-    # Identifiers
-    original_id: str = Field(description="Original unique identifier")
-
-    # Extended metadata
-    metadata: dict[str, Any] | None = Field(default=None, description="Additional data")
-
-
-class KaggleCompetitionModel(TimestampedModel):
-    """Model for a Kaggle competition.
-
-    Represents one of 500+ competitions on Kaggle.
-    """
-
-    # Core competition fields
-    competition_id: str = Field(description="Kaggle competition ID")
-    title: str = Field(description="Competition title")
-    slug: str = Field(description="URL slug")
-    url: str = Field(description="Competition URL")
-    description: str | None = Field(default=None, description="Competition description")
-
-    # Organization
-    organization_id: str | None = Field(default=None, description="Organization ID")
-    organization_name: str | None = Field(default=None, description="Organization name")
-
-    # Status
-    status: KaggleCompetitionStatus = Field(description="Competition status")
-    enabled_date: datetime | None = Field(default=None, description="When competition started")
-
-    # Prizes
-    prize_amount: int | None = Field(default=None, ge=0, description="Prize amount in USD")
-    prize_currency: str | None = Field(default=None, description="Prize currency")
-
-    # Metrics
-    total_teams: int = Field(default=0, ge=0, description="Number of teams")
-    total_participants: int = Field(default=0, ge=0, description="Number of participants")
-    total_submissions: int | None = Field(default=None, ge=0, description="Total submissions")
-
-    # Timeline
-    deadline: datetime | None = Field(default=None, description="Submission deadline")
-
-    # Tags
-    tags: list[str] = Field(default_factory=list, description="Competition tags")
-
-    # Reward
-    reward_quantity: int | None = Field(default=None, ge=0, description="Reward quantity")
-    reward_type: str | None = Field(default=None, description="Reward type")
-
-    # Timestamps
-    api_created_at: datetime | None = Field(default=None, description="Creation date from API")
     scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
 
     # Identifiers

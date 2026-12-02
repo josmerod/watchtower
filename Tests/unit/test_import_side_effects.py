@@ -9,12 +9,12 @@ has its log file somewhere else (``Tests/conftest.py``), which is not the enviro
 gets the environment of a plain run plus ``WATCHTOWER_PROJECT_ROOT=<tmp_path>`` and its working directory inside
 that ``tmp_path``, so no ``.env`` of the checkout is read either.
 
-``Settings`` follows ``WATCHTOWER_PROJECT_ROOT``, but the two project roots the rest of the code resolves do not:
-``src.utils.file_system.get_project_root()`` finds the checkout from the location of its own file, and the
-dashboard has one more of its own (``src/web/dashboard/utils.py``, used by ``get_data_path``). Both are pointed at
-the temporary root before anything that uses them is imported, so a subprocess can neither read nor write the
-checkout's ``data/``, which in a developer's clone is the real one. The checkout's ``data/`` and ``logs/`` are
-listed before and after each subprocess all the same.
+The variable is all a subprocess needs. Until T-323 only ``Settings`` followed it: the file-system manager and the
+dashboard found the checkout from the location of their own file, and this test pointed them at the temporary root
+by hand before anything was imported. The three resolve the root through one lookup now (``find_project_root``),
+so nothing is patched here, and the dashboard scenario asserts that its data and config paths are under the root.
+A subprocess can therefore neither read nor write the checkout's ``data/``, which in a developer's clone is the
+real one; the checkout's ``data/`` and ``logs/`` are listed before and after each subprocess all the same.
 """
 
 from __future__ import annotations
@@ -76,12 +76,13 @@ def report(stage, **more):
 
 import src.utils.file_system as file_system
 
-file_system._global_fs_manager = file_system.FileSystemManager(project_root=root)
-file_system.get_project_root = lambda: str(root)
+assert Path(file_system.get_project_root()) == root, file_system.get_project_root()  # the variable, and nothing else (T-323)
+
 if scenario == "dashboard":
     import src.web.dashboard.utils as dashboard_utils
 
-    dashboard_utils.get_project_root = lambda: str(root)
+    assert Path(dashboard_utils.get_data_path("probe.json")) == root / "data" / "probe.json"
+    assert Path(dashboard_utils.get_config_path("probe.json")) == root / "config" / "probe.json"
 
 if scenario == "blocked":
     # A file where the log folder should be made: the folder cannot be created until the file is gone.
@@ -99,7 +100,7 @@ if scenario in ("write", "dashboard"):
     logger.warning("one record")
     source = Path.cwd() / "source.json"
     source.write_text('{"copied": true}', encoding="utf-8")
-    file_system.FileSystemManager(project_root=root).copy_file(source, "data/probe/copied.json")
+    file_system.FileSystemManager().copy_file(source, "data/probe/copied.json")  # no root given: the lookup finds it
     report("written")
 
 if scenario == "blocked":

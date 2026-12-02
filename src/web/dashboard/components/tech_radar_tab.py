@@ -37,7 +37,7 @@ from dash.exceptions import PreventUpdate
 from src.etl.github.stack_eol_etl import eol_badge
 from src.utils.file_system import get_project_root
 from src.web.dashboard.components import saved_items
-from src.web.dashboard.components.shared.cache import TTLDataCache
+from src.web.dashboard.components.shared.cache import TTLDataCache, read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
@@ -157,8 +157,7 @@ def _read_file(file_rel: str) -> list[dict[str, Any]]:
     if not os.path.exists(data_path):
         return []
     try:
-        with open(data_path, encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(read_text(data_path))
         return data if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
@@ -331,8 +330,7 @@ def _load_stack_eol() -> dict[str, Any] | None:
     if not os.path.exists(data_path):
         return None
     try:
-        with open(data_path, encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(read_text(data_path))
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None

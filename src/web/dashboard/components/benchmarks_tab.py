@@ -23,6 +23,7 @@ from typing import Any, TypedDict
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 
+from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import create_search_input, filter_content
 from src.web.dashboard.utils import get_data_path
@@ -48,9 +49,7 @@ def _load_benchmark_category(category: str) -> list[dict]:
     if not os.path.exists(data_path):
         logger.warning(f"Benchmark data not found: {data_path}")
         return []
-    with open(data_path, encoding="utf-8") as f:
-        data = json.load(f)
-    return data.get("models", [])
+    return json.loads(read_text(data_path)).get("models", [])
 
 
 class _BenchmarkCategory(TypedDict):
@@ -185,8 +184,7 @@ def _build_category_tab(category: str) -> html.Div:
     meta_items = []
     data_path = _benchmark_file(f"bridgebench_{category}.json")
     if os.path.exists(data_path):
-        with open(data_path, encoding="utf-8") as f:
-            meta = json.load(f)
+        meta = json.loads(read_text(data_path))
         fetched = meta.get("fetched_at", "")
         if fetched:
             try:
@@ -359,8 +357,7 @@ def _load_json_file(name: str) -> dict[str, Any]:
     is not a JSON object logs exactly one WARNING, naming it, and reads as empty: its section shows the placeholder.
     """
     try:
-        with open(_benchmark_file(name), encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(read_text(_benchmark_file(name)))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
@@ -928,8 +925,7 @@ def _load_livebench() -> dict[str, Any]:
     if not os.path.exists(data_path):
         return {}
     try:
-        with open(data_path, encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_text(data_path))
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -1100,8 +1096,7 @@ def _load_openrouter_models() -> dict[str, Any]:
     if not os.path.exists(data_path):
         return {}
     try:
-        with open(data_path, encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_text(data_path))
     except (OSError, json.JSONDecodeError):
         return {}
 

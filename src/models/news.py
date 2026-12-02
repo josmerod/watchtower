@@ -1,4 +1,4 @@
-"""Data models for news articles and feed sources."""
+"""Data models for news articles."""
 
 from __future__ import annotations
 
@@ -7,20 +7,10 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, HttpUrl, ValidationInfo, field_validator
+from pydantic import ConfigDict, Field, HttpUrl, ValidationInfo, field_validator
 
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
-
-
-class FeedType(StrEnum):
-    """Feed type enumeration."""
-
-    RSS = "rss"
-    ATOM = "atom"
-    JSON = "json"
-    HTML = "html"
-    API = "api"
 
 
 class ArticleStatus(StrEnum):
@@ -45,66 +35,6 @@ class ContentLanguage(StrEnum):
     ZH = "zh"
     JA = "ja"
     KO = "ko"
-
-
-class FeedSourceModel(TimestampedModel):
-    """Model for news feed sources."""
-
-    name: str = Field(description="Feed source name")
-    description: str | None = Field(default=None, description="Feed description")
-    url: HttpUrl = Field(description="Feed URL")
-    feed_type: FeedType = Field(description="Type of feed")
-    category: str = Field(description="Feed category")
-    language: ContentLanguage = Field(default=ContentLanguage.EN, description="Content language")
-
-    # Configuration
-    active: bool = Field(default=True, description="Whether feed is active")
-    fetch_interval: int = Field(default=3600, ge=300, le=86400, description="Fetch interval in seconds")
-    max_articles: int = Field(default=100, ge=1, le=1000, description="Maximum articles to fetch per run")
-
-    # Metadata
-    last_fetched_at: datetime | None = Field(default=None, description="Last successful fetch timestamp")
-    last_error: str | None = Field(default=None, description="Last error message")
-    total_articles_fetched: int = Field(default=0, ge=0, description="Total articles fetched from this source")
-
-    # Source-specific settings
-    user_agent: str | None = Field(default=None, description="Custom user agent")
-    headers: dict[str, str] | None = Field(default=None, description="Custom headers")
-    timeout: int = Field(default=30, ge=5, le=300, description="Request timeout")
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, v: HttpUrl) -> HttpUrl:
-        """Validate that URL is accessible.
-
-        Args:
-            v: URL to validate.
-
-        Returns:
-            Validated URL.
-        """
-        parsed = urlparse(str(v))
-        if not parsed.scheme or not parsed.netloc:
-            raise ValueError("Invalid URL format")
-        return v
-
-    class Config:
-        """Pydantic configuration."""
-
-        json_schema_extra = {
-            "examples": [
-                {
-                    "name": "Hacker News",
-                    "description": "Tech news and discussion",
-                    "url": "https://hnrss.org/frontpage",
-                    "feed_type": "rss",
-                    "category": "technology",
-                    "language": "en",
-                    "fetch_interval": 3600,
-                    "max_articles": 50,
-                }
-            ]
-        }
 
 
 class NewsArticleModel(TimestampedModel):
@@ -244,10 +174,8 @@ class NewsArticleModel(TimestampedModel):
         parsed = urlparse(str(self.url))
         return parsed.netloc
 
-    class Config:
-        """Pydantic configuration."""
-
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "examples": [
                 {
                     "title": "New AI Model Achieves Breakthrough in Natural Language",
@@ -264,13 +192,4 @@ class NewsArticleModel(TimestampedModel):
                 }
             ]
         }
-
-
-class ProductHuntModel(BaseModel):
-    title: str
-    link: str
-    published: str
-    summary: str
-    author: str
-    votes: int = 0
-    source: str = "Product Hunt"
+    )

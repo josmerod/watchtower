@@ -162,14 +162,6 @@ def read_runs(path: Path) -> dict[str, Any]:
     return runs if isinstance(runs, dict) else {}
 
 
-def live_runs(runs: dict[str, Any], registered: list[str] | None, now: datetime | None = None) -> dict[str, Any]:
-    """``runs`` without its dead rows (see ``dead_rows``): what the readers show."""
-    dead = dead_rows(runs, registered, now)
-    if not dead:
-        return runs
-    return {name: row for name, row in runs.items() if name not in set(dead)}
-
-
 def record_run(project_root: Path, name: str, run_summary: dict[str, Any], script: str | None) -> dict[str, Any]:
     """Add the run of ``name`` to the aggregate, under the lock, and write the file whole.
 

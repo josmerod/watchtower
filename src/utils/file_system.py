@@ -3,9 +3,11 @@
 import os
 import shutil
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.exceptions.base import WatchtowerError
 
@@ -14,6 +16,33 @@ class PathError(WatchtowerError):
     """Exception raised for path-related errors."""
 
     pass
+
+
+# What says a folder is the project: the nearest parent of this file holding one of them is the root.
+PROJECT_MARKERS = ("pyproject.toml", "README.md", ".git", "requirements.txt")
+
+
+@lru_cache(maxsize=1)
+def _root_of_the_package() -> Path:
+    """The nearest folder of this file with a project marker; the working directory when there is none."""
+    for parent in Path(__file__).resolve().parents:
+        if any((parent / marker).exists() for marker in PROJECT_MARKERS):
+            return parent
+    return Path.cwd()
+
+
+def find_project_root() -> Path:
+    """The project root: the one ``WATCHTOWER_PROJECT_ROOT`` names, else the folder of the package's own tree.
+
+    One lookup for the three that needed it (T-323). The settings followed the variable and the file-system manager
+    and the dashboard did not, so a launcher that redirected only one half read the real ``data/`` and wrote into
+    the checkout. A named root is taken as it is written, a relative one included, which is how the settings always
+    read it. The folder search runs once; the variable is read on every call.
+    """
+    named = os.environ.get("WATCHTOWER_PROJECT_ROOT")
+    if named:
+        return Path(named)
+    return _root_of_the_package()
 
 
 class DirectoryInfo(BaseModel):
@@ -25,15 +54,16 @@ class DirectoryInfo(BaseModel):
     size_bytes: int | None = Field(default=None, description="Directory size in bytes")
     file_count: int | None = Field(default=None, description="Number of files in directory")
 
-    @validator("path", pre=True)
-    def convert_to_path(cls, v):
-        """Convert string to Path object."""
-        return Path(v)
+    @field_validator("path", mode="before")
+    @classmethod
+    def convert_to_path(cls, value: Any) -> Path:
+        """A string becomes a path; what is not one is refused as a validation error."""
+        try:
+            return Path(value)
+        except TypeError as error:
+            raise ValueError(f"not a path: {value!r}") from error
 
-    class Config:
-        """Pydantic configuration."""
-
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
 class FileSystemManager:
@@ -48,18 +78,8 @@ class FileSystemManager:
         self.project_root = self._find_project_root() if project_root is None else Path(project_root)
 
     def _find_project_root(self) -> Path:
-        """Find the project root directory."""
-        current_path = Path(__file__).resolve()
-
-        # Look for project markers
-        markers = ["pyproject.toml", "README.md", ".git", "requirements.txt"]
-
-        for parent in current_path.parents:
-            if any((parent / marker).exists() for marker in markers):
-                return parent
-
-        # Fallback to current working directory
-        return Path.cwd()
+        """The project root every other module resolves too (``find_project_root``)."""
+        return find_project_root()
 
     def get_absolute_path(self, relative_path: str | Path) -> Path:
         """Get absolute path from relative path.
@@ -201,34 +221,6 @@ class FileSystemManager:
                 },
             ) from e
 
-    def get_directory_info(self, directory: str | Path) -> DirectoryInfo:
-        """Get information about a directory.
-
-        Args:
-            directory: Directory path.
-
-        Returns:
-            DirectoryInfo object.
-        """
-        abs_path = self.get_absolute_path(directory)
-
-        info = DirectoryInfo(
-            path=abs_path,
-            exists=abs_path.exists(),
-            is_writable=os.access(abs_path, os.W_OK) if abs_path.exists() else False,
-        )
-
-        # Calculate size and file count if directory exists
-        if info.exists:
-            try:
-                info.file_count = len(list(abs_path.iterdir()))
-                info.size_bytes = sum(f.stat().st_size for f in abs_path.rglob("*") if f.is_file())
-            except (OSError, PermissionError):
-                # Continue without size/count info if access denied
-                pass
-
-        return info
-
 
 # Global instance for backward compatibility
 _global_fs_manager = None
@@ -267,97 +259,3 @@ def ensure_directories(directories: list[str]) -> None:
         ensure_directories(['data/games', 'logs'])
     """
     get_file_system_manager().ensure_directories(directories)
-
-
-def ensure_directory(directory: str | Path, mode: int = 0o755) -> DirectoryInfo:
-    """Ensure directory exists, creating it if necessary.
-
-    Args:
-        directory: Directory path.
-        mode: Directory permissions.
-
-    Returns:
-        DirectoryInfo object.
-    """
-    return get_file_system_manager().ensure_directory(directory, mode)
-
-
-def read_json_file(file_path: str | Path):
-    """Read JSON file.
-
-    Args:
-        file_path: Path to JSON file.
-
-    Returns:
-        Parsed JSON data.
-    """
-    import json
-
-    path = Path(file_path)
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def backup_file(file_path: str | Path) -> Path:
-    """Create a backup of a file.
-
-    Args:
-        file_path: Path to file to backup.
-
-    Returns:
-        Path to backup file.
-    """
-    import datetime
-
-    path = Path(file_path)
-    if not path.exists():
-        raise FileNotFoundError(f"File not found: {path}")
-
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_path = path.with_name(f"{path.stem}_{timestamp}_backup{path.suffix}")
-    shutil.copy2(path, backup_path)
-    return backup_path
-
-
-def get_file_size(file_path: str | Path) -> int:
-    """Get file size in bytes.
-
-    Args:
-        file_path: Path to file.
-
-    Returns:
-        File size in bytes, or 0 if file doesn't exist.
-    """
-    path = Path(file_path)
-    if not path.exists():
-        return 0
-    return path.stat().st_size
-
-
-def clean_filename(filename: str) -> str:
-    """Clean filename by removing invalid characters.
-
-    Args:
-        filename: Original filename.
-
-    Returns:
-        Cleaned filename.
-    """
-    import re
-
-    # Remove invalid chars: < > : " / \ | ? *
-    cleaned = re.sub(r'[<>:"/\\|?*]', "", filename)
-    return cleaned
-
-
-def batch_process_files(files: list[str | Path], process_func):
-    """Process a batch of files.
-
-    Args:
-        files: List of files to process.
-        process_func: Function to apply to each file.
-
-    Returns:
-        List of results.
-    """
-    return [process_func(Path(f)) for f in files]

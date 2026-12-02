@@ -149,8 +149,9 @@ What `run()` does (`src/etl/base.py`):
   writes nothing — not even a run summary. Without the check in the guard the
   script exits 0, and the orchestrator prints SUCCESS while the data goes stale.
 - Pydantic is a convention, not enforced: `run()` never validates what the
-  stages return. Validate yourself with `self.validate_data(items, MyModel)` —
-  invalid items are dropped and counted in `records_failed`. Only
+  stages return. An ETL that uses a model builds the instances itself
+  (`MyModel(**item)`, skipping what fails with a warning: there is no
+  `validate_data()` on the base class any more). Only
   `TimestampedModel` instances are deduplicated; plain dicts pass through.
 
 ### Plain module — `fetch_*` → `save_*` → `main()` under a `__main__` guard
@@ -199,15 +200,13 @@ What `run()` does (`src/etl/base.py`):
 ## Step 2 — run one ETL, without touching the checkout's `data/`
 
 `data/` is historical, gitignored and never clobbered, and a check that runs
-an ETL "just to see" writes into it. Two different helpers decide where it
-is, and both have to be redirected:
+an ETL "just to see" writes into it. One lookup decides where it is —
+`find_project_root()` in `src/utils/file_system.py`, which
+`get_project_root()`, `BaseETL` (`Settings.project_root`) and the dashboard
+all ask — and it follows the environment variable `WATCHTOWER_PROJECT_ROOT`,
+from which `Settings` derives `data/`, `logs/` and the log file.
 
-- plain modules ask `get_project_root()` in `src/utils/file_system.py`;
-- `BaseETL` asks `Settings.project_root` (`src/config/settings.py`), which
-  reads the environment variable `WATCHTOWER_PROJECT_ROOT`, and derives from it
-  `data/`, `logs/` and the log file.
-
-The bundled script does both before anything under `src/` is imported:
+The bundled script sets the variable before anything under `src/` is imported:
 
 ```bash
 uv run python .agents/skills/etl-pipeline/scripts/run_etl_temp_root.py src/etl/news/news_get_devto.py

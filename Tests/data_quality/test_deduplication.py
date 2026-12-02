@@ -11,9 +11,11 @@ Tests cover:
 
 from datetime import datetime, timedelta
 
+import uuid
+
 import pytest
 
-from src.data_quality.deduplication import DeduplicationEngine
+from src.data_quality.deduplication import DeduplicationEngine, _item_id
 from src.models.base import TimestampedModel
 
 
@@ -27,6 +29,18 @@ class SampleContentItem(TimestampedModel):
     author: str | None = None
     content: str | None = None
     published_at: datetime | None = None
+
+
+class SealedContentItem(TimestampedModel):
+    """An item that refuses to be turned into text: the engine must key it by its id, never by ``str(item)``."""
+
+    title: str
+    description: str = ""
+    url: str = ""
+    source: str = "sealed"
+
+    def __str__(self) -> str:
+        raise AssertionError("the engine turned an item into text to key it (T-240)")
 
 
 class TestDeduplicationEngine:
@@ -393,12 +407,12 @@ class TestDeduplicationEngine:
 
         engine = DeduplicationEngine()
 
-        # 2,750 items with some duplicates. The engine's cost grows close to quadratically (measured on
-        # 2026-12-01: 1.1 s for 1,375 items, 12.7 s for 5,500, 39.9 s for 11,000), so a quarter of the former
-        # 11,000 keeps this a guard against algorithmic blowups — one that took hours at 11,000 takes minutes
-        # here, far over the bound — at a fourth of the time out of every suite run (T-235).
+        # 2,750 items with some duplicates. Until T-240 the cost grew close to quadratically (measured on
+        # 2026-12-01: 1.1 s for 1,375 items, 12.7 s for 5,500, 39.9 s for 11,000): the engine turned every
+        # item into text on each lookup of its id, and asked a million times for 5,500 items. It is linear now
+        # (4.3 s for 11,000 on the same machine), and the size stays at a quarter of the former 11,000 so the
+        # guard against algorithmic blowups costs a second out of every suite run (T-235).
         items = []
-        import uuid
 
         for i in range(2000):
             # Use UUIDs prefix to ensure titles are distinct and sorted distributively
@@ -427,6 +441,38 @@ class TestDeduplicationEngine:
         assert len(result.duplicate_groups) >= 250  # At least 250 groups
         assert result.duplicates_removed >= 500  # At least 500 duplicates
         assert len(result.unique_items) <= 2250  # No more than 2250 unique items (2000 + 250 originals)
+
+    def test_an_item_is_keyed_by_its_id_never_by_its_text(self):
+        """T-240: ``getattr(item, "id", str(item))`` turned the item into text on every lookup, id or not."""
+        engine = DeduplicationEngine()
+        items = [SealedContentItem(title=f"Unique {uuid.uuid4()} item") for _ in range(300)]
+        for _ in range(100):
+            base = f"Group {uuid.uuid4()}"
+            items += [SealedContentItem(title=base) for _ in range(3)]
+        items += [SealedContentItem(title=f"Paper {base}", description="same body") for base in (str(uuid.uuid4()) for _ in range(20)) for _ in range(2)]
+        items += [SealedContentItem(title=f"Link {n}", url="https://example.com/a") for n in range(10)]
+
+        result = engine.find_duplicates(items)  # the items raise if any of them is turned into text
+
+        # 100 groups by title, 20 by title and content, 1 by URL (its titles are near enough to be one group too)
+        assert len(result.duplicate_groups) == 121
+        assert len(result.unique_items) == len(items) - 2 * 100 - 20 - 9
+
+    def test_an_item_without_an_id_is_its_own_key(self):
+        """``_item_id`` keeps what ``getattr(item, "id", str(item))`` meant, building the text only when it is used."""
+
+        class Keyless:
+            def __str__(self) -> str:
+                return "the item as text"
+
+        class Keyed:
+            id = "abc"
+
+            def __str__(self) -> str:
+                raise AssertionError("an item with an id is not turned into text")
+
+        assert _item_id(Keyless()) == "the item as text"
+        assert _item_id(Keyed()) == "abc"
 
     def test_statistics_tracking(self):
         """Test that deduplication statistics are properly tracked."""

@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.config.models import (
     APIConfig,
@@ -19,6 +19,7 @@ from src.config.models import (
     ScrapingConfig,
     SpanishPublicAidConfig,
 )
+from src.utils.file_system import find_project_root
 
 
 class Settings(BaseSettings):
@@ -44,15 +45,14 @@ class Settings(BaseSettings):
     spanish_public_aid: SpanishPublicAidConfig = Field(default_factory=SpanishPublicAidConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
 
-    class Config:
-        """Pydantic configuration."""
-
-        env_file = [".env", ".env.local"]
-        env_prefix = "WATCHTOWER_"
-        env_file_encoding = "utf-8"
-        env_nested_delimiter = "__"
-        case_sensitive = False
-        extra = "ignore"  # Allow extra fields to be ignored instead of causing validation errors
+    model_config = SettingsConfigDict(
+        env_file=[".env", ".env.local"],
+        env_prefix="WATCHTOWER_",
+        env_file_encoding="utf-8",
+        env_nested_delimiter="__",
+        case_sensitive=False,
+        extra="ignore",  # Allow extra fields to be ignored instead of causing validation errors
+    )
 
     def __init__(self, **kwargs):
         """Initialize settings with automatic project root detection."""
@@ -66,18 +66,8 @@ class Settings(BaseSettings):
         self._update_paths()
 
     def _find_project_root(self) -> str:
-        """Find the project root directory."""
-        current_path = Path(__file__).resolve()
-
-        # Look for project markers
-        markers = ["pyproject.toml", "README.md", ".git", "requirements.txt"]
-
-        for parent in current_path.parents:
-            if any((parent / marker).exists() for marker in markers):
-                return str(parent)
-
-        # Fallback to current working directory
-        return os.getcwd()
+        """The project root every other module resolves too (``find_project_root``)."""
+        return str(find_project_root())
 
     def _update_paths(self) -> None:
         """Update relative paths to absolute paths based on project root."""

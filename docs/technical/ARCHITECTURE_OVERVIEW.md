@@ -174,7 +174,7 @@ Pydantic-based models provide type safety and validation:
 Each data domain has specialized models:
 - **AIResearchPaper** (`ai_research_model.py`): Research papers
 - **NewsArticleModel** (`news.py`): News articles with source attribution
-- **GitHubRepositoryModel** (`github.py`): Trending repositories
+- **TrendshiftRepoModel** (`github.py`): Repositories of the Trendshift rankings
 - **SpanishPublicAidModel** (`spanish_public_aid.py`): Spanish public aid
 - **CourseModel** (`course.py`): Educational content
 
@@ -234,9 +234,8 @@ Each data domain has specialized models:
 ## Security Architecture
 
 ### Data Protection
-- **Input Validation**: The Pydantic models of `src/models/` validate the records of the ETLs that use them (`BaseETL.validate_data`). It is a convention, not something the framework enforces.
+- **Input Validation**: The Pydantic models of `src/models/` validate the records of the ETLs that use them; each ETL builds the instances itself, since the framework enforces nothing (`BaseETL.validate_data()` was removed on 2026-12-02).
 - **XSS Prevention**: No component injects raw HTML (`dangerously_setInnerHTML` appears nowhere under `src/web/dashboard/`), so Dash escapes every value it renders.
-- **File Names**: `clean_filename` in `src/utils/file_system.py` strips the characters a file name cannot hold.
 
 ### Secrets
 - **API Keys**: Keys come from the environment or from `.env` (gitignored), and the container receives only the names on `CONTAINER_ENV_KEYS` in `deployment/deploy.py`.

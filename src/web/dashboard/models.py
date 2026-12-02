@@ -17,8 +17,7 @@ class HealthStatus(BaseModel):
     uptime_seconds: float | None = Field(None, description="Server uptime in seconds")
     details: dict[str, Any] = Field(default_factory=dict, description="Additional health details")
 
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
+    # A datetime serializes as an ISO string, None as null: Pydantic 2's own rule, the one the json_encoders of v1 stated.
 
 
 class ETLHealthMetrics(BaseModel):
@@ -43,8 +42,7 @@ class MetricsSummary(BaseModel):
     etl_health: list[ETLHealthMetrics] = Field(default_factory=list, description="Individual ETL health metrics")
     performance_metrics: dict[str, Any] = Field(default_factory=dict, description="Performance summary")
 
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat() if v else None}
+    # A datetime serializes as an ISO string, None as null: Pydantic 2's own rule, the one the json_encoders of v1 stated.
 
 
 class MetricsCacheEntry(BaseModel):
