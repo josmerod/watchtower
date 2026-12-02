@@ -20,7 +20,7 @@ from src.launcher import cli
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
-WATCHED = ("WATCHTOWER_MODE", "WATCHTOWER_ETL_INTERVAL", "WATCHTOWER_DASHBOARD_PORT", "WATCHTOWER_LOG_LEVEL", "WATCHTOWER_HOT_RELOAD")
+WATCHED = ("WATCHTOWER_MODE", "WATCHTOWER_ETL_INTERVAL", "WATCHTOWER_DASHBOARD_PORT", "WATCHTOWER_LOG_LEVEL", "WATCHTOWER_HOT_RELOAD", "WATCHTOWER_NETWORK_CHECK")
 GUIDE_COMMANDS = ("dev", "prod", "etl", "dashboard", "podman-prod", "podman-stop", "service", "status")
 
 
@@ -118,7 +118,7 @@ def test_the_other_modes_force_nothing(calls: Calls):
     """``prod``, ``etl`` and ``dashboard`` leave the settings to the environment and the launcher's defaults."""
     for command in ("prod", "etl", "dashboard"):
         env = launch(calls, command)
-        assert not set(env) & {"WATCHTOWER_ETL_INTERVAL", "WATCHTOWER_DASHBOARD_PORT", "WATCHTOWER_LOG_LEVEL", "WATCHTOWER_HOT_RELOAD"}, command
+        assert not set(env) & {"WATCHTOWER_ETL_INTERVAL", "WATCHTOWER_DASHBOARD_PORT", "WATCHTOWER_LOG_LEVEL", "WATCHTOWER_HOT_RELOAD", "WATCHTOWER_NETWORK_CHECK"}, command
 
 
 @pytest.mark.parametrize("command", ["dev", "prod"])

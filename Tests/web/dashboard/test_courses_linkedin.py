@@ -261,7 +261,10 @@ def test_the_controller_reads_the_search_box_and_the_free_only_box():
     assert f"{PREFIX}-page-info" in key and f"{PREFIX}-page" in key
 
 
-def test_a_subtab_without_courses_says_so_and_keeps_its_shell_hidden():
+def test_a_subtab_without_courses_says_so_and_keeps_its_shell_hidden(monkeypatch):
+    # The catalog is read with the first render of the tab, not at import (T-322): the load is marked as done by hand.
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {"linkedin_learning": True})
+
     tab = courses_tab.render_linkedin_learning_sub_tab(pd.DataFrame())
 
     message, hidden = tab.children

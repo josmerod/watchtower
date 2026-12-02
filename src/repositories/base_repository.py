@@ -77,6 +77,7 @@ class BaseRepository(ABC, Generic[T]):
         data_path: Path,
         cache_ttl_seconds: int = 3600,
         enable_cache: bool = True,
+        optional: bool = False,
     ):
         """Initialize repository.
 
@@ -84,10 +85,14 @@ class BaseRepository(ABC, Generic[T]):
             data_path: Path to data file
             cache_ttl_seconds: Cache time-to-live in seconds
             enable_cache: Enable in-memory caching
+            optional: The file may not exist yet, because nothing has been saved under that name (a
+                user's own shortcuts before the first one): ``get()`` then returns ``load_empty()``
+                instead of failing. A file that must be there keeps the default.
         """
         self.data_path = data_path
         self.cache_ttl = cache_ttl_seconds
         self.enable_cache = enable_cache
+        self.optional = optional
 
         self._cache: CacheEntry[T] | None = None
         self._logger = logging.getLogger(self.__class__.__name__)
@@ -116,6 +121,16 @@ class BaseRepository(ABC, Generic[T]):
         """
         pass
 
+    def load_empty(self) -> T:
+        """The value of an optional data file that does not exist yet.
+
+        Only repositories built with ``optional=True`` get here; the others fail in ``get()``.
+
+        Raises:
+            RepositoryError: Always, unless the subclass says what "nothing saved" looks like
+        """
+        raise RepositoryError(f"Data file not found: {self.data_path}")
+
     def get(self, force_refresh: bool = False) -> T:
         """Get data from cache or load from source.
 
@@ -132,6 +147,12 @@ class BaseRepository(ABC, Generic[T]):
         if not force_refresh and self._is_cached():
             self._logger.debug(f"Cache hit for {self.data_path.name}")
             return self._cache.data  # type: ignore
+
+        # An optional file that is not there yet is not a failure, and is not cached either:
+        # the first save under that name shows at the next call.
+        if self.optional and not self.data_path.exists():
+            self._logger.debug(f"No {self.data_path.name} yet: nothing has been saved under that name")
+            return self.load_empty()
 
         # Load from source
         self._logger.info(f"Loading data from {self.data_path}")

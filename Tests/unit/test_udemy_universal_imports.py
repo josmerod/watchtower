@@ -20,9 +20,12 @@ on: a Windows checkout has colorama, which is how that gap reached CI.
 
 import importlib
 import importlib.util
+import json
 import os
 import pkgutil
+import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -53,9 +56,11 @@ pytestmark = pytest.mark.skipif(not PACKAGE_DIR.is_dir(), reason="src/miners/ude
 
 @pytest.fixture(scope="module")
 def miner_cwd(tmp_path_factory):
-    """The miner opens logs/duce-<date>.log relative to the working directory when it is imported (T-218).
+    """The miner writes ``logs/duce-<date>.log`` relative to the working directory of its first record (T-218, T-322).
 
-    Imports happen under a temporary working directory, so the checkout's logs/ stays as it was.
+    Importing writes nothing since T-322 (``test_the_logger_writes_with_its_first_record`` pins it). The imports
+    still happen under a temporary working directory: a module that starts writing at import leaves it there,
+    not in the checkout's ``logs/``.
     """
     previous = os.getcwd()
     os.chdir(tmp_path_factory.mktemp("miner"))
@@ -132,3 +137,54 @@ def test_colors_degrade_to_plain_text_without_colorama(monkeypatch: pytest.Monke
     plain = {name: getattr(colors, name) for name in COLOR_SHORTHANDS}
     assert all(value == "" for value in plain.values()), f"shorthands must be empty without colorama, got: {plain!r}"
     assert importlib.import_module(f"{PACKAGE_NAME}.base").VERSION  # base imports eight of them at module level
+
+
+# The code of the subprocess: imports ``logger`` the way the miner's scripts do (its folder on sys.path, a top-level
+# module), then logs one record. Its argument: the miner's folder.
+LOGGER_CHILD = r'''
+import json
+import logging
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import logger
+
+def listing():
+    return sorted(p.relative_to(Path.cwd()).as_posix() for p in Path.cwd().rglob("*"))
+
+
+before = listing()
+assert logger.metrics_logger.logger.name == "metrics", "the module-level metrics logger is not configured"
+probe = logger.get_logger("probe")
+files = [handler for handler in probe.handlers if isinstance(handler, logging.FileHandler)]
+assert len(files) == 2, "the general log and the error log"
+streams_before = [handler.stream is None for handler in files]
+probe.warning("one record")
+print(json.dumps({"before": before, "streams_before": streams_before, "after": listing()}))
+'''
+
+
+def test_the_logger_writes_with_its_first_record(tmp_path: Path):
+    """Importing ``logger.py`` makes no folder and opens no file; the first record makes ``logs/`` and its file (T-322).
+
+    Until T-322 the import made ``logs/`` under the working directory and the module-level ``metrics_logger`` opened
+    both files, so importing the miner left two empty logs behind. A warning opens the general log only: the error
+    log waits for its first error.
+    """
+    process = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", LOGGER_CHILD, str(PACKAGE_DIR)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert process.returncode == 0, f"the subprocess ended with {process.returncode}\nstdout:\n{process.stdout}\nstderr:\n{process.stderr}"
+
+    report = json.loads(process.stdout.strip().splitlines()[-1])
+    assert report["before"] == [], f"importing logger.py left something behind: {report['before']}"
+    assert report["streams_before"] == [True, True], "a file was open before the first record"
+    today = datetime.now().strftime("%Y-%m-%d")
+    assert report["after"] == ["logs", f"logs/duce-{today}.log"], report["after"]
+    assert "one record" in (tmp_path / "logs" / f"duce-{today}.log").read_text(encoding="utf-8")

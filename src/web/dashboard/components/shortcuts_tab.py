@@ -40,26 +40,32 @@ def _normalize_shortcuts_dict(raw: Any) -> dict[str, Any]:
 class ShortcutsRepository(BaseRepository[dict[str, Any]]):
     """Repository for shortcuts data."""
 
-    def __init__(self, data_path: str):
+    def __init__(self, data_path: str, optional: bool = False):
         """Initialize shortcuts repository.
 
         Args:
             data_path: Path to shortcuts JSON file
+            optional: The user's own shortcuts, which do not exist until the first one is saved
         """
         super().__init__(
             data_path=Path(data_path),
             cache_ttl_seconds=3600,  # 1 hour cache
             enable_cache=True,
+            optional=optional,
         )
 
     def transform_data(self, raw_data: Any) -> dict[str, Any]:
         """Normalize both storage formats (dict-of-lists / categories list)."""
         return _normalize_shortcuts_dict(raw_data)
 
+    def load_empty(self) -> dict[str, Any]:
+        """No custom shortcuts saved yet: nothing to add to the catalog."""
+        return {}
+
 
 # Create singleton instances for each source
 predefined_shortcuts_repo = ShortcutsRepository(get_data_path("shortcuts", "predefined_shortcuts.json"))
-custom_shortcuts_repo = ShortcutsRepository(str(CUSTOM_SHORTCUTS_PATH))
+custom_shortcuts_repo = ShortcutsRepository(str(CUSTOM_SHORTCUTS_PATH), optional=True)
 
 
 def _load_custom_raw() -> dict[str, list[dict[str, Any]]]:

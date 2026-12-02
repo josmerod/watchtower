@@ -242,7 +242,7 @@ Two variables decide how the repository runs, and `Settings` does not read them:
 
 Neither script loads a `.env` file, so these two work from the shell's environment only.
 
-The optional launcher `src/launcher/main.py`, run through `src/launcher/cli.py`, reads five variables the same way: `WATCHTOWER_MODE`, `WATCHTOWER_LOG_LEVEL`, `WATCHTOWER_HOT_RELOAD`, and the two above with defaults of its own (`7777` and `3600`). The container does not use it: `deployment/supervisord.conf` starts `run_watchtower_dashboard.py`, `deployment/etl_scheduler.py` and uvicorn.
+The optional launcher `src/launcher/main.py`, run through `src/launcher/cli.py`, reads six variables the same way: `WATCHTOWER_MODE`, `WATCHTOWER_LOG_LEVEL`, `WATCHTOWER_HOT_RELOAD`, `WATCHTOWER_NETWORK_CHECK` (the health monitor's network probe, off by default), and the two above with the same defaults (`7780` and `7200`). The container does not use it: `deployment/supervisord.conf` starts `run_watchtower_dashboard.py`, `deployment/etl_scheduler.py` and uvicorn.
 
 ## Using settings in code
 

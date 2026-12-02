@@ -5,7 +5,7 @@ While ``src/launcher/main.py`` runs, every 30 seconds:
 - The ETL scripts: one whose last run ended with an error is waiting for a restart
 - CPU, memory and the disk that holds the repository
 - The files under ``data/``: looked at, never written
-- Network connectivity
+- Network connectivity, only when the launcher is asked to (``WATCHTOWER_NETWORK_CHECK=true``)
 - The dependencies the ETLs import
 
 Recovery deletes logs older than a week when the disk is above 85 % full. It
@@ -100,8 +100,10 @@ class HealthMonitor:
         self.dashboard_check_interval = 30  # seconds
         self.system_check_interval = 60  # seconds
         self.data_integrity_interval = 300  # seconds (5 minutes)
-        self.network_check_interval = 120  # seconds (2 minutes)
         self.external_services_interval = 180  # seconds (3 minutes)
+
+        # The network probe asks a third party (a name to resolve, a URL to fetch): off unless asked (T-319)
+        self.network_check = bool(config.get("network_check", False))
 
         self.setup_recovery_actions()
 
@@ -224,7 +226,15 @@ class HealthMonitor:
             return False
 
     async def check_network_connectivity(self) -> bool:
-        """Check basic network connectivity."""
+        """Check basic network connectivity, when the launcher was asked to probe it.
+
+        The probe asks a third party: a name to resolve and a URL to fetch. Nobody asked for that from
+        a developer's machine every 30 seconds, so it runs only with ``WATCHTOWER_NETWORK_CHECK=true``
+        (T-319). Not probing is not a failure.
+        """
+        if not self.network_check:
+            return True
+
         try:
             # Test DNS resolution
             socket.gethostbyname("google.com")

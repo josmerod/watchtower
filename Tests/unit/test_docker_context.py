@@ -188,7 +188,7 @@ def test_dockerignore_leaves_every_shipped_path_in():
 def test_dockerignore_names_nothing_outside_the_shipped_paths():
     """Every re-include is a shipped path: the context cannot grow beyond the archive one line at a time."""
     re_included = {line.strip()[1:] for line in DOCKERIGNORE.read_text(encoding="utf-8").splitlines() if line.strip().startswith("!")}
-    assert re_included == set(deploy.INCLUDE_PATHS), (re_included ^ set(deploy.INCLUDE_PATHS))
+    assert re_included == set(deploy.INCLUDE_PATHS), re_included ^ set(deploy.INCLUDE_PATHS)
 
 
 def test_checkout_context_equals_the_deploy_archive(tmp_path: Path):
@@ -295,7 +295,7 @@ def test_compose_environment_is_what_the_container_reads():
         assert str(service["environment"][name]) == run["env"][name], name
     supervisor = (REPO_ROOT / "deployment" / "supervisord.conf").read_text(encoding="utf-8")
     assert "src/launcher" not in supervisor  # the claim the waived names rest on
-    for name in ("WATCHTOWER_MODE", "WATCHTOWER_DASHBOARD_PORT", "WATCHTOWER_LOG_LEVEL", "WATCHTOWER_HOT_RELOAD"):
+    for name in ("WATCHTOWER_MODE", "WATCHTOWER_DASHBOARD_PORT", "WATCHTOWER_LOG_LEVEL", "WATCHTOWER_HOT_RELOAD", "WATCHTOWER_NETWORK_CHECK"):
         assert name not in names, name
 
 

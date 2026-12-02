@@ -644,5 +644,3 @@ def register_notifications_callbacks(app):
                 dismissable=True,
                 className="mb-0",
             )
-
-    app.logger.info("Notifications callbacks registered successfully")

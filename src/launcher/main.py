@@ -286,6 +286,7 @@ class WatchtowerLauncher:
             "dashboard_port": _env_int("WATCHTOWER_DASHBOARD_PORT", DEFAULT_DASHBOARD_PORT),
             "log_level": os.getenv("WATCHTOWER_LOG_LEVEL", "INFO"),
             "hot_reload": os.getenv("WATCHTOWER_HOT_RELOAD", "false").lower() == "true",
+            "network_check": os.getenv("WATCHTOWER_NETWORK_CHECK", "false").lower() == "true",  # the health monitor's probe of a third party, off by default (T-319)
             "dashboard": mode.runs_dashboard,  # tells the health monitor whether there is a dashboard to check
         }
         self.log_file = project_root() / "logs" / "launcher.log"

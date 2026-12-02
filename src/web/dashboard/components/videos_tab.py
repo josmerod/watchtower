@@ -1637,5 +1637,4 @@ def register_video_callbacks(app):
     )
 
 
-# Load data when module is imported
-video_manager.load_data()
+# Nothing is loaded here: get_channels(), get_videos() and get_channel_stats() load on their first call (T-322).

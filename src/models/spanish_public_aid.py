@@ -294,6 +294,19 @@ class AidKind(str, Enum):
     GRANT = "concesion"
 
 
+class PortalCallStatus(str, Enum):
+    """The status the BDNS ETLs read from a call's dates; the other portals publish theirs as text.
+
+    A call whose application period has not started is ``UPCOMING``: not closed, and not open for
+    applications yet (T-305).
+    """
+
+    OPEN = "Abierta"
+    UPCOMING = "Próxima"
+    CLOSED = "Cerrada"
+    OPEN_ENDED = "Abierta sin plazo"
+
+
 # BDNS (Base de Datos Nacional de Subvenciones) asks for this attribution when its data is reused, under the
 # legal notice below: the ETLs that read it write the attribution into their files' metadata and the dashboard
 # shows it.
@@ -338,7 +351,7 @@ class PortalAidModel(BaseModel):
     source_name: str = Field(description="Portal of origin, as shown in the tab")
     url: str | None = Field(default=None, description="Official page of the record")
     bdns_id: str | None = Field(default=None, description="BDNS convocatoria number, when the record has one")
-    status: str | None = Field(default=None, description="Status as published (Abierta, Cerrada, En tramitación, Plazo ABIERTO…)")
+    status: str | None = Field(default=None, description="Status as published, or read from BDNS's dates for its calls (Abierta, Próxima, Cerrada, Abierta sin plazo, En tramitación, Plazo ABIERTO…)")
     open_for_applications: bool | None = Field(default=None, description="Whether applications can be made; None means the source does not say")
     open_ended: bool | None = Field(default=None, description="BDNS abierto: the call has no closing date; None outside BDNS")
     registered_date: date | None = Field(default=None, description="Registration date at the source")

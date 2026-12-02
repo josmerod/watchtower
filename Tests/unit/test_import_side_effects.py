@@ -95,7 +95,7 @@ import src.utils.logging
 logger = src.utils.logging.get_logger("import-side-effects")
 report("imported")
 
-if scenario == "write":
+if scenario in ("write", "dashboard"):
     logger.warning("one record")
     source = Path.cwd() / "source.json"
     source.write_text('{"copied": true}', encoding="utf-8")
@@ -175,21 +175,27 @@ def test_importing_leaves_no_data_and_no_logs(tmp_path: Path):
 
 
 def test_dashboard_app_import(tmp_path: Path):
-    """The dashboard app imports without creating ``data/``; ``logs/`` holds one file, the one its own records need.
+    """Importing the dashboard app creates nothing, writes no record and prints nothing (T-322).
 
-    Importing ``src.web.dashboard.app`` logs: ``videos_tab`` loads the video data at module level, ``shortcuts_tab``
-    builds its two repositories, and ``changelog_modal`` looks for ``changelog.json``; ten records in all, the
-    first of which opens ``logs/watchtower.log``. That is a write, and the folder appearing with a write is what
-    T-207 asks for: the test pins exactly this, so that an import that starts leaving anything else is caught.
+    Until T-322 the import left ten records in an empty root: the layout, built at import, read the shortcuts of
+    the palette and ``changelog.json``; ``videos_tab`` and ``courses_tab`` loaded their data; and Notifications
+    logged its own registration. The palette and the changelog are read with each page now, the two tabs load
+    on their first render, and ``logs/`` appears with the first record of the first request — which is the T-207
+    rule: the folder comes with a write. The test pins both ends, so that an import that starts leaving anything
+    is caught.
     """
     before = _checkout_state()
 
-    reports, _during_import, _after_import, _stderr = _run(tmp_path, "dashboard", ["src.web.dashboard.app"])
+    reports, during_import, _after_import, _stderr = _run(tmp_path, "dashboard", ["src.web.dashboard.app"])
 
-    listing = reports[0]["listing"]
-    assert "data" not in listing, f"importing the dashboard app created data/: {listing}"
-    assert listing == ["cwd", "logs", "logs/watchtower.log"], listing
-    assert (tmp_path / "root" / "logs" / "watchtower.log").stat().st_size > 0, "an empty log file means the handler opened it before any record"
+    by_stage = {report["stage"]: report for report in reports}
+    listing = by_stage["imported"]["listing"]
+    assert listing == ["cwd"], f"importing the dashboard app created: {listing}"
+    assert during_import == "", f"importing printed to stdout:\n{during_import}"
+
+    written = by_stage["written"]["listing"]
+    assert written == ["cwd", "cwd/source.json", "data", "data/probe", "data/probe/copied.json", "logs", "logs/watchtower.log"], written
+    assert "one record" in (tmp_path / "root" / "logs" / "watchtower.log").read_text(encoding="utf-8")
 
     assert _checkout_state() == before, "the checkout's data/ or logs/ changed"
 
@@ -305,12 +311,12 @@ def _module_level_statements(body: list[ast.stmt]):
 def test_no_module_of_src_writes_at_import():
     """Nothing under ``src/`` makes a folder, writes a file or opens a log file while it is imported.
 
-    The subprocesses above import a sample; this reads every module. ``src/miners/udemy-universal`` is left out: it
-    is a project of its own, run as scripts, that nothing of ``src`` imports.
+    The subprocesses above import a sample; this reads every module. The bundled miner is read like the rest since
+    T-322: its ``logger.py`` used to make ``logs/`` and open its two files at import, and nothing else writes there.
     """
     offenders = []
     for path in sorted((CHECKOUT / "src").rglob("*.py")):
-        if "udemy-universal" in path.parts or "__pycache__" in path.parts:
+        if "__pycache__" in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for statement in _module_level_statements(tree.body):

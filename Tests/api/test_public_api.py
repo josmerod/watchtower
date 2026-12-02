@@ -278,6 +278,7 @@ def test_security_kev_missing(data_dir: Path):
 # GET /api/v1/valencia/events (T-084)
 # ---------------------------------------------------------------------------
 
+
 def _valencia_payload() -> dict:
     """Valencia events with dates relative to now — hardcoded dates rot (this is the second time)."""
 
@@ -470,6 +471,20 @@ def test_spanish_aid_records_all(data_dir: Path):
     assert body["items"][2]["source"] == "labora"
     assert body["attribution"] == BDNS_ATTRIBUTION and body["legal_notice"] == BDNS_LEGAL_NOTICE_URL
     assert body["generated_at"] is not None
+
+
+def test_spanish_aid_records_serve_an_upcoming_call_as_stored_and_never_as_open(data_dir: Path):
+    """A call whose application period has not started is «Próxima»: served as stored, and left out by open_only (T-305)."""
+    _write(
+        data_dir,
+        f"{AID_DIR}/bdns_convocatorias_latest.json",
+        _envelope(_aid("Fomento GVA", published="2026-11-30", status="Próxima", open_for_applications=False, opening_date="2027-01-19", deadline_date="2027-02-09", bdns_id="945700")),
+    )
+
+    (item,) = client.get("/api/v1/spanish-aid/records").json()["items"]
+    assert item["status"] == "Próxima" and item["open_for_applications"] is False
+    assert item["opening_date"] == "2027-01-19" and item["deadline_date"] == "2027-02-09"
+    assert _titles(open_only="true") == []
 
 
 def test_spanish_aid_records_filters(data_dir: Path):

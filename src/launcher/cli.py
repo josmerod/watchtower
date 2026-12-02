@@ -275,9 +275,10 @@ Examples:
   python src/launcher/cli.py status
 
 Environment variables:
-  WATCHTOWER_ETL_INTERVAL, WATCHTOWER_DASHBOARD_PORT, WATCHTOWER_LOG_LEVEL and
-  WATCHTOWER_HOT_RELOAD reach the launcher as set; an explicit flag wins over
-  them. See docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md.
+  WATCHTOWER_ETL_INTERVAL, WATCHTOWER_DASHBOARD_PORT, WATCHTOWER_LOG_LEVEL,
+  WATCHTOWER_HOT_RELOAD and WATCHTOWER_NETWORK_CHECK reach the launcher as
+  set; an explicit flag wins over them. See
+  docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md.
             """,
         )
 

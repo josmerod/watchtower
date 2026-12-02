@@ -157,9 +157,9 @@ class TestFetchGvaCalls:
         assert first["currency"] == "EUR"
         assert first["summary"] == "Fomento del Empleo"
         assert first["open_ended"] is False
-        # An ordinary call: open inside its application period (2027-01-19 → 2027-02-09), not before it.
+        # An ordinary call: open inside its application period (2027-01-19 → 2027-02-09), not before it — «Próxima», not «Cerrada» (T-305).
         assert first["open_for_applications"] is False
-        assert first["status"] == "Cerrada"
+        assert first["status"] == "Próxima"
 
     def test_a_call_is_open_inside_its_application_period(self, etl, tree, page, detail):
         with _bdns(etl, tree, page, detail), _on("2027-02-01"):
@@ -201,7 +201,11 @@ class TestFetchGvaCalls:
 
     def test_reads_the_next_page_only_while_the_last_one_was_full(self, etl, tree, page):
         item = page["content"][0]
-        with patch.object(etl, "get_json", return_value=tree), patch.object(_portal_base, "bdns_calls_page", side_effect=[[item] * 50, [item, item]]) as calls, patch.object(_portal_base, "bdns_call_detail", return_value={}) as details:
+        with (
+            patch.object(etl, "get_json", return_value=tree),
+            patch.object(_portal_base, "bdns_calls_page", side_effect=[[item] * 50, [item, item]]) as calls,
+            patch.object(_portal_base, "bdns_call_detail", return_value={}) as details,
+        ):
             records = fetch_gva_calls(etl)
 
         assert [call.kwargs["page"] for call in calls.call_args_list] == [0, 1]
@@ -256,7 +260,14 @@ class TestRun:
         assert etl.latest_file == Path(get_settings().project_root) / LATEST_FILE
         payload = json.loads(etl.latest_file.read_text(encoding="utf-8"))
         metadata = payload["metadata"]
-        assert {key: metadata[key] for key in metadata if key != "generated_at"} == {"component": "spanish_public_aid_gva_convocatorias", "portal": "gva-convocatorias", "territory": "comunidad_valenciana", "source_name": GVA_SOURCE_NAME, "counts": {"convocatoria": len(page["content"]), "concesion": 0}, "attribution": BDNS_ATTRIBUTION}
+        assert {key: metadata[key] for key in metadata if key != "generated_at"} == {
+            "component": "spanish_public_aid_gva_convocatorias",
+            "portal": "gva-convocatorias",
+            "territory": "comunidad_valenciana",
+            "source_name": GVA_SOURCE_NAME,
+            "counts": {"convocatoria": len(page["content"]), "concesion": 0},
+            "attribution": BDNS_ATTRIBUTION,
+        }
         first = next(item for item in payload["items"] if item["bdns_id"] == "945629")
         assert first["deadline_date"] == "2027-02-09"
         assert first["amount"] == 16000000.0
@@ -329,7 +340,8 @@ class TestConsumers:
         flat = _texts(tab.build_aids_table(tab.sort_records(shown), today=date(2026, 12, 1)))
         assert any(text.startswith("RESOLUCIÓN de 30 de noviembre de 2026, de la dirección general de LABORA") for text in flat)
         assert "DIRECCIÓN GENERAL DE EMPLEO Y FORMACIÓN" in flat and "ES52 - COMUNIDAD VALENCIANA" in flat
-        assert "Fin de plazo 09/02/2027 · quedan 70 días" in flat and "Registro 30/11/2026" in flat
+        assert "Próxima" in flat and "Abre el 19/01/2027 · en 49 días" in flat  # the period has not started: upcoming, not closed (T-305)
+        assert "Fin de plazo 09/02/2027" in flat and "Registro 30/11/2026" in flat
         assert "16.000.000 €" in flat
         assert flat.count(GVA_SOURCE_NAME) == 8 and flat.count("BDNS 945629") == 1
         assert flat.count("Comunitat Valenciana") == 8 and flat.count("Convocatoria") == 8
