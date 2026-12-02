@@ -538,11 +538,14 @@ def register_notifications_callbacks(app):
 
     @app.callback(
         Output("rule-modal", "is_open"),
-        [Input("create-rule-btn", "n_clicks")],
+        [Input("create-rule-btn", "n_clicks"), Input("rule-modal-cancel", "n_clicks"), Input("rule-modal-save", "n_clicks")],
         prevent_initial_call=True,
     )
-    def toggle_rule_modal(create_clicks):
-        """Toggle rule modal visibility."""
+    def toggle_rule_modal(create_clicks, cancel_clicks, save_clicks):
+        """Open the rule modal from its button, and close it from «Cancelar» and «Guardar regla» (T-340).
+
+        Neither button closed it before: the message of a save is under the list of rules, behind the modal.
+        """
         ctx = callback_context
         if not ctx.triggered:
             return False

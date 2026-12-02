@@ -541,6 +541,18 @@ class TestSpanishCopy:
         assert callback["prevent_initial_call"] is True
         assert list(_json_texts(_post(app, "rule-modal-body", "children", {"rule-modal": ("is_open", False)}))) == [""]  # a modal that closes empties its body
 
+    def test_the_modal_closes_from_its_buttons(self) -> None:
+        """T-340: neither «Cancelar» nor «Guardar regla» closed the modal; only Escape and the backdrop did."""
+        app = _app()
+
+        def ask(changed: str) -> bool:
+            inputs = {name: ("n_clicks", None) for name in ("create-rule-btn", "rule-modal-cancel", "rule-modal-save") if name != changed}
+            return _post(app, "rule-modal", "is_open", {changed: ("n_clicks", 1), **inputs})
+
+        assert ask("create-rule-btn") is True
+        assert ask("rule-modal-cancel") is False
+        assert ask("rule-modal-save") is False
+
     def test_the_list_the_tab_fills(self, isolated_data_root: Path) -> None:
         for rule in self.RULES:
             rules_store.upsert_rule(rule)
