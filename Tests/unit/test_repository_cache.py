@@ -219,3 +219,18 @@ def test_the_custom_shortcuts_are_optional_and_the_catalog_is_not(tmp_path, capl
         assert not_saved_yet.get() == {}
     assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
     assert shortcuts_tab.predefined_shortcuts_repo.get(), "the predefined catalog is a tracked file and must load"
+
+
+def test_the_catalog_is_code_and_ships_with_it() -> None:
+    """The catalog lives under config/, which the deploy ships; under data/ it never reached production (T-337).
+
+    A deploy does not write the data volume, and in the container the volume hides ``/app/data`` of the image: the
+    tracked file stayed at its copy of 2025-11 in production while the repository gained twenty shortcuts.
+    """
+    from deployment import deploy
+    from src.web.dashboard.components import shortcuts_tab
+
+    path = shortcuts_tab.predefined_shortcuts_repo.data_path.resolve()
+    assert path.parts[-2:] == ("config", "predefined_shortcuts.json")
+    assert "config" in deploy.INCLUDE_PATHS and "data" not in deploy.INCLUDE_PATHS
+    assert "Valencia Tech" in shortcuts_tab.predefined_shortcuts_repo.get(), "a category of 2026-04, one of those production lacked"

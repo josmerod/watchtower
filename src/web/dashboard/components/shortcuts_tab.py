@@ -1,8 +1,8 @@
 """Shortcuts tab — personal bookmark launcher with full CRUD.
 
-Reads ``data/shortcuts/predefined_shortcuts.json`` (read-only catalog) and
-``data/shortcuts/custom_shortcuts.json`` (user-created, persisted from the
-UI). Adding, editing (as a custom copy for predefined items) and deleting
+Reads ``config/predefined_shortcuts.json`` (read-only catalog, a tracked file that ships with the code: it lived
+under ``data/`` until T-337, where a deploy could not update it) and ``data/shortcuts/custom_shortcuts.json``
+(user-created, persisted from the UI). Adding, editing (as a custom copy for predefined items) and deleting
 custom shortcuts happens without restarting the server.
 """
 
@@ -20,7 +20,7 @@ from dash import ALL, Input, Output, State, dcc, html
 from src.repositories import BaseRepository
 
 # Import shared utilities
-from src.web.dashboard.utils import get_data_path, only_inserted
+from src.web.dashboard.utils import get_config_path, get_data_path, only_inserted
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +63,8 @@ class ShortcutsRepository(BaseRepository[dict[str, Any]]):
         return {}
 
 
-# Create singleton instances for each source
-predefined_shortcuts_repo = ShortcutsRepository(get_data_path("shortcuts", "predefined_shortcuts.json"))
+# Create singleton instances for each source. The catalog is code, not data: it ships with the image (T-337).
+predefined_shortcuts_repo = ShortcutsRepository(get_config_path("predefined_shortcuts.json"))
 custom_shortcuts_repo = ShortcutsRepository(str(CUSTOM_SHORTCUTS_PATH), optional=True)
 
 

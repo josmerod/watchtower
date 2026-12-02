@@ -38,6 +38,22 @@ def get_data_path(*path_parts):
     return os.path.join(get_project_root(), "data", *path_parts)
 
 
+def get_config_path(*path_parts):
+    """Get a path within the config directory, for a file that ships with the code.
+
+    A deploy never writes the data volume, and in the container that volume hides ``/app/data`` of the image: a
+    tracked file under ``data/`` never reaches production that way (T-337). A file every installation reads the
+    same, like the catalog of the shortcuts, lives under ``config/`` and ships with the image.
+
+    Args:
+        *path_parts: Path components to join (e.g., 'predefined_shortcuts.json')
+
+    Returns:
+        str: Absolute path to the config file
+    """
+    return os.path.join(get_project_root(), "config", *path_parts)
+
+
 def file_exists(filepath):
     """Check if a file exists and is a file (not a directory)."""
     return os.path.isfile(filepath)
