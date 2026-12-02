@@ -1,12 +1,15 @@
 """What every test in the suite shares."""
 
+import asyncio
 import atexit
 import logging
 import os
 import shutil
 import tempfile
-from collections.abc import Iterator, MutableMapping
+from collections.abc import Coroutine, Iterator, MutableMapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, TypeVar
 
 import pytest
 
@@ -79,6 +82,26 @@ def drop_repo_env(environ: MutableMapping[str, str]) -> None:
     """Remove the repository-scoped git variables from ``environ``."""
     for name in REPO_ENV:
         environ.pop(name, None)
+
+
+# --- The one way the suite runs a coroutine (T-321) ---
+_T = TypeVar("_T")
+_ASYNCIO_RUN = asyncio.run  # taken once: a test may replace asyncio.run with the helper below
+
+
+def run_coroutine(coroutine: Coroutine[Any, Any, _T]) -> _T:
+    """Run a coroutine to completion in a thread of its own, as ``asyncio.run`` would in a plain session.
+
+    The browser specs (Tests/e2e) keep Playwright's sync client started for the whole session, and between its two
+    sync calls the "running loop" marker of asyncio stays set in pytest's thread: from then on ``asyncio.run()``
+    there fails with "cannot be called from a running event loop". The marker alone could be cleared, but a plain
+    ``asyncio.run()`` in that thread while the client is alive breaks it: the next launch fails with TargetClosedError
+    and the session ends in "I/O operation on closed pipe" (probed). So the loop runs in a fresh thread; and the real
+    ``asyncio.run`` is taken once, above, because a test that replaces ``asyncio.run`` with this helper would else
+    make it call itself.
+    """
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(_ASYNCIO_RUN, coroutine).result()
 
 
 def _logs_elsewhere() -> None:

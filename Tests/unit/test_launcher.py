@@ -16,13 +16,13 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
 import pytest
 
+from Tests.conftest import run_coroutine
 from src.launcher import health_monitor
 from src.launcher import main as launcher
 
@@ -167,20 +167,6 @@ def batches_of(scripts: list[str], size: int) -> list[list[str]]:
     return [scripts[start : start + size] for start in range(0, len(scripts), size)]
 
 
-_ASYNCIO_RUN = asyncio.run  # taken once: the mode test below replaces asyncio.run with this helper
-
-
-def run(coro):
-    """Run a launcher coroutine to completion in a thread of its own.
-
-    The browser tests (Tests/e2e) keep Playwright's sync client started for the whole session, which leaves asyncio's
-    "running loop" marker set in pytest's thread: asyncio.run() refuses to start there from then on. The real
-    asyncio.run is taken once, above: looked up by name, the helper would call itself once the mode test has replaced it.
-    """
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(_ASYNCIO_RUN, coro).result()
-
-
 def no_main_loop_error(caplog: pytest.LogCaptureFixture) -> None:
     assert "Error in main loop" not in caplog.text, caplog.text
 
@@ -264,7 +250,7 @@ def test_a_cycle_starts_every_script_from_the_root_five_at_a_time(fake_root: Pat
     write_orchestrator(fake_root, TEN_SCRIPTS)
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
-    run(scheduler.start_all_processes())
+    run_coroutine(scheduler.start_all_processes())
 
     assert recorder.started() == TEN_SCRIPTS
     assert [start["cmd"] for start in recorder.starts] == [[sys.executable, "-m", "uv", "run", "python", script] for script in TEN_SCRIPTS]
@@ -287,7 +273,7 @@ def test_a_script_that_fails_is_restarted_up_to_three_times(fake_root: Path, mon
     recorder = use_recorder(monkeypatch, fails_only(failing))
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
-    run(scheduler.start_all_processes())
+    run_coroutine(scheduler.start_all_processes())
 
     assert recorder.started(failing) == [failing] * 4
     assert [script for script in recorder.started() if script != failing] == [script for script in TEN_SCRIPTS if script != failing]
@@ -304,7 +290,7 @@ def test_a_script_that_recovers_is_restarted_only_until_it_ends_well(fake_root: 
     recorder = use_recorder(monkeypatch, flaky)
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
-    run(scheduler.start_all_processes())
+    run_coroutine(scheduler.start_all_processes())
 
     assert recorder.started(TEN_SCRIPTS[5]) == [TEN_SCRIPTS[5]] * 3
     assert len(recorder.starts) == len(TEN_SCRIPTS) + 2
@@ -316,8 +302,8 @@ def test_a_script_that_ends_well_is_never_restarted(fake_root: Path, recorder: R
     write_orchestrator(fake_root, TEN_SCRIPTS)
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
-    run(scheduler.start_all_processes())
-    run(scheduler.restart_failed())
+    run_coroutine(scheduler.start_all_processes())
+    run_coroutine(scheduler.restart_failed())
     assert recorder.started() == TEN_SCRIPTS
     assert scheduler.failed() == []
 
@@ -326,14 +312,14 @@ def test_a_missing_or_broken_orchestrator_starts_nothing_and_says_why(fake_root:
     """No orchestrator file, or a broken one: one error line, no start, no exception out of the cycle."""
     scheduler = launcher.ETLScheduler({})
     with caplog.at_level(logging.ERROR, logger="ETLScheduler"):
-        assert run(scheduler.start_all_processes()) == {}
+        assert run_coroutine(scheduler.start_all_processes()) == {}
     assert recorder.starts == []
     assert any("run_all_etl_orchestrator" in record.getMessage() for record in caplog.records), caplog.text
 
     (fake_root / ORCHESTRATOR.name).write_text("ETL_SCRIPTS = [", encoding="utf-8")  # a syntax error
     caplog.clear()
     with caplog.at_level(logging.ERROR, logger="ETLScheduler"):
-        assert run(scheduler.start_all_processes()) == {}
+        assert run_coroutine(scheduler.start_all_processes()) == {}
     assert recorder.starts == []
     assert "SyntaxError" in caplog.text
 
@@ -345,7 +331,7 @@ def test_a_script_that_is_gone_is_skipped_not_started(fake_root: Path, recorder:
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
     with caplog.at_level(logging.WARNING, logger="ETLScheduler"):
-        started = run(scheduler.start_all_processes())
+        started = run_coroutine(scheduler.start_all_processes())
     assert recorder.started() == [TEN_SCRIPTS[0], TEN_SCRIPTS[2]]
     assert len(started["batch 1"]) == 2
     assert "script_1.py" in caplog.text
@@ -369,7 +355,7 @@ def test_a_script_that_hangs_is_stopped_and_not_restarted(fake_root: Path, monke
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
     scheduler.script_timeout = 60
-    run(scheduler.start_all_processes())
+    run_coroutine(scheduler.start_all_processes())
 
     assert recorder.children[0].stopped
     assert recorder.started() == TEN_SCRIPTS[:2]  # stopped, not restarted
@@ -408,7 +394,7 @@ def test_logs_go_under_the_repository_root(fake_root: Path, recorder: Recorder):
     assert scheduler.log_file(TEN_SCRIPTS[0]) == fake_root / "logs" / "launcher" / "script_0.log"
 
     # The dashboard's output goes to a file too, not to a pipe nobody reads.
-    dashboard = run(launcher_object.start_dashboard())
+    dashboard = run_coroutine(launcher_object.start_dashboard())
     assert recorder.starts[-1]["cmd"] == [sys.executable, "-m", "uv", "run", "python", "run_watchtower_dashboard.py"]
     assert recorder.starts[-1]["cwd"] == str(fake_root)
     assert Path(recorder.starts[-1]["stdout"].name) == fake_root / "logs" / "launcher" / "dashboard.log"
@@ -423,7 +409,7 @@ def test_a_stopped_launcher_terminates_what_is_still_running(fake_root: Path, mo
     info = scheduler._start_etl_process(TEN_SCRIPTS[0])
     assert info is not None and info.is_alive()
 
-    run(scheduler.shutdown())
+    run_coroutine(scheduler.shutdown())
 
     assert recorder.children[0].stopped
     assert scheduler.etl_processes == {}
@@ -478,7 +464,7 @@ def test_one_cycle_at_start_then_one_per_interval_from_the_end(fake_root: Path, 
     monkeypatch.setattr(launcher, "HealthMonitor", FakeMonitor)
 
     launcher_object = launcher.WatchtowerLauncher(launcher.ExecutionMode.ETL_ONLY)
-    run(launcher_object.run())
+    run_coroutine(launcher_object.run())
 
     no_main_loop_error(caplog)
     assert cycle_ends == [start, start + interval]
@@ -502,7 +488,7 @@ def test_an_explicit_mode_wins_over_the_environment(monkeypatch: pytest.MonkeyPa
         async def run(self):
             return None
 
-    monkeypatch.setattr(asyncio, "run", run)  # main() runs its loop through the same thread
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # main() runs its loop through the same helper, in a thread
     monkeypatch.setattr(launcher, "WatchtowerLauncher", FakeLauncher)
     monkeypatch.setenv("WATCHTOWER_MODE", "production")
 
@@ -535,11 +521,11 @@ def test_finished_scripts_are_healthy_and_recovery_starts_nothing(fake_root: Pat
     write_orchestrator(fake_root, TEN_SCRIPTS)
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
-    run(scheduler.start_all_processes())
+    run_coroutine(scheduler.start_all_processes())
     monitor = health_monitor.HealthMonitor({"dashboard_port": 7780})
 
-    assert run(monitor.check_etl_processes_health(scheduler)) == (True, 0, len(TEN_SCRIPTS))
-    run(monitor.trigger_recovery_actions(health_monitor.HealthMetrics(etl_processes_healthy=False), scheduler))
+    assert run_coroutine(monitor.check_etl_processes_health(scheduler)) == (True, 0, len(TEN_SCRIPTS))
+    run_coroutine(monitor.trigger_recovery_actions(health_monitor.HealthMetrics(etl_processes_healthy=False), scheduler))
     assert recorder.started() == TEN_SCRIPTS
 
 
@@ -554,14 +540,14 @@ def test_recovery_restarts_only_a_script_that_died_with_an_error(fake_root: Path
 
     scheduler.etl_processes[dying].process.code = 1  # it dies while nothing is watching
     assert scheduler.failed() == [dying]
-    run(scheduler.restart_failed())
+    run_coroutine(scheduler.restart_failed())
     assert recorder.started() == [dying, living, dying]
     assert scheduler.failed() == []  # the new run is alive
 
     scheduler.etl_processes[dying].process.code = 1  # the new run dies too: restarted again
     scheduler.etl_processes[living].process.code = 0  # one that finished well is not
     assert scheduler.failed() == [dying]
-    run(scheduler.restart_failed())
+    run_coroutine(scheduler.restart_failed())
     assert recorder.started() == [dying, living, dying, dying]
     assert scheduler.failed() == []
 
@@ -585,7 +571,7 @@ def test_disk_cleanup_removes_old_logs_and_never_data(fake_root: Path):
         path.write_text("x", encoding="utf-8")
 
     monitor = health_monitor.HealthMonitor({"dashboard_port": 7780})
-    run(monitor.trigger_recovery_actions(health_monitor.HealthMetrics(disk_usage_percent=97.0)))
+    run_coroutine(monitor.trigger_recovery_actions(health_monitor.HealthMetrics(disk_usage_percent=97.0)))
 
     assert not (logs / "old.log").exists()
     assert all(path.exists() for path in old[1:]), "the cleanup touched data/"
@@ -620,11 +606,11 @@ def test_a_mode_without_a_dashboard_has_nothing_to_check_there(fake_root: Path, 
     monkeypatch.setattr(health_monitor, "socket", SimpleNamespace(AF_INET=socket.AF_INET, SOCK_STREAM=socket.SOCK_STREAM, socket=RefusedSocket))
 
     without = health_monitor.HealthMonitor({"dashboard_port": 7780, "dashboard": False})
-    assert run(without.check_dashboard_health()) is True
-    assert run(without.check_data_integrity()) is True  # no data/ yet: nothing to be corrupt
+    assert run_coroutine(without.check_dashboard_health()) is True
+    assert run_coroutine(without.check_data_integrity()) is True  # no data/ yet: nothing to be corrupt
 
     with_dashboard = health_monitor.HealthMonitor({"dashboard_port": 7780, "dashboard": True})
-    assert run(with_dashboard.check_dashboard_health()) is False  # nothing answers on the port: a real finding
+    assert run_coroutine(with_dashboard.check_dashboard_health()) is False  # nothing answers on the port: a real finding
 
     # A record that says the dashboard is down is unhealthy only for a launcher that has one.
     record = health_monitor.HealthMetrics(etl_processes_healthy=True, system_resources_ok=True, data_integrity_ok=True)
@@ -655,12 +641,12 @@ def test_the_network_is_probed_only_when_asked(fake_root: Path, monkeypatch: pyt
     monkeypatch.setattr(health_monitor, "socket", SimpleNamespace(gethostbyname=resolve))
     monkeypatch.setattr(health_monitor, "requests", SimpleNamespace(get=fetch))
 
-    assert run(health_monitor.HealthMonitor({"dashboard_port": 7780}).check_network_connectivity()) is True
-    assert run(health_monitor.HealthMonitor({"dashboard_port": 7780, "network_check": False}).check_network_connectivity()) is True
+    assert run_coroutine(health_monitor.HealthMonitor({"dashboard_port": 7780}).check_network_connectivity()) is True
+    assert run_coroutine(health_monitor.HealthMonitor({"dashboard_port": 7780, "network_check": False}).check_network_connectivity()) is True
     assert asked == []
 
     probing = health_monitor.HealthMonitor({"dashboard_port": 7780, "network_check": True})
-    assert run(probing.check_network_connectivity()) is True
+    assert run_coroutine(probing.check_network_connectivity()) is True
     assert asked == ["resolve google.com", "fetch https://httpbin.org/get"]
 
     # The launcher reads the variable the same way as its others: off unless it says "true".
