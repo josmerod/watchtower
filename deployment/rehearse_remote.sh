@@ -227,6 +227,29 @@ else
     fail "nltk would refuse to download its data in this image (arxiv_etl fails at construction)"
 fi
 
+echo "== the NLTK data baked into the image (T-301: the arXiv ETL must not ask the index at run time) =="
+if docker exec -i -w /app "$ETL_NAME" python - <<'PY'
+# baked gate: the three packages NLTK_RESOURCES of src/utils/nlp_classifier.py names, found where nltk.data looks
+import os
+import sys
+
+import nltk
+
+missing = []
+for path in ("corpora/stopwords", "tokenizers/punkt_tab", "taggers/averaged_perceptron_tagger_eng"):
+    try:
+        nltk.data.find(path)
+    except LookupError:
+        missing.append(path)
+print(f"ok: NLTK {nltk.__version__} data found by nltk.data.find; missing: {missing or 'none'}; NLTK_DATA={os.environ.get('NLTK_DATA')}")
+sys.exit(1 if missing else 0)
+PY
+then
+    :
+else
+    fail "the image does not bake the NLTK data the arXiv ETL tokenizes with"
+fi
+
 echo "== three real ETLs in the candidate image =="
 echo "(a plain module, a BaseETL, one that drives Playwright; empty throwaway data directory)"
 for script in "${ETLS[@]}"; do

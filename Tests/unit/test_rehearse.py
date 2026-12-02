@@ -54,6 +54,7 @@ case "$1" in
             *"import gate:"*) code=${GATE_EXIT:-0} ;;
             *"ok: chromium"*) code=${CHROMIUM_EXIT:-0} ;;
             *"from nltk import pathsec"*) code=${NLTK_EXIT:-0} ;;
+            *"baked gate:"*) code=${NLTK_DATA_EXIT:-0} ;;
         esac
         case "$*" in *"python src/etl/"*) code=${ETL_EXIT:-0} ;; esac
         case "$*" in
@@ -403,11 +404,12 @@ def test_server_script_a_failed_build_stops_before_any_container_runs(tmp_path: 
         ({"GATE_EXIT": "1"}, "modules of src do not import in the candidate (see the lines above)"),
         ({"CHROMIUM_EXIT": "1"}, "the image's Chromium does not launch or render"),
         ({"NLTK_EXIT": "1"}, "nltk would refuse to download its data in this image (arxiv_etl fails at construction)"),
+        ({"NLTK_DATA_EXIT": "1"}, "the image does not bake the NLTK data the arXiv ETL tokenizes with"),
         ({"DEV_IN_IMAGE": "1"}, "the dev group is in the image (2 distributions)"),  # pytest and ruff; playwright is not a dev tool
         ({"CARRIES": "1"}, "the image carries what the container cannot use: /app/Tests"),
         ({"ETL_EXIT": "1"}, "src/etl/benchmarks/openrouter_models_etl.py exited 1; src/etl/courses/udemy_spreadsheet_etl.py exited 1; src/etl/benchmarks/livebench_etl.py exited 1"),
     ],
-    ids=["import-gate", "chromium", "nltk", "dev-group", "carries", "etl"],
+    ids=["import-gate", "chromium", "nltk", "nltk-data", "dev-group", "carries", "etl"],
 )
 def test_server_script_a_failing_gate_fails_the_rehearsal_and_still_cleans_up(tmp_path: Path, switches: dict[str, str], reason: str):
     code, out, calls = _run_rehearsal(tmp_path, **switches)

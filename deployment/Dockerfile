@@ -53,6 +53,15 @@ RUN uv sync --frozen --no-install-project --no-dev --no-cache
 RUN .venv/bin/playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
+# The NLTK data the arXiv ETL tokenizes with, baked in (T-301): at run time the
+# container has no reason to reach NLTK's index, and until now every run of the
+# ETL asked it for resources its own check never found. The names are the ones
+# NLTK_RESOURCES of src/utils/nlp_classifier.py lists; a test keeps the two
+# equal. NLTK_DATA names the folder, so nltk.data.find looks there first. A
+# resource the index does not serve fails the build: the image is not shipped
+# with the ETL about to fail on it.
+ENV NLTK_DATA=/usr/local/nltk_data
+RUN .venv/bin/python -c "import nltk; missing = [name for name in ('stopwords', 'punkt_tab', 'averaged_perceptron_tagger_eng') if not nltk.download(name, quiet=True)]; raise SystemExit(f'NLTK did not serve {missing}')"
 
 # Copy the rest of the application
 COPY . .
