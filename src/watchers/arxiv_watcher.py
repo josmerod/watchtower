@@ -8,6 +8,7 @@ It extracts paper metadata and saves information about new or updated papers.
 import json
 import os
 import time
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -166,9 +167,7 @@ class ArxivWatcher(BaseWatcher):
         self.last_check_skipped = None
 
         try:
-            from datetime import datetime as _dt
-
-            now = _dt.now().isoformat()
+            now = datetime.now(UTC).isoformat()
             if not old_papers:
                 self.logger.info(f"First check for {self.name}, {len(current_papers)} papers")
                 self._save_papers(current_papers, "latest_papers")

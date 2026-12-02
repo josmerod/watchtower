@@ -8,13 +8,13 @@ real ``data/`` tree is never touched.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from src.services.watcher_events import _format_relative, build_daily_summary
+from src.services.watcher_events import _format_relative, _timestamp_from_filename, build_daily_summary
 
 NOW = datetime(2026, 9, 3, 12, 0, 0)
 
@@ -266,6 +266,39 @@ class TestMessageDerivation:
         summary = build_daily_summary(events_root=tmp_path, now=NOW)
         assert len(summary.groups[0].message) < 200
         assert "…" in summary.groups[0].message
+
+
+class TestOneClock:
+    """The name of an event file is read as UTC, as the watchers write it (T-334)."""
+
+    def test_the_filename_stamp_is_aware_utc(self) -> None:
+        stamp = _timestamp_from_filename("20261202163000_freshness_initial_alert.json")
+        assert stamp == datetime(2026, 12, 2, 16, 30, tzinfo=UTC)
+        assert _timestamp_from_filename("not_a_timestamp.json") is None
+
+    def test_a_naive_now_is_read_as_utc_and_the_clock_defaults_to_utc(self, tmp_path: Path) -> None:
+        """Watchers name events by UTC: a reader on a CET machine must not take them for an hour older."""
+        _write_event(tmp_path, "courses", datetime(2026, 9, 3, 9, 30, tzinfo=UTC))
+        aware_now = datetime(2026, 9, 3, 12, 0, tzinfo=UTC)
+
+        naive = build_daily_summary(events_root=tmp_path, now=NOW)
+        aware = build_daily_summary(events_root=tmp_path, now=aware_now)
+
+        assert naive.total == aware.total == 1
+        assert naive.groups[0].latest == aware.groups[0].latest == datetime(2026, 9, 3, 9, 30, tzinfo=UTC)
+        assert naive.groups[0].latest_relative == aware.groups[0].latest_relative == "hace 2 h"
+        assert aware.generated_at == aware_now
+
+    def test_the_default_clock_is_utc(self, tmp_path: Path, monkeypatch) -> None:
+        """Without a ``now``, the window is measured from the UTC clock: an event named a minute ago counts."""
+        just_now = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=1)
+        _write_event(tmp_path, "courses", just_now)
+
+        summary = build_daily_summary(events_root=tmp_path)
+
+        assert summary.total == 1
+        assert summary.groups[0].latest == just_now
+        assert summary.generated_at.tzinfo is not None
 
 
 class TestFormatRelative:

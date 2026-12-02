@@ -2,6 +2,7 @@
 Tests base watcher functionality and specialized watchers.
 """
 
+import json
 import os
 import tempfile
 import unittest
@@ -70,6 +71,48 @@ class TestBaseWatcher(unittest.TestCase):
         """Test state file path is set correctly."""
         expected_path = str(self.test_watcher.data_dir / "state.json")
         self.assertEqual(str(self.test_watcher.state_file), expected_path)
+
+    def test_the_state_and_the_events_carry_one_clock_utc(self):
+        """T-334: ``first_seen``, ``last_check`` and the events are aware UTC, whatever the local clock says.
+
+        Until 2026-12-02 the three were read from the local clock, naive, next to the aware UTC of the constructors.
+        """
+        from datetime import UTC, datetime, timedelta
+
+        # The folder helper is neutralized in setUp: the files need their folders under the temporary root.
+        self.test_watcher.events_dir.mkdir(parents=True, exist_ok=True)
+        utc_evening = datetime(2026, 12, 2, 23, 30, 0, tzinfo=UTC)
+
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return utc_evening
+
+        with patch.object(base_watcher, "datetime", Frozen):
+            frozen = self.test_watcher.__class__(name="frozen_watcher", url="https://example.com")  # its state starts under the frozen clock
+            self.test_watcher.fetch_page = lambda: "<html></html>"
+            self.test_watcher.check()
+            event = self.test_watcher._record_event("change_detected", "a", "b")
+
+        self.assertEqual(frozen.previous_state["first_seen"], "2026-12-02T23:30:00+00:00")
+        self.assertEqual(self.test_watcher.previous_state["last_check"], "2026-12-02T23:30:00+00:00")
+        written = json.loads(self.test_watcher.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(written["last_check"], "2026-12-02T23:30:00+00:00")
+        self.assertEqual(event["id"], "20261202233000_change_detected")
+        self.assertEqual(event["timestamp"], "2026-12-02T23:30:00+00:00")
+        self.assertTrue((self.test_watcher.events_dir / "20261202233000_change_detected.json").is_file())
+
+        # On the real clock the marks are aware UTC too: the same reading, with its offset, in the state file.
+        real = self.test_watcher.__class__(name="real_watcher", url="https://example.com")
+        real.events_dir.mkdir(parents=True, exist_ok=True)
+        before = datetime.now(UTC).replace(microsecond=0)
+        real.fetch_page = lambda: "<html></html>"
+        real.check()
+        written = json.loads(real.state_file.read_text(encoding="utf-8"))
+        for mark in (written["first_seen"], written["last_check"]):
+            parsed = datetime.fromisoformat(mark)
+            self.assertEqual(parsed.utcoffset(), timedelta(0))
+            self.assertTrue(before <= parsed)
 
 
 if __name__ == "__main__":

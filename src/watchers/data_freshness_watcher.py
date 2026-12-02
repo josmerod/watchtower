@@ -760,7 +760,7 @@ class DataFreshnessWatcher(BaseWatcher):
         new_state = {
             "last_check": summary["checked_at"],
             "statuses": {r["key"]: r["status"] for r in summary["sources"]},
-            "first_seen": self.previous_state.get("first_seen", datetime.now().isoformat()),
+            "first_seen": self.previous_state.get("first_seen", datetime.now(UTC).isoformat()),
         }
         self._save_state(new_state)
         # Advance in-memory state too — without this a second in-process check kept
