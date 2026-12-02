@@ -3,9 +3,31 @@
 Each test renders a tab's layout and asserts it returns a component without
 raising, plus a couple of expected ids/strings. This catches wiring regressions
 (dead ids, NameErrors, broken builders) that unit tests on helpers miss.
+
+The tabs render in a subprocess whose project root is an empty temporary folder
+(T-288). A tab builds its paths from the dashboard's ``get_project_root()`` when
+it is imported, and dozens of test modules import the tabs before this one, so a
+patch made here would come too late for them: in the session, the renders read
+``data/`` of the checkout — the developer's real one — and a fragment bound to
+data passed where the data was and skipped where it was not, as in CI. Every
+environment renders the empty state now; the cases whose fragments are bound to
+data skip everywhere, as they already did in CI, and what every environment
+asserts is that a tab renders without raising, its shell ids included.
 """
 
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
+
+CHECKOUT = Path(__file__).resolve().parents[2]
+MARK = "@@tab-render@@"
+TIMEOUT_SECONDS = 300
 
 RENDERERS = [
     # "Salud de fuentes" dots removed from News (user feedback 2026-08-27 → T-062);
@@ -40,34 +62,108 @@ RENDERERS = [
 ]
 
 
-def _render(module_name: str, function_name: str):
-    import importlib
-
-    module = importlib.import_module(f"src.web.dashboard.components.{module_name}")
-    renderer = getattr(module, function_name)
-    return renderer()
-
-
 # The empty states of the tabs still in English there; the games tab says «Faltan todos los archivos» since wave 7 (next tuple).
 EMPTY_STATE_MARKERS = ("No 4chan Data", "No videos", "wt-icon-video-off", "Could not load", "failed to load", "No data")
 # The same empty states in the tabs translated to Spanish (wave 7): 4chan says «Sin datos de 4chan».
 EMPTY_STATE_MARKERS_ES = ("No se pudo cargar", "No se pudieron cargar", "Faltan todos los archivos", "Sin datos de 4chan")
 
 
+# The code of the subprocess. Its arguments: the temporary root, the checkout, then the rows of RENDERERS as JSON.
+# Both project roots are pointed at the temporary root before any tab is imported, so the renders can neither read
+# nor write the checkout's data/, which in a developer's clone is the real one.
+CHILD = r'''
+import importlib
+import json
+import sys
+from pathlib import Path
+
+import dash_bootstrap_components as dbc
+
+root, checkout, rows = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), json.loads(sys.argv[3])
+assert Path.cwd().resolve().is_relative_to(root), Path.cwd()
+sys.path.insert(0, str(checkout))
+
+import src.utils.file_system as file_system
+
+file_system._global_fs_manager = file_system.FileSystemManager(project_root=root)
+file_system.get_project_root = lambda: str(root)
+
+import src.web.dashboard.utils as dashboard_utils
+
+dashboard_utils.get_project_root = lambda: str(root)
+
+
+def walk(node):
+    yield node
+    children = getattr(node, "children", None)
+    if children is None:
+        return
+    for child in children if isinstance(children, (list, tuple)) else [children]:
+        yield from walk(child)
+
+
+for module_name, function_name, fragments, empty_markers in rows:
+    report = {"module": module_name, "raised": None, "layout_is_none": False, "empty_state": False, "missing": list(fragments), "unnamed_bars": 0, "null_ids": []}
+    try:
+        renderer = getattr(importlib.import_module(f"src.web.dashboard.components.{module_name}"), function_name)
+        layout = renderer()
+        if layout is None:
+            report["layout_is_none"] = True
+        else:
+            rendered = str(layout)
+            report["empty_state"] = any(marker in rendered for marker in empty_markers)
+            report["missing"] = [fragment for fragment in fragments if fragment not in rendered]
+            named = [node for node in walk(layout) if getattr(node, "id", None) is not None]
+            report["unnamed_bars"] = sum(1 for node in named if isinstance(node, dbc.Tabs) and not node.id)
+            report["null_ids"] = [str(node.id) for node in named if str(node.id).endswith("-tab-null")]
+    except Exception as exc:
+        report["raised"] = f"{type(exc).__name__}: {exc}"
+    print("@@tab-render@@" + json.dumps(report, ensure_ascii=False), flush=True)
+'''
+
+
+def _render_all(root: Path) -> list[dict]:
+    """Render every row of RENDERERS in a subprocess: one report per row."""
+    (root / "cwd").mkdir(parents=True)
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("WATCHTOWER_")}
+    environment["WATCHTOWER_PROJECT_ROOT"] = str(root)
+    rows = [[module_name, function_name, fragments, list(EMPTY_STATE_MARKERS + EMPTY_STATE_MARKERS_ES)] for module_name, function_name, fragments in RENDERERS]
+    process = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", CHILD, str(root), str(CHECKOUT), json.dumps(rows, ensure_ascii=False)],
+        cwd=root / "cwd",
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=TIMEOUT_SECONDS,
+    )
+    reports = [json.loads(line[len(MARK) :]) for line in process.stdout.splitlines() if line.startswith(MARK)]
+    rendered = [report["module"] for report in reports]
+    assert rendered == [module_name for module_name, _, _ in RENDERERS], (
+        f"the subprocess rendered {rendered} and ended with {process.returncode}\nstdout:\n{process.stdout[-3000:]}\nstderr:\n{process.stderr[-3000:]}"
+    )
+    return reports
+
+
+@pytest.fixture(scope="module")
+def rendered(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
+    """Every tab rendered once, over an empty temporary root."""
+    return {report["module"]: report for report in _render_all(tmp_path_factory.mktemp("tab-render"))}
+
+
 @pytest.mark.parametrize("module_name,function_name,expected_fragments", RENDERERS, ids=[m for m, _, _ in RENDERERS])
-def test_tab_renders(module_name, function_name, expected_fragments):
+def test_tab_renders(module_name, function_name, expected_fragments, rendered):
     """Every tab renders without exploding and contains its key ids.
 
-    Fragment assertions are skipped for legitimate empty states (no local
-    data for that component) — rendering the empty state is itself the pass.
+    Fragment assertions are skipped for legitimate empty states (no data for that component in the isolated root) —
+    rendering the empty state is itself the pass.
     """
-    layout = _render(module_name, function_name)
-    assert layout is not None
-    rendered = str(layout)
-    if any(marker in rendered for marker in EMPTY_STATE_MARKERS + EMPTY_STATE_MARKERS_ES) and not any(f in rendered for f in expected_fragments):
-        pytest.skip("no local data for this component — empty state rendered")
-    for fragment in expected_fragments:
-        assert fragment in rendered, f"{module_name}.{function_name} missing '{fragment}'"
+    report = rendered[module_name]
+    assert report["raised"] is None, f"{module_name}.{function_name} raised {report['raised']}"
+    assert not report["layout_is_none"], f"{module_name}.{function_name} returned None"
+    if report["empty_state"] and report["missing"]:
+        pytest.skip("no data for this component in the isolated root — empty state rendered")
+    assert not report["missing"], f"{module_name}.{function_name} missing {report['missing']}"
 
 
 def test_every_registered_tab_has_a_render_row():
@@ -80,16 +176,7 @@ def test_every_registered_tab_has_a_render_row():
     assert sorted(wired - covered) == [], "add these tabs to RENDERERS"
 
 
-def _walk(node):
-    yield node
-    children = getattr(node, "children", None)
-    if children is None:
-        return
-    for child in children if isinstance(children, (list, tuple)) else [children]:
-        yield from _walk(child)
-
-
-def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null():
+def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null(rendered):
     """Every ``dbc.Tabs`` of every tab carries an id, and no id of a layout ends in ``-tab-null`` (T-209).
 
     What a layout holds is as far as this test sees. The ``react-aria…-tab-null`` ids are made in the browser, by
@@ -98,12 +185,9 @@ def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null():
     control (every bar is named) and would catch an id of that shape written by hand; the DOM is asserted where a
     browser renders it, in ``Tests/e2e/test_dashboard_shell_e2e.py``, after ``assets/js/tab_ids.js`` has run.
     """
-    import dash_bootstrap_components as dbc
-
-    for module_name, function_name, _ in RENDERERS:
-        named = [node for node in _walk(_render(module_name, function_name)) if getattr(node, "id", None) is not None]
-        assert all(bar.id for bar in named if isinstance(bar, dbc.Tabs)), f"{module_name}: a dbc.Tabs without id"
-        assert not [node.id for node in named if str(node.id).endswith("-tab-null")], module_name
+    for module_name, report in rendered.items():
+        assert report["unnamed_bars"] == 0, f"{module_name}: {report['unnamed_bars']} dbc.Tabs without id"
+        assert not report["null_ids"], f"{module_name}: {report['null_ids']}"
 
 
 def test_the_script_that_names_the_tab_links_is_served_and_watches_every_render():

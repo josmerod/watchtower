@@ -3,7 +3,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from src.utils import file_system
 from src.utils.file_system import (
     FileSystemManager,
     ensure_directories,
@@ -40,13 +42,17 @@ class TestFileSystemUtils(unittest.TestCase):
         self.assertEqual(dir_info.path, self.test_dir / new_dir_name)
 
     def test_ensure_directories_batch_creation(self):
-        """Test ensure_directories creates multiple directories."""
+        """Test ensure_directories creates multiple directories under the root of the global manager.
+
+        The module-level helper goes through the global manager, whose root is the checkout (T-288): until the test
+        replaced it, it left dir1/, dir2/ and dir3/ under the real project root.
+        """
         directories = ["dir1", "dir2", "dir3"]
 
-        ensure_directories(directories)
+        with mock.patch.object(file_system, "_global_fs_manager", FileSystemManager(self.test_dir)):
+            ensure_directories(directories)
 
-        # This function should not raise an error
-        self.assertTrue(True)
+        self.assertEqual(sorted(path.name for path in self.test_dir.iterdir()), directories)
 
     def test_get_absolute_path(self):
         """Test getting absolute path from relative path."""
