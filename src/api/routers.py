@@ -242,7 +242,11 @@ async def get_valencia_local(source: str | None = Query(None, description="Filte
 
 @router.get("/sources", response_model=dict)
 async def get_sources():
-    """Get available sources."""
+    """Get the available sources: for each endpoint, its source keys with the name the configuration gives each.
+
+    The names are data, served as the configuration holds them (ArXiv's are in English, the way ArXiv names
+    them); a client that wants them in another language translates them, as the dashboard tab does (T-295).
+    """
     return {
         "news": {k: v["name"] for k, v in NEWS_SOURCES_CONFIG.items()},
         "knowledge_garden": {k: v["name"] for k, v in KNOWLEDGE_SOURCES_CONFIG.items()},
