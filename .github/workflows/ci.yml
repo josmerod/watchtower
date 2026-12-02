@@ -33,10 +33,31 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      - name: Cache the Playwright browsers
+        # Their CDN answers in 47 s or in more than 25 minutes (T-332): with the cache the
+        # download happens once per lock, not once per run. Any change to uv.lock misses the
+        # key; restore-keys then gives back the previous browsers and the installer fetches
+        # only what the new version needs.
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: playwright-${{ runner.os }}-
+
       - name: Install Playwright browsers
         # The three engines: Tests/e2e/test_browser_engines.py runs each build
         # it finds and skips the ones it does not (T-266).
-        run: uv run playwright install --with-deps chromium firefox webkit
+        # Two attempts of 8 minutes each, through the entry point of the venv that `uv sync`
+        # just built, so that `timeout` signals the installer itself and not a wrapper around
+        # it: a slow CDN costs at most 16 of the 45 minutes of the job instead of a cancel and
+        # a rerun by hand.
+        timeout-minutes: 20
+        run: |
+          for attempt in 1 2; do
+            if timeout 480 .venv/bin/playwright install --with-deps chromium firefox webkit; then exit 0; fi
+            echo "attempt $attempt of playwright install failed or exceeded 8 minutes"
+          done
+          exit 1
 
       - name: Lint (ruff check)
         run: uv run ruff check --output-format=github .
