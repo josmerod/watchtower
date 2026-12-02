@@ -12,6 +12,10 @@ The rules every portal keeps live here, once:
   file stays as it was;
 * a network failure or a 5xx gets one more attempt, then the run fails the same way;
 * an empty result writes nothing (exit 0): the freshness watcher is what flags the stale file;
+* one exit code for the eight portals (T-308): 0 when the portal was read, with records or without —
+  an empty run fails by the streak rule of ``BaseETL`` at the third in a row, and an open circuit breaker
+  skips the run, as in every ETL — and 1 when it refused, could not be read or the run failed. Until
+  2026-12-02 the GVA calls failed at once on an empty answer and on an open breaker, and the other seven did not;
 * every portal has its own circuit breaker, so one dead portal never silences the others;
 * every portal is its own ETL for ``BaseETL`` (T-242): name ``spanish_public_aid_<portal>``, so each has its
   own run summary under ``data/spanish_public_aid_<portal>/output/`` and its own key in the metrics, while
@@ -285,7 +289,12 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
 
 
 def run_portal(etl: PortalAidETL) -> int:
-    """Run one portal ETL as a script: 0 on success, 1 when the portal refused or could not be read."""
+    """Run one portal ETL as a script, under the convention of the eight portals (T-308).
+
+    0 when the portal was read, with records or without: an empty run keeps the previous file and fails by itself
+    at the third in a row (the streak rule of ``BaseETL``), and an open circuit breaker skips the run. 1 when the
+    portal refused, could not be read, or the run failed any other way.
+    """
     try:
         etl.run()
     except ETLError as exc:

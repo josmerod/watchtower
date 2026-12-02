@@ -30,8 +30,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from src.etl.spanish_public_aid import _portal_base as portal_base
-from src.etl.spanish_public_aid._portal_base import BDNS_PAGE_SIZE, PortalAidETL, PortalUnavailableError
-from src.exceptions.etl import ETLError
+from src.etl.spanish_public_aid._portal_base import BDNS_PAGE_SIZE, PortalAidETL, PortalUnavailableError, run_portal
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, AidTerritory
 
 BDNS_ORGANS_URL = f"{portal_base.BDNS_API_BASE}/organos"
@@ -120,30 +119,10 @@ class GvaConvocatoriasETL(PortalAidETL):
         return fetch_gva_calls(self)
 
 
-def run_gva_calls(etl: PortalAidETL) -> int:
-    """Run the ETL as a script: 0 when the region's calls were read, 1 otherwise; the previous file always stays.
-
-    A run that ends without a record is a failure, never a silent success: BDNS refused or could not be read,
-    answered nothing, or the circuit breaker is open (``BaseETL.run()`` returns from that one without raising).
-    """
-    try:
-        metrics = etl.run()
-    except ETLError as exc:
-        etl.logger.error("%s failed: %s", etl.portal, exc)
-        return 1
-    if any(error.get("type") == "CircuitBreakerOpen" for error in metrics.errors_detail):
-        etl.logger.error("%s read no records: its circuit breaker is open after earlier failures; previous file kept", etl.portal)
-        return 1
-    if metrics.records_loaded == 0:
-        etl.logger.error("%s read no records from BDNS; previous file kept", etl.portal)
-        return 1
-    return 0
-
-
 def main() -> int:
-    """Entry point of the script."""
+    """Entry point of the script: the exit code of the eight portals (``run_portal``)."""
     logging.basicConfig(level=logging.INFO)
-    return run_gva_calls(GvaConvocatoriasETL())
+    return run_portal(GvaConvocatoriasETL())
 
 
 if __name__ == "__main__":
