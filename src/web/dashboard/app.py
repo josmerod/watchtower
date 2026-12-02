@@ -67,11 +67,7 @@ from src.web.dashboard.components.scavenging_tab import (
     render_scavenging_tab,
 )
 from src.web.dashboard.components.security_tab import register_security_callbacks, render_security_tab
-from src.web.dashboard.components.shortcuts_tab import (
-    get_shortcuts_data,
-    register_shortcuts_callbacks,
-    render_shortcuts_tab,
-)
+from src.web.dashboard.components.shortcuts_tab import get_shortcuts_data, register_shortcuts_callbacks
 from src.web.dashboard.components.skills_mcp_tab import register_skills_mcp_callbacks, render_skills_mcp_tab
 
 
@@ -247,14 +243,14 @@ _NAV_TABS: list[dbc.Tab] = [
     dbc.Tab(label="📅 Digest", tab_id="tab-digest"),
 ]
 
-# The rest of the page, the same for every request.
-_STATIC_LAYOUT: list = [
-    # Hidden shortcuts payload for the Ctrl/Cmd+K command palette
-    # (see assets/js/command_palette.js; refreshed on page load)
-    html.Div(_palette_shortcuts_json(), id="palette-data", style={"display": "none"}),
-    # Skip to content link removed
-    # Hero header and operational summary
-    dbc.Row(
+
+def _hero() -> dbc.Row:
+    """The title, its three links, and the 🆕 modal of the changelog of the build in front.
+
+    Built with the page, like the bar, and not once at import: the modal reads ``changelog.json`` here, and a
+    missing one is logged once per page instead of once per start (T-322).
+    """
+    return dbc.Row(
         dbc.Col(
             html.Div(
                 [
@@ -284,7 +280,13 @@ _STATIC_LAYOUT: list = [
             width=12,
         ),
         className="dashboard-shell",
-    ),
+    )
+
+
+# The rest of the page, the same for every request. Nothing here reads a file: the two that do, the shortcuts of
+# the palette and the changelog of the header, are read in ``_serve_layout`` (T-322).
+_STATIC_LAYOUT: list = [
+    # Operational summary and content
     dcc.Interval(id="ops-summary-refresh", interval=300000, n_intervals=0),
     # Operational summary collapsed by default (user feedback 2026-08-27:
     # no need to see it all the time) — toggle with the button above it
@@ -317,11 +319,15 @@ def _nav_tabs() -> list[dbc.Tab]:
 def _serve_layout() -> dbc.Container:
     """The page, drawn on each request: the navigation bar depends on the name the dashboard was asked under.
 
-    Everything but the bar is shared (``_STATIC_LAYOUT``). Outside a request — a test that walks the layout —
-    every tab is there.
+    The bar, the shortcuts of the palette and the changelog of the header are read here, and the rest is shared
+    (``_STATIC_LAYOUT``). Outside a request — a test that walks the layout — every tab is there.
     """
     return dbc.Container(
         [
+            # Hidden shortcuts payload for the Ctrl/Cmd+K command palette (see assets/js/command_palette.js):
+            # read with the page, so a shortcut saved in this session shows after a reload (T-322).
+            html.Div(_palette_shortcuts_json(), id="palette-data", style={"display": "none"}),
+            _hero(),
             *_STATIC_LAYOUT,
             # Navigation tabs
             dbc.Row(
@@ -922,24 +928,14 @@ register_security_callbacks(app)
 
 if __name__ == "__main__":
     # Note on data loading:
-    # - Shortcuts data (ALL_SHORTCUTS_DATA) is loaded when shortcuts_tab.py is imported.
-    # - News data (ALL_NEWS_DATA) is loaded when news_tab.py is imported.
-    # - Videos data (ALL_VIDEOS_DATA) is loaded when videos_tab.py is imported.
-    # These imports happen when app.py itself is imported (e.g., by run_watchtower_dashboard.py).
-    # The relative paths within each component (e.g., '../../../data/...') are resolved
-    # based on the Current Working Directory (CWD) when the Python interpreter loads those modules.
-    # If run_watchtower_dashboard.py is at project root, CWD is project root, so paths should be correct.
-
+    # - The shortcuts of the palette and the changelog of the header are read with each page (_serve_layout).
+    # - Each tab loads its data when it is first rendered (videos and courses call their ensure_* there).
+    # - Importing app.py (as run_watchtower_dashboard.py does) reads nothing and logs nothing (T-322).
+    # The paths within each component are resolved from the project root of get_project_root(), not the CWD.
     print("Verifying data loaded for Watchtower Dashboard:")
-    # Simple check, more detailed checks are in individual tab's __main__ blocks
     if get_shortcuts_data():
         print("  Shortcuts data loaded successfully.")
     else:
         print("  Warning: Shortcuts data might be missing.")
-
-    # Accessing ALL_NEWS_DATA and ALL_VIDEOS_DATA directly here would require importing them into app.py
-    # For now, we assume their respective tabs handle their data loading messages.
-    # If this script (app.py) is run directly, ensure CWD allows components to find their data.
-    # Typically, one would run `run_watchtower_dashboard.py` from the project root.
 
     app.run(debug=False, port=7780)  # same default as run_watchtower_dashboard.py

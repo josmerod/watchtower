@@ -22,16 +22,28 @@ LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 DEBUG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s - [%(filename)s:%(lineno)d]"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
-# Ensure log directory exists
-Path(LOG_DIR).mkdir(exist_ok=True)
-
-# Generate log filenames
+# Generate log filenames. Nothing is made here: ``logs/`` and its two files appear with the first record (T-322).
 log_date = datetime.now().strftime("%Y-%m-%d")
 LOG_FILE = os.path.join(LOG_DIR, f"duce-{log_date}.log")
 ERROR_LOG_FILE = os.path.join(LOG_DIR, f"duce-errors-{log_date}.log")
 
 # Loggers cache to avoid duplicate handlers
 _loggers = {}
+
+
+class LazyFileHandler(logging.FileHandler):
+    """A log file that opens, its folder included, with the first record and not when the logger is configured.
+
+    Importing this module used to make ``logs/`` and open both files; a process that only imports the miner now
+    leaves nothing behind (T-322, the family of T-207). The names keep the date of the import, as before.
+    """
+
+    def __init__(self, filename: str):
+        super().__init__(filename, encoding="utf-8", delay=True)
+
+    def _open(self):
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
 
 
 def get_logger(name: str, debug: bool = False) -> logging.Logger:
@@ -76,13 +88,13 @@ def get_logger(name: str, debug: bool = False) -> logging.Logger:
     logger.addHandler(error_console_handler)
 
     # File handler for all logs
-    file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+    file_handler = LazyFileHandler(LOG_FILE)
     file_handler.setLevel(log_level)
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)
 
     # File handler for error logs only
-    error_file_handler = logging.FileHandler(ERROR_LOG_FILE, encoding="utf-8")
+    error_file_handler = LazyFileHandler(ERROR_LOG_FILE)
     error_file_handler.setLevel(logging.ERROR)
     error_file_handler.setFormatter(formatter)
     logger.addHandler(error_file_handler)
@@ -297,7 +309,7 @@ def setup_structured_logging(logger_name: str, log_file: str | None = None) -> l
 
     # File handler if specified
     if log_file:
-        file_handler = logging.FileHandler(log_file)
+        file_handler = LazyFileHandler(log_file)
         file_handler.setFormatter(StructuredFormatter())
         logger.addHandler(file_handler)
 

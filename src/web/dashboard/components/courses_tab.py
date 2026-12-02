@@ -475,7 +475,7 @@ def ensure_courses_data(force_refresh: bool = False):
         load_all_courses_data()
 
 
-load_all_courses_data()
+# Nothing is loaded here: the first render of the tab calls ensure_courses_data() (T-322).
 
 
 # --- Layout Rendering Functions ---
