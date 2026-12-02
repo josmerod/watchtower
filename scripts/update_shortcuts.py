@@ -1,7 +1,13 @@
 import json
+import sys
 from pathlib import Path
 
-file_path = Path(r"c:\Users\josem\watchtower\data\shortcuts\predefined_shortcuts.json")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the project root, whatever the checkout is called
+
+from src.utils.file_system import get_project_root
+
+# The catalog ships with the code under config/ (T-337): it is read from the project root, never from a path written here.
+file_path = Path(get_project_root()) / "config" / "predefined_shortcuts.json"
 
 
 def load_data():

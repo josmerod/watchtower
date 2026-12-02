@@ -13,6 +13,7 @@ from src.web.dashboard.models import (
     MetricsCacheEntry,
     MetricsSummary,
 )
+from src.web.dashboard.utils import get_config_path
 
 
 class HealthMonitor:
@@ -204,10 +205,11 @@ class HealthMonitor:
             True if data files are readable
         """
         try:
-            # Check a few critical data files
+            # Two files the dashboard cannot do without: the metrics of the ETL runs, and the catalog of the
+            # shortcuts, which ships with the code under config/ (T-337)
             critical_files = [
                 self.data_dir / "metrics" / "etl_runs_latest.json",
-                self.data_dir / "shortcuts" / "predefined_shortcuts.json",
+                Path(get_config_path("predefined_shortcuts.json")),
             ]
 
             readable_count = 0

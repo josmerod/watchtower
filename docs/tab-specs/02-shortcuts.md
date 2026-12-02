@@ -9,7 +9,7 @@
 Launcher personal de bookmarks: tarjetas por categoría ("Development Tools", "AI & Machine Learning", "Valencia Tech", …) con botones que abren URLs en pestaña nueva. **Sin ETL** — es el único tab 100% estático.
 
 - Componente: `shortcuts_tab.py` (240 líneas). Único tab que usa el patrón Repository (`ShortcutsRepository(BaseRepository[dict])`, TTL 1 h).
-- Datos: `data/shortcuts/predefined_shortcuts.json` (28 categorías, **177 items**, campos `name/url/icon/description`). `data/shortcuts/custom_shortcuts.json` **se lee pero no existe** y no hay ningún writer.
+- Datos: `config/predefined_shortcuts.json` (28 categorías, **177 items**, campos `name/url/icon/description`; es código que viaja con la imagen — vivió en `data/shortcuts/` hasta T-337, donde un despliegue no podía actualizarlo). `data/shortcuts/custom_shortcuts.json` es del usuario y se escribe desde la pestaña.
 - 1 callback: `update_filtered_shortcuts` re-renderiza todas las tarjetas por cada pulsación de tecla del buscador (match sobre name/url/description).
 
 ### 1.2 Bugs y deuda
