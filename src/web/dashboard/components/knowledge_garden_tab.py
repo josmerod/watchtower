@@ -1483,13 +1483,14 @@ def render_knowledge_garden_tab():
                 className="mb-3",
             ),
             source_health_dots(health_sources, title="Salud de fuentes:"),
-            # Garden global search — one query across every source (spec 03 F1)
-            dcc.Input(
+            # Garden global search — one query across every source (spec 03 F1). dbc.Input is the <input> itself: dcc.Input
+            # puts the class on a wrapper and leaves a 211 px box inside it, which cut the placeholder (T-289)
+            dbc.Input(
                 id="kg-global-search-input",
                 type="text",
                 placeholder="🔎 Buscar en todas las fuentes de la garden… (ej. kubernetes rust)",
                 debounce=True,
-                className="form-control mb-2",
+                className="mb-2",
             ),
             html.Div(
                 dbc.Alert("Escribe un término para buscar en todas las fuentes a la vez; los resultados se agrupan por fuente.", color="secondary"),
