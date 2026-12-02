@@ -1213,7 +1213,8 @@ def render_videos_tab():
                     dbc.Col(
                         [
                             html.Label("Buscar:", className="form-label small"),
-                            dcc.Input(
+                            # dbc.Input is the <input> itself: dcc.Input left a 211 px box whatever the column's width (T-289)
+                            dbc.Input(
                                 id="video-search-input-new",
                                 placeholder="Buscar vídeos…",
                                 type="text",

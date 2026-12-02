@@ -371,7 +371,7 @@ def test_the_sale_price_is_bold_and_the_base_price_is_beside_it(root) -> None:
     assert _rows(table) == [
         ["Syberia 2", "Instant Gaming", "PC & Mac", "Steam", "N/A", "€13.00", "€0.99", "92%", "2026-11-28"],  # 13 -> 0.99
         ["EA Sports FC 24 - 12000 FC Points", "Instant Gaming", "PC", "EA App", "N/A", "€100.00", "€15.99", "84%", "2026-11-28"],
-        ["Little Nightmares III Deluxe Edition", "Instant Gaming", "PC", "Steam", "Europe", "€60.00", "€24.99", "58%", "2026-11-28"],
+        ["Little Nightmares III Deluxe Edition", "Instant Gaming", "PC", "Steam", "Europa", "€60.00", "€24.99", "58%", "2026-11-28"],
     ]
     assert _links(table)[0] == SYBERIA_URL
 
@@ -383,8 +383,8 @@ def test_the_gift_card_table_shows_the_face_value_beside_the_price(root) -> None
     assert _shown(content[0]) == ["8 tarjetas regalo por debajo de su valor facial · los mayores descuentos primero"]
     assert _shown(table["props"]["children"][0]) == ["Tarjeta", "Tienda", "Plataforma", "Región", "Valor facial", "Precio", "Descuento"]
     rows = _rows(table)
-    assert rows[0] == ["Tarjeta Playstation Network 80 EUR (ES) PSN Key SPAIN", "Eneba", "PlayStation Store", "Spain", "€80.00", "€67.97", "15%"]
-    assert ["Tarjeta Nintendo eShop 50€", "Instant Gaming", "Nintendo eShop", "Europe", "€50.00", "€45.39", "9%"] in rows
+    assert rows[0] == ["Tarjeta Playstation Network 80 EUR (ES) PSN Key SPAIN", "Eneba", "PlayStation Store", "España", "€80.00", "€67.97", "15%"]
+    assert ["Tarjeta Nintendo eShop 50€", "Instant Gaming", "Nintendo eShop", "Europa", "€50.00", "€45.39", "9%"] in rows
     assert [row[-1] for row in rows] == ["15%", "15%", "15%", "13%", "10%", "9%", "7%", "5%"]  # the best discount first; 45.39 out of 50 is 9%, 13.89 out of 15 is 7%
     assert _links(table)[0] == "https://www.eneba.com/es/psn-playstation-network-card-80-eur-es-psn-key-spain"
 
@@ -467,8 +467,8 @@ def test_both_filters_together_and_nothing_left(root) -> None:
 
     assert _shown(content[0]) == ["2 de 8 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · en Nintendo eShop · los mayores descuentos primero"]
     assert _rows(_of_type(content[1], "Table")[0]) == [
-        ["Tarjeta Nintendo eShop 100 EUR Key SPAIN", "Eneba", "Nintendo eShop", "Spain", "€100.00", "€84.99", "15%"],
-        ["Tarjeta Nintendo eShop 15 EUR Key EUROPE", "Eneba", "Nintendo eShop", "Europe", "€15.00", "€13.49", "10%"],
+        ["Tarjeta Nintendo eShop 100 EUR Key SPAIN", "Eneba", "Nintendo eShop", "España", "€100.00", "€84.99", "15%"],
+        ["Tarjeta Nintendo eShop 15 EUR Key EUROPE", "Eneba", "Nintendo eShop", "Europa", "€15.00", "€13.49", "10%"],
     ]
 
     response = _call(_app(), "gift_cards", {BAR: "subtab-gift-cards", f"{ident}-platform": "Xbox Live", **_every_region("gift_cards")}, [f"{ident}-platform.value"], rendered=True)
@@ -491,7 +491,7 @@ def test_the_gift_cards_open_on_spain_and_the_line_says_what_is_hidden(root) -> 
 
     line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
     assert line == ["4 de 8 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · 3 de Europa ocultas · los mayores descuentos primero"]
-    assert {row[3] for row in rows} == {"Spain"}  # the Region column: no card of Europe on screen
+    assert {row[3] for row in rows} == {"España"}  # the Region column: no card of Europe on screen
     assert f"{ident}-region" not in response  # the controller never writes a filter: the default is not pushed back
 
 
@@ -503,12 +503,12 @@ def test_europe_stays_one_pick_away_and_says_what_it_hides(root) -> None:
     response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "europe", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
     line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
     assert line == ["3 de 8 tarjetas regalo por debajo de su valor facial · 5 de España ocultas · los mayores descuentos primero"]
-    assert {row[3] for row in rows} == {"Europe"}
+    assert {row[3] for row in rows} == {"Europa"}
 
     response = _call(app, "gift_cards", {BAR: "subtab-gift-cards", region: "all", **_any_discount("gift_cards")}, [f"{region}.value"], rendered=True)
     line, rows = _gift_card_rows(response[f"{ident}-content"]["children"])
     assert line == ["8 tarjetas regalo por debajo de su valor facial · los mayores descuentos primero"]  # every region: nothing hidden, nothing said
-    assert {row[3] for row in rows} == {"Spain", "Europe"}
+    assert {row[3] for row in rows} == {"España", "Europa"}
 
 
 def test_one_hidden_card_and_a_card_of_another_region_are_counted_alike(root) -> None:
@@ -522,7 +522,7 @@ def test_one_hidden_card_and_a_card_of_another_region_are_counted_alike(root) ->
     line, rows = _gift_card_rows(_open(_app(), "gift_cards")[f"{ident}-content"]["children"])
 
     assert line == ["4 de 7 tarjetas regalo por debajo de su valor facial · con 10 % de descuento o más · 1 de Europa oculta y 1 de otras regiones oculta · los mayores descuentos primero"]
-    assert {row[3] for row in rows} == {"Spain"}  # the global card, at 20% off, is hidden as well and counted
+    assert {row[3] for row in rows} == {"España"}  # the global card, at 20% off, is hidden as well and counted
 
 
 # --- Requests a controller does not answer with a table ---
@@ -567,7 +567,7 @@ def test_the_deals_of_every_key_shop_source_share_one_table_sorted_by_discount(r
         ["Train Sim World 4: Special Edition", "Fanatical", "PC", "Uplay", "N/A", "€9.99", "€2.49", "75%", "2026-12-05"],
         ["Puzzle Quest Collection", "Fanatical", "Nintendo Switch", "Switch", "N/A", "€49.99", "€14.99", "70%", "2026-12-04"],
         ["Open Roads", "Fanatical", "PC & Mac", "Drm_free", "N/A", "€59.99", "€23.99", "60%", "2026-12-08"],
-        ["Little Nightmares III Deluxe Edition", "Instant Gaming", "PC", "Steam", "Europe", "€60.00", "€24.99", "58%", "2026-11-28"],
+        ["Little Nightmares III Deluxe Edition", "Instant Gaming", "PC", "Steam", "Europa", "€60.00", "€24.99", "58%", "2026-11-28"],
         ["Football Manager 2023", "Fanatical", "PC", "Steam", "N/A", "€44.99", "€39.59", "12%", "2026-12-08"],
     ]
     assert _shown(content[2]) == [

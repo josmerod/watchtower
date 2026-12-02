@@ -1,6 +1,7 @@
 """4chan Generals Tab Component for Watchtower Dashboard"""
 
 import logging
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -123,6 +124,18 @@ COLUMN_NAMES = {
 PREVIEW_CHARS = 120
 MISSING = "—"
 
+# The two bands of a board's activity (T-287): its hottest fourth and the fourth after it, each over an absolute floor
+# in replies per hour. A scale fixed for every board painted /vg/ all green and /his/ none: the boards move at
+# different speeds. The floors keep a slow board from calling 0,6 replies an hour «hot».
+HOT_FLOOR = 5.0
+WARM_FLOOR = 1.0
+# Palette variables, so the bands follow the theme; the cells are painted inline by the table (no sheet forces a
+# colour on a DataTable cell since T-287, which is what kept these rules from ever showing).
+HOT_BACKGROUND = "color-mix(in srgb, var(--wt-good) 20%, transparent)"
+HOT_COLOR = "var(--wt-good)"
+WARM_BACKGROUND = "color-mix(in srgb, var(--wt-warn) 18%, transparent)"
+WARM_COLOR = "var(--wt-warn)"
+
 
 def get_board_description(board: str) -> str:
     """What a board is about: in Spanish when the board is known, else the ETL's description after its dash."""
@@ -171,6 +184,33 @@ def _fmt_activity(value: float) -> str:
     return f"{value:.2f}".replace(".", ",")
 
 
+def _quantile(ordered: list[float], share: float) -> float:
+    """The nearest-rank quantile of scores already sorted (the smallest one at 0, the largest at 1)."""
+    if not ordered:
+        return 0.0
+    rank = max(1, min(len(ordered), math.ceil(share * len(ordered))))
+    return ordered[rank - 1]
+
+
+def _activity_bands(scores: list[float]) -> tuple[float, float]:
+    """The floors of a board's hot and warm bands: its hottest fourth and the fourth after it, over the absolute floors."""
+    ordered = sorted(scores)
+    return max(HOT_FLOOR, _quantile(ordered, 0.75)), max(WARM_FLOOR, _quantile(ordered, 0.5))
+
+
+def _scale_legend(hot: float, warm: float) -> html.P:
+    """One line under a board's table: what the two colours mean on that board."""
+    return html.P(
+        [
+            html.Span("● ", style={"color": HOT_COLOR}),
+            f"el cuarto más activo del board (≥ {_fmt_activity(hot)} respuestas/h) · ",
+            html.Span("● ", style={"color": WARM_COLOR}),
+            f"el cuarto siguiente (≥ {_fmt_activity(warm)}) · sin color, el resto",
+        ],
+        className="small text-muted mt-2 mb-0",
+    )
+
+
 def _op_text(thread: dict[str, Any]) -> str:
     return "" if thread.get("comment") is None else str(thread["comment"])
 
@@ -208,8 +248,9 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
 
         # The score stays a number (so the column sorts and the colours below apply) and shows a comma decimal.
         activity_format = Format(precision=2, scheme=Scheme.fixed, group=Group.no, decimal_delimiter=",")
+        hot, warm = _activity_bands([thread["activity"] for thread in scored])
 
-        # Create table with dark theme styling
+        # Create table with the palette's colours (variables, so it follows the theme); the bands are inline styles
         table = DataTable(
             id=f"4chan-table-{board}",
             # The stubs type the rows with a wider key than str: hence the casts, as the table always took them
@@ -225,35 +266,35 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
                 "padding": "12px 16px",
                 "fontSize": "14px",
                 "fontFamily": "Poppins, sans-serif",
-                "backgroundColor": "#2D2B55",
-                "color": "#CDD6F4",
-                "border": "1px solid #3C3970",
+                "backgroundColor": "transparent",  # the rows are painted by the sheets, like every table of the dashboard
+                "color": "var(--wt-text)",
+                "border": "1px solid var(--wt-border)",
             },
             style_header={
-                "backgroundColor": "#3C3970",
-                "color": "#E2E8F0",
+                "backgroundColor": "var(--wt-surface-raised)",
+                "color": "var(--wt-text-strong)",
                 "fontWeight": "600",
-                "borderBottom": "2px solid #A37FFF",
+                "borderBottom": "2px solid var(--wt-accent-strong)",
                 "textTransform": "uppercase",
                 "fontSize": "0.85em",
                 "letterSpacing": "0.5px",
             },
             style_data={
-                "backgroundColor": "#2D2B55",
-                "color": "#CDD6F4",
-                "border": "1px solid #3C3970",
+                "backgroundColor": "transparent",
+                "color": "var(--wt-text)",
+                "border": "1px solid var(--wt-border)",
             },
             # Dash's stubs only declare the "if" key; style keys like backgroundColor/color are valid at runtime
             style_data_conditional=[
-                {"if": {"row_index": "odd"}, "backgroundColor": "#252343"},  # type: ignore[typeddict-unknown-key]
+                {"if": {"row_index": "odd"}, "backgroundColor": "#1b263a"},  # type: ignore[typeddict-unknown-key]  # the stripes of every table
                 {  # type: ignore[typeddict-unknown-key]
                     "if": {"state": "selected"},
-                    "backgroundColor": "#A37FFF",
-                    "color": "#1E1E2E",
+                    "backgroundColor": "var(--wt-accent)",
+                    "color": "var(--wt-accent-contrast)",
                 },
-                # Activity color coding (spec FA4)
-                {"if": {"filter_query": "{activity} >= 20", "column_id": "activity"}, "backgroundColor": "#1B4332", "color": "#95D5B2", "fontWeight": "600"},  # type: ignore[typeddict-unknown-key]
-                {"if": {"filter_query": "{activity} >= 5 && {activity} < 20", "column_id": "activity"}, "backgroundColor": "#4A4E2B", "color": "#D8E48B"},  # type: ignore[typeddict-unknown-key]
+                # Activity color coding (spec FA4), on the scale of this board (T-287)
+                {"if": {"filter_query": f"{{activity}} >= {hot:.2f}", "column_id": "activity"}, "backgroundColor": HOT_BACKGROUND, "color": HOT_COLOR, "fontWeight": "600"},  # type: ignore[typeddict-unknown-key]
+                {"if": {"filter_query": f"{{activity}} >= {warm:.2f} && {{activity}} < {hot:.2f}", "column_id": "activity"}, "backgroundColor": WARM_BACKGROUND, "color": WARM_COLOR},  # type: ignore[typeddict-unknown-key]
             ],
             # The preview wraps, against the table's own stylesheet, which keeps every cell on one line: a one-line preview is a floor
             # of 799 px, and with these headers (143 px wider than the English ones) the table measured 1369 px on a 1366 px page,
@@ -271,7 +312,7 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
             css=[
                 {
                     "selector": ".dash-table-tooltip",
-                    "rule": "background-color: #2D2B55; font-family: Poppins, sans-serif; color: #CDD6F4; border: 1px solid #3C3970",
+                    "rule": "background-color: var(--wt-surface); font-family: Poppins, sans-serif; color: var(--wt-text); border: 1px solid var(--wt-border)",
                 }
             ],
         )
@@ -285,6 +326,7 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
                     style={"fontSize": "0.9em"},
                 ),
                 table,
+                _scale_legend(hot, warm),
             ]
         )
 

@@ -53,10 +53,33 @@ def test_skips_coin_without_id(monkeypatch):
 
 
 def test_fmt_usd_compact():
-    assert markets_tab._fmt_usd(1602656104942) == "$1.60T"
-    assert markets_tab._fmt_usd(30509341580) == "$30.51B"
+    """The Spanish scale (T-292): a billón is 10¹², and 10⁹ is named in full, because «B» reads as billones in Spanish."""
+    assert markets_tab._fmt_usd(1602656104942) == "$1.60B"
+    assert markets_tab._fmt_usd(30509341580) == "$30.51 mil M"
+    assert markets_tab._fmt_usd(2_400_000) == "$2.40M"
+    assert markets_tab._fmt_usd(79_868) == "$79.87K"
     assert markets_tab._fmt_usd(79868.5, compact=False) == "$79,868.50"
     assert markets_tab._fmt_usd(None) == "—"
+
+
+def test_the_english_scale_is_gone():
+    """No «T» (a trillion is 10¹² in English, a trillón is 10¹⁸ in Spanish) and no «B» under a billón."""
+    scale = markets_tab.USD_SCALE
+
+    assert [suffix for _, suffix in scale] == ["B", " mil M", "M", "K"]
+    assert markets_tab._fmt_usd(999_994_000_000) == "$999.99 mil M"
+    assert markets_tab._fmt_usd(999_999_999_999) == "$1.00B"  # what rounds to 1,000.00 of a unit is the next unit
+    assert markets_tab._fmt_usd(1_000_000_000_000) == "$1.00B"
+    assert markets_tab._fmt_usd(999.996) == "$1.00K"
+
+
+def test_the_tab_explains_its_abbreviations(tmp_path, monkeypatch):
+    coins = [dict(_COIN, market_cap_usd=1602656104942, volume_24h_usd=30509341580)]
+    shown = _shown(_tab(tmp_path, monkeypatch, coins))
+
+    assert markets_tab.ABBREVIATIONS_ES in shown
+    assert "$1.60B" in shown and "$30.51 mil M" in shown  # the capitalization and the volume of the row
+    assert markets_tab.ABBREVIATIONS_ES not in _shown(_tab(tmp_path / "empty", monkeypatch))  # nothing to explain without data
 
 
 def test_fmt_pct_signed():

@@ -320,7 +320,8 @@ def _build_global_search_tab() -> dbc.Tab:
                 dbc.Row(
                     [
                         dbc.Col(
-                            dcc.Input(id="feeds-global-search-input", type="text", placeholder="Buscar en todos los feeds… (ej. rust, zfs, minecraft)", debounce=True, className="form-control form-control-lg"),
+                            # dbc.Input is the <input> itself; dcc.Input puts the class on a wrapper and leaves a 211 px box inside it (T-289)
+                            dbc.Input(id="feeds-global-search-input", type="text", placeholder="Buscar en todos los feeds… (ej. rust, zfs, minecraft)", debounce=True, className="form-control-lg"),
                             xs=12,
                             md=8,
                         ),

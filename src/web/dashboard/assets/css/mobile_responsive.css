@@ -458,3 +458,18 @@
         padding: 1rem !important;
     }
 }
+
+/* ==========================================================================
+   THE SHARED PAGER ON A PHONE (T-293)
+   ========================================================================== */
+
+/* The bar is [« Anterior] [Mostrando … · Página … de …] [Siguiente »]. When the three do not fit on the width
+   of a phone, the line of information used to push «Siguiente» alone onto a second line. Here the two buttons
+   stay together on the first line and the information takes the second. The order of the DOM does not change,
+   so every callback finds its ids where they always were. */
+@media (max-width: 576px) {
+    .wt-pager-info {
+        order: 1;
+        flex-basis: 100%;
+    }
+}

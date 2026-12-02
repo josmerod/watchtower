@@ -78,10 +78,15 @@ import sys
 from pathlib import Path
 
 import dash_bootstrap_components as dbc
+from dash import dcc
 
 root, checkout, rows = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), json.loads(sys.argv[3])
+SEARCH_BOX_IDS = json.loads(sys.argv[4])
 assert Path.cwd().resolve().is_relative_to(root), Path.cwd()
 sys.path.insert(0, str(checkout))
+
+# The search boxes that must be the <input> itself (T-289); the parent passes its own tuple
+SEARCH_BOXES = set(SEARCH_BOX_IDS)
 
 import src.utils.file_system as file_system
 
@@ -116,10 +121,16 @@ for module_name, function_name, fragments, empty_markers in rows:
             named = [node for node in walk(layout) if getattr(node, "id", None) is not None]
             report["unnamed_bars"] = sum(1 for node in named if isinstance(node, dbc.Tabs) and not node.id)
             report["null_ids"] = [str(node.id) for node in named if str(node.id).endswith("-tab-null")]
+            report["search_boxes"] = {str(node.id): ("dbc" if isinstance(node, dbc.Input) else "dcc") for node in named if str(node.id) in SEARCH_BOXES and isinstance(node, (dbc.Input, dcc.Input))}
     except Exception as exc:
         report["raised"] = f"{type(exc).__name__}: {exc}"
     print("@@tab-render@@" + json.dumps(report, ensure_ascii=False), flush=True)
 '''
+
+# The search boxes of the tabs, which must be the <input> itself (T-289): with dcc.Input the class lands on a wrapper and
+# the box inside it stays 211 px wide, whatever the column, and a long placeholder is cut. The Videos box is not here:
+# its empty state draws no filters, so it is checked with data in Tests/web/dashboard/test_videos_opening.py.
+SEARCH_BOXES = ("feeds-global-search-input", "news-global-search-input", "kg-global-search-input", "search-shortcuts-input")
 
 
 def _render_all(root: Path) -> list[dict]:
@@ -129,7 +140,7 @@ def _render_all(root: Path) -> list[dict]:
     environment["WATCHTOWER_PROJECT_ROOT"] = str(root)
     rows = [[module_name, function_name, fragments, list(EMPTY_STATE_MARKERS + EMPTY_STATE_MARKERS_ES)] for module_name, function_name, fragments in RENDERERS]
     process = subprocess.run(
-        [sys.executable, "-X", "utf8", "-c", CHILD, str(root), str(CHECKOUT), json.dumps(rows, ensure_ascii=False)],
+        [sys.executable, "-X", "utf8", "-c", CHILD, str(root), str(CHECKOUT), json.dumps(rows, ensure_ascii=False), json.dumps(SEARCH_BOXES)],
         cwd=root / "cwd",
         env=environment,
         capture_output=True,
@@ -188,6 +199,19 @@ def test_every_tab_bar_is_named_and_no_id_ends_in_tab_null(rendered):
     for module_name, report in rendered.items():
         assert report["unnamed_bars"] == 0, f"{module_name}: {report['unnamed_bars']} dbc.Tabs without id"
         assert not report["null_ids"], f"{module_name}: {report['null_ids']}"
+
+
+def test_every_search_box_is_the_input_itself(rendered):
+    """T-289: a search box is a ``dbc.Input``.
+
+    ``dcc.Input`` puts its class on a wrapper and leaves a 211 px box inside it, so the placeholder was cut whatever the
+    width of the column. The four boxes are looked for in the layouts rendered over the empty root, where they all exist;
+    the fifth, Videos, draws its filters only with data (``test_videos_opening.py``).
+    """
+    found: dict[str, str] = {box: kind for report in rendered.values() for box, kind in report.get("search_boxes", {}).items()}
+    assert sorted(found) == sorted(SEARCH_BOXES), f"search boxes missing from a layout: {sorted(set(SEARCH_BOXES) - set(found))}"
+    still_dcc = sorted(box for box, kind in found.items() if kind != "dbc")
+    assert not still_dcc, f"still a dcc.Input: {still_dcc}"
 
 
 def test_the_script_that_names_the_tab_links_is_served_and_watches_every_render():

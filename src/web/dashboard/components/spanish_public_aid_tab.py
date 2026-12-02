@@ -317,10 +317,10 @@ def _date_cell(record: dict[str, Any], today: date) -> html.Div:
         first = "Sin plazo (solicitable indefinidamente)" if record.get("open_ended") else "Sin fecha de plazo"
     elif opening is not None and opening > today:
         upcoming = True
-        first = f"Abre el {opening:%d/%m/%Y}" + (" · hoy" if (opening - today).days == 0 else f" · en {(opening - today).days} días")
+        first = f"Abre el {opening:%d/%m/%Y} · en {_counted((opening - today).days, 'día', 'días')}"  # a day from now at the least: an opening today counts its deadline down
     elif deadline >= today:
         left = (deadline - today).days
-        first = f"Fin de plazo {deadline:%d/%m/%Y}" + (" · hoy" if left == 0 else f" · quedan {left} días")
+        first = f"Fin de plazo {deadline:%d/%m/%Y}" + (" · hoy" if left == 0 else " · queda 1 día" if left == 1 else f" · quedan {left} días")
     else:
         first = f"Cerrada el {deadline:%d/%m/%Y}"
     children: list[Any] = [html.Span(first, className="text-nowrap")]

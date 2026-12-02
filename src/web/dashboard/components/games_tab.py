@@ -1002,8 +1002,33 @@ def _yen_with_euros(row: dict[str, Any], column: str, amount: Any) -> str | None
     return f"{_spanish_number(float(euros))} € ({_spanish_number(float(amount), 0)} ¥)"
 
 
+# The regions the ETLs write, in English (games_tracker_common.py), in the dashboard's language (T-297). One that is
+# not here is shown as the source writes it.
+REGION_NAMES_ES = {
+    "spain": "España",
+    "europe": "Europa",
+    "global": "Mundo",
+    "worldwide": "Mundo",
+    "rest of world": "Resto del mundo",
+    "united states": "Estados Unidos",
+    "united kingdom": "Reino Unido",
+    "japan": "Japón",
+    "germany": "Alemania",
+    "france": "Francia",
+    "italy": "Italia",
+    "canada": "Canadá",
+    "australia": "Australia",
+}
+
+
+def _region_es(value: Any) -> str:
+    """A region as the table names it: Spanish when it is one of the known ones, the source's own words otherwise."""
+    text = str(value).strip()
+    return REGION_NAMES_ES.get(text.casefold(), text)
+
+
 def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
-    """One cell of a tracker table: a link for the title, a price with its currency, the day for a date.
+    """One cell of a tracker table: a link for the title, a price with its currency, the day for a date, a region in Spanish.
 
     Only the title wraps. A date or a price broken over two lines ("2026-11-" over "28") does not read as one.
     """
@@ -1019,6 +1044,8 @@ def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
         text = "N/A" if missing else f"{int(value)}%"
     elif column == "sale_end":
         text = format_display_date(value)
+    elif column == "region":
+        text = "N/A" if missing else _region_es(value)
     else:
         text = "N/A" if missing else str(value)
     return html.Td(text, className="text-nowrap")

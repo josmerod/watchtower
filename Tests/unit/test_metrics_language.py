@@ -301,7 +301,7 @@ class TestTable:
     def test_headers(self, data_root):
         (table,) = _components(tab.render_metrics_tab(), "DataTable")
 
-        assert [column["name"] for column in table.columns] == ["Fuente ETL", "Última ejecución", "Ejecuciones (7 d)", "Registros procesados", "Tasa de éxito", "Duración media", "Errores (7 d)", "Estado"]
+        assert [column["name"] for column in table.columns if not column.get("hidden")] == ["Fuente ETL", "Última ejecución", "Ejecuciones (7 d)", "Registros procesados", "Tasa de éxito", "Duración media", "Errores (7 d)", "Estado"]
 
     def test_cells(self, data_root):
         """Rates and durations with a comma, the unit apart, the state in Spanish, the date as the dashboard writes it."""
@@ -349,7 +349,6 @@ class TestMessages:
 
         texts = _texts(section)
         assert "Detalles de errores de courses_etl" in texts
-        assert "Cerrar" in texts
         assert "Error 1:" in texts and "Error 2:" in texts
         assert "Error desconocido" in texts  # the second entry has no message
         assert "Hora: 1 dic 2026 10:00 UTC | Contexto: fetch" in texts

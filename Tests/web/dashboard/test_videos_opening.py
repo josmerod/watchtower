@@ -264,6 +264,13 @@ def test_each_filter_starts_on_an_option_it_offers(videos, dropdown_id):
     assert dropdown.value in offered
 
 
+def test_the_search_box_is_the_input_itself(videos):
+    """T-289: the box is a ``dbc.Input``. With ``dcc.Input`` the class lands on a wrapper and the box inside it stays 211 px wide, whatever its column."""
+    (box,) = [node for node in _walk(tab.render_videos_tab()) if getattr(node, "id", None) == SEARCH]
+
+    assert isinstance(box, dbc.Input)
+
+
 def test_the_tab_opens_on_the_main_themes(videos):
     """The first option is the main themes, and the tab starts there: the feed of every theme is the second option (T-138, T-174)."""
     theme = _dropdowns(tab.render_videos_tab())[THEME]
