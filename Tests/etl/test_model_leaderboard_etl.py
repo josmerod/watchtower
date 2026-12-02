@@ -134,6 +134,19 @@ def _dead() -> etl._Reply:
     return etl._Reply(503, {}, b"", 0.1, "")
 
 
+class _Clock:
+    """A ``time.monotonic`` that moves only when a fake says so: a request that hangs, a pause."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
 def _good_answers(**overrides: object) -> dict[tuple[str, ...], object]:
     answers: dict[tuple[str, ...], object] = {
         NEEDLES["openrouter"]: _fixture_bytes("model_leaderboard_openrouter.json"),
@@ -626,6 +639,75 @@ class TestArenaJoin:
         assert [(score["model"], score["openrouter_id"]) for score in scores] == [("ERNIE 5.1", None), ("Grok 4.20 Multi-Agent Beta (0309)", None)]
 
 
+class TestTheNamesStillJoin:
+    """The rules that join the names of the Arena with those of OpenRouter are kept by hand (T-328).
+
+    ``arena_page_*`` hold the first pages of the four boards and the catalog as the sources answered them on
+    2026-12-02, and ``arena_page_joined_pairs.json`` the pairs the rules made then. When a change to the rules
+    leaves a name of the record without its model, or gives it another one, the test fails with the names: the rule
+    is wrong, or the change is wanted and the pairs are recorded again (capture the five answers, cut them to the
+    fields the parser reads, run the join, write the file).
+    """
+
+    CAPTURED = "2026-12-02"
+
+    @staticmethod
+    def _pairs() -> dict:
+        return _load("arena_page_joined_pairs.json")
+
+    @staticmethod
+    def _index(images: bool) -> dict:
+        flag = "_makes_images" if images else "_is_text"
+        return etl._index_by_key([row for row in etl.parse_openrouter_records(_load("arena_page_openrouter_catalog.json")["data"]) if row[flag]])
+
+    def _lost(self, now: dict[str, dict | None], recorded: dict[str, str]) -> dict[str, str]:
+        """The recorded pairs the rules no longer make: a name that joins nothing, or another model than before."""
+        return {name: ("nothing" if now.get(name) is None else f"{now[name]['id']} instead of {recorded[name]}") for name in recorded if now.get(name) is None or now[name]["id"] != recorded[name]}
+
+    def test_the_record_was_made_by_the_rules_and_names_the_day(self) -> None:
+        pairs = self._pairs()
+        assert pairs.pop("captured") == self.CAPTURED
+        assert set(pairs) == {"overall", "coding", "math", "image"}
+        assert [len(pairs[board]) for board in ("overall", "coding", "math", "image")] == [84, 85, 86, 35]  # the rates the floors of the ETL were set under
+
+    @pytest.mark.parametrize("category", ["overall", "coding", "math"])
+    def test_every_name_of_a_text_board_that_joined_a_model_still_joins_the_same_one(self, category: str) -> None:
+        recorded = self._pairs()[category]
+        index = self._index(images=False)
+        now = {entry["model_name"]: etl._find(index, entry["model_name"]) for entry in etl.parse_arena_page(_load(f"arena_page_text_{category}.json"), category)}
+        lost = self._lost(now, recorded)
+        assert not lost, f"the names of the {category} board no longer join as on {self.CAPTURED}: {lost}"
+
+    def test_every_name_of_the_image_board_that_joined_a_model_still_joins_the_same_one(self) -> None:
+        recorded = self._pairs()["image"]
+        index = self._index(images=True)
+        now = {entry["model_name"]: etl._find(index, entry["model_name"], entry["organization"]) for entry in etl.parse_arena_page(_load("arena_page_image_overall.json"), "overall")}
+        lost = self._lost(now, recorded)
+        assert not lost, f"the names of the image board no longer join as on {self.CAPTURED}: {lost}"
+
+    def test_a_name_that_joined_nothing_then_is_free_to_join_from_now_on(self) -> None:
+        """The record holds the pairs, not the whole board: what joined nothing is not held to join nothing."""
+        index = self._index(images=False)
+        for category in ("overall", "coding", "math"):
+            names = {entry["model_name"] for entry in etl.parse_arena_page(_load(f"arena_page_text_{category}.json"), category)}
+            assert set(self._pairs()[category]) <= names
+            assert all(etl._find(index, name) is not None for name in self._pairs()[category])
+
+    def test_a_rule_that_loses_one_name_fails_with_that_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The test is worth what it catches: one name that joins nothing from now on is named in the failure."""
+        real = etl._arena_keys
+
+        def forget_grok(model_name: object, organization: object = None) -> list[str]:
+            return [] if "Grok" in str(model_name) else real(model_name, organization)
+
+        monkeypatch.setattr(etl, "_arena_keys", forget_grok)
+        recorded = self._pairs()["overall"]
+        index = self._index(images=False)
+        now = {entry["model_name"]: etl._find(index, entry["model_name"]) for entry in etl.parse_arena_page(_load("arena_page_text_overall.json"), "overall")}
+        lost = self._lost(now, recorded)
+        assert lost and all(target == "nothing" for target in lost.values()) and any("Grok" in name for name in lost)
+
+
 class TestImageBoard:
     def test_the_board_keeps_its_order_and_joins_the_price_per_image_by_name(self) -> None:
         rows = etl.parse_openrouter_records(_records())
@@ -874,6 +956,55 @@ class TestRun:
         assert seen == 2
         assert _warnings(caplog) == []
         assert _read(data_dir / "llm_leaderboard.json")["count"] == 14  # coding made it on the second attempt
+
+    def test_a_table_that_hangs_costs_its_budget_once_and_the_next_one_starts_with_its_own(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """T-328: the datasets server hangs often. A table may cost ``ARENA_TABLE_BUDGET`` seconds in all, so a first
+        attempt that hangs gets no second one; the next table starts with its budget whole."""
+        fake = _install(monkeypatch, _good_answers(), data_dir)
+        clock = _Clock()
+        monkeypatch.setattr(etl.time, "monotonic", clock.monotonic)
+        monkeypatch.setattr(etl.time, "sleep", clock.sleep)
+        answer = fake.__call__
+
+        def serving(url: str, **kwargs: object) -> _FakeResponse:
+            response = answer(url, **kwargs)  # type: ignore[arg-type]
+            where = str((kwargs.get("params") or {}).get("where", ""))
+            if "coding" in where:
+                clock.now += float(kwargs["timeout"])  # type: ignore[arg-type]
+                raise requests.Timeout("read timed out")
+            if "math" in where and fake.count("%27math%27") == 1:
+                clock.now += 30.0
+                return _FakeResponse(503, {}, b"", url)
+            return response
+
+        monkeypatch.setattr(etl.requests, "get", serving)
+        with caplog.at_level(logging.INFO):
+            assert etl.run() == 0
+        assert [call["timeout"] for call in fake.calls if "%27coding%27" in call["url"]] == [etl.ARENA_TABLE_BUDGET]  # asked once: the hang used up the budget
+        assert [call["timeout"] for call in fake.calls if "%27math%27" in call["url"]] == pytest.approx(
+            [etl.ARENA_TABLE_BUDGET, etl.ARENA_TABLE_BUDGET - etl.REQUEST_PAUSE - 30.0 - etl.RETRY_PAUSE]
+        )  # its own budget, then what is left: the second between two requests and the pause of the retry come out of it too
+        warnings = _warnings(caplog)
+        assert len(warnings) == 1 and "coding" in warnings[0] and "failed once (Timeout) and used up the 90 s a table may cost, so it is not asked again" in warnings[0]
+        assert _read(data_dir / "llm_leaderboard.json")["count"] == 13  # coding is out, as when a page fails twice
+
+    def test_a_board_whose_names_join_nothing_warns_once_and_is_written_all_the_same(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """T-328: live, the sources may write their names otherwise one day. The run says so once per board under its floor."""
+        renamed: dict[str, object] = {}
+        for needle, name in (("overall", "arena_text_overall.json"), ("image", "arena_text_to_image.json")):
+            page = _load(name)
+            for item in page["rows"]:
+                item["row"]["model_name"] = f"Zyx {item['row']['model_name']}"
+            renamed[needle] = json.dumps(page).encode("utf-8")
+        _install(monkeypatch, _good_answers(**renamed), data_dir)
+        with caplog.at_level(logging.WARNING):
+            assert etl.run() == 0
+        warnings = _warnings(caplog)
+        assert len(warnings) == 2  # overall and the image board; coding (4 of 6) and math (3 of 5) stay over the floor
+        assert any("text/overall: only 0 of 12 entries name a model of OpenRouter, under the 40% floor" in warning and "Zyx Claude Opus 4.6" in warning for warning in warnings)
+        assert any("text_to_image/overall: only 0 of 7 entries" in warning for warning in warnings)
+        assert all(score["openrouter_id"] is None for score in _read(data_dir / "llm_leaderboard.json")["scores"] if score["model"].startswith("Zyx "))
+        assert all(model["openrouter_id"] is None for model in _read(data_dir / "arena_image_latest.json")["models"])
 
     def test_a_page_that_keeps_failing_leaves_its_category_out_with_one_warning(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
         fake = _install(monkeypatch, _good_answers(math=_dead()), data_dir)
