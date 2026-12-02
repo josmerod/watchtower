@@ -124,8 +124,13 @@ def test_the_xteink_readers_post_into_their_own_category_file() -> None:
     group = {name for name, config in reddit.SUBREDDITS_CONFIG.items() if config["category"] == "xteink"}
 
     assert group == {"xteinkereader", "XTEINK", "xteinkHax"}
-    assert all(reddit.SUBREDDITS_CONFIG[name]["type"] == "rss" for name in group)
     assert "reddit_xteink_latest.json" in GARDEN_FILES
+
+
+def test_a_group_has_a_category_and_at_most_a_pagination_flag() -> None:
+    """T-309: the keyless ``hot.json`` fetcher is gone, and with it the ``type`` that chose it."""
+    assert not hasattr(reddit, "fetch_subreddit_json")
+    assert all(set(config) <= {"category", "pagination"} for config in reddit.SUBREDDITS_CONFIG.values())
 
 
 def test_every_subreddit_ends_in_a_file_someone_reads() -> None:

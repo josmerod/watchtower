@@ -26,7 +26,7 @@ Tab de "conocimiento de vida larga": 18 subtabs de comunidades y agregadores (Re
 | LessWrong | `src/etl/intelligence/lesswrong_etl.py` | GraphQL `lesswrong.com` | OK |
 | Good Devs | `src/etl/news/news_get_gooddevs.py` | ~31 blogs personales (simonwillison, jvns, danluu, krebsonsecurity…) | OK |
 | Podcasts | `news_get_podcasts.py` | 18 feeds (Syntax, Changelog, LexFridman, PracticalAI…) | OK |
-| Reddit AI/ML, Programming, Tech, DevOps, All | `news/reddit_unified_etl.py` | ~40 subreddits vía `.rss`/`hot.json`, umbral `score ≥ 10` | OK |
+| Reddit AI/ML, Programming, Tech, DevOps, All | `news/reddit_unified_etl.py` | 15 subreddits (T-154) por RSS sin la app y por la API JSON con ella (T-260), sin umbral de score | OK |
 | Git Trends | `news/news_get_gittrends.py` | GitHub Search API repos+topics (sin token: 60 req/h) | Frágil |
 | HN Ask | `news/news_get_hackernews_ask.py` | Firebase `askstories` (100) | OK |
 | Stack Overflow | — | **ETL inexistente** (`news_get_stackoverflow_trends.py` borrado; el launcher aún lo referencia) | 🔴 MUERTA |
