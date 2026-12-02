@@ -164,6 +164,9 @@ ZONES: dict[str, str] = {
     "la carrasca": "Algirós",
     # Benimaclet
     "benimaclet": "Benimaclet",
+    # The neighbourhood of the street it is named after (T-282, on the map of OpenStreetMap, 2026-12-02): «Camí de Vera» runs
+    # 855 m through Benimaclet, then crosses into Algirós and runs 933 m more along the campus of the UPV, which lies whole in
+    # la Carrasca. The neighbourhood keeps its district; an event on the campus names the university, which the venue table files.
     "cami de vera": "Benimaclet",
     "cami vera": "Benimaclet",
     # Rascanya
@@ -241,6 +244,9 @@ VENUE_ZONES: dict[str, str] = {
     "la marina": "Poblats Marítims",  # La Marina de València, El Grao
     "casa de la mar": "Alboraia",  # Avinguda de Vicent Blasco Ibáñez, la Vera
     "casa del estudiante": "Algirós",  # the Casa del Estudiante of the UPV, Campus de Vera (la Carrasca, Algirós; Nominatim, 2026-12-01)
+    "universitat politecnica de valencia": "Algirós",  # the campus of Vera lies whole in la Carrasca (Nominatim, 2026-12-02); its address is Camí de Vera, a street of Benimaclet too
+    "universidad politecnica de valencia": "Algirós",
+    "campus de vera": "Algirós",
     "roig arena": "Quatre Carreres",  # Carrer del Bomber Ramón Duart, 12
     "sala moon": "Jesús",  # Carrer de Sant Vicent Màrtir, 200
     "sala russafa": "Ruzafa",  # Carrer de Dènia

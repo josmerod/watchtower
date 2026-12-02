@@ -140,6 +140,25 @@ def test_a_day_that_does_not_exist_is_not_a_date():
     assert dates.parse_written_range("29 de febrero de 2028") == (date(2028, 2, 29), None)
 
 
+def test_a_run_of_days_never_starts_on_the_minutes_of_a_clock():
+    """T-280: a span with a clock on each side is two dates, not three.
+
+    The minutes of "00:00" used to open a run of days ("00 - 18 de noviembre de 2026"): that token, day 0,
+    was the first one with a year, so the real start took the year before, 2025.
+    """
+    text = "16 de noviembre, 00:00 – 18 de noviembre de 2026, 23:59"
+    assert dates.date_tokens(text) == [dates.DateToken(11, 16, None), dates.DateToken(11, 18, 2026)]
+    assert dates.resolve_years(dates.date_tokens(text)) == [date(2026, 11, 16), date(2026, 11, 18)]
+    assert dates.parse_written_range(text) == (date(2026, 11, 16), date(2026, 11, 18))
+    # The minutes of a clock on one day are no day either, glued to the hour or around a dash with spaces.
+    one_day = dates.DateToken(12, 3, 2026)
+    assert dates.date_tokens("3 de diciembre de 2026, 10:00-14:00") == [one_day]
+    assert dates.date_tokens("3 de diciembre de 2026, 10:00 - 14:00") == [one_day]
+    assert dates.date_tokens("3 de diciembre de 2026, 23:00 – 4 de diciembre de 2026, 01:00") == [one_day, dates.DateToken(12, 4, 2026)]
+    # The night that crosses the year: the end keeps its year and the start takes the year before.
+    assert dates.parse_written_range("31 de diciembre, 23:00 – 1 de enero de 2027, 01:00") == (date(2026, 12, 31), date(2027, 1, 1))
+
+
 # --- how long: a permanent offer is flagged, not dated on every day (T-219) ----------------------------
 
 
@@ -253,6 +272,31 @@ def test_the_category_the_words_suggest(title, description, expected):
 
 
 @pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Entrega de Premios XXI Concurso Creación Artística", "premios y galas"),  # the record of the UPV feed
+        ("Gran gala de fin de año", "premios y galas"),
+        ("Premi Ciutat de València", "premios y galas"),  # Valencian, singular
+        ("Els Premis de la Música", "premios y galas"),  # Valencian, plural
+        ("Palmarés y galardones del club", "premios y galas"),
+        ("Awards night: the best of the year", "premios y galas"),
+        ("XXXII Premio de pintura 'Ciutat d'Algemesí'", "arte"),  # the other patterns keep winning, as before T-279
+        ("Jornada de premiación", "charlas y talleres"),
+        ("Fiestas de Nochevieja: cenas de gala", "fiestas"),
+        ("La Música de las Galaxias", ""),  # "gala" ends at a word boundary: Galaxias is no gala, and no other word says a kind
+        ("Nada que diga nada", ""),
+    ],
+)
+def test_awards_and_galas_are_a_category_of_their_own(title, expected):
+    """T-279: "premio" no longer files an award under talks and workshops."""
+    assert "premio" not in categories._PATTERNS["charlas y talleres"]
+    assert categories.AWARDS_CATEGORY == "premios y galas" and categories.AWARDS_CATEGORY in CATEGORIES
+    assert categories.RULE_ORDER[-1] == categories.AWARDS_CATEGORY and "premios y galas" in categories._PATTERNS
+    assert infer_category(title) == expected
+    assert normalise_category("", title) == (expected or "otro")
+
+
+@pytest.mark.parametrize(
     ("said", "title", "expected"),
     [
         ("teatro", "Lo que sea", "teatro"),  # a value of the vocabulary is believed
@@ -302,6 +346,28 @@ def test_the_category_of_the_event_page_decides_only_a_record_that_would_be_otro
     assert (spa["category"], "category_basis" in spa["metadata"]) == ("otro", False)
 
 
+def test_the_page_of_the_event_beats_the_awards_pattern_and_never_what_the_source_says():
+    """T-279: "premio" and "gala" cannot tell an exhibition from a concert or a party; the page of the event can."""
+    painting = _normalise(title="Entrega de premios del concurso", metadata={"page_categories": ["exposición", "en familia"]})
+    assert (painting["category"], painting["metadata"]["category_basis"]) == ("arte", "page")
+    party = _normalise(title="Gala de fin de año", metadata={"page_categories": ["fiestas y tradiciones"]})
+    assert party["category"] == "fiestas"
+    # No page, or a page that says nothing for the vocabulary: the words decide.
+    bare = _normalise(title="Entrega de premios del concurso")
+    assert (bare["category"], "category_basis" in bare["metadata"]) == ("premios y galas", False)
+    assert _normalise(title="Entrega de premios del concurso", metadata={"page_categories": ["Salud y bienestar"]})["category"] == "premios y galas"
+    # What the source itself said is believed over the page, as always.
+    said = _normalise(title="Entrega de premios del concurso", category="premios y galas", metadata={"page_categories": ["exposición"]})
+    assert (said["category"], "category_basis" in said["metadata"]) == ("premios y galas", False)
+    said_other = _normalise(title="Entrega de premios del concurso", category="teatro", metadata={"page_categories": ["exposición"]})
+    assert said_other["category"] == "teatro"
+    # The page still beats no other pattern (T-262): the award words alone open that door.
+    concert = _normalise(title="Concierto de Bunbury en València", metadata={"page_categories": ["exposición"]})
+    assert (concert["category"], "category_basis" in concert["metadata"]) == ("música", False)
+    painting = _normalise(title="XXXII Premio de pintura 'Ciutat d'Algemesí'", metadata={"page_categories": ["música"]})
+    assert (painting["category"], "category_basis" in painting["metadata"]) == ("arte", False)  # "pintura" decided, not "premio"
+
+
 def test_every_term_of_an_event_page_is_accent_free():
     for term in categories.PAGE_TERMS:
         assert categories.fold(term) == term
@@ -332,6 +398,9 @@ def test_every_term_of_an_event_page_is_accent_free():
         ({"venue": "Palau de la Música"}, "El Pla del Real"),
         ({"venue": "Loco Club"}, "Extramurs"),
         ({"venue": "Casa del Estudiante"}, "Algirós"),  # the hall of the UPV, on the campus of Vera as Nominatim places it
+        ({"venue": "Universitat Politècnica de València", "address": "Camí de Vera, s/n, 46022 València"}, "Algirós"),  # the campus wins over the street
+        ({"venue": "Campus de Vera - UPV"}, "Algirós"),
+        ({"address": "Camí de Vera, 14, 46020 València"}, "Benimaclet"),  # the neighbourhood of the street, north-west of the campus
         ({"city": "Alcoi"}, "Alcoi"),
         ({"city": "Paterna"}, "Paterna"),
         ({"city": "València", "address": "Calle Desconocida 5"}, ""),  # Valencia itself is no zone
@@ -351,6 +420,22 @@ def test_the_zone_values_are_consistent():
     # Every name a title can carry is a venue of the table, with one spelling of the zone
     assert all(name in zones.VENUE_ZONES for name in zones.TITLE_VENUES)
     assert "Poblats Marítimos" not in set(zones.VENUE_ZONES.values())
+
+
+def test_cami_de_vera_names_a_neighbourhood_of_benimaclet_and_the_campus_of_algiros():
+    """T-282, established on the map of OpenStreetMap on 2026-12-02: «Camí de Vera» crosses the edge of two districts. 855 m of it
+    run through the neighbourhood of that name, in Benimaclet (Nominatim's first answer for the street); the other 933 m run along
+    the campus of the UPV, which lies whole in la Carrasca, Algirós. Both zones are right for the street, so the neighbourhood keeps
+    its entry, and the campus is filed under Algirós by its venue before the street is read."""
+    assert zones.ZONES["cami de vera"] == zones.ZONES["cami vera"] == "Benimaclet"
+    assert zones.zone_of(address="Camí de Vera, s/n") == "Benimaclet"  # the street alone: the neighbourhood, as before
+    assert zones.zone_of(venue="Universitat Politècnica de València", address="Camí de Vera, s/n") == "Algirós"
+    assert zones.zone_of(venue="Aula Magna - Universidad Politécnica de Valencia") == "Algirós"
+    assert zones.zone_of(venue="ETSE - Campus de Vera") == "Algirós"
+    # The halls of the other campuses of the UPV say nothing: their city decides, as for any venue the table does not know.
+    assert zones.zone_of(venue="UPV - Campus de Gandia", city="Gandia") == "Gandia"
+    # The two centres stay where Nominatim put them: each inside its own district.
+    assert zones.ZONE_CENTROIDS["Algirós"] == (39.476272, -0.343653) and zones.ZONE_CENTROIDS["Benimaclet"] == (39.487148, -0.356623)
 
 
 def test_a_venue_the_title_names_places_the_event_and_says_so():
@@ -380,6 +465,19 @@ def test_a_venue_the_title_names_places_the_event_and_says_so():
 )
 def test_venues_named_in_a_title(title, expected):
     assert zones.venue_in_title(title) == expected
+
+
+def test_an_address_that_repeats_the_place_is_kept_once():
+    """T-281: a source that stores one text as the venue and as its address (a Meetup record) made the popup of the map print it twice.
+    The record keeps the place once, whatever the case or the spacing, and the zone is still read from the address."""
+    for venue, address in (("Carrer de la Cadena, 1, València", "Carrer de la Cadena, 1, València"), ("Carrer del Vall d'Aiora, 3", "carrer del vall d'aiora,   3"), ("Ruzafa", " RUZAFA ")):
+        record = _normalise(venue=venue, address=address)
+        assert (record["venue"], record["address"]) == (venue, ""), (venue, address)
+    assert _normalise(venue="Carrer del Vall d'Aiora, 3", address="Carrer del Vall d'Aiora, 3")["zone"] == "Benicalap"  # the street still places it
+    # An address of its own stays, and so does the one the page of the event prints in place of the source
+    record = _normalise(venue="Local sin tabla", address="Carrer del Vall d'Aiora, 3", metadata={"location": "Carrer del Vall d'Aiora, 3"})
+    assert (record["address"], record["zone"]) == ("Carrer del Vall d'Aiora, 3", "Benicalap")
+    assert _normalise(venue="Carrer del Vall d'Aiora, 3", metadata={"location": "carrer del vall d'aiora, 3"})["address"] == ""  # the page repeats the place: same rule
 
 
 def test_an_event_of_the_upv_feed_is_dated_placed_and_arts_by_default():

@@ -54,13 +54,15 @@ _MONTH_PREFIXES = {
 
 # "28 de noviembre de 2026", "29 nov 2026", "01 dic. 2026", "5 d'abril", "27 Nov".
 # The letters must spell a real month: "10 años" or "Ciclo 12 mar" are not dates.
-_WRITTEN_RE = re.compile(r"(?<![\d])(\d{1,2})\s*(?:de\s+|d[’']\s*)?([a-zà-ÿ]{3,10})\.?(?:\s*(?:de|,)\s*|\s+)?(\d{4})?(?!\d)", re.IGNORECASE)
+# A day never starts on the minutes of a clock (T-280): in "16 de noviembre, 00:00 - 18 de noviembre de 2026"
+# the "00" of the minutes would open a run of days and make a token with day 0 that steals the year.
+_WRITTEN_RE = re.compile(r"(?<![\d:])(\d{1,2})\s*(?:de\s+|d[’']\s*)?([a-zà-ÿ]{3,10})\.?(?:\s*(?:de|,)\s*|\s+)?(\d{4})?(?!\d)", re.IGNORECASE)
 
 # Several days that share one month: "Del 28 al 29 noviembre de 2026", "Del 11 al 12 de
 # diciembre de 2026", "5/6/7 febrero 2027". Read before the single-date pattern, which
 # would only see the last day.
 _SHARED_MONTH_RE = re.compile(
-    r"(?<![\d])(?P<days>\d{1,2}(?:(?:\s+(?:al|a|y|e|i)\s+|\s*[—–\-/,]\s*)\d{1,2})*)\s*(?:de\s+|d[’']\s*)?(?P<month>[a-zà-ÿ]{3,10})\.?(?:\s*(?:de|,)\s*|\s+)?(?P<year>\d{4})?(?!\d)", re.IGNORECASE
+    r"(?<![\d:])(?P<days>\d{1,2}(?:(?:\s+(?:al|a|y|e|i)\s+|\s*[—–\-/,]\s*)\d{1,2})*)\s*(?:de\s+|d[’']\s*)?(?P<month>[a-zà-ÿ]{3,10})\.?(?:\s*(?:de|,)\s*|\s+)?(?P<year>\d{4})?(?!\d)", re.IGNORECASE
 )
 _DAYS_RE = re.compile(r"\d{1,2}")
 

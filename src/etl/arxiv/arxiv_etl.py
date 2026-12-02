@@ -76,6 +76,12 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         # Run the watcher once to collect papers
         self.watcher.run(continuous=False, max_runs=1)
 
+        # A skipped check leaves the previous papers in the file. They are not this run's fetch,
+        # so the run ends without records and the rule of BaseETL decides what that means.
+        if self.watcher.last_check_skipped:
+            self.logger.error(f"The watcher skipped its check ({self.watcher.last_check_skipped}); no papers from it")
+            return []
+
         # Load papers from watcher output
         papers_file = self.watcher.data_dir / "latest_papers.json"
         self.logger.info(f"Attempting to load papers from: {papers_file}")

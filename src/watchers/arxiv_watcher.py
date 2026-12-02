@@ -7,6 +7,7 @@ It extracts paper metadata and saves information about new or updated papers.
 
 import json
 import os
+import time
 from typing import Any
 from urllib.parse import quote
 
@@ -91,6 +92,10 @@ class ArxivWatcher(BaseWatcher):
         # Initialize the base watcher
         super().__init__(name, self.api_url, check_interval)
 
+        # Why the last check was skipped, or None when it ran. The ETL reads it before it trusts
+        # latest_papers.json: after a skipped check that file still holds the previous papers.
+        self.last_check_skipped: str | None = None
+
     def extract_value(self, xml_content: str) -> list[dict[str, Any]]:
         """Extract papers from the ArXiv API response.
 
@@ -137,14 +142,34 @@ class ArxivWatcher(BaseWatcher):
 
         Overrides BaseWatcher.check so the run covers EXTRA_QUERY_GROUPS too
         (fetch_page/extract_value only handle a single XML document).
+
+        A fetch that fails, or that comes back empty while the state holds papers, is not a
+        check: the previous state stays and nothing is recorded. Read as "no papers", it emptied
+        the state, and every paper would have been new at the next good fetch (2026-12-02: three
+        empty ``papers_changed`` events while the API answered 403). ``last_check_skipped`` says why.
+
+        A state that holds nothing (the first check, or a first fetch that saw no paper) is filled
+        without an event: there is nothing to compare the papers against, so none of them is new.
         """
         try:
             current_papers = self.fetch_and_extract_all()
+        except Exception as e:
+            self.last_check_skipped = f"the fetch failed: {e}"
+            self.logger.error(f"Check skipped, the previous state stays ({self.last_check_skipped})")
+            return
 
+        old_papers = self.previous_state["last_value"]
+        if not current_papers and old_papers:
+            self.last_check_skipped = f"the fetch returned no papers while the state holds {len(old_papers)}"
+            self.logger.error(f"Check skipped, the previous state stays ({self.last_check_skipped})")
+            return
+        self.last_check_skipped = None
+
+        try:
             from datetime import datetime as _dt
 
             now = _dt.now().isoformat()
-            if self.previous_state["last_value"] is None:
+            if not old_papers:
                 self.logger.info(f"First check for {self.name}, {len(current_papers)} papers")
                 self._save_papers(current_papers, "latest_papers")
                 new_state = {
@@ -156,7 +181,6 @@ class ArxivWatcher(BaseWatcher):
                 self.previous_state = new_state
                 return
 
-            old_papers = self.previous_state["last_value"]
             if self.has_changed(old_papers, current_papers):
                 self.trigger_alarm(old_papers, current_papers)
 
@@ -375,31 +399,25 @@ class ArxivWatcher(BaseWatcher):
 
             self.logger.info(f"Fetching batch: start={start}, max_results={current_max}")
 
-            try:
-                import time
+            # A request that fails raises: the caller keeps its state, and a source that is
+            # refusing gets no further requests from this run.
+            session = self.proxy_manager.get_session()
+            response = session.get(current_url, timeout=30)
+            response.raise_for_status()
 
-                session = self.proxy_manager.get_session()
-                response = session.get(current_url, timeout=30)
-                response.raise_for_status()
-                xml_content = response.text
+            # Extract papers from this batch
+            batch_papers = self.extract_value(response.text)
 
-                # Extract papers from this batch
-                batch_papers = self.extract_value(xml_content)
-
-                if not batch_papers:
-                    self.logger.info("No more papers found in this batch.")
-                    break
-
-                all_papers.extend(batch_papers)
-                self.logger.info(f"Retrieved {len(batch_papers)} papers. Total: {len(all_papers)}")
-
-                start += len(batch_papers)
-
-                # Respect API rate limits
-                time.sleep(3)
-
-            except Exception as e:
-                self.logger.error(f"Error fetching batch at start={start}: {e}")
+            if not batch_papers:
+                self.logger.info("No more papers found in this batch.")
                 break
+
+            all_papers.extend(batch_papers)
+            self.logger.info(f"Retrieved {len(batch_papers)} papers. Total: {len(all_papers)}")
+
+            start += len(batch_papers)
+
+            # Respect API rate limits (one request every 3 seconds)
+            time.sleep(3)
 
         return all_papers[:target_count]
