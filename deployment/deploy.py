@@ -37,12 +37,13 @@ from dotenv import load_dotenv
 # What travels to the server. The container only finds a helper if its file is
 # on this list — the orchestrator skips a missing post-cycle script without an
 # error, and the dashboard drops a feature whose data file is absent — so
-# Tests/unit/test_deploy.py checks it against the runtime wiring.
+# Tests/unit/test_deploy.py checks it against the runtime wiring. Nothing the
+# container cannot run travels: Tests/ needs the dev group, which the image
+# does not install (T-317).
 INCLUDE_PATHS = [
     "src",
     "deployment",
     "config",
-    "Tests",
     "pyproject.toml",
     "uv.lock",
     "run_all_etl.sh",
@@ -265,15 +266,18 @@ def build_command() -> str:
     ``--pull`` re-resolves every base image on its registry at build time, so a
     rebuilt ``python:3.11-slim`` or ``uv`` image reaches production with the next
     deploy instead of staying cached on the server for as long as it exists.
+
+    Nothing seeds the data volume: the archive carries no ``data/`` (it is
+    gitignored and historical), and the volume is created empty, as the backups
+    folder next to it is (T-317).
     """
     return " && ".join(
         [
             f"rm -rf {REMOTE_DIR}",
             f"mkdir -p {REMOTE_DIR}",
             f"tar -xzf /tmp/{TAR_FILENAME} -C {REMOTE_DIR}",
-            # Populate data volume if needed (no-clobber to preserve existing data). The backups folder is created empty: nothing seeds it.
+            # Both volumes exist before the first container mounts them, created empty: nothing seeds them.
             f"mkdir -p {DATA_VOLUME} {BACKUP_VOLUME}",
-            f"if [ -d {REMOTE_DIR}/data ]; then echo 'Seeding data volume...'; cp -rn {REMOTE_DIR}/data/* {DATA_VOLUME}/ || true; fi",
             f"cd {REMOTE_DIR}",
             f"{{ docker tag {DOCKER_IMAGE}:{LATEST_TAG} {DOCKER_IMAGE}:{PREVIOUS_TAG} || true; }}",
             f"docker build --pull -t {DOCKER_IMAGE} -f deployment/Dockerfile .",

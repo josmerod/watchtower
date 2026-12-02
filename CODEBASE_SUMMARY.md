@@ -31,7 +31,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `src/exceptions/` | `WatchtowerError` and the ETL, scraping and watcher errors |
 | `src/utils/` | `file_system.py` (`get_project_root()`), logging, retry, snapshot retention, backup helpers |
 | `src/constants/` | `etl.py`, constants shared by many ETLs |
-| `src/miners/` | `crypto_sentiment_miner.py` (in the ETL cycle) and the `udemy-universal/` subproject, which ruff and mypy skip |
+| `src/miners/` | `crypto_sentiment_miner.py` (in the ETL cycle); the vendored `udemy-universal/` subproject was removed on 2026-12-02 |
 | `src/launcher/` | The launcher (`uv run python src/launcher/cli.py`) and its health monitor; used by the files in `services/`. Its ETL step imports `ETL_SCRIPTS` from `run_all_etl_orchestrator.py` at each cycle |
 
 ## Entry points
@@ -65,14 +65,14 @@ The orchestrator runs the 123 entries of `ETL_SCRIPTS` (120 ETLs, 2 watchers, 1 
 
 ## Deployment
 
-- **Production (Unraid)**: `deployment/deploy.py` archives the paths in its `INCLUDE_PATHS` (`src`, `deployment`, `config`, `Tests` and the project files), uploads the archive over SSH, builds `deployment/Dockerfile` on the server (`--pull`, without the `dev` group) and replaces the container. If the new container does not pass its health check, the previous image is restored. `deployment/rehearse.py` builds the same archive under the tag `watchtower:candidate` and boots disposable containers (the API over production data read-only, then an empty one that imports every module and runs three real ETLs) without touching the running one; run it before a deploy that changes the image. `.env` and `secrets/` are not part of the archive. The API keys reach the container only through the allowlist `CONTAINER_ENV_KEYS` in `deploy.py`: the ones set in `.env` are written to an owner-only file on the server and passed with `docker run --env-file`; nothing else from `.env` travels.
+- **Production (Unraid)**: `deployment/deploy.py` archives the paths in its `INCLUDE_PATHS` (`src`, `deployment`, `config` and the project files; `Tests/` does not travel: the image installs no pytest), uploads the archive over SSH, builds `deployment/Dockerfile` on the server (`--pull`, without the `dev` group) and replaces the container. If the new container does not pass its health check, the previous image is restored. `deployment/rehearse.py` builds the same archive under the tag `watchtower:candidate` and boots disposable containers (the API over production data read-only, then an empty one that imports every module and runs three real ETLs) without touching the running one; run it before a deploy that changes the image. `.env` and `secrets/` are not part of the archive. The API keys reach the container only through the allowlist `CONTAINER_ENV_KEYS` in `deploy.py`: the ones set in `.env` are written to an owner-only file on the server and passed with `docker run --env-file`; nothing else from `.env` travels.
 - **Inside the container**: `deployment/supervisord.conf` runs three programs: `dashboard`, `api` and `etl_scheduler`. The scheduler runs the whole ETL cycle when it starts and then every `WATCHTOWER_ETL_INTERVAL` seconds (2 hours by default), and restarts the API after each cycle. The host publishes the dashboard on 7777 and the API on 45714; the `data`, `logs` and `backups` volumes are mounted.
 - **Local Docker**: `docker-compose.yml` builds `deployment/Dockerfile` from the checkout, the one recipe; `.dockerignore` keeps the context to `INCLUDE_PATHS`, so `.env` and `secrets/` never enter the image. Same ports (7777 → 7780, 45714) and volumes (`data`, `logs`, `backups`) as `deploy.py`, but the whole `.env` reaches the container through `env_file`, not only `CONTAINER_ENV_KEYS`. `Tests/unit/test_docker_context.py` ties both files to `deploy.py`.
 - **CI**: on every push to `main` and on pull requests, the `CI` workflow runs `uv sync`, `ruff check`, `ruff format --check`, a bytecode compile of the shipped code and `uv run pytest Tests/`. The `Docker Build` workflow builds the image from the deploy archive and checks `/health`.
 
 ## Conventions
 
-- **Ruff only**: `uv run ruff check .` and `uv run ruff format .`. Line length 210, double quotes, rules `E`, `F`, `W`, `I`, `UP`, `C4`, `B`, `RUF` and `SIM`. `Tests/` and `src/miners/udemy-universal` are excluded. Docstrings follow the Google convention, but the `D` rules are not enabled.
+- **Ruff only**: `uv run ruff check .` and `uv run ruff format .`. Line length 210, double quotes, rules `E`, `F`, `W`, `I`, `UP`, `C4`, `B`, `RUF` and `SIM`. `Tests/` is excluded. Docstrings follow the Google convention, but the `D` rules are not enabled.
 - **mypy is advisory**: `uv run mypy src` runs on the `manual` pre-commit stage and does not block commits.
 - **Pre-commit is mandatory**: `uv run pre-commit install --hook-type pre-commit --hook-type pre-push`. The commit stage runs the basic `pre-commit-hooks`, ruff, codespell, shellcheck and detect-secrets; the push stage runs the tests.
 - **Pydantic models** for everything an ETL or the API outputs.

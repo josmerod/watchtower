@@ -48,8 +48,11 @@ RUN uv sync --frozen --no-install-project --no-dev --no-cache
 # version in uv.lock, so it changes exactly when the dependencies above do, and
 # a code-only change no longer downloads it again. It is the virtual environment's
 # own binary and not `uv run`, which would sync the project that is not copied
-# yet. --with-deps installs the system libraries Chromium needs (apt-get, as root).
-RUN .venv/bin/playwright install --with-deps chromium
+# yet. --with-deps installs the system libraries Chromium needs (apt-get, as root),
+# and its package lists go the way of the ones above (T-317).
+RUN .venv/bin/playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
+
 
 # Copy the rest of the application
 COPY . .

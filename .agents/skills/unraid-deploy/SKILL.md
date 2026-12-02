@@ -41,7 +41,7 @@ All six, or you stop and say which one fails:
 
 ## What a deploy does (`deployment/deploy.py`)
 
-1. **Archive.** Only `INCLUDE_PATHS`: `src`, `deployment`, `config`, `Tests`,
+1. **Archive.** Only `INCLUDE_PATHS`: `src`, `deployment`, `config`,
    `pyproject.toml`, `uv.lock`, `run_all_etl.sh`,
    `run_watchtower_dashboard.py`, `run_all_etl_orchestrator.py`,
    `run_backup.py`, `README.md`, `GEMINI.md`, `changelog.json` — minus

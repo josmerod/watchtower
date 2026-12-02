@@ -207,9 +207,10 @@ def test_chromium_is_installed_in_the_dependency_layer():
     """
     steps = _dockerfile_steps()
     first_sync = steps.index("RUN uv sync --frozen --no-install-project --no-dev --no-cache")
-    browser_steps = [step for step in steps if "playwright install" in step]
-    assert browser_steps == ["RUN .venv/bin/playwright install --with-deps chromium"]
-    assert steps.index(browser_steps[0]) == first_sync + 1
+    browser_at = [i for i, step in enumerate(steps) if "playwright install" in step]
+    assert [" ".join(steps[i].split()) for i in browser_at] == ["RUN .venv/bin/playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*"]
+    # --with-deps runs apt-get again, and the lists it leaves go the way of the apt layer's (T-317).
+    assert browser_at == [first_sync + 1]
     assert first_sync + 1 < steps.index("COPY . .")
     # libatomic1 stays in the apt layer: the node binary bundled with Playwright needs it to start at all.
     apt = next(step for step in steps if step.startswith("RUN apt-get"))
@@ -354,10 +355,16 @@ def test_build_stops_at_its_first_failure(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert calls == []
 
 
-def test_build_seeds_data_without_clobbering_it():
-    text = deploy.build_command()
-    assert f"cp -rn {deploy.REMOTE_DIR}/data/* {deploy.DATA_VOLUME}/ || true" in text
-    assert "cp -r " not in text  # an unguarded copy would overwrite the historical data volume
+def test_build_seeds_nothing_into_the_volumes():
+    """The archive never carries ``data/`` (gitignored, historical), so nothing is copied into the data volume.
+
+    Until T-317 the chain held a ``cp -rn`` guarded by a folder that could not exist; the guard is gone with it, so
+    no future archive content can reach the historical volume by accident.
+    """
+    steps = deploy.build_command().split(" && ")
+    assert not [step for step in steps if step.startswith("cp ")], steps
+    assert not [step for step in steps if step.startswith("if [ -d")], steps
+    assert f"mkdir -p {deploy.DATA_VOLUME} {deploy.BACKUP_VOLUME}" in steps  # both exist, empty, before the first container
 
 
 def test_build_creates_the_backups_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -366,9 +373,7 @@ def test_build_creates_the_backups_folder(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert code == 0
     assert (tmp_path / "backups").is_dir()
     assert list((tmp_path / "backups").iterdir()) == []
-    # Only the data volume is ever seeded; the archives folder starts empty.
-    seeding = [step for step in deploy.build_command().split(" && ") if step.startswith("if [ -d")]
-    assert len(seeding) == 1 and deploy.BACKUP_VOLUME not in seeding[0]
+    assert (tmp_path / "data").is_dir() and list((tmp_path / "data").iterdir()) == []
 
 
 def test_container_gets_a_backups_volume_for_the_backup_script():

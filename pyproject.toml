@@ -162,8 +162,6 @@ exclude = [
     "site-packages",
     "venv",
     "Tests",   # tests have their own conventions (F841 in assertions, SIM117, etc.)
-    # Vendored / generated code we don't lint
-    "src/miners/udemy-universal",
 ]
 
 [tool.ruff.lint]
@@ -227,7 +225,6 @@ no_implicit_optional = false
 warn_redundant_casts = true
 warn_unused_ignores = true
 show_error_codes = true
-exclude = ["src/miners/udemy-universal"]
 
 # Third-party libraries that ship without type stubs. Listing them here clears
 # the [import-untyped] noise so mypy can surface the real type errors in src/.
@@ -270,7 +267,6 @@ omit = [
     "*/__pycache__/*",
     "*/venv/*",
     "*/.venv/*",
-    "src/miners/udemy-universal/*",
 ]
 
 [tool.coverage.report]
