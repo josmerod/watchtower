@@ -592,6 +592,7 @@ def test_permanent_offers_are_hidden_until_the_switch_shows_them() -> None:
 def test_what_is_over_is_never_listed_whatever_the_filters() -> None:
     assert T["K"] not in _under("all", include_ongoing=True)
     assert T["K"] not in _under("custom", date_from="2026-11-01", date_to="2026-11-30", include_ongoing=True)
+    assert T["K"] not in _under("all", include_ongoing=True, include_permanent=True)  # the one way in is ``include_past`` (T-278, below)
 
 
 def test_an_event_without_a_date_is_listed_only_when_the_window_has_no_last_day() -> None:
@@ -643,8 +644,9 @@ def test_the_upv_agenda_is_one_source_of_the_filter() -> None:
     upv_events = [_event("Brilla con fuerza", 2, source="calum.upv.es/cultura", metadata={"source_label": "UPV · cultura y exposiciones"})]
     assert _pairs(vet._source_options(vet._live_events(SOURCED + upv_events, NOW))) == [("Todas las fuentes", "all"), ("IVAM (2)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example"), ("UPV · cultura y exposiciones (1)", "calum.upv.es/cultura")]
     layout = vet.render_valencia_events_tab()
-    # One option per key: the label most of its records carry (one fixture record says "Ajuntament").
-    assert _find(layout, vet.SOURCE_ID)["value"] == "all" and _options(layout, vet.SOURCE_ID) == [("Todas las fuentes", "all"), ("fixture (11)", "fixture")]
+    # One option per key: the label most of its records carry (one fixture record says "Ajuntament"). T-278: the tab opens on the
+    # week, and «Fuente» counts what that week lists: seven of the fixture.
+    assert _find(layout, vet.SOURCE_ID)["value"] == "all" and _options(layout, vet.SOURCE_ID) == [("Todas las fuentes", "all"), ("fixture (7)", "fixture")]
 
 
 def test_fuente_keeps_the_events_of_one_source() -> None:
@@ -660,22 +662,129 @@ def test_fuente_keeps_the_events_of_one_source() -> None:
 def test_fuente_is_a_filter_the_controller_reads_and_limpiar_resets(sourced: dash.Dash) -> None:
     answer = _drive(sourced, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: "ivam.es"})
 
-    assert _listed(_table(answer)) == ["Taller", "Cine"] and _count(answer) == "2 eventos · 0 gratis"
+    assert _listed(_table(answer)) == ["Taller", "Cine", "Terminado"] and _count(answer) == "3 eventos · 0 gratis"  # T-278: "all" lists what is over, at the end
     assert _prop(answer, vet.SOURCE_ID, "value") is None  # the browser holds what the user chose
     cleared = _drive(sourced, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: "ivam.es"}, clicks={CLEAR: 1}, changed=f"{CLEAR}.n_clicks")
-    assert _prop(cleared, vet.SOURCE_ID, "value") == "all" and _listed(_table(cleared)) == ["Concierto", "Taller", "Cine", "Sin etiqueta"]
+    assert _prop(cleared, vet.SOURCE_ID, "value") == "all" and _listed(_table(cleared)) == ["Concierto", "Taller", "Cine", "Sin etiqueta"]  # the week again
     # The preferences store sets the switch and the page size, never the source: the filter stands.
     restored = _drive(sourced, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: "ivam.es"}, prefs={"show_permanent": True, "per_page": 50, "n": 1}, changed=f"{vet.PREFS_ID}.data")
-    assert _prop(restored, vet.SOURCE_ID, "value") is None and _listed(_table(restored)) == ["Taller", "Cine"]  # within "all", the offer began 40 days ago: not in the window
-    assert ("IVAM (3)", "ivam.es") in _pairs(_prop(restored, vet.SOURCE_ID, "options"))  # the counts follow the switch
+    assert _prop(restored, vet.SOURCE_ID, "value") is None and _listed(_table(restored)) == ["Taller", "Cine", "Terminado"]  # within "all", the offer began 40 days ago: not in the window without "ongoing"
+    assert ("IVAM (3)", "ivam.es") in _pairs(_prop(restored, vet.SOURCE_ID, "options"))  # Taller, Cine and what is over: the count is what choosing the source lists
     assert _prop(restored, vet.PER_PAGE_ID, "value") == 50
 
 
 def test_the_options_of_fuente_follow_the_switch(sourced: dash.Dash) -> None:
-    shown = _drive(sourced, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value")
-    assert ("IVAM (3)", "ivam.es") in _pairs(_prop(shown, vet.SOURCE_ID, "options"))
-    hidden = _drive(sourced, changed=f"{vet.SHOW_PERMANENT_ID}.value")
-    assert ("IVAM (2)", "ivam.es") in _pairs(_prop(hidden, vet.SOURCE_ID, "options"))
+    """T-219: the offers count when they are shown. T-278: only when the range lists them, which for an offer that began a month ago takes «ongoing»."""
+    shown = _drive(sourced, controls={vet.ONGOING_ID: ["ongoing"]}, show_permanent=True, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert ("IVAM (3)", "ivam.es") in _pairs(_prop(shown, vet.SOURCE_ID, "options")) and _count(shown) == "5 eventos · 0 gratis"
+    hidden = _drive(sourced, controls={vet.ONGOING_ID: ["ongoing"]}, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert ("IVAM (2)", "ivam.es") in _pairs(_prop(hidden, vet.SOURCE_ID, "options")) and ("IVAM (3)", "ivam.es") not in _pairs(_prop(hidden, vet.SOURCE_ID, "options"))
+    # Without «ongoing» the offer is in no week: the switch moves nothing in «Fuente».
+    offers_hidden = _drive(sourced, changed=f"{vet.SHOW_PERMANENT_ID}.value")
+    assert ("IVAM (2)", "ivam.es") in _pairs(_prop(offers_hidden, vet.SOURCE_ID, "options")) and _count(offers_hidden) == "4 eventos · 0 gratis"
+    # The switch of «ongoing» alone moves the range too: the offer counts when it is switched on, and leaves when it is switched off.
+    switched_on = _drive(sourced, controls={vet.ONGOING_ID: ["ongoing"]}, show_permanent=True, changed=f"{vet.ONGOING_ID}.value")
+    assert _sources(switched_on) == [("Todas las fuentes", "all"), ("IVAM (3)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example")] and _listed(_table(switched_on)) == ["Concierto", "Taller", "Cine", "Sin etiqueta", "Museo permanente"]
+    switched_off = _drive(sourced, show_permanent=True, changed=f"{vet.ONGOING_ID}.value")
+    assert _sources(switched_off) == [("Todas las fuentes", "all"), ("IVAM (2)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example")] and _listed(_table(switched_off)) == ["Concierto", "Taller", "Cine", "Sin etiqueta"]
+
+
+def test_a_source_that_only_the_ongoing_switch_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-278: the switch of «ongoing» moves the range too: a museum whose exhibition began three weeks ago is offered while the switch is on
+    and dropped with the choice when it goes off."""
+    events = [_event("Exposición", -20, last_day=10, source="museo.example", category="arte", metadata={"source_label": "Museo de prueba"}), _event("Taller", 1, source="ivam.es", metadata={"source_label": "IVAM"})]
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in events])
+    app = _app()
+    on = _drive(app, controls={vet.ONGOING_ID: ["ongoing"], vet.SOURCE_ID: "museo.example"}, changed=f"{vet.ONGOING_ID}.value")
+    assert _sources(on) == [("Todas las fuentes", "all"), ("IVAM (1)", "ivam.es"), ("Museo de prueba (1)", "museo.example")] and _listed(_table(on)) == ["Exposición"]
+    off = _drive(app, controls={vet.ONGOING_ID: [], vet.SOURCE_ID: "museo.example"}, changed=f"{vet.ONGOING_ID}.value")
+    assert _sources(off) == [("Todas las fuentes", "all"), ("IVAM (1)", "ivam.es")] and _prop(off, vet.SOURCE_ID, "value") == "all" and _listed(_table(off)) == ["Taller"]
+    assert _pairs(vet._source_options_of_range(events, now=NOW, period="week7", include_ongoing=True)) == [("Todas las fuentes", "all"), ("IVAM (1)", "ivam.es"), ("Museo de prueba (1)", "museo.example")]
+
+
+# --- T-278: «Fuente» follows the date range; «Todas las fechas» lists what is over --------------------------------------
+
+
+UPV_SOURCE = "calum.upv.es/cultura"
+# Two events of the UPV that ended a fortnight ago, as its agenda had them on 2026-12-01.
+UPV_ENDED = [
+    _event("Brilla con fuerza", -16, last_day=-14, source=UPV_SOURCE, category="arte", metadata={"source_label": "UPV · cultura y exposiciones"}),
+    _event("Concierto de la coral", -20, last_day=-18, source=UPV_SOURCE, category="arte", metadata={"source_label": "UPV · cultura y exposiciones"}),
+]
+
+
+@pytest.fixture
+def with_upv(monkeypatch: pytest.MonkeyPatch) -> dash.Dash:
+    """The sources fixture with the two events of the UPV that are over."""
+    monkeypatch.setattr(vet, "load_valencia_events", lambda: [dict(event) for event in SOURCED + UPV_ENDED])
+    return _app()
+
+
+def _sources(answer: dict) -> list[tuple[str, object]] | None:
+    options = _prop(answer, vet.SOURCE_ID, "options")  # None: the callback left the select as it was
+    return None if options is None else _pairs(options)
+
+
+def test_todas_las_fechas_lists_what_is_over_at_the_end() -> None:
+    """T-278: what is over is never listed, except under «Todas las fechas», after everything still on, the latest first, marked «finalizado»."""
+    assert T["K"] in {event["title"] for event in vet.apply_filters(EVENTS, now=NOW, period="all", include_past=True)}
+    assert T["K"] not in {event["title"] for event in vet.apply_filters(EVENTS, now=NOW, period="week7", include_past=True)}  # the other periods keep to what is still on
+    assert T["K"] in {event["title"] for event in vet.apply_filters(EVENTS, now=NOW, period="custom", date_from="2026-11-01", date_to="2026-11-30", include_past=True)}  # inside a closed range, what is over is listed like any other when asked
+    assert T["K"] not in {event["title"] for event in vet.apply_filters(EVENTS, now=NOW, period="custom", date_from="2026-12-01", date_to="2026-12-20", include_past=True)}  # a closed range keeps its first day: only "all" is open at its start
+    assert T["K"] not in {event["title"] for event in vet.apply_filters(EVENTS, now=NOW, period="all", include_past=True, new_only=True, last_visit=NOW - timedelta(hours=1))}  # what is over is never new
+
+    def ordered(period: str, sort_by: str = "start") -> list[str]:
+        return _titles(vet._ordered(EVENTS, now=NOW, controls={**vet.DEFAULT_CONTROLS, vet.PERIOD_ID: period, vet.SORT_ID: sort_by}, last_visit=None))
+
+    assert ordered("all") == _names("BALEJGCFHIK") and ordered("all", "start_desc") == _names("HFCGJELABIK")  # what is over is last, the latest first, whatever the order
+    assert ordered("week7") == _names("BALEJGC") and ordered("today") == _names("BAL")
+    two = [_event("Más antiguo", -30), _event("Menos antiguo", -3), _event("Sin fecha", None), _event("Mañana", 1)]
+    assert _titles(vet.sort_events(two, "start", first_day=TODAY, now=NOW)) == ["Mañana", "Sin fecha", "Menos antiguo", "Más antiguo"]
+    assert " · finalizado" in _texts(vet._when_cell(EVENTS[10], NOW)) and "finalizado" not in _texts(vet._when_cell(EVENTS[0], NOW)) and "finalizado" not in _texts(vet._when_cell(EVENTS[12], NOW))
+    # The calendar and the export keep to what is still on: a day of the past holds nothing.
+    month = vet.month_events(EVENTS, now=NOW, month=TODAY.replace(day=1), controls=vet.DEFAULT_CONTROLS, last_visit=None)
+    assert all(T["K"] not in _titles(events) for events in month.values())
+    exported = {item["title"] for item in vet._build_ics_payload(vet._exportable_upcoming_events(EVENTS, NOW))}
+    assert T["B"] in exported and T["K"] not in exported
+
+
+def test_fuente_offers_the_sources_of_the_date_range(with_upv: dash.Dash) -> None:
+    """T-278, the decision: the options and the count of each come from the events the current date range lists; under «Todas las fechas»
+    every source with events, current or past, appears."""
+    week = _drive(with_upv)  # the default week, woken by the period: nothing of the UPV is still on
+    assert _sources(week) == [("Todas las fuentes", "all"), ("IVAM (2)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example")] and "UPV" not in _texts(_table(week))
+    assert _pairs(vet._source_options_of_range(SOURCED + UPV_ENDED, now=NOW, period="week7")) == _sources(week)
+    everything = _drive(with_upv, controls={vet.PERIOD_ID: "all"})
+    assert _sources(everything) == [("Todas las fuentes", "all"), ("IVAM (3)", "ivam.es"), ("UPV · cultura y exposiciones (2)", UPV_SOURCE), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example")]
+    assert _count(everything) == "7 eventos · 0 gratis" and "finalizado" in _texts(_table(everything))
+    today = _drive(with_upv, controls={vet.PERIOD_ID: "today"})
+    assert _sources(today) == [("Todas las fuentes", "all"), ("La Rambleta (1)", "larambleta.com")]
+    # The range and its two switches: the offer counts when it is listed; no other filter narrows the options.
+    both = _drive(with_upv, controls={vet.PERIOD_ID: "all", vet.ONGOING_ID: ["ongoing"], vet.CATEGORY_ID: "cine"}, show_permanent=True)
+    assert _sources(both) == [("Todas las fuentes", "all"), ("IVAM (4)", "ivam.es"), ("UPV · cultura y exposiciones (2)", UPV_SOURCE), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example")]
+    # A category change alone rebuilds nothing of «Fuente».
+    assert _sources(_drive(with_upv, controls={vet.PERIOD_ID: "all", vet.CATEGORY_ID: "cine"}, changed=f"{vet.CATEGORY_ID}.value")) is None
+
+
+def test_a_source_the_range_no_longer_lists_leaves_the_filter(with_upv: dash.Dash) -> None:
+    """T-278: the UPV chosen under «Todas las fechas» lists its two events; a range without them drops the choice with the option, so the
+    list never answers a source the select cannot show."""
+    chosen = _drive(with_upv, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: UPV_SOURCE})
+    assert _listed(_table(chosen)) == ["Brilla con fuerza", "Concierto de la coral"] and _count(chosen) == "2 eventos · 0 gratis"
+    assert _prop(chosen, vet.SOURCE_ID, "value") is None  # the choice stands: the browser holds it
+    narrower = _drive(with_upv, controls={vet.PERIOD_ID: "today", vet.SOURCE_ID: UPV_SOURCE})
+    assert _prop(narrower, vet.SOURCE_ID, "value") == "all" and _sources(narrower) == [("Todas las fuentes", "all"), ("La Rambleta (1)", "larambleta.com")]
+    assert _listed(_table(narrower)) == ["Concierto"] and _count(narrower) == "1 evento · 0 gratis"
+    # A source the range still lists keeps the filter.
+    kept = _drive(with_upv, controls={vet.PERIOD_ID: "today", vet.SOURCE_ID: "larambleta.com"})
+    assert _prop(kept, vet.SOURCE_ID, "value") is None and _listed(_table(kept)) == ["Concierto"]
+    # The day of the calendar is a range too; «Limpiar filtros» and the remembered switch rebuild the options of the range they leave.
+    picked = _drive(with_upv, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: UPV_SOURCE}, picked="2026-11-28", changed=f"{vet.DAY_STORE_ID}.data")
+    assert _prop(picked, vet.SOURCE_ID, "value") == "all" and _sources(picked) == [("Todas las fuentes", "all"), ("La Rambleta (1)", "larambleta.com")] and _listed(_table(picked)) == ["Concierto"]
+    cleared = _drive(with_upv, controls={vet.PERIOD_ID: "all", vet.SOURCE_ID: "ivam.es"}, clicks={CLEAR: 1}, changed=f"{CLEAR}.n_clicks")
+    assert _prop(cleared, vet.SOURCE_ID, "value") == "all" and _sources(cleared) == [("Todas las fuentes", "all"), ("IVAM (2)", "ivam.es"), ("La Rambleta (1)", "larambleta.com"), ("otro.example (1)", "otro.example")]  # the week again
+    restored = _drive(with_upv, controls={vet.PERIOD_ID: "all"}, prefs={"show_permanent": True, "n": 1}, changed=f"{vet.PREFS_ID}.data")
+    assert ("UPV · cultura y exposiciones (2)", UPV_SOURCE) in _sources(restored) and ("IVAM (3)", "ivam.es") in _sources(restored)
 
 
 def test_a_term_matches_without_accents_and_every_word_must_appear() -> None:
@@ -1551,7 +1660,7 @@ def _pager(answer: dict) -> str:
         ({vet.PERIOD_ID: "today"}, "BAL"),
         ({vet.PERIOD_ID: "weekend"}, "BALEJ"),
         ({vet.PERIOD_ID: "this_month"}, "BALEJG"),
-        ({vet.PERIOD_ID: "all"}, "BALEJGCFHI"),
+        ({vet.PERIOD_ID: "all"}, "BALEJGCFHIK"),  # T-278: "Todas las fechas" lists what is over, last
         ({vet.PERIOD_ID: "custom", vet.FROM_ID: "2026-12-01", vet.TO_ID: "2026-12-20"}, "CF"),
         ({vet.CATEGORY_ID: "infantil"}, "BJ"),
         ({vet.ZONE_ID: "Ruzafa"}, "AG"),
@@ -1589,7 +1698,7 @@ def test_a_filter_change_goes_back_to_the_first_page_and_leaves_the_controls_alo
     assert _listed(_table(answer)) == [T["B"]]
     assert answer[vet.PAGE_STORE_ID] == {"data": 1}
     for comp_id in FILTERS:
-        assert comp_id not in answer, comp_id  # the browser already holds what the user chose
+        assert "value" not in (answer.get(comp_id) or {}), comp_id  # the browser already holds what the user chose (the options of «Fuente» may follow the range, T-278)
 
 
 def test_the_two_dates_show_only_for_a_custom_range() -> None:

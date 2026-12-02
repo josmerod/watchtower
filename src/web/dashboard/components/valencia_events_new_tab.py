@@ -36,6 +36,10 @@ an offer, not a dated event (T-219): it is hidden until the switch «Mostrar ofe
 shows it, and the switch is remembered. What the browser remembers lives in ``localStorage``
 (``wt_valencia_prefs``) and reaches the server through the ``valencia-prefs`` store, one call for
 every remembered choice. The labels are in Spanish.
+
+«Fuente» offers the sources of the events the date range lists, with their counts (T-278): the week
+by default, and under «Todas las fechas» every source, current or past, because that period lists
+what is over too, at the end of the list, marked «finalizado».
 """
 
 import json
@@ -550,6 +554,11 @@ def new_since(events: list[dict[str, Any]], stamp: datetime | None, now: datetim
     return [event for event in events if (detected := _first_detected(event)) is not None and detected > stamp and not _is_past(event, now)]
 
 
+def _lists_what_is_over(period: str | None) -> bool:
+    """«Todas las fechas» lists what is over too (T-278): every other period keeps to what is still on."""
+    return (period or DEFAULT_PERIOD) == "all"
+
+
 def apply_filters(
     events: list[dict[str, Any]],
     *,
@@ -558,6 +567,7 @@ def apply_filters(
     date_from: Any = None,
     date_to: Any = None,
     include_ongoing: bool = False,
+    include_past: bool = False,
     category: str = ALL,
     zone: str = ALL,
     source: str = ALL,
@@ -571,9 +581,11 @@ def apply_filters(
 
     An event is kept when it starts inside the window of the period. One that began earlier
     and is still on (an exhibition, a festival) is kept only with ``include_ongoing``; one
-    that is over is never kept. An event without a date fits no window: it is kept only when
-    the window has no last day ("Todas las fechas", or a custom range open at the end).
-    A permanent offer is kept only with ``include_permanent`` (T-219).
+    that is over is kept only with ``include_past`` (T-278: «Todas las fechas» lists it too):
+    inside the days of a window that has a last day like any other event, and whatever its
+    day when the window has no last day. An event without a date fits no window: it is kept
+    only when the window has no last day ("Todas las fechas", or a custom range open at the
+    end). A permanent offer is kept only with ``include_permanent`` (T-219).
 
     Args:
         events: Raw event dictionaries from the repository.
@@ -582,6 +594,7 @@ def apply_filters(
         date_from: The first day of a custom range (ISO text), when chosen.
         date_to: The last day of a custom range (ISO text), when chosen.
         include_ongoing: Keep what began before the window and is still on.
+        include_past: Keep what is over too: whatever its day when the window has no last day, inside the days otherwise.
         category: One category, or ``ALL``.
         zone: One zone, ``NO_ZONE`` or ``ALL``.
         source: The key of one source (``event["source"]``), or ``ALL``.
@@ -606,10 +619,15 @@ def apply_filters(
             # Without a date it fits no window: "Todas las fechas" only.
             in_window = last_day is None
         else:
-            in_window = first_day <= start.date() and (last_day is None or start.date() <= last_day)
-            if _is_past(event, now):
+            over = _is_past(event, now)
+            if over and not include_past:
                 continue
-            in_window = in_window or (include_ongoing and _is_ongoing(event, first_day))
+            if over:
+                # What is over, listed on request, is kept whatever its day when the window has no last day, and inside its days otherwise.
+                in_window = last_day is None or first_day <= start.date() <= last_day
+            else:
+                in_window = first_day <= start.date() and (last_day is None or start.date() <= last_day)
+                in_window = in_window or (include_ongoing and _is_ongoing(event, first_day))
         if not in_window:
             continue
         if category != ALL and _category(event) != category:
@@ -645,9 +663,10 @@ def sort_events(events: list[dict[str, Any]], sort_by: str, *, first_day: date, 
     """Order the filtered events.
 
     By date, the ones that start inside the window come first (nearest or farthest first),
-    then what began earlier and is still on, the ones closing first, and the events without
-    a date last. By price, the free and cheap ones first or the expensive ones first, and the
-    events whose price no source states always last. "Newest" is by first detection.
+    then what began earlier and is still on, the ones closing first, then the events without
+    a date, and last what is over (only «Todas las fechas» lists it, T-278), the latest first
+    whatever the order. By price, the free and cheap ones first or the expensive ones first,
+    and the events whose price no source states always last. "Newest" is by first detection.
 
     Args:
         events: Events that passed :func:`apply_filters`.
@@ -666,11 +685,13 @@ def sort_events(events: list[dict[str, Any]], sort_by: str, *, first_day: date, 
         by_date = sort_events(events, DEFAULT_SORT, first_day=first_day, now=now)
         return sorted(by_date, key=lambda event: (_first_detected(event) is not None, _first_detected(event) or datetime.min.replace(tzinfo=_MADRID)), reverse=True)
     undated = [event for event in events if _start(event) is None]
-    running = [event for event in events if _start(event) is not None and _is_ongoing(event, first_day)]
-    starting = [event for event in events if _start(event) is not None and not _is_ongoing(event, first_day)]
+    over = [event for event in events if _start(event) is not None and _is_past(event, now)]
+    running = [event for event in events if _start(event) is not None and not _is_past(event, now) and _is_ongoing(event, first_day)]
+    starting = [event for event in events if _start(event) is not None and not _is_past(event, now) and not _is_ongoing(event, first_day)]
     starting.sort(key=lambda event: _start(event) or _FAR_FUTURE, reverse=sort_by == "start_desc")
     running.sort(key=lambda event: (_end(event) or _start(event), _start(event)))
-    return starting + running + undated
+    over.sort(key=lambda event: _start(event) or _FAR_FUTURE, reverse=True)
+    return starting + running + undated + over
 
 
 def _format_event_date(event: dict[str, Any]) -> str:
@@ -765,7 +786,9 @@ def _event_cell(event: dict[str, Any], term: str = "") -> html.Div:
 
 
 def _ongoing_note(event: dict[str, Any], now: datetime) -> Any:
-    """``en curso hasta 20/01/2027`` for what began before today and is still on."""
+    """``en curso hasta 20/01/2027`` for what began before today and is still on; ``finalizado`` for what is over (T-278: «Todas las fechas» lists it)."""
+    if _is_past(event, now):
+        return html.Span(" · finalizado", className="text-muted")
     if not _is_ongoing(event, now.date()):
         return None
     last_day = _last_day_of(event)
@@ -1088,8 +1111,10 @@ def _filters_bar(events: list[dict[str, Any]], now: datetime, include_permanent:
     """Search, dates, order, page size, category, zone, source, the four switches and the clear button.
 
     The counts of the options follow the permanent switch: an offer that is hidden counts nowhere.
+    «Fuente» counts what the period chosen lists (T-278): the default week when the tab opens.
     """
     live = _live_events(events, now, include_permanent)
+    sources = _source_options_of_range(events, now=now, period=DEFAULT_PERIOD, include_permanent=include_permanent)
     today = now.date()
     search = create_search_input(SEARCH_ID, placeholder="Nombre, lugar, categoría… (vale sin tildes)", debounce=DEBOUNCE_MS)
     search.className = ""  # inside the bar the row sets the spacing, not the group
@@ -1123,7 +1148,7 @@ def _filters_bar(events: list[dict[str, Any]], now: datetime, include_permanent:
                 [
                     dbc.Col(_select(CATEGORY_ID, "Categoría", _category_options(live), ALL), xs=12, md=4),
                     dbc.Col(_select(ZONE_ID, "Zona", _zone_options(live), ALL), xs=12, sm=6, md=4),
-                    dbc.Col(_select(SOURCE_ID, "Fuente", _source_options(live), ALL), xs=12, sm=6, md=4),
+                    dbc.Col(_select(SOURCE_ID, "Fuente", sources, ALL), xs=12, sm=6, md=4),
                 ],
                 className="g-3 mb-2",
             ),
@@ -1225,9 +1250,25 @@ def _filters(controls: dict[str, Any], last_visit: datetime | None, include_perm
 
 def _ordered(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, Any], last_visit: datetime | None, include_permanent: bool = False) -> list[dict[str, Any]]:
     """The events that pass the filters, in the order of the list, every page: what the table pages and the map marks."""
-    matched = apply_filters(events, now=now, period=controls[PERIOD_ID], date_from=controls[FROM_ID], date_to=controls[TO_ID], **_filters(controls, last_visit, include_permanent))
-    first_day = _window(controls[PERIOD_ID] or DEFAULT_PERIOD, now.date(), controls[FROM_ID], controls[TO_ID])[0]
+    period = controls[PERIOD_ID] or DEFAULT_PERIOD
+    matched = apply_filters(events, now=now, period=period, date_from=controls[FROM_ID], date_to=controls[TO_ID], include_past=_lists_what_is_over(period), **_filters(controls, last_visit, include_permanent))
+    first_day = _window(period, now.date(), controls[FROM_ID], controls[TO_ID])[0]
     return sort_events(matched, controls[SORT_ID] or DEFAULT_SORT, first_day=first_day, now=now)
+
+
+def _source_options_of_range(
+    events: list[dict[str, Any]], *, now: datetime, period: str | None, date_from: Any = None, date_to: Any = None, include_ongoing: bool = False, include_permanent: bool = False
+) -> list[dict[str, Any]]:
+    """«Fuente» from the events the date range lists (T-278): the range and its two switches, no other filter.
+
+    The count of a source is what choosing it lists: the range, with «Incluir lo que ya ha empezado» and the switch of the
+    offers as they stand. Under «Todas las fechas» what is over counts too, so a source whose events have ended can be chosen.
+    """
+    return _source_options(
+        apply_filters(
+            events, now=now, period=period or DEFAULT_PERIOD, date_from=date_from, date_to=date_to, include_ongoing=include_ongoing, include_past=_lists_what_is_over(period), include_permanent=include_permanent
+        )
+    )
 
 
 def _view(events: list[dict[str, Any]], *, now: datetime, controls: dict[str, Any], last_visit: datetime | None, page: int, per_page: int, include_permanent: bool = False) -> tuple[list[Any], Any, int]:
@@ -1945,10 +1986,13 @@ def _month_shown(stored: Any, controls: dict[str, Any], today: date) -> date:
     return today.replace(day=1)
 
 
-def _side_panels(events: list[dict[str, Any]], now: datetime, include_permanent: bool) -> tuple[dbc.Row, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """What depends on whether the permanent offers are shown and on nothing else: the cards and the counts of the three selects."""
+def _side_panels(events: list[dict[str, Any]], now: datetime, include_permanent: bool) -> tuple[dbc.Row, list[dict[str, Any]], list[dict[str, Any]]]:
+    """What depends on whether the permanent offers are shown and on nothing else: the cards and the counts of the category and the zone.
+
+    The counts of «Fuente» depend on the date range too (T-278): the controller builds them, see :func:`_source_options_of_range`.
+    """
     live = _live_events(events, now, include_permanent)
-    return _stat_cards(events, now, include_permanent), _category_options(live), _zone_options(live), _source_options(live)
+    return _stat_cards(events, now, include_permanent), _category_options(live), _zone_options(live)
 
 
 def _ics_state(events: list[dict[str, Any]], now: datetime, include_permanent: bool) -> tuple[str, str]:
@@ -1963,13 +2007,14 @@ def register_valencia_events_callbacks(app: Dash) -> None:
     The controller also answers the preferences store (one call for every choice the browser remembers:
     the permanent switch, the page size, the view and the choice of «Para ti») and, when the permanent
     offers are shown or hidden, re-renders what depends on it: the strip, the cards, the counts of the
-    selects and the .ics export. The «Ver hoy» button of the strip sets the filters of the table. In
-    the calendar view it renders the month, moves the months with the three buttons of the calendar,
-    and filters the list to the day that valencia_state.js hands over through the store of the picked
-    day. In the map view it writes the points valencia_map.js marks, and the line that counts them,
-    with the list unchanged under the map. In «Para ti» it renders what the choice and the saved items
-    give, whatever the filters. The stars are the garden's (T-136): kg_state.js writes the click to the
-    store and reads the answer.
+    selects and the .ics export. The counts of «Fuente» follow the date range too (T-278): they are
+    built again whenever the period or the two dates move. The «Ver hoy» button of the strip sets the
+    filters of the table. In the calendar view it renders the month, moves the months with the three
+    buttons of the calendar, and filters the list to the day that valencia_state.js hands over through
+    the store of the picked day. In the map view it writes the points valencia_map.js marks, and the line
+    that counts them, with the list unchanged under the map. In «Para ti» it renders what the choice and
+    the saved items give, whatever the filters. The stars are the garden's (T-136): kg_state.js writes
+    the click to the store and reads the answer.
     """
 
     @app.callback(
@@ -2120,6 +2165,24 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 month = now.date().replace(day=1)
             include_permanent = PERMANENT_VALUE in controls[SHOW_PERMANENT_ID]
             visit = _visit_stamp(last_visit)
+            # «Fuente» follows the date range (T-278): its options are built again when the range moves, with the two switches that
+            # decide what it lists, and when a button sets the controls again. A source the range no longer lists leaves the filter: the
+            # select could not show the choice, and the list would answer nothing.
+            sources: Any = unchanged
+            source_left = False
+            if new_controls is not None or triggered in (PERIOD_ID, FROM_ID, TO_ID, ONGOING_ID, DAY_STORE_ID, SHOW_PERMANENT_ID, PREFS_ID):
+                sources = _source_options_of_range(
+                    events,
+                    now=now,
+                    period=controls[PERIOD_ID],
+                    date_from=controls[FROM_ID],
+                    date_to=controls[TO_ID],
+                    include_ongoing=ONGOING_VALUE in (controls[ONGOING_ID] or []),
+                    include_permanent=include_permanent,
+                )
+                if controls[SOURCE_ID] != ALL and controls[SOURCE_ID] not in {option["value"] for option in sources}:
+                    controls[SOURCE_ID] = ALL
+                    source_left = True
             if view == FOR_YOU_VIEW:
                 # «Para ti» follows the choice the browser remembers and the stars, not the filters of the list.
                 results, pager, page = _for_you_view(events, now=now, choice=remembered.get("for_you"), saved=_saved_hashes(), page=page, per_page=size, include_permanent=include_permanent)
@@ -2129,12 +2192,12 @@ def register_valencia_events_callbacks(app: Dash) -> None:
                 marked = _ordered(events, now=now, controls=controls, last_visit=visit, include_permanent=include_permanent) if view == MAP_VIEW else []
             # What depends on the switch is re-rendered only when the switch moved: the browser holds the rest.
             if triggered in (SHOW_PERMANENT_ID, PREFS_ID):
-                stats, category_options, zone_options, source_options = _side_panels(events, now, include_permanent)
+                stats, category_options, zone_options = _side_panels(events, now, include_permanent)
                 button, payload = _ics_state(events, now, include_permanent)
                 strip = today_body(daily_summary(events, now=now, include_permanent=include_permanent), now=now)
-                panels: tuple[Any, ...] = (stats, category_options, zone_options, source_options, button, payload, strip)
+                panels: tuple[Any, ...] = (stats, category_options, zone_options, sources, button, payload, strip)
             else:
-                panels = (unchanged,) * 7
+                panels = (unchanged, unchanged, unchanged, sources, unchanged, unchanged, unchanged)
             # The calendar is rendered only in its view; in the list view its column is hidden and the list takes the row.
             if view == CALENDAR_VIEW:
                 cal_col: Any = CAL_COL_CLASSES
@@ -2159,6 +2222,8 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         shown = [unchanged] * 11 if new_controls is None else [controls[key] for key in (SEARCH_ID, PERIOD_ID, FROM_ID, TO_ID, CATEGORY_ID, ZONE_ID, SOURCE_ID, FREE_ID, ONLY_NEW_ID, ONGOING_ID, SORT_ID)]
         if search_cleared:
             shown[0] = ""
+        if source_left:
+            shown[6] = ALL  # the source the range no longer lists: «Todas las fuentes»
         switch = controls[SHOW_PERMANENT_ID] if triggered == PREFS_ID and "show_permanent" in remembered else unchanged
         size_out = size if triggered == PREFS_ID and "per_page" in remembered else unchanged
         view_out = view if triggered == PREFS_ID and "view" in remembered else unchanged
