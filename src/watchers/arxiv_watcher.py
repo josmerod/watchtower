@@ -3,6 +3,12 @@
 This module provides the `ArxivWatcher` class, which periodically checks
 ArXiv for new papers in specified AI/ML and computer science categories.
 It extracts paper metadata and saves information about new or updated papers.
+
+It keeps the terms of the legacy API (https://info.arxiv.org/help/api/tou, T-336): no more than one request
+every three seconds and a single connection at a time, the run going through one session that says who the
+client is (``ARXIV_API_USER_AGENT``). The pace is kept between every two requests of the run, a failed one
+and its retry included; until 2026-12-02 the session was a new one per request, under a browser's name, and
+retried a 429 at once.
 """
 
 import json
@@ -13,7 +19,11 @@ from typing import Any
 from urllib.parse import quote
 
 import feedparser
+import requests
+from requests.adapters import HTTPAdapter
 
+from src.constants.etl import ARXIV_API_USER_AGENT
+from src.exceptions.etl import ETLError
 from src.watchers.base_watcher import BaseWatcher
 
 
@@ -59,6 +69,12 @@ class ArxivWatcher(BaseWatcher):
     ]
     EXTRA_GROUP_MAX_RESULTS = 100
 
+    # The terms of the API: one request every three seconds at most, a single connection at a time. A 429 or a 5xx
+    # gets two more tries, each after the interval; a Retry-After longer than it is honoured.
+    REQUEST_INTERVAL_SECONDS = 3.0
+    REQUEST_TIMEOUT_SECONDS = 30
+    REQUEST_ATTEMPTS = 3
+
     def __init__(
         self,
         name: str = "arxiv",
@@ -96,6 +112,66 @@ class ArxivWatcher(BaseWatcher):
         # Why the last check was skipped, or None when it ran. The ETL reads it before it trusts
         # latest_papers.json: after a skipped check that file still holds the previous papers.
         self.last_check_skipped: str | None = None
+
+        # One session for a run and the moment of its last request: the pace of the API is kept from it.
+        self.session: requests.Session | None = None
+        self._last_request_at = 0.0
+
+    def _open_session(self) -> requests.Session:
+        """The session of a run: the proxy of the shared one, the client's own name, and no retry of its own.
+
+        The shared session retries a 429 at once, before any wait: on this API that is a burst against its
+        limit. The pace lives in ``_get``, which keeps it between a failed request and its retry.
+        """
+        session = self.proxy_manager.get_session()
+        session.headers["User-Agent"] = ARXIV_API_USER_AGENT
+        adapter = HTTPAdapter(max_retries=0)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        return session
+
+    def _wait_turn(self) -> None:
+        """Sleep what is left of the interval since the previous request of the run; the first one goes at once."""
+        wait = self.REQUEST_INTERVAL_SECONDS - (time.monotonic() - self._last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+
+    def _get(self, url: str) -> requests.Response:
+        """One page of the API, under its terms.
+
+        A 429 or a 5xx gets two more tries, and a ``Retry-After`` longer than the interval is honoured. Any
+        other 4xx is a refusal and raises at once; a network error gets the same two tries. Every request of
+        the run, these included, goes through ``_wait_turn``.
+        """
+        if self.session is None:
+            self.session = self._open_session()
+        failure: Exception | None = None
+        refused: requests.Response | None = None
+        for attempt in range(1, self.REQUEST_ATTEMPTS + 1):
+            self._wait_turn()
+            try:
+                response = self.session.get(url, timeout=self.REQUEST_TIMEOUT_SECONDS)
+            except requests.HTTPError:
+                raise  # a refusal the session raised itself: never tried again
+            except requests.RequestException as exc:
+                self._last_request_at = time.monotonic()
+                failure = exc
+                self.logger.warning(f"Attempt {attempt}/{self.REQUEST_ATTEMPTS} failed for the arXiv API: {exc!s}")
+                continue
+            self._last_request_at = time.monotonic()
+            if response.status_code == 429 or response.status_code >= 500:
+                refused = response
+                retry_after = str(response.headers.get("Retry-After", "")).strip()
+                longer = float(retry_after) - self.REQUEST_INTERVAL_SECONDS if retry_after.isdigit() else 0.0
+                if longer > 0:
+                    self._last_request_at += longer  # the next request waits the interval, or what the API asked
+                self.logger.warning(f"Attempt {attempt}/{self.REQUEST_ATTEMPTS} got HTTP {response.status_code} from the arXiv API")
+                continue
+            response.raise_for_status()
+            return response
+        if refused is not None:
+            refused.raise_for_status()
+        raise failure if failure is not None else ETLError(f"The arXiv API gave no answer for {url}")
 
     def extract_value(self, xml_content: str) -> list[dict[str, Any]]:
         """Extract papers from the ArXiv API response.
@@ -346,14 +422,16 @@ class ArxivWatcher(BaseWatcher):
         current_url = f"{self.ARXIV_API_BASE}?search_query={encoded_query}&sortBy=submittedDate&sortOrder=descending&max_results={self.max_results}"
         self.url = current_url
 
-        return super().fetch_page()
+        return self._get(current_url).text
 
     def fetch_and_extract_all(self, max_total_results: int = None) -> list[dict[str, Any]]:
         """Fetch and extract papers with pagination support.
 
         Runs the main AI/ML query plus one query per EXTRA_QUERY_GROUPS group
         (small queries avoid the API's "Query too complex" limit) and returns
-        the de-duplicated union.
+        the de-duplicated union. Every group is one request (the main one asks
+        for ``max_results``, 50, each other for 100): a greater number per group
+        would not lower the six requests of a run (T-336).
 
         Args:
             max_total_results (int): Maximum number of papers for the MAIN
@@ -362,6 +440,7 @@ class ArxivWatcher(BaseWatcher):
         Returns:
             List[Dict[str, Any]]: List of extracted papers
         """
+        self.session = self._open_session()  # one session, one connection kept alive, for the whole run
         all_papers = self._fetch_query(self.AI_ML_CATEGORIES, max_total_results or self.max_results)
 
         seen_ids = {paper.get("id") for paper in all_papers}
@@ -400,9 +479,7 @@ class ArxivWatcher(BaseWatcher):
 
             # A request that fails raises: the caller keeps its state, and a source that is
             # refusing gets no further requests from this run.
-            session = self.proxy_manager.get_session()
-            response = session.get(current_url, timeout=30)
-            response.raise_for_status()
+            response = self._get(current_url)
 
             # Extract papers from this batch
             batch_papers = self.extract_value(response.text)
@@ -415,8 +492,6 @@ class ArxivWatcher(BaseWatcher):
             self.logger.info(f"Retrieved {len(batch_papers)} papers. Total: {len(all_papers)}")
 
             start += len(batch_papers)
-
-            # Respect API rate limits (one request every 3 seconds)
-            time.sleep(3)
+            # No sleep here: ``_get`` keeps the interval before the next request, and the last one waits for nothing.
 
         return all_papers[:target_count]
