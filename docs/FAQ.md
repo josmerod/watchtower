@@ -28,7 +28,7 @@ Yes, Watchtower is open-source software licensed under the MIT License. It's com
 
 ### What are the system requirements?
 
-- **Python**: 3.10 or higher
+- **Python**: 3.11.5 or higher (3.11 in CI and production)
 - **RAM**: 4GB minimum, 8GB recommended
 - **Disk Space**: 5-10GB for data storage
 - **OS**: Windows, macOS, or Linux
