@@ -944,28 +944,29 @@ def test_the_exit_code_is_1_when_nothing_that_was_attempted_counts(project, yout
     assert "Ninguno de los 2 tema(s) que se intentaron cuenta como descargado: la ejecución sale con 1" in caplog.text
 
 
-# The ETL's own ``__main__`` block, in a process of its own: the root and the theme table as the group worker sets them, and
-# ``yt_dlp.YoutubeDL.extract_info`` refusing everything one level under the ETL, where a second run of the file still finds it.
+# The ETL's own ``__main__`` block, in a process of its own: the project root set on the file-system manager (the variable
+# alone is not read by ``get_project_root``, T-323, and without it the run writes ``data/`` into the checkout), the theme
+# table as the group worker sets it, and with ``refuse`` ``yt_dlp.YoutubeDL.extract_info`` refusing everything one level
+# under the ETL, where a second run of the file still finds it.
 SCRIPT_WORKER = '''
 import json
 import runpy
 import sys
 from pathlib import Path
 
-root, themes, theme = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
+root, themes, theme, mode = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3], sys.argv[4]
 
 import src.utils.file_system as file_system
 
 file_system.get_file_system_manager().project_root = Path(root)
 
-import yt_dlp
+if mode == "refuse":
+    import yt_dlp
 
+    def refuse(self, *args, **kwargs):
+        raise RuntimeError("YouTube is down")
 
-def refuse(self, *args, **kwargs):
-    raise RuntimeError("YouTube is down")
-
-
-yt_dlp.YoutubeDL.extract_info = refuse
+    yt_dlp.YoutubeDL.extract_info = refuse
 
 from src.etl.goldigging import channel_topics
 
@@ -983,17 +984,23 @@ def test_the_script_exits_with_the_code_of_its_run(project):
     """``python goldigging_youtube_posts.py`` ends with ``SystemExit``: 0 when nothing was attempted, 1 when nothing counts.
 
     The ETL is not replaced in the module under test (``runpy`` runs the file again as ``__main__``) but one level lower,
-    on ``yt_dlp.YoutubeDL`` itself, which the second run of the file imports from ``sys.modules``.
+    on ``yt_dlp.YoutubeDL`` itself, which the second run of the file imports from ``sys.modules``. Both processes run
+    from the temporary project, with its root on the file-system manager: nothing of either lands in the checkout.
     """
+    left_behind = [(REPO_ROOT / "data" / "youtube"), (REPO_ROOT / "logs")]
+    before = [path.exists() for path in left_behind]
     environment = {**os.environ, "PYTHONPATH": str(REPO_ROOT), "WATCHTOWER_PROJECT_ROOT": str(project), "PYTHONIOENCODING": "utf-8"}
-    quiet = subprocess.run([sys.executable, str(REPO_ROOT / "src" / "etl" / "goldigging" / "goldigging_youtube_posts.py"), "--topics", "zz-nowhere"], cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    quiet = subprocess.run([sys.executable, "-c", SCRIPT_WORKER, str(project), json.dumps(THEMES), "zz-nowhere", "quiet"], cwd=project, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert quiet.returncode == 0, f"exit {quiet.returncode}\nstdout:\n{quiet.stdout}\nstderr:\n{quiet.stderr[-3000:]}"
     assert "Script ETL de YouTube completado" in quiet.stdout + quiet.stderr
+    assert "Tema no reconocido: zz-nowhere" in quiet.stdout + quiet.stderr
 
-    loud = subprocess.run([sys.executable, "-c", SCRIPT_WORKER, str(project), json.dumps(THEMES), "aa-economics"], cwd=REPO_ROOT, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    loud = subprocess.run([sys.executable, "-c", SCRIPT_WORKER, str(project), json.dumps(THEMES), "aa-economics", "refuse"], cwd=project, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert loud.returncode == 1, f"exit {loud.returncode}\nstdout:\n{loud.stdout}\nstderr:\n{loud.stderr[-3000:]}"
     assert "Script ETL de YouTube terminado con fallos" in loud.stdout + loud.stderr
     assert not (project / "data" / "youtube" / "aa-economics" / "youtube_videos.json").exists()
+
+    assert [path.exists() for path in left_behind] == before, "a run left its data or its log in the checkout"
 
 
 # ---------------------------------------------------------------------------
@@ -1163,7 +1170,7 @@ def _run_groups_at_the_same_time(project: Path, *runs: tuple) -> list[subprocess
     for name, state_file, themes, *rest in runs:
         shards, previous = (rest + [{}, None])[:2]
         command = [sys.executable, "-c", GROUP_WORKER, str(project), state_file, json.dumps(themes), name, json.dumps(expected), str(markers), json.dumps(THEMES), json.dumps(shards), json.dumps(previous)]
-        processes.append(subprocess.Popen(command, cwd=REPO_ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"))
+        processes.append(subprocess.Popen(command, cwd=project, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8"))  # from the project: its logs/ stays out of the checkout
     results = []
     for process in processes:
         stdout, stderr = process.communicate(timeout=240)
