@@ -19,7 +19,7 @@ import os
 import re
 import shutil
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import unquote
 
@@ -128,7 +128,7 @@ def _iso_from_parsed(parsed: Any, fallback_raw: str) -> str:
     """
     if isinstance(parsed, time.struct_time):
         try:
-            return datetime(*parsed[:6], tzinfo=timezone.utc).isoformat()
+            return datetime(*parsed[:6], tzinfo=UTC).isoformat()
         except (TypeError, IndexError, ValueError):
             return ""
     return fallback_raw or ""
@@ -154,7 +154,7 @@ def parse_repo_releases(content: bytes, repo_cfg: dict[str, Any]) -> list[dict[s
                 "summary": _summarize(entry.get("summary", "")),
                 "source": "github_releases",
                 "source_category": "mi_stack",
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
             }
         )
     return releases
@@ -221,7 +221,7 @@ def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], s
     latest_file = os.path.join(output_dir, "stack_releases_latest.json")
     shutil.copy2(snapshot_file, latest_file)
 
-    end_time = datetime.now(timezone.utc)
+    end_time = datetime.now(UTC)
     started = start_time or end_time
     run_summary = {
         "etl_name": "stack_releases",
@@ -250,7 +250,7 @@ def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], s
 def main() -> None:
     """Run the mi-stack GitHub releases ETL."""
     logger.info("Starting mi-stack GitHub releases ETL")
-    start_time = datetime.now(timezone.utc)
+    start_time = datetime.now(UTC)
     try:
         releases, stats = fetch_stack_releases()
         if save_stack_releases(releases, stats, start_time=start_time):

@@ -35,7 +35,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -78,8 +78,8 @@ def _utc_iso(value: Any) -> str:
     except ValueError:
         return ""
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc).isoformat()
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat()
 
 
 def _shown(iso: str) -> str:
@@ -123,7 +123,7 @@ def build_record(item: dict[str, Any], now_iso: str) -> dict[str, Any] | None:
 
 def build_records(payload: dict[str, Any], now_iso: str | None = None) -> list[dict[str, Any]]:
     """The records of an answer, the offer that ends first on top; an answer with no live offer gives an empty list."""
-    stamp = now_iso or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stamp = now_iso or datetime.now(UTC).isoformat(timespec="seconds")
     items = payload.get("items") if isinstance(payload, dict) else None
     records = [record for item in items or [] if isinstance(item, dict) for record in (build_record(item, stamp),) if record]
     records.sort(key=lambda record: (record["expires_at"], record["title"]))

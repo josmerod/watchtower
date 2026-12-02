@@ -4,7 +4,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -104,7 +104,7 @@ class GcpSkillsBoostETL(BaseETL[dict[str, Any], dict[str, Any]]):
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Build one record per catalog path, keeping `first_detected_at` of the courses already known."""
         detected_times = self._load_detection_times()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         records: dict[str, dict[str, Any]] = {}
         for item in data:
             title, path = item.get("title"), catalog_path(item.get("path"))

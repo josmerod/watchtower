@@ -39,7 +39,7 @@ Output:
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin
 
@@ -103,8 +103,8 @@ def _published_iso(value: str | None) -> str:
     except ValueError:
         return ""
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).replace(microsecond=0).isoformat()
 
 
 def _post_of(card: Tag, processed_at: str) -> dict[str, Any] | None:
@@ -157,8 +157,8 @@ def parse_newest_page(html: str, *, now: datetime | None = None) -> list[dict[st
             page, a profile, a bot check), when no card yields a post, or when
             no post carries its date.
     """
-    moment = now or datetime.now(timezone.utc)
-    processed_at = (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).isoformat()
+    moment = now or datetime.now(UTC)
+    processed_at = (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).isoformat()
     soup = BeautifulSoup(html, "html.parser")
     cards = soup.select(f"{_LIST_SELECTOR} {_CARD_SELECTOR}")
     if not cards:

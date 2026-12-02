@@ -20,7 +20,7 @@ Output:
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -71,7 +71,7 @@ def _to_entry(entry: Any, feed_name: str) -> dict[str, Any]:
         "author": author,
         "categories": [t.get("term", "") for t in getattr(entry, "tags", [])],
         "guid": entry.get("id", ""),
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "fetched_at": datetime.now(UTC).isoformat(),
         "platform": "forums.unraid.net",
         "content_type": "forum_thread",
         "feed": feed_name,

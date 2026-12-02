@@ -17,7 +17,7 @@ and the star and the NUEVO badge of the garden (``kg_state.js``, through the hel
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import dash
@@ -69,7 +69,7 @@ FEEDS_SAVE_REQUEST_ID = "feeds-save-request"
 FEEDS_SAVE_OUTCOME_ID = "feeds-save-outcome"
 FEEDS_SAVED_TAB = "feeds"
 
-_NO_DATE = datetime.min.replace(tzinfo=timezone.utc)  # what get_sortable_date returns for an undated item
+_NO_DATE = datetime.min.replace(tzinfo=UTC)  # what get_sortable_date returns for an undated item
 
 
 def _search_id(key: str) -> str:
@@ -240,7 +240,7 @@ def global_search_content(search_term: str | None, date_range: str | None, data:
         return dbc.Alert("Escribe un término para comenzar.", color="secondary")
     days = date_range or ""
     seconds = {"7d": 7 * 86400, "30d": 30 * 86400}.get(days)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     results = [article for items in data.values() for article in items if _published_within(article, seconds, now)]
     results = filter_content(term, results, SEARCHABLE_FIELDS)
     results.sort(key=lambda article: article["_feeds_sort"], reverse=True)

@@ -16,7 +16,7 @@ Output:
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -81,7 +81,7 @@ def _fetch_single_feed(feed_info: dict[str, str]) -> list[dict[str, Any]]:
                 "author": getattr(entry, "author", ""),
                 "categories": [t.term for t in getattr(entry, "tags", []) if hasattr(t, "term")],
                 "guid": entry.get("id", ""),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": platform,
                 "content_type": "news_article",
                 "language": "en",

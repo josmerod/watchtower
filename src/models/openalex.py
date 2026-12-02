@@ -7,7 +7,7 @@ Includes 200M+ works, 50M+ authors, 80K+ venues, 50K+ concepts.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import Field
@@ -16,7 +16,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class WorkType(str, Enum):
+class WorkType(StrEnum):
     """Types of academic works."""
 
     JOURNAL_ARTICLE = "journal-article"

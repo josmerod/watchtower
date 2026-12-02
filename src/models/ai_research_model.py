@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import Field, HttpUrl
 
 from src.models.base import TimestampedModel
 
 
-class ResearchDomain(str, Enum):
+class ResearchDomain(StrEnum):
     """AI Research Domains."""
 
     NLP = "Natural Language Processing"
@@ -23,7 +23,7 @@ class ResearchDomain(str, Enum):
     OTHER = "Other"
 
 
-class ImplementationComplexity(str, Enum):
+class ImplementationComplexity(StrEnum):
     """Implementation complexity levels."""
 
     LOW = "Low"

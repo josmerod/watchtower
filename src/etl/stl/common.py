@@ -21,7 +21,7 @@ import json
 import logging
 import os
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +93,7 @@ def as_datetime(value: Any) -> datetime | None:
     A naive value is taken as UTC.
     """
     if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
     raw = as_text(value)
     if not raw:
         return None
@@ -101,7 +101,7 @@ def as_datetime(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def plain_summary(value: Any) -> str:
@@ -202,7 +202,7 @@ def build_records(items: list[dict[str, Any]], site: StlSite, listing: StlList, 
         The records as the model serializes them. What the source leaves out
         stays empty: a blank text, ``None`` or an empty list.
     """
-    snapshot_at = (snapshot_at if snapshot_at.tzinfo else snapshot_at.replace(tzinfo=timezone.utc)).replace(microsecond=0)
+    snapshot_at = (snapshot_at if snapshot_at.tzinfo else snapshot_at.replace(tzinfo=UTC)).replace(microsecond=0)
     stamps = first_seen or {}
     records: list[dict[str, Any]] = []
     for item in items:

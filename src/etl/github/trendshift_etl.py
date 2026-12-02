@@ -56,7 +56,7 @@ import os
 import re
 import time
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -258,7 +258,7 @@ def _datetime_or_none(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def period_starts_at(entry: dict[str, Any], period: TrendshiftPeriod) -> datetime | None:
@@ -275,7 +275,7 @@ def period_starts_at(entry: dict[str, Any], period: TrendshiftPeriod) -> datetim
     if year is None or (period == "monthly" and month is None):
         return None
     try:
-        return datetime(year, month or 1, 1, tzinfo=timezone.utc)
+        return datetime(year, month or 1, 1, tzinfo=UTC)
     except ValueError:
         return None
 
@@ -294,7 +294,7 @@ def build_records(entries: list[dict[str, Any]], period: TrendshiftPeriod, *, sn
         The records as the model serializes them. What the source leaves out
         stays empty: a blank text, ``None`` or an empty list.
     """
-    snapshot_at = (snapshot_at if snapshot_at.tzinfo else snapshot_at.replace(tzinfo=timezone.utc)).replace(microsecond=0)
+    snapshot_at = (snapshot_at if snapshot_at.tzinfo else snapshot_at.replace(tzinfo=UTC)).replace(microsecond=0)
     stamps = first_seen or {}
     records: list[dict[str, Any]] = []
     for entry in entries:
@@ -455,7 +455,7 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
         was left in place.
     """
     folder = Path(output_dir) if output_dir is not None else Path(get_project_root()) / "data" / "github"
-    snapshot_at = now or datetime.now(timezone.utc)
+    snapshot_at = now or datetime.now(UTC)
     # Every previous file is read before the first one is rewritten: a repository that leaves one
     # ranking for another in this run keeps the sighting of the file that is about to go.
     stamps = load_first_seen([latest_path(folder, name) for name in periods])

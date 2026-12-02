@@ -14,7 +14,7 @@ Output:
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -147,7 +147,7 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
                 "author": author,
                 "categories": categories,
                 "guid": entry.get("id", entry.get("guid", "")),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "techcrunch",
                 "content_type": "news_article",
                 "language": "en",

@@ -22,7 +22,7 @@ import os
 import re
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 from urllib.parse import unquote
@@ -83,7 +83,7 @@ def _iso_from_parsed(parsed: Any, fallback_raw: str) -> str:
     """
     if isinstance(parsed, time.struct_time):
         try:
-            return datetime(*parsed[:6], tzinfo=timezone.utc).isoformat()
+            return datetime(*parsed[:6], tzinfo=UTC).isoformat()
         except (TypeError, IndexError, ValueError):
             return ""
     return fallback_raw or ""

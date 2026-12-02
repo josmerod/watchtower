@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -51,7 +51,7 @@ def fetch_replicate_trending() -> list[dict[str, Any]]:
                     "tags": it.get("tags", []),
                     "platform": "replicate",
                     "content_type": "model",
-                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "fetched_at": datetime.now(UTC).isoformat(),
                 }
             )
         except (KeyError, TypeError, ValueError, AttributeError):

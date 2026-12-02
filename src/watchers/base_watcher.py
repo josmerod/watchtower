@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +30,7 @@ class WatcherState:
         last_event_id: str = "",
         metadata: dict[str, Any] | None = None,
     ):
-        self.last_check = last_check or datetime.now(timezone.utc)
+        self.last_check = last_check or datetime.now(UTC)
         self.check_count = check_count
         self.event_count = event_count
         self.last_event_id = last_event_id
@@ -49,7 +49,7 @@ class WatcherEvent:
     ):
         self.event_type = event_type
         self.data = data
-        self.timestamp = timestamp or datetime.now(timezone.utc)
+        self.timestamp = timestamp or datetime.now(UTC)
         self.event_id = event_id or f"{self.timestamp.timestamp()}_{event_type}"
 
 

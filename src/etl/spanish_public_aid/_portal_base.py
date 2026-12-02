@@ -30,7 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -266,7 +266,7 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
             "portal": self.portal,
             "territory": self.territory.value,
             "source_name": self.source_name,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "counts": {kind.value: sum(1 for r in records if r.kind is kind) for kind in AidKind},
             "attribution": self.attribution,
         }

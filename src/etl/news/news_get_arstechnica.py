@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -59,7 +59,7 @@ def fetch_arstechnica() -> list[dict[str, Any]]:
                 "author": getattr(entry, "author", ""),
                 "categories": tags,
                 "guid": getattr(entry, "id", getattr(entry, "guid", "")),
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "arstechnica",
                 "content_type": "news_article",
                 "language": "en",

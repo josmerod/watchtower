@@ -25,7 +25,7 @@ Output:
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -87,7 +87,7 @@ def fetch_kev() -> list[dict[str, Any]]:
                 "ransomware_use": ransomware,
                 "due_date": vuln.get("dueDate", ""),
                 "required_action": vuln.get("requiredAction", "")[:300],
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "cisa",
                 "content_type": "vulnerability_alert",
                 "language": "en",
@@ -140,7 +140,7 @@ def _fetch_rss_feed(feed: dict[str, str]) -> list[dict[str, Any]]:
                 "published": _parse_date(entry.get("published", "")),
                 "summary": summary[:500],
                 "severity": "news",
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": feed["platform"],
                 "content_type": "news_article",
                 "language": "en",
@@ -171,7 +171,7 @@ def save_security_entries(entries: list[dict[str, Any]], stack_matches: list[dic
         logger.info("No security entries to save. Skipping.")
         return
     payload: dict[str, Any] = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "items": entries,
         "stack_matches": stack_matches or [],
     }

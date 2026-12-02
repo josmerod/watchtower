@@ -30,7 +30,7 @@ Output:
 import json
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -146,7 +146,7 @@ def build_records(entries: list[dict[str, Any]], period: SkillsShPeriod, *, snap
     Returns:
         The records as the model serializes them. What the source leaves out stays empty.
     """
-    snapshot_at = (snapshot_at if snapshot_at.tzinfo else snapshot_at.replace(tzinfo=timezone.utc)).replace(microsecond=0)
+    snapshot_at = (snapshot_at if snapshot_at.tzinfo else snapshot_at.replace(tzinfo=UTC)).replace(microsecond=0)
     stamps = first_seen or {}
     records: list[dict[str, Any]] = []
     for position, entry in enumerate(entries, start=1):

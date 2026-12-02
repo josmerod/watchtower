@@ -7,7 +7,7 @@ Includes: Trendshift.io, Ossinsight, LibHunt, BestOfJS, Python Package Explorer.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import Field
@@ -16,7 +16,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class TrendDirection(str, Enum):
+class TrendDirection(StrEnum):
     """Trend direction for repositories."""
 
     RISING = "rising"

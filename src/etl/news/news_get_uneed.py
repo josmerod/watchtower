@@ -6,7 +6,7 @@ Scrapes the latest tools from Uneed.best using Playwright.
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from playwright.sync_api import ElementHandle, sync_playwright
@@ -132,7 +132,7 @@ class UneedScraper:
 def process_data(raw_products: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Process raw scraped data into final format."""
     processed = []
-    current_time = datetime.now(timezone.utc).isoformat()
+    current_time = datetime.now(UTC).isoformat()
 
     for i, p in enumerate(raw_products):
         try:

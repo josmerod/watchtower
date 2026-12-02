@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.etl.base import BaseETL
@@ -45,7 +45,7 @@ class NVDEtl(BaseETL):
         )
         self.logger = get_logger("ETL.NVD")
         # NVD 2.0: the most recent published CVEs, by publication date
-        self.endpoints = {"cves": cves_endpoint(datetime.now(timezone.utc))}
+        self.endpoints = {"cves": cves_endpoint(datetime.now(UTC))}
         self.proxy_manager = ProxyManager()
 
     def extract(self) -> list[dict[str, Any]]:
@@ -89,7 +89,7 @@ class NVDEtl(BaseETL):
 
             # Filter out historical CVEs — only keep items published in the last 90 days.
             # This guards against NVD returning unexpected results when date filters fail.
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+            cutoff = (datetime.now(UTC) - timedelta(days=90)).isoformat()
             recent_vulns = []
             for v in vulnerabilities:
                 cve = v.get("cve", {})

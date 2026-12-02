@@ -35,7 +35,7 @@ import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -967,7 +967,7 @@ def fetch_modelsdev(data_dir: Path | None = None) -> tuple[list[dict[str, Any]] 
     if not entries:
         logger.warning(f"models.dev: the answer holds no model ({_shape(reply.body)}); the run goes on without it.")
         return None, False
-    fetched_at = datetime.now(timezone.utc).isoformat()
+    fetched_at = datetime.now(UTC).isoformat()
     new_etag = _header(reply.headers, "etag")
     if new_etag:
         _write_json(folder / MODELSDEV_CACHE, {"etag": new_etag, "fetched_at": fetched_at, "entries": entries})
@@ -1015,7 +1015,7 @@ def run() -> int:
     """
     logger.info("Starting the keyless model leaderboard...")
     data_dir = get_data_dir()
-    fetched_at = datetime.now(timezone.utc).isoformat()
+    fetched_at = datetime.now(UTC).isoformat()
     written: list[str] = []
     not_written: list[str] = []
 

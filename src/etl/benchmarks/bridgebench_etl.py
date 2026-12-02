@@ -35,7 +35,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -343,7 +343,7 @@ def run(argv: list[str] | None = None) -> int:
     shown = models_shown(html) if html is not None else None
     if shown is not None and shown != len(models):
         logger.warning("The page says it shows %s models; %s rows were read", shown, len(models))
-    files = build_files(models, generated_at=datetime.now(timezone.utc).isoformat(), prices_checked=prices_checked_on(html) if html is not None else None, read_via=read_via)
+    files = build_files(models, generated_at=datetime.now(UTC).isoformat(), prices_checked=prices_checked_on(html) if html is not None else None, read_via=read_via)
     try:
         written = write_files(files, get_data_dir())
     except OSError as exc:

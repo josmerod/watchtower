@@ -22,7 +22,7 @@ import calendar
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -121,7 +121,7 @@ def fetch_lemmy() -> list[dict[str, Any]]:
                         "summary": _summarize(summary_html, community)[:500],
                         "author": entry.get("author", "") if hasattr(entry, "author") else "",
                         "guid": entry.get("id", ""),
-                        "fetched_at": datetime.now(timezone.utc).isoformat(),
+                        "fetched_at": datetime.now(UTC).isoformat(),
                         "platform": "lemmy.world",
                         "content_type": "forum_post",
                         "language": "en",

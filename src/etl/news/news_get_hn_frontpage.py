@@ -13,7 +13,7 @@ Output:
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -70,7 +70,7 @@ def fetch_hn_frontpage() -> list[dict[str, Any]]:
                 "author": author,
                 "points": points,
                 "num_comments": comments,
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "platform": "hackernews",
                 "content_type": "discussion_thread",
                 "language": "en",

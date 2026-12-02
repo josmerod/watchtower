@@ -1,7 +1,7 @@
 """Shared utilities for the Dashboard."""
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import dash
 import pandas as pd
@@ -63,7 +63,7 @@ def parse_date_universal(date_str, component_name="Unknown"):
         dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
         # A date without a zone is UTC, as the freshness watcher reads it (T-215): astimezone() would take it as the
         # local time of this process, and a bare date would become the evening before.
-        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
     except ValueError:
         pass
 
@@ -105,7 +105,7 @@ def parse_date_universal(date_str, component_name="Unknown"):
     for fmt in common_formats:
         try:
             dt = datetime.strptime(date_str, fmt)
-            return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
         except ValueError:
             continue
 
@@ -114,7 +114,7 @@ def parse_date_universal(date_str, component_name="Unknown"):
         ts = float(date_str)
         if ts > 10000000000:
             ts /= 1000  # Convert milliseconds to seconds
-        return datetime.fromtimestamp(ts, tz=timezone.utc)
+        return datetime.fromtimestamp(ts, tz=UTC)
     except ValueError:
         pass
 

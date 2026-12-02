@@ -22,7 +22,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html import unescape
 from typing import Any
 
@@ -94,7 +94,7 @@ def parse_library_html(html: str, now: datetime | None = None) -> list[dict[str,
     the list.
     """
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     records: list[dict[str, Any]] = []
     for name, card_html in _CARD_RE.findall(html):
         desc_match = _DESC_RE.search(card_html)

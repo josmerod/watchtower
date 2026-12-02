@@ -21,7 +21,7 @@ the GitHub registry lived in one repository, and half of Linkly's skills gave no
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -200,18 +200,18 @@ def _parse_iso(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _format_date(value: Any) -> str:
     """The day of a stamp, in UTC like every date of the dashboard: ``2026-11-29``; ``—`` without one."""
     parsed = _parse_iso(value)
-    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d") if parsed else EMPTY
+    return parsed.astimezone(UTC).strftime("%Y-%m-%d") if parsed else EMPTY
 
 
 def _format_stamp(stamp: datetime | None) -> str:
     """A datetime as ``2026-12-01 03:50 UTC``; ``—`` without one."""
-    return stamp.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if stamp else EMPTY
+    return stamp.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC") if stamp else EMPTY
 
 
 def _signed(value: Any, words: str) -> str:
@@ -545,7 +545,7 @@ def _page(
     page = _target_page(triggered_id, search_id, _ranking_button_ids(source), current_page, total_pages)
     page_items = items[(page - 1) * MAX_ITEMS_PER_TAB : page * MAX_ITEMS_PER_TAB]
 
-    top: list[Any] = [_header(key, records, now or datetime.now(timezone.utc), label)]
+    top: list[Any] = [_header(key, records, now or datetime.now(UTC), label)]
     if not records:
         top.append(dbc.Alert(f"Sin datos de {label} todavía.", color="info"))
     elif not items:

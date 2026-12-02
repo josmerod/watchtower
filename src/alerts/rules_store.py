@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -140,7 +140,7 @@ def build_freshness_rule(record: dict[str, Any], now: float | None = None) -> di
     if age_hours is None:
         message = f"Fuente {name} sin datos (archivo ausente)"
     else:
-        last_data_at = datetime.fromtimestamp(now - age_hours * 3600, tz=timezone.utc)
+        last_data_at = datetime.fromtimestamp(now - age_hours * 3600, tz=UTC)
         message = f"Fuente {name} sin datos desde {last_data_at:%Y-%m-%d %H:%M} UTC ({age_hours:g} h)"
     return {
         "id": freshness_rule_id(str(record["key"])),
@@ -169,7 +169,7 @@ def upsert_rule(rule: dict[str, Any], rules_file: Path | None = None) -> str:
         operation idempotent across repeated checks).
     """
     rules = load_rules(rules_file)
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(UTC).isoformat()
     index = next((i for i, r in enumerate(rules) if isinstance(r, dict) and r.get("id") == rule.get("id")), None)
 
     if index is None:

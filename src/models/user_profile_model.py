@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import Field
 
@@ -12,7 +12,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class SkillLevel(str, Enum):
+class SkillLevel(StrEnum):
     """User skill levels for personalized content."""
 
     BEGINNER = "Beginner"

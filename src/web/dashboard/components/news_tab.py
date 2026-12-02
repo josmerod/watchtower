@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
 import dash
@@ -93,7 +93,7 @@ NEWS_SEARCH_DEBOUNCE_MS = 400
 # A source whose newest item is this old has stopped publishing, whatever the age
 # of its file: every News ETL rewrites its file each cycle (T-176). The subtab says so.
 STALE_SOURCE_DAYS = 7
-_NO_DATE = datetime.min.replace(tzinfo=timezone.utc)  # what get_sortable_date returns for an undated item
+_NO_DATE = datetime.min.replace(tzinfo=UTC)  # what get_sortable_date returns for an undated item
 
 # Top Tech subtab (spec 01 M4/M5): items-per-page selector (no more blind
 # 50-cap / 800px scroll) + visible cross-source dedup. IDs are namespaced
@@ -325,7 +325,7 @@ def stale_source_notes(source_keys: str | list[str], sources: dict[str, dict[str
     """
     keys = [source_keys] if isinstance(source_keys, str) else source_keys
     notes = []
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for key in keys:
         dates = [date for date in map(get_sortable_date, data.get(key, [])) if date != _NO_DATE]
         if dates and now - max(dates) >= timedelta(days=STALE_SOURCE_DAYS):
@@ -714,7 +714,7 @@ def register_news_search_callbacks(app):
     def news_global_search(search_term, date_range):
         """Search every news source at once and render a unified table."""
         try:
-            from datetime import datetime, timezone
+            from datetime import datetime
 
             term = (search_term or "").strip()
             if not term:
@@ -723,7 +723,7 @@ def register_news_search_callbacks(app):
             all_news_data = get_all_news_data()
             range_seconds = {"7d": 7 * 86400, "30d": 30 * 86400, "all": None}.get(date_range)
 
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             combined = []
             empty_sources = []
             for key, cfg in _NEWS_SEARCH_SOURCES.items():

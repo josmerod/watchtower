@@ -7,7 +7,7 @@ Supports 180+ sites including Stack Overflow, Server Fault, Super User, etc.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import Field
@@ -16,7 +16,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class StackExchangeSite(str, Enum):
+class StackExchangeSite(StrEnum):
     """Stack Exchange network sites."""
 
     STACKOVERFLOW = "stackoverflow"
@@ -41,7 +41,7 @@ class StackExchangeSite(str, Enum):
     BLENDER = "blender"
 
 
-class QuestionType(str, Enum):
+class QuestionType(StrEnum):
     """Question types."""
 
     QUESTION = "question"

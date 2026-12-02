@@ -7,7 +7,7 @@ Includes datasets, competitions, kernels, and user profiles.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import Field
@@ -16,7 +16,7 @@ from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
-class KaggleContentType(str, Enum):
+class KaggleContentType(StrEnum):
     """Kaggle content types."""
 
     DATASET = "dataset"
@@ -26,7 +26,7 @@ class KaggleContentType(str, Enum):
     MODEL = "model"
 
 
-class KaggleCompetitionStatus(str, Enum):
+class KaggleCompetitionStatus(StrEnum):
     """Competition status."""
 
     ACTIVE = "active"

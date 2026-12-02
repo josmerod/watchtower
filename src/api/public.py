@@ -13,7 +13,7 @@ never imports Dash modules. The data root is resolved through
 import json
 import logging
 import unicodedata
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
 from zoneinfo import ZoneInfo
@@ -121,7 +121,7 @@ def _not_found(message: str) -> JSONResponse:
 def _file_mtime_iso(path: Path) -> str | None:
     """Last-modified timestamp of a file as UTC ISO 8601, or None."""
     try:
-        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
     except OSError:
         return None
 

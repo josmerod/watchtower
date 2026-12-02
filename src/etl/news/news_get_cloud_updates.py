@@ -9,7 +9,7 @@ Sources: AWS What's New, Google Cloud Blog, CNCF Blog
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -34,7 +34,7 @@ HEADERS = {"User-Agent": SCRAPER_BRANDED_USER_AGENT}
 
 def _parse_date(date_str: str) -> str:
     if not date_str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
     try:
         return datetime.fromisoformat(date_str).isoformat()
     except ValueError:
@@ -80,7 +80,7 @@ def fetch_feeds() -> list[dict[str, Any]]:
                         "published": published,
                         "summary": summary,
                         "categories": categories,
-                        "fetched_at": datetime.now(timezone.utc).isoformat(),
+                        "fetched_at": datetime.now(UTC).isoformat(),
                         "language": "en",
                         "content_type": "cloud_update",
                     }

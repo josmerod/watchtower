@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import dash_bootstrap_components as dbc
@@ -64,8 +64,8 @@ def _format_datetime(value) -> str:
     if moment is None:
         return "—"
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    moment = moment.astimezone(timezone.utc)
+        moment = moment.replace(tzinfo=UTC)
+    moment = moment.astimezone(UTC)
     return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
 
 
@@ -171,7 +171,7 @@ class MetricsManager:
             force_refresh: Read the files again whatever the stamp and the TTL say.
         """
         with self._lock:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             stamp = self._scan(Path(DATA_DIR))
             if not force_refresh and self._is_current(stamp, now):
                 return
@@ -301,7 +301,7 @@ class MetricsManager:
 
         # Sort by last run time (newest first)
         metrics_data.sort(
-            key=lambda x: x.get("last_run_time") or datetime.min.replace(tzinfo=timezone.utc),
+            key=lambda x: x.get("last_run_time") or datetime.min.replace(tzinfo=UTC),
             reverse=True,
         )
         return metrics_data, history
@@ -312,7 +312,7 @@ class MetricsManager:
         events: list[dict] = []
         files_read = 0
         for path, mtime_ns, _size in summaries:
-            if datetime.fromtimestamp(mtime_ns / 1_000_000_000, tz=timezone.utc) < cutoff:
+            if datetime.fromtimestamp(mtime_ns / 1_000_000_000, tz=UTC) < cutoff:
                 continue
             if files_read >= self.MAX_HISTORY_FILES:
                 logger.warning("History scan hit MAX_HISTORY_FILES cap; trends may be partial")
@@ -355,7 +355,7 @@ class MetricsManager:
         try:
             dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
             if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
+                dt = dt.replace(tzinfo=UTC)
             return dt
         except ValueError:
             return None
@@ -376,7 +376,7 @@ class MetricsManager:
             }
 
         success_rates = [m["success_rate"] for m in self.metrics_data]
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         day_ago = now - timedelta(hours=24)
         last_24h_errors = sum(m["error_count"] for m in self.metrics_data if m["last_run_time"] and m["last_run_time"] >= day_ago)
 
@@ -395,7 +395,7 @@ class MetricsManager:
             self.load_data()
 
         error_counts = {}
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         day_ago = now - timedelta(hours=24)
 
         for event in self._history:
@@ -409,7 +409,7 @@ class MetricsManager:
         if not self.loaded:
             self.load_data()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         cutoff_date = now - timedelta(days=days)
 
         time_series = [
@@ -921,7 +921,7 @@ def create_metrics_table(metrics_data):
         [
             table,
             html.Small(
-                f"Última actualización: {_format_datetime(metrics_manager.last_updated or datetime.now(timezone.utc))} | Se actualiza cada 60 s",
+                f"Última actualización: {_format_datetime(metrics_manager.last_updated or datetime.now(UTC))} | Se actualiza cada 60 s",
                 className="text-muted mt-3",
             ),
         ]

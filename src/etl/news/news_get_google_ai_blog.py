@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -94,7 +94,7 @@ def fetch_google_ai_blog() -> list[dict[str, Any]]:
             "author": getattr(entry, "author", ""),
             "categories": [t.term for t in getattr(entry, "tags", []) if hasattr(t, "term")],
             "guid": getattr(entry, "id", getattr(entry, "guid", "")),
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fetched_at": datetime.now(UTC).isoformat(),
             "platform": "google_ai_blog",
             "content_type": "ai_blog_post",
             "language": "en",
