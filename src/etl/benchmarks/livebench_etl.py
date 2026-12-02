@@ -15,7 +15,11 @@ persisted alongside the output for provenance when available.
 
 Output (under ``data/benchmarks/``):
 - ``livebench_latest.json`` — parsed leaderboard (per-model category scores).
-- ``livebench_<timestamp>.json`` — timestamped copy.
+- ``livebench_<release>.json`` — one copy per release (``livebench_2026-11-06.json``), the
+  release being refreshed roughly every six months. Until 2026-12-02 a copy was written on
+  every run (``livebench_<timestamp>.json``, twelve a day, kept to the newest 30 by the
+  snapshot retention); the page dates the release under the word ``RELEASE``, and the data
+  folder of its ``table.csv`` says it too (T-306).
 - ``livebench_scores.csv`` — raw scores CSV captured from the page load.
 
 Failure policy: when scraping fails after retries the existing files are left
@@ -29,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,15 +54,28 @@ COST_KEY = "cost_per_successful_task"
 
 # JS executed in the page: grab the release shown in the header plus the rows
 # of the largest table (the leaderboard). Kept as a module constant so tests
-# can assert it stays in sync with the extraction contract.
+# can assert it stays in sync with the extraction contract. The page prints the
+# release under the word RELEASE ("RELEASE\n2026-11-06"); until 2026-11 it said
+# "Showing LiveBench-2026-06-25", which the older regex here matched (T-306).
 EXTRACT_JS = """() => {
     const tables = [...document.querySelectorAll('table')];
     const t = tables.sort((a, b) => b.querySelectorAll('tr').length - a.querySelectorAll('tr').length)[0];
     if (!t) return null;
     const rows = [...t.querySelectorAll('tr')].map(tr => [...tr.querySelectorAll('td,th')].map(td => td.innerText.trim()));
-    const release = document.body.innerText.match(/Showing LiveBench-([0-9-]+)/);
+    const release = document.body.innerText.match(/RELEASE\\s+(\\d{4}-\\d{2}-\\d{2})/i);
     return {release: release ? release[1] : null, rows};
 }"""
+
+# Where the page keeps the data of a release: ``https://livebench.ai/data/20261106/table.csv``.
+_DATA_URL = re.compile(r"/data/(\d{4})(\d{2})(\d{2})/")
+
+
+def release_from_url(url: str | None) -> str | None:
+    """The release a data URL of livebench.ai names (``…/data/20261106/table.csv`` → ``2026-11-06``), or None."""
+    if not url:
+        return None
+    match = _DATA_URL.search(url)
+    return f"{match.group(1)}-{match.group(2)}-{match.group(3)}" if match else None
 
 
 def get_data_dir() -> Path:
@@ -179,17 +197,22 @@ def scrape_leaderboard() -> dict[str, Any] | None:
     from playwright.sync_api import sync_playwright
 
     raw_csv: str | None = None
+    data_url: str | None = None
 
     def _capture_csv(response) -> None:
-        """Capture the raw leaderboard CSV seen on the wire, for provenance."""
-        nonlocal raw_csv
-        if raw_csv is None and "table_" in response.url and ".csv" in response.url:
-            try:
-                body = response.text()
-                if body.lstrip().startswith("model,"):
-                    raw_csv = body
-            except Exception:  # broad by design: Playwright response body access (best-effort provenance capture)
-                pass
+        """Capture the raw leaderboard CSV seen on the wire, for provenance, and the data folder it came from."""
+        nonlocal raw_csv, data_url
+        is_table = ("table_" in response.url and ".csv" in response.url) or ("/data/" in response.url and response.url.endswith(".csv"))
+        if is_table:
+            if data_url is None:
+                data_url = response.url
+            if raw_csv is None:
+                try:
+                    body = response.text()
+                    if body.lstrip().startswith("model,"):
+                        raw_csv = body
+                except Exception:  # broad by design: Playwright response body access (best-effort provenance capture)
+                    pass
 
     try:
         with sync_playwright() as p:
@@ -221,6 +244,9 @@ def scrape_leaderboard() -> dict[str, Any] | None:
         logger.warning("LiveBench page rendered no leaderboard rows.")
         return None
     payload["raw_csv"] = raw_csv
+    # The header did not say it: the data folder does
+    if not payload.get("release"):
+        payload["release"] = release_from_url(data_url)
     return payload
 
 
@@ -266,8 +292,12 @@ def run() -> None:
         return
 
     save_json(data, OUTPUT_LATEST)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    save_json(data, f"livebench_{timestamp}.json")
+    # One copy per release; a run whose release the page did not say keeps a timestamped copy, which the snapshot retention prunes.
+    release = data.get("release")
+    copy_name = f"livebench_{release}.json" if release else f"livebench_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+    copy_path = get_data_dir() / copy_name
+    if not copy_path.exists():
+        save_json(data, copy_name)
 
     raw_csv = payload.get("raw_csv") if payload else None
     if raw_csv:

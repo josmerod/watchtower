@@ -208,8 +208,9 @@ def sort_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Calls first, grants after; the input is left alone.
 
     Among the calls: the open ones with the nearest deadline first, then the upcoming ones (nearest
-    opening first), then the ones whose state the source does not say (newest registration first),
-    then the closed ones (most recently closed first). Grants go by concession date, newest first.
+    opening first), then the ones whose state the source does not say (newest registration first, else
+    the most recently seen), then the closed ones (most recently closed first). Grants go by concession
+    date, newest first.
     """
     calls = [record for record in records if record.get("kind") != GRANT]
     grants = [record for record in records if record.get("kind") == GRANT]
@@ -219,7 +220,7 @@ def sort_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     closed_calls = [record for record in calls if _call_state(record) == 3]
     open_calls.sort(key=lambda record: _ahead(record.get("deadline_date")))
     upcoming_calls.sort(key=lambda record: _ahead(record.get("opening_date")))
-    unknown_calls.sort(key=lambda record: _day(record.get("registered_date")), reverse=True)
+    unknown_calls.sort(key=lambda record: _day(record.get("registered_date") or record.get("first_seen_date")), reverse=True)
     closed_calls.sort(key=lambda record: _day(record.get("deadline_date")), reverse=True)
     grants.sort(key=lambda record: _day(record.get("concession_date")), reverse=True)
     return open_calls + upcoming_calls + unknown_calls + closed_calls + grants
@@ -304,7 +305,8 @@ def _date_cell(record: dict[str, Any], today: date) -> html.Div:
     """The date that matters: the concession for a grant; for a call, its deadline and how many days are left.
 
     A call whose application period has not started says when it opens, with its deadline under it (T-305).
-    As for every call, today decides: the badge keeps what the last run read until the next one.
+    As for every call, today decides: the badge keeps what the last run read until the next one. A call the
+    portal dates in no way says when it was first seen (T-307).
     """
     if record.get("kind") == GRANT:
         day = _parse_date(record.get("concession_date"))
@@ -312,6 +314,7 @@ def _date_cell(record: dict[str, Any], today: date) -> html.Div:
     deadline = _parse_date(record.get("deadline_date"))
     opening = _parse_date(record.get("opening_date"))
     registered = _parse_date(record.get("registered_date"))
+    first_seen = _parse_date(record.get("first_seen_date"))
     upcoming = False
     if deadline is None:
         first = "Sin plazo (solicitable indefinidamente)" if record.get("open_ended") else "Sin fecha de plazo"
@@ -328,6 +331,8 @@ def _date_cell(record: dict[str, Any], today: date) -> html.Div:
         children.append(html.Div(f"Fin de plazo {deadline:%d/%m/%Y}", className="small text-muted"))
     if registered:
         children.append(html.Div(f"Registro {registered:%d/%m/%Y}", className="small text-muted"))
+    elif first_seen:
+        children.append(html.Div(f"Vista por primera vez el {first_seen:%d/%m/%Y}", className="small text-muted"))
     return html.Div(children, className="small")
 
 

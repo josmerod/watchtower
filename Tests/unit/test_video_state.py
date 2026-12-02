@@ -7,6 +7,7 @@ preview modal; F5: NUEVO badge + counter). Locks the DOM contract that
 toolbar slot and the modal the script/callbacks use.
 """
 
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,15 +53,38 @@ def test_card_hash_is_stable_and_url_derived():
     assert hash_a == hash_b and len(hash_a) == 32  # md5 of the URL
 
 
-def test_toolbar_slot_in_layout():
-    from pathlib import Path
+def _serve_videos_from(monkeypatch, tmp_path, *themes: str):
+    """Point the tab at ``<tmp_path>/data/``, holding one dated video per named theme, on a video manager of its own.
 
+    The full layout renders only when the tab has data. These tests used to skip unless the real ``data/youtube/`` was
+    there and then depended on its content: a stray, empty folder of a run of the ETL was enough to fail them (T-275).
+    """
+    from src.web.dashboard.components import videos_tab
+
+    for theme in themes:
+        folder = tmp_path / "data" / "youtube" / theme
+        folder.mkdir(parents=True)
+        (folder / "youtube_videos.json").write_text(json.dumps([{**_VIDEO_YT, "published_at": "2026-08-20T10:00:00Z"}]), encoding="utf-8")
+    monkeypatch.setattr(videos_tab, "get_data_path", lambda *parts: str(tmp_path.joinpath("data", *parts)))
+    monkeypatch.setattr(videos_tab, "video_manager", videos_tab.VideoManager())
+
+
+def test_toolbar_slot_in_layout(tmp_path, monkeypatch):
+    """The toolbar slot is in the layout when the tab has data (T-046)."""
     from src.web.dashboard.components.videos_tab import render_videos_tab
-    from src.web.dashboard.utils import get_data_path
 
-    if not (Path(get_data_path("youtube")).exists()):
-        pytest.skip("no local youtube data — toolbar only renders in the full layout")
+    _serve_videos_from(monkeypatch, tmp_path, "aa-gen-ai")
     assert "videos-state-toolbar" in str(render_videos_tab())
+
+
+def test_the_empty_tab_has_neither_toolbar_nor_modal(tmp_path, monkeypatch):
+    """Without data the tab says so and renders neither the toolbar nor the modal shell."""
+    from src.web.dashboard.components.videos_tab import render_videos_tab
+
+    _serve_videos_from(monkeypatch, tmp_path)
+    layout = str(render_videos_tab())
+    assert "No hay datos de vídeos" in layout
+    assert "videos-state-toolbar" not in layout and "wt-video-modal" not in layout
 
 
 # ---------------------------------------------------------------------------
@@ -141,12 +165,11 @@ def test_modal_shell_starts_closed_with_slots():
     assert "is_open" in shell  # starts closed
 
 
-def test_modal_in_layout_when_data_present():
+def test_modal_in_layout_when_data_present(tmp_path, monkeypatch):
+    """The modal shell is in the layout when the tab has data (T-065)."""
     from src.web.dashboard.components.videos_tab import render_videos_tab
-    from src.web.dashboard.utils import get_data_path
 
-    if not (Path(get_data_path("youtube")).exists()):
-        pytest.skip("no local youtube data — modal only renders in the full layout")
+    _serve_videos_from(monkeypatch, tmp_path, "aa-gen-ai")
     layout = str(render_videos_tab())
     assert "wt-video-modal" in layout
     assert "wt-video-modal-title" in layout

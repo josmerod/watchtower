@@ -21,7 +21,13 @@ The three files are validated against ``src.models.benchmarks`` before they are 
 
 Failure policy: one WARNING per source or page that fails, never an ERROR for a source that merely has no records; the
 run exits non-zero only when nothing could be written. A 4xx is final; a timeout, a connection error, a 5xx or a body
-that is not JSON gets one more attempt. About a second passes between two requests.
+that is not JSON gets one more attempt. About a second passes between two requests, and a table of the Arena costs at
+most ``ARENA_TABLE_BUDGET`` seconds, its attempts and pauses included (T-328).
+
+The Arena names its models otherwise than OpenRouter, and the rules that join the two are kept by hand
+(``normalize_name``, ``loose_name``). A board where fewer entries than ``ARENA_MATCH_FLOOR`` join a model of
+OpenRouter gets one WARNING with the names that join nothing: the sources write their names otherwise now.
+``Tests/etl/test_model_leaderboard_etl.py`` keeps the pairs of 2026-12-02 and fails when the rules stop joining them.
 
 Runnable standalone: ``uv run python -m src.etl.benchmarks.model_leaderboard_etl``
 """
@@ -73,20 +79,28 @@ OUTPUT_LLM_LEADERBOARD = "llm_leaderboard.json"
 OUTPUT_IMAGE = "arena_image_latest.json"
 MODELSDEV_CACHE = "model_leaderboard_modelsdev_cache.json"
 
-# OpenRouter answers in under a second and models.dev (6 MB) in about three; a page of the Arena dataset takes about
-# twenty seconds and once more than thirty.
+# OpenRouter answers in under a second and models.dev (6 MB) in about three; a page of the Arena dataset takes from
+# half a second to more than a minute.
 OPENROUTER_TIMEOUT = 30
 MODELSDEV_TIMEOUT = 60
 ARENA_TIMEOUT = 90
 REQUEST_TIMEOUT = 30
 REQUEST_PAUSE = 1.0
 RETRY_PAUSE = 2.0
+# Everything a table of the Arena may cost, its second attempt and the pause before it included (T-328). The datasets
+# server hangs or answers a 5xx often: an attempt that hangs spends the budget and gets no second one, so the four
+# tables of a run occupy a worker for about six minutes at most, where before each could take 90 + 2 + 90 seconds.
+ARENA_TABLE_BUDGET = 90.0
 
 ARENA_TEXT_CONFIG = "text"
 ARENA_IMAGE_CONFIG = "text_to_image"
 ARENA_TEXT_CATEGORIES = ("overall", "coding", "math")
 ARENA_PAGE_SIZE = 100
 BLEND_INPUT_PER_OUTPUT = 3
+# The least share of a board's entries that must name a model of OpenRouter, per config, under which the run warns
+# that the two sources no longer write the names the join rules expect (T-328). On 2026-12-02, 84 to 86 of 100
+# entries of each text board joined, and 35 of 88 on the image board, where OpenRouter routes few of the models.
+ARENA_MATCH_FLOOR = {ARENA_TEXT_CONFIG: 0.4, ARENA_IMAGE_CONFIG: 0.2}
 
 _GROUP = re.compile(r"\([^)]*\)")  # the mode in parentheses: "(High)", "(Medium)"
 _SQUARE = re.compile(r"\[[^\]]*\]")  # a bracket: the same mode on the text board, the variant on the image board ("[max]")
@@ -671,6 +685,19 @@ def _find(index: dict[str, dict[str, Any]], model_name: Any, organization: Any =
     return next((index[key] for key in _arena_keys(model_name, organization) if key in index), None)
 
 
+def _warn_when_the_names_stop_joining(board: str, config: str, entries: int, misses: list[str]) -> None:
+    """One WARNING when, of ``entries`` entries of ``board``, all but ``misses`` are fewer than ``ARENA_MATCH_FLOOR[config]``.
+
+    The names are public and few: the first ones that join nothing go into the message, so the log says what changed.
+    """
+    if not entries or entries - len(misses) >= ARENA_MATCH_FLOOR[config] * entries:
+        return
+    shown = ", ".join(misses[:12]) + ("…" if len(misses) > 12 else "")
+    logger.warning(
+        f"{board}: only {entries - len(misses)} of {entries} entries name a model of OpenRouter, under the {ARENA_MATCH_FLOOR[config]:.0%} floor; the sources may write their names otherwise now. Names that join nothing: {shown}"
+    )
+
+
 def join_arena(rows: list[dict[str, Any]], arena: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
     """Give each row its rating on every Arena board that names it.
 
@@ -683,9 +710,12 @@ def join_arena(rows: list[dict[str, Any]], arena: dict[str, list[dict[str, Any]]
     for category, entries in arena.items():
         kept: dict[str, dict[str, Any]] = {}
         matched = 0
+        misses: list[str] = []
         for entry in entries:
             target = _find(index, entry["model_name"])
             if target is None:
+                if entry["model_name"] not in misses:
+                    misses.append(entry["model_name"])
                 logger.debug(f"Arena {category}: {entry['model_name']} names no model of OpenRouter.")
                 continue
             matched += 1
@@ -696,6 +726,7 @@ def join_arena(rows: list[dict[str, Any]], arena: dict[str, list[dict[str, Any]]
             ratings.setdefault(model_id, {})[category] = _arena_category(entry)
         coverage[f"arena_{category}_rows"] = len(entries)
         coverage[f"arena_{category}_matched"] = matched
+        _warn_when_the_names_stop_joining(f"Arena {ARENA_TEXT_CONFIG}/{category}", ARENA_TEXT_CONFIG, len(entries), misses)
     for row in rows:
         row["arena"] = ratings.get(row["id"]) or None
         row["provenance"]["arena"] = ["lmarena"] if row["arena"] else []
@@ -883,16 +914,31 @@ def _fetch_json(
     headers: dict[str, str] | None = None,
     timeout: float = REQUEST_TIMEOUT,
     accepted: tuple[int, ...] = (200,),
+    budget: float | None = None,
 ) -> _Json | None:
     """GET a JSON document; ``None`` when the source failed, after exactly one WARNING.
 
     A 4xx is final: asked once. A timeout, a connection error, a 5xx or a body that is not JSON gets one more attempt
     after a pause. A status of ``accepted`` other than 200 comes back with an empty body.
+
+    ``budget`` caps the source as a whole, attempts and pauses included: no attempt outlives it and none starts once
+    it is spent, so a first attempt that hangs gets no second one.
     """
+    deadline = time.monotonic() + budget if budget is not None else None
     failure = ""
+    attempts = 0
     for attempt in (1, 2):
+        left = budget if attempt == 1 else (deadline - time.monotonic() if deadline is not None else None)  # the first attempt has the budget whole, without reading the clock again
+        if left is not None and left <= 0:
+            break
+        if attempt == 2:
+            time.sleep(RETRY_PAUSE if left is None else min(RETRY_PAUSE, left))
+            left = deadline - time.monotonic() if deadline is not None else None
+            if left is not None and left <= 0:
+                break
+        attempts = attempt
         try:
-            reply = _get(url, params=params, headers=headers, timeout=timeout)
+            reply = _get(url, params=params, headers=headers, timeout=timeout if left is None else min(timeout, left))
         except requests.RequestException as error:
             failure = type(error).__name__
         else:
@@ -909,9 +955,10 @@ def _fetch_json(
                 return None
             else:
                 failure = f"HTTP {reply.status}"
-        if attempt == 1:
-            time.sleep(RETRY_PAUSE)
-    logger.warning(f"{label}: {url} failed twice ({failure}); the run goes on without what it gives.")
+    if attempts < 2 and budget is not None:
+        logger.warning(f"{label}: {url} failed once ({failure}) and used up the {budget:.0f} s a table may cost, so it is not asked again; the run goes on without what it gives.")
+    else:
+        logger.warning(f"{label}: {url} failed twice ({failure}); the run goes on without what it gives.")
     return None
 
 
@@ -976,10 +1023,10 @@ def fetch_modelsdev(data_dir: Path | None = None) -> tuple[list[dict[str, Any]] 
 
 
 def fetch_arena(category: str, config: str = ARENA_TEXT_CONFIG) -> ArenaPage | None:
-    """The first page of one category of an Arena board."""
+    """The first page of one category of an Arena board, asked for at most ``ARENA_TABLE_BUDGET`` seconds."""
     label = f"LMArena {config}/{category}"
     params = {"dataset": LMARENA_DATASET, "config": config, "split": "latest", "where": f"\"category\"='{category}'", "offset": 0, "length": ARENA_PAGE_SIZE}
-    reply = _fetch_json(LMARENA_URL, label, params=params, timeout=ARENA_TIMEOUT)
+    reply = _fetch_json(LMARENA_URL, label, params=params, timeout=ARENA_TIMEOUT, budget=ARENA_TABLE_BUDGET)
     if reply is None:
         return None
     rows = parse_arena_page(reply.body, category)
@@ -1029,8 +1076,11 @@ def run() -> int:
     if image_page is None:
         not_written.append(OUTPUT_IMAGE)
     else:
-        save_json(build_image_envelope(build_image_board(image_page.rows, parsed), image_page.size, records is not None, fetched_at), OUTPUT_IMAGE)
+        board = build_image_board(image_page.rows, parsed)
+        save_json(build_image_envelope(board, image_page.size, records is not None, fetched_at), OUTPUT_IMAGE)
         written.append(OUTPUT_IMAGE)
+        if records is not None:  # without the catalog no name can join: the OpenRouter warning already said it
+            _warn_when_the_names_stop_joining(f"Arena {ARENA_IMAGE_CONFIG}/overall", ARENA_IMAGE_CONFIG, len(board), [entry["model_name"] for entry in board if entry["openrouter_id"] is None])
 
     # models.dev and the three text boards feed the two leaderboards.
     entries, reused = fetch_modelsdev(data_dir)

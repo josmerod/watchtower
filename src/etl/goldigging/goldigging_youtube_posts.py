@@ -18,6 +18,23 @@ two groups recording at the same time cannot lose what the other dated. ``theme_
 which themes form a group. Several groups run at once because one process spends the run on one core: the time goes to
 yt-dlp's parsing of each watch page, not to the network, and its threads share that core. A run without ``topics`` is the
 single-process path: every theme, one state file.
+
+A theme in ``theme_groups.SHARDS`` is fetched by two processes (T-327): each takes every second channel of the theme,
+writes its part under ``data/youtube/etl_state/parts/<theme>/`` and, once every part exists, composes the theme's own
+file from them all, a video two parts hold written once. Until every part exists the previous file stays whole: the
+first shard to finish after a deploy writes only its part.
+
+Exit code (T-326): 0 when the run ended and every theme it attempted counts for the day, or none was attempted; 1 when
+a crash ended the run or no theme it attempted counts. The orchestrator counts the second as a failure; the freshness
+watcher dates the theme by its state file in either case.
+
+yt-dlp and a JavaScript runtime: the image ships no ``deno`` nor ``node``, and yt-dlp warns «No supported JavaScript
+runtime» when YouTube's player asks for one to solve a signature. That solving is for the URLs of the streams, which
+this ETL never asks for: it reads the listing of a channel and the details of a video (title, date, views, length,
+description, thumbnail). Measured on 2026-12-02 in production, the groups' logs of the last cycle hold no such warning
+and every error in them is an answer about the content (members-only, unavailable, a channel that is gone). Accepted in
+writing (T-326): the day a missing runtime costs videos, ``fetch_failed`` fails the theme, its previous file stays and
+the group exits non-zero.
 """
 
 import concurrent.futures
@@ -66,6 +83,13 @@ _RUN_START = time.monotonic()
 STATE_FILE_NAME = "etl_state.json"
 # The folder that holds one such file per group of themes (T-174): ``etl_state/<group>/etl_state.json``.
 STATE_FOLDER_NAME = "etl_state"
+# The parts of a theme fetched in shards (T-327): ``etl_state/parts/<theme>/<shard>.json``, what the last fetch that
+# counts of each shard gave. In the state folder, which no tab and no search reads.
+PARTS_FOLDER_NAME = "parts"
+# Two shards may compose a theme's file together: each makes this empty directory first, and the one that finds it
+# waits. A composer that crashes leaves it behind, so the wait ends and the lock is taken over.
+_COMPOSE_LOCK = ".compose.lock"
+_COMPOSE_WAIT_SECONDS = 30.0
 
 # What a theme's fetch may miss and still count as fetched for the day. A handle that is gone (404, no videos tab) gives
 # no listing on every run, so a share of the channels may be silent. Videos are another matter: YouTube's answer that it
@@ -547,8 +571,101 @@ def fetch_failed(channels: int, unanswered: int, fetched: int, missing: int) -> 
     return unanswered > channels * MAX_UNANSWERED_CHANNEL_SHARE or missing > (fetched + missing) * MAX_MISSING_VIDEO_SHARE
 
 
-def process_topic(topic: str, channels: list[str], published_after: str | None = None) -> bool:
+def channels_of_shard(channels: list[str], index: int, count: int) -> list[str]:
+    """The channels a shard of a theme fetches: every ``count``-th one from ``index``, in the order of the theme.
+
+    Dealt by place in the list, so that the same channel goes to the same shard on every run whatever the others do.
+    """
+    return channels[index::count]
+
+
+def part_path(topic: str, shard: int) -> Path:
+    """The file of one shard of a theme: ``<project root>/data/youtube/etl_state/parts/<topic>/<shard>.json``."""
+    return Path(get_project_root()) / BASE_OUTPUT_DIR / STATE_FOLDER_NAME / PARTS_FOLDER_NAME / topic / f"{shard}.json"
+
+
+def write_theme_files(output_dir: str, videos: list[dict]) -> list[dict]:
+    """Write a theme's JSON file and its CSV, newest first, each through a temporary file: no reader sees half of either.
+
+    Returns:
+        The videos in the order they were written.
+    """
+    ordered = sorted(videos, key=lambda video: video["published_at"], reverse=True)
+    os.makedirs(output_dir, exist_ok=True)  # the composer writes here without going through ``process_topic``, which makes the folder
+    json_file = os.path.join(output_dir, "youtube_videos.json")
+    with open(json_file + ".tmp", "w") as f:
+        json.dump(ordered, f, indent=2)
+    os.replace(json_file + ".tmp", json_file)
+    logger.debug(f"Datos JSON guardados en {json_file}")
+
+    # Also save as CSV for easier viewing (drop description to avoid CSV formatting issues)
+    csv_file = os.path.join(output_dir, "youtube_videos.csv")
+    pd.DataFrame(ordered).drop(columns=["description"], errors="ignore").to_csv(csv_file + ".tmp", index=False)
+    os.replace(csv_file + ".tmp", csv_file)
+    logger.debug(f"Datos CSV guardados en {csv_file}")
+    return ordered
+
+
+def compose_theme(topic: str, count: int) -> bool:
+    """Write the theme's files from the ``count`` parts of its shards, when every part exists.
+
+    Two shards finish close together, and each composes as soon as its own part is written: the first one composes with
+    the other's part of the previous fetch, the last one with both fresh. Under a lock, so that the file ends as the
+    last composer wrote it and not as the one that ended writing last. Until every part exists the previous file stays
+    whole: after a deploy the first shard to finish finds no other part and writes nothing.
+
+    Args:
+        topic: The theme.
+        count: How many shards the theme is dealt in.
+
+    Returns:
+        Whether the theme's files were written.
+    """
+    parts = [part_path(topic, shard) for shard in range(count)]
+    if not all(path.exists() for path in parts):
+        logger.info(f"Tema {topic}: todavía no está la parte de todos sus fragmentos; el fichero sigue como lo dejó la descarga anterior")
+        return False
+    lock = parts[0].parent / _COMPOSE_LOCK
+    deadline = time.monotonic() + _COMPOSE_WAIT_SECONDS
+    while True:
+        try:
+            lock.mkdir()
+            break
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                logger.warning(f"Tema {topic}: el bloqueo de la composición llevaba más de {_COMPOSE_WAIT_SECONDS:.0f} s; se toma por abandonado")
+                lock.rmdir()
+                deadline = time.monotonic() + _COMPOSE_WAIT_SECONDS
+                continue
+            time.sleep(0.2)
+    try:
+        videos: list[dict] = []
+        urls: set[str] = set()
+        for path in parts:
+            # A channel the theme lists under two spellings may be dealt to two shards, and both then hold its videos:
+            # kept once, as one process files the channel once. A record without a URL is kept as it comes.
+            for video in json.loads(path.read_text(encoding="utf-8")):
+                if video["url"] and video["url"] in urls:
+                    continue
+                urls.add(video["url"])
+                videos.append(video)
+        written = write_theme_files(os.path.join(get_project_root(), BASE_OUTPUT_DIR, topic), videos)
+    finally:
+        if lock.exists():  # ``Path.rmdir`` takes no ``missing_ok`` before Python 3.13, and production runs 3.11
+            lock.rmdir()
+    logger.info(f"Compuestos {len(written)} videos del tema {topic} desde sus {count} fragmentos en {topic}/youtube_videos.json")
+    return True
+
+
+def process_topic(topic: str, channels: list[str], published_after: str | None = None, shard: tuple[int, int] | None = None) -> bool:
     """Process a specific topic and save its results to separate files.
+
+    Args:
+        topic: The theme.
+        channels: The theme's channels as ``channels.json`` lists them, whole, or those of its shard.
+        published_after: Videos older than this ISO date are left out; the window of the run when None.
+        shard: ``(index, how many)`` when this run fetches one shard of the theme (``theme_groups.SHARDS``): the part is
+            written when the fetch counts, empty or not, and the theme's files are composed from every part that exists.
 
     Returns:
         Whether the fetch counts for the day (``fetch_failed`` says when it does not). A theme whose fetch failed, or that
@@ -599,24 +716,26 @@ def process_topic(topic: str, channels: list[str], published_after: str | None =
 
     processed_videos = [video for _, result in entries for video in result.videos]
 
+    if shard is not None:
+        index, count = shard
+        path = part_path(topic, index)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path.with_name(path.name + ".tmp"), "w") as f:
+            json.dump(processed_videos, f, indent=2)
+        os.replace(path.with_name(path.name + ".tmp"), path)
+        logger.info(f"Guardada la parte {index + 1} de {count} del tema {topic}: {len(processed_videos)} videos ({time.monotonic() - started:.0f} s)")
+        compose_theme(topic, count)
+        return True
+
     if not processed_videos:
         logger.warning(f"No se recuperaron videos para el tema {topic}, el proceso ETL no puede continuar")
         return True
 
     # Order by published_at descending (newest first)
-    processed_videos = sorted(processed_videos, key=lambda x: x["published_at"], reverse=True)
+    processed_videos = write_theme_files(output_dir, processed_videos)
 
-    # Save to JSON file
     json_file = os.path.join(output_dir, "youtube_videos.json")
-    with open(json_file, "w") as f:
-        json.dump(processed_videos, f, indent=2)
-    logger.debug(f"Datos JSON guardados en {json_file}")
-
-    # Also save as CSV for easier viewing (drop description to avoid CSV formatting issues)
     csv_file = os.path.join(output_dir, "youtube_videos.csv")
-    pd.DataFrame(processed_videos).drop(columns=["description"]).to_csv(csv_file, index=False)
-    logger.debug(f"Datos CSV guardados en {csv_file}")
-
     logger.info(f"Guardados {len(processed_videos)} videos del tema {topic} en {json_file} y {csv_file} ({time.monotonic() - started:.0f} s)")
     return True
 
@@ -758,7 +877,7 @@ def run_order(themes: list[str], state: dict[str, str]) -> list[str]:
     return [theme for theme in themes if channel_topics.is_main_theme(theme)] + waiting
 
 
-def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, due_only: bool = False) -> None:
+def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, due_only: bool = False, shards: dict[str, tuple[int, int]] | None = None) -> int:
     """Main function to fetch and process YouTube channel videos by topic.
 
     Without ``topics`` every theme of ``channels.json`` is considered and each decides by its last complete fetch: the
@@ -771,6 +890,12 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
         topics: The themes this run may fetch; every theme of ``channels.json`` when None or empty.
         state_file: The state file that dates the themes of this run, relative to ``data/youtube/``.
         due_only: Fetch each named theme only when it is due by its last complete fetch.
+        shards: The themes of ``topics`` this run fetches as one of their shards, ``{theme: (index, how many)}`` as
+            ``theme_groups.shard_requests`` gives it (T-327); a theme absent from it is fetched whole.
+
+    Returns:
+        0 when the run ended and every theme it attempted counts for the day, or none was attempted; 1 when a crash
+        ended the run or no theme it attempted counts (T-326): the orchestrator counts the script as failed.
     """
     logger.info("Iniciando proceso ETL de canales de YouTube")
     started = time.monotonic()
@@ -808,7 +933,12 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
                 logger.warning("Run deadline exceeded before topic %s, aborting", topic)
                 break
 
-            complete = process_topic(topic, CHANNEL_TOPICS[topic]["channels"], published_after)
+            shard = (shards or {}).get(topic)
+            theme_channels = CHANNEL_TOPICS[topic]["channels"]
+            if shard is None:  # a whole theme: the call as it always was
+                complete = process_topic(topic, theme_channels, published_after)
+            else:
+                complete = process_topic(topic, channels_of_shard(theme_channels, *shard), published_after, shard=shard)
             fetched += 1
             # Caches are per-run only; free memory between topics.
             clear_caches()
@@ -825,9 +955,14 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
                 logger.error(f"No se pudo escribir el estado de descargas {state_path} ({exc!s}): el próximo ciclo repetirá los temas que no consten")
 
         logger.info(f"Temas descargados: {fetched} ({complete_count} completos, {fetched - complete_count} incompletos); omitidos por estar al día: {skipped}; {time.monotonic() - started:.0f} s")
+        if fetched and not complete_count:
+            logger.error(f"Ninguno de los {fetched} tema(s) que se intentaron cuenta como descargado: la ejecución sale con 1")
+            return 1
+        return 0
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.error(f"Error en el proceso ETL de YouTube: {e!s}", exc_info=True)
+        return 1
 
 
 if __name__ == "__main__":
@@ -836,9 +971,10 @@ if __name__ == "__main__":
     # Parse command line arguments for topics if provided
     import argparse
 
-    parser = argparse.ArgumentParser(description="Process YouTube channels by topic")
+    parser = argparse.ArgumentParser(description="Process YouTube channel videos by topic")
     parser.add_argument("--topics", nargs="+", help="Themes to fetch in this run whatever the state says (default: every theme, and each decides by its last complete fetch)")
     args = parser.parse_args()
 
-    main(args.topics)
-    logger.info("Script ETL de YouTube completado")
+    code = main(args.topics)
+    logger.info("Script ETL de YouTube completado" if code == 0 else "Script ETL de YouTube terminado con fallos")
+    raise SystemExit(code)

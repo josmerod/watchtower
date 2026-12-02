@@ -521,7 +521,9 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_critical_hours": 2160,
     },
     # YouTube (Videos tab), by group (T-174): each group's state file is rewritten after every fetch that counts. The main
-    # groups run every cycle, so their age says whether YouTube is still answering; the daily groups once a day.
+    # groups run every cycle, so their age says whether YouTube is still answering; the daily groups once a day. main_0 and
+    # main_1 each date one shard of aa-dev (T-327).
+    {"key": "youtube_state_main_0", "label": "YouTube (goldigging) main 0", "path": "youtube/etl_state/main_0/etl_state.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "youtube_state_main_1", "label": "YouTube (goldigging) main 1", "path": "youtube/etl_state/main_1/etl_state.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "youtube_state_main_2", "label": "YouTube (goldigging) main 2", "path": "youtube/etl_state/main_2/etl_state.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "youtube_state_daily_1", "label": "YouTube (goldigging) daily 1", "path": "youtube/etl_state/daily_1/etl_state.json", "warn_hours": 26, "critical_hours": 168},
@@ -760,7 +762,7 @@ class DataFreshnessWatcher(BaseWatcher):
         new_state = {
             "last_check": summary["checked_at"],
             "statuses": {r["key"]: r["status"] for r in summary["sources"]},
-            "first_seen": self.previous_state.get("first_seen", datetime.now().isoformat()),
+            "first_seen": self.previous_state.get("first_seen", datetime.now(UTC).isoformat()),
         }
         self._save_state(new_state)
         # Advance in-memory state too — without this a second in-process check kept

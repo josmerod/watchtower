@@ -63,6 +63,7 @@ from src.exceptions.base import WatchtowerError, handle_exception
 from src.exceptions.etl import CheckpointError, ETLError
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
+from src.utils.etl_runs import entry_script, record_run
 from src.utils.logging import get_logger, get_performance_logger
 
 # The logger of the tenacity retry callbacks, which run before any instance exists. It comes from get_logger like
@@ -309,6 +310,18 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 operation="save",
                 etl_name=self.name,
             ) from e
+
+    def _entry_script(self) -> str | None:
+        """The registered script this process was started as, for its row of the runs aggregate (T-303).
+
+        The orchestrator starts a script as ``python <script>``, so the row can name it; under pytest there is no
+        such script, and the row goes without it. The row is written all the same if this fails.
+        """
+        try:
+            return entry_script(Path(cast("str", self.settings.project_root)))
+        except Exception as e:
+            self.logger.debug(f"Could not name the entry script for the runs aggregate: {e}")
+            return None
 
     @property
     def http_session(self) -> Any:  # requests.Session
@@ -723,23 +736,11 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     encoding="utf-8",
                 )
 
-                # Update global aggregated metrics (project_root is validator-backfilled, never None)
-                metrics_dir = Path(cast("str", self.settings.project_root)) / "data" / "metrics"
-                metrics_dir.mkdir(parents=True, exist_ok=True)
-                agg_path = metrics_dir / "etl_runs_latest.json"
-                try:
-                    existing = json.loads(agg_path.read_text(encoding="utf-8")) if agg_path.exists() else {}
-                except Exception:
-                    existing = {}
-                if not isinstance(existing, dict):
-                    existing = {}
-                runs = existing.get("runs") or {}
-                if not isinstance(runs, dict):
-                    runs = {}
-                runs[self.name] = run_summary | {"last_updated": utc_now().isoformat(timespec="seconds")}
-                existing["generated_at"] = utc_now().isoformat(timespec="seconds")
-                existing["runs"] = runs
-                agg_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+                # Update global aggregated metrics (project_root is validator-backfilled, never None). One writer at
+                # a time under a lock, and the dead rows dropped (T-300, T-303); the row names its script.
+                root = Path(cast("str", self.settings.project_root))
+                record_run(root, self.name, run_summary, self._entry_script())
+                metrics_dir = root / "data" / "metrics"
 
                 # Story 1.1: Save per-ETL metrics in data/metrics/{etl_name}/ pattern
                 etl_metrics_dir = metrics_dir / self.name

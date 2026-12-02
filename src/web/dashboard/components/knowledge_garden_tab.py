@@ -15,6 +15,7 @@ from dash import Input, Output, State, dcc, html
 from src.repositories import BaseRepository, CacheEntry
 from src.services.data_loader import (
     KNOWLEDGE_SOURCES_CONFIG,
+    SORTABLE_DATE_FIELDS,
     get_sortable_date,
     parse_date,
 )
@@ -267,23 +268,7 @@ def format_article_date(article):
 # assets/js/kg_state.js can badge items newer than the previous visit
 # (same UX as the Videos tab, spec 04 F5). Field order mirrors
 # get_sortable_date so sort order and badges always agree.
-_KG_DATE_FIELDS = (
-    "published_at",
-    "published",
-    "published_date",
-    "publication_date",
-    "created_at",
-    "created_utc",
-    "updated_at",
-    "updated",
-    "time",
-    "pubDate",
-    "release_date",
-    "fetched_at",
-    "extracted_at",
-    "first_seen",
-    "date",
-)
+_KG_DATE_FIELDS = SORTABLE_DATE_FIELDS  # one list, so the badge and the sort cannot drift apart (T-307)
 
 
 def _kg_date_iso(article: dict) -> str:

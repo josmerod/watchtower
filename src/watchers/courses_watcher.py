@@ -238,7 +238,7 @@ class CoursesWatcher(BaseWatcher):
             course: Event-ready course dict from ``assess_new_courses``.
             seq: 1-based position of this course among the run's events.
         """
-        timestamp = datetime.now()
+        timestamp = datetime.now(UTC)
         event_id = f"{timestamp.strftime('%Y%m%d%H%M%S')}_new_matching_course_{seq:03d}"
         event = {
             "id": event_id,

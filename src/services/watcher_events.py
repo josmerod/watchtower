@@ -7,15 +7,15 @@ This module scans those files for the last ``window_hours`` (24 by default),
 groups them by ``(watcher, event_type)`` and produces a small summary object
 the Notifications tab renders as its "Últimas 24h" resumen.
 
-Timestamps in filenames are naive local time (that is how watchers stamp them),
-so all window math here is naive-local too.
+Timestamps in filenames are UTC, with its offset: that is how watchers stamp them since T-334 (before, the
+local clock of the machine, naive), so all window math here is UTC too. A ``now`` given naive is read as UTC.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +46,7 @@ class EventGroup:
         event_type: Event type as recorded in the file (filename remainder as
             fallback when the payload was unreadable).
         count: Number of events in the window for this bucket.
-        latest: Naive-local timestamp of the newest event (from the filename).
+        latest: UTC timestamp of the newest event (from the filename).
         latest_relative: ``latest`` humanized relative to the scan's "now"
             (e.g. ``"hace 3 h"``), precomputed so the tab renders purely.
         message: Human message derived from the newest event's details.
@@ -86,13 +86,13 @@ def _timestamp_from_filename(filename: str) -> datetime | None:
         filename: Event filename such as ``20260827161225_freshness_initial_alert.json``.
 
     Returns:
-        Naive local datetime, or ``None`` when the prefix is missing/malformed.
+        Aware UTC datetime, or ``None`` when the prefix is missing/malformed.
     """
     prefix = filename.split("_", 1)[0]
     if len(prefix) != _TIMESTAMP_PREFIX_LEN or not prefix.isdigit():
         return None
     try:
-        return datetime.strptime(prefix, "%Y%m%d%H%M%S")
+        return datetime.strptime(prefix, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
     except ValueError:  # well-formed digits, impossible date (e.g. month 13)
         return None
 
@@ -204,15 +204,16 @@ def build_daily_summary(
         events_root: Root holding ``<watcher>/events/`` trees (defaults to
             the project's ``data/watchers/``; a missing dir yields an empty
             summary, e.g. on a first deploy before any watcher ran).
-        now: Reference "current" time for the window (defaults to local
-            now; naive local time, matching how watchers stamp filenames).
+        now: Reference "current" time for the window (defaults to the UTC
+            clock; a naive value is read as UTC, matching how watchers stamp filenames).
         window_hours: Size of the look-back window in hours.
 
     Returns:
         The summary with groups (newest first), per-watcher breakdown and
         total event count.
     """
-    moment = now if now is not None else datetime.now()
+    moment = datetime.now(UTC) if now is None else now
+    moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
     cutoff = moment - timedelta(hours=window_hours)
     root = events_root if events_root is not None else Path(get_project_root()) / "data" / "watchers"
 

@@ -136,3 +136,107 @@ class TestSaveAndRun:
         monkeypatch.setattr(livebench_etl, "fetch_livebench_data", lambda max_retries=3: None)
         run()
         assert json.loads(sentinel.read_text(encoding="utf-8"))["models_count"] == 42
+
+    def test_run_writes_one_copy_per_release(self, tmp_path, monkeypatch):
+        """T-306: a copy named after the release, written once; the latest file follows every run."""
+        from src.etl.benchmarks import livebench_etl
+
+        monkeypatch.setattr(livebench_etl, "get_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(livebench_etl, "fetch_livebench_data", lambda max_retries=3: dict(FIXTURE_PAYLOAD))
+        run()
+        copy = tmp_path / "livebench_2026-06-25.json"
+        assert copy.exists() and json.loads(copy.read_text(encoding="utf-8"))["release"] == "2026-06-25"
+        first = copy.stat().st_mtime_ns
+        run()
+        assert copy.stat().st_mtime_ns == first  # not rewritten
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["livebench_2026-06-25.json", "livebench_latest.json"]
+
+    def test_run_without_a_release_keeps_a_timestamped_copy(self, tmp_path, monkeypatch):
+        """A run whose release the page did not say still leaves a copy, under the name the snapshot retention prunes."""
+        from src.etl.benchmarks import livebench_etl
+        from src.utils.snapshot_retention import parse_snapshot_filename
+
+        monkeypatch.setattr(livebench_etl, "get_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(livebench_etl, "fetch_livebench_data", lambda max_retries=3: {"release": None, "rows": FIXTURE_ROWS})
+        run()
+        names = sorted(p.name for p in tmp_path.iterdir())
+        assert "livebench_latest.json" in names
+        stamped = next(name for name in names if name != "livebench_latest.json")
+        assert stamped.startswith("livebench_20") and parse_snapshot_filename(stamped) is not None
+
+
+class TestRelease:
+    """Where the release comes from (T-306)."""
+
+    def test_the_page_text_is_read_under_the_word_release(self):
+        from src.etl.benchmarks.livebench_etl import EXTRACT_JS
+
+        assert r"/RELEASE\s+(\d{4}-\d{2}-\d{2})/i" in EXTRACT_JS
+        assert "Showing LiveBench" not in EXTRACT_JS  # what the page stopped printing
+
+    def test_the_data_folder_names_the_release(self):
+        from src.etl.benchmarks.livebench_etl import release_from_url
+
+        assert release_from_url("https://livebench.ai/data/20261106/table.csv?v=1796176237") == "2026-11-06"
+        assert release_from_url("https://livebench.ai/data/20261106/cost.csv") == "2026-11-06"
+        assert release_from_url("https://livebench.ai/data/table_2025-04-02.csv") is None
+        assert release_from_url("") is None and release_from_url(None) is None
+
+    def test_a_run_without_the_header_takes_the_release_from_the_data_url(self, monkeypatch):
+        """The page said no release in its text: the data folder of the CSV it loaded names it."""
+        import sys
+
+        from src.etl.benchmarks import livebench_etl
+
+        class Response:
+            def __init__(self, url, body=""):
+                self.url, self._body = url, body
+
+            def text(self):
+                return self._body
+
+        class Page:
+            handler = None
+
+            def on(self, _event, handler):
+                Page.handler = handler
+
+            def goto(self, *_args, **_kwargs):
+                Page.handler(Response("https://livebench.ai/data/20261106/table.csv", "model,overall\na,1"))
+
+            def evaluate(self, _js):
+                return {"release": None, "rows": FIXTURE_ROWS}
+
+        class Context:
+            def new_page(self):
+                return Page()
+
+            def close(self):
+                pass
+
+        class Browser:
+            def new_context(self, **_kwargs):
+                return Context()
+
+            def close(self):
+                pass
+
+        class Playwright:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            class chromium:
+                @staticmethod
+                def connect_over_cdp(_endpoint):
+                    return Browser()
+
+        fake_module = type(sys)("playwright.sync_api")
+        fake_module.sync_playwright = Playwright
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_module)
+
+        payload = livebench_etl.scrape_leaderboard()
+        assert payload["release"] == "2026-11-06"
+        assert payload["raw_csv"].startswith("model,")

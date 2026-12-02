@@ -531,6 +531,28 @@ def test_sorting_leaves_the_input_alone() -> None:
     assert all(left is right for left, right in zip(ordered, [BY_LETTER[key] for key in "JABHCDGEFI"], strict=True))
 
 
+def test_a_call_the_portal_dates_in_no_way_says_when_it_was_first_seen() -> None:
+    """València's «en tramitación» list publishes no date: the ETL dates the record by the day it first saw it (T-307).
+
+    Until T-307 such calls could not be ordered and their cell said «Sin fecha de plazo» alone.
+    """
+    older = _r("Vista en noviembre", status="En tramitación", first_seen_date="2026-11-20")
+    newer = _r("Vista ayer", status="En tramitación", first_seen_date="2026-12-01")
+    registered = _r("Con registro", status="En tramitación", registered_date="2026-10-01")
+    without = _r("Sin nada", status="En tramitación")
+    records = [older, without, registered, newer]
+
+    ordered = tab.sort_records(records)
+
+    assert [record["title"] for record in ordered] == ["Vista ayer", "Vista en noviembre", "Con registro", "Sin nada"]  # the most recently seen first, the ones without a day last
+    assert [_cells(row)[3] for row in _rows(tab.build_aids_table(ordered, today=TODAY))] == [
+        "Sin fecha de plazoVista por primera vez el 01/12/2026",
+        "Sin fecha de plazoVista por primera vez el 20/11/2026",
+        "Sin fecha de plazoRegistro 01/10/2026",
+        "Sin fecha de plazo",
+    ]
+
+
 def test_the_amounts_are_written_the_spanish_way() -> None:
     assert tab.format_amount(2400.76) == "2.400,76 €"
     assert tab.format_amount(200000) == "200.000 €"

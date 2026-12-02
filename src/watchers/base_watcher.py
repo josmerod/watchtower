@@ -3,6 +3,10 @@
 This module provides the `BaseWatcher` abstract base class, which defines
 the common interface and core functionality for all watcher implementations.
 Watchers periodically check web pages for changes in specific values or content.
+
+One clock: every mark a watcher writes, in its state and in its events, is UTC with its offset, and its
+event files are named by that time. Until 2026-12-02 three of them read the local clock, naive, next to the
+aware ones of the constructors, and in a CET container the state mixed two clocks (T-334).
 """
 
 from __future__ import annotations
@@ -119,7 +123,7 @@ class BaseWatcher(ABC):
         return {
             "last_check": None,
             "last_value": None,
-            "first_seen": datetime.now().isoformat(),
+            "first_seen": datetime.now(UTC).isoformat(),
         }
 
     def _save_state(self, state: dict[str, Any]) -> None:
@@ -152,7 +156,7 @@ class BaseWatcher(ABC):
         Returns:
             Dictionary containing the recorded event
         """
-        timestamp = datetime.now()
+        timestamp = datetime.now(UTC)
         event_id = f"{timestamp.strftime('%Y%m%d%H%M%S')}_{event_type}"
 
         event = {
@@ -261,8 +265,7 @@ class BaseWatcher(ABC):
             # Extract the value
             current_value = self.extract_value(html_content)
 
-            # Get current time
-            now = datetime.now().isoformat()
+            now = datetime.now(UTC).isoformat()
 
             # Initialize state if first run
             if self.previous_state["last_value"] is None:

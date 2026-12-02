@@ -10,6 +10,7 @@ or the checkout's ``data/``.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -66,6 +67,8 @@ class _Response:
     def __init__(self, text: str, status: int = 200) -> None:
         self.text = text
         self.status = status
+        self.status_code = status  # what the watcher reads (T-336)
+        self.headers: dict[str, str] = {}
 
     def raise_for_status(self) -> None:
         if self.status >= 400:
@@ -78,6 +81,10 @@ class _Session:
     def __init__(self, *answers: Any) -> None:
         self.answers: list[Any] = list(answers)
         self.requests = 0
+        self.headers: dict[str, str] = {}  # what the watcher sets on the session it is handed (T-336)
+
+    def mount(self, prefix: str, adapter: Any) -> None:
+        """The watcher replaces the retrying adapter of the shared session."""
 
     def get(self, url: str, timeout: int | None = None) -> _Response:
         self.requests += 1
@@ -116,7 +123,7 @@ def _seed(folder: Path, papers: list[dict[str, Any]]) -> None:
 def _build(folder: Path, monkeypatch: pytest.MonkeyPatch, *answers: Any) -> tuple[ArxivWatcher, _Session]:
     """An ArxivWatcher rooted at the temporary directory, with the stub session and no waiting."""
     session = _Session(*answers)
-    monkeypatch.setattr(arxiv_watcher, "time", SimpleNamespace(sleep=lambda seconds: None))
+    monkeypatch.setattr(arxiv_watcher, "time", SimpleNamespace(sleep=lambda seconds: None, monotonic=time.monotonic))
     with (
         patch.object(base_watcher, "get_project_root", return_value=folder.parents[2]),
         patch.object(base_watcher, "ensure_directories"),

@@ -67,6 +67,9 @@ ETL_SCRIPTS = [
     "src/etl/goldigging/goldigging_coursera_courses.py",
     "src/etl/goldigging/goldigging_pluralsight_courses.py",
     # YouTube by group, one process each (T-174); the single-process script stays the library and the manual path, unlisted.
+    # aa-dev is in two groups, one per shard of its channels (T-327): it alone took as long as the other four main themes
+    # together, and with five workers the groups no longer take the pool from the rest of the cycle.
+    "src/etl/goldigging/goldigging_youtube_main_0.py",
     "src/etl/goldigging/goldigging_youtube_main_1.py",
     "src/etl/goldigging/goldigging_youtube_main_2.py",
     "src/etl/goldigging/goldigging_youtube_daily_1.py",
@@ -223,6 +226,7 @@ def run_script(script_path):
             # many channels) can legitimately exceed 30m solo — give them room.
             slow_etls = {
                 "reddit_unified_etl.py",
+                "goldigging_youtube_main_0.py",
                 "goldigging_youtube_main_1.py",
                 "goldigging_youtube_main_2.py",
                 "goldigging_youtube_daily_1.py",
@@ -374,7 +378,7 @@ def run_backup(log_path: Path | None = None) -> bool | None:
 
 def main():
     parser = argparse.ArgumentParser(description="Run ETL scripts using a thread pool.")
-    parser.add_argument("--workers", type=int, default=4, help="Maximum number of concurrent ETL processes to run.")
+    parser.add_argument("--workers", type=int, default=5, help="Maximum number of concurrent ETL processes to run.")
     parser.add_argument("--exclude", action="append", default=[], help="ETL script name to skip (repeatable). Matches basename or full path substring.")
     args = parser.parse_args()
 

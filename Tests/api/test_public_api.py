@@ -502,6 +502,18 @@ def test_spanish_aid_records_filters(data_dir: Path):
         assert client.get("/api/v1/spanish-aid/records", params=params).status_code == 422, params
 
 
+def test_spanish_aid_records_order_a_call_the_portal_dates_in_no_way_by_the_day_it_was_first_seen(data_dir: Path):
+    """València's «en tramitación» calls carry no date of the portal: ``first_seen_date`` orders them, under every dated record (T-307)."""
+    older = _aid("Vista en noviembre", territory="valencia", published=None, first_seen_date="2026-11-19", status="En tramitación")
+    newer = _aid("Vista ayer", territory="valencia", published=None, first_seen_date="2026-12-01", status="En tramitación")
+    state = _aid("Justicia", published="2026-11-30")
+    _write(data_dir, f"{AID_DIR}/spanish_public_aid_valencia_latest.json", _envelope(older, newer))
+    _write(data_dir, f"{AID_DIR}/bdns_convocatorias_latest.json", _envelope(state))
+
+    assert _titles() == ["Vista ayer", "Justicia", "Vista en noviembre"]  # by the day alone, like every other record
+    assert _titles(source="valencia") == ["Vista ayer", "Vista en noviembre"]
+
+
 def test_spanish_aid_records_limit(data_dir: Path):
     _write_aid_files(data_dir)
 

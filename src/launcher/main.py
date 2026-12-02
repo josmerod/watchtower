@@ -47,9 +47,10 @@ from src.launcher.health_monitor import HealthMonitor
 
 ORCHESTRATOR = "run_all_etl_orchestrator"  # the root script that holds ETL_SCRIPTS
 # The cadence of the container: deployment/etl_scheduler.py defaults to 7200 s
-# and run_all_etl.sh passes --workers 4. The dashboard script listens on 7780.
+# and run_all_etl.sh passes --workers 5 (T-327: with four, the YouTube groups took the whole pool on the day the
+# daily themes are due). The dashboard script listens on 7780.
 DEFAULT_ETL_INTERVAL = 7200
-DEFAULT_ETL_WORKERS = 4
+DEFAULT_ETL_WORKERS = 5
 DEFAULT_DASHBOARD_PORT = 7780
 
 

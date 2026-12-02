@@ -21,7 +21,7 @@ Output:
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -204,7 +204,7 @@ def load_courses_context(data_root: Path | None = None, now: datetime | None = N
             total += 1
             stamp = event_file.name.split("_", 1)[0]
             try:
-                event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").timestamp()
+                event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)
             except ValueError:
                 continue
             if event_time >= now.timestamp() - LOOKBACK_DAYS * 86400:

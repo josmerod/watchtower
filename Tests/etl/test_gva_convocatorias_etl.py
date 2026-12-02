@@ -17,8 +17,8 @@ import src.api.public as public_api
 from src.api.main import app
 from src.config.settings import get_settings
 from src.etl.spanish_public_aid import _portal_base
-from src.etl.spanish_public_aid._portal_base import PortalRefusedError, PortalUnavailableError
-from src.etl.spanish_public_aid.gva_convocatorias_etl import GVA_MAX_DETAILS, GVA_MAX_PAGES, GVA_SOURCE_NAME, GvaConvocatoriasETL, fetch_gva_calls, gva_organ_ids, main, run_gva_calls
+from src.etl.spanish_public_aid._portal_base import PortalRefusedError, PortalUnavailableError, run_portal
+from src.etl.spanish_public_aid.gva_convocatorias_etl import GVA_MAX_DETAILS, GVA_MAX_PAGES, GVA_SOURCE_NAME, GvaConvocatoriasETL, fetch_gva_calls, gva_organ_ids, main
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
 from src.web.dashboard.components import spanish_public_aid_tab as tab
 
@@ -276,42 +276,50 @@ class TestRun:
 
     def test_a_refusal_fails_the_run_and_writes_nothing(self, etl):
         with patch.object(etl, "get_json", side_effect=PortalRefusedError("HTTP 403")) as get_json:
-            assert run_gva_calls(etl) == 1
+            assert run_portal(etl) == 1
         assert get_json.call_count == 1  # a 4xx is never retried
         assert not etl.latest_file.exists()
 
     def test_an_unreachable_bdns_fails_the_run(self, etl):
         with patch.object(etl, "get_json", side_effect=PortalUnavailableError("unreachable after 2 attempts")):
-            assert run_gva_calls(etl) == 1
+            assert run_portal(etl) == 1
         assert not etl.latest_file.exists()
 
-    def test_an_empty_answer_keeps_the_previous_file_and_fails_the_run(self, etl, tree, page, detail):
+    def test_an_empty_answer_keeps_the_previous_file_and_fails_at_the_third_in_a_row(self, etl, tree, page, detail):
+        """T-308: one convention for the eight portals. An empty run exits 0 and keeps the previous file; the streak
+        rule of BaseETL (T-214) fails the third in a row. Until 2026-12-02 this portal failed at once."""
         with _bdns(etl, tree, page, detail):
-            assert run_gva_calls(etl) == 0
+            assert run_portal(etl) == 0
         before = etl.latest_file.read_text(encoding="utf-8")
         empty = {**page, "content": [], "numberOfElements": 0, "empty": True, "last": True}
+        for streak in (1, 2):
+            with _bdns(etl, tree, empty, None), patch.object(etl.logger, "error") as error, patch.object(etl.logger, "warning") as warning:
+                assert run_portal(etl) == 0
+            assert etl.latest_file.read_text(encoding="utf-8") == before
+            assert error.call_count == 0  # a warning names the streak; an error comes with the failure
+            assert any(f"loaded no records ({streak} of 3 runs in a row" in str(call.args[0]) for call in warning.call_args_list)
         with _bdns(etl, tree, empty, None) as get_json, patch.object(etl.logger, "error") as error:
-            assert run_gva_calls(etl) == 1  # a run that reads nothing is a failure, never a silent success
+            assert run_portal(etl) == 1
         assert sum(1 for url, _ in _requests(get_json) if "busqueda" in url) == 1
         assert etl.latest_file.read_text(encoding="utf-8") == before
-        assert error.call_count == 1
-        assert "no records" in error.call_args.args[0] and "kept" in error.call_args.args[0]
+        assert "loaded no records for 3 runs in a row" in " ".join(str(arg) for arg in error.call_args_list[-1].args)
 
-    def test_an_open_circuit_breaker_fails_the_run(self, etl, tree, page, detail):
-        """``BaseETL.run()`` returns from an open breaker without raising; the script still says it read nothing."""
+    def test_an_open_circuit_breaker_skips_the_run(self, etl, tree, page, detail):
+        """``BaseETL.run()`` returns from an open breaker without raising, as in every ETL: exit 0, BDNS not asked, file kept."""
         with _bdns(etl, tree, page, detail):
-            assert run_gva_calls(etl) == 0
+            assert run_portal(etl) == 0
         before = etl.latest_file.read_text(encoding="utf-8")
         etl.circuit_breaker.state.is_open = True
         etl.circuit_breaker.state.recovery_time = datetime.utcnow() + timedelta(minutes=30)  # naive UTC, as the breaker stores it
-        with _bdns(etl, tree, page, detail) as get_json, patch.object(etl.logger, "error") as error:
-            assert run_gva_calls(etl) == 1
+        with _bdns(etl, tree, page, detail) as get_json:
+            assert run_portal(etl) == 0
         assert get_json.call_count == 0  # BDNS is not asked while the breaker is open
         assert etl.latest_file.read_text(encoding="utf-8") == before
-        assert "circuit breaker" in error.call_args.args[0]
 
-    def test_the_script_entry_point_exits_non_zero_when_nothing_was_read(self):
+    def test_the_script_entry_point_follows_the_convention(self):
         with patch.object(GvaConvocatoriasETL, "extract", return_value=[]):
+            assert main() == 0  # read, nothing brought: the streak rule says when that fails
+        with patch.object(GvaConvocatoriasETL, "extract", side_effect=PortalRefusedError("HTTP 403")):
             assert main() == 1
 
 
@@ -321,7 +329,7 @@ class TestConsumers:
     @pytest.fixture()
     def written(self, etl, tree, page, detail) -> GvaConvocatoriasETL:
         with _bdns(etl, tree, page, detail), _on("2026-12-01"):
-            assert run_gva_calls(etl) == 0
+            assert run_portal(etl) == 0
         return etl
 
     def test_the_tab_lists_the_calls_under_their_territory_and_source(self, written, monkeypatch):

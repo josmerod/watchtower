@@ -8,7 +8,7 @@ import json
 import os
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -215,6 +215,73 @@ class TestPipeline:
         metrics = etl.run()
         assert metrics.records_loaded == 1
         assert etl.latest_file.exists()
+
+
+class _Frozen(datetime):
+    """A clock stopped on 2026-12-02 09:30 UTC."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 2, 9, 30, tzinfo=UTC)
+
+
+class TestFirstSeen:
+    """A record the portal dates in no way is dated by the day the ETL first saw it (T-307)."""
+
+    TODAY = date(2026, 12, 2)
+
+    @pytest.fixture(autouse=True)
+    def _frozen_clock(self, monkeypatch):
+        monkeypatch.setattr(_portal_base, "datetime", _Frozen)
+
+    def test_only_the_undated_records_are_stamped(self):
+        undated = PortalAidModel.model_validate(_call("u"))
+        known = PortalAidModel.model_validate(_call("k"))
+        dated = PortalAidModel.model_validate(_call("d", deadline="2027-01-01"))
+        grant = PortalAidModel.model_validate(_grant("g", "2026-11-01"))
+        first_time = _portal_base.stamp_first_seen([undated, known, dated, grant], {"k": date(2026, 11, 20)}, self.TODAY)
+        assert first_time == 1
+        assert undated.first_seen_date == self.TODAY
+        assert known.first_seen_date == date(2026, 11, 20)  # the day the previous file already had
+        assert dated.first_seen_date is None and grant.first_seen_date is None
+
+    def test_the_written_file_carries_the_day_and_the_next_run_keeps_it(self):
+        etl = FakePortal()
+        etl.load(etl.transform([_call("old")]))
+        written = json.loads(etl.latest_file.read_text(encoding="utf-8"))["items"]
+        assert [item["first_seen_date"] for item in written] == ["2026-12-02"]
+        assert {m.id: m.first_seen_date for m in etl.transform([_call("old")])} == {"old": self.TODAY}
+
+    def test_a_day_later_the_old_record_keeps_its_day_and_the_new_one_gets_today(self, monkeypatch):
+        etl = FakePortal()
+        etl.load(etl.transform([_call("old")]))  # with the frozen clock: first seen on 2026-12-02
+
+        class Later(_Frozen):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 5, 9, 30, tzinfo=UTC)
+
+        monkeypatch.setattr(_portal_base, "datetime", Later)
+        by_id = {m.id: m.first_seen_date for m in etl.transform([_call("old"), _call("new")])}
+        assert by_id == {"old": date(2026, 12, 2), "new": date(2026, 12, 5)}
+
+    def test_an_unreadable_previous_file_dates_every_record_today(self):
+        etl = FakePortal()
+        etl.latest_file.write_text("{not json", encoding="utf-8")
+        assert etl._previous_first_seen() == {}
+        assert [m.first_seen_date for m in etl.transform([_call("u")])] == [self.TODAY]
+
+    def test_previous_first_seen_reads_the_items_and_ignores_the_rest(self):
+        etl = FakePortal()
+        items = [{"id": "a", "first_seen_date": "2026-11-20"}, {"id": "b", "first_seen_date": None}, {"id": "c"}, "junk", {"first_seen_date": "2026-11-21"}]
+        etl.latest_file.write_text(json.dumps({"metadata": {}, "items": items}), encoding="utf-8")
+        assert etl._previous_first_seen() == {"a": date(2026, 11, 20)}
+
+    def test_the_file_orders_the_undated_records_newest_seen_first(self):
+        older = PortalAidModel.model_validate(_call("older"))
+        newer = PortalAidModel.model_validate(_call("newer"))
+        _portal_base.stamp_first_seen([older, newer], {"older": date(2026, 11, 20)}, self.TODAY)
+        assert [m.id for m in sort_aids([older, newer])] == ["newer", "older"]
 
     def test_each_portal_has_its_own_circuit_breaker(self):
         etl = FakePortal()
@@ -459,6 +526,14 @@ class TestPortalAidModel:
         assert call.reference_date == date(2027, 1, 1)
         call.deadline_date = None
         assert call.reference_date == date(2026, 10, 1)
+
+    def test_reference_date_falls_back_to_the_day_first_seen(self):
+        call = self._model(id="c", kind="convocatoria", territory="espana", title="t", source_name="s", first_seen_date="2026-11-20")
+        assert call.reference_date == date(2026, 11, 20)
+        call.registered_date = date(2026, 11, 25)
+        assert call.reference_date == date(2026, 11, 25)
+        call.registered_date = None
+        assert call.published_date is None  # the day it was first seen never ages a record for the watcher
 
     def test_published_date_is_serialized_with_the_record(self):
         model = self._model(id="g", kind="concesion", territory="valencia", title="t", source_name="s", concession_date="2026-11-01")
