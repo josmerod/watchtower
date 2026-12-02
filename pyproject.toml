@@ -50,6 +50,9 @@ dependencies = [
     # System monitoring
     "psutil>=7.2.2",
     "watchdog>=6.0.0",
+    # The ETL run records are written by four workers at once: the lock serializes them (src/utils/etl_runs.py).
+    # Declared since the rehearsal of the 2026-12-02: it only arrived with pre-commit, and the image has no dev group.
+    "filelock>=3.12",
     # Additional dependencies for enhanced functionality
     "tenacity>=9.1.2",
     "certifi>=2025.1.31",
