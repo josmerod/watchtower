@@ -177,6 +177,7 @@ Get-Content -Wait -Tail 50 logs\launcher.log
 | `WATCHTOWER_DASHBOARD_PORT` | 7780 | Dashboard port |
 | `WATCHTOWER_LOG_LEVEL` | INFO | Logging level (DEBUG/INFO/WARNING/ERROR) |
 | `WATCHTOWER_HOT_RELOAD` | false | Watch `src/` and log changes (development mode only; `dev` sets it to `true`) |
+| `WATCHTOWER_NETWORK_CHECK` | false | Turn on the health monitor's network probe, which resolves a name and fetches a URL from a third party every 30 seconds; off by default, and not probing is not a failure |
 
 ### Custom Configuration
 

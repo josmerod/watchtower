@@ -633,3 +633,37 @@ def test_a_mode_without_a_dashboard_has_nothing_to_check_there(fake_root: Path, 
     assert without.is_system_healthy(record) is True
     assert "Dashboard" in with_dashboard.get_health_summary()["message"]
     assert without.get_health_summary()["status"] == "healthy"
+
+
+def test_the_network_is_probed_only_when_asked(fake_root: Path, monkeypatch: pytest.MonkeyPatch):
+    """The health monitor asks nothing outside the machine unless ``WATCHTOWER_NETWORK_CHECK`` is true.
+
+    Until T-319 every launcher resolved a name and fetched a URL from a third party every 30 seconds,
+    on the machine of whoever was developing. Not probing is not a failure.
+    """
+    asked: list[str] = []
+
+    def resolve(name: str) -> str:
+        asked.append(f"resolve {name}")
+        return "resolved"
+
+    def fetch(url: str, timeout: int) -> SimpleNamespace:
+        asked.append(f"fetch {url}")
+        return SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr(health_monitor, "socket", SimpleNamespace(gethostbyname=resolve))
+    monkeypatch.setattr(health_monitor, "requests", SimpleNamespace(get=fetch))
+
+    assert run(health_monitor.HealthMonitor({"dashboard_port": 7780}).check_network_connectivity()) is True
+    assert run(health_monitor.HealthMonitor({"dashboard_port": 7780, "network_check": False}).check_network_connectivity()) is True
+    assert asked == []
+
+    probing = health_monitor.HealthMonitor({"dashboard_port": 7780, "network_check": True})
+    assert run(probing.check_network_connectivity()) is True
+    assert asked == ["resolve google.com", "fetch https://httpbin.org/get"]
+
+    # The launcher reads the variable the same way as its others: off unless it says "true".
+    monkeypatch.delenv("WATCHTOWER_NETWORK_CHECK", raising=False)
+    assert launcher.WatchtowerLauncher(launcher.ExecutionMode.DEVELOPMENT).config["network_check"] is False
+    monkeypatch.setenv("WATCHTOWER_NETWORK_CHECK", "true")
+    assert launcher.WatchtowerLauncher(launcher.ExecutionMode.DEVELOPMENT).config["network_check"] is True
