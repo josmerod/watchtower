@@ -144,7 +144,10 @@ a:not(.btn):focus {
 }
 
 .btn-primary:hover,
-.dashboard-hero .btn-primary:hover {
+.btn-primary:focus,
+.dashboard-hero .btn-primary:hover,
+.dashboard-hero .btn-primary:focus {
+    color: var(--wt-accent-contrast) !important;
     background: #ddd6fe !important;
     border-color: #ddd6fe !important;
 }
@@ -697,79 +700,25 @@ select:focus,
         transition-duration: 0.01ms !important;
     }
 }
-/* Final readability guardrails against legacy !important rules. */
-html body,
-html body:not(.table):not(.alert):not(.card):not(.nav-tabs) {
-    background-color: #0f172a !important;
-    color: #f8fafc !important;
+/* Readability guardrails. Until T-253 style.css painted every element the page colour from two blanket rules, and
+   every rule here carried the chain that made it more specific than them, `html body .x:not(.table):not(.alert)
+   :not(.card):not(.nav-tabs)`. The blanket rules are gone, and with them the chain. The page colour and the text
+   colour the first of those rules set on body are the ones of the page rule at the top of this sheet, which wins
+   anyway; the rule of a link in a cell and the reset of the content of a cell answered rules of style.css that are
+   gone too (a link in a cell now takes the rule of every link above). */
+
+/* A Plotly graph stacks three layer svgs: the plot, the labels and the legend, and the hover layer. A background on
+   the two upper ones covers the plot and every graph of the dashboard was an empty rectangle (T-227), while style.css
+   painted them. The paper keeps its fill through its own `.bg` rule of style.css. */
+.js-plotly-plot .plotly .main-svg {
+    background-color: transparent;
 }
 
-html body .Select-menu-outer,
-html body .Select-menu,
-html body .VirtualizedSelectOption,
-html body .Select-option,
-html body .Select-noresults {
-    background-color: #ffffff !important;
-    color: #0f172a !important;
-}
-
-/* Primary buttons keep the accent they were given. The blanket backgrounds
-   paint every element dark and left the dark text of .btn-primary on it:
-   "Open API" in the header read dark on dark. As specific as the blanket
-   rule above, plus the class. */
-html body .btn-primary:not(.table):not(.alert):not(.card):not(.nav-tabs) {
-    color: var(--wt-accent-contrast) !important;
-    background: #c4b5fd !important;
-    border-color: #c4b5fd !important;
-}
-
-html body .btn-primary:not(.table):not(.alert):not(.card):not(.nav-tabs):hover,
-html body .btn-primary:not(.table):not(.alert):not(.card):not(.nav-tabs):focus {
-    color: var(--wt-accent-contrast) !important;
-    background: #ddd6fe !important;
-    border-color: #ddd6fe !important;
-}
-
-/* A Plotly graph stacks three layer svgs: the plot, the labels and the legend,
-   and the hover layer. The legacy sheet paints every `.main-svg` one flat
-   colour, so the two upper layers covered the plot and every graph of the
-   dashboard was an empty rectangle (the Tech Radar card). The paper keeps the
-   legacy fill through its own `.bg` rule. As specific as the blanket rule
-   above, plus the two classes. */
-html body .js-plotly-plot .plotly .main-svg:not(.table):not(.alert):not(.card):not(.nav-tabs) {
-    background-color: transparent !important;
-}
-
-/* A cell's content does not paint over its row. The blanket rule of style.css
-   paints every element the page colour, a cell's content included, so in a
-   striped table the wrappers that title_cell and text_cell put in a cell, and
-   the links, covered the stripe and the hover of their row with a dark block
-   inside a lighter frame: it read as a box behind the title. More specific
-   than that rule and than the .btn-primary rules above; an element with a
-   background of its own (bg-*, .btn, card, alert) keeps it. */
-html body .table td :is(div, span, a, small, p, code):not([class*="bg-"]):not(.btn):not(.card):not(.alert):not(.table) {
-    background-color: transparent !important;
-}
-
-/* A link in a cell stays readable under the pointer. `.table td a:hover` of
-   style.css turns its text dark for a purple pill that the blanket rule then
-   paints over, so the link vanished on hover in every table. More specific
-   than that rule: lighter text and an underline, as outside tables. */
-html body .table td a:not(.btn):hover,
-html body .table td a:not(.btn):focus {
-    color: #ddd6fe !important;
-    text-decoration: underline !important;
-    box-shadow: none !important;
-    transform: none !important;
-}
-
-/* An outline-primary button shows its fill under the pointer. `.btn-outline-primary:hover`
-   of style.css turns its text dark for a purple fill, and the blanket rule paints that fill
-   over: the button read as empty under the pointer, in the Cine tab (every start time), in
-   Valencia Events and in Shortcuts. The fill comes back from a rule more specific than the
-   blanket one, and the dark text of the legacy rule is readable on it. */
-html body .btn-outline-primary:not(.table):not(.alert):not(.card):not(.nav-tabs):hover,
-html body .btn-outline-primary:not(.table):not(.alert):not(.card):not(.nav-tabs):focus {
+/* An outline-primary button shows its fill under the pointer and on focus: every start time of the Cine tab, and the
+   buttons of Valencia Events and of Shortcuts. `.btn-outline-primary:hover` of style.css gives the same fill, and
+   the dark text of that rule reads on it. !important answers the hover rules of style.css, which carry it too. */
+.btn-outline-primary:hover,
+.btn-outline-primary:focus {
     background-color: #a37fff !important;
     border-color: #a37fff !important;
 }

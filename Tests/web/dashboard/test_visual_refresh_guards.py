@@ -1,9 +1,9 @@
 """Guards on `zz_visual_refresh.css`, the sheet that loads last.
 
-It carries the fixes for the blanket `!important` rules of the legacy sheets
-(`style.css`, `css/mobile_responsive.css`). Each test pins one of them: when
-the fix is dropped or loses the specificity it needs, the page breaks again
-with nothing failing elsewhere.
+It carries the fixes for the legacy sheets that force their rules
+(`css/mobile_responsive.css`, and `style.css` until its blanket rules went
+with T-253). Each test pins one of them: when the fix is dropped or loses the
+specificity it needs, the page breaks again with nothing failing elsewhere.
 """
 
 import hashlib
@@ -99,22 +99,26 @@ def test_the_shine_of_a_tab_under_the_pointer_stays_inside_the_bar():
         assert max(_specificity(s) for s, _ in block) > _specificity(selector), f"a tab link is made relative by nothing more specific than {selector}"
 
 
-def test_primary_buttons_outrank_the_blanket_background():
-    """The blanket rule paints every background dark with the chain's specificity.
+def test_primary_buttons_keep_their_accent_without_the_chain():
+    """Until T-253 the blanket rule of style.css painted every background dark with the chain's specificity, and the
+    rule that gave .btn-primary its light accent had to carry the same chain, or the dark text of the button was left
+    on a dark background.
 
-    A rule that gives .btn-primary its light accent has to carry the same
-    chain, or the dark text of the button is left on a dark background.
+    The blanket rule is gone. The rule keeps the accent by its own selector, at rest, under the pointer and on focus,
+    and no selector of the sheet carries the chain any more.
     """
-    blanket = [(s, d) for s, d in rules_matching(FINAL_SHEET, "html body") if "background-color" in d and BLANKET_CHAIN in s]
-    assert blanket, "the blanket background rule moved: re-check what the buttons have to outrank"
+    chained = rules_matching(FINAL_SHEET, BLANKET_CHAIN)
+    assert not chained, f"the blanket chain is back: {chained}"
 
-    keepers = [
-        (s, d) for s, d in rules_matching(FINAL_SHEET, ".btn-primary") if BLANKET_CHAIN in s and "color" in d and ("background" in d or "background-color" in d) and ":hover" not in s and ":focus" not in s
-    ]
-    assert keepers, "no rule gives .btn-primary a background and a text color with the blanket chain on its selector"
+    rest = [(s, d) for s, d in rules_matching(FINAL_SHEET, ".btn-primary") if ":hover" not in s and ":focus" not in s and "color" in d and "background" in d]
+    assert any(s == ".btn-primary" for s, _ in rest), "no rule gives .btn-primary a background and a text color by its own selector"
+    for _, declarations in rest:
+        assert declarations["color"] == "var(--wt-accent-contrast) !important" and declarations["background"] == "#c4b5fd !important", declarations
 
-    html, body = len(re.findall(r"(?<![\w-])html(?![\w-])", keepers[0][0])), len(re.findall(r"(?<![\w-])body(?![\w-])", keepers[0][0]))
-    assert html and body, "the rule does not start with `html body`: it is less specific than the blanket rule"
+    active = [(s, d) for s, d in rules_matching(FINAL_SHEET, ".btn-primary") if ":hover" in s or ":focus" in s]
+    assert any(":hover" in s for s, _ in active) and any(":focus" in s for s, _ in active), "the pointer and the keyboard focus get no rule of their own"
+    for _, declarations in active:
+        assert declarations["color"] == "var(--wt-accent-contrast) !important" and declarations["background"] == "#ddd6fe !important", declarations
 
 
 def test_main_bar_wraps_instead_of_scrolling():
@@ -162,62 +166,53 @@ def test_checkboxes_and_radios_keep_their_mark():
 
 
 def test_plotly_layers_do_not_cover_the_plot():
-    """The legacy sheet paints every Plotly layer svg with a background.
+    """A graph stacks three layer svgs: the plot, the labels and the legend, the hover layer.
 
-    A graph stacks three of them (the plot, the labels and the legend, the hover layer), so the two upper ones covered the plot and every graph of the dashboard was an empty rectangle.
-    The reset has to outrank the legacy rule and the blanket rule of this sheet, the more specific of the two.
+    style.css painted every one of them one flat colour, so the two upper ones covered the plot and every graph of the dashboard was an empty rectangle.
+    The rule is gone (T-253): nothing may paint a layer again, from either sheet.
     """
-    legacy = [(s, d) for s, d in rules_matching(LEGACY_SHEET, ".main-svg") if {"background", "background-color"} & set(d)]
-    assert legacy, "the legacy rule is gone: drop the reset and this test"
-
-    reset = [(s, d) for s, d in rules_matching(FINAL_SHEET, ".main-svg") if d.get("background-color") == "transparent !important"]
-    assert reset, "no rule of the final sheet makes the Plotly layer svgs transparent"
-    for selector, _ in reset:
-        assert len(CLASS_LEVEL.findall(selector)) > len(CLASS_LEVEL.findall(BLANKET_CHAIN)), selector
+    painting = [(sheet.name, s, d) for sheet in (LEGACY_SHEET, FINAL_SHEET) for s, d in rules_matching(sheet, ".main-svg") if {"background", "background-color"} & set(d)]
+    painting = [(name, s, d) for name, s, d in painting if not all("transparent" in value for key, value in d.items() if key.startswith("background"))]
+    assert not painting, f"a sheet paints the layer svgs of a graph again: {painting}"
 
 
-def test_cell_content_does_not_paint_over_its_row():
-    """The blanket rule of style.css paints every element the page colour, the content of a cell included.
+def test_nothing_paints_the_content_of_a_cell_over_its_row():
+    """`.table td a:hover` of style.css used to draw a purple pill behind a link, and until T-253 the blanket rule
+    painted every element of a cell the page colour besides: in a striped table that covered the stripe and the hover
+    of the row, a dark block inside a lighter frame, read as a box behind the title. The final sheet reset the content
+    of a cell to transparent to undo both.
 
-    The `.table td` rule above is made transparent, but it is four classes short of the blanket one. So in a striped
-    table the wrappers that title_cell and text_cell put in a cell, and the links, covered the stripe and the hover of
-    their row: a dark block inside a lighter frame, read as a box behind the title.
+    Both rules are gone with T-253, and so is the reset. Nothing may paint the content of a cell again: no rule of
+    either sheet gives a link in a table a background.
     """
-    legacy = [(s, d) for s, d in rules_matching(LEGACY_SHEET, BLANKET_CHAIN) if "background-color" in d]
-    assert legacy, "the blanket rule of the legacy sheet is gone: drop the reset and this test"
-
-    reset = [(s, d) for s, d in rules_matching(FINAL_SHEET, ".table td") if d.get("background-color") == "transparent !important" and ":hover" not in s and ":focus" not in s]
-    assert reset, "no rule of the final sheet makes the content of a cell transparent"
-    for selector, _ in reset:
-        assert len(CLASS_LEVEL.findall(selector)) > len(CLASS_LEVEL.findall(BLANKET_CHAIN)), selector
-        assert all(re.search(rf"(?<![\w-]){part}(?![\w-])", selector) for part in ("div", "span", "a")), "the wrappers of title_cell and text_cell, and the links, are not all covered"
-        assert '[class*="bg-"]' in selector and ".btn" in selector, "an element with a background of its own has to keep it"
+    pills = [(sheet.name, s, d) for sheet in (LEGACY_SHEET, FINAL_SHEET) for s, d in rules_matching(sheet, ".table td a") if {"background", "background-color"} & set(d)]
+    assert not pills, f"a sheet paints a link in a cell again: {pills}"
 
 
 def test_a_link_in_a_cell_stays_readable_under_the_pointer():
-    """`.table td a:hover` of style.css turns the text of a link dark, for a purple pill.
+    """`.table td a:hover` of style.css turned the text of a link dark, for a purple pill that the blanket rule then
+    painted over: a link of any table vanished on hover, dark text on the page colour.
 
-    The blanket rule paints that pill over, so a link of any table vanished on hover: dark text on the dark page
-    colour. The hover rule of the final sheet has to outrank the legacy one.
+    The rule is gone (T-253). A link in a cell takes the rule of every link, which keeps !important: style.css still
+    gives links their own colour with it (`a:hover`), and so does the rule of a cell that keeps the weight of the
+    link.
     """
-    legacy = [(s, d) for s, d in rules_matching(LEGACY_SHEET, ".table td a") if ":hover" in s and "color" in d]
-    assert legacy, "the hover rule of the legacy sheet is gone: drop the reset and this test"
+    legacy = [(s, d) for s, d in rules_matching(LEGACY_SHEET, "a:hover") if "color" in d]
+    assert legacy and all(d.get("color").endswith("!important") for _, d in legacy), "the legacy sheet changed: re-check what a link in a cell needs on hover"
 
-    links = rules_matching(FINAL_SHEET, ".table td a")
+    links = rules_matching(FINAL_SHEET, "a:not(.btn)")
     hover = [(s, d) for s, d in links if ":hover" in s]
-    assert hover, "no hover rule of the final sheet covers a link in a cell"
-    assert any(":focus" in s for s, _ in links), "the keyboard focus gets no rule of its own"
+    assert hover and any(":focus" in s for s, _ in links), "no rule of the final sheet covers a link on hover and on focus"
     for selector, declarations in hover:
         assert declarations.get("color") == "#ddd6fe !important" and declarations.get("text-decoration") == "underline !important", (selector, declarations)
-        assert len(CLASS_LEVEL.findall(selector)) > max(len(CLASS_LEVEL.findall(s)) for s, _ in legacy), selector
 
 
 def test_an_outline_button_shows_its_fill_under_the_pointer():
     """`.btn-outline-primary:hover` of style.css turns the text of the button dark, for a purple fill.
 
     The blanket rule paints that fill over, so the button read as empty under the pointer: every start time of the
-    Cine tab, and the buttons of Valencia Events and of Shortcuts. The fill has to come back from a rule more
-    specific than the blanket one; the dark text of the legacy rule is readable on it.
+    Cine tab, and the buttons of Valencia Events and of Shortcuts. The fill comes from a rule as specific as the
+    legacy one, which the final sheet outranks by loading last; the dark text of the legacy rule is readable on it.
     """
     legacy = [(s, d) for s, d in rules_matching(LEGACY_SHEET, ".btn-outline-primary") if ":hover" in s]
     assert legacy and all(d.get("color") == "#1E1E2E !important" for _, d in legacy), "the legacy sheet changed: re-check what an outline-primary button needs on hover"
@@ -226,7 +221,7 @@ def test_an_outline_button_shows_its_fill_under_the_pointer():
     assert filled, "no rule of the final sheet fills an outline-primary button on hover"
     assert any(":focus" in s for s, _ in rules_matching(FINAL_SHEET, ".btn-outline-primary")), "the keyboard focus gets no rule of its own"
     for selector, _ in filled:
-        assert len(CLASS_LEVEL.findall(selector)) > len(CLASS_LEVEL.findall(BLANKET_CHAIN)), selector
+        assert len(CLASS_LEVEL.findall(selector)) >= max(len(CLASS_LEVEL.findall(s)) for s, _ in legacy), selector
 
 
 # --- What the scripts insert ---
@@ -235,12 +230,11 @@ def test_an_outline_button_shows_its_fill_under_the_pointer():
 def test_the_new_pills_keep_their_fill():
     """The "NUEVO" pills (Knowledge Garden, Valencia Events, Videos) are inserted by a script, with their look as an inline style.
 
-    `*` and the blanket rule of style.css paint every element the page colour, `*` the text `#CDD6F4` too, and so does
-    the rule above that makes the content of a cell transparent. Each one is `!important`, and each one outranks a plain
-    inline style: the pill read as bare small text. An inline `!important` is the one declaration none of them outranks.
+    Until T-253 `*` and the blanket rule of style.css painted every element the page colour, `*` the text `#CDD6F4` too.
+    Each one was `!important`, and each one over a plain inline style: the pill read as bare small text. An inline
+    `!important` is the one declaration none of them outranks; it stays, so that the pill keeps its fill whatever a
+    sheet does to a cell.
     """
-    legacy = [(s, d) for s, d in rules_matching(LEGACY_SHEET, "*") if {"background-color", "color"} <= set(d)]
-    assert legacy, "the legacy rule is gone: drop the !important and this test"
 
     for script, pill_class in (("kg_state.js", "wt-kg-new-badge"), ("valencia_state.js", "wt-valencia-new-badge"), ("video_state.js", "wt-video-new-badge")):
         js = (ASSETS / "js" / script).read_text(encoding="utf-8")
@@ -325,13 +319,13 @@ def test_the_videos_sheet_loads_once_versioned_ahead_of_the_final_sheet():
     assert client.get(videos[0]).status_code == 200, "the sheet is not served at the path the page links"
 
 
-def test_an_active_video_filter_is_filled_over_the_blanket_rules():
-    """The seen / watch-later toggles of the Videos tab are outline buttons. The blanket rule of style.css paints their background the page colour, over the fill of `.btn-outline-secondary`: on or off, the same button (T-220).
+def test_an_active_video_filter_is_filled():
+    """The seen / watch-later toggles of the Videos tab are outline buttons, and the final sheet paints their background one flat colour: on or off, the same button (T-220).
 
-    `video_state.js` marks the one that is on with the class `wt-video-active` and the state `aria-pressed="true"`, and `videos.css` fills it. That sheet loads before both of the others, so its rule wins by specificity alone, with `!important` against `!important`.
+    `video_state.js` marks the one that is on with the class `wt-video-active` and the state `aria-pressed="true"`, and `videos.css` fills it. That sheet loads before the final one, so its rule wins by specificity alone, with `!important` against `!important`.
     """
-    blanket = _painted(LEGACY_SHEET, BLANKET_CHAIN) + _painted(FINAL_SHEET, ".btn-outline-secondary")
-    assert blanket, "the rules that flatten an outline button are gone: re-check that the active one still needs its own fill"
+    flat = _painted(FINAL_SHEET, ".btn-outline-secondary")
+    assert flat, "the rules that flatten an outline button are gone: re-check that the active one still needs its own fill"
 
     filled = [(s, d) for s, d in rules_matching(VIDEOS_SHEET, ".wt-video-toggle") if ("wt-video-active" in s or 'aria-pressed="true"' in s) and ":hover" not in s and ":focus" not in s]
     assert filled, "no rule of videos.css fills the toggle that is on"
@@ -339,12 +333,12 @@ def test_an_active_video_filter_is_filled_over_the_blanket_rules():
         painted = [value for name, value in declarations.items() if name.startswith("background") or name == "color"]
         assert painted and all(value.endswith("!important") for value in painted), (selector, declarations)
         assert any(name.startswith("background") for name in declarations) and "color" in declarations, (selector, declarations)
-        assert all(_specificity(selector) > _specificity(s) for s, _ in blanket), selector
+        assert all(_specificity(selector) > _specificity(s) for s, _ in flat), selector
 
     hover = [(s, d) for s, d in rules_matching(VIDEOS_SHEET, ".wt-video-toggle") if ":hover" in s and ("wt-video-active" in s or 'aria-pressed="true"' in s)]
     for selector, declarations in hover:
         assert declarations.get("background-color", declarations.get("background", "")).endswith("!important"), (selector, declarations)
-        assert all(_specificity(selector) > _specificity(s) for s, _ in blanket), selector
+        assert all(_specificity(selector) > _specificity(s) for s, _ in flat), selector
 
 
 def test_the_script_marks_the_toggle_the_way_the_sheet_fills_it():
@@ -369,14 +363,10 @@ def test_the_nuevo_count_has_a_line_of_its_own():
     assert any(d.get("white-space") == "nowrap" for s, d in rules_matching(VIDEOS_SHEET, "#wt-video-counts") if ":hover" not in s), "nothing keeps the count on one line"
 
 
-def test_the_empty_page_notice_outranks_the_blanket_background():
-    """The notice that explains an empty page is a plain div the script inserts: without a rule of its own, the blanket background makes it a page-coloured block with no edge."""
-    blanket = _painted(LEGACY_SHEET, BLANKET_CHAIN)
-    assert blanket, "the blanket rule of the legacy sheet is gone: drop this test"
+def test_the_empty_page_notice_is_framed():
+    """The notice that explains an empty page is a plain div the script inserts: without a rule of its own it is a block with no edge."""
     notice = [(s, d) for s, d in rules_matching(VIDEOS_SHEET, "#wt-video-empty-notice") if ":hover" not in s and "border" in d and {"background", "background-color"} & set(d)]
     assert notice, "no rule of videos.css frames the notice"
-    for selector, _ in notice:
-        assert all(_specificity(selector) > _specificity(s) for s, _ in blanket), selector
 
     js = VIDEOS_SCRIPT.read_text(encoding="utf-8")
     # Hidden with Bootstrap's own class, which no rule of the sheet may paint over.
