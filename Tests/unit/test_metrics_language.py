@@ -349,7 +349,6 @@ class TestMessages:
 
         texts = _texts(section)
         assert "Detalles de errores de courses_etl" in texts
-        assert "Cerrar" in texts
         assert "Error 1:" in texts and "Error 2:" in texts
         assert "Error desconocido" in texts  # the second entry has no message
         assert "Hora: 1 dic 2026 10:00 UTC | Contexto: fetch" in texts

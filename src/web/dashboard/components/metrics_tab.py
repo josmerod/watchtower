@@ -8,7 +8,9 @@ import os
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+import dash
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.express as px
@@ -35,6 +37,8 @@ _MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct",
 
 # The state of a source's last run, as the loader writes it and as the table says it.
 STATUS_ES = {"success": "Correcta", "failed": "Fallida", "unknown": "Sin datos"}
+
+ERROR_DETAILS_HINT = "Pulsa una fila de la tabla para ver los detalles de sus errores."
 
 
 def _fmt_int(value) -> str:
@@ -657,16 +661,16 @@ def render_metrics_tab():
                 ],
                 className="mb-4",
             ),
-            # Error Details Section (hidden by default)
-            dbc.Row(
+            # Error details (T-286): hidden until a row of the table is clicked. «Cerrar» lives here for good, so the
+            # callback that listens to it always finds its input; the section it closes is the body below.
+            html.Div(
                 [
-                    dbc.Col(
-                        [
-                            html.Div(id="error-details-container", style={"display": "none"}),
-                        ],
-                        width=12,
-                    ),
-                ]
+                    dbc.Button("Cerrar", id="close-error-details", color="secondary", size="sm", className="float-end mb-2"),
+                    html.Div(id="error-details"),
+                ],
+                id="error-details-card",
+                className="clearfix mb-4",
+                style={"display": "none"},
             ),
         ]
     )
@@ -717,35 +721,49 @@ def register_metrics_callbacks(app):
             )
 
     @app.callback(
-        Output("error-details", "children", allow_duplicate=True),
+        Output("error-details", "children"),
+        Output("error-details-card", "style"),
+        Output("metrics-table", "active_cell"),
         Input("metrics-table", "active_cell"),
-        [State("metrics-table", "data")],
+        Input("close-error-details", "n_clicks"),
+        State("metrics-table", "data"),
+        # The table is rebuilt every 60 s and the section with it is not: a fire on mount asks for nothing.
         prevent_initial_call=True,
     )
-    def show_error_details(active_cell, table_data):
-        """Show detailed error logs for selected ETL source."""
+    def show_error_details(active_cell, close_clicks, table_data):
+        """Show detailed error logs for the ETL source of the clicked row; «Cerrar» hides them again (T-286)."""
         try:
-            if not active_cell or not table_data:
-                return html.Div()
-
-            # Get row and column from active_cell
-            row = active_cell["row"]
-
-            # table_data rows are dicts keyed by column id
-            if row < len(table_data) and "name" in table_data[row]:
-                source_name = table_data[row]["name"]
-
-                # Find metrics data for this source
-                source_metric = metrics_manager.get_source_by_name(source_name)
-
-                if source_metric and source_metric.get("error_details"):
-                    return create_error_details_section(source_name, source_metric["error_details"])
-
-            return html.Div()
-
+            return _error_details_for(dash.ctx.triggered_id, active_cell, close_clicks, table_data)
         except Exception as e:
             logger.error(f"Error showing error details: {e}")
-            return html.Div()
+            return (dash.no_update,) * 3
+
+
+def _error_details_for(triggered_id: Any, active_cell: dict[str, Any] | None, close_clicks: int | None, table_data: list[dict[str, Any]] | None) -> tuple[Any, Any, Any]:
+    """The error section's children, its container's style and the table's active cell for a firing.
+
+    A click on «Cerrar» hides the section and clears the active cell, so the same row can be asked again. A cell of
+    the table shows the errors of its row's source, and says so when it has none. A rebuilt table reports no active
+    cell: that is not a request, and whatever is open stays open.
+    """
+    nothing = (dash.no_update,) * 3
+    if triggered_id == "close-error-details":
+        if (close_clicks or 0) < 1:
+            return nothing
+        return html.Div(), {"display": "none"}, None
+    if not active_cell or not table_data:
+        return nothing
+    row = active_cell.get("row")
+    if not isinstance(row, int) or not 0 <= row < len(table_data):
+        return nothing
+    source_name = table_data[row].get("name")
+    source_metric = metrics_manager.get_source_by_name(source_name) if source_name else None
+    errors = (source_metric or {}).get("error_details") or []
+    if source_metric and not errors:
+        section = dbc.Alert(f"{source_name} no tiene errores registrados.", color="info", className="mb-0")
+    else:
+        section = create_error_details_section(source_name, errors)
+    return section, {}, dash.no_update
 
 
 def _empty_figure(message: str) -> go.Figure:
@@ -924,34 +942,16 @@ def create_metrics_table(metrics_data):
                 f"Última actualización: {_format_datetime(metrics_manager.last_updated or datetime.now(UTC))} | Se actualiza cada 60 s",
                 className="text-muted mt-3",
             ),
+            html.Small(ERROR_DETAILS_HINT, className="text-muted d-block mt-1"),
         ]
     )
 
 
 def create_error_details_section(source_name, error_details):
-    """Create detailed error information section."""
+    """Create the list of a source's last errors; the section around it holds the «Cerrar» button."""
     if not error_details:
         return dbc.Alert(f"Sin detalles de errores de {source_name}", color="info")
 
-    # Error details header
-    header = dbc.Row(
-        [
-            dbc.Col(
-                [
-                    html.H5(f"Detalles de errores de {source_name}", className="text-danger mb-3"),
-                    dbc.Button(
-                        "Cerrar",
-                        id="close-error-details",
-                        color="secondary",
-                        size="sm",
-                        className="mb-3",
-                    ),
-                ]
-            ),
-        ]
-    )
-
-    # Error details list
     error_items = []
     for i, error in enumerate(error_details[:10]):  # Limit to last 10 errors
         error_items.append(
@@ -969,13 +969,4 @@ def create_error_details_section(source_name, error_details):
     if len(error_details) > 10:
         error_items.append(dbc.Alert(f"… y {len(error_details) - 10} errores más", color="warning"))
 
-    return html.Div(
-        [
-            header,
-            html.Div(error_items),
-            html.Div(
-                style={"display": "none"},  # Hidden close button callback will show this
-                id="error-details-data",
-            ),
-        ]
-    )
+    return html.Div([html.H5(f"Detalles de errores de {source_name}", className="text-danger mb-3"), html.Div(error_items)])
