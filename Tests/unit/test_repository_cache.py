@@ -9,6 +9,7 @@ Fixtures only: files written under tmp_path, the clock in the test's hand, nothi
 """
 
 import json
+import logging
 import os
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -166,3 +167,55 @@ def test_a_csv_repository_is_told_apart_the_same_way(tmp_path) -> None:
     path.write_text("name\nBitcoin\nEther\n", encoding="utf-8")
 
     assert len(repo.get()) == 2
+
+
+class EmptyableRepository(ListRepository):
+    """An optional repository: nothing saved yet reads as an empty list."""
+
+    def load_empty(self):
+        return []
+
+
+def test_an_optional_file_that_is_not_there_yet_is_empty_not_an_error(tmp_path, caplog) -> None:
+    """A file nothing has been saved under yet is the normal case, not a failure (T-270).
+
+    Until T-270 the custom shortcuts repository logged an ERROR on every start of the dashboard, because the
+    user's file does not exist until the first shortcut is saved. Nothing is cached on the way: the first save
+    shows at the next call.
+    """
+    path = tmp_path / "custom.json"
+    repo = EmptyableRepository(path, optional=True)
+
+    with caplog.at_level(logging.DEBUG):
+        assert repo.get() == []
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert repo._cache is None, "an empty result must not be cached: the first save would not show until the hour was over"
+    assert repo.reads == 0
+
+    _write(path, [{"title": "First shortcut"}])
+    assert repo.get() == [{"title": "First shortcut"}]
+    assert repo.reads == 1
+
+
+def test_a_missing_file_still_fails_unless_the_repository_says_it_is_optional(tmp_path) -> None:
+    """Only ``optional=True`` with a shape for "nothing" turns a missing file into an empty value."""
+    with pytest.raises(RepositoryError):
+        ListRepository(tmp_path / "missing.json").get()
+    with pytest.raises(RepositoryError):  # optional, but the subclass never said what "nothing" looks like
+        ListRepository(tmp_path / "missing.json", optional=True).get()
+    with pytest.raises(FileNotFoundError):  # a direct read still says the file is not there
+        EmptyableRepository(tmp_path / "missing.json", optional=True).load_data()
+
+
+def test_the_custom_shortcuts_are_optional_and_the_catalog_is_not(tmp_path, caplog) -> None:
+    """The tab's two repositories: the user's file may be missing, the catalog may not (T-270)."""
+    from src.web.dashboard.components import shortcuts_tab
+
+    assert shortcuts_tab.custom_shortcuts_repo.optional is True
+    assert shortcuts_tab.predefined_shortcuts_repo.optional is False
+
+    not_saved_yet = shortcuts_tab.ShortcutsRepository(str(tmp_path / "shortcuts" / "custom_shortcuts.json"), optional=True)
+    with caplog.at_level(logging.DEBUG):
+        assert not_saved_yet.get() == {}
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert shortcuts_tab.predefined_shortcuts_repo.get(), "the predefined catalog is a tracked file and must load"
