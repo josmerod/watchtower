@@ -41,6 +41,10 @@ DATA_FILE = "security/security_latest.json"
 OSV_DATA_FILE = "security/osv_stack_latest.json"
 NVD_DATA_FILE = "nvd_cve/output/nvd_cve_latest.json"
 MAX_ROWS = 120
+SUMMARY_CHARS = 140  # the «Resumen» of the feed tables
+# What security_feeds_etl.py writes after the description of a KEV entry, in English; the tab says it in Spanish (T-294)
+_KEV_TAIL_MARKER = " — vendor: "
+_RANSOMWARE_ES = {"Known": "Conocido", "Unknown": "Desconocido"}
 
 # «Últimos CVE» (T-261). The filter is a minimum: «Alta» shows the critical ones too. «Todas» is the only value that
 # shows the CVEs NVD has not rated yet, which are many right after publication.
@@ -418,6 +422,35 @@ def _shorten(text: str, limit: int = DESCRIPTION_CHARS) -> str:
     return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
 
 
+def _kev_summary_es(entry: dict[str, Any]) -> tuple[str, str]:
+    """The «Resumen» of a KEV entry in the dashboard's language: what the cell shows, and the whole of it (T-294).
+
+    The ETL keeps the English tail — ``vendor: … · ransomware use: …`` — in ``summary``, which the API serves as it is.
+    The tab rebuilds that tail from the entry's own fields, and keeps it whole under ``SUMMARY_CHARS``: the description,
+    which CISA writes in English, gives way first. The whole line goes in the tooltip of the cell.
+    """
+    description = str(entry.get("summary") or "").split(_KEV_TAIL_MARKER, 1)[0].strip()
+    tail: list[str] = []
+    vendor = str(entry.get("vendor") or "").strip()
+    ransomware = str(entry.get("ransomware_use") or "").strip()
+    if vendor:
+        tail.append(f"fabricante: {vendor}")
+    if ransomware:
+        tail.append(f"uso ransomware: {_RANSOMWARE_ES.get(ransomware, ransomware)}")
+    suffix = f" — {' · '.join(tail)}" if tail else ""
+    room = max(0, SUMMARY_CHARS - len(suffix) - 1)  # the ellipsis of a cut description has its place
+    shown = (_shorten(description, room) if len(description) > room else description) + suffix
+    return shown, description + suffix
+
+
+def _feed_summary_cell(entry: dict[str, Any]) -> html.Small:
+    """The «Resumen» cell of a feed row: a KEV entry in Spanish, a news item as its source wrote it."""
+    if entry.get("source") == "cisa_kev":
+        shown, whole = _kev_summary_es(entry)
+        return html.Small(shown, className="text-muted", title=whole or None)
+    return html.Small((entry.get("summary") or "")[:SUMMARY_CHARS], className="text-muted")
+
+
 def _severity_cell(record: dict[str, Any]) -> list[Any]:
     """A badge with the severity, and the CVSS score beside it when there is one."""
     rank = _severity_rank(record)
@@ -530,7 +563,7 @@ def render_security_tab() -> html.Div:
         },
         {"header": "Fuente", "cell": lambda e: e.get("source", "?")},
         {"header": "Fecha", "cell": lambda e: str(e.get("published", ""))[:10]},
-        {"header": "Resumen", "cell": lambda e: html.Small((e.get("summary") or "")[:140], className="text-muted")},
+        {"header": "Resumen", "cell": _feed_summary_cell},
     ]
 
     return html.Div(

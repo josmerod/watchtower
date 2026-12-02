@@ -318,3 +318,43 @@ class TestEtlAlertWiring:
         records = etl.fetch_kev()
         assert records[0]["cve"] == "CVE-2026-0502" and records[0]["product"] == "n8n" and records[0]["vendor"] == "n8n-io"
         assert match_stack_to_kev(records)[0]["repo"] == "n8n-io/n8n"
+
+
+class TestTabKevSummary:
+    """The «Resumen» of a KEV entry in the feed table, in the dashboard's language (T-294)."""
+
+    def test_the_tail_is_spanish_and_the_record_is_left_alone(self):
+        entry = _kev("CVE-2026-0600", "Widget", ransomware="Unknown", vendor="Acme")
+
+        assert security_tab._kev_summary_es(entry) == ("RCE — fabricante: Acme · uso ransomware: Desconocido", "RCE — fabricante: Acme · uso ransomware: Desconocido")
+        assert entry["summary"] == "RCE — vendor: Acme · ransomware use: Unknown"  # the API serves the ETL's data as it is
+
+    def test_a_long_description_gives_way_and_the_whole_line_goes_in_the_tooltip(self):
+        entry = _kev("CVE-2026-0601", "Widget")
+        entry["summary"] = f"{'word ' * 60}— vendor: Acme · ransomware use: Known"
+
+        shown, whole = security_tab._kev_summary_es(entry)
+        assert shown.endswith("… — fabricante: Acme · uso ransomware: Conocido") and len(shown) <= security_tab.SUMMARY_CHARS
+        assert whole.startswith("word word") and whole.endswith("— fabricante: Acme · uso ransomware: Conocido")
+        assert "vendor" not in shown and "ransomware use" not in shown
+
+    def test_an_entry_without_fields_keeps_its_description(self):
+        assert security_tab._kev_summary_es({"summary": "RCE — vendor:  · ransomware use: "}) == ("RCE", "RCE")
+        assert security_tab._kev_summary_es({"summary": "RCE"}) == ("RCE", "RCE")
+        assert security_tab._kev_summary_es({}) == ("", "")
+
+    def test_the_table_says_it_and_the_api_data_does_not_change(self, tmp_path, monkeypatch):
+        data_dir = tmp_path / "data" / "security"
+        data_dir.mkdir(parents=True)
+        entry = _kev("CVE-2026-0602", "Widget", ransomware="Unknown")
+        news = {"source": "thehackernews", "title": "News", "link": "https://example.test/n", "published": "2026-08-26", "summary": "A breach " * 40}
+        (data_dir / "security_latest.json").write_text(json.dumps({"items": [entry, news], "stack_matches": []}), encoding="utf-8")
+        monkeypatch.setattr(security_tab, "get_project_root", lambda: str(tmp_path))
+
+        layout = str(security_tab.render_security_tab())
+
+        assert "RCE — fabricante: Acme · uso ransomware: Desconocido" in layout
+        assert "vendor: Acme" not in layout and "ransomware use" not in layout
+        assert json.loads((data_dir / "security_latest.json").read_text(encoding="utf-8"))["items"][0] == entry
+        cell = security_tab._feed_summary_cell(news)
+        assert cell.children == ("A breach " * 40)[: security_tab.SUMMARY_CHARS] and getattr(cell, "title", None) is None
