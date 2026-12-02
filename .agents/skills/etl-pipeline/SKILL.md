@@ -149,8 +149,9 @@ What `run()` does (`src/etl/base.py`):
   writes nothing — not even a run summary. Without the check in the guard the
   script exits 0, and the orchestrator prints SUCCESS while the data goes stale.
 - Pydantic is a convention, not enforced: `run()` never validates what the
-  stages return. Validate yourself with `self.validate_data(items, MyModel)` —
-  invalid items are dropped and counted in `records_failed`. Only
+  stages return. An ETL that uses a model builds the instances itself
+  (`MyModel(**item)`, skipping what fails with a warning: there is no
+  `validate_data()` on the base class any more). Only
   `TimestampedModel` instances are deduplicated; plain dicts pass through.
 
 ### Plain module — `fetch_*` → `save_*` → `main()` under a `__main__` guard

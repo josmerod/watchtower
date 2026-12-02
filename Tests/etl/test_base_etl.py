@@ -622,22 +622,6 @@ def test_checkpointing_load_and_save(mock_load_checkpoint, mock_save_checkpoint,
     # would involve mocking extract/transform to behave differently based on checkpoint.
 
 
-# Test validate_data
-def test_validate_data(simple_etl):
-    valid_raw_data = [{"data": "item1"}, {"data": "item2"}]
-    invalid_raw_data = [{"data": "item3"}, {"wrong_field": "item4"}]
-
-    validated = simple_etl.validate_data(valid_raw_data, SimpleTestModel)
-    assert len(validated) == 2
-    assert all(isinstance(item, SimpleTestModel) for item in validated)
-    assert simple_etl.metrics.records_failed == 0
-
-    simple_etl.metrics.records_failed = 0  # Reset for next assertion
-    validated_mixed = simple_etl.validate_data(invalid_raw_data, SimpleTestModel)
-    assert len(validated_mixed) == 1  # Only "item3" is valid
-    assert validated_mixed[0].data == "item3"
-    assert simple_etl.metrics.records_failed == 1
-
 
 # Test process_in_batches
 def test_process_in_batches(simple_etl):

@@ -446,16 +446,6 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         """
         pass
 
-    def validate_data(self, data: list[Any], model_class: type[BaseModel]) -> list[BaseModel]:  # Use Type
-        validated = []
-        for item in data:
-            try:
-                validated.append(model_class(**item) if isinstance(item, dict) else model_class.parse_obj(item))
-            except PydanticValidationError as e:
-                self.logger.warning(f"Data validation failed: {e}")
-                self.metrics.records_failed += 1
-        return validated
-
     def process_in_batches(self, data: list[Any], process_func) -> list[Any]:
         results = []
         for i in range(0, len(data), self.batch_size):

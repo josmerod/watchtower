@@ -12,7 +12,7 @@ Each module is imported straight from the package, because `src/models/__init__.
 from src.models.course import CourseModel
 ```
 
-Using the models is a convention, not something the framework enforces: `BaseETL.validate_data()` validates a list against a model class, but nothing forces an ETL to call it, and today only its own test does (`Tests/etl/test_base_etl.py`). The ETLs that use a model build and validate the instances themselves (see "Domain-Specific Models").
+Using the models is a convention, not something the framework enforces: the base class validates nothing (`BaseETL.validate_data()`, which only its own test called, was removed on 2026-12-02). The ETLs that use a model build and validate the instances themselves (see "Domain-Specific Models").
 
 **Checked against the code:** 2026-12-01
 **Project Type:** Data Processing & ETL Platform

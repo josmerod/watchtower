@@ -87,8 +87,9 @@ Counts were measured on 2026-12-02, after wave 9 (PRs #72–#75); re-check befor
     the same list at every cycle.
 - **Data models** (`src/models/`, 24 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
-  `BaseETL.validate_data()` validates against them, but nothing forces it:
-  using the models is a convention, so keep to it.
+  Nothing forces an ETL to use them (the base class validates nothing:
+  `BaseETL.validate_data()` went on 2026-12-02, only its test called it),
+  so an ETL that uses a model builds the instances itself; keep to it.
 - **Watchers** (`src/watchers/`, 4 subclasses of `BaseWatcher`): implement
   `extract_value()` and `has_changed()`; state lives in
   `data/watchers/<name>/`.
