@@ -26,6 +26,17 @@ def test_get_sources():
     assert "opensource" in data["knowledge_garden"]
 
 
+def test_get_sources_serves_the_names_as_data():
+    """The names are the ones the configuration holds, and the contract is written in the OpenAPI (T-295)."""
+    from src.services.data_loader import ARXIV_SOURCES_CONFIG
+
+    data = client.get("/api/v1/sources").json()
+    assert data["arxiv"] == {key: value["name"] for key, value in ARXIV_SOURCES_CONFIG.items()}
+    description = app.openapi()["paths"]["/api/v1/sources"]["get"]["description"]
+    assert "names are data" in description
+    assert "translates" in description
+
+
 def test_get_news():
     """Test getting news items."""
     response = client.get("/api/v1/news?limit=5")
