@@ -79,18 +79,20 @@
     --bs-danger-rgb: 253, 164, 175;
 }
 
-/* Force dark theme on HTML and body */
+/* The root and the body. The colour and the background are plain on purpose: zz_visual_refresh.css loads last and
+   paints the root and the body with the colours of the final design under !important, so these two never showed.
+   What the rule still decides is the font and the box. */
 html, body {
-    background-color: #1E1E2E !important;
-    color: #CDD6F4 !important;
+    background-color: #1E1E2E;
+    color: #CDD6F4;
     font-family: 'Poppins', sans-serif !important;
     margin: 0 !important;
     padding: 0 !important;
 }
 
 body {
-    background-color: #1E1E2E !important; /* Dark background matching main app */
-    color: #CDD6F4 !important; /* Light text */
+    background-color: #1E1E2E; /* Dark background matching main app */
+    color: #CDD6F4; /* Light text */
     font-family: 'Poppins', sans-serif !important; /* Match main app font */
 
     /* The design tokens of the components of Dash itself (the menu and the trigger of dcc.Dropdown, dcc.Input,
@@ -319,21 +321,14 @@ a:hover, .btn-link:hover {
     border-right: none !important;
 }
 
+/* A link in a cell keeps the weight and the box of this rule; its colour, on hover too, is the one the final sheet
+   gives every link (#c4b5fd, 7:1 on a hovered row; the #A37FFF that was here read 4.2:1 there). The pill that the
+   hover rule below used to draw behind it is gone with it: the final sheet had been painting it over. */
 .table td a, .table th a {
-    color: #A37FFF !important;
-    text-decoration: none !important;
     font-weight: 500 !important;
     border-radius: 4px !important;
     padding: 2px 6px !important;
     transition: all 0.2s ease !important;
-}
-
-.table td a:hover, .table th a:hover {
-    color: #1E1E2E !important;
-    background-color: #A37FFF !important;
-    text-decoration: none !important;
-    box-shadow: 0 2px 4px rgba(163, 127, 255, 0.3) !important;
-    transform: translateY(-1px) !important;
 }
 
 /* Table striped rows - ensure dark theme */
