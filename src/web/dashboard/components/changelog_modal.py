@@ -23,7 +23,7 @@ clean on fresh checkouts.
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import dash
 import dash_bootstrap_components as dbc
@@ -165,7 +165,8 @@ def render_changelog_elements(path: Path | None = None) -> list[Any]:
                     # T-316: the cross dbc 2.0.4 draws with ``close_button=True`` says "Close" and takes no label to say
                     # otherwise. This one is ours: «Cerrar» for a screen reader, the same cross for the eye (Bootstrap
                     # styles every .btn-close of a header alike), and the callback below closes on it as on the footer's.
-                    html.Button("", id="changelog-modal-x", type="button", className="btn-close", n_clicks=0, **{"aria-label": "Cerrar"}),
+                    # «aria-label» is not a Python name: it goes in as a dict.
+                    html.Button("", id="changelog-modal-x", type="button", className="btn-close", n_clicks=0, **cast(dict[str, Any], {"aria-label": "Cerrar"})),
                 ],
                 close_button=False,
             ),

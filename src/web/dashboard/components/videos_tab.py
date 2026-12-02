@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import dash
 import dash_bootstrap_components as dbc
@@ -1010,7 +1011,7 @@ def _video_modal_layout():
             # T-316: the cross is the dashboard's own, «Cerrar» for a screen reader: the one dbc 2.0.4 draws with
             # close_button=True says "Close" and takes no label for it. A static Input, like the footer's button.
             dbc.ModalHeader(
-                [dbc.ModalTitle(id="wt-video-modal-title"), html.Button("", id="wt-video-modal-x", type="button", className="btn-close", n_clicks=0, **{"aria-label": "Cerrar"})],
+                [dbc.ModalTitle(id="wt-video-modal-title"), html.Button("", id="wt-video-modal-x", type="button", className="btn-close", n_clicks=0, **cast(dict[str, Any], {"aria-label": "Cerrar"}))],
                 close_button=False,
             ),
             dbc.ModalBody(id="wt-video-modal-body"),
