@@ -396,3 +396,21 @@ def test_a_bundle_source_that_went_quiet_is_said_above_the_table_in_spanish(fres
     assert "El pack más reciente es del 2026-07-22 (hace 128 días): la fuente lleva tiempo sin novedades." in _texts(rendered[0])[0]
     two_days = games_tab.render_deals_sub_tab(_one_deal(NOW - pd.Timedelta(days=2)), now=NOW)
     assert "La oferta más reciente es del 2026-11-25 (hace 2 días): la fuente lleva tiempo sin novedades." in _texts(two_days[0])[0]
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("Spain", "España"),
+        ("Europe", "Europa"),
+        ("Global", "Mundo"),
+        ("Rest of world", "Resto del mundo"),
+        ("United States", "Estados Unidos"),
+        ("United Kingdom", "Reino Unido"),
+        ("Atlantis", "Atlantis"),  # a region the table does not know: the source's own words
+        (None, "N/A"),
+    ],
+)
+def test_the_region_column_speaks_spanish(value, shown) -> None:
+    """T-297: the ETLs keep the region in English (games_tracker_common.py); the gift cards and the key shops showed it as such."""
+    assert _texts(games_tab._tracker_cell({"region": value}, "region")) == [shown]
