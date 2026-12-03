@@ -44,6 +44,7 @@ from watchdog.observers.api import BaseObserver
 
 from src.launcher import project_root
 from src.launcher.health_monitor import HealthMonitor
+from src.utils.logging import get_logger
 
 ORCHESTRATOR = "run_all_etl_orchestrator"  # the root script that holds ETL_SCRIPTS
 # The cadence of the container: deployment/etl_scheduler.py defaults to 7200 s
@@ -140,7 +141,7 @@ class ETLScheduler:
         self.running = False
         self.poll_interval = 5  # seconds between two looks at a batch
         self.script_timeout = 1800  # as the orchestrator: a script still running is stopped
-        self.logger = logging.getLogger("ETLScheduler")
+        self.logger = get_logger("ETLScheduler")
 
     def plan(self, scripts: list[str] | None = None) -> list[list[str]]:
         """The batches of the next cycle: every script, in the orchestrator's order, ``max_workers`` per batch."""
@@ -291,7 +292,7 @@ class WatchtowerLauncher:
             "dashboard": mode.runs_dashboard,  # tells the health monitor whether there is a dashboard to check
         }
         self.log_file = project_root() / "logs" / "launcher.log"
-        self.logger = logging.getLogger("WatchtowerLauncher")
+        self.logger = get_logger("WatchtowerLauncher")
 
     def setup_logging(self) -> None:
         """Log to the console and to ``logs/launcher.log`` under the repository root.
@@ -301,7 +302,11 @@ class WatchtowerLauncher:
         """
         level = getattr(logging, self.config["log_level"].upper(), logging.INFO)
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
+        # ``force``: ``get_logger`` has configured the root at import (stdout and ``logs/watchtower.log``), and
+        # ``basicConfig`` leaves alone a root that already has handlers. The launcher is the entry point of its
+        # process and decides where its logs go: the console and its own file, at its own level (T-333).
         logging.basicConfig(
+            force=True,
             level=level,
             format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
             handlers=[logging.StreamHandler(), logging.FileHandler(self.log_file, encoding="utf-8")],
