@@ -25,7 +25,8 @@ def _microsiervos(feed: bytes) -> microsiervos_etl.MicrosiervosETL:
     etl = microsiervos_etl.MicrosiervosETL.__new__(microsiervos_etl.MicrosiervosETL)
     session = SimpleNamespace(get=lambda url, timeout: SimpleNamespace(content=feed, raise_for_status=lambda: None))
     etl.max_retries = 1  # what http_session passes along
-    etl.proxy_manager = SimpleNamespace(get_session=lambda retries: session)
+    etl._http_session = None  # what the constructor sets: no session kept yet (T-353)
+    etl.proxy_manager = SimpleNamespace(proxies=[], get_session=lambda retries: session)
     return etl
 
 

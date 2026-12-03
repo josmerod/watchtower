@@ -73,7 +73,8 @@ def _etl(session: _Session, concepts: list[str] | None = None) -> openalex_etl.O
     etl.output_dir = Path("unused")
     etl.max_works = 1000
     etl.max_retries = 1  # what http_session passes along
-    etl.proxy_manager = SimpleNamespace(get_session=lambda retries: session)
+    etl._http_session = None  # what the constructor sets: no session kept yet (T-353)
+    etl.proxy_manager = SimpleNamespace(proxies=[], get_session=lambda retries: session)
     return etl
 
 
