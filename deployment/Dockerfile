@@ -60,8 +60,12 @@ RUN .venv/bin/playwright install --with-deps chromium \
 # equal. NLTK_DATA names the folder, so nltk.data.find looks there first. A
 # resource the index does not serve fails the build: the image is not shipped
 # with the ETL about to fail on it.
+# The folder is created and handed to the download as its destination (T-347):
+# the downloader writes only into a folder that already exists, and with this
+# one missing it fell back to ~/nltk_data — NLTK_DATA named an empty path, and
+# the data was found only because the container runs as root.
 ENV NLTK_DATA=/usr/local/nltk_data
-RUN .venv/bin/python -c "import sys, nltk; missing = [name for name in ('stopwords', 'punkt_tab', 'averaged_perceptron_tagger_eng') if not nltk.download(name, quiet=True)]; sys.exit(f'NLTK did not serve {missing}' if missing else None)"
+RUN mkdir -p "$NLTK_DATA" && .venv/bin/python -c "import os, sys, nltk; target = os.environ['NLTK_DATA']; missing = [name for name in ('stopwords', 'punkt_tab', 'averaged_perceptron_tagger_eng') if not nltk.download(name, quiet=True, download_dir=target)]; sys.exit(f'NLTK did not serve {missing}' if missing else None)"
 
 # Copy the rest of the application
 COPY . .

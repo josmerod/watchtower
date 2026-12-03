@@ -259,27 +259,33 @@ else
     fail "nltk would refuse to download its data in this image (arxiv_etl fails at construction)"
 fi
 
-echo "== the NLTK data baked into the image (T-301: the arXiv ETL must not ask the index at run time) =="
-if docker exec -i -w /app "$ETL_NAME" python - <<'PY'
+echo "== the NLTK data baked into the image (T-301: the arXiv ETL must not ask the index at run time; T-347: found through NLTK_DATA) =="
+# HOME names a folder that does not exist, so a lookup cannot succeed through ~/nltk_data: the data has to be where NLTK_DATA points
+if docker exec -i -w /app -e HOME=/nonexistent "$ETL_NAME" python - <<'PY'
 # baked gate: the three packages NLTK_RESOURCES of src/utils/nlp_classifier.py names, found where nltk.data looks
 import os
 import sys
 
 import nltk
 
+root = os.environ["NLTK_DATA"]
 missing = []
+elsewhere = []
 for path in ("corpora/stopwords", "tokenizers/punkt_tab", "taggers/averaged_perceptron_tagger_eng"):
     try:
-        nltk.data.find(path)
+        found = nltk.data.find(path)
     except LookupError:
         missing.append(path)
-print(f"ok: NLTK {nltk.__version__} data found by nltk.data.find; missing: {missing or 'none'}; NLTK_DATA={os.environ.get('NLTK_DATA')}")
-sys.exit(1 if missing else 0)
+        continue
+    if not str(getattr(found, "path", "")).startswith(root.rstrip("/") + "/"):  # the container's paths are POSIX, on any machine the gate is tested
+        elsewhere.append(f"{path} at {getattr(found, 'path', found)}")
+print(f"ok: NLTK {nltk.__version__} data found by nltk.data.find with HOME={os.environ.get('HOME')}; missing: {missing or 'none'}; outside NLTK_DATA: {elsewhere or 'none'}; NLTK_DATA={root}")
+sys.exit(1 if missing or elsewhere else 0)
 PY
 then
     :
 else
-    fail "the image does not bake the NLTK data the arXiv ETL tokenizes with"
+    fail "the image does not bake the NLTK data the arXiv ETL tokenizes with, or bakes it outside NLTK_DATA"
 fi
 
 echo "== three real ETLs in the candidate image =="
