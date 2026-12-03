@@ -206,23 +206,26 @@ def get_github_repo_info(
 def find_github_links_in_text(text: str) -> list[str]:
     """Finds all GitHub repository URLs in a given text.
 
+    An address that a sentence continues with punctuation (a full stop, a comma, a closing bracket) counts; one
+    that goes on into a subpath (``/issues``, ``/tree/main``) does not: it is a page of the repository, not the
+    repository. A trailing ``.git`` and the full stops after the name go.
+
     Args:
         text (str): The text to search for GitHub links.
 
     Returns:
         list[str]: A list of unique GitHub repository URLs found.
     """
-    # Regex to find GitHub URLs (http or https)
-    # It looks for github.com followed by two path segments (owner/repo)
-    # and ensures it doesn't pick up URLs with further subpaths like /issues or /pulls directly
-    regex = r'https?://github\.com/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)(?![^\s\'"`<>])'
+    # github.com followed by two path segments (owner/repo), then the rest of the token: a subpath shows there
+    regex = r"https?://github\.com/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_.-]+)(\S*)"
 
-    found_urls = re.findall(regex, text)
+    unique_urls = set()
+    for owner, repo, rest in re.findall(regex, text):
+        if rest.strip("/\\") and rest[0] in "/\\":
+            continue  # a page of the repository: issues, pulls, a file...
+        unique_urls.add(f"https://github.com/{owner}/{repo.rstrip('.').removesuffix('.git')}")
 
-    # Reconstruct the full URLs and ensure uniqueness
-    unique_urls = sorted({f"https://github.com/{owner}/{repo}" for owner, repo in found_urls})
-
-    return unique_urls
+    return sorted(unique_urls)
 
 
 def get_github_repo_info_batch(

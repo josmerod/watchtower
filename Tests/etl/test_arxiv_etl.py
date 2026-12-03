@@ -80,12 +80,8 @@ def test_a_skipped_check_of_the_watcher_leaves_extract_empty(monkeypatch, caplog
 
 
 def _paper(paper_id: str, repository: str | None) -> dict:
-    """A paper as the watcher writes it, with the repository its summary links to.
-
-    The link is the last thing in the summary: ``find_github_links_in_text`` only recognises a repository address
-    that whitespace or the end of the text follows, not one that a full stop follows.
-    """
-    return {"id": paper_id, "title": "A paper", "summary": f"The code is at {repository}" if repository else "No code", "categories": ["cs.LG"]}
+    """A paper as the watcher writes it, with the repository its summary links to."""
+    return {"id": paper_id, "title": "A paper", "summary": f"The code is at {repository}." if repository else "No code", "categories": ["cs.LG"]}
 
 
 def _transform(monkeypatch, etl, papers: list[dict], github_results: dict) -> list[dict]:

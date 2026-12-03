@@ -17,6 +17,7 @@ import requests
 from src.utils.github_utils import (
     _GitHubRateLimiter,
     GitHubQuotaExhausted,
+    find_github_links_in_text,
     get_github_repo_info,
     get_github_repo_info_batch,
 )
@@ -367,3 +368,51 @@ class TestGetGitHubRepoInfoWithLimiter:
         assert warnings[0].startswith("GitHub rate limit nearly exhausted (3 remaining) and it resets in 180")
         assert warnings[0].endswith("the lookups that still need it are skipped this run")
         assert "Skipped GitHub repo test/repo" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# find_github_links_in_text
+# ---------------------------------------------------------------------------
+
+
+class TestFindGithubLinksInText:
+    """What a paper writes around a repository address: mostly punctuation."""
+
+    @pytest.mark.parametrize(
+        "around",
+        [
+            "at https://github.com/owner/repo. More",
+            "(https://github.com/owner/repo)",
+            "https://github.com/owner/repo, and",
+            "https://github.com/owner/repo; and",
+            "https://github.com/owner/repo:",
+            "https://github.com/owner/repo!",
+        ],
+    )
+    def test_punctuation_after_the_address(self, around: str) -> None:
+        assert find_github_links_in_text(f"Code {around} text") == ["https://github.com/owner/repo"]
+
+    def test_quotes_angle_brackets_and_the_end(self) -> None:
+        text = "`https://github.com/a/b` <https://github.com/c/d> 'https://github.com/e/f' https://github.com/g/h"
+        assert find_github_links_in_text(text) == ["https://github.com/a/b", "https://github.com/c/d", "https://github.com/e/f", "https://github.com/g/h"]
+
+    def test_a_subpath_is_not_a_repository_address(self) -> None:
+        assert find_github_links_in_text("https://github.com/o/r/issues/1 and https://github.com/o/r/tree/main") == []
+
+    def test_a_trailing_slash_is_still_the_repository(self) -> None:
+        assert find_github_links_in_text("https://github.com/o/r/ next") == ["https://github.com/o/r"]
+
+    def test_a_dot_in_the_repository_name(self) -> None:
+        assert find_github_links_in_text("See https://github.com/vercel/next.js. and https://github.com/vercel/next.js,") == ["https://github.com/vercel/next.js"]
+
+    def test_a_clone_suffix_goes(self) -> None:
+        assert find_github_links_in_text("git clone https://github.com/o/r.git") == ["https://github.com/o/r"]
+
+    def test_a_fragment_or_a_query_is_not_a_subpath(self) -> None:
+        assert find_github_links_in_text("https://github.com/o/r#readme and https://github.com/o2/r2?tab=readme-ov-file") == ["https://github.com/o/r", "https://github.com/o2/r2"]
+
+    def test_http_addresses_come_out_as_https_once(self) -> None:
+        assert find_github_links_in_text("http://github.com/o/r and https://github.com/o/r") == ["https://github.com/o/r"]
+
+    def test_no_address(self) -> None:
+        assert find_github_links_in_text("No code, see gitlab.com/o/r") == []
