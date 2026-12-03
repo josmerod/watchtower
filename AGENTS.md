@@ -313,7 +313,8 @@ Phrases the user uses to raise or lower the bar:
   and `Tests/unit/test_docker_context.py` checks both.
 - `deploy.py` uploads an archive of `INCLUDE_PATHS`, builds
   `deployment/Dockerfile` on the server (`--pull`, and without the `dev`
-  group), swaps the container and waits for its health check. On failure it rolls back to the image tagged
+  group; about a minute, eight when the base image has moved — the deploy
+  skill's Timing section says how to know beforehand), swaps the container and waits for its health check. On failure it rolls back to the image tagged
   `watchtower:previous` and exits non-zero. A script the container must run,
   or a repo-root file the code reads by name (`changelog.json`), belongs in
   `INCLUDE_PATHS`; `Tests/unit/test_deploy.py` enforces it.

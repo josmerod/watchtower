@@ -133,6 +133,34 @@ hours after each cycle ends, and restarts `api` after each cycle.
 - Leave room for the deploy itself (a few minutes) so the cycle does not
   start under it: the script refuses the last 15. No window for an hour:
   wait, or fix first. Do not restart to make one.
+- **A moved base image makes the build long** (T-349, accepted). `deploy.py`
+  builds with `--pull`, and the layers after `FROM python:3.11-slim` are
+  good only while that image keeps its digest: when it moves, every step
+  runs again on the server — `apt-get` (36.5 MB of archives, 130 s: one
+  second to download, the rest to unpack), `uv sync` (15 s),
+  `playwright install --with-deps` (94.4 MB, 179 s) and the NLTK data (19 s)
+  — 7 min 43 s on 2026-12-03 (04:52 CET) against 1 min 19 s and 1 min 15 s
+  for the two deploys before it, the same recipe. It is not cached on the
+  server: it happens only when the base gets a new image, and a window is
+  two hours. So deploy at the start of the window, not at its end: a build
+  that overruns it swaps the container under a running cycle (the cycle is
+  killed and starts again after the deploy). The mirror shows its speed in
+  the first minute (`Fetched 36.5 MB in 1s (42.8 MB/s)` that day); at the
+  70–150 kB/s measured on the CI runner on 2026-12-02 the 131 MB of apt
+  archives alone take 15–30 minutes.
+- **To know beforehand which build this one is**, compare the image the
+  server holds with the registry's for linux/amd64 (read-only; equal means
+  the layers are still good and the build takes about a minute):
+  ```bash
+  ssh <user>@<host> "docker image inspect python:3.11-slim --format '{{.Created}}'; docker buildx imagetools inspect python:3.11-slim --format '{{json (index .Image \"linux/amd64\")}}' | grep -o '\"created\": *\"[^\"]*\"' | head -1"
+  ```
+  ```
+  2026-11-24T05:02:39.654666617Z
+  "created": "2026-11-24T05:02:39.654666617Z"
+  ```
+  The index digest moves more often than that image (other platforms are
+  rebuilt), which is why the comparison is by creation time and not by
+  `RepoDigests`.
 
 When only one program is hung, restart just that program
 (`docker exec watchtower supervisorctl restart dashboard`).
