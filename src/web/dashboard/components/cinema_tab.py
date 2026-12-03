@@ -32,7 +32,6 @@ one muted line, and the repositories say it at INFO: a file that is not there
 yet is the expected state of a fresh deploy, not a failure (T-222).
 """
 
-import logging
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -45,9 +44,10 @@ import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, callback_context, dcc, html
 
 from src.repositories import BaseRepository, RepositoryError
+from src.utils.logging import get_logger
 from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SESSIONS_FILE = ("cinema", "cinema_sessions_latest.json")
 STATUS_FILE = ("cinema", "cinema_sources_latest.json")

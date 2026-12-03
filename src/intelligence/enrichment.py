@@ -1,6 +1,5 @@
 """Content Enrichment Service for Watchtower."""
 
-import logging
 from datetime import datetime
 from typing import TypeVar
 
@@ -9,8 +8,9 @@ from pydantic import BaseModel, Field
 from src.intelligence.llm_client import get_llm_client
 from src.models.base import AIEnhancedModel
 from src.utils.datetime_utils import utc_now
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 

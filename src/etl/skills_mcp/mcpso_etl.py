@@ -26,7 +26,6 @@ Output:
 """
 
 import json
-import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,8 +37,9 @@ from bs4 import BeautifulSoup, Tag
 from src.etl.skills_mcp.common import Ranking, first_seen_key, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import McpSoServerModel
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SOURCE = "mcp.so"
 RANKING_URL = "https://mcp.so/rankings/servers"

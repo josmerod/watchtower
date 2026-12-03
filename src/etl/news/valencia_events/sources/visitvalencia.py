@@ -22,6 +22,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news.valencia_events.dates import parse_dates_from_text
 from src.etl.news.valencia_events.dom import href_str
 from src.etl.news.valencia_events.http import PageChangedError, fetch_page
+from src.utils.logging import get_logger
 
 BASE_URL = "https://www.visitvalencia.com"
 SOURCE = "visitvalencia.com"
@@ -58,7 +59,7 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
         SourceBlockedError: The host answered 403 or 429 (or had already).
         requests.RequestException: The page could not be read.
     """
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     url = month_url(date)
     log.info(f"Fetching events from {url}")
 

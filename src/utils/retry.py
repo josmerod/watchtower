@@ -46,7 +46,9 @@ from tenacity import (
     wait_exponential,
 )
 
-logger = logging.getLogger("watchtower.retry")
+from src.utils.logging import get_logger
+
+logger = get_logger("watchtower.retry")
 
 # ---------------------------------------------------------------------------
 # Retryable exception set

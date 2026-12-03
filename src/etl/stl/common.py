@@ -18,7 +18,6 @@ many were left out of each listing, and their names at DEBUG only.
 """
 
 import json
-import logging
 import os
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -30,9 +29,10 @@ import requests
 from src.etl.github.trendshift_etl import adult_marker
 from src.models.stl import StlList, StlModel, StlSite
 from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.logging import get_logger
 from src.utils.text import plain_excerpt
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # The name the dashboard shows for each site.
 SITE_NAMES: dict[StlSite, str] = {"printables": "Printables", "makerworld": "MakerWorld"}

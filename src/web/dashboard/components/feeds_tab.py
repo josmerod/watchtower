@@ -16,7 +16,6 @@ and the star and the NUEVO badge of the garden (``kg_state.js``, through the hel
 ``knowledge_garden_tab``).
 """
 
-import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -25,6 +24,7 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, State, dcc, html
 
 from src.services.data_loader import FEEDS_SOURCES_CONFIG, format_article_date, get_sortable_date, load_data_from_file
+from src.utils.logging import get_logger
 from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.news_tab import stale_source_alerts, stale_source_notes, subtab_csv
@@ -34,7 +34,7 @@ from src.web.dashboard.search_utils import create_search_input, filter_content
 from src.web.dashboard.trend_utils import get_trending_items_map, match_item_trend, render_trend_badge
 from src.web.dashboard.utils import DROPDOWN_LABELS, only_inserted
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # --- Subtabs ---
 

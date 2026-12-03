@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import socket
 import time
 from collections.abc import Callable
@@ -28,6 +27,7 @@ import psutil
 import requests
 
 from src.launcher import project_root
+from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
     from src.launcher.main import ETLScheduler
@@ -88,7 +88,7 @@ class HealthMonitor:
 
     def __init__(self, config: dict):
         self.config = config
-        self.logger = logging.getLogger("HealthMonitor")
+        self.logger = get_logger("HealthMonitor")
         self.metrics_history: list[HealthMetrics] = []
         self.recovery_actions: list[RecoveryAction] = []
         self.last_recovery_actions: dict[str, datetime] = {}

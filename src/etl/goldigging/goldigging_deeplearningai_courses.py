@@ -7,7 +7,6 @@ Learning tab (Coursera subtab).
 
 import asyncio
 import json
-import logging
 import os
 import sys
 from datetime import datetime
@@ -18,10 +17,10 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..
 # Import utilities
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.logging import get_logger
 
 # Set up logging
-logger = logging.getLogger("classcentral_scraper")
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logger = get_logger("classcentral_scraper")
 
 # Constants
 BASE_OUTPUT_DIR = "data/classcentral"

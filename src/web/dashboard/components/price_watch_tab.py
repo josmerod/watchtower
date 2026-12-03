@@ -17,7 +17,6 @@ request that came through the public hostname.
 """
 
 import json
-import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -28,6 +27,7 @@ from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.alerts.rules_store import format_amount
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate, pagination_controls
@@ -35,7 +35,7 @@ from src.web.dashboard.search_utils import create_search_input, filter_content, 
 from src.web.dashboard.utils import get_data_path
 from src.web.dashboard.visibility import is_public_request
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 PER_PAGE = 8  # products per page
 SEARCH_DEBOUNCE_MS = 300  # the search runs on the server: wait for a pause in typing

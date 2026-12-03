@@ -21,7 +21,6 @@ clean on fresh checkouts.
 """
 
 import json
-import logging
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,9 +29,10 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, html
 
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 CHANGELOG_FILENAME = "changelog.json"
 

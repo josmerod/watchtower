@@ -4,7 +4,6 @@ Prevents cascading failures by temporarily disabling ETLs that fail repeatedly.
 """
 
 import json
-import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -13,8 +12,9 @@ from pydantic import BaseModel
 
 from src.config.settings import get_settings
 from src.utils.datetime_utils import utc_now
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class CircuitBreakerState(BaseModel):

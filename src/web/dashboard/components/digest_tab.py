@@ -12,7 +12,6 @@ by that tab's own functions, with a link that opens the tab.
 """
 
 import json
-import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,13 +22,14 @@ from dash.development.base_component import Component
 from dash.exceptions import PreventUpdate
 
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.utils import only_inserted
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DATA_FILE = "insights/digest_latest.json"
 # The events of the Valencia Events tab, read for the «Hoy en València» block.

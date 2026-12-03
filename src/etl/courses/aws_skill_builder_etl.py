@@ -1,6 +1,5 @@
 import gzip
 import json
-import logging
 import time
 import unicodedata
 import urllib.error
@@ -15,8 +14,9 @@ from bs4 import BeautifulSoup
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.course import AwsSkillBuilderModel
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 BASE_URL = "https://www.classcentral.com"
 PROVIDER_PATH = "/provider/aws-skill-builder"
@@ -230,5 +230,4 @@ class AwsSkillBuilderETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
     AwsSkillBuilderETL(name="aws_skill_builder_etl").run()

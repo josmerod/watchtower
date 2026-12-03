@@ -1,5 +1,4 @@
 import hashlib
-import logging
 import os
 import sys
 import threading
@@ -90,6 +89,7 @@ def _palette_shortcuts_json() -> str:
 
 
 # Removed notifications tab import as per UI cleanup
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.spanish_public_aid_tab import (
     register_spanish_aid_callbacks,
@@ -367,7 +367,7 @@ app.layout = _serve_layout
 # Expose enhanced health/metrics endpoints
 server = app.server
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Initialize health monitor
 health_monitor = HealthMonitor()

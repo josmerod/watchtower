@@ -12,7 +12,6 @@ an empty result: an empty query is a client bug, not a legitimate "no matches"
 state, and 400 keeps the palette from rendering stale-empty groups).
 """
 
-import logging
 import threading
 from pathlib import Path
 from typing import Any
@@ -23,8 +22,9 @@ from pydantic import BaseModel
 
 from src.services.content_search import DEFAULT_LIMIT, MAX_LIMIT, ContentSearchIndex
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 search_router = APIRouter(tags=["search"])
 

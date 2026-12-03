@@ -13,7 +13,6 @@ Displays model performance across several benchmark sources:
 """
 
 import json
-import logging
 import math
 import os
 import re
@@ -23,12 +22,13 @@ from typing import Any, TypedDict
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import create_search_input, filter_content
 from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # ── Data files ──────────────────────────────────────────────
 

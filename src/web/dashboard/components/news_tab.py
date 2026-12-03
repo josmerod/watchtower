@@ -1,4 +1,3 @@
-import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
@@ -40,6 +39,7 @@ _ALL_NEWS_SOURCES = {
 # (2026-11-30) stay in _ALL_NEWS_SOURCES — their per-source lookups and the CSV export need them — and
 # are searched there.
 _NEWS_SEARCH_SOURCES = {key: config for key, config in _ALL_NEWS_SOURCES.items() if key not in FEEDS_SOURCES_CONFIG}
+from src.utils.logging import get_logger
 from src.web.dashboard.search_utils import (
     create_search_input,
     filter_content,
@@ -48,7 +48,7 @@ from src.web.dashboard.search_utils import (
 )
 
 # Configure logging
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # --- Data Loading ---
 

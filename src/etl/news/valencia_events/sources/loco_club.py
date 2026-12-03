@@ -32,6 +32,7 @@ from src.etl.news.valencia_events.dom import text_of
 from src.etl.news.valencia_events.http import fetch_page, or_page_changed
 from src.etl.news.valencia_events.jsonld import iter_jsonld_items, parse_amount
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record, clock_text
+from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
 HOME_URL = "https://lococlub.es/"
@@ -166,7 +167,7 @@ def parse(html: bytes) -> list[dict[str, Any]]:
 
 def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the home page once and return its concerts."""
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     log.info(f"Fetching the Loco Club agenda from {HOME_URL}")
     records = or_page_changed(parse(fetch_page(HOME_URL)), HOME_URL, TILE_SELECTOR)
     log.info(f"Retrieved {len(records)} events from Loco Club")

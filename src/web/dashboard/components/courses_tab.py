@@ -8,7 +8,6 @@ subtab opened again keeps the table it has.
 """
 
 import json
-import logging
 import os
 import re
 import time
@@ -18,10 +17,11 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 from dash import Input, Output, State, dcc, html
 
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.table import TABLE_SCROLL_STYLE, paginate, pagination_controls, render_items_table
 from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # --- Constants ---
 # Two registered ETLs scrape Class Central's Coursera provider page and write

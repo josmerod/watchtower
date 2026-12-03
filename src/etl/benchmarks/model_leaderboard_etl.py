@@ -35,7 +35,6 @@ Runnable standalone: ``uv run python -m src.etl.benchmarks.model_leaderboard_etl
 from __future__ import annotations
 
 import json
-import logging
 import re
 import time
 import unicodedata
@@ -56,9 +55,9 @@ from src.models.benchmarks import (
     ModelLeaderboardRowModel,
 )
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 USER_AGENT = "watchtower-etl/1.0"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"

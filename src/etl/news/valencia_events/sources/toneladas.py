@@ -28,6 +28,7 @@ from src.etl.news.valencia_events.dates import month_number, weekday_number, yea
 from src.etl.news.valencia_events.dom import absolute_url, href_str, text_of
 from src.etl.news.valencia_events.http import fetch_page, or_page_changed
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record, clock_text
+from src.utils.logging import get_logger
 
 BASE_URL = "https://16toneladas.com"
 LISTING_URL = BASE_URL + "/programacion"
@@ -117,7 +118,7 @@ def parse(html: bytes, fetch_day: date | None = None) -> list[dict[str, Any]]:
 
 def fetch(logger: logging.Logger | None = None, fetch_day: date | None = None) -> list[dict[str, Any]]:
     """Fetch the programme once and return its concerts."""
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     log.info(f"Fetching the 16 Toneladas programme from {LISTING_URL}")
     records = or_page_changed(parse(fetch_page(LISTING_URL), fetch_day), LISTING_URL, OVERLAY_SELECTOR)
     log.info(f"Retrieved {len(records)} concerts from 16 Toneladas")

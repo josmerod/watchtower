@@ -4,7 +4,6 @@ Tabbed interface per category, mirroring the News tab style.
 """
 
 import hashlib
-import logging
 import re
 import sys
 import time
@@ -26,6 +25,7 @@ from src.services.data_loader import (
 from src.services.data_loader import (
     format_article_date as format_article_date_shared,
 )
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import (
     create_search_input,
@@ -37,8 +37,7 @@ from src.web.dashboard.trend_utils import (
 )
 
 # Configure logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # --- Data Loading ---
 

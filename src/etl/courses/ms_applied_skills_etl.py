@@ -11,7 +11,6 @@ retirement notice marks its credential with ``retired`` (and with
 
 import datetime
 import json
-import logging
 import re
 from pathlib import Path
 from typing import Any, cast
@@ -20,9 +19,10 @@ import requests
 
 from src.etl.base import BaseETL
 from src.models.course import MsAppliedSkillModel
+from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 API_URL = "https://learn.microsoft.com/api/catalog/"
 
@@ -234,6 +234,5 @@ class MsAppliedSkillsETL(BaseETL):
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     etl = MsAppliedSkillsETL()
     etl.run()

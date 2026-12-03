@@ -1,7 +1,6 @@
 """API routers for Watchtower data."""
 
 import json
-import logging
 from collections.abc import Collection
 
 from fastapi import APIRouter, HTTPException, Query
@@ -24,9 +23,10 @@ from src.services.data_loader import (
     load_data_from_file,
     source_dedupe_rule,
 )
+from src.utils.logging import get_logger
 
 # Configure logging
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 router = APIRouter()
 

@@ -7,7 +7,6 @@ custom shortcuts happens without restarting the server.
 """
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -18,11 +17,12 @@ from dash import ALL, Input, Output, State, dcc, html
 
 # Import repository pattern (NEW)
 from src.repositories import BaseRepository
+from src.utils.logging import get_logger
 
 # Import shared utilities
 from src.web.dashboard.utils import get_config_path, get_data_path, only_inserted
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 CUSTOM_SHORTCUTS_PATH = Path(get_data_path("shortcuts", "custom_shortcuts.json"))
 

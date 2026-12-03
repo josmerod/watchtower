@@ -18,7 +18,6 @@ M5 snapshot history (spec 13).
 """
 
 import json
-import logging
 import math
 import os
 import re
@@ -36,6 +35,7 @@ from dash.exceptions import PreventUpdate
 
 from src.etl.github.stack_eol_etl import eol_badge
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import TTLDataCache, read_text
 from src.web.dashboard.components.shared.icons import icon
@@ -43,7 +43,7 @@ from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Source definitions: key -> (label, data file path relative to data/, icon).
 # A source may read several files ("files") which are merged and de-duplicated

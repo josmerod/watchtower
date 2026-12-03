@@ -25,15 +25,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(f"watchtower.{__name__}")
+logger = get_logger(f"watchtower.{__name__}")
 
 #: Filename stems that hold mutable state and must never be pruned.
 _PROTECTED_NAMES = {"state.json", "etl_state.json"}
@@ -385,8 +385,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", type=_str2bool, nargs="?", const=True, default=True, help="Dry-run switch, true by default. Pass --dry-run=false to delete.")
     parser.add_argument("--apply", action="store_true", help="Shorthand for --dry-run=false: actually delete pruned files.")
     args = parser.parse_args(argv)
-
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     dry_run = args.dry_run and not args.apply
     data_dir = args.data_dir if args.data_dir is not None else Path(get_project_root()) / "data"

@@ -3,16 +3,15 @@
 Handles proxy rotation and session creation to avoid IP bans.
 """
 
-import logging
-
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from src.config.settings import get_settings
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class ProxyManager:

@@ -13,7 +13,6 @@ Output:
 
 import argparse
 import json
-import logging
 import os
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
@@ -21,10 +20,10 @@ from urllib.parse import urlparse
 import yt_dlp
 
 from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.logging import get_logger
 
 # Set up logging
-logger = logging.getLogger("youtube_shorts_etl")
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = get_logger("youtube_shorts_etl")
 
 # Configuration
 # Default target channel (can be overridden or expanded in variables)

@@ -9,7 +9,6 @@ callback. BDNS data is reused under its legal notice: the attribution it asks fo
 The labels are in Spanish.
 """
 
-import logging
 import unicodedata
 from collections import Counter
 from datetime import date, datetime
@@ -24,11 +23,12 @@ from dash.exceptions import PreventUpdate
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory, PortalCallStatus
 from src.repositories import BaseRepository
 from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.health import source_health_dots
 from src.web.dashboard.components.shared.table import paginate, pagination_controls, render_items_table
 from src.web.dashboard.search_utils import create_search_input
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # What the ETLs of src/etl/spanish_public_aid/ write, by source key: the same registry /api/v1/spanish-aid reads.
 AID_FILES: dict[str, dict[str, Any]] = {key: {"path": Path(config["path"]), "name": config["name"], "territory": config["territory"]} for key, config in SPANISH_AID_SOURCES_CONFIG.items()}

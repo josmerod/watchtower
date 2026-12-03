@@ -39,7 +39,6 @@ the group exits non-zero.
 
 import concurrent.futures
 import json
-import logging
 import os
 import re
 import threading
@@ -58,10 +57,10 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..
 from src.etl.goldigging import channel_topics
 from src.etl.goldigging.channel_topics import load_channel_topics
 from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.logging import get_logger
 
 # Set up logging
-logger = logging.getLogger("goldigging_youtube_posts")
-logging.basicConfig(level=logging.INFO)
+logger = get_logger("goldigging_youtube_posts")
 
 BASE_OUTPUT_DIR = "data/youtube"
 

@@ -19,7 +19,6 @@ the GitHub registry lived in one repository, and half of Linkly's skills gave no
 """
 
 import json
-import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -30,6 +29,7 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, State, dcc, html
 
 from src.services.data_loader import SKILLS_MCP_SOURCES_CONFIG
+from src.utils.logging import get_logger
 from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import TTLDataCache, read_text
@@ -37,7 +37,7 @@ from src.web.dashboard.components.shared.table import render_items_table, title_
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.utils import clicked_prop
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # --- Subtabs ---
 

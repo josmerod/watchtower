@@ -31,6 +31,7 @@ from src.etl.news.valencia_events.dates import parse_written_range
 from src.etl.news.valencia_events.dom import text_of
 from src.etl.news.valencia_events.http import fetch_page, or_page_changed
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
+from src.utils.logging import get_logger
 
 HOME_URL = "https://larambleta.com/"
 SOURCE = "larambleta.com"
@@ -121,7 +122,7 @@ def parse(html: bytes, today: date | None = None) -> list[dict[str, Any]]:
 
 def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the home page once and return its events."""
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     log.info(f"Fetching La Rambleta programme from {HOME_URL}")
     records = or_page_changed(parse(fetch_page(HOME_URL)), HOME_URL, ".content_entradas")
     log.info(f"Retrieved {len(records)} events from La Rambleta")

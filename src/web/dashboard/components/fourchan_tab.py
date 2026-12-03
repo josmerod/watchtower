@@ -1,6 +1,5 @@
 """4chan Generals Tab Component for Watchtower Dashboard"""
 
-import logging
 import math
 from datetime import datetime
 from pathlib import Path
@@ -17,11 +16,12 @@ from dash.dash_table.Format import Format, Group, Scheme
 # Import repository pattern (NEW)
 from src.etl.fourchan.fourchan_generals_etl import DEFAULT_BOARDS
 from src.repositories import BaseRepository
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.table import render_items_table
 from src.web.dashboard.utils import get_data_path
 
 # Set up logging
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DATA_FILE = Path(get_data_path("4chan_generals", "output", "latest.json"))
 

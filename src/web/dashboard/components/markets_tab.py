@@ -12,7 +12,6 @@ keyless, data never leaves the browser.
 """
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -21,13 +20,14 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, State, dcc, html
 
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 from src.web.dashboard.components import portfolio, saved_items
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
 from src.web.dashboard.utils import DROPDOWN_LABELS, clicked_prop
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DATA_FILE = "markets/coingecko_latest.json"
 

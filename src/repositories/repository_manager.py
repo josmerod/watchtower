@@ -5,13 +5,13 @@ Manages multiple repositories and provides unified data access interface.
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from src.repositories.base_repository import BaseRepository, DataFrameRepository
+from src.utils.logging import get_logger
 
 
 class RepositoryManager:
@@ -32,7 +32,7 @@ class RepositoryManager:
         """
         self.name = name
         self._repositories: dict[str, BaseRepository] = {}
-        self._logger = logging.getLogger(f"RepositoryManager.{name}")
+        self._logger = get_logger(f"RepositoryManager.{name}")
 
     def register(self, key: str, repository: BaseRepository) -> None:
         """Register a repository.
@@ -180,7 +180,7 @@ class AggregatedRepository(DataFrameRepository):
         self.name = name
         self.repositories = repositories
         self.merge_column = merge_column
-        self._logger = logging.getLogger(f"AggregatedRepository.{name}")
+        self._logger = get_logger(f"AggregatedRepository.{name}")
 
     def load_data(self) -> pd.DataFrame:
         """Load and aggregate data from all repositories.

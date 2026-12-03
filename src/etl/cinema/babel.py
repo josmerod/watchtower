@@ -9,7 +9,6 @@ prints no address and no price.
 
 from __future__ import annotations
 
-import logging
 import re
 from datetime import date
 from typing import Any
@@ -17,8 +16,9 @@ from typing import Any
 from bs4 import BeautifulSoup, Tag
 
 from src.etl.cinema.common import Listing, ListingResult, SourceUnavailable, attr_of, clock_time, day_from_label, http_url, make_session, read_listings, text_of, version_from_language
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SOURCE = "cinesbabel.com"
 

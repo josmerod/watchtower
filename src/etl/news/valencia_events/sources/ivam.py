@@ -26,6 +26,7 @@ from src.etl.news.valencia_events.dates import parse_written_range
 from src.etl.news.valencia_events.dom import text_of
 from src.etl.news.valencia_events.http import fetch_page, or_page_changed, pause
 from src.etl.news.valencia_events.records import build_record
+from src.utils.logging import get_logger
 
 ACTIVITIES_URL = "https://ivam.es/es/actividades/"
 EXHIBITIONS_URL = "https://ivam.es/es/exposiciones/"
@@ -115,7 +116,7 @@ def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     Raises:
         PageChangedError: Neither page showed a card (one blank page is only logged).
     """
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     pages: list[tuple[bytes, str]] = []
     for index, (url, kind) in enumerate(((ACTIVITIES_URL, "activities"), (EXHIBITIONS_URL, "exhibitions"))):
         if index:

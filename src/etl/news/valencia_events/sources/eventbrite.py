@@ -21,6 +21,7 @@ from src.etl.news.valencia_events.dates import to_iso_date
 from src.etl.news.valencia_events.dom import href_str
 from src.etl.news.valencia_events.http import PageChangedError, fetch_page
 from src.etl.news.valencia_events.jsonld import iter_jsonld_items, jsonld_location, jsonld_offers, jsonld_venue
+from src.utils.logging import get_logger
 
 LISTING_URL = "https://www.eventbrite.es/d/spain--valencia/all-events/"
 SOURCE = "eventbrite.com"
@@ -153,7 +154,7 @@ def parse(html: bytes, logger: logging.Logger | None = None) -> list[dict]:
     Raises:
         PageChangedError: The page shows neither structured data nor an event card.
     """
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     soup = BeautifulSoup(html, "html.parser")
     events = _jsonld_events(soup)
     if events:
@@ -174,6 +175,6 @@ def fetch_events(logger: logging.Logger | None = None) -> list[dict]:
         requests.RequestException: The page could not be read.
         PageChangedError: The page answered but no longer shows its events.
     """
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     log.info("Fetching events from Eventbrite")
     return parse(fetch_page(LISTING_URL, user_agent=SCRAPER_DEFAULT_USER_AGENT), log)

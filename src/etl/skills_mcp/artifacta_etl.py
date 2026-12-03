@@ -23,7 +23,6 @@ Output:
 """
 
 import json
-import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,8 +31,9 @@ from typing import Any
 from src.etl.skills_mcp.common import Ranking, datetime_or_none, first_seen_key, float_or_none, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import ArtifactaServerModel
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SOURCE = "Artifacta"
 DATA_URL = "https://artifacta.io/mcp-leaderboard/data.json"

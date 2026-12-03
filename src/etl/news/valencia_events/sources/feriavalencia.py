@@ -26,6 +26,7 @@ from src.etl.news.valencia_events.dates import DateToken, month_number, resolve_
 from src.etl.news.valencia_events.dom import text_of
 from src.etl.news.valencia_events.http import fetch_page, or_page_changed
 from src.etl.news.valencia_events.records import build_record
+from src.utils.logging import get_logger
 
 CALENDAR_URL = "https://www.feriavalencia.com/calendario-proximos-eventos/"
 SOURCE = "feriavalencia.com"
@@ -144,7 +145,7 @@ def _first_event_start(tokens: list[DateToken], reference: date, earliest: date,
 
 def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the calendar once and return its events."""
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     log.info(f"Fetching Feria Valencia calendar from {CALENDAR_URL}")
     records = or_page_changed(parse(fetch_page(CALENDAR_URL)), CALENDAR_URL, ".evento")
     log.info(f"Retrieved {len(records)} events from the Feria Valencia calendar")

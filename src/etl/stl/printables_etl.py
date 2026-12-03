@@ -43,7 +43,6 @@ Output:
     data/stl/printables_<listing>_latest.json (+ a timestamped snapshot)
 """
 
-import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,9 +53,10 @@ import requests
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.stl import common
 from src.models.stl import StlList
+from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 PRINTABLES_BASE_URL = "https://www.printables.com"
 PRINTABLES_API_URL = "https://api.printables.com/graphql/"
@@ -236,7 +236,6 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
 
 def main() -> None:
     """Run the Printables ETL."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     logger.info("Starting Printables ETL")
     try:
         run()

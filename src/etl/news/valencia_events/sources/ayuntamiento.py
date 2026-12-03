@@ -25,6 +25,7 @@ from typing import Any
 from src.etl.news.valencia_events.dates import MADRID
 from src.etl.news.valencia_events.http import PageChangedError, fetch_page
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
+from src.utils.logging import get_logger
 
 AGENDA_URL = "https://www.valencia.es/cas/agenda-de-la-ciudad"
 DETAIL_URL = AGENDA_URL + "/-/content/"
@@ -159,7 +160,7 @@ def parse(html: bytes) -> list[dict[str, Any]]:
 
 def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the agenda once and return its events."""
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     log.info(f"Fetching agenda from {AGENDA_URL}")
     records = parse(fetch_page(AGENDA_URL))
     log.info(f"Retrieved {len(records)} events from {AGENDA_URL}")

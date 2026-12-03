@@ -3,7 +3,6 @@ Displays ETL metrics, performance charts, and error tracking
 """
 
 import json
-import logging
 import os
 import threading
 from datetime import UTC, datetime, timedelta
@@ -20,13 +19,13 @@ from dash.dash_table.Format import Format, Group, Scheme
 
 from src.utils.etl_runs import dead_rows, registered_scripts
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.utils import DARK_FIGURE, get_data_path
 
 # Configure logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _FRESHNESS_STYLES = {
     "fresh": ("🟢", "success"),
