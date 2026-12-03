@@ -899,3 +899,55 @@ def test_a_run_that_raises_starts_the_streak_over():
     etl.extract = extract
     etl.run()
     assert _latest_summary(etl)["empty_streak"] == 1
+
+
+def test_without_proxies_the_etl_keeps_one_http_session_and_a_run_closes_it(monkeypatch):
+    """T-353: every access built a new session and none was ever closed; without proxies they would all be the same one."""
+    etl = SimpleTestETL(name="session_etl", retry_delay=0)
+    monkeypatch.setattr(etl.proxy_manager, "proxies", [])  # what production has: no proxy reaches the container
+    built = []
+    get_session = etl.proxy_manager.get_session
+    monkeypatch.setattr(etl.proxy_manager, "get_session", lambda retries: built.append(get_session(retries=retries)) or built[-1])
+
+    first = etl.http_session
+    assert etl.http_session is first and len(built) == 1  # one session for the whole instance, not one per request
+
+    close = MagicMock()
+    monkeypatch.setattr(first, "close", close)
+    etl.run()
+
+    close.assert_called_once()
+    second = etl.http_session
+    assert second is not first and len(built) == 2  # a closed session is never handed out again
+
+
+def test_a_run_that_fails_closes_the_http_session_too(monkeypatch):
+    """T-353: the session goes in the ``finally`` of ``run``, success or not."""
+    etl = SimpleTestETL(name="flaky_session_etl", max_retries=0, retry_delay=0)
+    monkeypatch.setattr(etl.proxy_manager, "proxies", [])
+    close = MagicMock()
+    monkeypatch.setattr(etl.http_session, "close", close)
+    etl.extract = MagicMock(side_effect=ETLError("source down"))
+
+    with pytest.raises(ETLError):
+        etl.run()
+
+    close.assert_called_once()
+
+
+def test_with_proxies_every_access_still_gets_a_new_session(monkeypatch):
+    """T-353: the rotation stays. With proxies configured each request leaves through the next one, so none is kept."""
+    etl = SimpleTestETL(name="rotating_etl", retry_delay=0)
+    proxies = ["http://proxy1.invalid:8080", "http://proxy2.invalid:8080"]
+    monkeypatch.setattr(etl.proxy_manager, "proxies", proxies)
+
+    first, second = etl.http_session, etl.http_session
+
+    assert first is not second
+    assert (first.proxies["http"], second.proxies["http"]) == (proxies[0], proxies[1])
+    assert etl._http_session is None
+
+
+def test_closing_when_no_session_was_kept_is_nothing():
+    """T-353: the circuit breaker skips a run before any request; ``close_http_session`` must still be safe to call."""
+    SimpleTestETL(name="unfetched_etl", retry_delay=0).close_http_session()

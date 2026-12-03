@@ -220,6 +220,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
 
         # Story 7.2: Initialize Proxy Manager
         self.proxy_manager = ProxyManager()
+        # T-353: the session `http_session` returns while no proxy is configured; None until the first request
+        self._http_session: requests.Session | None = None
 
         self._ensure_directories()
 
@@ -325,8 +327,27 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
 
     @property
     def http_session(self) -> Any:  # requests.Session
-        """Get a configured HTTP session (with proxy rotation)."""
-        return self.proxy_manager.get_session(retries=self.max_retries)
+        """Get a configured HTTP session.
+
+        With proxies configured every access returns a new session, so that each request leaves through the next
+        proxy. Without them every session would be the same one, so the instance keeps a single session: its
+        connections are reused from request to request and it keeps whatever the sources set during the run, as any
+        session does. ``run`` closes it (T-353).
+        """
+        if self.proxy_manager.proxies:
+            return self.proxy_manager.get_session(retries=self.max_retries)
+        if self._http_session is None:
+            self._http_session = self.proxy_manager.get_session(retries=self.max_retries)
+        return self._http_session
+
+    def close_http_session(self) -> None:
+        """Close the session ``http_session`` kept, if it kept one; the next access opens another."""
+        session, self._http_session = self._http_session, None
+        if session is not None:
+            try:
+                session.close()
+            except Exception as e:  # closing a connection must never fail the run
+                self.logger.debug(f"Could not close the HTTP session: {e}")
 
     @retry(
         stop=stop_after_attempt(3),
@@ -691,6 +712,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 final_msg = str(e)
             raise ETLError(final_msg, context=err_ctx, cause=e) from e
         finally:
+            self.close_http_session()
             self.metrics.finish()
             # T-214: how the run ended goes into its summary; a streak of empty runs fails this one (raised below)
             empty_failure = self._note_empty_run(run_threw_exception)
