@@ -1,27 +1,42 @@
 """The `!important` flags of the dashboard's sheets stay where the audit left them.
 
-T-253 took the blanket rules out of the sheets and left 983 flags behind. T-331 audits them one by one in the browser:
-every rendered element's computed values over the longhands each flagged rule declares, in every tab, subtab and open
-menu at 1366 and 390 px, in the command palette, with hover, focus and active forced, and an element built for every
-rule that no view rendered; then each flag taken off alone, through the CSSOM, and the inventory read again.
+T-253 took the blanket rules out of the sheets and left 983 flags behind, comments not counted. T-331 audits them all
+at once in the browser: every rendered element's computed values over the longhands each flagged rule declares, in
+every tab, subtab and open menu at six widths — 390, 520, 600, 900, 1100 and 1366 px, one per interval the sheets'
+media queries tell apart — in the command palette, with hover, focus and active forced, and an element built for every
+rule that no view renders; then each flag taken off alone, through the CSSOM and by name, and the inventory read again.
 
 A flag goes when taking it off changed no computed value and no rival would beat its declaration without it in any
-state — or every rival that would is another flagged rule of ours that goes too. Two of ours that carry a flag only
-to beat each other go together.
+state — or every rival that would is another flagged rule of ours that goes too. Two of ours that carry a flag only to
+beat each other go together. A rival seen taking over on a rendered element is never argued away, and neither is a
+state that only exists once a script has stamped a class (a tab bar scrolled to its end carries `wt-more-left` alone).
 
-This first pass covered the 223 flags of `css/mobile_responsive.css`, `css/valencia_events.css`, `css/videos.css`
-and `css/icons.css`. 68 went: 63 alone, the four `margin-left` / `margin-right` of `.row` as two pairs, and
-`loading: lazy !important`, a declaration no browser reads. 155 stay in those sheets: 23 that a rival would beat on
-a rendered element, 34 that it would beat only in a forced state, 5 on an element a library builds at run time, 91
-whose rule reached no element of any view and 2 that could not be measured. The two sheets at the root of the
-assets, `style.css` and `zz_visual_refresh.css`, hold the other 760; they are the next pass.
+A flag also goes only when a pass over the rendered page matched its rule. The element the audit builds for a rule
+that no view renders carries the classes of its selector and none of the others the real one has, so a flagged rival
+that matches through one of them is never compared: an earlier candidate lost that way the colours of the filter toggle
+of Videos in its on state (Bootstrap's `btn-outline-secondary` paints it through the final sheet). A rule stays
+unrendered when its element exists only in a state no view shows.
 
-The proof, in the same page: the three sheets swapped through the CSSOM for their old text and back, three readings
-per view — 123 views, 49,954 elements and 209,007 forced-state signatures at 390 px, and the same 123 views with
-49,624 elements and 207,141 signatures at 1366 px — and no element changed, appeared or disappeared.
+What renders is decided by the data, and a rival can live where no stylesheet holds it: the first audit read a copy of
+the data from August and September, some tabs showed a fraction of what they show with current data, and on one of them
+the missing rows were the whole point — a tab's code sets a style attribute on the elements only data brings in (the
+headers of the tables of 4chan carry their `letter-spacing` inline), and a flag that outranks it looks unused until a
+row is there. So the audit ran twice, on a dashboard fed by that copy and on one fed by a copy of production's data of
+the same day (24 rendered passes and 2 synthetic ones, 2,116 views, 1,054,734 elements), and a flag goes only when
+neither dashboard needs it. A rule that no element of either renders stays (165).
 
-These tests pin the count of every sheet: a new flag fails until the audit shows it does something, a sheet that
-loses flags updates its line, and a new sheet fails the moment it ships one.
+317 went: 256 alone, 60 with another flag that goes (30 sets of one to six), and `loading: lazy !important`, a
+declaration no browser reads. 666 stay: the 165 above, 145 whose rule reached no element of any view at any width, 158
+that a rival would beat only in a forced state, 163 that it would beat on a rendered element, 29 on an element a
+library builds at run time, 4 that could not be measured and 2 whose change no declaration explains. The two audits
+moved 19 flags from one reason to another and lost none.
+
+The proof, in the same page: the sheets swapped through the CSSOM for their old text and back, three readings per view
+— without, with, without — every tab bar read again scrolled to its end, on both dashboards, and no element changed,
+appeared or disappeared at any of the six widths.
+
+These tests pin the count of every sheet: a new flag fails until the audit shows it does nothing, a sheet that loses
+flags updates its line, and a new sheet fails the moment it ships one.
 """
 
 import re
@@ -34,12 +49,12 @@ ASSETS = Path(get_project_root()) / "src" / "web" / "dashboard" / "assets"
 # What T-331 left on 2026-12-03, comments not counted.
 AUDITED_COUNTS = {
     "css/icons.css": 1,
-    "css/mobile_responsive.css": 116,
+    "css/mobile_responsive.css": 125,
     "css/shortcuts.css": 0,
-    "css/valencia_events.css": 28,
-    "css/videos.css": 10,
-    "style.css": 490,
-    "zz_visual_refresh.css": 270,
+    "css/valencia_events.css": 36,
+    "css/videos.css": 12,
+    "style.css": 308,
+    "zz_visual_refresh.css": 184,
 }
 
 

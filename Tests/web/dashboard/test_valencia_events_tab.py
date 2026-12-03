@@ -398,7 +398,11 @@ def test_a_long_price_text_wraps_and_stops_at_three_lines() -> None:
     assert "text-nowrap" in _props(vet._price_cell({"price": 15, "price_max": 60}))["className"] and "text-nowrap" in _props(vet._price_cell({"price": 12.5}))["className"]
     clamp = re.search(r"html body #valencia-results td \.valencia-price-text \{([^}]*)\}", MAP_CSS_PATH.read_text(encoding="utf-8"))
     assert clamp is not None and "-webkit-line-clamp: 3" in clamp.group(1) and "overflow: hidden" in clamp.group(1), "three lines, then an ellipsis"
-    assert "background-color: transparent !important" in clamp.group(1), "a box of its own: it must not paint over the stripes of the table"
+    assert "background-color: transparent" in clamp.group(1), "a box of its own: it must not paint over the stripes of the table"
+    # The flag of that declaration went with T-331: the stripes paint the cell, never the text, and no other sheet
+    # styles the price text, so nothing rivals the declaration (measured on the rendered rows).
+    painters = [path.name for path in MAP_CSS_PATH.parent.parent.rglob("*.css") if path != MAP_CSS_PATH and "valencia-price-text" in path.read_text(encoding="utf-8")]
+    assert not painters, f"another sheet styles the price text ({painters}): the clamp's box may need its flag back"
 
 
 def test_what_the_cells_say() -> None:

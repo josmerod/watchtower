@@ -17,8 +17,8 @@ html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active,
 html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"] {
     background: #a37fff !important;
     background-color: #a37fff !important;
-    border-color: #a37fff;
-    color: #0f172a;
+    border-color: #a37fff !important;
+    color: #0f172a !important;
 }
 
 html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active:hover,
