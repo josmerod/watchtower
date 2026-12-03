@@ -1,5 +1,7 @@
 """Integration tests for the Watchtower API."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -35,6 +37,20 @@ def test_get_sources_serves_the_names_as_data():
     description = app.openapi()["paths"]["/api/v1/sources"]["get"]["description"]
     assert "names are data" in description
     assert "translates" in description
+
+
+def test_the_alphaxiv_feed_is_served_under_its_key(monkeypatch, tmp_path):
+    """T-355: the file the ETL writes is served by its source key, under the feed's name (a fixture file: never the real ``data/``)."""
+    from src.services import data_loader
+
+    path = tmp_path / "alphaxiv_trending_latest.json"
+    path.write_text(json.dumps([{"title": "A trending paper", "link": "https://www.alphaxiv.org/abs/2611.41696", "published": "2026-11-30T17:31:59.000Z", "source": "alphaxiv_trending"}]), encoding="utf-8")
+    monkeypatch.setitem(data_loader.ARXIV_SOURCES_CONFIG, "alphaxiv_trending", {"path": str(path), "name": "alphaXiv Trending"})
+    response = client.get("/api/v1/arxiv", params={"source": "alphaxiv_trending"})
+    assert response.status_code == 200
+    assert [(item["title"], item["url"], item["source"], item["category"], item["published_at"]) for item in response.json()] == [
+        ("A trending paper", "https://www.alphaxiv.org/abs/2611.41696", "alphaXiv Trending", "alphaxiv_trending", "2026-11-30 17:31 UTC")
+    ]
 
 
 def test_get_news():

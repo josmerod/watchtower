@@ -108,6 +108,10 @@ ARXIV_SOURCES_CONFIG = {
         "path": get_data_path("arxiv", "hf_daily_papers_latest.json"),
         "name": "🔥 HF Trending",
     },
+    "alphaxiv_trending": {
+        "path": get_data_path("arxiv", "alphaxiv_trending_latest.json"),
+        "name": "alphaXiv Trending",
+    },
     "all_arxiv": {
         "path": get_data_path("arxiv", "arxiv_papers_latest.json"),
         "name": "All Papers",

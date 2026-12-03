@@ -76,11 +76,12 @@ _CITATION_SOURCE_TOOLTIPS = {
 _CITATION_TOOLTIP_FALLBACK = "Número de citas"
 
 # The names of the categories as the bar, the search box and the alerts say them, in Spanish: a common noun is
-# translated (T-248); "HF Trending" is the source's own name and stays, as the glossary keeps Hacker News or LiveBench.
-# ``ARXIV_SOURCES_CONFIG`` keeps its English names: the API serves them, and the tab must not change what another reader
-# sees. A category added there later keeps its name.
+# translated (T-248); "HF Trending" and "alphaXiv" are the sources' own names and stay, as the glossary keeps Hacker
+# News or LiveBench. ``ARXIV_SOURCES_CONFIG`` keeps its English names: the API serves them, and the tab must not change
+# what another reader sees. A category added there later keeps its name.
 _CATEGORY_LABELS = {
     "hf_trending": "🔥 HF Trending",
+    "alphaxiv_trending": "\U0001f4ac\ufe0f alphaXiv",  # the speech bubble with its variation selector: without it the bubble renders in grey
     "all_arxiv": "Todos los artículos",
     "machine_learning": "Aprendizaje automático",
     "computer_vision": "Visión por computador",
@@ -448,7 +449,7 @@ def register_arxiv_callbacks(app):
 
 
 def _arxiv_source_keys() -> list[str]:
-    """The categories, in the order of the bar: the one of ``ARXIV_SOURCES_CONFIG`` (HF trending first, then All)."""
+    """The categories, in the order of the bar: the one of ``ARXIV_SOURCES_CONFIG`` (the trending feeds first, then All)."""
     return list(ARXIV_SOURCES_CONFIG)
 
 

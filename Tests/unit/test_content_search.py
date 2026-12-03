@@ -39,14 +39,17 @@ def test_kinds_and_normalization(tmp_path: Path):
     _write(tmp_path, "news/techcrunch_latest.json", [{"title": "Some news", "link": "https://tc/1", "published": "2026-08-28T08:00:00Z"}])
     _write(tmp_path, "github/stack_releases_latest.json", [{"title": "n8n@2.36.8", "link": "https://github.com/n8n-io/n8n", "published": "2026-08-28T07:00:00Z"}])
     _write(tmp_path, "markets/coingecko_latest.json", [{"id": "bitcoin", "name": "Bitcoin", "symbol": "btc", "fetched_at": "2026-08-28T06:00:00Z"}])
-    _write(tmp_path, "arxiv/hf_daily_papers_latest.json", [{"title": "A paper", "link": "https://arxiv/1", "published": "2026-08-28T05:00:00Z"}])
+    _write(tmp_path, "arxiv/hf_daily_papers_latest.json", [{"title": "A paper", "link": "https://arxiv/1", "published": "2026-08-28T05:00:00Z", "source": "hf_daily_papers"}])
+    _write(tmp_path, "arxiv/alphaxiv_trending_latest.json", [{"title": "A trending paper", "link": "https://alphaxiv/1", "published": "2026-08-28T04:30:00Z", "source": "alphaxiv_trending"}])
     _write(tmp_path, "youtube/SomeChannel/youtube_videos.json", [{"title": "A video", "url": "https://youtu.be/1", "published_at": "2026-08-28T04:00:00Z", "channel": "SomeChannel"}])
     items = {(i["kind"], i["title"]): i for i in build_index(tmp_path)}
-    assert set(items) == {("news", "Some news"), ("release", "n8n@2.36.8"), ("coin", "Bitcoin (BTC)"), ("paper", "A paper"), ("video", "A video")}
+    assert set(items) == {("news", "Some news"), ("release", "n8n@2.36.8"), ("coin", "Bitcoin (BTC)"), ("paper", "A paper"), ("paper", "A trending paper"), ("video", "A video")}
     assert items[("coin", "Bitcoin (BTC)")]["url"] == "https://www.coingecko.com/en/coins/bitcoin"
     assert items[("coin", "Bitcoin (BTC)")]["source"] == "CoinGecko"
     assert items[("video", "A video")]["source"] == "SomeChannel"
     assert items[("news", "Some news")]["source"] == "TechCrunch"
+    assert items[("paper", "A paper")]["source"] == "HF Daily Papers"  # the feed's name, not the id the ETL wrote in ``source``
+    assert items[("paper", "A trending paper")]["source"] == "alphaXiv Trending"
     for item in items.values():
         assert set(item) == {"title", "url", "source", "kind", "published", "_epoch"}
 

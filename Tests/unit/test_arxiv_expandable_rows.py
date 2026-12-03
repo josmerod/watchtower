@@ -150,11 +150,11 @@ def test_tab_bar_lists_every_category_and_no_table(patched_data, monkeypatch):
     # Every configured source gets its place in the bar, in the order of the configuration: a new one cannot be missed
     tab_ids = [t.tab_id for t in bar.children]
     assert tab_ids == [f"{tab.ARXIV_TAB_ID_PREFIX}{key}" for key in tab.ARXIV_SOURCES_CONFIG]
-    assert tab_ids[:2] == [f"{tab.ARXIV_TAB_ID_PREFIX}hf_trending", f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv"]
+    assert tab_ids[:3] == [f"{tab.ARXIV_TAB_ID_PREFIX}hf_trending", f"{tab.ARXIV_TAB_ID_PREFIX}alphaxiv_trending", f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv"]
     assert bar.active_tab == tab_ids[0]  # given: the bar would otherwise set it on mount and run the controller once more
     assert all(t.children is None for t in bar.children)  # the content is rendered by the controller, never by the bar
     assert [t.label for t in bar.children] == [tab._category_label(key) for key in tab._arxiv_source_keys()]
-    assert [t.label for t in bar.children] == SPANISH_BAR  # a common noun is translated, HF stays as the source's name (T-248)
+    assert [t.label for t in bar.children] == SPANISH_BAR  # a common noun is translated, HF and alphaXiv stay as the sources' names (T-248)
 
 
 def test_search_box_stays_outside_the_table_container(patched_data, monkeypatch):
@@ -253,6 +253,7 @@ def test_clear_button_empties_the_search_box(patched_data):
 # --- The tab's words are Spanish (T-248) ---
 SPANISH_BAR = [
     "🔥 HF Trending",  # the source's own name, which the glossary keeps like Hacker News or LiveBench
+    "\U0001f4ac\ufe0f alphaXiv",  # the same: the source's own name (T-355)
     "Todos los artículos",
     "Aprendizaje automático",
     "Visión por computador",
