@@ -23,6 +23,9 @@ Scripts here are organized loosely by purpose:
 - **Install / validation**: `install_dev.py`
   (`validate_project.py` removed 2026-11-25: it validated a requirements.txt
   that no longer exists — deps come from `uv sync`).
+- **Hook**: `pre_push_tests.py` — the test run of the pre-push hook
+  (`pytest-check` in `.pre-commit-config.yaml`): the whole suite in two
+  sequential halves, the one without browsers first.
 - **ETL runners (subset / specialty)**: `run_new_watchtower_etls.py`,
   `run_valencia_etls.py`, `run_remote_audible.py`.
 - **Coda integration**: `fetch_coda_tasks.py`, `sync_to_coda.py`,
