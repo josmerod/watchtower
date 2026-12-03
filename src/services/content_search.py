@@ -25,7 +25,6 @@ warning level, never raised.
 """
 
 import json
-import logging
 import re
 import threading
 import time
@@ -35,8 +34,9 @@ from pathlib import Path
 from typing import Any
 
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100

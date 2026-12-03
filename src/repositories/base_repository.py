@@ -5,7 +5,6 @@ Implements Repository pattern to abstract data loading and caching operations.
 
 from __future__ import annotations
 
-import logging
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,6 +13,7 @@ from typing import Any, Generic, TypeVar
 import pandas as pd
 
 from src.utils.datetime_utils import utc_now
+from src.utils.logging import get_logger
 
 T = TypeVar("T")
 
@@ -95,7 +95,7 @@ class BaseRepository(ABC, Generic[T]):
         self.optional = optional
 
         self._cache: CacheEntry[T] | None = None
-        self._logger = logging.getLogger(self.__class__.__name__)
+        self._logger = get_logger(self.__class__.__name__)
 
     def load_data(self) -> T:
         """Load data from source.

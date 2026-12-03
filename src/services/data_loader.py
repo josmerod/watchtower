@@ -1,16 +1,16 @@
 """Shared data loading services for Watchtower Dashboard and API."""
 
 import json
-import logging
 import os
 import re
 from datetime import UTC, datetime
 from typing import Any
 
+from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path, parse_date_universal
 
 # Configure logging
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # --- Configuration ---
 
