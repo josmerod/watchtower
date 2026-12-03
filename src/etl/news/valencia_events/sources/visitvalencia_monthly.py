@@ -24,6 +24,7 @@ from src.etl.news.valencia_events.dates import parse_written_range
 from src.etl.news.valencia_events.dom import absolute_url, text_of
 from src.etl.news.valencia_events.http import fetch_page, or_page_changed, pause
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
+from src.utils.logging import get_logger
 
 BASE_URL = "https://www.visitvalencia.com"
 AGENDA_URL = BASE_URL + "/agenda-valencia/agenda-mensual"
@@ -113,7 +114,7 @@ def fetch(months: Iterable[str], logger: logging.Logger | None = None) -> list[d
     Raises:
         PageChangedError: No month page showed a card: both changed, or both list nothing.
     """
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     pages: list[bytes] = []
     for index, month in enumerate(months):
         if index:

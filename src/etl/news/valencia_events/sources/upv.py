@@ -32,6 +32,7 @@ from src.etl.news.valencia_events.dates import parse_clock, parse_written_range
 from src.etl.news.valencia_events.dom import text_of
 from src.etl.news.valencia_events.http import PageChangedError, fetch_page
 from src.etl.news.valencia_events.records import CITY_VALENCIA, build_record
+from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
 FEED_URL = "https://calum.upv.es/actividades/tema/cultura-y-exposiciones/feed"
@@ -153,7 +154,7 @@ def parse(body: bytes) -> list[dict[str, Any]]:
 
 def fetch(logger: logging.Logger | None = None) -> list[dict[str, Any]]:
     """Fetch the feed once and return its events."""
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     log.info(f"Fetching the culture agenda of the UPV from {FEED_URL}")
     records = parse(fetch_page(FEED_URL))
     log.info(f"Retrieved {len(records)} event(s) from the culture feed of the UPV")

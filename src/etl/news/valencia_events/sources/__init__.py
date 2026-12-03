@@ -37,6 +37,7 @@ from src.etl.news.valencia_events.sources import (
     visitvalencia,
     visitvalencia_monthly,
 )
+from src.utils.logging import get_logger
 
 Fetch = Callable[..., list[dict]]
 
@@ -70,7 +71,7 @@ def _fetch_featured(logger: logging.Logger | None = None) -> list[dict]:
     A month whose page lost its cards is logged and skipped while the other
     one answers; when neither does, the page is reported as changed.
     """
-    log = logger or logging.getLogger(__name__)
+    log = logger or get_logger(__name__)
     records: list[dict] = []
     silent: list[PageChangedError] = []
     for index, month in enumerate(months_now_and_next()):

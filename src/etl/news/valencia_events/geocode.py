@@ -57,6 +57,7 @@ import requests
 from src.etl.news.valencia_events.dates import iso, madrid_now
 from src.etl.news.valencia_events.storage import write_text_atomic
 from src.etl.news.valencia_events.zones import CITY_VALENCIA, MUNICIPALITIES, ONLINE_ZONE, ZONE_CENTROIDS, fold, is_municipality
+from src.utils.logging import get_logger
 
 GEOCODE_CACHE_FILE = "geocode_cache.json"
 CACHE_VERSION = 1
@@ -379,7 +380,7 @@ class Geocoder:
 
     def __init__(self, cache_path: Path, *, logger: logging.Logger | None = None, user_agent: str = USER_AGENT, now: Callable[[], datetime] | None = None):
         self.cache_path = cache_path
-        self.logger = logger or logging.getLogger(__name__)
+        self.logger = logger or get_logger(__name__)
         self._user_agent = user_agent
         self._now = now or madrid_now
         self._cache = load_cache(cache_path)

@@ -32,6 +32,7 @@ from src.etl.news.valencia_events.geocode import clean_address, is_region, is_st
 from src.etl.news.valencia_events.http import SourceBlockedError, fetch_page, pause
 from src.etl.news.valencia_events.normalise import canonical_url, is_permanent
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.utils.logging import get_logger
 
 PAGE_CACHE_FILE = "event_pages.json"
 CACHE_VERSION = 1
@@ -273,7 +274,7 @@ class PageReader:
 
     def __init__(self, cache_path: Path, *, logger: logging.Logger | None = None, budget: int = PAGES_PER_RUN, now: Callable[[], datetime] | None = None):
         self.cache_path = cache_path
-        self.logger = logger or logging.getLogger(__name__)
+        self.logger = logger or get_logger(__name__)
         self._budget = budget
         self._now = now or madrid_now
         self._pages = load_pages(cache_path)
