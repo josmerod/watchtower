@@ -5,12 +5,12 @@ or title, ensuring that the dataset only contains unique course entries.
 """
 
 import json
-import logging
 from typing import Any
 
+from src.utils.logging import get_logger
+
 # Set up logging
-logger = logging.getLogger("course_deduplication")
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logger = get_logger("course_deduplication")
 
 
 def deduplicate_courses(courses: list[dict[str, Any]], key_field: str = "url", prefer_newer: bool = True) -> tuple[list[dict[str, Any]], int]:

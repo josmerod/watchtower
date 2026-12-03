@@ -1,5 +1,4 @@
 import datetime
-import logging
 import os
 import zipfile
 from pathlib import Path
@@ -24,10 +23,11 @@ except ImportError:
 # For now, we'll assume a direct import is possible for the class definition.
 from src.config.models import GoogleDriveConfig  # Assuming GoogleDriveConfig is here
 from src.config.settings import Settings
+from src.utils.logging import get_logger
 
 # Configure basic logging
 # Using a named logger is better practice
-module_logger = logging.getLogger(f"watchtower.{__name__}")
+module_logger = get_logger(f"watchtower.{__name__}")
 # Ensure basicConfig is called only once, preferably at application entry point.
 # If not, this might interfere with existing logging setups.
 # For a utility module, it's often better to just get the logger and let the app configure it.
@@ -445,11 +445,6 @@ class BackupManager:
 
 # Example usage for direct testing (requires user setup for client_secrets.json and folder ID)
 if __name__ == "__main__":
-    # Configure logging for direct script execution
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    )
     module_logger.info("Running backup_utils.py directly for testing.")
 
     # --- USER SETUP REQUIRED FOR THIS TEST BLOCK ---
