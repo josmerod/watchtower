@@ -7,6 +7,7 @@ calls are mocked.
 
 from __future__ import annotations
 
+import logging
 import time
 from unittest.mock import MagicMock, patch
 
@@ -15,6 +16,7 @@ import requests
 
 from src.utils.github_utils import (
     _GitHubRateLimiter,
+    GitHubQuotaExhausted,
     get_github_repo_info,
     get_github_repo_info_batch,
 )
@@ -69,6 +71,57 @@ class TestGitHubRateLimiter:
         elapsed = time.monotonic() - start
         assert elapsed >= 0.25  # Should have slept ~0.3s
 
+    def test_acquire_raises_instead_of_sleeping_towards_a_far_reset(self) -> None:
+        """T-344: a script slept towards a reset half an hour away and was killed at its limit before it wrote anything."""
+        limiter = _GitHubRateLimiter(safety_threshold=10, max_pause=120)
+        limiter._remaining = 3
+        limiter._reset_epoch = time.time() + 1800
+
+        start = time.monotonic()
+        with pytest.raises(GitHubQuotaExhausted) as raised:
+            limiter.acquire()
+        assert time.monotonic() - start < 0.1  # Nothing was waited for
+        assert raised.value.remaining == 3
+        assert 1795 <= raised.value.wait_seconds <= 1801
+
+        # Nothing has changed, so the next lookup is skipped the same way
+        with pytest.raises(GitHubQuotaExhausted):
+            limiter.acquire()
+
+        # A response that says the quota is back opens the limiter again
+        limiter.update({"X-RateLimit-Remaining": "59", "X-RateLimit-Reset": str(int(time.time()) + 3600)})
+        start = time.monotonic()
+        limiter.acquire()
+        assert time.monotonic() - start < 0.1
+
+    def test_acquire_still_waits_for_a_reset_that_is_close(self, monkeypatch) -> None:
+        """A reset within the pause budget is waited for as before, and the lookups go on once it has happened."""
+        slept: list[float] = []
+        monkeypatch.setattr(time, "sleep", slept.append)
+        limiter = _GitHubRateLimiter(safety_threshold=10, max_pause=2)
+        limiter._remaining = 3
+        limiter._reset_epoch = time.time() + 0.5
+
+        limiter.acquire()
+        assert len(slept) == 1 and 1.4 <= slept[0] <= 1.6  # The half second that was left, and the second of margin
+        assert limiter._remaining is None  # Not slept again before the next response says what the window holds
+        limiter.acquire()
+
+    def test_the_skip_is_announced_once_per_window(self, caplog) -> None:
+        """Nine repositories left give one warning, not nine."""
+        limiter = _GitHubRateLimiter(safety_threshold=10, max_pause=120)
+        limiter._remaining = 3
+        limiter._reset_epoch = time.time() + 1800
+
+        with caplog.at_level(logging.WARNING, logger="src.utils.github_utils"):
+            for _ in range(9):
+                with pytest.raises(GitHubQuotaExhausted):
+                    limiter.acquire()
+
+        warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "the lookups that still need it are skipped this run" in warnings[0].getMessage()
+
 
 # ---------------------------------------------------------------------------
 # get_github_repo_info_batch
@@ -112,11 +165,11 @@ def _make_mock_response(
     return resp
 
 
-def _make_lang_response(status_code: int = 200) -> MagicMock:
+def _make_lang_response(status_code: int = 200, remaining: str = "4988") -> MagicMock:
     """Create a mock response for the languages endpoint."""
     resp = MagicMock(spec=requests.Response)
     resp.status_code = status_code
-    resp.headers = {"X-RateLimit-Remaining": "4988", "X-RateLimit-Reset": str(int(time.time()) + 3600)}
+    resp.headers = {"X-RateLimit-Remaining": remaining, "X-RateLimit-Reset": str(int(time.time()) + 3600)}
     resp.raise_for_status = MagicMock()
     resp.json.return_value = {"Python": 1000, "Shell": 50}
     return resp
@@ -243,6 +296,27 @@ class TestGetGitHubRepoInfoBatch:
         # update() should be called after each response
         assert mock_update.call_count == 2
 
+    def test_an_exhausted_quota_skips_the_repos_without_sleeping(self, caplog) -> None:
+        """Production's hang (T-344): nine repositories, three requests left and a reset an hour away."""
+        urls = [f"https://github.com/o/repo{i}" for i in range(9)]
+
+        def side_effect(url: str, **kwargs: object) -> MagicMock:
+            return _make_lang_response(remaining="3") if url.endswith("/languages") else _make_mock_response(remaining="3")
+
+        with (
+            patch("src.utils.github_utils.requests.get", side_effect=side_effect) as mock_get,
+            patch("src.utils.github_utils.time.sleep") as sleep,
+            caplog.at_level(logging.WARNING, logger="src.utils.github_utils"),
+        ):
+            result = get_github_repo_info_batch(urls)
+
+        # The workers that had seen no answer yet sent their request; after the first answer none was sent
+        assert 1 <= mock_get.call_count <= 5
+        sleep.assert_not_called()
+        assert result == dict.fromkeys(urls)
+        warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+        assert len(warnings) == 1 and "the lookups that still need it are skipped this run" in warnings[0].getMessage()
+
 
 # ---------------------------------------------------------------------------
 # get_github_repo_info (single fetch with rate_limiter param)
@@ -276,3 +350,20 @@ class TestGetGitHubRepoInfoWithLimiter:
 
         assert info is not None
         assert info["github_stars"] == 5
+
+    def test_a_spent_quota_gives_none_without_a_request(self, caplog) -> None:
+        """The limiter's exception is the function's contract (None), with no request and no error in the log: the limiter has said why."""
+        limiter = _GitHubRateLimiter(safety_threshold=10, max_pause=120)
+        limiter._remaining = 3
+        limiter._reset_epoch = time.time() + 1800
+
+        with patch("src.utils.github_utils.requests.get") as mock_get, caplog.at_level(logging.DEBUG, logger="src.utils.github_utils"):
+            assert get_github_repo_info("https://github.com/test/repo", rate_limiter=limiter) is None
+
+        mock_get.assert_not_called()
+        assert [record.levelno for record in caplog.records if record.levelno >= logging.ERROR] == []
+        warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+        assert len(warnings) == 1  # The announcement of the window, once
+        assert warnings[0].startswith("GitHub rate limit nearly exhausted (3 remaining) and it resets in 180")
+        assert warnings[0].endswith("the lookups that still need it are skipped this run")
+        assert "Skipped GitHub repo test/repo" in caplog.text

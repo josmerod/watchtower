@@ -5,12 +5,14 @@ looked for paths NLTK never installs, so every construction of the ETL asked the
 packages NLTK 3.10 no longer serves. In the image the data is baked in; here nothing reaches the network.
 """
 
+import json
 import logging
 
 import nltk
 import pytest
 import requests
 
+import src.etl.arxiv.arxiv_etl as arxiv_etl
 import src.utils.file_system as file_system
 from src.config.settings import get_settings
 from src.utils import nlp_classifier
@@ -75,3 +77,94 @@ def test_a_skipped_check_of_the_watcher_leaves_extract_empty(monkeypatch, caplog
     assert runs == [{"continuous": False, "max_runs": 1}]
     assert "The watcher skipped its check (paced: the last request was a second ago)" in caplog.text
     assert etl.transform([]) == []
+
+
+def _paper(paper_id: str, repository: str | None) -> dict:
+    """A paper as the watcher writes it, with the repository its summary links to.
+
+    The link is the last thing in the summary: ``find_github_links_in_text`` only recognises a repository address
+    that whitespace or the end of the text follows, not one that a full stop follows.
+    """
+    return {"id": paper_id, "title": "A paper", "summary": f"The code is at {repository}" if repository else "No code", "categories": ["cs.LG"]}
+
+
+def _transform(monkeypatch, etl, papers: list[dict], github_results: dict) -> list[dict]:
+    """``transform`` with the classifier and the repository lookups replaced: no model is trained and no request leaves."""
+    classification = {"cluster_id": 1, "cluster_label": "cs.LG", "cluster_keywords": ["learning"], "document_keywords": ["learning"]}
+    monkeypatch.setattr(etl.classifier, "train_classifier", lambda *args, **kwargs: None)
+    monkeypatch.setattr(etl.classifier, "save_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(etl.classifier, "batch_classify", lambda texts: [classification for _ in texts])
+    monkeypatch.setattr(arxiv_etl, "get_github_repo_info_batch", lambda urls, github_token=None: github_results)
+    return etl.transform(papers)
+
+
+def test_a_paper_whose_lookup_got_nothing_keeps_the_previous_run_values(monkeypatch, caplog):
+    """The keyless quota is spent on many a cycle (T-344): a paper keeps the figures the previous run found for the same
+    repository, a revised paper included, instead of showing nothing until a run that gets through."""
+    _nltk(monkeypatch, has_data=True)
+
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    etl = ArxivETL()
+    earlier = {"id": "2401.12345v1", "github_html_url": "https://github.com/Owner/Repo", "github_stars": 12, "github_language": "Python"}
+    (etl.data_dir / "arxiv_papers_latest.json").write_text(json.dumps([earlier]), encoding="utf-8")
+
+    with caplog.at_level(logging.INFO, logger="ETL.arxiv"):
+        [revised] = _transform(monkeypatch, etl, [_paper("2401.12345v2", "https://github.com/owner/repo")], {})
+
+    assert revised["github_stars"] == 12 and revised["github_html_url"] == "https://github.com/Owner/Repo" and revised["github_language"] == "Python"
+    assert "1 papers; they keep the values of the previous run" in caplog.text
+    assert "Failed to fetch GitHub info" not in caplog.text
+
+
+def test_another_repository_or_an_unknown_paper_gets_nothing(monkeypatch, caplog):
+    """The previous values follow the repository, not just the paper: another repository in a new version, or a paper that
+    was not there before, is left empty and said so as before."""
+    _nltk(monkeypatch, has_data=True)
+
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    etl = ArxivETL()
+    earlier = {"id": "2401.12345v1", "github_html_url": "https://github.com/Owner/Repo", "github_stars": 12}
+    (etl.data_dir / "arxiv_papers_latest.json").write_text(json.dumps([earlier]), encoding="utf-8")
+    papers = [_paper("2401.12345v2", "https://github.com/another/repo"), _paper("2403.00001v1", "https://github.com/owner/repo")]
+
+    with caplog.at_level(logging.INFO, logger="ETL.arxiv"):
+        first, second = _transform(monkeypatch, etl, papers, {})
+
+    assert first["github_stars"] is None and second["github_stars"] is None
+    assert caplog.text.count("Failed to fetch GitHub info") == 2
+    assert "they keep the values of the previous run" not in caplog.text
+
+
+def test_a_lookup_that_got_something_wins_over_the_previous_run(monkeypatch):
+    """Fresh figures are never traded for old ones."""
+    _nltk(monkeypatch, has_data=True)
+
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    etl = ArxivETL()
+    earlier = {"id": "2401.12345v1", "github_html_url": "https://github.com/Owner/Repo", "github_stars": 12}
+    (etl.data_dir / "arxiv_papers_latest.json").write_text(json.dumps([earlier]), encoding="utf-8")
+    fresh = {"github_html_url": "https://github.com/Owner/Repo", "github_stars": 20}
+
+    [paper] = _transform(monkeypatch, etl, [_paper("2401.12345v2", "https://github.com/owner/repo")], {"https://github.com/owner/repo": fresh})
+
+    assert paper["github_stars"] == 20
+
+
+def test_without_a_previous_file_a_failed_lookup_is_a_warning(monkeypatch, caplog):
+    """The first run, or an unreadable previous file: the fields are empty and the log says so, as before."""
+    _nltk(monkeypatch, has_data=True)
+
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    etl = ArxivETL()
+    (etl.data_dir / "arxiv_papers_latest.json").write_text("{not json", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO, logger="ETL.arxiv"):
+        [paper] = _transform(monkeypatch, etl, [_paper("2401.12345v1", "https://github.com/owner/repo")], {})
+
+    assert paper["github_stars"] is None and paper["github_html_url"] is None
+    assert caplog.text.count("Failed to fetch GitHub info for https://github.com/owner/repo") == 1
+    assert "they keep the values of the previous run" not in caplog.text
