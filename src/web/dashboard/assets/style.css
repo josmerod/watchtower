@@ -435,86 +435,6 @@ a:hover, .btn-link:hover {
     padding-right: 1rem;
 }
 
-/* Video card specific styling (if applicable) */
-.video-card {
-    background-color: #2D2B55 !important;
-    border: 1px solid #3C3970 !important;
-    border-radius: 8px !important;
-    transition: all 0.3s ease !important;
-    color: #CDD6F4 !important;
-}
-
-.video-card:hover {
-    transform: translateY(-4px) !important;
-    box-shadow: 0 8px 25px rgba(163, 127, 255, 0.15) !important;
-    border-color: #A37FFF !important;
-}
-
-.video-card .card-img-top {
-    border-radius: 8px 8px 0 0 !important;
-    background-color: #3C3970 !important;
-    min-height: 180px !important;
-    object-fit: cover !important;
-    width: 100% !important;
-    position: relative !important;
-}
-
-/* Handle broken images */
-.video-card .card-img-top::before {
-    content: "📹" !important;
-    position: absolute !important;
-    top: 50% !important;
-    left: 50% !important;
-    transform: translate(-50%, -50%) !important;
-    font-size: 3rem !important;
-    color: #A37FFF !important;
-    background-color: #3C3970 !important;
-    width: 100% !important;
-    height: 100% !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    border-radius: 8px 8px 0 0 !important;
-}
-
-.video-card .card-img-top[src]:not([src=""]) {
-    background-image: none !important;
-}
-
-.video-card .card-img-top[src=""]:before,
-.video-card .card-img-top:not([src]):before {
-    content: "📹 Video Thumbnail" !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    background-color: #3C3970 !important;
-    color: #A37FFF !important;
-    font-size: 1rem !important;
-    height: 180px !important;
-    width: 100% !important;
-    position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    border-radius: 8px 8px 0 0 !important;
-}
-
-.video-card .card-title a {
-    color: #A37FFF !important;
-    text-decoration: none !important;
-    font-weight: 600 !important;
-}
-
-.video-card .card-title a:hover {
-    color: #B792FF !important;
-    text-decoration: underline !important;
-}
-
-.video-card .card-text {
-    color: #BAC2DE !important;
-    font-size: 0.9rem !important;
-    line-height: 1.5 !important;
-}
-
 /* Scrollbar styling */
 ::-webkit-scrollbar {
     width: 8px;
@@ -629,46 +549,6 @@ a:hover, .btn-link:hover {
     color: #CDD6F4 !important;
 }
 
-/* Empty table state styling */
-.table-empty-state {
-    text-align: center !important;
-    padding: 3rem 2rem !important;
-    color: #6B7280 !important;
-    font-style: italic !important;
-    background-color: #2D2B55 !important;
-    border-radius: 8px !important;
-    border: 1px solid #3C3970 !important;
-    margin-bottom: 1.5rem !important;
-}
-
-/* Table loading state */
-.table-loading {
-    text-align: center !important;
-    padding: 2rem !important;
-    color: #A37FFF !important;
-    font-weight: 500 !important;
-    background-color: #2D2B55 !important;
-    border-radius: 8px !important;
-    border: 1px solid #3C3970 !important;
-    margin-bottom: 1.5rem !important;
-}
-
-/* Table pagination wrapper */
-.table-pagination-wrapper {
-    display: flex !important;
-    justify-content: center !important;
-    align-items: center !important;
-    margin-top: 1rem !important;
-    margin-bottom: 1rem !important;
-    gap: 1rem !important;
-}
-
-.table-pagination-info {
-    color: #BAC2DE !important;
-    font-size: 0.9rem !important;
-    font-family: 'Poppins', sans-serif !important;
-}
-
 /* Pagination */
 .pagination {
     margin-bottom: 0 !important;
@@ -706,80 +586,6 @@ a:hover, .btn-link:hover {
     cursor: not-allowed !important;
 }
 
-/* Table title and header styling */
-.table-title {
-    color: #A37FFF !important;
-    font-weight: 600 !important;
-    font-family: 'Poppins', sans-serif !important;
-    margin-bottom: 1rem !important;
-    padding-bottom: 0.5rem !important;
-    border-bottom: 2px solid #3C3970 !important;
-}
-
-/* Table controls (search, filters, actions) wrapper */
-.table-controls {
-    background-color: #252343 !important;
-    border: 1px solid #3C3970 !important;
-    border-radius: 8px !important;
-    padding: 1rem !important;
-    margin-bottom: 1rem !important;
-    display: flex !important;
-    gap: 1rem !important;
-    align-items: center !important;
-    flex-wrap: wrap !important;
-}
-
-.table-controls .form-control,
-.table-controls .form-select {
-    flex: 1 !important;
-    min-width: 200px !important;
-}
-
-.table-controls .btn {
-    white-space: nowrap !important;
-}
-
-/* Table stats/summary bar */
-.table-stats {
-    background-color: #252343 !important;
-    border: 1px solid #3C3970 !important;
-    border-radius: 8px !important;
-    padding: 0.75rem 1rem !important;
-    margin-bottom: 1rem !important;
-    color: #BAC2DE !important;
-    font-family: 'Poppins', sans-serif !important;
-    font-size: 0.9rem !important;
-    display: flex !important;
-    justify-content: space-between !important;
-    align-items: center !important;
-    flex-wrap: wrap !important;
-    gap: 1rem !important;
-}
-
-.table-stats .stat-item {
-    display: flex !important;
-    align-items: center !important;
-    gap: 0.5rem !important;
-}
-
-.table-stats .stat-value {
-    color: #A37FFF !important;
-    font-weight: 600 !important;
-}
-
-/* Table action buttons */
-.table-actions {
-    display: flex !important;
-    gap: 0.5rem !important;
-    justify-content: flex-end !important;
-    margin-bottom: 1rem !important;
-}
-
-.table-actions .btn {
-    font-size: 0.875rem !important;
-    padding: 0.375rem 0.75rem !important;
-}
-
 /* Responsive adjustments */
 /* 768.2px: Firefox's layout viewport at a 768 px window is 768.17 px, so 768px left Firefox on the desktop layout (T-266) */
 @media screen and (max-width: 768.2px) {
@@ -800,26 +606,6 @@ a:hover, .btn-link:hover {
         margin-bottom: 1rem;
     }
 
-    .table-controls {
-        flex-direction: column !important;
-        align-items: stretch !important;
-    }
-
-    .table-controls .form-control,
-    .table-controls .form-select {
-        min-width: auto !important;
-    }
-
-    .table-stats {
-        flex-direction: column !important;
-        align-items: stretch !important;
-        text-align: center !important;
-    }
-
-    .table-actions {
-        justify-content: center !important;
-        flex-wrap: wrap !important;
-    }
 }
 
 @media screen and (max-width: 480px) {
@@ -836,10 +622,6 @@ a:hover, .btn-link:hover {
         padding: 6px 8px;
     }
 
-    .table-pagination-wrapper {
-        flex-direction: column !important;
-        gap: 0.5rem !important;
-    }
 }
 
 /* ====================================================================
@@ -983,11 +765,6 @@ a:hover, .btn-link:hover {
 .modal-footer {
     background-color: #2D2B55 !important;
     border-top: 1px solid #3C3970 !important;
-}
-
-/* Force any remaining white text on dark backgrounds to be visible */
-.text-white-on-dark {
-    color: #CDD6F4 !important;
 }
 
 /* Override any Bootstrap text utilities that might conflict */
@@ -1312,7 +1089,7 @@ div[data-dash-is-loading="true"] {
 }
 
 /* Force dark theme on any content areas */
-.content, .main-content, .tab-pane {
+.content, .tab-pane {
     background-color: #1E1E2E !important;
     color: #CDD6F4 !important;
 }

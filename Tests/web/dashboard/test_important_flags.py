@@ -35,6 +35,19 @@ The proof, in the same page: the sheets swapped through the CSSOM for their old 
 — without, with, without — every tab bar read again scrolled to its end, on both dashboards, and no element changed,
 appeared or disappeared at any of the six widths.
 
+Of the 666, 224 belonged to rules whose selectors name a class that no code builds (T-351, the same day): 25 names,
+written as a whole word in no module, script or template of the dashboard, built by none of its f-strings and by no
+library that makes part of the page — Bootstrap's variants come from component props and stay. They filled 57 rules,
+6 branches of a selector list that keeps live ones, 5 `@media` blocks that held nothing else and 2 section banners no
+rule was left under: `style.css` 308 → 180, `mobile_responsive.css` 125 → 30, `zz_visual_refresh.css` 184 → 183. No
+rendered element ever met them (the 24 passes over the rendered page matched 0), and the page confirmed it: in every
+view the proof walks, at the six widths on both dashboards, `querySelectorAll` of each of the 56 complex selectors
+returned 0, and a reading of every element — the computed value of each of the 84 longhands the removed rules declare,
+and its box — was the same with these sheets as with the 666: 2,063 views, 3,016,138 element readings per sheet, 0
+changed. 442 stay: 61 whose rule no pass over the rendered page matched, 62 that reach no element at any width, 127
+that a rival would beat in a forced state, 157 that it would beat on a rendered element, 29 on an element a library
+builds at run time, 4 that could not be measured and 2 whose change no declaration explains.
+
 These tests pin the count of every sheet: a new flag fails until the audit shows it does nothing, a sheet that loses
 flags updates its line, and a new sheet fails the moment it ships one.
 """
@@ -46,15 +59,15 @@ from src.utils.file_system import get_project_root
 
 ASSETS = Path(get_project_root()) / "src" / "web" / "dashboard" / "assets"
 
-# What T-331 left on 2026-12-03, comments not counted.
+# What T-331 left on 2026-12-03, and what T-351 took out of it the same day, comments not counted.
 AUDITED_COUNTS = {
     "css/icons.css": 1,
-    "css/mobile_responsive.css": 125,
+    "css/mobile_responsive.css": 30,
     "css/shortcuts.css": 0,
     "css/valencia_events.css": 36,
     "css/videos.css": 12,
-    "style.css": 308,
-    "zz_visual_refresh.css": 184,
+    "style.css": 180,
+    "zz_visual_refresh.css": 183,
 }
 
 

@@ -611,13 +611,6 @@ select:focus,
     color: var(--wt-bad) !important;
 }
 
-/* Hide the legacy mobile notices; keep the real tablist visible. The overlay navigation of the phones is gone too: it never appeared, and a
-   phone navigates with the bar itself (T-206, T-236). */
-.mobile-dashboard-notice,
-.mobile-tabs-info {
-    display: none !important;
-}
-
 /* Performance guard: an off-screen card that holds a table, a plot or a map is
    not laid out until it is scrolled to, and neither is a table that scrolls in
    its box. Tab containers are left out of it, and so is any card that holds a
