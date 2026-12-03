@@ -5,12 +5,13 @@ Provides functions to filter and display duplicate content in the dashboard.
 
 import hashlib
 import json
-import logging
 import re
 from collections.abc import Callable
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from src.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 def filter_duplicates(data: list[dict[str, Any]], show_duplicates: bool = False) -> list[dict[str, Any]]:

@@ -1,14 +1,14 @@
 import json
-import logging
 import re
 from pathlib import Path
 
 import dash_bootstrap_components as dbc
 from dash import html
 
+from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def load_latest_trends() -> list[dict]:

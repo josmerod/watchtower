@@ -24,7 +24,6 @@ is sent again when it is opened a second time.
 """
 
 import json
-import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -40,6 +39,7 @@ from src.services.data_loader import (
     get_sortable_date,
     load_data_from_file,
 )
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.table import (
     pagination_controls,
@@ -54,7 +54,7 @@ from src.web.dashboard.search_utils import (
 from src.web.dashboard.utils import get_data_path
 
 # Set up logging
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # --- Source configuration ---
 

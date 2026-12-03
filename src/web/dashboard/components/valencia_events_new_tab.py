@@ -43,7 +43,6 @@ what is over too, at the end of the list, marked «finalizado».
 """
 
 import json
-import logging
 import unicodedata
 from collections import Counter
 from datetime import date, datetime, time, timedelta
@@ -57,6 +56,7 @@ from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.repositories import BaseRepository
+from src.utils.logging import get_logger
 from src.utils.text import plain_excerpt
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import read_text
@@ -64,7 +64,7 @@ from src.web.dashboard.components.shared.table import paginate, pagination_contr
 from src.web.dashboard.search_utils import create_search_input
 from src.web.dashboard.utils import get_data_path
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Data file paths
 VALENCIA_EVENTS_FILE = Path(get_data_path("valencia_events", "valencia_events.json"))

@@ -21,7 +21,6 @@ tab's one callback; the files are still read on each render and on each change.
 """
 
 import json
-import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,11 +31,12 @@ from dash import Dash, Input, Output, html
 
 from src.etl.security.stack_cves import total_stack_matches
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DATA_FILE = "security/security_latest.json"
 OSV_DATA_FILE = "security/osv_stack_latest.json"

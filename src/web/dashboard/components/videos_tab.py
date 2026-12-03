@@ -1,7 +1,6 @@
 import base64
 import hashlib
 import json
-import logging
 import re
 from collections import Counter
 from datetime import UTC, datetime
@@ -16,6 +15,7 @@ from flask import has_request_context, request
 
 from src.etl.goldigging import channel_topics
 from src.etl.goldigging.theme_groups import GROUPS, entry_script
+from src.utils.logging import get_logger
 from src.web.dashboard.components.items_per_page_selector import register_items_per_page_callback
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
@@ -23,7 +23,7 @@ from src.web.dashboard.components.shared.table import paginate
 from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 # Configure logging
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _canonical_channel(name: str) -> str:

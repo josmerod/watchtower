@@ -2,11 +2,12 @@
 Reusable search functionality for all dashboard components
 """
 
-import logging
 import re
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from src.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 def filter_duplicates(content: list[dict[str, Any]], show_duplicates: bool = False) -> list[dict[str, Any]]:

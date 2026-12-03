@@ -9,7 +9,6 @@ the unified saved list stays coherent across sources.
 
 import hashlib
 import json
-import logging
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -19,11 +18,12 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output
 
+from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
 
 SAVED_FILE = Path(get_data_path("garden", "saved_items.json"))
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _lock = threading.Lock()
 

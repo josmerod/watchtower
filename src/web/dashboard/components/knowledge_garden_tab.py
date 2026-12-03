@@ -1,5 +1,4 @@
 import json
-import logging
 import re
 from functools import partial
 from html import unescape
@@ -22,6 +21,7 @@ from src.services.data_loader import (
 from src.services.data_loader import (
     format_article_date as format_article_date_shared,
 )
+from src.utils.logging import get_logger
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import TTLDataCache
 from src.web.dashboard.components.shared.health import source_health_dots
@@ -39,7 +39,7 @@ from src.web.dashboard.search_utils import (
 )
 from src.web.dashboard.utils import clicked_prop  # Trendshift (T-224): which period button was clicked
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # KNOWLEDGE GARDEN TAB - Reddit, dev communities, and similar sources
 # KNOWLEDGE_SOURCES_CONFIG imported from data_loader
