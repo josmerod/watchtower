@@ -51,7 +51,6 @@ Output:
 """
 
 import json
-import logging
 import os
 import re
 import time
@@ -65,10 +64,10 @@ import requests
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.models.github import TrendshiftPeriod, TrendshiftRepoModel
 from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 TRENDSHIFT_BASE_URL = "https://trendshift.io"
 GITHUB_BASE_URL = "https://github.com"

@@ -19,7 +19,6 @@ Output:
 """
 
 import json
-import logging
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -30,10 +29,10 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 LIBRARY_URL = "https://ollama.com/library"
 

@@ -31,7 +31,6 @@ Runnable standalone: ``uv run python -m src.etl.benchmarks.livebench_etl``
 from __future__ import annotations
 
 import json
-import logging
 import os
 import re
 import time
@@ -41,9 +40,9 @@ from typing import Any
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 LIVEBENCH_URL = "https://livebench.ai/"
 OUTPUT_LATEST = "livebench_latest.json"

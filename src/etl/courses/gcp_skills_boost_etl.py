@@ -1,5 +1,4 @@
 import json
-import logging
 import time
 import urllib.error
 import urllib.parse
@@ -11,8 +10,9 @@ from typing import Any
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.course import GcpSkillsBoostModel
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 CATALOG_URL = "https://partner.skills.google/catalog/list"
 BASE_URL = "https://partner.skills.google"
@@ -141,5 +141,4 @@ class GcpSkillsBoostETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
     GcpSkillsBoostETL(name="gcp_skills_boost_etl").run()

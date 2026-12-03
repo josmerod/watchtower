@@ -28,7 +28,6 @@ Output:
 """
 
 import json
-import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -36,8 +35,9 @@ from typing import Any
 from src.etl.skills_mcp.common import Ranking, datetime_or_none, first_seen_key, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import SmitheryServerModel
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SOURCE = "Smithery"
 REGISTRY_URL = "https://registry.smithery.ai/servers?page=1&pageSize=100"

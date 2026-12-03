@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import os
 import re
 import sys
@@ -47,9 +46,9 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 BASE_URL = "https://www.bridgebench.ai"
 LEADERBOARD_URL = f"{BASE_URL}/leaderboard"

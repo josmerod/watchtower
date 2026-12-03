@@ -28,7 +28,6 @@ Output:
 
 import html
 import json
-import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -38,8 +37,9 @@ from bs4 import BeautifulSoup
 from src.etl.skills_mcp.common import Ranking, datetime_or_none, first_seen_key, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import GithubMcpServerModel
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SOURCE = "GitHub MCP"
 REGISTRY_URL = "https://github.com/mcp"
