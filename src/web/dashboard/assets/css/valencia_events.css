@@ -185,7 +185,7 @@ html body .valencia-cal-number {
     line-height: 1.2;
 }
 html body .valencia-cal-today .valencia-cal-number {
-    color: #a37fff !important;
+    color: #a37fff;
 }
 html body .valencia-cal-titles {
     display: flex;
@@ -252,8 +252,8 @@ html body .valencia-cal-label {
 html body #valencia-results table th:first-child,
 html body #valencia-results table td:first-child {
     width: 2.25rem;
-    padding-left: 4px !important;
-    padding-right: 4px !important;
+    padding-left: 4px;
+    padding-right: 4px;
 }
 html body #valencia-results table th:nth-child(2),
 html body #valencia-results table td:nth-child(2) {
@@ -291,7 +291,7 @@ html body #valencia-results td .valencia-price-text {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     overflow: hidden;
-    background-color: transparent !important;
+    background-color: transparent;
 }
 
 /* «Para ti» (T-219): the chips of the choice, a category or a zone with its count; they wrap, and the chosen
@@ -306,8 +306,8 @@ html body .valencia-pick {
 html body .valencia-pick .valencia-pick-chip {
     border-radius: 999px;
     border-color: rgba(163, 127, 255, 0.4);
-    background: transparent !important;
-    color: inherit !important;
+    background: transparent;
+    color: inherit;
     font-size: 0.78rem;
     line-height: 1.4;
     padding: 0.1rem 0.65rem;
@@ -384,7 +384,7 @@ html body .valencia-map-popup {
 html body .valencia-map-popup-title {
     display: block;
     font-weight: 600;
-    color: #f8fafc !important;
+    color: #f8fafc;
 }
 html body a.valencia-map-popup-title {
     color: #b792ff !important;
@@ -466,9 +466,9 @@ html body .valencia-map-dot.valencia-map-tone-secondary:not(.table):not(.alert):
 /* The two marks of a marker that is not a plain disc: dashed, the centre of a zone; a hollow ring, an offer. */
 html body .valencia-map-dot.valencia-map-dot-approx:not(.table):not(.alert):not(.card):not(.nav-tabs) {
     border: 1.5px dashed #c4b5fd;
-    background-color: transparent !important;
+    background-color: transparent;
 }
 html body .valencia-map-dot.valencia-map-dot-permanent:not(.table):not(.alert):not(.card):not(.nav-tabs) {
     border: 2px solid #c4b5fd;
-    background-color: transparent !important;
+    background-color: transparent;
 }
