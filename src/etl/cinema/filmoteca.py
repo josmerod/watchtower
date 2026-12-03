@@ -8,7 +8,6 @@ that are on sale. The page prints no price.
 
 from __future__ import annotations
 
-import logging
 import re
 from datetime import date
 from typing import Any
@@ -16,8 +15,9 @@ from typing import Any
 from bs4 import BeautifulSoup, Tag
 
 from src.etl.cinema.common import Listing, ListingResult, SourceUnavailable, attr_of, clock_times, http_url, make_session, normalise_version, read_listings, resolve_day, spanish_month, spanish_weekday, text_of
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SOURCE = "ivc.gva.es"
 

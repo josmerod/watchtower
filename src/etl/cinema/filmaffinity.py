@@ -34,7 +34,6 @@ The cinema page is read for what it is, a second-hand listing:
 
 from __future__ import annotations
 
-import logging
 import re
 from collections.abc import Sequence
 from contextlib import suppress
@@ -46,8 +45,9 @@ from urllib.parse import parse_qs, urlparse
 from bs4 import BeautifulSoup, Tag
 
 from src.etl.cinema.common import Listing, ListingResult, SourceUnavailable, attr_of, clock_time, http_url, make_session, read_listings, spanish_month, split_title, text_of
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SOURCE = "filmaffinity.com"
 

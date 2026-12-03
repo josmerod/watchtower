@@ -20,12 +20,13 @@ one definition that both read.
 """
 
 import json
-import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from src.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 CHANNELS_JSON = Path(__file__).with_name("channels.json")
 

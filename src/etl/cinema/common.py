@@ -7,7 +7,6 @@ apart.
 
 from __future__ import annotations
 
-import logging
 import re
 import time
 import unicodedata
@@ -21,8 +20,9 @@ import requests
 from bs4 import Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _MADRID = ZoneInfo("Europe/Madrid")
 
