@@ -267,6 +267,36 @@ class TestMessageDerivation:
         assert len(summary.groups[0].message) < 200
         assert "…" in summary.groups[0].message
 
+    def test_arxiv_event_counts_papers_from_details(self, tmp_path: Path) -> None:
+        """The arXiv watcher lists the papers themselves as values: the message counts them from ``details`` (T-345)."""
+        _write_event(
+            tmp_path,
+            "arxiv",
+            NOW - timedelta(hours=1),
+            name_suffix="papers_changed",
+            payload={
+                "type": "papers_changed",
+                "old_value": [{"id": "2401.00001v1", "title": "One"}],
+                "new_value": [{"id": "2401.00001v1", "title": "One"}, {"id": "2401.00002v1", "title": "Two"}],
+                "details": {"new_papers": ["2401.00002v1"], "updated_papers": ["2401.00001v1"], "total_papers": 2},
+            },
+        )
+        assert build_daily_summary(events_root=tmp_path, now=NOW).groups[0].message == "1 paper nuevo, 1 actualizado · 2 en total"
+
+    def test_arxiv_event_with_empty_lists_still_says_something(self, tmp_path: Path) -> None:
+        """Production wrote ``[] → []`` for an event whose lists were empty: the counts and the total are said now."""
+        details = {"new_papers": [], "updated_papers": [], "total_papers": 100}
+        _write_event(tmp_path, "arxiv", NOW - timedelta(hours=1), payload={"type": "papers_changed", "old_value": [], "new_value": [], "details": details})
+
+        assert build_daily_summary(events_root=tmp_path, now=NOW).groups[0].message == "0 papers nuevos, 0 actualizados · 100 en total"
+
+    def test_arxiv_event_without_a_total_leaves_it_out(self, tmp_path: Path) -> None:
+        """No ``total_papers`` (or one that is not a whole number): the two counts alone."""
+        details = {"new_papers": ["a", "b", "c"], "updated_papers": ["d", "e", "f"], "total_papers": True}
+        _write_event(tmp_path, "arxiv", NOW - timedelta(hours=1), payload={"type": "papers_changed", "old_value": [], "new_value": [], "details": details})
+
+        assert build_daily_summary(events_root=tmp_path, now=NOW).groups[0].message == "3 papers nuevos, 3 actualizados"
+
 
 class TestOneClock:
     """The name of an event file is read as UTC, as the watchers write it (T-334)."""
