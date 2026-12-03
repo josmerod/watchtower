@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -18,6 +20,49 @@ from src.etl.base import BaseETL
 from src.utils.github_utils import find_github_links_in_text, get_github_repo_info, get_github_repo_info_batch
 from src.utils.nlp_classifier import NLPContentClassifier
 from src.watchers.arxiv_watcher import ArxivWatcher
+
+# The fields a repository lookup fills
+_GITHUB_FIELDS = (
+    "github_html_url",
+    "github_description",
+    "github_stars",
+    "github_forks",
+    "github_watchers",
+    "github_open_issues",
+    "github_last_updated",
+    "github_created_at",
+    "github_language",
+    "github_languages",
+    "github_topics",
+    "github_has_issues",
+    "github_has_projects",
+    "github_has_wiki",
+    "github_has_pages",
+    "github_default_branch",
+)
+
+
+def _paper_key(paper_id: Any) -> str:
+    """A paper's id without its version (``2401.12345v2`` becomes ``2401.12345``): a revised paper keeps its repository."""
+    return re.sub(r"v\d+$", "", str(paper_id))
+
+
+def _previous_github_info(path: Path) -> dict[str, dict[str, Any]]:
+    """The GitHub fields of the papers of a previous ``arxiv_papers_latest.json``, by paper id without its version.
+
+    Only the papers that hold a repository are kept. A file that is missing or unreadable gives an empty mapping.
+    """
+    try:
+        previous = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(previous, list):
+        return {}
+    kept: dict[str, dict[str, Any]] = {}
+    for paper in previous:
+        if isinstance(paper, dict) and paper.get("github_html_url"):
+            kept.setdefault(_paper_key(paper.get("id")), {field: paper.get(field) for field in _GITHUB_FIELDS})
+    return kept
 
 
 class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
@@ -123,9 +168,6 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         texts_for_classification = [f"{paper.get('title', '')} {paper.get('summary', '')}" for paper in papers]
 
         # Train or load classifier
-        # Ensure models_dir is a Path object for proper path joining
-        from pathlib import Path
-
         models_dir = Path(self.classifier.models_dir)
         model_path = models_dir / "model.pkl"
         if not model_path.exists():
@@ -163,29 +205,14 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         # --- Merge results into transformed papers ---
         transformed_papers = []
         github_url_idx = 0  # Tracks position in the flat all_github_urls list
+        previous_github: dict[str, dict[str, Any]] | None = None  # The previous run's values, read when a lookup gave nothing
+        kept_count = 0
 
         for i, paper in enumerate(papers):
             classification = classifications[i]
 
             # Initialize GitHub fields with defaults
-            github_info = {
-                "github_html_url": None,
-                "github_description": None,
-                "github_stars": None,
-                "github_forks": None,
-                "github_watchers": None,
-                "github_open_issues": None,
-                "github_last_updated": None,
-                "github_created_at": None,
-                "github_language": None,
-                "github_languages": None,
-                "github_topics": None,
-                "github_has_issues": None,
-                "github_has_projects": None,
-                "github_has_wiki": None,
-                "github_has_pages": None,
-                "github_default_branch": None,
-            }
+            github_info: dict[str, Any] = dict.fromkeys(_GITHUB_FIELDS)
 
             # Apply the pre-fetched result for this paper's first GitHub URL
             urls = per_paper_github_urls[i]
@@ -195,7 +222,16 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
                 if repo_info:
                     github_info.update(repo_info)
                 else:
-                    self.logger.warning(f"Failed to fetch GitHub info for {urls[0]}")
+                    # The quota of the keyless API is spent on many a cycle (T-344): the paper keeps what the
+                    # previous run found for the same repository instead of showing nothing until a good run
+                    if previous_github is None:
+                        previous_github = _previous_github_info(self.data_dir / "arxiv_papers_latest.json")
+                    earlier = previous_github.get(_paper_key(paper.get("id")))
+                    if earlier and str(earlier["github_html_url"]).lower() == urls[0].lower():
+                        github_info.update(earlier)
+                        kept_count += 1
+                    else:
+                        self.logger.warning(f"Failed to fetch GitHub info for {urls[0]}")
                 github_url_idx += 1
 
             # Create transformed paper with classification and GitHub data
@@ -210,6 +246,9 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
             }
 
             transformed_papers.append(transformed_paper)
+
+        if kept_count:
+            self.logger.info(f"GitHub info was not fetched for {kept_count} papers; they keep the values of the previous run")
 
         self.logger.info(f"Transformed {len(transformed_papers)} papers into {len({c['cluster_id'] for c in classifications})} clusters")
         return transformed_papers

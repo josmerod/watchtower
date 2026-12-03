@@ -23,20 +23,39 @@ GITHUB_API_BASE_URL = "https://api.github.com/repos"
 # Safety margin: pause when fewer than this many requests remain in the rate-limit window
 _RATE_LIMIT_SAFETY_THRESHOLD = 10
 
+# A pause for the reset is taken only while the reset is this close. The keyless window lasts an hour and the
+# orchestrator gives most scripts thirty minutes: a script that slept towards a farther reset was killed at its
+# limit before it wrote anything (T-344). From this distance on, the lookups that still need the quota are skipped.
+_MAX_PAUSE_SECONDS = 120.0
+
+
+class GitHubQuotaExhausted(RuntimeError):
+    """The quota is nearly spent and its reset is farther away than the limiter waits for."""
+
+    def __init__(self, remaining: int | None, wait_seconds: float) -> None:
+        super().__init__(f"GitHub rate limit exhausted ({remaining} remaining); it resets in {wait_seconds:.0f}s")
+        self.remaining = remaining
+        self.wait_seconds = wait_seconds
+
 
 class _GitHubRateLimiter:
     """Thread-safe rate limiter driven by GitHub's X-RateLimit-* response headers.
 
     Workers call ``update(headers)`` after every API response and ``acquire()`` before
     each request. When remaining quota drops below the safety threshold, ``acquire()``
-    blocks until the reset epoch so threads automatically back off.
+    blocks until the reset epoch so threads automatically back off, as long as that
+    takes at most ``max_pause`` seconds. A reset farther away raises
+    :class:`GitHubQuotaExhausted` instead of sleeping, and so does every ``acquire()``
+    after it until a response says the quota is back.
     """
 
-    def __init__(self, safety_threshold: int = _RATE_LIMIT_SAFETY_THRESHOLD) -> None:
+    def __init__(self, safety_threshold: int = _RATE_LIMIT_SAFETY_THRESHOLD, max_pause: float = _MAX_PAUSE_SECONDS) -> None:
         self._lock = threading.Lock()
         self._threshold = safety_threshold
+        self._max_pause = max_pause
         self._remaining: int | None = None
         self._reset_epoch: float | None = None
+        self._announced_reset: float | None = None
 
     def update(self, headers: Any) -> None:
         """Parse rate-limit headers from a ``requests.Response`` and store them."""
@@ -51,10 +70,20 @@ class _GitHubRateLimiter:
             logger.debug(f"Could not parse rate-limit headers: {e}")
 
     def acquire(self) -> None:
-        """Block the calling thread until it is safe to send another request."""
+        """Block the calling thread until it is safe to send another request.
+
+        Raises:
+            GitHubQuotaExhausted: The quota is nearly spent and resets later than ``max_pause`` seconds from now.
+        """
         with self._lock:
             if self._remaining is not None and self._remaining < self._threshold and self._reset_epoch is not None:
                 wait_seconds = max(0.0, self._reset_epoch - time.time() + 1.0)
+                if wait_seconds > self._max_pause:
+                    # One warning per window for the whole batch: every lookup left raises after it
+                    if self._announced_reset != self._reset_epoch:
+                        self._announced_reset = self._reset_epoch
+                        logger.warning(f"GitHub rate limit nearly exhausted ({self._remaining} remaining) and it resets in {wait_seconds:.0f}s: the lookups that still need it are skipped this run")
+                    raise GitHubQuotaExhausted(self._remaining, wait_seconds)
                 if wait_seconds > 0:
                     logger.warning(f"GitHub rate limit nearly exhausted ({self._remaining} remaining). Pausing for {wait_seconds:.0f}s until reset.")
                     # Release lock during sleep so other threads can also queue up and wait
@@ -104,7 +133,8 @@ def get_github_repo_info(
     Returns:
         Optional[Dict[str, Any]]: A dictionary containing repository information
                                   (stars, forks, description, last_updated, languages, html_url)
-                                  or None if an error occurs or the URL is invalid.
+                                  or None if an error occurs, the URL is invalid or the
+                                  limiter raised ``GitHubQuotaExhausted``.
     """
     owner_repo = extract_github_owner_repo(repo_url)
     if not owner_repo:
@@ -160,6 +190,9 @@ def get_github_repo_info(
             "github_default_branch": data.get("default_branch"),
         }
 
+    except GitHubQuotaExhausted as e:
+        # The limiter has said why once for the whole batch; a line per repository would say it again
+        logger.debug(f"Skipped GitHub repo {owner}/{repo}: {e}")
     except requests.exceptions.HTTPError as e:
         logger.error(f"HTTP error fetching GitHub repo {owner}/{repo}: {e}")
     except requests.exceptions.RequestException as e:
@@ -202,6 +235,9 @@ def get_github_repo_info_batch(
     Uses a :class:`ThreadPoolExecutor` with a shared :class:`_GitHubRateLimiter`
     so that requests run in parallel while respecting GitHub's secondary rate
     limits. Each URL is fetched at most once; duplicate URLs share a single result.
+    When the quota is nearly spent and its reset is more than two minutes away, the
+    repositories not fetched yet map to ``None`` and the limiter logs one warning:
+    no lookup waits for a reset that the script may not live to see (T-344).
 
     Args:
         repo_urls: List of GitHub repository URLs to fetch.
