@@ -380,6 +380,8 @@ def test_server_script_all_green_ends_with_rehearsal_ok(tmp_path: Path):
     assert [call.split("python ")[1] for call in etl_runs] == ["src/etl/benchmarks/openrouter_models_etl.py", "src/etl/courses/udemy_spreadsheet_etl.py", "src/etl/benchmarks/livebench_etl.py"]
     assert all(call.startswith("docker exec -w /app watchtower-candidate-etl uv run python ") for call in etl_runs)
     assert "installed 2 distributions; the runtime closure of uv.lock has 2" in out  # the closure gate ran, on the candidate's own lock
+    # The baked NLTK gate looks with HOME pointed at nothing: the data has to be where NLTK_DATA says (T-347).
+    assert sum(call.startswith("docker exec -i -w /app -e HOME=/nonexistent ") for call in calls) == 1
 
 
 def test_server_script_a_route_answering_500_fails_the_rehearsal(tmp_path: Path):
@@ -415,7 +417,7 @@ def test_server_script_a_failed_build_stops_before_any_container_runs(tmp_path: 
         ({"GATE_EXIT": "1"}, "modules of src do not import in the candidate (see the lines above)"),
         ({"CHROMIUM_EXIT": "1"}, "the image's Chromium does not launch or render"),
         ({"NLTK_EXIT": "1"}, "nltk would refuse to download its data in this image (arxiv_etl fails at construction)"),
-        ({"NLTK_DATA_EXIT": "1"}, "the image does not bake the NLTK data the arXiv ETL tokenizes with"),
+        ({"NLTK_DATA_EXIT": "1"}, "the image does not bake the NLTK data the arXiv ETL tokenizes with, or bakes it outside NLTK_DATA"),
         ({"DEV_IN_IMAGE": "1"}, "the image holds what the runtime closure of uv.lock does not give it: pytest, ruff"),  # the dev tools, named
         ({"CLOSURE_EXIT": "1"}, "the image holds what the runtime closure of uv.lock does not give it: see the lines above"),  # the gate itself broke
         ({"CARRIES": "1"}, "the image carries what the container cannot use: /app/Tests"),
@@ -431,6 +433,82 @@ def test_server_script_a_failing_gate_fails_the_rehearsal_and_still_cleans_up(tm
     assert out.splitlines()[-1] == f"REHEARSAL FAILED: {reason}"  # ...and once more as the verdict
     assert calls[-1] == CLEANUP
     assert not (tmp_path / "stage").exists()
+
+
+# The baked NLTK gate itself: its program, taken out of the server script, against a fake nltk
+# ------------------------------------------------------------------------------------------
+
+
+BAKED_GATE = re.search(r"<<'PY'[^\n]*\n(# baked gate:.*?)\nPY\n", SCRIPT, re.S).group(1)
+RESOURCES = ("corpora/stopwords", "tokenizers/punkt_tab", "taggers/averaged_perceptron_tagger_eng")
+UNDER_NLTK_DATA = {resource: f"/usr/local/nltk_data/{resource}/" for resource in RESOURCES}
+
+
+def _baked_gate(tmp_path: Path, found: dict[str, str], nltk_data: str | None = "/usr/local/nltk_data") -> tuple[int, str]:
+    """Run the baked NLTK gate with an ``nltk`` whose ``data.find`` answers ``found`` (resource -> path) or nothing: exit code and output.
+
+    ``nltk_data`` is what ``NLTK_DATA`` holds; ``None`` leaves it out. ``HOME`` is what the script passes on.
+    """
+    (tmp_path / "nltk.py").write_text(
+        "import types\n"
+        "\n"
+        "__version__ = '0.0'\n"
+        "found = " + repr(found) + "\n"
+        "\n"
+        "class _Pointer:\n"
+        "    def __init__(self, path):\n"
+        "        self.path = path\n"
+        "\n"
+        "def _find(resource):\n"
+        "    if resource not in found:\n"
+        "        raise LookupError(resource)\n"
+        "    return _Pointer(found[resource])\n"
+        "\n"
+        "data = types.SimpleNamespace(find=_find)\n",
+        encoding="utf-8",
+    )
+    environment = {**os.environ, "PYTHONPATH": str(tmp_path), "HOME": "/nonexistent"}
+    if nltk_data is not None:
+        environment["NLTK_DATA"] = nltk_data
+    else:
+        environment.pop("NLTK_DATA", None)
+    done = subprocess.run([sys.executable, "-c", BAKED_GATE], env=environment, capture_output=True, text=True)
+    return done.returncode, done.stdout + done.stderr
+
+
+def test_the_baked_nltk_gate_passes_when_the_data_is_under_nltk_data(tmp_path: Path):
+    """T-347: the three resources under the folder ``NLTK_DATA`` names."""
+    assert _baked_gate(tmp_path, UNDER_NLTK_DATA) == (0, "ok: NLTK 0.0 data found by nltk.data.find with HOME=/nonexistent; missing: none; outside NLTK_DATA: none; NLTK_DATA=/usr/local/nltk_data\n")
+
+
+def test_the_baked_nltk_gate_fails_on_data_baked_under_home(tmp_path: Path):
+    """The defect of T-347: the data under ``/root/nltk_data``.
+
+    In the image that lookup fails, because the script runs the gate with HOME
+    pointed at nothing; and a lookup that still answers from outside
+    ``NLTK_DATA`` fails the gate the same way.
+    """
+    under_home = {resource: path.replace("/usr/local", "/root") for resource, path in UNDER_NLTK_DATA.items()}
+
+    code, out = _baked_gate(tmp_path, {})
+
+    assert code == 1 and "missing: ['corpora/stopwords', 'tokenizers/punkt_tab', 'taggers/averaged_perceptron_tagger_eng']; outside NLTK_DATA: none" in out
+
+    code, out = _baked_gate(tmp_path, under_home)
+
+    assert code == 1 and "missing: none; outside NLTK_DATA: ['corpora/stopwords at /root/nltk_data/corpora/stopwords/', " in out
+
+    code, out = _baked_gate(tmp_path, {**UNDER_NLTK_DATA, "tokenizers/punkt_tab": under_home["tokenizers/punkt_tab"]})  # one resource under HOME only
+
+    assert code == 1 and "missing: none; outside NLTK_DATA: ['tokenizers/punkt_tab at /root/nltk_data/tokenizers/punkt_tab/']" in out
+
+
+def test_the_baked_nltk_gate_fails_on_a_missing_resource_and_without_the_variable(tmp_path: Path):
+    code, out = _baked_gate(tmp_path, {resource: path for resource, path in UNDER_NLTK_DATA.items() if resource != "tokenizers/punkt_tab"})
+    assert code == 1 and "missing: ['tokenizers/punkt_tab']; outside NLTK_DATA: none" in out
+
+    code, out = _baked_gate(tmp_path, UNDER_NLTK_DATA, nltk_data=None)  # an image that declares no NLTK_DATA cannot pass
+    assert code == 1 and "KeyError: 'NLTK_DATA'" in out
 
 
 # The closure gate itself: its program, taken out of the server script, against a small lock and fake distributions
