@@ -160,7 +160,7 @@ Every route is a GET. Behind its public name the API sits behind Cloudflare, whi
 ### ETL Pipelines
 
 ```bash
-# Run all ETL pipelines (4 workers; needs Bash)
+# Run all ETL pipelines (5 workers; needs Bash)
 ./run_all_etl.sh
 
 # Run a specific ETL

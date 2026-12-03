@@ -40,16 +40,16 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | :-- | :-- |
 | `uv run python run_watchtower_dashboard.py` | Starts the dashboard on port 7780. The port comes from `WATCHTOWER_DASHBOARD_PORT`; there are no command-line flags |
 | `uv run uvicorn src.api.main:app --port 45714` | Starts the API: 21 GET routes, 20 under `/api/v1` plus `/health` |
-| `./run_all_etl.sh` | Runs `run_all_etl_orchestrator.py --workers 4` |
+| `./run_all_etl.sh` | Runs `run_all_etl_orchestrator.py --workers 5` |
 | `uv run python src/watchers/run_watcher.py` | Watcher runner (`--list`, `--once`); today it can only launch `ms_applied_skills` |
-| `uv run python src/launcher/cli.py dev` | Starts the launcher on a developer machine: the dashboard and the ETL cycle (`ETL_SCRIPTS`, four at a time) in one process tree. Also `prod`, `etl`, `dashboard`, `podman-prod`, `podman-stop`, `service`, `status` |
+| `uv run python src/launcher/cli.py dev` | Starts the launcher on a developer machine: the dashboard and the ETL cycle (`ETL_SCRIPTS`, five at a time) in one process tree. Also `prod`, `etl`, `dashboard`, `podman-prod`, `podman-stop`, `service`, `status` |
 | `uv run --with paramiko python deployment/deploy.py` | Deploys to the Unraid server |
 
-The orchestrator runs the 123 entries of `ETL_SCRIPTS` (120 ETLs, 2 watchers, 1 miner), each as `uv run python <script>` in a pool of 4 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
+The orchestrator runs the 124 entries of `ETL_SCRIPTS` (121 ETLs, 2 watchers, 1 miner), each as `uv run python <script>` in a pool of 5 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
 
 ## Contracts to build on
 
-- **ETL**: subclass `BaseETL[I, O]` and implement `extract()`, `transform()` and `load()`. `run()` is the template method and returns `ETLMetrics`. The base class brings the circuit breaker, proxy rotation, tenacity retries, checkpointing, deduplication and optional LLM enrichment. 35 of the 120 ETL scripts use it (25 directly, 2 through `SimpleETL`, 8 through the `PortalAidETL` base of the public-aid portals); the other 85 are plain scripts.
+- **ETL**: subclass `BaseETL[I, O]` and implement `extract()`, `transform()` and `load()`. `run()` is the template method and returns `ETLMetrics`. The base class brings the circuit breaker, proxy rotation, tenacity retries, checkpointing, deduplication and optional LLM enrichment. 35 of the 121 ETL scripts use it (25 directly, 2 through `SimpleETL`, 8 through the `PortalAidETL` base of the public-aid portals); the other 86 are plain scripts.
 - **Watcher**: subclass `BaseWatcher` and implement `extract_value(html_content)` and `has_changed(old_value, new_value)`. State is written to `data/watchers/<name>/state.json` and events to `data/watchers/<name>/events/`. `MSAppliedSkillsWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` are entries of the ETL cycle, and `ArxivWatcher` is a component of the ArXiv ETL.
 - **Dashboard tab**: one module under `components/` exposing a `render_*_tab()` function, registered in `_TAB_RENDERERS` in `app.py`; only the active tab is rendered. Callbacks follow the Single Callback Pattern: one callback per output component, with `prevent_initial_call=True`. 21 tabs are registered, out of 22 tab modules: the tab of `shortcuts_tab.py` is hidden, but `app.py` still calls `register_shortcuts_callbacks`.
 - **API**: three routers (`router`, `public_router`, `search_router`) mounted under `/api/v1`. GET only, with Pydantic response models.

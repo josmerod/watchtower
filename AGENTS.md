@@ -40,7 +40,7 @@ ALWAYS run Python through **uv** so the locked environment is used.
 | Run a script | `uv run python <script>` |
 | Dashboard (Dash, port **7780**) | `uv run python run_watchtower_dashboard.py` |
 | API (FastAPI, port **45714**) | `uv run uvicorn src.api.main:app --port 45714` |
-| All ETLs | `./run_all_etl.sh` → `run_all_etl_orchestrator.py --workers 4` |
+| All ETLs | `./run_all_etl.sh` → `run_all_etl_orchestrator.py --workers 5` |
 | Tests | `uv run pytest` |
 | Coverage | `uv run pytest --cov=src --cov-report=html` |
 | Lint | `uv run ruff check .` |
@@ -63,27 +63,30 @@ ALWAYS run Python through **uv** so the locked environment is used.
   absolute paths.
 - Dependencies: runtime in `[project.dependencies]`, dev tools in
   `[dependency-groups].dev`; then `uv lock` and `uv sync`.
+  `Tests/unit/test_declared_dependencies.py` fails when `src` imports a
+  third-party module that the runtime dependencies of `uv.lock` do not bring
+  (the image installs no `dev` group).
 - A new data source needs **no API key** unless the user opts in. RSS feeds and
   public endpoints first.
 
 ## Architecture
 
-Counts were measured on 2026-12-02, after wave 9 (PRs #72–#75); re-check before quoting them.
+Counts were measured on 2026-12-03, after wave 10 (PRs #80–#87); re-check before quoting them.
 
-- **ETL** (`src/etl/`, 26 subpackages, 201 modules). Two styles coexist:
-  - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 120 ETL scripts). The
+- **ETL** (`src/etl/`, 26 subpackages, 202 modules). Two styles coexist:
+  - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 121 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
     breaker skips the run silently (exit code 0); any other failure raises
     `ETLError`.
-  - **Plain module with `main()`** (the other 85 ETL scripts, the majority).
+  - **Plain module with `main()`** (the other 86 ETL scripts, the majority).
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (123 entries: 120 ETLs, 2 watchers and
-    1 miner; 4 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 124 scripts. The launcher (`src/launcher/`) reads
+    `run_all_etl_orchestrator.py` (124 entries: 121 ETLs, 2 watchers and
+    1 miner; 5 workers). The data-freshness watcher runs on its own after
+    the pool, so a cycle is 125 scripts. The launcher (`src/launcher/`) reads
     the same list at every cycle.
 - **Data models** (`src/models/`, 23 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
@@ -171,8 +174,8 @@ the tab's source list, and `SOURCE_FILES` in
    launcher imports the list at run time, so it follows).
 4. Wire a consumer (see "Data storage layout") and the freshness watcher, in
    the same change as step 3: a registered script whose output nothing reads
-   is an invisible source (`linkedin_learning_etl.py` stays unlisted for that
-   reason).
+   is an invisible source (that is why `linkedin_learning_etl.py` stayed out
+   of the cycle until T-124 wired its consumer).
 5. Add a test under `Tests/etl/`.
 
 The `etl-pipeline` skill has the full procedure.
@@ -329,11 +332,12 @@ Phrases the user uses to raise or lower the bar:
   last line is `REHEARSAL OK` or `REHEARSAL FAILED: …`, and it never touches the
   running container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (124 scripts,
-  4 workers) before the scheduler settles into its 2-hour rhythm. Do not
-  restart casually, and deploy between cycles: one takes about 30 minutes, the
-  first after a deploy a little more (the four YouTube groups fetch every
-  theme while their state files are new), and the next starts 2 hours after it
+- Every deploy or container restart starts a **full ETL cycle** (125 scripts,
+  5 workers) before the scheduler settles into its 2-hour rhythm. Do not
+  restart casually, and deploy between cycles: one takes about 15–17 minutes
+  (21 on the day the daily YouTube themes are due), and up to 46 the first
+  after a deploy that changes the YouTube groups (the five groups fetch every
+  theme while their state files are new); the next starts 2 hours after it
   ends.
 - Exit 0 means the API answered `/health`. The health gate never opens the
   dashboard, and the public dashboard hostname answers every path —
