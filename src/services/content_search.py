@@ -18,7 +18,8 @@ purpose — the established keep-in-sync pattern already used by
 - ``DATA_FILE`` in ``src/web/dashboard/components/markets_tab.py``
 - the ``data/youtube/<channel>/youtube_videos.json`` glob in
   ``src/web/dashboard/components/videos_tab.py``
-- ``data/arxiv/hf_daily_papers_latest.json`` (data_loader AI-research config)
+- ``data/arxiv/hf_daily_papers_latest.json`` and ``data/arxiv/alphaxiv_trending_latest.json``
+  (data_loader AI-research config)
 
 Malformed or missing files degrade gracefully: they are skipped and logged at
 warning level, never raised.
@@ -96,9 +97,11 @@ MARKETS_FILE = "markets/coingecko_latest.json"
 MARKETS_SOURCE = "CoinGecko"
 _COIN_URL_TEMPLATE = "https://www.coingecko.com/en/coins/{coin_id}"
 
-# HF daily papers (data_loader AI-research config; rendered by the AI tabs).
-PAPERS_FILE = "arxiv/hf_daily_papers_latest.json"
-PAPERS_SOURCE = "HF Daily Papers"
+# Research papers, each under the name of its feed (data_loader AI-research config; rendered by the ArXiv tab).
+PAPERS_FILES = (
+    ("arxiv/hf_daily_papers_latest.json", "HF Daily Papers"),
+    ("arxiv/alphaxiv_trending_latest.json", "alphaXiv Trending"),
+)
 
 # YouTube channel snapshots (videos_tab.py): data/youtube/<channel>/youtube_videos.json.
 VIDEOS_GLOB = "youtube/*/youtube_videos.json"
@@ -271,17 +274,19 @@ def build_index(data_dir: Path) -> list[dict[str, Any]]:
                 if isinstance(entry, dict) and entry:
                     _add(_coin_item(entry))
 
-    # HF daily papers.
-    papers_path = data_dir / PAPERS_FILE
-    if papers_path.is_file():
-        raw = _read_json(papers_path)
-        if raw is not None:
-            for entry in _coerce_item_list(raw):
-                if isinstance(entry, dict) and entry:
-                    paper = _article_items(entry, PAPERS_SOURCE)
-                    if paper is not None:
-                        paper["kind"] = "paper"
-                        _add(paper)
+    # Research papers: named by the feed they came from, not by the id the ETL writes in ``source``.
+    for relative_path, feed in PAPERS_FILES:
+        papers_path = data_dir / relative_path
+        if papers_path.is_file():
+            raw = _read_json(papers_path)
+            if raw is not None:
+                for entry in _coerce_item_list(raw):
+                    if isinstance(entry, dict) and entry:
+                        paper = _article_items(entry, feed)
+                        if paper is not None:
+                            paper["kind"] = "paper"
+                            paper["source"] = feed
+                            _add(paper)
 
     # YouTube videos (one snapshot file per channel directory).
     videos_root = data_dir / "youtube"
