@@ -243,9 +243,11 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   `docs/` + kebab-case.
 - pre-commit (`.pre-commit-config.yaml`) runs on every commit: Ruff, codespell,
   detect-secrets, shellcheck and file hygiene hooks. The pre-push hook runs the
-  full pytest suite (about 4 minutes on a laptop, 1 in CI) when the push
-  touches code — `src/`, `Tests/`, `deployment/`, the root scripts,
-  `pyproject.toml` or `uv.lock`; a docs-only push skips it. Over SSH, GitHub can close
+  full pytest suite in two sequential halves (`scripts/pre_push_tests.py`: the
+  half without browsers peaks at about 5 GB, one process of the whole suite at
+  7–8 GB; about 5 minutes on a laptop, 1 in CI) when the push touches code —
+  `src/`, `Tests/`, `deployment/`, the root scripts, `pyproject.toml` or
+  `uv.lock`; a docs-only push skips it. Over SSH, GitHub can close
   the idle session before the hook ends, and the push then fails after a green
   run: set it once per clone with
   `git config --local core.sshCommand "ssh -o ServerAliveInterval=30"`, or
