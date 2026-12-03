@@ -2,7 +2,6 @@
 
 import abc
 import json
-import logging
 from typing import Any, TypeVar
 
 from openai import OpenAI
@@ -10,8 +9,9 @@ from pydantic import BaseModel
 
 from src.config.models import LLMProvider
 from src.config.settings import get_settings
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class LLMClient(abc.ABC):

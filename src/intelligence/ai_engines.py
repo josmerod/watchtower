@@ -1,13 +1,12 @@
 """Intelligence engines for AI Research analysis."""
 
-import logging
-
 from pydantic import BaseModel, Field
 
 from src.intelligence.llm_client import LLMClient, get_llm_client
 from src.models.ai_research_model import AIResearchPaper, ImplementationComplexity
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # Pydantic models for structured LLM extraction

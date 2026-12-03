@@ -11,7 +11,6 @@ never imports Dash modules. The data root is resolved through
 """
 
 import json
-import logging
 import unicodedata
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -25,8 +24,9 @@ from pydantic import ValidationError
 from src.api.models import MarketsResponse, RadarItem, RadarResponse
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
 from src.utils.file_system import get_project_root
+from src.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 public_router = APIRouter(tags=["public"])
 
