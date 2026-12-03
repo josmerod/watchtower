@@ -340,10 +340,10 @@ Phrases the user uses to raise or lower the bar:
   theme while their state files are new); the next starts 2 hours after it
   ends.
 - Exit 0 means the API answered `/health`. The health gate never opens the
-  dashboard, and the public dashboard hostname answers every path —
-  `/api/v1/*` included — with dashboard HTML and status 200. Read the API
-  against the container or its own hostname, and check a deployed feature in
-  the browser before calling it done.
+  dashboard. The dashboard has one page, at `/`: since T-348 any other path
+  answers 404, where every path used to answer 200 with the dashboard. Read
+  the API against the container or its own hostname, and check a deployed
+  feature in the browser before calling it done.
 - Production `data/` lives in a Docker volume; a deploy never touches it.
   After each cycle `run_backup.py` makes a verified archive of `data/` and
   `logs/` — at most one a day — in the `backups` volume next to it, and
