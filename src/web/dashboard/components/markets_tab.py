@@ -25,7 +25,7 @@ from src.web.dashboard.components import portfolio, saved_items
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
-from src.web.dashboard.utils import clicked_prop
+from src.web.dashboard.utils import DROPDOWN_LABELS, clicked_prop
 
 logger = logging.getLogger(__name__)
 
@@ -372,7 +372,7 @@ def _render_portfolio_section(coins: list[dict[str, Any]]) -> html.Div:
                             dbc.Row(
                                 [
                                     dbc.Col(
-                                        dcc.Dropdown(id=PORTFOLIO_COIN_INPUT_ID, options=options, placeholder="Moneda…", clearable=True),
+                                        dcc.Dropdown(id=PORTFOLIO_COIN_INPUT_ID, options=options, placeholder="Moneda…", clearable=True, labels=DROPDOWN_LABELS),
                                         xs=12,
                                         md=4,
                                         className="mb-2",

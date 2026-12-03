@@ -142,11 +142,14 @@ Rules that bite:
 - **`suppress_callback_exceptions=True`** in `app.py`, because the layout is
   dynamic — so Dash does not check ids either: a typo in an `Input`/`Output`
   id is silent.
-- **`prevent_initial_call=True`** on callbacks that react to input — the
-  convention in AGENTS.md, not universal in the code — since the renderer
-  already drew the default view. Leave it off only where a callback must fill
-  an empty container on load (`courses_tab.py`, `notifications_tab.py`,
-  `videos_tab.py`).
+- **`prevent_initial_call=True`** on every callback (the rule in AGENTS.md).
+  The layout function draws the first page itself, so a callback that fires
+  on mount asks for what was just drawn, one request per opening. Six fire on
+  load on purpose and `Tests/unit/test_initial_calls.py` fails any other:
+  `render_active_tab` in `app.py` and the subtab dispatcher of Courses, Feeds,
+  Knowledge Garden, Scavenging and Skills & MCPs, each with one `active_tab`
+  Input. A tab whose first page is read where it is rendered needs no
+  dispatcher (`notifications_tab.py`).
 - **A callback can run without a click.** When its buttons are inserted, or a
   tab was open across a deploy: guard with `only_inserted()`, `clicked_prop()`
   or `if not n_clicks`. What fires when, and the two `ctx` traps that left a

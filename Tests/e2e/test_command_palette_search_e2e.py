@@ -131,3 +131,21 @@ def test_without_the_tag_the_candidates_are_those_of_before(page, dashboard_url,
     _wait_until(page, lambda: _rows(page)[-1] == "Sin resultados.")
 
     assert asked[0] == dashboard_url + "/api/v1/search?q=python&limit=10"  # the origin of the page, as before T-121
+
+
+def test_the_palette_keeps_its_focus_after_the_novedades_modal_closes(page, dashboard_url, wait_for_shell):
+    """T-342: the modal gives the focus back to whatever had it before it opened once its fade-out ends, some 300 ms after it
+    closes. A palette opened in that window lost its input the moment it opened, and every key fell dead."""
+    page.goto(dashboard_url, wait_until="domcontentloaded")
+    wait_for_shell(page)
+    page.wait_for_selector(".modal.show", timeout=10_000)  # a browser that has not seen this version: the modal opens by itself
+    page.wait_for_timeout(600)  # its fade-in is over
+
+    page.click("#changelog-modal-close")
+    page.keyboard.press("Control+k")  # at once: inside the window of the fade-out
+    page.wait_for_timeout(900)  # by now the modal has given the focus back
+    page.keyboard.type("python")
+
+    assert page.locator(".modal.show").count() == 0
+    assert page.evaluate("() => document.activeElement && document.activeElement.id") == "wt-palette-input"
+    assert page.locator(INPUT).input_value() == "python"

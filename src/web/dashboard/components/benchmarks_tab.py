@@ -26,7 +26,7 @@ from dash import Input, Output, dcc, html
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import create_search_input, filter_content
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 logger = logging.getLogger(__name__)
 
@@ -343,6 +343,9 @@ _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 _DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 _NON_DIGIT = re.compile(r"\D")
 _CELL_STYLE = {"fontSize": "0.85rem"}
+# A model's name keeps its line (T-316): on a phone the ten columns of the LLM board squeezed it into four lines of
+# a word each. Unbroken, it widens the table, and the table then scrolls sideways in its box, as a responsive one does.
+_NAME_STYLE = {"fontWeight": "600", "whiteSpace": "nowrap", **_CELL_STYLE}
 _MUTED_CELL = {"textAlign": "center", "fontSize": "0.85rem", "color": "#6c757d"}
 _HEADER_STYLE = {"textAlign": "center", "fontSize": "0.78rem", "textTransform": "uppercase", "whiteSpace": "nowrap"}
 
@@ -590,7 +593,8 @@ def _newest_published(rows: list[dict[str, Any]]) -> Any:
 
 
 def _dropdown(options: list[tuple[str, str]], value: str, **kwargs: Any) -> dcc.Dropdown:
-    return dcc.Dropdown(options=[{"label": label, "value": option} for option, label in options], value=value, clearable=False, **kwargs)
+    """A dropdown of the tab, with its words in Spanish; a caller may pass any other prop of the component."""
+    return dcc.Dropdown(options=[{"label": label, "value": option} for option, label in options], value=value, clearable=False, labels=DROPDOWN_LABELS, **kwargs)
 
 
 # --- the LLM table ---------------------------------------------------------------------------------------
@@ -689,7 +693,7 @@ def _build_llm_leaderboard_table(models: list[dict[str, Any]]) -> html.Div:
             html.Tr(
                 [
                     html.Td(str(position), style=_MUTED_CELL),
-                    html.Td(model.get("name") or "—", style={"fontWeight": "600", **_CELL_STYLE}),
+                    html.Td(model.get("name") or "—", style=_NAME_STYLE),
                     html.Td(_creator_name(model), style={**_CELL_STYLE}, className="text-muted"),
                     html.Td(
                         html.Span("Abiertos" if open_weights else "Propietario", className="badge bg-success" if open_weights else "badge bg-secondary", style={"fontSize": "0.7rem"}),
@@ -771,7 +775,7 @@ def _build_arena_image_table(models: list[dict[str, Any]]) -> html.Div:
     for model in models:
         cells: list[html.Td] = [
             html.Td(_place(model.get("rank")), style=_MUTED_CELL),
-            html.Td(model.get("model_name") or "—", style={"fontWeight": "600", **_CELL_STYLE}),
+            html.Td(model.get("model_name") or "—", style=_NAME_STYLE),
             _text_cell(model.get("organization")),
             html.Td(_license_name(model.get("license")), className="text-muted", style=_CELL_STYLE),
             _rating_cell(model),
@@ -870,7 +874,7 @@ def _build_arena_table(scores: list[dict[str, Any]]) -> html.Div:
             html.Tr(
                 [
                     html.Td(_place(entry.get("rank")), style=_MUTED_CELL),
-                    html.Td(entry.get("model") or "—", style={"fontWeight": "600", **_CELL_STYLE}),
+                    html.Td(entry.get("model") or "—", style=_NAME_STYLE),
                     _text_cell(entry.get("organization")),
                     html.Td(_license_name(entry.get("license")), className="text-muted", style=_CELL_STYLE),
                     _rating_cell(overall),
@@ -1147,7 +1151,7 @@ def _build_new_models_table(new_models: list[dict[str, Any]]) -> html.Div:
         rows.append(
             html.Tr(
                 [
-                    html.Td(item.get("name", "—"), style={"fontWeight": "600"}),
+                    html.Td(item.get("name", "—"), style={"fontWeight": "600", "whiteSpace": "nowrap"}),
                     html.Td(item.get("id", "—"), style={"fontSize": "0.8rem", "color": "#495057"}),
                     html.Td(_fmt_context(item.get("context_length")), className="text-end"),
                     html.Td(_fmt_price(item.get("prompt_price_per_mtok")), className="text-end"),

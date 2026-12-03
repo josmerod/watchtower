@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import dash
 import dash_bootstrap_components as dbc
@@ -19,7 +20,7 @@ from src.web.dashboard.components.items_per_page_selector import register_items_
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -76,17 +77,6 @@ _SORT_OPTIONS = [
     {"label": "Más vistos", "value": "most_viewed"},
 ]
 _PER_PAGE_OPTIONS = [{"label": str(size), "value": size} for size in (12, 24, 48, 96)]
-# What the dropdowns say inside the list they open: the search box, the buttons that clear, the empty result.
-# Dash's own words are English, and it takes the whole set or none.
-_DROPDOWN_LABELS: dcc.Dropdown.Labels = {
-    "select_all": "Seleccionar todo",
-    "deselect_all": "Deseleccionar todo",
-    "selected_count": "{num_selected} seleccionados",
-    "search": "Buscar",
-    "clear_search": "Borrar la búsqueda",
-    "clear_selection": "Quitar la selección",
-    "no_options_found": "Sin resultados",
-}
 
 # What the tab opens on when this browser saved nothing, or nothing it can use.
 _DEFAULT_FILTERS = {"channel": _CHANNEL_ALL_VALUE, "theme": _THEME_DEFAULT_VALUE, "search": "", "date": "all", "sort": "date_desc", "per_page": _DEFAULT_PAGE_SIZE}
@@ -369,8 +359,11 @@ def _build_video_modal_content(video: dict) -> tuple:
     return title, body, footer
 
 
+_VIDEO_CLOSE_BUTTONS = ("wt-video-modal-close", "wt-video-modal-x")  # the Cerrar of the footer and the cross of the header (T-316)
+
+
 def _video_modal_update() -> tuple:
-    """Open the embed modal for the card whose ▶ was clicked, close it on its Cerrar button, leave it alone otherwise.
+    """Open the embed modal for the card whose ▶ was clicked, close it on either of its two close buttons, leave it alone otherwise.
 
     The callback's first Input is pattern-matching, so it receives one n_clicks per card on screen and cannot tell
     which one changed: the click that set it running is in ``dash.ctx.triggered``, and only for the prop that did
@@ -383,7 +376,7 @@ def _video_modal_update() -> tuple:
         clicked = next((changed["value"] for changed in dash.ctx.triggered if isinstance(changed.get("value"), int) and changed["value"] >= 1), None)
         if not clicked:
             return untouched
-        if triggered_id == "wt-video-modal-close":
+        if triggered_id in _VIDEO_CLOSE_BUTTONS:
             return False, *untouched[1:]
         video_hash = triggered_id.get("index") if isinstance(triggered_id, dict) else None
         video = _video_registry.get(video_hash) if isinstance(video_hash, str) else None
@@ -679,6 +672,17 @@ def _format_views(views) -> str | None:
     return f"{count} visitas"
 
 
+class _LazyImage(html.Img):
+    """An ``html.Img`` that also takes ``loading``: dash 4.1.0 leaves the attribute out of its list, and the browser is the one that reads it (T-326)."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        loading = kwargs.pop("loading", None)
+        super().__init__(**kwargs)
+        if loading is not None:
+            self._prop_names.append("loading")  # the list is the instance's own, and it is what ``to_plotly_json`` reads
+            self.loading = loading
+
+
 def create_video_card(video):
     """Create a video card component.
 
@@ -729,12 +733,15 @@ def create_video_card(video):
         else None
     )
 
-    # Thumbnail
+    # Thumbnail. It loads lazily (T-326): a page holds 48 cards and asked YouTube for every thumbnail at each
+    # opening, and the ones of videos that no longer exist answer 404. The image is decorative, so it has no alt.
     if thumbnail_url:
         thumbnail = html.Div(
             [
-                html.Img(
+                _LazyImage(
                     src=thumbnail_url,
+                    alt="",
+                    loading="lazy",
                     style={
                         "width": "100%",
                         "height": "180px",
@@ -1015,7 +1022,12 @@ def _video_modal_layout():
     """The embed-preview modal shell (spec 04 F3); content filled per video."""
     return dbc.Modal(
         [
-            dbc.ModalHeader(dbc.ModalTitle(id="wt-video-modal-title"), close_button=True),
+            # T-316: the cross is the dashboard's own, «Cerrar» for a screen reader: the one dbc 2.0.4 draws with
+            # close_button=True says "Close" and takes no label for it. A static Input, like the footer's button.
+            dbc.ModalHeader(
+                [dbc.ModalTitle(id="wt-video-modal-title"), html.Button("", id="wt-video-modal-x", type="button", className="btn-close", n_clicks=0, **cast(dict[str, Any], {"aria-label": "Cerrar"}))],
+                close_button=False,
+            ),
             dbc.ModalBody(id="wt-video-modal-body"),
             # The close button must exist statically in the layout: a Dash
             # callback Input with a string id that only appears inside another
@@ -1110,7 +1122,7 @@ def _page_size_selector(value: int) -> dbc.Col:
                 options=_PER_PAGE_OPTIONS,
                 value=value,
                 clearable=False,
-                labels=_DROPDOWN_LABELS,
+                labels=DROPDOWN_LABELS,
                 className="mb-3 form-select form-select-sm",
                 style={"minWidth": "120px"},
             ),
@@ -1187,7 +1199,7 @@ def render_videos_tab():
                                 value=filters["channel"],
                                 placeholder="Elige un canal",
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1203,7 +1215,7 @@ def render_videos_tab():
                                 value=filters["theme"],
                                 placeholder=_THEME_MAIN_LABEL,
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1233,7 +1245,7 @@ def render_videos_tab():
                                 options=_DATE_OPTIONS,
                                 value=filters["date"],
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1248,7 +1260,7 @@ def render_videos_tab():
                                 options=_SORT_OPTIONS,
                                 value=filters["sort"],
                                 clearable=False,
-                                labels=_DROPDOWN_LABELS,
+                                labels=DROPDOWN_LABELS,
                                 className="mb-3",
                             ),
                         ],
@@ -1259,7 +1271,7 @@ def render_videos_tab():
                     dbc.Col(
                         [
                             html.Label("Preset:", className="form-label small"),
-                            dcc.Dropdown(id="videos-preset-selector", options=[], placeholder="Presets guardados…", clearable=True, labels=_DROPDOWN_LABELS, className="mb-3"),
+                            dcc.Dropdown(id="videos-preset-selector", options=[], placeholder="Presets guardados…", clearable=True, labels=DROPDOWN_LABELS, className="mb-3"),
                         ],
                         width=12,
                         md=3,
@@ -1485,7 +1497,8 @@ def register_video_callbacks(app):
 
     # Embed-preview modal (spec 04 F3): one callback owns every modal output.
     # Pattern-matching Input on the per-card ▶ overlay buttons + the modal's
-    # own close button; is_open toggles and the content is rebuilt per video.
+    # two close buttons (the footer's Cerrar and the header's cross, T-316);
+    # is_open toggles and the content is rebuilt per video.
     @app.callback(
         Output("wt-video-modal", "is_open"),
         Output("wt-video-modal-title", "children"),
@@ -1493,12 +1506,14 @@ def register_video_callbacks(app):
         Output("wt-video-modal-footer", "children"),
         Input({"type": "wt-video-preview-btn", "index": ALL}, "n_clicks"),
         Input("wt-video-modal-close", "n_clicks"),
+        Input("wt-video-modal-x", "n_clicks"),
         prevent_initial_call=True,
     )
-    def toggle_video_preview_modal(preview_clicks, close_clicks):
+    def toggle_video_preview_modal(preview_clicks, close_clicks, cross_clicks):
         """Open the embed modal for the clicked card, or close it."""
         # The arguments are not read: the first one is the list of every card's
-        # n_clicks, which does not say which card was clicked.
+        # n_clicks, which does not say which card was clicked, and the click that
+        # closed the modal is told by the context as well.
         return _video_modal_update()
 
     # Register client-side callback for items-per-page preference saving

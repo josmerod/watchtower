@@ -10,6 +10,7 @@ Covers three layers:
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import dash
@@ -87,7 +88,21 @@ class TestRenderChangelogElements:
         assert "changelog-new-dot" in ids
         assert "changelog-modal" in ids
         assert "changelog-modal-close" in ids
+        assert "changelog-modal-x" in ids
         assert "changelog-reload-button" in ids
+
+    def test_the_cross_of_the_header_is_ours_and_speaks_spanish(self):
+        """T-316: dbc's own cross says "Close" in English and takes no label; the header draws one of the dashboard's."""
+        elements = render_changelog_elements()
+        modal = _find_by_id(elements, "changelog-modal")
+        header = modal.children[0]
+        assert header.close_button is False  # nothing of dbc's behind ours, or the modal would have two crosses
+        cross = _find_by_id(elements, "changelog-modal-x")
+        assert cross is not None and header.children[1] is cross
+        assert getattr(cross, "aria-label") == "Cerrar"
+        assert cross.type == "button" and cross.className == "btn-close"
+        assert cross.n_clicks == 0  # an Input with a count from the first render
+        assert "Close" not in str(cross)
 
     def test_hidden_data_div_carries_version(self):
         elements = render_changelog_elements()
@@ -169,9 +184,11 @@ class TestRegisterCallbacks:
         app.callback.assert_called_once()
         kwargs = app.callback.call_args.kwargs
         assert kwargs["prevent_initial_call"] is True
-        # Two Inputs: the 🆕 open button and the Cerrar button — the notice is not one of them.
+        # Three Inputs: the 🆕 open button and the two close buttons — the notice is not one of them.
         inputs = kwargs["inputs"] if "inputs" in kwargs else list(app.callback.call_args.args[1:])
-        assert len(inputs) == 2
+        assert len(inputs) == 3
+        wired = [getattr(entry, "component_id", None) for entry in inputs]
+        assert wired == ["changelog-open-button", "changelog-modal-close", "changelog-modal-x"]
 
 
 class TestToggleLogic:
@@ -182,6 +199,25 @@ class TestToggleLogic:
 
     def test_close_button_click_closes(self):
         assert _next_modal_state("changelog-modal-close", 3, 1) is False
+
+    def test_the_cross_of_the_header_closes_too(self):
+        """T-316: the cross is a second close button; its own count is the one read."""
+        assert _next_modal_state("changelog-modal-x", 3, 1) is False
+        assert _next_modal_state("changelog-modal-x", 3, None) is dash.no_update
+
+    def test_the_callback_hands_each_button_its_own_count(self, monkeypatch):
+        """The callback reads the count of the button that fired: the footer's or the cross's, never the other one's."""
+        app = dash.Dash("test-changelog-modal")
+        register_changelog_callbacks(app)
+        key = next(k for k in app.callback_map if k.startswith("changelog-modal.is_open"))
+        controller = app.callback_map[key]["callback"].__wrapped__
+        ctx = SimpleNamespace(triggered_id="changelog-modal-x")
+        monkeypatch.setattr(dash, "ctx", ctx)
+        assert controller(3, None, 1) is False  # the cross was clicked, the footer was not
+        assert controller(3, 1, None) is dash.no_update
+        ctx.triggered_id = "changelog-modal-close"
+        assert controller(3, 1, None) is False
+        assert controller(3, None, 1) is dash.no_update
 
     def test_zero_clicks_is_noop(self):
         # Component-added firings carry n_clicks=0/None — must never open.

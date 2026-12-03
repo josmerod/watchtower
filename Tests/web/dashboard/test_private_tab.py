@@ -185,10 +185,31 @@ class TestTheHeaderSpeaksSpanish:
             uptime_seconds = 3 * 3600 + 20 * 60
 
         monkeypatch.setattr(dashboard_app.health_monitor, "calculate_overall_health", lambda: Health())
-        cards = str(dashboard_app.update_ops_summary(1))
+        cards = str(dashboard_app.update_ops_summary(1, True))
 
         for spanish in ("Estado del sistema", "sano", "3,5 % de las fuentes con fallo", "Fuentes ETL", "4 con fallo / 1 degradadas", "Fuentes con fallos", "+1 más", "Tiempo activo del dashboard", "3 h 20 min", "Se actualiza solo cada 5 minutos"):
             assert spanish in cards, spanish
+
+    def test_the_system_summary_is_read_when_the_strip_opens_and_not_before(self) -> None:
+        """T-330: the strip is collapsed by default; its cards are drawn when it opens, and closing it asks for nothing."""
+        (cards,) = [entry for entry in dashboard_app.app._callback_list if entry["output"] == "ops-summary-cards.children"]
+        assert cards["prevent_initial_call"] is True
+        assert [(entry["id"], entry["property"]) for entry in cards["inputs"]] == [("ops-summary-refresh", "n_intervals"), ("ops-summary-collapse", "is_open")]
+        _layout = dashboard_app.app.server.test_client().get("/_dash-layout").get_json()
+
+        def nodes(tree: Any) -> Any:
+            if isinstance(tree, list):
+                for child in tree:
+                    yield from nodes(child)
+            elif isinstance(tree, dict):
+                yield tree
+                yield from nodes(tree.get("props", {}).get("children"))
+
+        (interval,) = [node for node in nodes(_layout) if node.get("props", {}).get("id") == "ops-summary-refresh"]
+        assert interval["props"]["disabled"] is True
+
+        with pytest.raises(PreventUpdate):
+            dashboard_app.update_ops_summary(0, False)
 
     @pytest.mark.parametrize(
         ("seconds", "text"),

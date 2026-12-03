@@ -226,9 +226,30 @@ def test_the_script_that_names_the_tab_links_is_served_and_watches_every_render(
 
     assert script.is_file() and not re.search(dashboard_app.app.config.assets_ignore, "js/tab_ids.js")  # Dash serves it
     assert 'document.getElementById("react-entry-point")' in js  # the main bar is outside #tab-content
-    assert "new MutationObserver(apply).observe(target, { childList: true, subtree: true })" in js
+    assert "new MutationObserver(apply).observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: [\"class\"] })" in js
     assert "if (named && link.id !== named) link.id = named;" in js
     assert 'link.setAttribute("aria-controls", panel.id)' in js
+
+
+def test_the_script_says_when_a_bar_hides_links_beyond_its_edges():
+    """T-316: on a phone the bars are one scrollable row without a scrollbar, and the fifth source of Benchmarks was nowhere for the eye. The pass marks the edges that hide links, once per frame and on the scroll of the reader; the stylesheet fades the marked edge, on a phone only."""
+    from pathlib import Path
+
+    from src.web.dashboard import app as dashboard_app
+
+    js = (Path(dashboard_app.__file__).parent / "assets" / "js" / "tab_ids.js").read_text(encoding="utf-8")
+    css = (Path(dashboard_app.__file__).parent / "assets" / "zz_visual_refresh.css").read_text(encoding="utf-8")
+
+    assert "var scrolls = bar.scrollWidth > bar.clientWidth + 1;" in js  # a bar that fits, or one not on screen, has no edge
+    assert 'bar.classList.toggle("wt-more-right", scrolls && bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 1);' in js
+    assert 'bar.classList.toggle("wt-more-left", scrolls && bar.scrollLeft > 1);' in js
+    assert "window.requestAnimationFrame(markEveryBar)" in js  # one layout a frame serves every mutation of a render
+    assert 'bar.addEventListener("scroll", function () { markMore(bar); }, { passive: true });' in js  # the fade follows the reader
+    assert "window.addEventListener(\"resize\", scheduleMarking);" in js
+    assert "scrollIntoView" not in js  # still the bar alone: the page does not jump
+    for selector in ('.nav-tabs[role="tablist"].wt-more-right,', ".nav-tabs[role=\"tablist\"].wt-more-left,", "#dashboard-tabs.wt-more-right {", "#dashboard-tabs.wt-more-left {", ".nav-tabs[role=\"tablist\"].wt-more-left.wt-more-right,"):
+        assert selector in css, selector
+    assert css.index("@media (max-width: 768.2px)") < css.index(".wt-more-right") < css.index("/* The legacy mobile sheet")  # inside the block of the phone
 
 
 def test_the_script_brings_the_active_link_of_a_bar_that_scrolls_into_view():

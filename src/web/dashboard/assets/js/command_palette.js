@@ -190,6 +190,15 @@
       }
     });
     document.body.appendChild(overlay);
+    document.addEventListener("focusin", keepFocus);
+  }
+
+  // T-342 — a modal that has just closed gives the focus back to whatever had it before it opened, once its
+  // fade-out ends (some 300 ms later). A palette opened in that window lost its input the moment it opened, and
+  // every key fell dead: the arrows, Enter and Escape are heard by the input alone. While the palette is shown
+  // the focus stays in it; a palette that was hidden lets the focus go where it will.
+  function keepFocus(e) {
+    if (overlay && overlay.style.display === "flex" && !overlay.contains(e.target)) input.focus();
   }
 
   function highlight() {

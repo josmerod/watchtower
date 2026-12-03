@@ -371,3 +371,70 @@ class TestSyncPriceRules:
         sync_price_rules([_price_row("amazon", 29.99)], rules_file=f)
         sync_price_rules([], rules_file=f)
         assert sorted(r["id"] for r in load_rules(f)) == ["data_freshness_t", "manual"]
+
+
+class TestPausedRules:
+    """A managed rule the user paused stays paused through the producer's updates (T-291)."""
+
+    def test_a_paused_price_rule_stays_paused_while_its_price_moves(self, tmp_path: Path):
+        from src.alerts.rules_store import pause_rule, sync_price_rules
+
+        f = tmp_path / "rules.json"
+        sync_price_rules([_price_row("amazon", 29.99)], rules_file=f)
+        assert pause_rule("price_mx-keys-s", rules_file=f) is True
+        assert pause_rule("price_mx-keys-s", rules_file=f) is False  # already paused
+        (rule,) = load_rules(f)
+        assert rule["paused"] is True and rule["paused_at"]
+
+        assert sync_price_rules([_price_row("amazon", 24.99)], rules_file=f)["updated"] == 1  # the next cycle tells the new price…
+
+        (rule,) = load_rules(f)
+        assert rule["paused"] is True and "24,99" in rule["description"]  # …and the pause stays
+        assert sync_price_rules([_price_row("amazon", 24.99)], rules_file=f)["unchanged"] == 1
+        assert load_rules(f)[0]["paused"] is True
+
+        assert sync_price_rules([_price_row("amazon", 95.0, under=False)], rules_file=f)["resolved"] == 1  # back above the target: it resolves as any other
+        sync_price_rules([_price_row("amazon", 29.99)], rules_file=f)  # under again: a new alert, not a paused one
+        assert "paused" not in load_rules(f)[0]
+
+    def test_resume_clears_the_pause_and_its_date(self, tmp_path: Path):
+        from src.alerts.rules_store import pause_rule, upsert_rule
+
+        f = tmp_path / "rules.json"
+        upsert_rule({"id": "data_freshness_t", "name": "Frescura: Test"}, rules_file=f)
+        assert pause_rule("data_freshness_t", rules_file=f) is True
+        assert pause_rule("data_freshness_t", paused=False, rules_file=f) is True
+        assert pause_rule("data_freshness_t", paused=False, rules_file=f) is False
+
+        rule = load_rules(f)[0]
+        assert "paused" not in rule and "paused_at" not in rule and rule["created_at"] and rule["updated_at"]
+
+    def test_a_freshness_rule_keeps_its_pause_too(self, tmp_path: Path):
+        from src.alerts.rules_store import pause_rule
+
+        f = tmp_path / "rules.json"
+        sync_freshness_rules(_summary(_record()), rules_file=f, now=NOW)
+        assert pause_rule("data_freshness_t", rules_file=f) is True
+
+        counts = sync_freshness_rules(_summary(_record(age_hours=50.0)), rules_file=f, now=NOW)  # staler: the message changes
+
+        assert counts["updated"] == 1 and load_rules(f)[0]["paused"] is True
+
+    def test_an_absent_rule_creates_nothing(self, tmp_path: Path):
+        from src.alerts.rules_store import pause_rule, set_rule_active
+
+        assert pause_rule("nope", rules_file=tmp_path / "rules.json") is False
+        assert set_rule_active("nope", False, rules_file=tmp_path / "rules.json") is False
+        assert list(tmp_path.iterdir()) == []
+
+    def test_set_rule_active_turns_a_hand_made_rule(self, tmp_path: Path):
+        from src.alerts.rules_store import set_rule_active, upsert_rule
+
+        f = tmp_path / "rules.json"
+        upsert_rule({"id": "manual", "name": "Manual", "active": True}, rules_file=f)
+
+        assert set_rule_active("manual", False, rules_file=f) is True
+        assert load_rules(f)[0]["active"] is False
+        assert set_rule_active("manual", False, rules_file=f) is False  # already as asked
+        assert set_rule_active("manual", True, rules_file=f) is True
+        assert load_rules(f)[0]["active"] is True

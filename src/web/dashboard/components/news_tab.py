@@ -28,7 +28,7 @@ from src.web.dashboard.deduplication_utils import (
     get_duplicate_summary,
 )
 from src.web.dashboard.trend_utils import get_trending_items_map, match_item_trend, render_trend_badge
-from src.web.dashboard.utils import only_inserted
+from src.web.dashboard.utils import DROPDOWN_LABELS, only_inserted
 
 # Merge the extra source configs so the news tab can render them as subtabs
 _ALL_NEWS_SOURCES = {
@@ -542,6 +542,7 @@ def create_news_source_tab_content(source_keys, combined_name=None, with_paginat
                             value=TOP_TECH_DEFAULT_PER_PAGE,
                             clearable=False,
                             style={"minWidth": "90px"},
+                            labels=DROPDOWN_LABELS,
                         ),
                     ],
                     width="auto",
@@ -827,6 +828,7 @@ def _build_global_search_tab() -> dbc.Tab:
                                 ],
                                 value="all",
                                 clearable=False,
+                                labels=DROPDOWN_LABELS,
                             ),
                             xs=12,
                             md=4,

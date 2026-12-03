@@ -40,10 +40,6 @@ logger = logging.getLogger(__name__)
 PER_PAGE = 8  # products per page
 SEARCH_DEBOUNCE_MS = 300  # the search runs on the server: wait for a pause in typing
 SEARCH_ID = "price-watch-search"
-# The stylesheet's performance guard stands an undrawn off-screen card in for 720 px (`zz_visual_refresh.css`). These cards
-# are a few lines tall: on a phone the undrawn ones were blank blocks four times their size, and the page collapsed by
-# 4600 px at the first scroll to the pager, in every engine (T-266). Small cards cost less to lay out than to skip.
-CARD_STYLE = {"contentVisibility": "visible"}
 RESULTS_ID, PAGER_ID, PAGE_ID, UNDER_ID = "price-watch-results", "price-watch-pager", "price-watch-page", "price-watch-under"
 PREV_ID, NEXT_ID = "price-watch-prev", "price-watch-next"
 PRODUCTS_PARTS = ("price_watch", "products.json")
@@ -55,6 +51,7 @@ NO_DATA = "Sin datos."
 NOT_READ_YET = "Aún sin datos: el primer ciclo tarda unos minutos."
 NOTHING_UNDER = "Nada por debajo del objetivo ahora mismo."
 UNDER_TITLE = "por debajo de su objetivo"
+UNDER_SHOWN = 5  # products the card on top names at once; the rest wait under its fold (T-257)
 MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 EXAMPLE = """{
   "products": [
@@ -317,12 +314,15 @@ def product_card(product: dict[str, Any], query: str = "") -> dbc.Card:
             )
         ],
         className="pw-card mb-3",
-        style=CARD_STYLE,
     )
 
 
 def under_card(products: list[dict[str, Any]]) -> dbc.Card | html.P:
-    """What is under target: the product, its best platform and price, against the target. Quiet when nothing is."""
+    """What is under target: the product, its best platform and price, against the target. Quiet when nothing is.
+
+    The first ``UNDER_SHOWN`` are read at once; the rest wait under a fold of the page's own (``details``, so
+    no callback and no request), and a long list no longer pushes the product cards out of the first screen (T-257).
+    """
     under = [(product, row) for product in products for row in [best_row(product["rows"], under_only=True)] if row is not None]
     if not under:
         return html.P(NOTHING_UNDER, id=UNDER_ID, className="text-muted small mb-3")
@@ -337,12 +337,25 @@ def under_card(products: list[dict[str, Any]]) -> dbc.Card | html.P:
         )
         for product, row in under
     ]
+    rest = count - UNDER_SHOWN
+    fold = (
+        html.Details(
+            [
+                html.Summary(f"Ver {'el otro' if rest == 1 else f'los otros {rest}'} producto{'' if rest == 1 else 's'}", className="small text-success"),
+                html.Ul(items[UNDER_SHOWN:], className="list-unstyled mb-0 mt-2"),
+            ],
+            className="mt-2",
+        )
+        if rest > 0
+        else None
+    )
     return dbc.Card(
         [
             dbc.CardBody(
                 [
                     html.H6([icon("wallet", "me-2"), f"{count} {'producto' if count == 1 else 'productos'} {UNDER_TITLE}"], className="mb-2"),
-                    html.Ul(items, className="list-unstyled mb-0"),
+                    html.Ul(items[:UNDER_SHOWN], className="list-unstyled mb-0"),
+                    fold,
                 ]
             )
         ],
@@ -350,7 +363,6 @@ def under_card(products: list[dict[str, Any]]) -> dbc.Card | html.P:
         color="success",
         outline=True,
         className="mb-3",
-        style=CARD_STYLE,
     )
 
 
