@@ -11,9 +11,11 @@ Settings come from ``.env`` (gitignored): ``UNRAID_HOST``, ``UNRAID_USER``
 ``uv run --with paramiko python deployment/deploy.py``.
 
 The archive is built from the working tree, not from a commit: uncommitted
-changes under ``INCLUDE_PATHS`` ship too. Text files are normalized to LF on
-the way in, so the server gets the committed bytes even when the working tree
-holds CRLF copies (``core.autocrlf=true``); binary files pass through as-is.
+changes under ``INCLUDE_PATHS`` ship too. What git ignores under them does
+not, nor does an environment file in any folder (T-350). Text files are
+normalized to LF on the way in, so the server gets the committed bytes even
+when the working tree holds CRLF copies (``core.autocrlf=true``); binary files
+pass through as-is.
 
 The API keys the ETLs read do not travel as a file: ``.env`` holds the Unraid
 credentials too. The variables in ``CONTAINER_ENV_KEYS`` that are set here are
@@ -23,6 +25,7 @@ written to an owner-only file on the server and handed to ``docker run
 
 import io
 import os
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -54,8 +57,12 @@ INCLUDE_PATHS = [
     "GEMINI.md",
     "changelog.json",  # the dashboard's 🆕 Novedades modal reads it at layout time
 ]
-# Bytecode and tool caches are never shipped.
-EXCLUDED_DIR_NAMES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv"})
+# Never shipped, whatever folder they sit in (T-350): bytecode and tool caches,
+# git's own folder and an IDE's, a folder of secrets, and an environment file
+# (``_is_environment_file``) — ``.env`` holds the Unraid credentials too. What
+# else git ignores under the shipped paths is left out by ``git_ignored_paths``.
+# ``.dockerignore`` repeats these rules for a build from the checkout.
+EXCLUDED_DIR_NAMES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".venv", ".git", ".idea", ".vscode", "secrets"})
 EXCLUDED_SUFFIXES = (".pyc", ".pyo")
 
 REMOTE_DIR = "/tmp/watchtower_deploy"
@@ -153,34 +160,72 @@ def normalize_for_archive(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n")
 
 
-def archive_filter(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
-    """Drop bytecode and tool caches from the deploy archive."""
-    if set(info.name.replace("\\", "/").split("/")) & EXCLUDED_DIR_NAMES:
+def _is_environment_file(name: str) -> bool:
+    """``.env``, ``.env.<something>`` or ``<something>.env``: the names credentials are kept under.
+
+    The template goes with them (``.env.example``): nothing in the container reads it.
+    """
+    return name.endswith(".env") or name.startswith(".env.")
+
+
+def git_ignored_paths(root: str, include_paths: list[str]) -> frozenset[str]:
+    """Paths under ``include_paths`` that git ignores in ``root``, named as git names them (forward slashes).
+
+    An ignored folder is one entry (``src/etl/x/data``), so the archive skips
+    it before walking it. Empty when git does not answer — no git, or no
+    repository at ``root`` — and then only the names the filter always drops
+    keep things out.
+    """
+    # git of this root, whatever repository the shell that runs the deploy points at
+    environment = {name: value for name, value in os.environ.items() if name not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    try:
+        done = subprocess.run(
+            ["git", "-C", os.path.abspath(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", *include_paths],
+            capture_output=True,
+            env=environment,
+            check=False,
+        )
+    except OSError as error:
+        print(f"  Warning: git did not answer ({error.strerror or error}): only the names the archive always drops are left out.")
+        return frozenset()
+    if done.returncode:
+        print(f"  Warning: git did not list the ignored paths ({done.stderr.decode('utf-8', 'replace').strip().splitlines()[-1]}): only the names the archive always drops are left out.")
+        return frozenset()
+    return frozenset(name[:-1] if name.endswith("/") else name for name in done.stdout.decode("utf-8", "surrogateescape").split("\0") if name)
+
+
+def archive_filter(info: tarfile.TarInfo, ignored: frozenset[str] = frozenset()) -> tarfile.TarInfo | None:
+    """Drop from the deploy archive what must not travel: caches, bytecode, environment files and the paths git ignores."""
+    parts = info.name.replace("\\", "/").split("/")
+    if set(parts) & EXCLUDED_DIR_NAMES or _is_environment_file(parts[-1]) or info.name in ignored:
         return None
     return None if info.name.endswith(EXCLUDED_SUFFIXES) else info
 
 
 def create_archive(output_filename: str, root: str = ".", include_paths: list[str] | None = None) -> None:
     """Write the deploy archive of ``include_paths`` (default: ``INCLUDE_PATHS``) under ``root``."""
+    paths = include_paths if include_paths is not None else INCLUDE_PATHS
     print(f"[{datetime.now()}] Creating source archive: {output_filename}")
+    ignored = git_ignored_paths(root, paths)
     with tarfile.open(output_filename, "w:gz") as tar:
-        for path in include_paths if include_paths is not None else INCLUDE_PATHS:
+        for path in paths:
             full_path = os.path.join(root, path)
             if not os.path.exists(full_path):
                 print(f"  Warning: {path} not found.")
                 continue
             print(f"  Adding {path}...")
-            _add_path(tar, full_path, path)
+            _add_path(tar, full_path, path, ignored)
 
 
-def _add_path(tar: tarfile.TarFile, full_path: str, arcname: str) -> None:
+def _add_path(tar: tarfile.TarFile, full_path: str, arcname: str, ignored: frozenset[str] = frozenset()) -> None:
     """Add one entry (and, for directories, its children) exactly like ``TarFile.add``.
 
-    The only difference is the payload of regular files, which goes through
-    ``normalize_for_archive``; metadata, the exclusion filter, symlink and
-    hardlink handling and the sorted recursion order stay tarfile's own.
+    The only differences are the payload of regular files, which goes through
+    ``normalize_for_archive``, and what ``archive_filter`` drops; metadata,
+    symlink and hardlink handling and the sorted recursion order stay
+    tarfile's own.
     """
-    tarinfo = archive_filter(tar.gettarinfo(full_path, arcname))
+    tarinfo = archive_filter(tar.gettarinfo(full_path, arcname), ignored)
     if tarinfo is None:
         return  # unsupported type or excluded; a dropped directory skips its subtree too
     if tarinfo.isreg():
@@ -192,7 +237,7 @@ def _add_path(tar: tarfile.TarFile, full_path: str, arcname: str) -> None:
         tar.addfile(tarinfo)
     if tarinfo.isdir():
         for child in sorted(os.listdir(full_path)):
-            _add_path(tar, os.path.join(full_path, child), os.path.join(arcname, child))
+            _add_path(tar, os.path.join(full_path, child), os.path.join(arcname, child), ignored)
 
 
 def collect_container_env() -> dict[str, str]:

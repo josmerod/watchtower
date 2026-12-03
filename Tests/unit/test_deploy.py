@@ -138,6 +138,82 @@ def test_archive_skips_bytecode_and_caches(tmp_path: Path):
     assert names == {"src", "src/a.py", "src/sub", "src/sub/c.py", "Tests"}
 
 
+def _archive_files(root: Path, include: list[str]) -> set[str]:
+    """The files of the archive deploy.py builds from ``root`` for ``include``."""
+    archive = root.parent / "src.tar.gz"
+    deploy.create_archive(str(archive), root=str(root), include_paths=include)
+    with tarfile.open(archive) as tar:
+        return {member.name for member in tar.getmembers() if member.isfile()}
+
+
+def _git(root: Path, *arguments: str) -> None:
+    """``git`` in ``root``, whatever repository the shell that runs the tests points at."""
+    environment = {name: value for name, value in os.environ.items() if name not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, check=True, env=environment)
+
+
+def test_archive_leaves_environment_files_and_private_folders_out(tmp_path: Path, capsys):
+    """A credential file never ships, wherever it sits: ``.env`` under ``config/``, ``.env.local`` under ``deployment/``, ``prod.env``, the template, a folder of secrets, an IDE's (T-350).
+
+    No repository at the root here, so git answers nothing — and the archive says so — and the names alone decide.
+    """
+    root = tmp_path / "tree"
+    for rel_path in (
+        "config/.env",
+        "config/.env.example",
+        "deployment/.env.local",
+        "src/a.py",
+        "src/keys/prod.env",
+        "src/keys/.env.production",
+        "src/.vscode/settings.json",
+        "src/.idea/workspace.xml",
+        "secrets/token.txt",
+    ):
+        _touch(root, rel_path)
+
+    files = _archive_files(root, ["src", "config", "deployment", "secrets"])
+
+    assert files == {"src/a.py"}
+    assert "git did not list the ignored paths" in capsys.readouterr().out
+
+
+def test_without_git_the_names_alone_decide(tmp_path: Path, monkeypatch, capsys):
+    """No ``git`` to ask: the archive is still built, and the names are the whole filter."""
+
+    def no_git(*arguments, **keywords):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(deploy.subprocess, "run", no_git)
+    root = tmp_path / "tree"
+    for rel_path in ("src/a.py", "src/drafts/notes.md", "src/sub/.env"):
+        _touch(root, rel_path)
+
+    assert _archive_files(root, ["src"]) == {"src/a.py", "src/drafts/notes.md"}
+    assert "git did not answer (No such file or directory)" in capsys.readouterr().out
+
+
+def test_archive_leaves_what_git_ignores_out(tmp_path: Path, monkeypatch):
+    """What ``.gitignore`` keeps out of a commit stays out of the archive too (T-350).
+
+    An ignored folder comes as one entry and is never walked; a file git
+    ignores inside a tracked folder is dropped by itself; an untracked file
+    git does not ignore ships, because uncommitted changes travel; a file
+    tracked despite an ignore rule is not touched.
+    """
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # the repository's rules only, not the machine's
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    root = tmp_path / "tree"
+    for rel_path in ("src/a.py", "src/drafts/notes.md", "src/drafts/more.txt", "src/sub/b.py", "src/sub/session.log", "src/brand/new.py", "src/keep.log"):
+        _touch(root, rel_path)
+    (root / ".gitignore").write_text("drafts/\n*.log\n", encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "add", "src/a.py", "src/sub/b.py")
+    _git(root, "add", "-f", "src/keep.log")  # tracked on purpose: an ignore rule does not reach a tracked file
+
+    assert deploy.git_ignored_paths(str(root), ["src"]) == frozenset({"src/drafts", "src/sub/session.log"})
+    assert _archive_files(root, ["src"]) == {"src/a.py", "src/sub/b.py", "src/brand/new.py", "src/keep.log"}
+
+
 def test_boot_files_exist_in_the_repo():
     """Guards the guard: the boot wiring only names real files, so the next test cannot pass on typos."""
     absent = [path for path in _boot_files() if not (REPO_ROOT / path).is_file()]

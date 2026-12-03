@@ -49,8 +49,13 @@ All six, or you stop and say which one fails:
    `run_watchtower_dashboard.py`, `run_all_etl_orchestrator.py`,
    `run_backup.py`, `README.md`, `GEMINI.md`, `changelog.json` — minus
    `__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.venv`,
-   `*.pyc` and `*.pyo`. Nothing else ships as a file: not `data/`, `.env`,
-   `secrets/` or `scripts/`. Text files are normalized to LF as they are
+   `*.pyc` and `*.pyo`, an environment file in any folder (`.env`,
+   `.env.local`, `prod.env`, the template included), the
+   folders `.git`, `.idea`, `.vscode` and `secrets`, and whatever git ignores
+   under those paths (`git ls-files --others --ignored`; with no git or no
+   repository only the names apply, and the archive says so in a warning).
+   Nothing else ships as a file: not `data/`, `.env`, `secrets/` or
+   `scripts/`. Text files are normalized to LF as they are
    packed, so the deployed bytes match the commit even on a checkout with
    `core.autocrlf=true`.
 2. **Keys.** The names in `CONTAINER_ENV_KEYS` that are set locally are

@@ -125,6 +125,10 @@ def _dockerignore() -> DockerIgnore:
         (["**", "!dir/file", "dir/file"], "dir/file", True),  # the last matching pattern wins
         (["secrets/"], "secrets", True),  # a trailing slash names the directory
         (["secrets/"], "secrets/token.txt", True),  # and everything under it
+        (["**/.env.*"], "src/.env.example", True),  # the template goes with the rest
+        (["**/.env.*"], "src/.env.production", True),
+        (["**/*.env"], "src/keys/prod.env", True),
+        (["**/secrets"], "secrets/keys.json", True),  # without the slash: the ancestors are tried too
     ],
 )
 def test_the_port_follows_docker_rules(patterns: list[str], path: str, excluded: bool):
@@ -165,14 +169,23 @@ def _archive_files(folder: Path) -> set[str]:
 
 
 def test_dockerignore_keeps_the_env_file_and_secrets_out():
-    """A compose build from a checkout never bakes ``.env`` or ``secrets/`` into the image."""
+    """A compose build from a checkout never bakes ``.env`` or ``secrets/`` into the image — nor an environment file, an IDE's folder or git's own under a shipped path."""
     matcher = _dockerignore()
-    for path in (".env", "secrets", "secrets/keys.json", ".env.local"):
+    for path in (".env", "secrets", "secrets/keys.json", ".env.local", "config/.env", "deployment/.env.local", "src/keys/prod.env", "src/.env.example", "src/.vscode/settings.json", "src/.git/config"):
         assert matcher.excluded(path), path
     lines = [line.strip() for line in DOCKERIGNORE.read_text(encoding="utf-8").splitlines()]
     assert ".env" in lines and "secrets/" in lines  # named, and not only left out by a star
     assert lines.index(".env") > max(i for i, line in enumerate(lines) if line.startswith("!")), "re-includes must not follow the explicit .env line"
     assert lines.index("secrets/") > max(i for i, line in enumerate(lines) if line.startswith("!")), "re-includes must not follow the explicit secrets line"
+
+
+def test_dockerignore_drops_what_the_archive_drops_by_name():
+    """Every name rule of ``archive_filter`` has its line here: the two filters are read side by side (T-350)."""
+    lines = {line.strip() for line in DOCKERIGNORE.read_text(encoding="utf-8").splitlines()}
+    rules = [*(f"**/{name}" for name in deploy.EXCLUDED_DIR_NAMES), *(f"**/*{suffix}" for suffix in deploy.EXCLUDED_SUFFIXES)]
+    missing = [rule for rule in rules if rule not in lines]
+    assert not missing, f"add these lines to .dockerignore: {missing}"
+    assert {"**/.env", "**/.env.*", "**/*.env"} <= lines
 
 
 def test_dockerignore_leaves_every_shipped_path_in():

@@ -34,6 +34,20 @@
 **/*.pyc
 **/*.pyo
 
+# An environment file in any folder (the template included: nothing in the
+# container reads it), git's own folder, an IDE's, a folder of secrets: the
+# archive drops the same (archive_filter). What else git ignores is left out
+# by the archive alone — a build has no git — and
+# test_checkout_context_equals_the_deploy_archive fails when a checkout holds
+# such a file under a shipped path: that is the sign to add its rule here.
+**/.git
+**/.idea
+**/.vscode
+**/secrets
+**/.env
+**/.env.*
+**/*.env
+
 # Never in an image, whatever a checkout holds. The star above already keeps
 # them out; they are repeated after the re-includes so that they are the last
 # word on their own paths.
