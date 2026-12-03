@@ -72,7 +72,7 @@ uv sync  # Update dependencies
 uv run python src/etl/news/news_get_ycombinator.py
 
 # Run all ETLs
-uv run python run_all_etl_orchestrator.py --workers 4  # Windows (what run_all_etl.sh runs)
+uv run python run_all_etl_orchestrator.py --workers 5  # Windows (what run_all_etl.sh runs)
 bash run_all_etl.sh  # Linux/macOS
 ```
 
@@ -85,7 +85,7 @@ uv run python run_watchtower_dashboard.py
 
 ### How often should I run ETL pipelines?
 
-As often as you like: the whole list runs each time, and there is no per-source schedule. In production the container's scheduler runs the cycle when it starts and then every 2 hours (`WATCHTOWER_ETL_INTERVAL`, in seconds). A cycle takes about 47 minutes with 4 workers.
+As often as you like: the whole list runs each time, and there is no per-source schedule. In production the container's scheduler runs the cycle when it starts and then every 2 hours (`WATCHTOWER_ETL_INTERVAL`, in seconds). A cycle takes about 15–17 minutes in production with 5 workers (about 21 minutes on the day the daily YouTube themes are due).
 
 ### Where is collected data stored?
 
@@ -134,7 +134,7 @@ Yes! See the [Watchers Guide](technical/WATCHERS_GUIDE.md) for comprehensive doc
 You need to run ETL pipelines first to collect data:
 
 ```bash
-uv run python run_all_etl_orchestrator.py --workers 4  # Windows (what run_all_etl.sh runs)
+uv run python run_all_etl_orchestrator.py --workers 5  # Windows (what run_all_etl.sh runs)
 bash run_all_etl.sh  # Linux/macOS
 ```
 

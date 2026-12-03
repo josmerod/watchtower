@@ -101,9 +101,12 @@ Every container start — `deploy.py`, `force_restart.py`, a manual
 (`deployment/etl_scheduler.py` runs `./run_all_etl.sh` on start), again 2
 hours after each cycle ends, and restarts `api` after each cycle.
 
-- A cycle takes **46–47 minutes** in production (2754 s and 2799 s on
-  2026-11-27); `goldigging_youtube_posts.py` with its 45-minute budget sets
-  the length. So one starts about every 2 h 47 min.
+- A cycle takes **15–17 minutes** in production since wave 10 (865.7 s,
+  862.5 s and 1006.8 s on 2026-12-03, five workers), 21 minutes on the day
+  the daily YouTube themes are due (1251.5 s) and up to 46 the first after a
+  deploy that changes the YouTube groups (2771.4 s on 2026-12-02, every
+  theme fetched while the state files are new). Before wave 10 it was
+  46–47 minutes. So one starts about every 2 h 15 min.
 - A deploy inside a cycle kills it in flight, hits every live source again
   and leaves the dashboard and the API down meanwhile. A restart never loads
   new code — it is baked into the image.
