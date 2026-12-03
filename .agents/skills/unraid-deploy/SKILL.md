@@ -213,8 +213,9 @@ success, and paste the real output into the report:
    ssh <user>@<host> docker exec watchtower sh -c 'env | cut -d= -f1 | sort'
    ```
 
-**Read the JSON, not the status code.** The public dashboard hostname answers
-every path — `/api/v1/*` included — with the dashboard page and status 200.
+**Read the JSON, not the status code.** The dashboard has one page, at `/`;
+since T-348 an unknown path under its hostname — `/api/v1/*` included —
+answers 404, where every path used to answer 200 with the dashboard page.
 Check the API against the container or its own hostname:
 
 ```bash

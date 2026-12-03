@@ -12,7 +12,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 from dash.exceptions import CallbackException, PreventUpdate
-from flask import jsonify, redirect, request
+from flask import abort, jsonify, redirect, request
 
 from src.web.dashboard.components.arxiv_research_tab import (
     register_arxiv_callbacks,
@@ -607,6 +607,21 @@ def _callback_request_started() -> None:
         asked = request.get_json(silent=True) or {}
         with _render_lock:
             _render_started[threading.get_ident()] = (time.perf_counter(), {"asked": _callback_outputs(asked), "changed": asked.get("changedPropIds")})  # ids only: input values may be the user's own text
+
+
+_DASH_CATCH_ALL = "/<path:path>"  # Dash names a route's endpoint after its rule
+
+
+@server.before_request
+def _unknown_path_is_not_found() -> None:
+    """Answer 404 to a path that matches no route (T-348).
+
+    Dash adds a catch-all route (``/<path:path>``, for ``dcc.Location``) that served the page to any path, so an old
+    link or an API path under the dashboard's name answered 200 with the dashboard. The dashboard has one page, at
+    ``/``; its own routes and Dash's internal ones have their own rules and never reach the catch-all.
+    """
+    if request.endpoint == _DASH_CATCH_ALL:
+        abort(404)
 
 
 @server.after_request
