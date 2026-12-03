@@ -77,7 +77,9 @@ class TestTheCallback:
     def _ask(self, app: dash.Dash, host: str) -> str:
         callback = next(cb for cb in app._callback_list if "rules-list-container.children" in cb["output"])
         inputs = [{"id": ident, "property": "n_clicks", "value": 0 if ident != "reload-rules-btn" else 1} for ident in ("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel")]
-        body = {"output": callback["output"], "outputs": {"id": "rules-list-container", "property": "children"}, "inputs": inputs, "changedPropIds": ["reload-rules-btn.n_clicks"], "state": []}
+        inputs += [[], []]  # the dialogs' confirmations and the cards' buttons (pattern ids): none clicked
+        outputs = [{"id": ident, "property": "children"} for ident in ("rules-list-container", "rule-save-status")]
+        body = {"output": callback["output"], "outputs": outputs, "inputs": inputs, "changedPropIds": ["reload-rules-btn.n_clicks"], "state": []}
         response = app.server.test_client().post("/_dash-update-component", json=body, headers={"Host": host})
 
         assert response.status_code == 200, response.get_data(as_text=True)
@@ -107,3 +109,114 @@ class TestTheCallback:
 
         assert path.read_text(encoding="utf-8") == before
         assert len(rules_store.load_rules(path)) == 3
+
+
+class TestTheLayout:
+    """The tab draws the list when it is rendered (T-330): the page follows the same rule as the answer."""
+
+    @pytest.mark.parametrize(("host", "shown"), [(PUBLIC_HOST, False), (NETWORK_HOST, True)])
+    def test_the_page_drawn_under_a_host_lists_the_same_rules_as_the_callback(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, shown: bool) -> None:
+        _store(tmp_path, monkeypatch)
+
+        with dashboard_app.app.server.test_request_context("/", headers={"Host": host}):
+            rendered = str(tab.render_notifications_tab())
+
+        assert (PRODUCT_NAME in rendered) is shown
+        assert "Mi regla" in rendered and "Frescura" in rendered
+
+
+def _sid(ident: dict[str, Any]) -> str:
+    """A pattern id as the renderer stringifies it: JSON, keys sorted, no spaces."""
+    return json.dumps(ident, sort_keys=True, separators=(",", ":"))
+
+
+def _button(action: str | None, rule_id: str) -> dict[str, Any]:
+    """The pattern id of a card's button; ``action=None`` is the confirmation dialog of «Eliminar»."""
+    return {"type": tab.RULE_CONFIRM_TYPE, "rule": rule_id} if action is None else {"type": tab.RULE_ACTION_TYPE, "action": action, "rule": rule_id}
+
+
+def _act(app: dash.Dash, host: str, action: str | None, rule_id: str, prop: str = "n_clicks") -> int:
+    """Click a card's button the way the browser does; return the status of the answer."""
+    (callback,) = [cb for cb in app._callback_list if "rules-list-container.children" in cb["output"]]
+    ident = _button(action, rule_id)
+    inputs: list[Any] = [{"id": ident_, "property": "n_clicks", "value": None} for ident_ in ("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel")]
+    inputs.append([{"id": _sid(ident), "property": prop, "value": 1}] if prop == "submit_n_clicks" else [])
+    inputs.append([] if prop == "submit_n_clicks" else [{"id": _sid(ident), "property": prop, "value": 1}])
+    body = {
+        "output": callback["output"],
+        "outputs": [{"id": ident_, "property": "children"} for ident_ in ("rules-list-container", "rule-save-status")],
+        "inputs": inputs,
+        "state": [],
+        "changedPropIds": [f"{_sid(ident)}.{prop}"],
+    }
+    return app.server.test_client().post("/_dash-update-component", json=body, headers={"Host": host}).status_code
+
+
+def _nodes(tree: Any) -> Any:
+    """Every component object of a tree, the root first."""
+    yield tree
+    children = getattr(tree, "children", None)
+    if children is not None:
+        for child in children if isinstance(children, (list, tuple)) else [children]:
+            if not isinstance(child, str):
+                yield from _nodes(child)
+
+
+def _pattern_buttons(tree: Any) -> list[tuple[str, str]]:
+    """The ``(action, rule id)`` of every rule button in a component tree."""
+    return [(node.id["action"], node.id["rule"]) for node in _nodes(tree) if isinstance(getattr(node, "id", None), dict) and node.id.get("type") == tab.RULE_ACTION_TYPE]
+
+
+class TestThePublicPageChangesNothing:
+    """T-285: under the public hostname the tab is read-only, the way «Precios» is (T-251)."""
+
+    def _app(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dash.Dash:
+        _store(tmp_path, monkeypatch)
+        app = dash.Dash("test-notifications-public-actions", external_stylesheets=[dbc.themes.BOOTSTRAP])
+        app.layout = tab.render_notifications_tab()
+        tab.register_notifications_callbacks(app)
+        return app
+
+    @pytest.mark.parametrize(("action", "rule_id", "prop"), [(None, "rule-hand-made", "submit_n_clicks"), ("toggle", "rule-hand-made", "n_clicks"), ("pause", "data_freshness_infoq", "n_clicks"), ("pause", "price_p-1", "n_clicks")])
+    def test_an_action_on_a_rule_gets_no_answer(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str | None, rule_id: str, prop: str) -> None:
+        path = _store(tmp_path, monkeypatch)
+        app = self._app(tmp_path, monkeypatch)
+        before = path.read_text(encoding="utf-8")
+
+        assert _act(app, PUBLIC_HOST, action, rule_id, prop) == 204
+
+        assert path.read_text(encoding="utf-8") == before
+
+    def test_the_same_action_still_works_on_the_network(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        path = _store(tmp_path, monkeypatch)
+        app = self._app(tmp_path, monkeypatch)
+
+        assert _act(app, NETWORK_HOST, "toggle", "rule-hand-made") == 200
+        assert next(rule for rule in rules_store.load_rules(path) if rule["id"] == "rule-hand-made")["active"] is False
+
+    def test_the_public_host_creates_no_rule(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        path = _store(tmp_path, monkeypatch)
+        app = self._app(tmp_path, monkeypatch)
+        before = path.read_text(encoding="utf-8")
+        state = [{"id": ident, "property": "value", "value": value} for ident, value in (("rule-name-input", "Una regla"), ("rule-description-input", ""), ("rule-is-active", [True]))]
+        body = {"output": "rule-save-status.children", "outputs": {"id": "rule-save-status", "property": "children"}, "inputs": [{"id": "rule-modal-save", "property": "n_clicks", "value": 1}], "state": state, "changedPropIds": ["rule-modal-save.n_clicks"]}
+
+        response = app.server.test_client().post("/_dash-update-component", json=body, headers={"Host": PUBLIC_HOST})
+
+        assert response.status_code == 204
+        assert path.read_text(encoding="utf-8") == before
+
+    def test_the_public_page_draws_no_button_and_says_it_is_read_only(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _store(tmp_path, monkeypatch)
+        with dashboard_app.app.server.test_request_context("/", headers={"Host": PUBLIC_HOST}):
+            public = tab.render_notifications_tab()
+        with dashboard_app.app.server.test_request_context("/", headers={"Host": NETWORK_HOST}):
+            network = tab.render_notifications_tab()
+
+        (create,) = [node for node in _nodes(public) if getattr(node, "id", None) == "create-rule-btn"]
+        assert getattr(create, "style", None) == {"display": "none"}  # hidden, not dropped: its Input keeps the list's callback alive
+        assert _pattern_buttons(public) == []
+        assert "solo lectura" in str(public) and "Crea y gestiona" not in str(public)
+        assert sorted(_pattern_buttons(network)) == [("delete", "rule-hand-made"), ("pause", "data_freshness_infoq"), ("pause", "price_p-1"), ("toggle", "rule-hand-made")]
+        (create,) = [node for node in _nodes(network) if getattr(node, "id", None) == "create-rule-btn"]
+        assert getattr(create, "style", None) is None

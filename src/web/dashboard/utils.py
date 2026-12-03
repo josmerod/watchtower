@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 import dash
 import pandas as pd
+from dash import dcc
 
 from src.utils.file_system import find_project_root
 
@@ -12,6 +13,18 @@ from src.utils.file_system import find_project_root
 # otherwise, and the dashboard then shows dark text on a dark paper. The template brings the light text, the
 # axis lines and the legend colors; the two backgrounds stay transparent so the card shows through.
 DARK_FIGURE = {"template": "plotly_dark", "paper_bgcolor": "rgba(0, 0, 0, 0)", "plot_bgcolor": "rgba(0, 0, 0, 0)"}
+# What the dropdowns say inside the list they open: the search box, the buttons that clear, the empty result.
+# Dash's own words are English, and it takes the whole set or none. Born in Videos, shared by every dropdown since
+# T-316: the menu of a dcc.Dropdown is capped by the component itself (200 px, or the window less 100) and scrolls.
+DROPDOWN_LABELS: dcc.Dropdown.Labels = {
+    "select_all": "Seleccionar todo",
+    "deselect_all": "Deseleccionar todo",
+    "selected_count": "{num_selected} seleccionados",
+    "search": "Buscar",
+    "clear_search": "Borrar la búsqueda",
+    "clear_selection": "Quitar la selección",
+    "no_options_found": "Sin resultados",
+}
 
 
 def get_project_root():

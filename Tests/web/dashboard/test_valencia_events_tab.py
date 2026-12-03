@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import dash
 import dash_bootstrap_components as dbc
 import pytest
-from dash import html
+from dash import dash_table, dcc, html
 
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components import valencia_events_new_tab as vet
@@ -145,6 +145,19 @@ def _hermetic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]
 def _props(node) -> dict:
     """The props of a Dash component, as Dash serializes them."""
     return node.to_plotly_json()["props"]
+
+
+HEAVY = (dcc.Graph, dash_table.DataTable, dbc.Table, html.Table)  # what the stylesheet skips a card for
+
+
+def _tree(node) -> Iterator[object]:
+    """Every component object of a tree, the root first."""
+    yield node
+    children = getattr(node, "children", None)
+    if children is not None:
+        for child in children if isinstance(children, (list, tuple)) else [children]:
+            if not isinstance(child, str):
+                yield from _tree(child)
 
 
 def _walk(node):
@@ -323,11 +336,12 @@ def test_the_stat_cards_count_over_every_event_still_on() -> None:
     assert _cards(vet._stat_cards([_event("Sin precio", 1), _event("Otro", 2)], NOW))[1] == ("—", "Gratis (sin datos de precio)")
 
 
-def test_the_stat_cards_stay_out_of_the_performance_guard() -> None:
-    # The stylesheet stands an undrawn off-screen card in for 720 px; these are 84 to 110 px tall, and WebKit drew them
-    # one frame after the scroll that brought them in, 638 px under a pointer about to click (T-266).
-    cards = [props for props in _walk(vet._stat_cards(EVENTS, NOW)) if props.get("className") == "h-100 border border-secondary text-light"]
-    assert len(cards) == 4 and all(props["style"] == {"contentVisibility": "visible"} for props in cards)
+def test_the_stat_cards_are_never_skipped_by_the_performance_guard() -> None:
+    # The stylesheet skips an off-screen card that holds a table, a plot or a map and stands 720 px in its place; one that holds
+    # none is drawn with the page (T-315; T-266 had opted these out inline). 84 to 110 px tall, they must hold nothing heavy: a
+    # table in one would put it back under the guard, and WebKit drew them a frame late, 638 px under a pointer about to click.
+    cards = [node for node in _tree(vet._stat_cards(EVENTS, NOW)) if isinstance(node, dbc.Card)]
+    assert len(cards) == 4 and not [node for card in cards for node in _tree(card) if isinstance(node, HEAVY)]
 
 
 def test_dates_are_the_readable_local_form() -> None:

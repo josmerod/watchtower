@@ -14,13 +14,14 @@ from typing import Any
 import dash
 import dash_bootstrap_components as dbc
 import pytest
-from dash import dcc, html
+from dash import dash_table, dcc, html
 
 from src.web.dashboard.components import price_watch_tab as tab
 
 DAY, BEFORE = "2026-12-01", "2026-11-30"
 PRODUCTS_FILE = Path("price_watch") / "products.json"
 SNAPSHOT_FILE = Path("price_watch") / "price_watch_latest.json"
+HEAVY = (dcc.Graph, dash_table.DataTable, dbc.Table, html.Table)  # what the stylesheet skips a card for
 
 
 def row(product_id: str, name: str, platform: str, price: float | None, target: float, **extra: Any) -> dict[str, Any]:
@@ -256,6 +257,26 @@ class TestLayout:
         point_at(pytest.MonkeyPatch(), seed(data_dir / "none", snapshot=snapshot, history={}))
         assert texts(by_id(tab.render_price_watch_tab(), "price-watch-under")) == "Nada por debajo del objetivo ahora mismo."
 
+    def test_a_long_list_of_products_under_target_folds_after_the_first_five(self, data_dir: Path):
+        """T-257: the card on top named every product under target, and a long one pushed the cards off the first screen."""
+        rows = [row(f"p-{i}", f"Producto {i}", "shopmania", 10.0, 20.0) for i in range(7)]
+        point_at(pytest.MonkeyPatch(), seed(data_dir / "fold", snapshot={"generated_at": SNAPSHOT["generated_at"], "products": 7, "rows": rows}, history={}))
+        card = by_id(tab.render_price_watch_tab(), "price-watch-under")
+        (fold,) = [component for component in walk(card) if isinstance(component, html.Details)]
+        shown, folded = [component for component in walk(card) if isinstance(component, html.Ul)]
+        assert texts(card).startswith("7 productos por debajo de su objetivo")
+        assert [texts(item) for item in shown.children] == [f"Producto {i} · 10,00 € en ShopMania (objetivo 20,00 €)" for i in range(5)]  # the five first, in the order of the list
+        assert getattr(fold, "open", None) is not True  # closed until the user opens it: the page's own fold, with no callback behind it
+        assert texts(fold.children[0]) == "Ver los otros 2 productos"
+        assert [texts(item) for item in folded.children] == [f"Producto {i} · 10,00 € en ShopMania (objetivo 20,00 €)" for i in (5, 6)]
+        assert len(links_of(card)) == 7  # every product stays one click away
+
+    def test_five_or_fewer_products_under_target_are_all_named_without_a_fold(self, data_dir: Path):
+        rows = [row(f"p-{i}", f"Producto {i}", "shopmania", 10.0, 20.0) for i in range(5)]
+        point_at(pytest.MonkeyPatch(), seed(data_dir / "five", snapshot={"generated_at": SNAPSHOT["generated_at"], "products": 5, "rows": rows}, history={}))
+        card = by_id(tab.render_price_watch_tab(), "price-watch-under")
+        assert len(links_of(card)) == 5 and not [component for component in walk(card) if isinstance(component, html.Details)]
+
     def test_the_search_box_the_page_store_and_the_footer(self, data_dir: Path):
         view = tab.render_price_watch_tab()
         assert by_id(view, "price-watch-search").placeholder == "Buscar en Precios…"
@@ -275,10 +296,12 @@ class TestLayout:
         assert len([component for component in walk(view) if "pw-card" in (getattr(component, "className", None) or "")]) == 8
 
 
-    def test_the_cards_stay_out_of_the_performance_guard(self, data_dir: Path):
-        # The stylesheet stands an undrawn off-screen card in for 720 px; these are a few lines tall, and on a phone the page collapsed by 4600 px at the first scroll (T-266).
+    def test_the_cards_are_never_skipped_by_the_performance_guard(self, data_dir: Path):
+        # The stylesheet skips an off-screen card that holds a table, a plot or a map and stands 720 px in its place; one that holds none
+        # is drawn with the page (T-315; T-266 had opted these out inline). A few lines tall, they must hold nothing heavy: a table in
+        # one would put it back under the guard, and on a phone the page collapsed by 4600 px at the first scroll to the pager.
         cards = [component for component in walk(tab.render_price_watch_tab()) if isinstance(component, dbc.Card)]
-        assert cards and all(component.style == {"contentVisibility": "visible"} for component in cards)
+        assert cards and not [node for card in cards for node in walk(card) if isinstance(node, HEAVY)]
 
 
 class TestEmptyState:

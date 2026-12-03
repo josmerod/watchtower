@@ -20,6 +20,10 @@ dependency-free API against that shared file:
   watched product whose best price is at or under its target gets a rule (one
   per product, whatever how many platforms are under); products back above
   their target, or gone from the user's list, get resolved (T-145).
+* :func:`pause_rule` — pause or resume a rule by ``id``. A producer that
+  updates a paused rule keeps it paused (T-291): the rule stays quiet until
+  it is resumed or resolves.
+* :func:`set_rule_active` — deactivate or reactivate a rule made by hand.
 
 Rules managed by the freshness sync are namespaced with
 ``FRESHNESS_RULE_PREFIX``, stack-CVE rules with ``STACK_CVE_RULE_PREFIX`` and
@@ -181,7 +185,9 @@ def upsert_rule(rule: dict[str, Any], rules_file: Path | None = None) -> str:
     if all(existing.get(field) == rule.get(field) for field in _PAYLOAD_FIELDS):
         return "unchanged"
 
-    rules[index] = {**rule, "created_at": existing.get("created_at", now_iso), "updated_at": now_iso}
+    # The producer refreshes the message, not the user's decision: a paused rule stays paused (T-291).
+    pause = {key: existing[key] for key in ("paused", "paused_at") if existing.get("paused")}
+    rules[index] = {**rule, **pause, "created_at": existing.get("created_at", now_iso), "updated_at": now_iso}
     save_rules(rules, rules_file)
     return "updated"
 
@@ -202,6 +208,64 @@ def resolve_rule(rule_id: str, rules_file: Path | None = None) -> bool:
         return False
     save_rules(remaining, rules_file)
     return True
+
+
+def _change_rule(rule_id: str, changes: dict[str, Any], rules_file: Path | None = None) -> bool:
+    """Write ``changes`` and a fresh ``updated_at`` into the rule ``rule_id``; ``None`` removes a field.
+
+    Returns:
+        ``True`` if the rule was found and changed, ``False`` if it is absent, already as asked, or the write failed.
+    """
+    rules = load_rules(rules_file)
+    rule = next((r for r in rules if isinstance(r, dict) and r.get("id") == rule_id), None)
+    if rule is None or all(rule.get(field) == value for field, value in changes.items()):
+        return False
+    for field, value in changes.items():
+        if value is None:
+            rule.pop(field, None)
+        else:
+            rule[field] = value
+    rule["updated_at"] = datetime.now(UTC).isoformat()
+    return save_rules(rules, rules_file)
+
+
+def pause_rule(rule_id: str, paused: bool = True, rules_file: Path | None = None) -> bool:
+    """Pause or resume a rule by ``id`` (T-291).
+
+    A paused rule is one the user does not want to hear about for now. Its producer keeps
+    it in step each cycle and :func:`upsert_rule` keeps it paused meanwhile; it resolves as
+    any other when its condition clears, and comes back unpaused if the condition returns.
+    A rule made by hand has :func:`set_rule_active` instead.
+
+    Args:
+        rule_id: Id of the rule.
+        paused: ``True`` to pause it, ``False`` to resume it.
+        rules_file: Explicit store path; defaults to ``data/alerts/rules.json``.
+
+    Returns:
+        ``True`` if the rule was found and changed; ``False`` if it is absent or already as asked.
+    """
+    if not paused:
+        return _change_rule(rule_id, {"paused": None, "paused_at": None}, rules_file)  # the shape of a rule never paused
+    if any(isinstance(r, dict) and r.get("id") == rule_id and r.get("paused") for r in load_rules(rules_file)):
+        return False  # already paused: the date of its pause stays
+    return _change_rule(rule_id, {"paused": True, "paused_at": datetime.now(UTC).isoformat()}, rules_file)
+
+
+def set_rule_active(rule_id: str, active: bool, rules_file: Path | None = None) -> bool:
+    """Deactivate or reactivate a rule made by hand: the tab's «Desactivar» and «Activar».
+
+    A rule a producer manages is always active: :func:`pause_rule` is the way to silence it.
+
+    Args:
+        rule_id: Id of the rule.
+        active: ``False`` to deactivate it, ``True`` to reactivate it.
+        rules_file: Explicit store path; defaults to ``data/alerts/rules.json``.
+
+    Returns:
+        ``True`` if the rule was found and changed; ``False`` if it is absent or already as asked.
+    """
+    return _change_rule(rule_id, {"active": active}, rules_file)
 
 
 def sync_freshness_rules(summary: dict[str, Any], rules_file: Path | None = None, now: float | None = None) -> dict[str, int]:

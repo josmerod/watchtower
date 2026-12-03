@@ -287,7 +287,8 @@ def _hero() -> dbc.Row:
 # the palette and the changelog of the header, are read in ``_serve_layout`` (T-322).
 _STATIC_LAYOUT: list = [
     # Operational summary and content
-    dcc.Interval(id="ops-summary-refresh", interval=300000, n_intervals=0),
+    # The interval is off while the strip is collapsed (T-330): its cards are read when the strip opens.
+    dcc.Interval(id="ops-summary-refresh", interval=300000, n_intervals=0, disabled=True),
     # Operational summary collapsed by default (user feedback 2026-08-27:
     # no need to see it all the time) — toggle with the button above it
     html.Div(
@@ -843,15 +844,15 @@ def render_active_tab(active_tab):
 
 
 @app.callback(
-    [Output("ops-summary-collapse", "is_open"), Output("ops-summary-caret", "className")],
+    [Output("ops-summary-collapse", "is_open"), Output("ops-summary-caret", "className"), Output("ops-summary-refresh", "disabled")],
     Input("ops-summary-toggle", "n_clicks"),
     prevent_initial_call=True,
 )
 def toggle_ops_summary(n_clicks):
-    """Collapse/expand the operational summary (default collapsed)."""
+    """Collapse/expand the operational summary (default collapsed) and start or stop its refresh."""
     is_open = bool(n_clicks % 2)
     caret = "wt-icon wt-icon-chevron-right wt-caret-open me-1" if is_open else "wt-icon wt-icon-chevron-right me-1"  # the same drawing, turned (assets/css/icons.css)
-    return is_open, caret
+    return is_open, caret, not is_open
 
 
 def _status_text(status: str) -> str:
@@ -859,9 +860,17 @@ def _status_text(status: str) -> str:
     return {"healthy": "sano", "ok": "sano", "degraded": "degradado", "down": "caído", "unknown": "desconocido"}.get(status, status)
 
 
-@app.callback(Output("ops-summary-cards", "children"), Input("ops-summary-refresh", "n_intervals"))
-def update_ops_summary(_n_intervals):
-    """Refresh the top-of-dashboard health cards without requiring a page reload."""
+@app.callback(
+    Output("ops-summary-cards", "children"),
+    [Input("ops-summary-refresh", "n_intervals"), Input("ops-summary-collapse", "is_open")],
+    # The strip is collapsed until the user opens it, and the static layout reads no file on a page load
+    # (T-322): the cards are read when it opens and every five minutes after, and not before (T-330).
+    prevent_initial_call=True,
+)
+def update_ops_summary(_n_intervals, is_open):
+    """Draw the top-of-dashboard health cards: when the strip opens and every five minutes after."""
+    if not is_open:
+        raise PreventUpdate  # the strip is closing: the cards stay as they are
     try:
         health_status = health_monitor.calculate_overall_health()
         details = health_status.details or {}

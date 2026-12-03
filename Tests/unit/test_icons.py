@@ -98,8 +98,8 @@ def test_the_caret_of_the_system_summary_is_an_icon_that_turns():
     layout = dashboard_app.app.layout
     (caret,) = [node for node in _walk(layout() if callable(layout) else layout) if getattr(node, "id", None) == "ops-summary-caret"]
     assert isinstance(caret, html.Span) and _props(caret)["className"] == "wt-icon wt-icon-chevron-right me-1"
-    assert dashboard_app.toggle_ops_summary(1) == (True, "wt-icon wt-icon-chevron-right wt-caret-open me-1")
-    assert dashboard_app.toggle_ops_summary(2) == (False, "wt-icon wt-icon-chevron-right me-1")
+    assert dashboard_app.toggle_ops_summary(1) == (True, "wt-icon wt-icon-chevron-right wt-caret-open me-1", False)
+    assert dashboard_app.toggle_ops_summary(2) == (False, "wt-icon wt-icon-chevron-right me-1", True)
 
 
 def test_no_icon_font_class_is_left_in_the_dashboard():

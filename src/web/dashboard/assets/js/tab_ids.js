@@ -12,6 +12,12 @@
  * Runs after every render through a MutationObserver, as read_state.js does: a re-render can mount
  * new links, and React does not touch an attribute whose value it did not change, so the ids stay
  * between renders. Purely presentational: the bars select tabs by click, not by id.
+ *
+ * The same pass says when a bar has more links than its row shows (T-316): on a phone the bars are
+ * one scrollable row without a scrollbar, and the fifth source of Benchmarks was nowhere for the eye.
+ * A bar with links beyond its right edge takes the class wt-more-right, and wt-more-left once it is
+ * scrolled; the stylesheet fades that edge into the colour of the bar. The marking waits for the next
+ * frame, so one layout serves every mutation of a render.
  */
 (function () {
   function nameLinks(bar) {
@@ -53,9 +59,34 @@
     else if (link.right > box.right) scroller.scrollLeft += link.right - box.right + 8;
   }
 
+  // Which edges of a bar hide links (T-316). A bar that fits, or one not on screen (zero width), has none.
+  function markMore(bar) {
+    var scrolls = bar.scrollWidth > bar.clientWidth + 1;
+    bar.classList.toggle("wt-more-right", scrolls && bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 1);
+    bar.classList.toggle("wt-more-left", scrolls && bar.scrollLeft > 1);
+  }
+
+  // One watch per bar: the scroll of the reader moves the fade from one edge to the other as it goes.
+  function watchMore(bar) {
+    if (bar.dataset.wtMoreWatched) return;
+    bar.dataset.wtMoreWatched = "1";
+    bar.addEventListener("scroll", function () { markMore(bar); }, { passive: true });
+  }
+
+  var frame = 0;
+  function markEveryBar() {
+    frame = 0;
+    document.querySelectorAll('[role="tablist"]').forEach(markMore);
+  }
+  function scheduleMarking() {
+    if (!frame) frame = window.requestAnimationFrame(markEveryBar);
+  }
+
   function apply() {
     document.querySelectorAll('[role="tablist"]').forEach(nameLinks);
     document.querySelectorAll('[role="tablist"]').forEach(revealActive);
+    document.querySelectorAll('[role="tablist"]').forEach(watchMore);
+    scheduleMarking();
   }
 
   function init() {
@@ -63,7 +94,9 @@
     apply();
     if (!target.dataset.wtTabIdsObserved) {
       target.dataset.wtTabIdsObserved = "1";
-      new MutationObserver(apply).observe(target, { childList: true, subtree: true });
+      new MutationObserver(apply).observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      // A bar shown again after a resize was marked while hidden, as one that fits: a change of class shows it.
+      window.addEventListener("resize", scheduleMarking);
     }
   }
 

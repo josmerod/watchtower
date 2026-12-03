@@ -32,7 +32,7 @@ from src.web.dashboard.components.shared.cache import TTLDataCache
 from src.web.dashboard.components.shared.table import paginate, render_items_table, title_cell
 from src.web.dashboard.search_utils import create_search_input, filter_content
 from src.web.dashboard.trend_utils import get_trending_items_map, match_item_trend, render_trend_badge
-from src.web.dashboard.utils import only_inserted
+from src.web.dashboard.utils import DROPDOWN_LABELS, only_inserted
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +331,7 @@ def _build_global_search_tab() -> dbc.Tab:
                                 options=[{"label": "Últimos 7 días", "value": "7d"}, {"label": "Últimos 30 días", "value": "30d"}, {"label": "Todo", "value": "all"}],
                                 value="all",
                                 clearable=False,
+                                labels=DROPDOWN_LABELS,
                             ),
                             xs=12,
                             md=4,

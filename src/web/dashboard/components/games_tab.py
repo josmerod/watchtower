@@ -13,7 +13,7 @@ from dash import Input, Output, State, dcc, html
 from src.repositories import BaseRepository
 
 # Import shared utilities
-from src.web.dashboard.utils import file_exists, get_data_path, parse_date_universal
+from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
 
 # --- Constants ---
 DATA_BASE_PATH = get_data_path("games", "")  # Relative to this file
@@ -900,11 +900,12 @@ def render_tracker_sub_tab(key: str) -> list:
                 options=[{"label": "Cualquier descuento", "value": 0}] + [{"label": f"{percent} % de descuento o más", "value": percent} for percent in _TRACKER_DISCOUNTS],
                 value=tracker["default_discount"],  # where the filter starts; nothing writes this value afterwards
                 clearable=False,
+                labels=DROPDOWN_LABELS,
             ),
             md=3,
             className="mb-2",
         ),
-        dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Todas las plataformas", clearable=True), md=3, className="mb-2"),
+        dbc.Col(dcc.Dropdown(id=f"{ident}-platform", options=[], placeholder="Todas las plataformas", clearable=True, labels=DROPDOWN_LABELS), md=3, className="mb-2"),
     ]
     if "regions" in tracker:  # only the gift cards: a card is worth something to an account of its own region
         filters.append(
@@ -914,6 +915,7 @@ def render_tracker_sub_tab(key: str) -> list:
                     options=[{"label": label, "value": value} for label, value in tracker["regions"]] + [{"label": "Todas las regiones", "value": _ALL_REGIONS}],
                     value=tracker["default_region"],  # where the filter starts; nothing writes this value afterwards
                     clearable=False,
+                    labels=DROPDOWN_LABELS,
                 ),
                 md=3,
                 className="mb-2",
