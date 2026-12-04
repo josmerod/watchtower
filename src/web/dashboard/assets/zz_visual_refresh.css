@@ -185,35 +185,35 @@ a:not(.btn):focus {
 
 .ops-summary-card {
     height: 100%;
-    min-height: 92px !important;
-    padding: 13px 14px !important;
+    min-height: 92px;
+    padding: 13px 14px;
     border: 1px solid var(--wt-border) !important;
-    border-radius: var(--wt-radius) !important;
+    border-radius: var(--wt-radius);
     background: var(--wt-surface) !important;
-    box-shadow: none !important;
+    box-shadow: none;
 }
 
 .ops-summary-card__label {
-    margin-bottom: 5px !important;
+    margin-bottom: 5px;
     color: var(--wt-muted-2) !important;
-    font-size: 0.70rem !important;
-    font-weight: 800 !important;
-    letter-spacing: 0.08em !important;
-    text-transform: uppercase !important;
+    font-size: 0.70rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
 }
 
 .ops-summary-card__value {
     color: var(--wt-text-strong) !important;
-    font-size: clamp(1.18rem, 2vw, 1.45rem) !important;
-    font-weight: 800 !important;
-    line-height: 1.15 !important;
+    font-size: clamp(1.18rem, 2vw, 1.45rem);
+    font-weight: 800;
+    line-height: 1.15;
 }
 
 .ops-summary-card__hint {
-    margin-top: 5px !important;
+    margin-top: 5px;
     color: var(--wt-muted) !important;
-    font-size: 0.78rem !important;
-    line-height: 1.28 !important;
+    font-size: 0.78rem;
+    line-height: 1.28;
 }
 
 .status-pill {
@@ -221,11 +221,11 @@ a:not(.btn):focus {
     align-items: center;
     width: max-content;
     max-width: 100%;
-    padding: 5px 9px !important;
-    border-radius: 999px !important;
-    font-size: 0.86rem !important;
-    font-weight: 800 !important;
-    text-transform: capitalize !important;
+    padding: 5px 9px;
+    border-radius: 999px;
+    font-size: 0.86rem;
+    font-weight: 800;
+    text-transform: capitalize;
 }
 
 .status-pill::before {
@@ -640,15 +640,15 @@ select:focus,
 .ops-summary-row .row > .col-sm-6,
 .ops-summary-row .row > .col-lg-3 {
     flex: 0 0 50% !important;
-    max-width: 50% !important;
-    width: 50% !important;
+    max-width: 50%;
+    width: 50%;
 }
 
 @media (min-width: 992px) {
     .ops-summary-row .row > .col-lg-3 {
         flex: 0 0 25% !important;
-        max-width: 25% !important;
-        width: 25% !important;
+        max-width: 25%;
+        width: 25%;
     }
 }
 
@@ -684,13 +684,13 @@ select:focus,
     }
 
     .ops-summary-card {
-        min-height: 88px !important;
-        padding: 10px !important;
+        min-height: 88px;
+        padding: 10px;
     }
 
-    .ops-summary-card__label { font-size: 0.64rem !important; }
-    .ops-summary-card__value { font-size: 1.06rem !important; }
-    .ops-summary-card__hint { font-size: 0.68rem !important; }
+    .ops-summary-card__label { font-size: 0.64rem; }
+    .ops-summary-card__value { font-size: 1.06rem; }
+    .ops-summary-card__hint { font-size: 0.68rem; }
 
     .desktop-nav-tabs,
     #dashboard-tabs,

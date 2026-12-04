@@ -1,5 +1,5 @@
-# The `!important` flags the audit of T-331 left on 2026-12-03, and T-351 took out of them the same day, as
-# Tests/web/dashboard/test_important_flags.py reads them: comments not counted, a flag counted however it is
+# The `!important` flags the audit of T-331 left on 2026-12-03, less what T-351 took out the same day and
+# T-354 the day after, as Tests/web/dashboard/test_important_flags.py reads them: comments not counted, a flag
 # spaced or cased. "sheet  number" pins how many a sheet carries; "sheet  [@media ...]selector list{property}"
 # pins each declaration that carries one, one line per flag, in the order of the sheet. A new flag fails until
 # the audit shows it does nothing and its line is added here; one removed drops its line here; a new sheet
@@ -7,10 +7,10 @@
 css/icons.css 1
 css/mobile_responsive.css 30
 css/shortcuts.css 0
-css/valencia_events.css 36
+css/valencia_events.css 30
 css/videos.css 12
-style.css 180
-zz_visual_refresh.css 183
+style.css 141
+zz_visual_refresh.css 154
 
 css/icons.css #react-entry-point .wt-icon{background-color}
 
@@ -60,18 +60,14 @@ css/valencia_events.css html body button.valencia-cal-day:hover{background}
 css/valencia_events.css html body .valencia-cal-today{border-color}
 css/valencia_events.css html body .valencia-cal-selected{background}
 css/valencia_events.css html body .valencia-cal-selected{border-color}
-css/valencia_events.css html body .valencia-cal-today .valencia-cal-number{color}
 css/valencia_events.css html body #valencia-results table th:first-child, html body #valencia-results table td:first-child{padding-left}
 css/valencia_events.css html body #valencia-results table th:first-child, html body #valencia-results table td:first-child{padding-right}
 css/valencia_events.css @media (min-width: 992px) html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col td .text-nowrap, html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col td .badge{white-space}
-css/valencia_events.css html body .valencia-pick .valencia-pick-chip{background}
-css/valencia_events.css html body .valencia-pick .valencia-pick-chip{color}
 css/valencia_events.css html body .valencia-pick .valencia-pick-chip.btn.is-on{background}
 css/valencia_events.css html body .valencia-pick .valencia-pick-chip.btn.is-on{border-color}
 css/valencia_events.css html body .valencia-pick .valencia-pick-chip.btn.is-on{color}
 css/valencia_events.css html body .valencia-map.leaflet-container :is(.leaflet-pane, .leaflet-tile-container, .leaflet-top, .leaflet-bottom, .leaflet-control-container, svg):not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
 css/valencia_events.css html body .valencia-map.leaflet-container .leaflet-control-zoom.leaflet-bar a:hover{background-color}
-css/valencia_events.css html body .valencia-map-popup-title{color}
 css/valencia_events.css html body a.valencia-map-popup-title{color}
 css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-success:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
 css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-primary:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
@@ -79,8 +75,6 @@ css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-info:not(.
 css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-warning:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
 css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-danger:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
 css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-secondary:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
-css/valencia_events.css html body .valencia-map-dot.valencia-map-dot-approx:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
-css/valencia_events.css html body .valencia-map-dot.valencia-map-dot-permanent:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
 
 css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]{background}
 css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]{background-color}
@@ -95,8 +89,6 @@ css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle:focus-visibl
 css/videos.css html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice{background}
 css/videos.css html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice{background-color}
 
-style.css .bg-white, .bg-light{background-color}
-style.css .bg-white, .bg-light{color}
 style.css div[data-dash-is-loading], .dash-loading{background-color}
 style.css h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6{font-weight}
 style.css .nav-tabs .nav-item .nav-link:hover{background-color}
@@ -132,16 +124,9 @@ style.css .table td a, .table th a{font-weight}
 style.css .table td a, .table th a{transition}
 style.css .table-striped > tbody > tr:nth-of-type(odd) > td, .table-striped > tbody > tr:nth-of-type(odd) > th{background-color}
 style.css .table-sm td, .table-sm th{font-size}
-style.css .table caption{color}
-style.css .table caption{font-family}
-style.css .table caption{font-weight}
-style.css .table caption{padding-top}
-style.css .table caption{caption-side}
 style.css .card .table{margin-bottom}
 style.css .card .table-responsive{margin-bottom}
 style.css .card .table-responsive{border}
-style.css .card .table-responsive{border-radius}
-style.css .card .table-responsive{box-shadow}
 style.css .dash-table-container .dash-spreadsheet-container{background-color}
 style.css .dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner{background-color}
 style.css .dash-table-container .dash-header{background-color}
@@ -182,30 +167,6 @@ style.css .alert-secondary{color}
 style.css .alert-light{background-color}
 style.css .alert-light{border-color}
 style.css .alert-light{color}
-style.css .alert:not([class*="alert-"]){background-color}
-style.css .alert:not([class*="alert-"]){border-color}
-style.css .alert:not([class*="alert-"]){color}
-style.css .pagination{margin-bottom}
-style.css .pagination .page-link{background-color}
-style.css .pagination .page-link{border-color}
-style.css .pagination .page-link{color}
-style.css .pagination .page-link{font-family}
-style.css .pagination .page-link{padding}
-style.css .pagination .page-link{transition}
-style.css .pagination .page-link:hover{background-color}
-style.css .pagination .page-link:hover{border-color}
-style.css .pagination .page-link:hover{color}
-style.css .pagination .page-link:hover{transform}
-style.css .pagination .page-link:hover{box-shadow}
-style.css .pagination .page-item.active .page-link{background-color}
-style.css .pagination .page-item.active .page-link{border-color}
-style.css .pagination .page-item.active .page-link{color}
-style.css .pagination .page-item.active .page-link{font-weight}
-style.css .pagination .page-item.active .page-link{box-shadow}
-style.css .pagination .page-item.disabled .page-link{background-color}
-style.css .pagination .page-item.disabled .page-link{border-color}
-style.css .pagination .page-item.disabled .page-link{color}
-style.css .pagination .page-item.disabled .page-link{cursor}
 style.css @media screen and (max-width: 768.2px) .table{font-size}
 style.css @media screen and (max-width: 480px) .table{font-size}
 style.css #wt-palette-list > div > span:last-child{color}
@@ -235,8 +196,8 @@ style.css .bg-danger{background-color}
 style.css .bg-danger{color}
 style.css .bg-success{background-color}
 style.css .bg-success{color}
-style.css [style*="background-color: white"], [style*="background-color: #ffffff"], [style*="background-color: #FFFFFF"], [style*="background-color: #fff"], [style*="background-color: #FFF"], [class*="bg-white"], [class*="bg-light"]{background-color}
-style.css [style*="background-color: white"], [style*="background-color: #ffffff"], [style*="background-color: #FFFFFF"], [style*="background-color: #fff"], [style*="background-color: #FFF"], [class*="bg-white"], [class*="bg-light"]{color}
+style.css [style*="background-color: white"], [style*="background-color: #ffffff"], [style*="background-color: #FFFFFF"], [style*="background-color: #fff"], [style*="background-color: #FFF"]{background-color}
+style.css [style*="background-color: white"], [style*="background-color: #ffffff"], [style*="background-color: #FFFFFF"], [style*="background-color: #fff"], [style*="background-color: #FFF"]{color}
 style.css .js-plotly-plot .plotly .bg{fill}
 style.css .card{transition}
 style.css .card:hover{transform}
@@ -262,12 +223,6 @@ style.css .badge{text-shadow}
 style.css .form-control:focus, .form-select:focus{background-color}
 style.css .alert::before{left}
 style.css .alert::before{animation}
-style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{margin-top}
-style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{padding}
-style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{background}
-style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{border-radius}
-style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{border}
-style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{backdrop-filter}
 style.css .row{margin-bottom}
 style.css div[data-dash-is-loading="true"]{background-color}
 style.css div[data-dash-is-loading="true"]{color}
@@ -313,31 +268,11 @@ zz_visual_refresh.css .btn-outline-light:hover, .dashboard-hero .btn-outline-lig
 zz_visual_refresh.css .btn-outline-light:hover, .dashboard-hero .btn-outline-light:hover, .btn-outline-secondary:hover, .btn-secondary:hover{border-color}
 zz_visual_refresh.css .btn-outline-light:hover, .dashboard-hero .btn-outline-light:hover, .btn-outline-secondary:hover, .btn-secondary:hover{background}
 zz_visual_refresh.css .ops-summary-row, .ops-summary-row *, .ops-summary-row .row > [class*="col-"]{background-color}
-zz_visual_refresh.css .ops-summary-card{min-height}
-zz_visual_refresh.css .ops-summary-card{padding}
 zz_visual_refresh.css .ops-summary-card{border}
-zz_visual_refresh.css .ops-summary-card{border-radius}
 zz_visual_refresh.css .ops-summary-card{background}
-zz_visual_refresh.css .ops-summary-card{box-shadow}
-zz_visual_refresh.css .ops-summary-card__label{margin-bottom}
 zz_visual_refresh.css .ops-summary-card__label{color}
-zz_visual_refresh.css .ops-summary-card__label{font-size}
-zz_visual_refresh.css .ops-summary-card__label{font-weight}
-zz_visual_refresh.css .ops-summary-card__label{letter-spacing}
-zz_visual_refresh.css .ops-summary-card__label{text-transform}
 zz_visual_refresh.css .ops-summary-card__value{color}
-zz_visual_refresh.css .ops-summary-card__value{font-size}
-zz_visual_refresh.css .ops-summary-card__value{font-weight}
-zz_visual_refresh.css .ops-summary-card__value{line-height}
-zz_visual_refresh.css .ops-summary-card__hint{margin-top}
 zz_visual_refresh.css .ops-summary-card__hint{color}
-zz_visual_refresh.css .ops-summary-card__hint{font-size}
-zz_visual_refresh.css .ops-summary-card__hint{line-height}
-zz_visual_refresh.css .status-pill{padding}
-zz_visual_refresh.css .status-pill{border-radius}
-zz_visual_refresh.css .status-pill{font-size}
-zz_visual_refresh.css .status-pill{font-weight}
-zz_visual_refresh.css .status-pill{text-transform}
 zz_visual_refresh.css .status-pill--ok{color}
 zz_visual_refresh.css .status-pill--ok{background}
 zz_visual_refresh.css .status-pill--ok{border}
@@ -433,17 +368,8 @@ zz_visual_refresh.css .table td.wt-score-high{color}
 zz_visual_refresh.css .table td.wt-score-mid{color}
 zz_visual_refresh.css .table td.wt-score-low{color}
 zz_visual_refresh.css .ops-summary-row .row > .col-6, .ops-summary-row .row > .col-sm-6, .ops-summary-row .row > .col-lg-3{flex}
-zz_visual_refresh.css .ops-summary-row .row > .col-6, .ops-summary-row .row > .col-sm-6, .ops-summary-row .row > .col-lg-3{max-width}
-zz_visual_refresh.css .ops-summary-row .row > .col-6, .ops-summary-row .row > .col-sm-6, .ops-summary-row .row > .col-lg-3{width}
 zz_visual_refresh.css @media (min-width: 992px) .ops-summary-row .row > .col-lg-3{flex}
-zz_visual_refresh.css @media (min-width: 992px) .ops-summary-row .row > .col-lg-3{max-width}
-zz_visual_refresh.css @media (min-width: 992px) .ops-summary-row .row > .col-lg-3{width}
 zz_visual_refresh.css @media (max-width: 768.2px) .dashboard-hero-actions{display}
-zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card{min-height}
-zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card{padding}
-zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card__label{font-size}
-zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card__value{font-size}
-zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card__hint{font-size}
 zz_visual_refresh.css @media (max-width: 768.2px) .desktop-nav-tabs, #dashboard-tabs, .nav-tabs, [role="tablist"]{margin-inline}
 zz_visual_refresh.css @media (max-width: 768.2px) .desktop-nav-tabs, #dashboard-tabs, .nav-tabs, [role="tablist"]{border-left}
 zz_visual_refresh.css @media (max-width: 768.2px) .desktop-nav-tabs, #dashboard-tabs, .nav-tabs, [role="tablist"]{border-right}
