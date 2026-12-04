@@ -241,6 +241,7 @@ needs its own callback — a second writer of the search box `value`, hence
 | Every top-level tab renders | `RENDERERS` in `Tests/unit/test_tab_render.py` | add one row |
 | A guard or helper shared by tabs | `Tests/unit/test_<subject>.py` | `test_repository_cache.py`, `test_saved_items_tabs.py` |
 | A fix in the final stylesheet (`zz_visual_refresh.css`) | `Tests/web/dashboard/test_visual_refresh_guards.py` | one test per fix, on the rule's declarations |
+| An `!important` in any sheet | `Tests/web/dashboard/test_important_flags.py`, which reads `audited_flags.txt` next to it | a new flag fails until the audit of T-331 shows it does nothing and its line is added; so does a new sheet |
 
 Older tab tests sit in `Tests/unit/` (`test_kg_lazy_render.py`,
 `test_markets_tab.py`, `test_videos_theme_filter.py`) and in `Tests/dashboard/`
@@ -292,14 +293,16 @@ row in `RENDERERS`.
    writes, or the ETL is not registered.
 6. Too many requests, or slow to open — `references/callbacks.md`: count
    pattern ids and unguarded controllers.
-7. In the DOM but invisible, or without its colour — the blanket rules of
-   `style.css` paint every element the page colour with `!important`
-   (`*:not(.table):not(.alert):not(.card):not(.nav-tabs)`), and they beat a
-   less specific `!important` rule: a badge without its fill, a link or an
-   outline button that vanishes under the pointer, a block behind a title in
-   a striped table. Read the computed style; the fixes live in
-   `zz_visual_refresh.css` (loaded last, more specific than the blanket), and
+7. In the DOM but invisible, or without its colour — a rule of a legacy
+   sheet (`style.css`, `css/mobile_responsive.css`) wins over the one meant
+   to paint the element, by its flag or by its specificity: a badge without
+   its fill, a link or an outline button that vanishes under the pointer.
+   Read the computed style; the fixes live in `zz_visual_refresh.css`
+   (loaded last, and written to outrank the legacy rule), and
    `Tests/web/dashboard/test_visual_refresh_guards.py` pins each one — run it
-   after touching that sheet.
+   after touching that sheet. A new `!important` fails
+   `test_important_flags.py` until the audit of T-331 shows it does nothing
+   and its line is added to `Tests/web/dashboard/audited_flags.txt`: most of
+   the flags the sheets carried until 2026-12-03 did nothing, and went.
 8. A card off-screen measures 721 px or has an empty `innerText` —
    `content-visibility: auto` on the cards. Scroll it into view first.

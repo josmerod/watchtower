@@ -291,7 +291,7 @@ html body #valencia-results td .valencia-price-text {
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     overflow: hidden;
-    background-color: transparent !important;
+    background-color: transparent;
 }
 
 /* «Para ti» (T-219): the chips of the choice, a category or a zone with its count; they wrap, and the chosen

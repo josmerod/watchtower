@@ -10,68 +10,40 @@ import hashlib
 import re
 from pathlib import Path
 
-from src.utils.file_system import get_project_root
+from Tests.web.dashboard.sheet_rules import Rule, is_flagged, rules_in_context, rules_matching, rules_of, rules_where, value_of
 
-ASSETS = Path(get_project_root()) / "src" / "web" / "dashboard" / "assets"
+ASSETS = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets"
 FINAL_SHEET = ASSETS / "zz_visual_refresh.css"
 FINAL_SHEET_URL = "/assets/zz_visual_refresh.css"
 LEGACY_SHEET = ASSETS / "style.css"
 LEGACY_MOBILE_SHEET = ASSETS / "css" / "mobile_responsive.css"
 
-RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+# The line between a phone and a tablet: 768.2px, Firefox's layout viewport at a 768 px window (T-266).
+PHONE = "@media (max-width: 768.2px)"
 # The chain that gives a selector the specificity of the blanket background rule.
 BLANKET_CHAIN = ":not(.table):not(.alert):not(.card):not(.nav-tabs)"
 # What counts one class towards specificity: a class, or a pseudo-class with or without its argument.
 CLASS_LEVEL = re.compile(r"\.[\w-]+|:[\w-]+(?:\([^)]*\))?")
 
 
-def _split_selectors(text: str) -> list[str]:
-    """The selectors of a list, split on the commas outside its parentheses.
-
-    `:is(div, span)` holds commas of its own: a plain split turns it into two selectors.
-    """
-    selectors, depth, start = [], 0, 0
-    for index, char in enumerate(text):
-        if char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-        elif char == "," and depth == 0:
-            selectors.append(text[start:index])
-            start = index + 1
-    selectors.append(text[start:])
-    return [selector.strip() for selector in selectors if selector.strip()]
-
-
-def rules_of(stylesheet: Path) -> list[tuple[list[str], dict[str, str]]]:
-    """Every rule of a sheet as (selectors, declarations), comments stripped."""
-    css = re.sub(r"/\*.*?\*/", "", stylesheet.read_text(encoding="utf-8"), flags=re.S)
-    rules = []
-    for selector_list, body in RULE.findall(css):
-        # The first rule inside a media block carries the block's preamble in front of its selector.
-        selectors = _split_selectors(re.sub(r"@media[^{]*\{", "", selector_list))
-        declarations = dict(part.strip().split(":", 1) for part in body.split(";") if ":" in part)
-        rules.append((selectors, {name: value.strip() for name, value in declarations.items()}))
-    return rules
-
-
-def rules_matching(stylesheet: Path, selector_part: str) -> list[tuple[str, dict[str, str]]]:
-    """(selector, declarations) of every rule with `selector_part` among its selectors."""
-    return [(selector, declarations) for selectors, declarations in rules_of(stylesheet) for selector in selectors if selector_part in selector]
-
-
 def test_tab_links_lose_the_offsets_of_the_legacy_mobile_sheet():
     """Under 768px the legacy sheet moves every .nav-tabs .nav-link to -9999px.
 
     A subtab link keeps `position: relative` (its underline), so without the
-    reset its bar renders empty on a phone.
+    reset its bar renders empty on a phone. Since T-331 neither declaration
+    carries a flag: the two only ever beat each other, and the reset wins by
+    loading last at the same specificity.
     """
-    legacy = rules_matching(LEGACY_MOBILE_SHEET, ".nav-tabs .nav-link")
-    assert any(d.get("left", "").startswith("-9999px") for _, d in legacy), "the legacy sheet changed: re-check that tab links still need the reset"
+    legacy = next(((selectors, d) for selectors, d in rules_of(LEGACY_MOBILE_SHEET) if ".nav-tabs .nav-link" in selectors and str(d.get("left", "")).startswith("-9999px") and str(d.get("top", "")).startswith("-9999px")), None)
+    assert legacy and {"#dashboard-tabs .nav-link", ".nav-tabs .nav-link"} <= set(legacy[0]), "the legacy sheet changed: re-check that tab links still need the reset"
 
-    reset = [(s, d) for s, d in rules_matching(FINAL_SHEET, ".nav-tabs .nav-link") if d.get("left") == "auto !important" and d.get("top") == "auto !important"]
+    reset = next(((selectors, d) for selectors, d in rules_of(FINAL_SHEET) if ".nav-tabs .nav-link" in selectors and str(d.get("left", "")).startswith("auto") and str(d.get("top", "")).startswith("auto")), None)
     assert reset, "no rule of the final sheet brings .nav-tabs .nav-link back to left/top: auto"
-    assert any(":hover" not in s and ":focus" not in s for s, _ in reset), "the reset only applies on hover or focus"
+    assert any(":hover" not in s and ":focus" not in s for s in reset[0]), "the reset only applies on hover or focus"
+    for selector in (".nav-tabs .nav-link", "#dashboard-tabs .nav-link"):
+        for prop in ("left", "top"):
+            assert selector in reset[0], f"the reset does not cover {selector}: the legacy sheet wins {prop} back on a phone"
+            assert _beats(reset[1][prop], legacy[1][prop], selector, selector), f"{selector}: the legacy sheet wins {prop} back on a phone"
 
 
 def _specificity(selector: str) -> tuple[int, int, int]:
@@ -80,23 +52,55 @@ def _specificity(selector: str) -> tuple[int, int, int]:
     return selector.count("#"), len(CLASS_LEVEL.findall(selector)), len(types)
 
 
+def _flagged(value: str | None) -> bool:
+    """Whether a declaration carries `!important`."""
+    return is_flagged(value)
+
+
+def _beats(winner: str | None, loser: str | None, winner_selector: str, loser_selector: str, winner_at: int | None = None, loser_at: int | None = None) -> bool:
+    """Whether the `winner` declaration beats the `loser` one for an element both selectors match.
+
+    A flagged declaration beats one without the flag whatever its specificity; with the two equal, the more specific wins and a tie goes to the rule that comes
+    later: the final sheet loads last, and inside one sheet the rule with the greater position (`winner_at` and `loser_at`, given only when the two sit in the
+    same sheet). T-331 took out the flags that only ever beat each other, so most of these pairs are settled by specificity alone.
+    """
+    if _flagged(winner) != _flagged(loser):
+        return _flagged(winner)
+    mine, theirs = _specificity(winner_selector), _specificity(loser_selector)
+    if mine != theirs:
+        return mine > theirs
+    return winner_at is None or loser_at is None or winner_at > loser_at
+
+
+def _together(desktop: str | None, phone: str | None, prop: str) -> None:
+    """The rule of a phone wins a tie with the desktop rule it narrows, so the two must carry the flag together."""
+    assert not (_flagged(desktop) and not _flagged(phone)), f"a flagged desktop rule beats the rule of a phone on {prop} at every width"
+
+
 def test_the_shine_of_a_tab_under_the_pointer_stays_inside_the_bar():
     """style.css sweeps a shine across a tab: a ::before placed against its containing block and as wide as it.
 
-    A tab link is static (the reset above), so the block was the bar itself where the bar is sticky (from 1200 px, and on a phone) and the page in between: there the pointer over any tab made the page twice as wide, with a horizontal scrollbar and a jump. The link as the block is what the rule meant: a shine one tab wide, which the bar clips.
+    A tab link is static (the reset above), so the block was the bar itself where the bar is sticky (from 1200 px, and on a phone) and the page in between: there the pointer over any tab made the page twice as wide, with a horizontal scrollbar and a jump. The link as the block is what the rule meant: a shine one tab wide, which the bar clips. Since T-331 the shine carries no flag (nothing rivalled it once the blanket rules were gone) and moves under the pointer by specificity alone.
     """
-    shine = [(s, d) for s, d in rules_matching(LEGACY_SHEET, ".nav-link::before") if d.get("position") == "absolute !important" and d.get("width") == "100% !important"]
-    assert shine and any(d.get("left") == "-100% !important" for _, d in shine), "the legacy shine is gone: drop the rule and this test"
-    assert any(d.get("left") == "100% !important" for _, d in rules_matching(LEGACY_SHEET, ".nav-link:hover::before")), "the legacy shine no longer moves: drop the rule and this test"
+    shine = [(s, d) for s, d in rules_matching(LEGACY_SHEET, ".nav-link::before") if d.get("position", "").startswith("absolute") and d.get("width", "").startswith("100%")]
+    assert shine and any(d.get("left", "").startswith("-100%") for _, d in shine), "the legacy shine is gone: drop the rule and this test"
+    moves = [(s, d) for s, d in rules_matching(LEGACY_SHEET, ".nav-link:hover::before") if d.get("left", "").startswith("100%")]
+    assert moves, "the legacy shine no longer moves: drop the rule and this test"
+    for hover_selector, hover in moves:
+        for selector, declarations in shine:
+            assert _beats(hover["left"], declarations["left"], hover_selector, selector), "under the pointer the shine stays where it is"
 
-    block = [(s, d) for s, d in rules_matching(FINAL_SHEET, ".nav-link") if d.get("position") == "relative !important"]
+    block = [(s, d) for s, d in rules_matching(FINAL_SHEET, ".nav-link") if d.get("position", "").startswith("relative")]
     assert {"html body .nav-tabs .nav-item .nav-link", "html body #dashboard-tabs .nav-item .nav-link"} <= {s for s, _ in block}, "no rule of the final sheet makes a tab link the block of its shine"
+    block = dict(block)
 
-    # Outranked by the reset above, it would be static again.
-    static = [s for s, d in rules_matching(FINAL_SHEET, ".nav-link") if d.get("position") == "static !important"]
+    # Outranked by the reset above, it would be static again; on a phone the legacy sheet makes it absolute.
+    static = {s: d for s, d in rules_matching(FINAL_SHEET, ".nav-link") if d.get("position", "").startswith("static") and s.endswith(".nav-link")}
     assert static, "the reset that makes tab links static is gone: re-check that the shine still needs its own rule"
-    for selector in (s for s in static if s.endswith(".nav-link")):
-        assert max(_specificity(s) for s, _ in block) > _specificity(selector), f"a tab link is made relative by nothing more specific than {selector}"
+    phone = next(((selectors, d) for selectors, d in rules_of(LEGACY_MOBILE_SHEET) if ".nav-tabs .nav-link" in selectors and str(d.get("position", "")).startswith("absolute")), ([], {}))
+    for rival_selector, rival_position in [(s, d["position"]) for s, d in static.items()] + [(s, phone[1]["position"]) for s in (".nav-tabs .nav-link", "#dashboard-tabs .nav-link") if s in phone[0]]:
+        winner = max(block, key=_specificity)
+        assert _beats(block[winner]["position"], rival_position, winner, rival_selector), f"a tab link is made relative by nothing more specific than {rival_selector}"
 
 
 def test_primary_buttons_keep_their_accent_without_the_chain():
@@ -121,17 +125,40 @@ def test_primary_buttons_keep_their_accent_without_the_chain():
         assert declarations["color"] == "var(--wt-accent-contrast) !important" and declarations["background"] == "#ddd6fe !important", declarations
 
 
+def _tablist_rule() -> Rule:
+    """The rule of the final sheet that styles every tab bar at once."""
+    return next(rule for rule in rules_in_context(FINAL_SHEET) if ".nav-tabs" in rule.selectors and {"flex-wrap", "overflow-x"} <= set(rule.declarations))
+
+
+def _narrowed_on_a_phone(desktop: Rule, phone: Rule) -> None:
+    """A rule of a phone narrows the rule of its bar for every width: it has to reach a phone, and a phone alone, and come after it.
+
+    On a phone both apply with one selector, so with one flag or without: the rule that comes later wins. The rule for every width has to sit at
+    the top level, or a tablet loses it.
+    """
+    assert desktop.context == "", f"the rule of the bar at every width sits under '{desktop.context}': a tablet or a desktop loses it"
+    assert phone.context == PHONE, f"the rule for a phone sits under '{phone.context}' instead of '{PHONE}': it has to reach a phone, and a phone alone"
+    assert phone.position > desktop.position, "the rule for a phone comes before the rule it narrows: on a phone the bar takes the shape of a desktop"
+
+
 def test_main_bar_wraps_instead_of_scrolling():
     """The tablist rule forces one non-wrapping, scrollable line.
 
-    The main bar holds 18 tabs: on one line it scrolled and hid eight of them at 1280 px (T-169). The override has to carry both the id and the class: with one of them it is less specific than `#dashboard-tabs` in the tablist rule.
+    The main bar held 18 tabs when T-169 wrapped it and holds 21 at the time of T-331: on one line it scrolled and hid eight of them at 1280 px. The override has to carry both the id and the class: with one of them it is less specific than `#dashboard-tabs` in the tablist rule. Since T-331 the two carry no flag on `flex-wrap`: they only ever beat each other, and the override wins by specificity alone. On a phone the bar is one scrollable row again: the rule that makes it so narrows the override, and wins there by coming later under the phone's media query.
     """
-    wrapping = [(s, d) for s, d in rules_matching(FINAL_SHEET, "#dashboard-tabs.desktop-nav-tabs") if d.get("flex-wrap") == "wrap !important" and d.get("overflow-x") == "hidden !important"]
-
+    main = "#dashboard-tabs.desktop-nav-tabs"
+    wrapping = rules_where(FINAL_SHEET, main, **{"flex-wrap": "wrap", "overflow-x": "hidden"})
     assert wrapping, "no rule makes the main bar wrap instead of scrolling"
-    assert all(":hover" not in s and ":focus" not in s for s, _ in wrapping)
-    one_line = [(s, d) for s, d in rules_matching(FINAL_SHEET, "#dashboard-tabs.desktop-nav-tabs") if d.get("flex-wrap") == "nowrap !important"]
-    assert one_line, "the rule for a phone (one scrollable row) is gone"  # it comes later in the sheet, so it wins there
+    assert all(":hover" not in s and ":focus" not in s for rule in wrapping for s in rule.selectors), "the main bar wraps only under the pointer or on focus"
+    one_line = rules_where(FINAL_SHEET, main, **{"flex-wrap": "nowrap", "overflow-x": "auto"})
+    assert one_line, "the rule for a phone (one scrollable row) is gone"
+    _narrowed_on_a_phone(wrapping[0], one_line[0])
+
+    tablist = _tablist_rule()
+    for prop in ("flex-wrap", "overflow-x"):
+        for rival in tablist.selectors:
+            assert _beats(wrapping[0].declarations[prop], tablist.declarations[prop], main, rival, wrapping[0].position, tablist.position), f"the tablist rule wins {prop} back over {rival}: the main bar scrolls again"
+        _together(wrapping[0].declarations[prop], one_line[0].declarations[prop], prop)
 
 
 def test_subtab_bars_wrap_instead_of_scrolling():
@@ -139,18 +166,27 @@ def test_subtab_bars_wrap_instead_of_scrolling():
 
     News holds 12 subtabs, the garden 14 and the days of Cine 31: on one line each bar scrolled, and what did not fit was not there for the
     eye (T-206). The override has to outrank `[role="tablist"]`, `.nav-tabs` and `#dashboard-tabs` of the tablist rule, which is why it carries
-    the class, the role and the id it leaves out; and it comes later in the sheet, so the rule for a phone wins there.
+    the class, the role and the id it leaves out; and it comes later in the sheet, so the rule for a phone wins there. Since T-331 no flag is
+    left on `flex-wrap` and `scrollbar-width`: the tablist rule lost the ones the override only beat by its own.
     """
     subtab = '.nav-tabs[role="tablist"]:not(#dashboard-tabs)'
-    wrapping = [(s, d) for s, d in rules_matching(FINAL_SHEET, subtab) if d.get("flex-wrap") == "wrap !important" and d.get("overflow-x") == "hidden !important"]
-
+    wrapping = rules_where(FINAL_SHEET, subtab, **{"flex-wrap": "wrap", "overflow-x": "hidden"})
     assert wrapping, "no rule makes the bars of subtabs wrap instead of scrolling"
-    one_line = [(s, d) for s, d in rules_matching(FINAL_SHEET, subtab) if d.get("flex-wrap") == "nowrap !important"]
-    assert one_line and one_line[0][1].get("scrollbar-width") == "none !important", "the rule for a phone (one scrollable row, no scrollbar) is gone"
+    assert all(":hover" not in s and ":focus" not in s for rule in wrapping for s in rule.selectors), "the bars of subtabs wrap only under the pointer or on focus"
+    one_line = rules_where(FINAL_SHEET, subtab, **{"flex-wrap": "nowrap", "overflow-x": "auto", "scrollbar-width": "none"})
+    assert one_line, "the rule for a phone (one scrollable row, no scrollbar) is gone"
+    _narrowed_on_a_phone(wrapping[0], one_line[0])
     assert any(s.startswith(subtab) and s.endswith("::-webkit-scrollbar") and d.get("display") == "none" for s, d in rules_matching(FINAL_SHEET, subtab)), "Chromium needs the pseudo-element gone too"
 
-    tablist = next(d for selectors, d in rules_of(FINAL_SHEET) if ".nav-tabs" in selectors)
-    assert tablist["scrollbar-color"].startswith("var(--wt-accent)"), "a bar that still scrolls, the main one from a tablet to 1199 px, shows a thumb one can read"
+    tablist = _tablist_rule()
+    assert tablist.declarations["scrollbar-color"].startswith("var(--wt-accent)"), "a bar that still scrolls, the main one from a tablet to 1199 px, shows a thumb one can read"
+    for prop in ("flex-wrap", "overflow-x"):
+        for rival in tablist.selectors:
+            assert _beats(wrapping[0].declarations[prop], tablist.declarations[prop], subtab, rival, wrapping[0].position, tablist.position), f"the tablist rule wins {prop} back over {rival}: the bars of subtabs scroll again"
+        _together(wrapping[0].declarations[prop], one_line[0].declarations[prop], prop)
+    # The phone hides the thumb the tablist rule draws.
+    for rival in tablist.selectors:
+        assert _beats(one_line[0].declarations["scrollbar-width"], tablist.declarations["scrollbar-width"], subtab, rival), f"a bar of subtabs shows its scrollbar on a phone: {rival} wins scrollbar-width back"
 
 
 def test_checkboxes_and_radios_keep_their_mark():
@@ -409,20 +445,25 @@ def test_the_legacy_scripts_dash_never_served_are_gone():
     assert not (dashboard / "legacy_assets").exists()
     assert not (dashboard / "assets" / "js" / "items_per_page.js").exists()
     assert not list(dashboard.glob("**/tab_preferences*"))
-    assert not list((Path(get_project_root()) / "Tests").glob("**/test_tab_preferences_manager.py"))
+    assert not list(Path(__file__).resolve().parents[2].glob("**/test_tab_preferences_manager.py"))
 
 
 def test_a_score_cell_keeps_its_colour():
-    """Both sheets paint every cell one text colour with !important: `.table td` of style.css and of the final sheet.
+    """Both sheets give every table cell one text colour: `.table td` of style.css, without a flag since T-331, and of the final sheet, flagged.
 
     The BridgeBench table of Benchmarks says where a score sits in its column by the colour of its text, through a class on the cell
     (`_score_cell` of benchmarks_tab). An inline colour never showed against those rules, so the table was one flat colour for as long as
-    the tab has existed. The rule of each class has to outrank both, or it is flat again.
+    the tab has existed. The rule of each class has to outrank both — by specificity, and by carrying the flag wherever a rival
+    does — or it is flat again.
     """
-    flat = [_specificity(selector) for sheet in (LEGACY_SHEET, FINAL_SHEET) for selectors, declarations in rules_of(sheet) for selector in selectors if selector == ".table td" and "color" in declarations]
+    flat = [(sheet.name, selector, declarations) for sheet in (LEGACY_SHEET, FINAL_SHEET) for selectors, declarations in rules_of(sheet) for selector in selectors if selector == ".table td" and "color" in declarations]
     assert flat, "the rules that paint a cell one colour moved: re-check what a score cell has to outrank"
+    highest = max(_specificity(selector) for _, selector, _ in flat)
 
     for bucket in ("top", "high", "mid", "low"):
         rule = [(s, d) for s, d in rules_matching(FINAL_SHEET, f".table td.wt-score-{bucket}") if "color" in d]
         assert rule, f"no rule of the final sheet colours a .wt-score-{bucket} cell"
-        assert all(":hover" not in s and ":focus" not in s and _specificity(s) > max(flat) for s, _ in rule), f"a .wt-score-{bucket} cell is coloured by nothing more specific than .table td"
+        assert all(":hover" not in s and ":focus" not in s and _specificity(s) > highest for s, _ in rule), f"a .wt-score-{bucket} cell is coloured by nothing more specific than .table td"
+        for _, declarations in rule:
+            for sheet, _, rival in flat:
+                assert not (_flagged(rival["color"]) and not _flagged(declarations["color"])), f".table td of {sheet} keeps its flag and paints a .wt-score-{bucket} cell flat"

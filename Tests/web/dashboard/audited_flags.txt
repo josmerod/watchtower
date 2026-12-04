@@ -1,0 +1,461 @@
+# The `!important` flags the audit of T-331 left on 2026-12-03, and T-351 took out of them the same day, as
+# Tests/web/dashboard/test_important_flags.py reads them: comments not counted, a flag counted however it is
+# spaced or cased. "sheet  number" pins how many a sheet carries; "sheet  [@media ...]selector list{property}"
+# pins each declaration that carries one, one line per flag, in the order of the sheet. A new flag fails until
+# the audit shows it does nothing and its line is added here; one removed drops its line here; a new sheet
+# fails until it is listed.
+css/icons.css 1
+css/mobile_responsive.css 30
+css/shortcuts.css 0
+css/valencia_events.css 36
+css/videos.css 12
+style.css 180
+zz_visual_refresh.css 183
+
+css/icons.css #react-entry-point .wt-icon{background-color}
+
+css/mobile_responsive.css @media (max-width: 768.2px) #dashboard-tabs .tab-content, .tab-content, [role="tabpanel"]{display}
+css/mobile_responsive.css @media (max-width: 576px) .row .col-xs-12, .row > [class*="col-"]{flex}
+css/mobile_responsive.css @media (max-width: 576px) .row .col-xs-12, .row > [class*="col-"]{padding}
+css/mobile_responsive.css @media (min-width: 577px) and (max-width: 768.2px) .row > [class*="col-sm-6"]{flex}
+css/mobile_responsive.css @media (min-width: 577px) and (max-width: 768.2px) .row > [class*="col-sm-6"]{padding}
+css/mobile_responsive.css @media (min-width: 769px) and (max-width: 992px) .row > [class*="col-md-4"]{flex}
+css/mobile_responsive.css @media (min-width: 769px) and (max-width: 992px) .row > [class*="col-md-4"]{padding}
+css/mobile_responsive.css @media (min-width: 993px) .row > [class*="col-lg-3"]{flex}
+css/mobile_responsive.css @media (min-width: 993px) .row > [class*="col-lg-3"]{padding}
+css/mobile_responsive.css @media (max-width: 768.2px) .row > [class*="col-"]{padding-left}
+css/mobile_responsive.css @media (max-width: 768.2px) .row > [class*="col-"]{padding-right}
+css/mobile_responsive.css @media (max-width: 768.2px) .row > [class*="col-"]{margin-bottom}
+css/mobile_responsive.css @media (max-width: 768.2px) .btn, button, input[type="button"], input[type="submit"], input[type="reset"]{min-height}
+css/mobile_responsive.css @media (max-width: 768.2px) .btn, button, input[type="button"], input[type="submit"], input[type="reset"]{min-width}
+css/mobile_responsive.css @media (max-width: 768.2px) .btn, button, input[type="button"], input[type="submit"], input[type="reset"]{padding}
+css/mobile_responsive.css @media (max-width: 768.2px) .btn, button, input[type="button"], input[type="submit"], input[type="reset"]{font-size}
+css/mobile_responsive.css @media (max-width: 768.2px) .card a, .card-link{display}
+css/mobile_responsive.css @media (max-width: 768.2px) .card a, .card-link{padding}
+css/mobile_responsive.css @media (max-width: 768.2px) .form-select, select{padding}
+css/mobile_responsive.css @media (max-width: 768.2px) .form-control, input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea{padding}
+css/mobile_responsive.css @media (max-width: 768.2px) .form-control, input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea{font-size}
+css/mobile_responsive.css @media (max-width: 768.2px) .form-check{margin-bottom}
+css/mobile_responsive.css @media (max-width: 768.2px) .form-check-label{display}
+css/mobile_responsive.css @media (max-width: 768.2px) .card img, .thumbnail{height}
+css/mobile_responsive.css @media (max-width: 768.2px) .card img, .thumbnail{object-fit}
+css/mobile_responsive.css @media (max-width: 768.2px) .btn:focus, .form-control:focus, .form-select:focus{outline}
+css/mobile_responsive.css @media (max-width: 768.2px) .row > [class*="col-"]{padding-left}
+css/mobile_responsive.css @media (max-width: 768.2px) .row > [class*="col-"]{padding-right}
+css/mobile_responsive.css @media (max-width: 768.2px) .card{margin-bottom}
+css/mobile_responsive.css @media (max-width: 768.2px) .card-body{padding}
+
+css/valencia_events.css html body .valencia-today{background}
+css/valencia_events.css html body .valencia-today{border-color}
+css/valencia_events.css html body .valencia-count{color}
+css/valencia_events.css html body .wt-valencia-new-badge{background}
+css/valencia_events.css html body .wt-valencia-new-badge{color}
+css/valencia_events.css html body .valencia-new-count{color}
+css/valencia_events.css html body .valencia-views .btn-check:checked + .btn{background}
+css/valencia_events.css html body .valencia-views .btn-check:checked + .btn{border-color}
+css/valencia_events.css html body .valencia-views .btn-check:checked + .btn{color}
+css/valencia_events.css html body .valencia-cal-day{background}
+css/valencia_events.css html body .valencia-cal-day{color}
+css/valencia_events.css html body button.valencia-cal-day:hover{background}
+css/valencia_events.css html body .valencia-cal-today{border-color}
+css/valencia_events.css html body .valencia-cal-selected{background}
+css/valencia_events.css html body .valencia-cal-selected{border-color}
+css/valencia_events.css html body .valencia-cal-today .valencia-cal-number{color}
+css/valencia_events.css html body #valencia-results table th:first-child, html body #valencia-results table td:first-child{padding-left}
+css/valencia_events.css html body #valencia-results table th:first-child, html body #valencia-results table td:first-child{padding-right}
+css/valencia_events.css @media (min-width: 992px) html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col td .text-nowrap, html body #valencia-cal-col:not(.d-none) ~ #valencia-results-col td .badge{white-space}
+css/valencia_events.css html body .valencia-pick .valencia-pick-chip{background}
+css/valencia_events.css html body .valencia-pick .valencia-pick-chip{color}
+css/valencia_events.css html body .valencia-pick .valencia-pick-chip.btn.is-on{background}
+css/valencia_events.css html body .valencia-pick .valencia-pick-chip.btn.is-on{border-color}
+css/valencia_events.css html body .valencia-pick .valencia-pick-chip.btn.is-on{color}
+css/valencia_events.css html body .valencia-map.leaflet-container :is(.leaflet-pane, .leaflet-tile-container, .leaflet-top, .leaflet-bottom, .leaflet-control-container, svg):not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map.leaflet-container .leaflet-control-zoom.leaflet-bar a:hover{background-color}
+css/valencia_events.css html body .valencia-map-popup-title{color}
+css/valencia_events.css html body a.valencia-map-popup-title{color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-success:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-primary:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-info:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-warning:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-danger:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-tone-secondary:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-dot-approx:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+css/valencia_events.css html body .valencia-map-dot.valencia-map-dot-permanent:not(.table):not(.alert):not(.card):not(.nav-tabs){background-color}
+
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]{background}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]{background-color}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]{border-color}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]{color}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active:hover, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]:hover{background}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active:hover, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]:hover{background-color}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active:hover, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]:hover{border-color}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle.wt-video-active:hover, html body #videos-state-toolbar .btn.wt-video-toggle[aria-pressed="true"]:hover{color}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle:focus-visible{outline}
+css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle:focus-visible{outline-offset}
+css/videos.css html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice{background}
+css/videos.css html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice{background-color}
+
+style.css .bg-white, .bg-light{background-color}
+style.css .bg-white, .bg-light{color}
+style.css div[data-dash-is-loading], .dash-loading{background-color}
+style.css h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6{font-weight}
+style.css .nav-tabs .nav-item .nav-link:hover{background-color}
+style.css .nav-tabs .nav-item .nav-link:hover{border-color}
+style.css .nav-tabs .nav-item .nav-link:hover{color}
+style.css .nav-tabs .nav-item .nav-link.active{border-bottom-width}
+style.css a, .btn-link{color}
+style.css a:hover, .btn-link:hover{color}
+style.css .btn-outline-primary{color}
+style.css .btn-outline-primary{border-color}
+style.css .btn-outline-primary{background-color}
+style.css .btn-outline-primary{transition}
+style.css .btn-outline-primary:hover{color}
+style.css .btn-outline-primary:hover{background-color}
+style.css .btn-outline-primary:hover{border-color}
+style.css .btn-outline-primary:hover{box-shadow}
+style.css .btn-outline-primary:hover{transform}
+style.css .btn-primary{transition}
+style.css .btn-primary:hover{background-color}
+style.css .btn-primary:hover{border-color}
+style.css .btn-primary:hover{box-shadow}
+style.css .btn-primary:hover{transform}
+style.css .table{margin-bottom}
+style.css .table-responsive{margin-bottom}
+style.css .table thead th:last-child{border-right}
+style.css .table tbody tr{border-bottom}
+style.css .table tbody tr{transition}
+style.css .table tbody tr:hover{background-color}
+style.css .table tbody tr:hover{box-shadow}
+style.css .table tbody tr:hover{transform}
+style.css .table td, .table th{font-family}
+style.css .table td a, .table th a{font-weight}
+style.css .table td a, .table th a{transition}
+style.css .table-striped > tbody > tr:nth-of-type(odd) > td, .table-striped > tbody > tr:nth-of-type(odd) > th{background-color}
+style.css .table-sm td, .table-sm th{font-size}
+style.css .table caption{color}
+style.css .table caption{font-family}
+style.css .table caption{font-weight}
+style.css .table caption{padding-top}
+style.css .table caption{caption-side}
+style.css .card .table{margin-bottom}
+style.css .card .table-responsive{margin-bottom}
+style.css .card .table-responsive{border}
+style.css .card .table-responsive{border-radius}
+style.css .card .table-responsive{box-shadow}
+style.css .dash-table-container .dash-spreadsheet-container{background-color}
+style.css .dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner{background-color}
+style.css .dash-table-container .dash-header{background-color}
+style.css .dash-table-container .dash-header{color}
+style.css .dash-table-container .dash-header{font-weight}
+style.css .dash-table-container .dash-header{border-bottom}
+style.css .dash-table-container .dash-header{font-family}
+style.css .dash-table-container .dash-cell{border-right}
+style.css .dash-table-container .dash-cell{font-family}
+style.css .dash-table-container .dash-cell:hover{background-color}
+style.css .dash-table-container .dash-cell:hover{box-shadow}
+style.css .container-fluid{color}
+style.css .form-control:focus{background-color}
+style.css .form-control:focus{border-color}
+style.css .form-control:focus{color}
+style.css .form-control:focus{box-shadow}
+style.css .form-select:focus{color}
+style.css .badge{font-weight}
+style.css .alert{margin-bottom}
+style.css .alert-info{background-color}
+style.css .alert-info{border-color}
+style.css .alert-info{color}
+style.css .alert-warning{background-color}
+style.css .alert-warning{border-color}
+style.css .alert-warning{color}
+style.css .alert-danger{background-color}
+style.css .alert-danger{border-color}
+style.css .alert-danger{color}
+style.css .alert-success{background-color}
+style.css .alert-success{border-color}
+style.css .alert-success{color}
+style.css .alert-primary{background-color}
+style.css .alert-primary{border-color}
+style.css .alert-primary{color}
+style.css .alert-secondary{background-color}
+style.css .alert-secondary{border-color}
+style.css .alert-secondary{color}
+style.css .alert-light{background-color}
+style.css .alert-light{border-color}
+style.css .alert-light{color}
+style.css .alert:not([class*="alert-"]){background-color}
+style.css .alert:not([class*="alert-"]){border-color}
+style.css .alert:not([class*="alert-"]){color}
+style.css .pagination{margin-bottom}
+style.css .pagination .page-link{background-color}
+style.css .pagination .page-link{border-color}
+style.css .pagination .page-link{color}
+style.css .pagination .page-link{font-family}
+style.css .pagination .page-link{padding}
+style.css .pagination .page-link{transition}
+style.css .pagination .page-link:hover{background-color}
+style.css .pagination .page-link:hover{border-color}
+style.css .pagination .page-link:hover{color}
+style.css .pagination .page-link:hover{transform}
+style.css .pagination .page-link:hover{box-shadow}
+style.css .pagination .page-item.active .page-link{background-color}
+style.css .pagination .page-item.active .page-link{border-color}
+style.css .pagination .page-item.active .page-link{color}
+style.css .pagination .page-item.active .page-link{font-weight}
+style.css .pagination .page-item.active .page-link{box-shadow}
+style.css .pagination .page-item.disabled .page-link{background-color}
+style.css .pagination .page-item.disabled .page-link{border-color}
+style.css .pagination .page-item.disabled .page-link{color}
+style.css .pagination .page-item.disabled .page-link{cursor}
+style.css @media screen and (max-width: 768.2px) .table{font-size}
+style.css @media screen and (max-width: 480px) .table{font-size}
+style.css #wt-palette-list > div > span:last-child{color}
+style.css #videos-container .card > div:first-child > span[style*="color: rgb(163, 127, 255)"]{color}
+style.css .dash-input, .dash-dropdown{border}
+style.css .modal-content{background-color}
+style.css .modal-content{border}
+style.css .modal-content{color}
+style.css .modal-header{background-color}
+style.css .modal-header{border-bottom}
+style.css .modal-body{background-color}
+style.css .modal-footer{background-color}
+style.css .modal-footer{border-top}
+style.css .text-light{color}
+style.css .text-dark{color}
+style.css .bg-primary{background-color}
+style.css .bg-primary{color}
+style.css .bg-secondary{background-color}
+style.css .bg-secondary{color}
+style.css .bg-dark{background-color}
+style.css .bg-dark{color}
+style.css .bg-info{background-color}
+style.css .bg-info{color}
+style.css .bg-warning{background-color}
+style.css .bg-warning{color}
+style.css .bg-danger{background-color}
+style.css .bg-danger{color}
+style.css .bg-success{background-color}
+style.css .bg-success{color}
+style.css [style*="background-color: white"], [style*="background-color: #ffffff"], [style*="background-color: #FFFFFF"], [style*="background-color: #fff"], [style*="background-color: #FFF"], [class*="bg-white"], [class*="bg-light"]{background-color}
+style.css [style*="background-color: white"], [style*="background-color: #ffffff"], [style*="background-color: #FFFFFF"], [style*="background-color: #fff"], [style*="background-color: #FFF"], [class*="bg-white"], [class*="bg-light"]{color}
+style.css .js-plotly-plot .plotly .bg{fill}
+style.css .card{transition}
+style.css .card:hover{transform}
+style.css .card:hover{box-shadow}
+style.css .card:hover{border-color}
+style.css .nav-tabs .nav-item .nav-link{overflow}
+style.css .nav-tabs .nav-item .nav-link::before{transition}
+style.css .card-body h4{color}
+style.css .card-body h4{font-weight}
+style.css .card-body h4{text-shadow}
+style.css .table tbody tr:hover{transform}
+style.css .table tbody tr:hover{box-shadow}
+style.css .dash-loading{background}
+style.css .dash-loading{border-radius}
+style.css .dash-loading{border}
+style.css .dash-loading{animation}
+style.css .fas, .fab, .far{text-shadow}
+style.css .fas, .fab, .far{transition}
+style.css .fas:hover, .fab:hover, .far:hover{transform}
+style.css .fas:hover, .fab:hover, .far:hover{text-shadow}
+style.css .badge{border}
+style.css .badge{text-shadow}
+style.css .form-control:focus, .form-select:focus{background-color}
+style.css .alert::before{left}
+style.css .alert::before{animation}
+style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{margin-top}
+style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{padding}
+style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{background}
+style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{border-radius}
+style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{border}
+style.css #ai-platforms-data-display, #arxiv-data-display, #deals-data-display, #entertainment-data-display, #research-data-display, #ecommerce-data-display{backdrop-filter}
+style.css .row{margin-bottom}
+style.css div[data-dash-is-loading="true"]{background-color}
+style.css div[data-dash-is-loading="true"]{color}
+style.css .tab-content{background-color}
+style.css .tab-content{color}
+style.css .content, .tab-pane{background-color}
+style.css .content, .tab-pane{color}
+
+zz_visual_refresh.css html, body, html body, #react-entry-point{background}
+zz_visual_refresh.css html, body, html body, #react-entry-point{background-color}
+zz_visual_refresh.css html, body, html body, #react-entry-point{color}
+zz_visual_refresh.css .container-fluid{background}
+zz_visual_refresh.css h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .card-title{color}
+zz_visual_refresh.css p, label, .card-text, .text-muted, small{color}
+zz_visual_refresh.css a:not(.btn){color}
+zz_visual_refresh.css a:not(.btn){text-decoration}
+zz_visual_refresh.css a:not(.btn):hover, a:not(.btn):focus{color}
+zz_visual_refresh.css a:not(.btn):hover, a:not(.btn):focus{text-decoration}
+zz_visual_refresh.css a:not(.btn):hover, a:not(.btn):focus{background}
+zz_visual_refresh.css .dashboard-hero{border}
+zz_visual_refresh.css .dashboard-hero, .dashboard-hero *, .dashboard-hero-copy, .dashboard-hero-actions{background-color}
+zz_visual_refresh.css .dashboard-eyebrow{border}
+zz_visual_refresh.css .dashboard-eyebrow{color}
+zz_visual_refresh.css .dashboard-eyebrow{background}
+zz_visual_refresh.css .dashboard-header-title{color}
+zz_visual_refresh.css .dashboard-header-title{font-weight}
+zz_visual_refresh.css .dashboard-subtitle{color}
+zz_visual_refresh.css .dashboard-subtitle{background}
+zz_visual_refresh.css .btn, .dashboard-hero .btn{border-radius}
+zz_visual_refresh.css .btn, .dashboard-hero .btn{padding}
+zz_visual_refresh.css .btn, .dashboard-hero .btn{font-weight}
+zz_visual_refresh.css .btn, .dashboard-hero .btn{box-shadow}
+zz_visual_refresh.css .btn-primary, .dashboard-hero .btn-primary{color}
+zz_visual_refresh.css .btn-primary, .dashboard-hero .btn-primary{border-color}
+zz_visual_refresh.css .btn-primary, .dashboard-hero .btn-primary{background}
+zz_visual_refresh.css .btn-primary:hover, .btn-primary:focus, .dashboard-hero .btn-primary:hover, .dashboard-hero .btn-primary:focus{color}
+zz_visual_refresh.css .btn-primary:hover, .btn-primary:focus, .dashboard-hero .btn-primary:hover, .dashboard-hero .btn-primary:focus{background}
+zz_visual_refresh.css .btn-primary:hover, .btn-primary:focus, .dashboard-hero .btn-primary:hover, .dashboard-hero .btn-primary:focus{border-color}
+zz_visual_refresh.css .btn-outline-light, .dashboard-hero .btn-outline-light, .btn-outline-secondary, .btn-secondary{color}
+zz_visual_refresh.css .btn-outline-light, .dashboard-hero .btn-outline-light, .btn-outline-secondary, .btn-secondary{border-color}
+zz_visual_refresh.css .btn-outline-light, .dashboard-hero .btn-outline-light, .btn-outline-secondary, .btn-secondary{background}
+zz_visual_refresh.css .btn-outline-light:hover, .dashboard-hero .btn-outline-light:hover, .btn-outline-secondary:hover, .btn-secondary:hover{color}
+zz_visual_refresh.css .btn-outline-light:hover, .dashboard-hero .btn-outline-light:hover, .btn-outline-secondary:hover, .btn-secondary:hover{border-color}
+zz_visual_refresh.css .btn-outline-light:hover, .dashboard-hero .btn-outline-light:hover, .btn-outline-secondary:hover, .btn-secondary:hover{background}
+zz_visual_refresh.css .ops-summary-row, .ops-summary-row *, .ops-summary-row .row > [class*="col-"]{background-color}
+zz_visual_refresh.css .ops-summary-card{min-height}
+zz_visual_refresh.css .ops-summary-card{padding}
+zz_visual_refresh.css .ops-summary-card{border}
+zz_visual_refresh.css .ops-summary-card{border-radius}
+zz_visual_refresh.css .ops-summary-card{background}
+zz_visual_refresh.css .ops-summary-card{box-shadow}
+zz_visual_refresh.css .ops-summary-card__label{margin-bottom}
+zz_visual_refresh.css .ops-summary-card__label{color}
+zz_visual_refresh.css .ops-summary-card__label{font-size}
+zz_visual_refresh.css .ops-summary-card__label{font-weight}
+zz_visual_refresh.css .ops-summary-card__label{letter-spacing}
+zz_visual_refresh.css .ops-summary-card__label{text-transform}
+zz_visual_refresh.css .ops-summary-card__value{color}
+zz_visual_refresh.css .ops-summary-card__value{font-size}
+zz_visual_refresh.css .ops-summary-card__value{font-weight}
+zz_visual_refresh.css .ops-summary-card__value{line-height}
+zz_visual_refresh.css .ops-summary-card__hint{margin-top}
+zz_visual_refresh.css .ops-summary-card__hint{color}
+zz_visual_refresh.css .ops-summary-card__hint{font-size}
+zz_visual_refresh.css .ops-summary-card__hint{line-height}
+zz_visual_refresh.css .status-pill{padding}
+zz_visual_refresh.css .status-pill{border-radius}
+zz_visual_refresh.css .status-pill{font-size}
+zz_visual_refresh.css .status-pill{font-weight}
+zz_visual_refresh.css .status-pill{text-transform}
+zz_visual_refresh.css .status-pill--ok{color}
+zz_visual_refresh.css .status-pill--ok{background}
+zz_visual_refresh.css .status-pill--ok{border}
+zz_visual_refresh.css .status-pill--degraded{color}
+zz_visual_refresh.css .status-pill--degraded{background}
+zz_visual_refresh.css .status-pill--degraded{border}
+zz_visual_refresh.css .status-pill--down{color}
+zz_visual_refresh.css .status-pill--down{background}
+zz_visual_refresh.css .status-pill--down{border}
+zz_visual_refresh.css .nav-tabs, .desktop-nav-tabs, #dashboard-tabs, [role="tablist"]{display}
+zz_visual_refresh.css .nav-tabs, .desktop-nav-tabs, #dashboard-tabs, [role="tablist"]{margin}
+zz_visual_refresh.css .nav-tabs, .desktop-nav-tabs, #dashboard-tabs, [role="tablist"]{border}
+zz_visual_refresh.css .nav-tabs, .desktop-nav-tabs, #dashboard-tabs, [role="tablist"]{background}
+zz_visual_refresh.css #dashboard-tabs.desktop-nav-tabs{overflow-x}
+zz_visual_refresh.css @media (max-width: 768.2px) #dashboard-tabs.desktop-nav-tabs{overflow-x}
+zz_visual_refresh.css .nav-tabs[role="tablist"]:not(#dashboard-tabs){overflow-x}
+zz_visual_refresh.css @media (max-width: 768.2px) .nav-tabs[role="tablist"]:not(#dashboard-tabs){overflow-x}
+zz_visual_refresh.css @media (max-width: 768.2px) .nav-tabs[role="tablist"].wt-more-right, #dashboard-tabs.wt-more-right{background}
+zz_visual_refresh.css @media (max-width: 768.2px) .nav-tabs[role="tablist"].wt-more-left, #dashboard-tabs.wt-more-left{background}
+zz_visual_refresh.css @media (max-width: 768.2px) .nav-tabs[role="tablist"].wt-more-left.wt-more-right, #dashboard-tabs.wt-more-left.wt-more-right{background}
+zz_visual_refresh.css .nav-tabs .nav-item, .nav-tabs li, .nav-tabs .nav-link, #dashboard-tabs .nav-link{display}
+zz_visual_refresh.css .nav-tabs .nav-item, .nav-tabs li, .nav-tabs .nav-link, #dashboard-tabs .nav-link{width}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link, #dashboard-tabs .nav-link{margin}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link, #dashboard-tabs .nav-link{border}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link, #dashboard-tabs .nav-link{color}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link, #dashboard-tabs .nav-link{background}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link, #dashboard-tabs .nav-link{font-weight}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link:hover, .nav-tabs .nav-item .nav-link:focus, #dashboard-tabs .nav-link:hover, #dashboard-tabs .nav-link:focus{color}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link:hover, .nav-tabs .nav-item .nav-link:focus, #dashboard-tabs .nav-link:hover, #dashboard-tabs .nav-link:focus{border-color}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link:hover, .nav-tabs .nav-item .nav-link:focus, #dashboard-tabs .nav-link:hover, #dashboard-tabs .nav-link:focus{background}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link:hover, .nav-tabs .nav-item .nav-link:focus, #dashboard-tabs .nav-link:hover, #dashboard-tabs .nav-link:focus{text-decoration}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link.active, #dashboard-tabs .nav-link.active, .nav-tabs .nav-link[aria-selected="true"], #dashboard-tabs .nav-link[aria-selected="true"]{color}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link.active, #dashboard-tabs .nav-link.active, .nav-tabs .nav-link[aria-selected="true"], #dashboard-tabs .nav-link[aria-selected="true"]{border-color}
+zz_visual_refresh.css .nav-tabs .nav-item .nav-link.active, #dashboard-tabs .nav-link.active, .nav-tabs .nav-link[aria-selected="true"], #dashboard-tabs .nav-link[aria-selected="true"]{background}
+zz_visual_refresh.css .tab-content, .tab-pane.active, .tab-content > .active, [role="tabpanel"].active{display}
+zz_visual_refresh.css .tab-content, .tab-pane.active, .tab-content > .active, [role="tabpanel"].active{height}
+zz_visual_refresh.css .tab-content, .tab-pane.active, .tab-content > .active, [role="tabpanel"].active{overflow}
+zz_visual_refresh.css .tab-content, .tab-pane.active, .tab-content > .active, [role="tabpanel"].active{background}
+zz_visual_refresh.css .tab-content > .tab-pane:not(.active){display}
+zz_visual_refresh.css .card, .table-responsive, .dash-table-container, .dash-spreadsheet-container{border}
+zz_visual_refresh.css .card, .table-responsive, .dash-table-container, .dash-spreadsheet-container{background}
+zz_visual_refresh.css .card, .table-responsive, .dash-table-container, .dash-spreadsheet-container{box-shadow}
+zz_visual_refresh.css .card-header{border-bottom}
+zz_visual_refresh.css .card-header{background}
+zz_visual_refresh.css .card-header{color}
+zz_visual_refresh.css .card-body, .card-footer{background}
+zz_visual_refresh.css .card-body, .card-footer{color}
+zz_visual_refresh.css input:not([type="checkbox"]):not([type="radio"]), textarea, select, .form-control, .form-select, .Select-control, .Select-placeholder, .Select-value, .Select-value-label, .Select-input, .Select-input > input, .dash-dropdown, .dash-dropdown .Select-control{color}
+zz_visual_refresh.css input:not([type="checkbox"]):not([type="radio"]), textarea, select, .form-control, .form-select, .Select-control, .Select-placeholder, .Select-value, .Select-value-label, .Select-input, .Select-input > input, .dash-dropdown, .dash-dropdown .Select-control{background}
+zz_visual_refresh.css input:not([type="checkbox"]):not([type="radio"]), textarea, select, .form-control, .form-select, .Select-control, .Select-placeholder, .Select-value, .Select-value-label, .Select-input, .Select-input > input, .dash-dropdown, .dash-dropdown .Select-control{border-color}
+zz_visual_refresh.css input:not([type="checkbox"]):not([type="radio"]), textarea, select, .form-control, .form-select, .Select-control, .Select-placeholder, .Select-value, .Select-value-label, .Select-input, .Select-input > input, .dash-dropdown, .dash-dropdown .Select-control{border-radius}
+zz_visual_refresh.css input::placeholder, textarea::placeholder, .Select-placeholder{color}
+zz_visual_refresh.css input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:focus, .form-control:focus, .form-select:focus, .Select.is-focused > .Select-control, .Select-control:hover{border-color}
+zz_visual_refresh.css input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:focus, .form-control:focus, .form-select:focus, .Select.is-focused > .Select-control, .Select-control:hover{box-shadow}
+zz_visual_refresh.css input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:focus, .form-control:focus, .form-select:focus, .Select.is-focused > .Select-control, .Select-control:hover{outline}
+zz_visual_refresh.css .Select-menu-outer, .Select-menu, .VirtualizedSelectOption, .Select-option, .Select-noresults{color}
+zz_visual_refresh.css .Select-menu-outer, .Select-menu, .VirtualizedSelectOption, .Select-option, .Select-noresults{background}
+zz_visual_refresh.css .Select-menu-outer{z-index}
+zz_visual_refresh.css .Select-menu-outer{border}
+zz_visual_refresh.css .Select-menu-outer{border-radius}
+zz_visual_refresh.css .Select-menu-outer{box-shadow}
+zz_visual_refresh.css .Select-menu-outer{overflow}
+zz_visual_refresh.css .Select-option, .VirtualizedSelectOption{padding}
+zz_visual_refresh.css .Select-option, .VirtualizedSelectOption{line-height}
+zz_visual_refresh.css .Select-option.is-focused, .VirtualizedSelectFocusedOption{color}
+zz_visual_refresh.css .Select-option.is-focused, .VirtualizedSelectFocusedOption{background}
+zz_visual_refresh.css .Select-option.is-selected, .VirtualizedSelectSelectedOption{color}
+zz_visual_refresh.css .Select-option.is-selected, .VirtualizedSelectSelectedOption{background}
+zz_visual_refresh.css .Select-arrow-zone, .Select-clear-zone{color}
+zz_visual_refresh.css .table{border-collapse}
+zz_visual_refresh.css .table{border-spacing}
+zz_visual_refresh.css .table{color}
+zz_visual_refresh.css .table{background}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{position}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{z-index}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{border-color}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{color}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{background}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{font-size}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{letter-spacing}
+zz_visual_refresh.css .table thead th, .dash-header, .dash-spreadsheet-container th{text-transform}
+zz_visual_refresh.css .table td, .table th, .dash-spreadsheet-container td:not(.dash-cell){color}
+zz_visual_refresh.css .table td, .table th, .dash-spreadsheet-container td:not(.dash-cell){padding}
+zz_visual_refresh.css .dash-cell{border-color}
+zz_visual_refresh.css .dash-cell{padding}
+zz_visual_refresh.css .table tbody tr, .dash-spreadsheet-container tr{background}
+zz_visual_refresh.css .table tbody tr:nth-child(even){background}
+zz_visual_refresh.css .table tbody tr:hover{background}
+zz_visual_refresh.css .table tbody tr:hover{transform}
+zz_visual_refresh.css .table tbody tr:hover{box-shadow}
+zz_visual_refresh.css .table td.wt-score-top{color}
+zz_visual_refresh.css .table td.wt-score-high{color}
+zz_visual_refresh.css .table td.wt-score-mid{color}
+zz_visual_refresh.css .table td.wt-score-low{color}
+zz_visual_refresh.css .ops-summary-row .row > .col-6, .ops-summary-row .row > .col-sm-6, .ops-summary-row .row > .col-lg-3{flex}
+zz_visual_refresh.css .ops-summary-row .row > .col-6, .ops-summary-row .row > .col-sm-6, .ops-summary-row .row > .col-lg-3{max-width}
+zz_visual_refresh.css .ops-summary-row .row > .col-6, .ops-summary-row .row > .col-sm-6, .ops-summary-row .row > .col-lg-3{width}
+zz_visual_refresh.css @media (min-width: 992px) .ops-summary-row .row > .col-lg-3{flex}
+zz_visual_refresh.css @media (min-width: 992px) .ops-summary-row .row > .col-lg-3{max-width}
+zz_visual_refresh.css @media (min-width: 992px) .ops-summary-row .row > .col-lg-3{width}
+zz_visual_refresh.css @media (max-width: 768.2px) .dashboard-hero-actions{display}
+zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card{min-height}
+zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card{padding}
+zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card__label{font-size}
+zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card__value{font-size}
+zz_visual_refresh.css @media (max-width: 768.2px) .ops-summary-card__hint{font-size}
+zz_visual_refresh.css @media (max-width: 768.2px) .desktop-nav-tabs, #dashboard-tabs, .nav-tabs, [role="tablist"]{margin-inline}
+zz_visual_refresh.css @media (max-width: 768.2px) .desktop-nav-tabs, #dashboard-tabs, .nav-tabs, [role="tablist"]{border-left}
+zz_visual_refresh.css @media (max-width: 768.2px) .desktop-nav-tabs, #dashboard-tabs, .nav-tabs, [role="tablist"]{border-right}
+zz_visual_refresh.css @media (max-width: 768.2px) .desktop-nav-tabs, #dashboard-tabs, .nav-tabs, [role="tablist"]{background}
+zz_visual_refresh.css @media (max-width: 768.2px) .table td, .table th{padding}
+zz_visual_refresh.css @media (max-width: 768.2px) .table td, .table th{font-size}
+zz_visual_refresh.css @media (prefers-reduced-motion: reduce) *, *::before, *::after{animation-duration}
+zz_visual_refresh.css @media (prefers-reduced-motion: reduce) *, *::before, *::after{animation-iteration-count}
+zz_visual_refresh.css @media (prefers-reduced-motion: reduce) *, *::before, *::after{scroll-behavior}
+zz_visual_refresh.css @media (prefers-reduced-motion: reduce) *, *::before, *::after{transition-duration}
+zz_visual_refresh.css .btn-outline-primary:hover, .btn-outline-primary:focus{background-color}
+zz_visual_refresh.css .btn-outline-primary:hover, .btn-outline-primary:focus{border-color}
+zz_visual_refresh.css .cinema-card .cinema-sessions .cinema-session-chip.btn-sm{padding}
+zz_visual_refresh.css .cinema-card .cinema-sessions .cinema-session-chip.btn-sm{font-weight}
+zz_visual_refresh.css div:has(> #error-details-card[style*="display: none"]) #metrics-table-container .dash-cell.cell--selected{background-color}

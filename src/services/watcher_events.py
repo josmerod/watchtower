@@ -157,12 +157,18 @@ def _load_event(file_path: Path) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _count(count: int, one: str, many: str) -> str:
+    """``1 paper nuevo``, ``3 papers nuevos``: the noun follows the number."""
+    return f"{count} {one}" if count == 1 else f"{count} {many}"
+
+
 def _event_message(event: dict[str, Any], fallback: str) -> str:
     """Derive a human message from an event's ``details`` and values.
 
     Priority: ``details.message`` (courses), ``details.label`` with the
-    old→new transition (data freshness), then a generic ``old → new``
-    preview, and finally the event type itself.
+    old→new transition (data freshness), the paper counts of the arXiv
+    watcher, a generic ``old → new`` preview, and finally the event type
+    itself.
 
     Args:
         event: Event payload as written by the watcher.
@@ -182,6 +188,13 @@ def _event_message(event: dict[str, Any], fallback: str) -> str:
         age_hours = details.get("age_hours")
         age_note = f" ({age_hours:.0f} h sin datos)" if isinstance(age_hours, (int, float)) else ""
         return f"{label}: {_status(event.get('old_value'))} → {_status(event.get('new_value'))}{age_note}"
+    # The arXiv watcher records the papers themselves as the values and counts them in ``details``: as a preview
+    # the lists read ``[] → []``, or as a line of identifiers (T-345)
+    new_papers, updated_papers = details.get("new_papers"), details.get("updated_papers")
+    if isinstance(new_papers, list) and isinstance(updated_papers, list):
+        counts = f"{_count(len(new_papers), 'paper nuevo', 'papers nuevos')}, {_count(len(updated_papers), 'actualizado', 'actualizados')}"
+        total = details.get("total_papers")
+        return f"{counts} · {total} en total" if isinstance(total, int) and not isinstance(total, bool) else counts
     old_value, new_value = event.get("old_value"), event.get("new_value")
     if old_value is None and new_value is None:
         return fallback

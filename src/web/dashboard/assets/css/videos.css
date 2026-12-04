@@ -42,7 +42,7 @@ html body #videos-state-toolbar #wt-video-counts {
 }
 
 html body #videos-state-toolbar #wt-video-counts.wt-video-has-new {
-    color: #a37fff !important;
+    color: #a37fff;
     font-weight: 600;
 }
 
@@ -50,19 +50,19 @@ html body #videos-state-toolbar #wt-video-counts.wt-video-has-new {
    rewrite them to what it left visible; the blanket rule of style.css would paint
    each of them the page colour inside the green alert, and recolour their text. */
 html body #videos-count-line span {
-    background: transparent !important;
-    background-color: transparent !important;
-    color: inherit !important;
+    background: transparent;
+    background-color: transparent;
+    color: inherit;
 }
 
 /* The notice for a page the seen / watch-later filters left empty (T-220). */
 html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice {
     background: var(--wt-surface-raised, #1f2a3d) !important;
     background-color: var(--wt-surface-raised, #1f2a3d) !important;
-    border: 1px solid #a37fff !important;
+    border: 1px solid #a37fff;
     border-radius: 8px;
-    box-shadow: none !important;
-    color: var(--wt-text, #f8fafc) !important;
+    box-shadow: none;
+    color: var(--wt-text, #f8fafc);
     padding: 10px 12px;
     margin-top: 8px;
 }
