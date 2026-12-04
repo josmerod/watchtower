@@ -191,7 +191,7 @@ def mock_requests_get_side_effect(*args, **kwargs):
     return mock_response
 
 
-@patch("requests.get")
+@patch("requests.Session.get")
 def test_extract_successful_fetch_and_parse(mock_get, adhd_etl_instance):
     mock_get.side_effect = mock_requests_get_side_effect
     extracted_data = adhd_etl_instance.extract()
@@ -202,12 +202,15 @@ def test_extract_successful_fetch_and_parse(mock_get, adhd_etl_instance):
     esearch_call_args = mock_get.call_args_list[0][1]  # kwargs of the first call
     assert esearch_call_args["params"]["db"] == "pubmed"
     assert 'ADHD OR "Attention Deficit Hyperactivity Disorder"' in esearch_call_args["params"]["term"]
+    assert esearch_call_args["timeout"] == 30  # Set by fetch_url(): until T-359 neither request had one
+    assert esearch_call_args["params"]["tool"] == "watchtower"
 
     # Verify call arguments for EFETCH_URL (assuming it's the second call)
     efetch_call_args = mock_get.call_args_list[1][1]  # kwargs of the second call
     assert efetch_call_args["params"]["db"] == "pubmed"
     assert efetch_call_args["params"]["WebEnv"] == "NCID_1_123456789_130.14.22.107_9001_1604016997_1727487202_0MetA0_S_MegaStore_F_1"
     assert efetch_call_args["params"]["query_key"] == "1"
+    assert efetch_call_args["timeout"] == 30
 
     assert isinstance(extracted_data, list)
     assert len(extracted_data) == 2  # Based on SAMPLE_EFETCH_XML
@@ -233,13 +236,23 @@ def test_extract_successful_fetch_and_parse(mock_get, adhd_etl_instance):
     assert paper2["publication_date"] == "2023-Feb"
 
 
-@patch("requests.get")
-def test_extract_handles_esearch_api_error(mock_get, adhd_etl_instance):
+def test_extract_asks_pubmed_through_the_base_fetch(adhd_etl_instance):
+    """Both requests are made by fetch_url(), the base's method: its session, its 30 s timeout and its retries (T-353)."""
+    with patch.object(ADHDPublicationETL, "fetch_url", side_effect=mock_requests_get_side_effect) as fetch, patch("requests.get") as module_get:
+        assert len(adhd_etl_instance.extract()) == 2
+
+    module_get.assert_not_called()
+    assert [called.args[0] for called in fetch.call_args_list] == [ESEARCH_URL, EFETCH_URL]
+
+
+@patch("time.sleep")
+@patch("requests.Session.get")
+def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instance):
     mock_response_esearch_error = MagicMock()
     mock_response_esearch_error.status_code = 500
     mock_response_esearch_error.raise_for_status.side_effect = requests.exceptions.HTTPError("API Error")
 
-    # Make requests.get return the error response only for the esearch call
+    # Make the session return the error response only for the esearch call
     def esearch_error_side_effect(*args, **kwargs):
         if args[0] == ESEARCH_URL:
             return mock_response_esearch_error
@@ -257,9 +270,13 @@ def test_extract_handles_esearch_api_error(mock_get, adhd_etl_instance):
         mock_logger_error.assert_called_once()  # Check that an error was logged
         assert "Error during eSearch request" in mock_logger_error.call_args[0][0]
 
+    assert mock_get.call_count == 3  # The base's fetch makes three attempts on an error status before extract() gives up
+    assert mock_sleep.call_count == 2  # With a pause before each retry (patched, so nobody waits)
 
-@patch("requests.get")
-def test_extract_handles_efetch_api_error(mock_get, adhd_etl_instance):
+
+@patch("time.sleep")
+@patch("requests.Session.get")
+def test_extract_handles_efetch_api_error(mock_get, mock_sleep, adhd_etl_instance):
     mock_response_efetch_error = MagicMock()
     mock_response_efetch_error.status_code = 500
     mock_response_efetch_error.raise_for_status.side_effect = requests.exceptions.HTTPError("API Error")
@@ -284,8 +301,11 @@ def test_extract_handles_efetch_api_error(mock_get, adhd_etl_instance):
         mock_logger_error.assert_called_once()
         assert "Error during eFetch request" in mock_logger_error.call_args[0][0]
 
+    assert mock_get.call_count == 4  # The esearch that worked, then three attempts at eFetch
+    assert mock_sleep.call_count == 2
 
-@patch("requests.get")
+
+@patch("requests.Session.get")
 def test_extract_handles_empty_pmids_from_esearch(mock_get, adhd_etl_instance):
     SAMPLE_ESEARCH_XML_NO_PMIDS = """<?xml version="1.0" encoding="UTF-8" ?>
     <eSearchResult>
@@ -326,7 +346,7 @@ import requests
 
 
 # Test for parsing errors during eSearch
-@patch("requests.get")
+@patch("requests.Session.get")
 @patch("xml.etree.ElementTree.fromstring")
 def test_extract_handles_esearch_xml_parse_error(mock_fromstring, mock_get, adhd_etl_instance):
     mock_fromstring.side_effect = ET.ParseError("malformed esearch xml")
@@ -343,11 +363,11 @@ def test_extract_handles_esearch_xml_parse_error(mock_fromstring, mock_get, adhd
 
 
 # Test for parsing errors during eFetch
-@patch("requests.get")
+@patch("requests.Session.get")
 @patch("xml.etree.ElementTree.fromstring")
 def test_extract_handles_efetch_xml_parse_error(mock_fromstring, mock_get, adhd_etl_instance):
     # This needs two different behaviors for fromstring: success for esearch, failure for efetch
-    # And two different behaviors for requests.get: success for esearch, success for efetch (content-wise)
+    # And two different behaviors for the session's get: success for esearch, success for efetch (content-wise)
 
     # First call to fromstring (esearch) should succeed
     esearch_root_mock = ET.Element("eSearchResult")
@@ -363,7 +383,7 @@ def test_extract_handles_efetch_xml_parse_error(mock_fromstring, mock_get, adhd_
         ET.ParseError("Malformed eFetch XML"),  # Failed parse for efetch
     ]
 
-    # requests.get will also be called twice.
+    # The session's get will also be called twice.
     mock_esearch_response = MagicMock()
     mock_esearch_response.status_code = 200
     mock_esearch_response.content = SAMPLE_ESEARCH_XML.encode("utf-8")
@@ -668,12 +688,14 @@ def test_run_counts_an_empty_extract_as_an_empty_run(m_extract, m_transform, m_l
     m_load.assert_not_called()
 
 
-@patch("requests.get", side_effect=requests.exceptions.ConnectionError("PubMed unreachable"))
-def test_run_counts_a_failed_pubmed_request_as_an_empty_run(mock_get, adhd_etl_instance):
+@patch("time.sleep")
+@patch("requests.Session.get", side_effect=requests.exceptions.ConnectionError("PubMed unreachable"))
+def test_run_counts_a_failed_pubmed_request_as_an_empty_run(mock_get, mock_sleep, adhd_etl_instance):
     """extract() returns [] on a request error; through the base that is an empty run (T-214), no longer a silent success."""
     assert adhd_etl_instance.run().is_successful is False
 
-    mock_get.assert_called_once()
+    assert mock_get.call_count == 3  # Three attempts inside the base's fetch, then extract() gives up
+    assert mock_sleep.call_count == 2
     summary = _latest_summary(adhd_etl_instance)
     assert (summary["status"], summary["empty_streak"], summary["records_extracted"]) == ("empty", 1, 0)
 

@@ -32,14 +32,15 @@ class ADHDPublicationETL(BaseETL):
         esearch_params = {
             "db": "pubmed",
             "term": search_terms,
-            "retmax": "10",  # Keep small for development
+            "retmax": "10",  # The answer lists ten PMIDs; eFetch below reads the history set through the WebEnv, not this list
             "usehistory": "y",
+            "tool": "watchtower",  # NCBI asks every client to name itself; no key is involved
         }
 
         try:
             self.logger.info(f"Searching PubMed with terms: {search_terms}")
-            esearch_response = requests.get(ESEARCH_URL, params=esearch_params)
-            esearch_response.raise_for_status()
+            # fetch_url(): the session of the base class, a 30 s timeout, three attempts on a connection error, and it raises for an error status
+            esearch_response = self.fetch_url(ESEARCH_URL, params=esearch_params)
         except requests.exceptions.RequestException as e:
             self.logger.error(f"Error during eSearch request: {e}")
             return []
@@ -58,7 +59,7 @@ class ADHDPublicationETL(BaseETL):
             self.logger.warning("No PMIDs found or WebEnv/QueryKey missing from eSearch response.")
             return []
 
-        self.logger.info(f"Found {len(pmids)} PMIDs. Fetching details...")
+        self.logger.info(f"PubMed counts {esearch_root.findtext('Count') or '?'} matches; {len(pmids)} PMIDs are in the answer. Fetching the history set...")
 
         efetch_params = {
             "db": "pubmed",
@@ -66,11 +67,11 @@ class ADHDPublicationETL(BaseETL):
             "query_key": query_key,
             "rettype": "abstract",
             "retmode": "xml",
+            "tool": "watchtower",
         }
 
         try:
-            efetch_response = requests.get(EFETCH_URL, params=efetch_params)
-            efetch_response.raise_for_status()
+            efetch_response = self.fetch_url(EFETCH_URL, params=efetch_params)
         except requests.exceptions.RequestException as e:
             self.logger.error(f"Error during eFetch request: {e}")
             return []
