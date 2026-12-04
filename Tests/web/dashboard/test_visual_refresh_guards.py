@@ -163,7 +163,7 @@ def _tablist_rule() -> tuple[list[str], dict[str, str]]:
 def test_main_bar_wraps_instead_of_scrolling():
     """The tablist rule forces one non-wrapping, scrollable line.
 
-    The main bar holds 18 tabs: on one line it scrolled and hid eight of them at 1280 px (T-169). The override has to carry both the id and the class: with one of them it is less specific than `#dashboard-tabs` in the tablist rule. Since T-331 the two carry no flag on `flex-wrap`: they only ever beat each other, and the override wins by specificity alone.
+    The main bar held 18 tabs when T-169 wrapped it and holds 21 at the time of T-331: on one line it scrolled and hid eight of them at 1280 px. The override has to carry both the id and the class: with one of them it is less specific than `#dashboard-tabs` in the tablist rule. Since T-331 the two carry no flag on `flex-wrap`: they only ever beat each other, and the override wins by specificity alone.
     """
     main = "#dashboard-tabs.desktop-nav-tabs"
     wrapping = [(s, d) for s, d in rules_matching(FINAL_SHEET, main) if d.get("flex-wrap", "").startswith("wrap") and d.get("overflow-x", "").startswith("hidden")]
