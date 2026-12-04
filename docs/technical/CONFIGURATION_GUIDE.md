@@ -162,7 +162,7 @@ The two keys default to `None`. Without `news_api_key`, `news_get_newsapi.py` lo
 | `checkpoint_enabled` | `True` | | nothing yet: a `BaseETL` checkpoints unless its constructor is told otherwise |
 | `cleanup_old_data_days` | `90` | 1 to 730 | the purge of old run artifacts in `BaseETL` (`src/etl/base.py:465`) |
 
-`./run_all_etl.sh` runs `run_all_etl_orchestrator.py --workers 4`, which reads no settings at all.
+`./run_all_etl.sh` runs `run_all_etl_orchestrator.py --workers 5`, which reads no settings at all.
 
 ### Google Drive
 

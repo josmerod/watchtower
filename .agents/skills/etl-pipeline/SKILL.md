@@ -85,8 +85,8 @@ Steps 1–5, plus:
 | Failure | a stage raises `ETLError` after its retries, so the script exits 1 | whatever `main()` does — often exit 0 |
 | Fits when | the source is flaky or heavy and you want that machinery | fetch → normalize → write the files a tab reads |
 
-Of the 124 entries on 2026-12-03 — two watchers and one miner among them —
-the 121 ETLs split into 35 in the `BaseETL` family and 86 plain. Copy a
+Of the 125 entries on 2026-12-03 — two watchers and one miner among them —
+the 122 ETLs split into 35 in the `BaseETL` family and 87 plain. Copy a
 sibling of the subpackage you are editing: its style, output path and file
 name are the convention there.
 
@@ -247,7 +247,7 @@ What the orchestrator then does (`run_all_etl_orchestrator.py`):
 | Fact | Value |
 | :--- | :--- |
 | Command | `uv run python <script>` from the repo root; stdout + stderr go to `logs/<name>.log` (`coingecko_etl.py` → `logs/coingecko_etl.log`), overwritten each run. No flag runs a single entry — run the script itself (step 2) |
-| Concurrency | `--workers N`, default 4 (`run_all_etl.sh` passes 4). List order is only the start order |
+| Concurrency | `--workers N`, default 5 (`run_all_etl.sh` passes 5). List order is only the start order |
 | `--exclude NAME` | repeatable; matches the basename or any substring of the path — `--exclude news` skips all of `news/` |
 | Timeout | 1800 s per script; 4500 s for `reddit_unified_etl.py` and `goldigging_youtube_posts.py`. On timeout the process tree is killed, `TIMEOUT:` is printed and the script counts as failed |
 | Result lines | `SUCCESS:` · `ERROR: ... failed with code N` · `Warning: Script ... does not exist. Skipping.` (a missing file counts as failed) |
