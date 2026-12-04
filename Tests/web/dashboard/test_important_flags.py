@@ -55,6 +55,19 @@ changed. 442 stay: 61 whose rule no pass over the rendered page matched, 62 that
 that a rival would beat in a forced state, 157 that it would beat on a rendered element, 29 on an element a library
 builds at run time, 4 that could not be measured and 2 whose change no declaration explains.
 
+Of the 442, 74 went the day after (T-354), every one a flag whose rule no pass over the rendered page had ever
+matched. 37 belong to rules that no page can match: the pagination of Bootstrap, six `#…-data-display`,
+`.table caption`, an `.alert` without an `alert-*` class and `.bg-white` / `.bg-light` — no module, script or
+template of the dashboard builds them (141 calls of `dbc.Alert`, none without `color`; `dbc.Table` has no caption).
+37 style elements that only exist in a state no view shows by itself, and were measured there: the system-status
+strip opened (29), the calendar, the chips of «Para ti», the legend and the popup of the map of Valencia Events (6),
+and a table inside a card (2), which only the portfolio of Markets holds. The two flags of the Videos toggles in
+their on state were measured in use and stay: without them Bootstrap's `btn-outline-secondary` paints the active
+button. `style.css` 180 → 141, `zz_visual_refresh.css` 183 → 154, `valencia_events.css` 36 → 30. 368 stay: 57 that
+reach no element at any width, 121 that a rival would beat in a forced state, 153 that it would beat on a rendered
+element, 29 on an element a library builds at run time, 4 that could not be measured, 2 whose change no declaration
+explains and those 2 of Videos.
+
 These tests pin, in `audited_flags.txt` next to this module, the count of every sheet and each declaration that carries a flag: a new flag fails until the audit shows it does nothing and its line is added, a flag removed drops its line, and a new sheet fails the moment it ships one.
 """
 

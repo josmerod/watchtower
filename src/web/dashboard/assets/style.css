@@ -118,12 +118,6 @@ body {
     color: #CDD6F4;
 }
 
-/* Override any white backgrounds */
-.bg-white, .bg-light {
-    background-color: #2D2B55 !important;
-    color: #CDD6F4 !important;
-}
-
 /* Force dark theme on Dash app container */
 #react-entry-point {
     background-color: #1E1E2E;
@@ -352,15 +346,6 @@ a:hover, .btn-link:hover {
     font-size: 0.9rem !important;
 }
 
-/* Table caption */
-.table caption {
-    color: #BAC2DE !important;
-    font-family: 'Poppins', sans-serif !important;
-    font-weight: 500 !important;
-    padding-top: 0.5rem !important;
-    caption-side: bottom !important;
-}
-
 /* Card with table integration */
 .card .table {
     margin-bottom: 0 !important;
@@ -370,8 +355,8 @@ a:hover, .btn-link:hover {
 .card .table-responsive {
     margin-bottom: 0 !important;
     border: none !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
+    border-radius: 0;
+    box-shadow: none;
 }
 
 .card .table thead th:first-child {
@@ -540,50 +525,6 @@ a:hover, .btn-link:hover {
     background-color: #1E1E2E !important;
     border-color: #3C3970 !important;
     color: #CDD6F4 !important;
-}
-
-/* Default alert fallback */
-.alert:not([class*="alert-"]) {
-    background-color: rgba(45, 43, 85, 0.9) !important;
-    border-color: #A37FFF !important;
-    color: #CDD6F4 !important;
-}
-
-/* Pagination */
-.pagination {
-    margin-bottom: 0 !important;
-}
-
-.pagination .page-link {
-    background-color: #2D2B55 !important;
-    border-color: #3C3970 !important;
-    color: #CDD6F4 !important;
-    font-family: 'Poppins', sans-serif !important;
-    padding: 0.5rem 0.75rem !important;
-    transition: all 0.2s ease !important;
-}
-
-.pagination .page-link:hover {
-    background-color: #A37FFF !important;
-    border-color: #A37FFF !important;
-    color: #1E1E2E !important;
-    transform: translateY(-1px) !important;
-    box-shadow: 0 2px 8px rgba(163, 127, 255, 0.3) !important;
-}
-
-.pagination .page-item.active .page-link {
-    background-color: #A37FFF !important;
-    border-color: #A37FFF !important;
-    color: #1E1E2E !important;
-    font-weight: 600 !important;
-    box-shadow: 0 2px 8px rgba(163, 127, 255, 0.3) !important;
-}
-
-.pagination .page-item.disabled .page-link {
-    background-color: #252343 !important;
-    border-color: #3C3970 !important;
-    color: #6B7280 !important;
-    cursor: not-allowed !important;
 }
 
 /* Responsive adjustments */
@@ -817,9 +758,7 @@ a:hover, .btn-link:hover {
 [style*="background-color: #ffffff"],
 [style*="background-color: #FFFFFF"],
 [style*="background-color: #fff"],
-[style*="background-color: #FFF"],
-[class*="bg-white"],
-[class*="bg-light"] {
+[style*="background-color: #FFF"] {
     background-color: #2D2B55 !important;
     color: #CDD6F4 !important;
 }
@@ -1007,21 +946,6 @@ h1::after, .h1::after {
     height: 3px;
     background: linear-gradient(90deg, transparent, #A37FFF, transparent);
     border-radius: 2px;
-}
-
-/* Enhanced Data Display Areas */
-#ai-platforms-data-display,
-#arxiv-data-display,
-#deals-data-display,
-#entertainment-data-display,
-#research-data-display,
-#ecommerce-data-display {
-    margin-top: 2rem !important;
-    padding: 1.5rem !important;
-    background: linear-gradient(135deg, rgba(45, 43, 85, 0.8), rgba(60, 57, 112, 0.4)) !important;
-    border-radius: 12px !important;
-    border: 1px solid rgba(163, 127, 255, 0.2) !important;
-    backdrop-filter: blur(10px) !important;
 }
 
 /* Enhanced Container Spacing */
