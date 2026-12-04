@@ -1,13 +1,27 @@
 """Enhanced logging utilities for Watchtower with structured logging support."""
 
+import errno
 import json
 import logging
 import logging.handlers
+import os
 import sys
+import time
+import warnings
 from collections.abc import MutableMapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # Windows: the rotation of the common log file runs there without its lock
+    fcntl = None  # type: ignore[assignment]
+
+# How long a process asks again for the lock of the rotation, and how often. A rotation is a rename, a matter of
+# milliseconds; a holder stuck in one (a filesystem that stalls) must not hold every logging thread with it.
+LOCK_WAIT_SECONDS = 5.0
+LOCK_POLL_SECONDS = 0.01
 
 
 def _get_settings():
@@ -59,17 +73,110 @@ class StructuredFormatter(logging.Formatter):
 
 
 class _FolderMakingRotatingFileHandler(logging.handlers.RotatingFileHandler):
-    """A rotating file handler that makes its folder when it opens the file.
+    """A rotating file handler that makes its folder when it opens the file, and that, among the processes
+    writing it, lets one of them rotate at a time.
 
     ``delay=True`` keeps the file closed until the first record; ``_open`` then creates the folder, so
     configuring logging, which every import does, creates nothing (T-207). A folder that cannot be made
     fails the way a file that cannot be opened fails: ``handleError`` reports it on stderr, the console
     handler keeps working and the next record tries again.
+
+    Every process that imports ``src`` writes this one file: the API, the dashboard and the five scripts
+    the orchestrator runs at a time. ``RotatingFileHandler`` rotates by renaming the file, and a rename does
+    not move the handles of the other processes. Each of them, at its next record, found the size over the
+    limit and rotated in turn, renaming the new file over the copy the first one had just made: the history
+    went with it (T-352). Now a process that finds the file at its path rotated opens the new one instead,
+    and one that rotates takes a lock on the file first, so that two over the limit at the same moment
+    rotate once between them. The lock is ``flock`` on the file itself, held for the rename alone and gone
+    with the process; it is asked for without blocking and asked again for a few seconds, so that a holder
+    stuck in a stall holds no logging thread with it. Where there is no ``fcntl`` (Windows, which cannot
+    rename a file another process holds open anyway) the rotation runs without it, and where the filesystem
+    refuses the lock, or a holder keeps it for too long, it runs without it too, with a warning, rather
+    than lose the record.
     """
 
     def _open(self):
         Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
         return super()._open()
+
+    def _holds_the_file(self) -> bool:
+        """Whether the open stream still is the file at ``baseFilename``, by device and inode."""
+        if self.stream is None:
+            return True
+        try:
+            return os.path.samestat(os.fstat(self.stream.fileno()), os.stat(self.baseFilename))
+        except (OSError, ValueError):  # the file is gone, or the stream is closed and has no descriptor
+            return False
+
+    def _open_the_file(self) -> None:
+        """Open the file at the path and let go of the stream that was there.
+
+        The old stream is dropped before the new one is opened: should the open fail (a folder that cannot be made, a
+        disk that is full), the next record finds no stream and tries again, not a closed one that raises."""
+        old, self.stream = self.stream, None
+        self.stream = self._open()
+        if old is not None:
+            try:
+                old.close()
+            except (OSError, ValueError):  # its last flush goes to a handle the rename left behind
+                pass
+
+    def _lock_rotation(self) -> int | None:
+        """Take an exclusive lock on the file at the path, for the rotation; the descriptor releases it when closed.
+
+        ``None`` when there is none to take: no ``fcntl`` here, a filesystem that refuses the lock or a holder that
+        kept it for ``LOCK_WAIT_SECONDS``, where the rotation goes on without one as it always did and a warning says
+        so."""
+        if sys.platform == "win32" or fcntl is None:
+            return None
+        descriptor = os.open(self.baseFilename, os.O_RDONLY)
+        try:
+            deadline = time.monotonic() + LOCK_WAIT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return descriptor
+                except OSError as exc:
+                    if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):  # a lost record on every rotation would cost more than a rotation without the lock
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise OSError(errno.EAGAIN, f"held by another process for {LOCK_WAIT_SECONDS:g} s") from None
+                    time.sleep(LOCK_POLL_SECONDS)
+        except OSError as exc:
+            os.close(descriptor)
+            warnings.warn(f"{self.baseFilename}: no lock for its rotation ({exc.strerror}): rotating without it", RuntimeWarning, stacklevel=2)
+            return None
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Write the record; when another process rotated the file since the last one, open the new file first."""
+        try:
+            if not self._holds_the_file():
+                self._open_the_file()
+            super().emit(record)
+        except Exception:
+            self.handleError(record)
+
+    def doRollover(self) -> None:
+        """Rotate the file under its lock, unless another process rotated it first; then its record goes to the new file."""
+        if not self._holds_the_file():
+            self._open_the_file()
+            return
+        try:
+            descriptor = self._lock_rotation()
+        except FileNotFoundError:  # rotated a moment ago, and the new file is not there yet
+            self._open_the_file()
+            return
+        try:
+            if not self._holds_the_file():  # rotated while this process waited for the lock
+                self._open_the_file()
+                return
+            super().doRollover()
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
 
 
 class WatchtowerLogger:
