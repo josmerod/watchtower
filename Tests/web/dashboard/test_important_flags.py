@@ -35,6 +35,13 @@ The proof, in the same page: the sheets swapped through the CSSOM for their old 
 — without, with, without — every tab bar read again scrolled to its end, on both dashboards, and no element changed,
 appeared or disappeared at any of the six widths.
 
+The proof reads a forced state with care. Hover, focus and active are forced through Chromium's debugging protocol, and
+Chromium does not recompute a forced element until something reads it: a reading taken right after the forcing returned
+the look of the state before. The first eight runs read their hover as rest and their active as hover, and their states
+passes proved nothing. The reading now settles its subject first — a flush read of the body and of the element, the
+transitions finished, the other animations paused at one point of their run — and the eight were run again. Checked on
+the real page with both controls: 0 changed with nothing injected, 100 with a rule injected.
+
 Of the 666, 224 belonged to rules whose selectors name a class that no code builds (T-351, the same day): 25 names,
 written as a whole word in no module, script or template of the dashboard, built by none of its f-strings and by no
 library that makes part of the page — Bootstrap's variants come from component props and stay. They filled 57 rules,
