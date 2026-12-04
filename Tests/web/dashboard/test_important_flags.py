@@ -55,39 +55,47 @@ changed. 442 stay: 61 whose rule no pass over the rendered page matched, 62 that
 that a rival would beat in a forced state, 157 that it would beat on a rendered element, 29 on an element a library
 builds at run time, 4 that could not be measured and 2 whose change no declaration explains.
 
-These tests pin the count of every sheet: a new flag fails until the audit shows it does nothing, a sheet that loses
-flags updates its line, and a new sheet fails the moment it ships one.
+These tests pin, in `audited_flags.txt` next to this module, the count of every sheet and each declaration that carries a flag: a new flag fails until the audit shows it does nothing and its line is added, a flag removed drops its line, and a new sheet fails the moment it ships one.
 """
 
-import re
+from collections import Counter
 from pathlib import Path
 
-from src.utils.file_system import get_project_root
+from Tests.web.dashboard.sheet_rules import flagged_declarations, flags_of
 
-ASSETS = Path(get_project_root()) / "src" / "web" / "dashboard" / "assets"
-
-# What T-331 left on 2026-12-03, and what T-351 took out of it the same day, comments not counted.
-AUDITED_COUNTS = {
-    "css/icons.css": 1,
-    "css/mobile_responsive.css": 30,
-    "css/shortcuts.css": 0,
-    "css/valencia_events.css": 36,
-    "css/videos.css": 12,
-    "style.css": 180,
-    "zz_visual_refresh.css": 183,
-}
+ASSETS = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets"
+PINS = Path(__file__).with_name("audited_flags.txt")
 
 
-def flags_of(stylesheet: Path) -> int:
-    """The `!important` of a sheet outside its comments."""
-    return re.sub(r"/\*.*?\*/", "", stylesheet.read_text(encoding="utf-8"), flags=re.S).count("!important")
+def _pinned() -> tuple[dict[str, int], dict[str, list[str]]]:
+    """What the pin file lists: the count of each sheet and the declarations that carry its flags."""
+    counts: dict[str, int] = {}
+    declarations: dict[str, list[str]] = {}
+    for line in PINS.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        sheet, _, rest = line.partition(" ")
+        if rest.strip().isdigit():
+            counts[sheet] = int(rest)
+        else:
+            declarations.setdefault(sheet, []).append(rest)
+    assert set(declarations) <= set(counts), f"{PINS.name} names a sheet that has no line of its own: {sorted(set(declarations) - set(counts))}"
+    return counts, declarations
 
 
-def test_each_sheet_keeps_its_audited_count():
-    counts = {name: flags_of(ASSETS / name) for name in AUDITED_COUNTS}
-    assert counts == AUDITED_COUNTS, f"the flags of a sheet moved: {counts}. A new one needs the audit of T-331 behind it; one removed updates its line here"
+def test_each_sheet_keeps_its_audited_flags():
+    counts, audited = _pinned()
+    found = {name: flags_of((ASSETS / name).read_text(encoding="utf-8")) for name in counts}
+    assert found == counts, f"the number of flags of a sheet moved: {found} against {counts}. A new one needs the audit of T-331 behind it; one removed drops its line in {PINS.name}"
+    for name in counts:
+        here = flagged_declarations(ASSETS / name)
+        assert len(here) == found[name], f"{name}: the reader sees {len(here)} flagged declarations where the sheet carries {found[name]} flags: something in it it does not read"
+        new = list((Counter(here) - Counter(audited.get(name, []))).elements())
+        gone = list((Counter(audited.get(name, [])) - Counter(here)).elements())
+        assert not new and not gone, f"{name}: the flags are not the ones the audit left. New: {new}. Gone: {gone}. A new one needs the audit of T-331 behind it; one removed drops its line in {PINS.name}"
 
 
 def test_every_sheet_has_a_line():
-    sheets = sorted(path.relative_to(ASSETS).as_posix() for path in ASSETS.rglob("*.css"))
-    assert sheets == sorted(AUDITED_COUNTS), f"the sheets and the list disagree: {sorted(set(sheets) ^ set(AUDITED_COUNTS))}"
+    sheets = sorted(path.relative_to(ASSETS).as_posix() for path in ASSETS.rglob("*") if path.is_file() and path.name.endswith("css"))
+    counts, _ = _pinned()
+    assert sheets == sorted(counts), f"the sheets and the pin file disagree: {sorted(set(sheets) ^ set(counts))}"
