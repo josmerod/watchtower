@@ -1,6 +1,10 @@
 """Unit tests for file system utilities."""
 
+import os
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,6 +17,7 @@ from src.utils.file_system import (
     FileSystemManager,
     ensure_directories,
     get_project_root,
+    replace_file,
 )
 
 
@@ -109,6 +114,78 @@ class TestFileSystemUtils(unittest.TestCase):
         self.assertTrue(result)
         self.assertTrue(test_dir.exists())  # Directory should still exist
         self.assertEqual(len(list(test_dir.iterdir())), 0)  # But be empty
+
+
+class TestReplaceFile(unittest.TestCase):
+    """``replace_file``: a rename over a file a reader still holds (T-357)."""
+
+    def setUp(self):
+        """The file to replace, with the temporary file that replaces it next to it."""
+        self.test_dir = Path(tempfile.mkdtemp())
+        self.path = self.test_dir / "youtube_videos.json"
+        self.temporary = self.test_dir / "youtube_videos.json.tmp"
+        self.path.write_text("old", encoding="utf-8")
+        self.temporary.write_text("new", encoding="utf-8")
+
+    def tearDown(self):
+        """Clean up test environment."""
+        import shutil
+
+        shutil.rmtree(self.test_dir, ignore_errors=True)
+
+    def test_replaces_the_file(self):
+        """The file ends with the temporary file's text and the temporary file is gone."""
+        replace_file(self.temporary, self.path)
+
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
+        self.assertFalse(self.temporary.exists())
+
+    def test_tries_again_while_a_reader_refuses(self):
+        """A rename refused twice is tried a third time, the pause growing from one attempt to the next."""
+        real_replace, attempts, pauses = os.replace, [], []
+
+        def refused_twice(source, target):
+            attempts.append(source)
+            if len(attempts) < 3:
+                raise PermissionError(13, "Access is denied")
+            real_replace(source, target)
+
+        with mock.patch.object(file_system.os, "replace", refused_twice), mock.patch.object(file_system.time, "sleep", pauses.append):
+            replace_file(self.temporary, self.path)
+
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(pauses, [0.05, 0.1])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
+
+    def test_raises_the_error_of_the_last_attempt(self):
+        """A reader that never lets go gets the ``PermissionError`` of the last attempt, and the file stays as it was."""
+        attempts = []
+
+        def always_refused(source, target):
+            attempts.append(source)
+            raise PermissionError(13, "Access is denied")
+
+        with mock.patch.object(file_system.os, "replace", always_refused), mock.patch.object(file_system.time, "sleep", lambda seconds: None):
+            with self.assertRaises(PermissionError):
+                replace_file(self.temporary, self.path)
+
+        self.assertEqual(len(attempts), file_system.REPLACE_ATTEMPTS)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "old")
+        self.assertTrue(self.temporary.exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to rename over an open file")
+    def test_waits_for_a_reader_of_the_file(self):
+        """A handle left open on the file, as a reader of another process leaves it, holds the rename until it closes."""
+        held = open(self.path, "rb")
+        threading.Timer(0.3, held.close).start()
+        started = time.monotonic()
+        try:
+            replace_file(self.temporary, self.path)
+        finally:
+            held.close()
+
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
+        self.assertGreaterEqual(time.monotonic() - started, 0.25)
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..
 # channels.json, because the Videos tab reads it too.
 from src.etl.goldigging import channel_topics
 from src.etl.goldigging.channel_topics import load_channel_topics
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 
 # Set up logging
@@ -594,13 +594,13 @@ def write_theme_files(output_dir: str, videos: list[dict]) -> list[dict]:
     json_file = os.path.join(output_dir, "youtube_videos.json")
     with open(json_file + ".tmp", "w") as f:
         json.dump(ordered, f, indent=2)
-    os.replace(json_file + ".tmp", json_file)
+    replace_file(json_file + ".tmp", json_file)
     logger.debug(f"Datos JSON guardados en {json_file}")
 
     # Also save as CSV for easier viewing (drop description to avoid CSV formatting issues)
     csv_file = os.path.join(output_dir, "youtube_videos.csv")
     pd.DataFrame(ordered).drop(columns=["description"], errors="ignore").to_csv(csv_file + ".tmp", index=False)
-    os.replace(csv_file + ".tmp", csv_file)
+    replace_file(csv_file + ".tmp", csv_file)
     logger.debug(f"Datos CSV guardados en {csv_file}")
     return ordered
 
@@ -721,7 +721,8 @@ def process_topic(topic: str, channels: list[str], published_after: str | None =
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path.with_name(path.name + ".tmp"), "w") as f:
             json.dump(processed_videos, f, indent=2)
-        os.replace(path.with_name(path.name + ".tmp"), path)
+        # The other shard may be composing just now, reading the previous part: on Windows the rename waits for that reader.
+        replace_file(path.with_name(path.name + ".tmp"), path)
         logger.info(f"Guardada la parte {index + 1} de {count} del tema {topic}: {len(processed_videos)} videos ({time.monotonic() - started:.0f} s)")
         compose_theme(topic, count)
         return True
@@ -811,7 +812,7 @@ def write_fetch_state(path: Path, state: dict[str, str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temporary.write_text(payload, encoding="utf-8")
-    os.replace(temporary, path)
+    replace_file(temporary, path)
 
 
 def _utc_moment(stamp: str | None) -> datetime | None:

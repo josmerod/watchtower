@@ -1418,3 +1418,24 @@ def test_two_shards_composing_at_the_same_time_leave_one_file_with_both_fresh_pa
     first, second = _group_state(tmp_path, FIRST_SHARD), _group_state(tmp_path, SECOND_SHARD)
     assert set(first) == set(second) == {"aa-dev"} and all(etl._utc_moment(when) is not None for when in (first["aa-dev"], second["aa-dev"]))  # each shard's group dated the theme
     assert not (etl.part_path("aa-dev", 0).parent / etl._COMPOSE_LOCK).exists() and not list((tmp_path / "data" / "youtube" / "aa-dev").glob("*.tmp"))
+
+
+def test_a_shard_files_its_part_while_a_reader_holds_the_previous_one(project, youtube):
+    """On Windows a rename over an open file fails, and the first composer reads the parts exactly while the second shard renames its own.
+
+    The test above meets it for an instant: the pre-push hook failed on it once (2026-12-04, ``PermissionError`` in
+    ``process_topic``) and the test passed six times in a row right after. Here a reader holds the previous part for
+    half a second of the run, and the shard still files its part.
+    """
+    path = etl.part_path("aa-dev", 1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([_video("dev-only-old")]), encoding="utf-8")
+    held = open(path, "rb")
+    threading.Timer(0.5, held.close).start()
+    try:
+        code = etl.main(["aa-dev"], state_file=SECOND_SHARD, due_only=True, shards={"aa-dev": (1, 2)})
+    finally:
+        held.close()
+
+    assert code == 0 and [video["title"] for video in _part(project, 1)] == ["dev-only one"]
+    assert not path.with_name("1.json.tmp").exists()
