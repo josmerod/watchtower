@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import time
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -259,3 +260,29 @@ def ensure_directories(directories: list[str]) -> None:
         ensure_directories(['data/games', 'logs'])
     """
     get_file_system_manager().ensure_directories(directories)
+
+
+# Windows refuses to rename over a file that a reader has open (a sharing violation); a reader holds it for milliseconds.
+REPLACE_ATTEMPTS = 20
+
+
+def replace_file(temporary: Path | str, path: Path | str) -> None:
+    """Rename ``temporary`` over ``path``, trying again while a reader of ``path`` holds it open.
+
+    ``os.replace`` is atomic where it works, so no reader sees half a file. On Windows it fails while another process
+    has ``path`` open: a dashboard reading a theme's videos, or a shard composing them while the other files its part
+    (T-357). A reader holds a file for milliseconds, so the rename is tried again, with a longer pause after each
+    failure (under ten seconds in all); the error of the last attempt is raised as it was.
+
+    Args:
+        temporary: The file just written, next to ``path``.
+        path: The file it replaces.
+    """
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))

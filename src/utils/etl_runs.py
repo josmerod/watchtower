@@ -22,7 +22,6 @@ import importlib.util
 import json
 import os
 import sys
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,6 +29,7 @@ from typing import Any
 from filelock import FileLock
 
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import replace_file
 
 # The file, under ``data/metrics/``; the lock sits next to it with this suffix.
 RUNS_FILE_NAME = "etl_runs_latest.json"
@@ -44,9 +44,6 @@ ORCHESTRATOR = "run_all_etl_orchestrator"
 LEGACY_GRACE = timedelta(days=2)
 
 LOCK_TIMEOUT_SECONDS = 60
-
-# Windows refuses to rename over a file that a reader has open (a sharing violation); a reader holds it for milliseconds.
-REPLACE_ATTEMPTS = 20
 
 
 def runs_file(project_root: Path) -> Path:
@@ -190,17 +187,5 @@ def record_run(project_root: Path, name: str, run_summary: dict[str, Any], scrip
         aggregate = {"generated_at": now.isoformat(timespec="seconds"), "runs": runs}
         temporary = path.with_name(path.name + ".tmp")
         temporary.write_text(json.dumps(aggregate, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-        _replace(temporary, path)
+        replace_file(temporary, path)
         return aggregate
-
-
-def _replace(temporary: Path, path: Path) -> None:
-    """Rename ``temporary`` over ``path``; on Windows a reader that holds the file open makes the rename fail, so it is tried again."""
-    for attempt in range(REPLACE_ATTEMPTS):
-        try:
-            os.replace(temporary, path)
-            return
-        except PermissionError:
-            if attempt == REPLACE_ATTEMPTS - 1:
-                raise
-            time.sleep(0.05 * (attempt + 1))
