@@ -1,8 +1,11 @@
+import json
 import logging
 import os
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from unittest.mock import (
     MagicMock,
+    call,
     mock_open,  # Requires Python 3.8+ for new_callable in this specific way sometimes.
     patch,
 )
@@ -15,6 +18,7 @@ from src.etl.adhd.adhd_publications_etl import (
     ESEARCH_URL,
     ADHDPublicationETL,
 )
+from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has used its retries
 from src.models.adhd import ADHDPublication  # Import the Pydantic model
 
 # Sample XML Data
@@ -558,115 +562,228 @@ def test_load_creates_output_directories(adhd_etl_instance, sample_transformed_p
     assert csv_dir.is_dir()
 
 
+# --- Tests for load method: a failed write is not a success (T-359) ---
+
+
+@pytest.mark.parametrize(
+    ("failing", "error"),
+    [
+        ("builtins.open", OSError("Disk full")),
+        ("json.dump", TypeError("Object of type set is not JSON serializable")),
+    ],
+)
+def test_load_raises_when_a_json_file_cannot_be_written(failing, error, adhd_etl_instance, sample_transformed_papers_data, tmp_path):
+    """A failed JSON write propagates out of load(), for BaseETL.run() to retry the stage; it used to be logged and swallowed."""
+    adhd_etl_instance.output_dir = str(tmp_path)
+
+    with patch(failing, side_effect=error), pytest.raises(type(error), match=str(error)):
+        adhd_etl_instance.load(sample_transformed_papers_data)
+
+
+@pytest.mark.parametrize("error", [OSError("Permission denied"), ValueError("Mismatched columns"), TypeError("Unexpected failure")])
+@patch("pandas.DataFrame.to_csv")
+def test_load_raises_when_a_csv_file_cannot_be_written(mock_to_csv, error, adhd_etl_instance, sample_transformed_papers_data, tmp_path):
+    """A failed to_csv() propagates out of load(): OSError and ValueError through its first clause, anything else through the second."""
+    adhd_etl_instance.output_dir = str(tmp_path)
+    mock_to_csv.side_effect = error
+
+    with pytest.raises(type(error), match=str(error)):
+        adhd_etl_instance.load(sample_transformed_papers_data)
+
+    mock_to_csv.assert_called_once()
+
+
 # --- Tests for run method ---
+#
+# Until T-359 the class overrode run() with a pipeline that caught every exception and only logged it: a failing run
+# returned normally, and the ETL had no row in the runs aggregate, no retries, no empty-run accounting (T-214) and no
+# circuit breaker. The override is gone, so run() is BaseETL.run(), and these tests pin its contract for this ETL.
+
+RAW_PAPER = {"pmid": "1", "title": "Raw Paper", "authors": ["Auth"], "url": "url1", "source": "PubMed"}
+TRANSFORMED_PAPER = ADHDPublication(title="Transformed Paper", authors=["Author"], source="PubMed", url="http://example.com/1")
+
+
+def _latest_summary(etl):
+    """The summary of the last run of ``etl``, where BaseETL.run() writes it: ``<output_dir>/run_summary_latest.json``."""
+    return json.loads((Path(etl.output_dir) / "run_summary_latest.json").read_text(encoding="utf-8"))
+
+
+def _runs_row(etl):
+    """The row of ``etl`` in the runs aggregate of its isolated root (``data/metrics/etl_runs_latest.json``)."""
+    aggregate = Path(etl.data_dir).parent / "metrics" / "etl_runs_latest.json"
+    return json.loads(aggregate.read_text(encoding="utf-8"))["runs"][etl.name]
+
+
+def _assert_recorded_as_failed(etl, message):
+    """A run that raised says so where production reads it: in its summary, in its row of the runs aggregate and in the breaker."""
+    summary = _latest_summary(etl)
+    assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
+    assert summary["errors_detail"][0]["message"] == message
+    assert _runs_row(etl)["success"] is False
+    assert etl.circuit_breaker.state.failure_count == 1
 
 
 @patch.object(ADHDPublicationETL, "load")
 @patch.object(ADHDPublicationETL, "transform")
 @patch.object(ADHDPublicationETL, "extract")
-def test_run_calls_extract_transform_load_in_order(m_extract, m_transform, m_load, adhd_etl_instance, caplog):
-    caplog.set_level(logging.INFO)
+def test_run_calls_extract_transform_load_in_order(m_extract, m_transform, m_load, adhd_etl_instance):
+    stages = MagicMock()
+    stages.attach_mock(m_extract, "extract")
+    stages.attach_mock(m_transform, "transform")
+    stages.attach_mock(m_load, "load")
+    m_extract.return_value = [RAW_PAPER]
+    m_transform.return_value = [TRANSFORMED_PAPER]
 
-    mock_extracted_data = [{"pmid": "1", "title": "Raw Paper", "authors": ["Auth"], "url": "url1", "source": "PubMed"}]
-    # ADHDPublication needs title, authors, source, url at minimum if other fields are None by default
-    mock_transformed_data = [ADHDPublication(title="Transformed Paper", authors=["Author"], source="PubMed", url="http://example.com/1", pmid="1")]
+    metrics = adhd_etl_instance.run()
 
-    m_extract.return_value = mock_extracted_data
-    m_transform.return_value = mock_transformed_data
+    assert stages.mock_calls == [call.extract(), call.transform([RAW_PAPER]), call.load([TRANSFORMED_PAPER])]
+    assert metrics.is_successful is True
 
-    adhd_etl_instance.run()
-
-    m_extract.assert_called_once()
-    m_transform.assert_called_once_with(mock_extracted_data)
-    m_load.assert_called_once_with(mock_transformed_data)
-
-    assert f"ETL pipeline: {adhd_etl_instance.name} completed successfully." in caplog.text
-    assert f"Starting ETL pipeline: {adhd_etl_instance.name}" in caplog.text
+    summary = _latest_summary(adhd_etl_instance)
+    assert summary["etl_name"] == adhd_etl_instance.name
+    assert (summary["success"], summary["status"]) == (True, "ok")
+    assert (summary["records_extracted"], summary["records_transformed"], summary["records_loaded"]) == (1, 1, 1)
+    assert _runs_row(adhd_etl_instance)["success"] is True
+    assert list(Path(adhd_etl_instance.checkpoint_dir).iterdir()) == []  # the run saved no checkpoint: this ETL writes none
 
 
 @patch.object(ADHDPublicationETL, "load")
 @patch.object(ADHDPublicationETL, "transform")
-@patch.object(ADHDPublicationETL, "extract", return_value=[])  # Mock extract to return empty list
-def test_run_handles_empty_extract_output(m_extract, m_transform, m_load, adhd_etl_instance, caplog):
-    caplog.set_level(logging.WARNING)
-
-    adhd_etl_instance.run()
+@patch.object(ADHDPublicationETL, "extract", return_value=[])
+def test_run_counts_an_empty_extract_as_an_empty_run(m_extract, m_transform, m_load, adhd_etl_instance):
+    metrics = adhd_etl_instance.run()  # returns: the first of three empty runs in a row is not a failure (T-214)
 
     m_extract.assert_called_once()
     m_transform.assert_not_called()
     m_load.assert_not_called()
+    assert metrics.is_successful is False
+    summary = _latest_summary(adhd_etl_instance)
+    assert (summary["status"], summary["empty_streak"], summary["success"], summary["error_count"]) == ("empty", 1, False, 0)
 
-    assert "Extraction yielded no data. Skipping transform and load." in caplog.text
+    adhd_etl_instance.run()
+    assert _latest_summary(adhd_etl_instance)["empty_streak"] == 2
+    with pytest.raises(ETLError, match="loaded no records for 3 runs in a row"):
+        adhd_etl_instance.run()
+    m_transform.assert_not_called()
+    m_load.assert_not_called()
+
+
+@patch("requests.get", side_effect=requests.exceptions.ConnectionError("PubMed unreachable"))
+def test_run_counts_a_failed_pubmed_request_as_an_empty_run(mock_get, adhd_etl_instance):
+    """extract() returns [] on a request error; through the base that is an empty run (T-214), no longer a silent success."""
+    assert adhd_etl_instance.run().is_successful is False
+
+    mock_get.assert_called_once()
+    summary = _latest_summary(adhd_etl_instance)
+    assert (summary["status"], summary["empty_streak"], summary["records_extracted"]) == ("empty", 1, 0)
 
 
 @patch.object(ADHDPublicationETL, "load")
-@patch.object(ADHDPublicationETL, "transform", return_value=[])  # Mock transform to return empty list
+@patch.object(ADHDPublicationETL, "transform", return_value=[])
 @patch.object(ADHDPublicationETL, "extract")
-def test_run_handles_empty_transform_output(m_extract, m_transform, m_load, adhd_etl_instance, caplog):
-    caplog.set_level(logging.WARNING)
-
-    # Need extract to return non-empty, so transform is called
-    mock_extracted_data = [{"pmid": "1", "title": "Raw Paper", "authors": ["Auth"], "url": "url1", "source": "PubMed"}]
-    m_extract.return_value = mock_extracted_data
+def test_run_counts_an_empty_transform_as_an_empty_run(m_extract, m_transform, m_load, adhd_etl_instance):
+    m_extract.return_value = [RAW_PAPER]
 
     adhd_etl_instance.run()
 
     m_extract.assert_called_once()
-    m_transform.assert_called_once_with(mock_extracted_data)
+    m_transform.assert_called_once_with([RAW_PAPER])
     m_load.assert_not_called()
-
-    assert "Transformation yielded no data. Skipping load." in caplog.text
+    summary = _latest_summary(adhd_etl_instance)
+    assert (summary["status"], summary["empty_streak"], summary["records_loaded"]) == ("empty", 1, 0)
 
 
 @patch.object(ADHDPublicationETL, "load")
 @patch.object(ADHDPublicationETL, "transform")
-@patch.object(ADHDPublicationETL, "extract", side_effect=Exception("Big Extractor Boom"))  # Mock extract to raise exception
-def test_run_handles_general_exception_during_extract(m_extract, m_transform, m_load, adhd_etl_instance, caplog):
-    caplog.set_level(logging.ERROR)
+@patch.object(ADHDPublicationETL, "extract", side_effect=Exception("Big Extractor Boom"))
+def test_run_fails_when_extract_raises(m_extract, m_transform, m_load, adhd_etl_instance):
+    adhd_etl_instance.max_retries = 0  # one attempt, so there is no pause before a retry
 
-    adhd_etl_instance.run()
+    with pytest.raises(ETLError, match="Big Extractor Boom"):
+        adhd_etl_instance.run()
 
     m_extract.assert_called_once()
     m_transform.assert_not_called()
     m_load.assert_not_called()
-
-    assert f"Error during ETL pipeline: {adhd_etl_instance.name}: Big Extractor Boom" in caplog.text
+    _assert_recorded_as_failed(adhd_etl_instance, "Big Extractor Boom")
 
 
 @patch.object(ADHDPublicationETL, "load")
-@patch.object(ADHDPublicationETL, "transform", side_effect=Exception("Transform Failure"))  # Mock transform to raise exception
+@patch.object(ADHDPublicationETL, "transform", side_effect=Exception("Transform Failure"))
 @patch.object(ADHDPublicationETL, "extract")
-def test_run_handles_general_exception_during_transform(m_extract, m_transform, m_load, adhd_etl_instance, caplog):
-    caplog.set_level(logging.ERROR)
+def test_run_fails_when_transform_raises(m_extract, m_transform, m_load, adhd_etl_instance):
+    adhd_etl_instance.max_retries = 0
+    m_extract.return_value = [RAW_PAPER]
 
-    mock_extracted_data = [{"pmid": "1", "title": "Raw Paper", "authors": ["Auth"], "url": "url1", "source": "PubMed"}]
-    m_extract.return_value = mock_extracted_data  # Extract succeeds
-
-    adhd_etl_instance.run()
+    with pytest.raises(ETLError, match="Transform Failure"):
+        adhd_etl_instance.run()
 
     m_extract.assert_called_once()
-    m_transform.assert_called_once_with(mock_extracted_data)
+    m_transform.assert_called_once_with([RAW_PAPER])
     m_load.assert_not_called()
+    _assert_recorded_as_failed(adhd_etl_instance, "Transform Failure")
 
-    assert f"Error during ETL pipeline: {adhd_etl_instance.name}: Transform Failure" in caplog.text
 
-
-@patch.object(ADHDPublicationETL, "load", side_effect=Exception("Load Exploded"))  # Mock load to raise exception
+@patch.object(ADHDPublicationETL, "load", side_effect=Exception("Load Exploded"))
 @patch.object(ADHDPublicationETL, "transform")
 @patch.object(ADHDPublicationETL, "extract")
-def test_run_handles_general_exception_during_load(m_extract, m_transform, m_load, adhd_etl_instance, caplog):
-    caplog.set_level(logging.ERROR)
+def test_run_fails_when_load_raises(m_extract, m_transform, m_load, adhd_etl_instance):
+    adhd_etl_instance.max_retries = 0
+    m_extract.return_value = [RAW_PAPER]
+    m_transform.return_value = [TRANSFORMED_PAPER]
 
-    mock_extracted_data = [{"pmid": "1", "title": "Raw Paper", "authors": ["Auth"], "url": "url1", "source": "PubMed"}]
-    mock_transformed_data = [ADHDPublication(title="Transformed Paper", authors=["Author"], source="PubMed", url="http://example.com/1", pmid="1")]
-
-    m_extract.return_value = mock_extracted_data
-    m_transform.return_value = mock_transformed_data  # Transform succeeds
-
-    adhd_etl_instance.run()
+    with pytest.raises(ETLError, match="Load Exploded"):
+        adhd_etl_instance.run()
 
     m_extract.assert_called_once()
-    m_transform.assert_called_once_with(mock_extracted_data)
-    m_load.assert_called_once_with(mock_transformed_data)
+    m_transform.assert_called_once_with([RAW_PAPER])
+    m_load.assert_called_once_with([TRANSFORMED_PAPER])
+    _assert_recorded_as_failed(adhd_etl_instance, "Load Exploded")
 
-    assert f"Error during ETL pipeline: {adhd_etl_instance.name}: Load Exploded" in caplog.text
+
+@patch("time.sleep")
+@patch.object(ADHDPublicationETL, "load", side_effect=[OSError("Disk full"), None])
+@patch.object(ADHDPublicationETL, "transform")
+@patch.object(ADHDPublicationETL, "extract")
+def test_run_retries_a_failing_stage_and_succeeds_when_the_retry_works(m_extract, m_transform, m_load, mock_sleep, adhd_etl_instance):
+    """One retry: the stage runs twice, with the production pause between the attempts (patched, so nobody waits)."""
+    adhd_etl_instance.max_retries = 1
+    m_extract.return_value = [RAW_PAPER]
+    m_transform.return_value = [TRANSFORMED_PAPER]
+
+    assert adhd_etl_instance.run().is_successful is True
+
+    assert m_load.call_count == 2
+    mock_sleep.assert_called_once_with(5)
+    assert _latest_summary(adhd_etl_instance)["success"] is True
+
+
+@patch("time.sleep")
+@patch.object(ADHDPublicationETL, "load", side_effect=OSError("Disk full"))
+@patch.object(ADHDPublicationETL, "transform")
+@patch.object(ADHDPublicationETL, "extract")
+def test_run_fails_when_the_stage_keeps_failing_after_its_retries(m_extract, m_transform, m_load, mock_sleep, adhd_etl_instance):
+    adhd_etl_instance.max_retries = 1
+    m_extract.return_value = [RAW_PAPER]
+    m_transform.return_value = [TRANSFORMED_PAPER]
+
+    with pytest.raises(ETLError, match="Disk full"):
+        adhd_etl_instance.run()
+
+    assert m_load.call_count == 2  # the attempt and its one retry
+    mock_sleep.assert_called_once_with(5)
+    _assert_recorded_as_failed(adhd_etl_instance, "Disk full")
+
+
+@patch.object(ADHDPublicationETL, "transform")
+@patch.object(ADHDPublicationETL, "extract")
+def test_run_fails_when_a_write_fails(m_extract, m_transform, adhd_etl_instance):
+    """The defect one level down: load() logged a failed write and returned, and the run passed as a success."""
+    adhd_etl_instance.max_retries = 0
+    m_extract.return_value = [RAW_PAPER]
+    m_transform.return_value = [TRANSFORMED_PAPER]
+
+    with patch("builtins.open", side_effect=OSError("Disk full")), pytest.raises(ETLError, match="Disk full"):
+        adhd_etl_instance.run()
+
+    _assert_recorded_as_failed(adhd_etl_instance, "Disk full")
