@@ -1,0 +1,157 @@
+"""TechCrunch: a run that reads nothing ends with an error and keeps the previous file (the rule of T-362 and T-363).
+
+The six category feeds are combined into one output, so a failed request of ONE feed is logged as before and the others
+are saved. Until now a run in which every feed failed, or gave no entry, saved nothing and exited 0: the cycle said
+``SUCCESS``, and nothing said the source was dead until its file was a day old.
+
+No test reaches the network: ``requests.get`` is replaced at the module's namespace. No test reads or writes a real
+``data/``: the project root is ``tmp_path``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+import pytest
+import requests
+
+from src.etl.news import news_get_techcrunch as etl
+
+PUBLISHED = "2026-08-28T06:15:13-04:00"
+NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+  <title>TechCrunch</title>
+</channel>
+</rss>
+"""
+PREVIOUS = b'[{"title": "yesterday"}]'
+
+
+def _feed(source: str) -> bytes:
+    """One of the six feeds, with one entry named after it."""
+    link = f"https://techcrunch.com/2026/08/28/{source.replace('_', '-')}/"
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+  <title>TechCrunch {source}</title>
+  <item>
+    <title>{source} story</title>
+    <link>{link}</link>
+    <guid isPermaLink="false">{link}?post=1</guid>
+    <pubDate>Fri, 28 Aug 2026 06:15:13 -0400</pubDate>
+    <description>A plain summary.</description>
+  </item>
+</channel>
+</rss>
+""".encode()
+
+
+ONE_ENTRY_EACH = {url: _feed(source) for source, url in etl.RSS_FEEDS.items()}
+FEEDS = list(etl.RSS_FEEDS)
+
+
+class _Response:
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, **answers) -> list[str]:
+    """Make ``requests.get`` answer every feed with its own entry, except the addresses in ``answers`` (feed bytes or an error to raise).
+
+    Returns the addresses asked, in order.
+    """
+    asked: list[str] = []
+
+    def get(url: str, **kwargs) -> _Response:
+        asked.append(url)
+        answer = answers.get(url, ONE_ENTRY_EACH[url])
+        if isinstance(answer, Exception):
+            raise answer
+        return _Response(answer)
+
+    monkeypatch.setattr(etl.requests, "get", get)
+    return asked
+
+
+@pytest.fixture
+def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def previous(root: Path) -> Path:
+    """The file of the last good run, under the project root the tests use."""
+    path = root / "data" / "news" / "techcrunch_latest.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(PREVIOUS)
+    return path
+
+
+def _kept(previous: Path) -> None:
+    """The previous file is as it was, and no dated copy of the failed run was written next to it."""
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == [previous.name]
+
+
+def _saved(root: Path) -> list[dict]:
+    return json.loads((root / "data" / "news" / "techcrunch_latest.json").read_text(encoding="utf-8"))
+
+
+def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: Path) -> None:
+    """Every feed refuses the connection: nothing was read, so the run ends with an error."""
+    asked = _serve(monkeypatch, **{url: requests.ConnectionError("network down") for url in etl.RSS_FEEDS.values()})
+    caplog.set_level(logging.ERROR, logger="TechCrunchETL")
+
+    with pytest.raises(RuntimeError, match="TechCrunch ETL read nothing"):
+        etl.main()
+
+    assert asked == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed once: one failure never reaches with_retry, as before
+    assert caplog.text.count("Could not fetch or parse feed from") == len(FEEDS)  # said for each feed, as before
+    _kept(previous)
+
+
+def test_a_feed_without_entries_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, previous: Path) -> None:
+    asked = _serve(monkeypatch, **dict.fromkeys(etl.RSS_FEEDS.values(), NO_ENTRIES))
+
+    with pytest.raises(RuntimeError, match="TechCrunch ETL read nothing"):
+        etl.main()
+
+    assert asked == [etl.RSS_FEEDS[source] for source in FEEDS]
+    _kept(previous)
+
+
+def test_a_feed_with_one_entry_is_saved_as_before(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One entry per feed: the output holds the six, each under its own feed."""
+    asked = _serve(monkeypatch)
+
+    etl.main()
+
+    assert asked == [etl.RSS_FEEDS[source] for source in FEEDS]
+    saved = _saved(root)
+    assert [(item["title"], item["source"], item["published"]) for item in saved] == [(f"{source} story", source, PUBLISHED) for source in FEEDS]
+    first = saved[0]
+    assert first["link"] == "https://techcrunch.com/2026/08/28/techcrunch-main/" and first["source_category"] == "general"
+    assert first["summary"] == "A plain summary." and first["platform"] == "techcrunch" and saved[-1]["source_category"] == "ai"
+    dated = list((root / "data" / "news").glob("techcrunch_2*.json"))
+    assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
+    assert (root / "data" / "news" / "techcrunch_latest.csv").is_file()
+
+
+def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Five feeds read, one down: a run that reads something is saved and ends well, as before."""
+    dead = etl.RSS_FEEDS["techcrunch_ai"]
+    asked = _serve(monkeypatch, **{dead: requests.ConnectionError("network down")})
+    caplog.set_level(logging.ERROR, logger="TechCrunchETL")
+
+    etl.main()
+
+    assert asked == [etl.RSS_FEEDS[source] for source in FEEDS]
+    assert "Could not fetch or parse feed from techcrunch_ai: network down" in caplog.text
+    assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "techcrunch_ai"]
