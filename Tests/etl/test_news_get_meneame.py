@@ -522,3 +522,15 @@ def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the
     for feed in FEEDS:
         (article,) = json.loads((root / "data" / "meneame" / f"meneame_{feed}_latest.json").read_text(encoding="utf-8"))
         assert article["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00", feed
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial: every feed was, and the run read nothing."""
+    _serve(monkeypatch, _Answer(_rss(_item("Just a moment of quiet among the headlines", "https://www.example.com/a/quiet-moment"), _item("A story", "https://www.example.com/a/story"))))
+
+    etl.main()
+
+    assert {record[0] for records in saved(root).values() for record in records} == {"Just a moment of quiet among the headlines", "A story"}
+    assert sleeps == []  # nothing to try again: every feed was read at the first attempt

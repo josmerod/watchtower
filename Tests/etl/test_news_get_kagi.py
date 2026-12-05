@@ -664,3 +664,15 @@ def test_a_csv_copy_that_cannot_be_written_because_pandas_is_missing_ends_the_ru
     files = _files(folder)
     assert files["kagi_business/kagi_business.json"] != PREVIOUS  # the JSON of that category is saved
     assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # and nothing else is written
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial: every feed was, and the run read nothing."""
+    _serve(monkeypatch, _Answer(_rss(_item("Just a moment of quiet among the headlines", "https://www.example.com/a/quiet-moment"), _item("A story", "https://www.example.com/a/story"))))
+
+    etl.main()
+
+    assert {record[0] for records in saved(root).values() for record in records} == {"Just a moment of quiet among the headlines", "A story"}
+    assert sleeps == PAUSES_AROUND * len(URLS)  # the pause after each feed, and nothing to try again

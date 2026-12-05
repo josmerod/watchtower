@@ -328,3 +328,12 @@ def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the
 
     saved = json.loads((root / "data" / "kdnuggets" / "kdnuggets.json").read_text(encoding="utf-8"))
     assert [article["metadata"]["processed_at"] for article in saved] == ["2026-12-05T12:00:00+00:00"] * len(GOLDEN)
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial."""
+    _serve(monkeypatch, _Answer(_rss(_story("Just a moment of quiet among the headlines", identifier="kdn-1"), _story("A story", identifier="kdn-2"))))
+
+    assert [record[:3] for record in records()] == [["Just a moment of quiet among the headlines", LINK, PUBLISHED], ["A story", LINK, PUBLISHED]]

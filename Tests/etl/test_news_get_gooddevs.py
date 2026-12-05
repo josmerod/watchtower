@@ -961,3 +961,15 @@ def test_the_cause_of_a_run_that_read_nothing_names_the_number_of_feeds_asked(mo
         etl.main()
 
     assert str(caught.value).endswith("; nothing was saved and the previous files are kept")
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial: every feed was, and the run read nothing."""
+    _serve(monkeypatch, _Answer(_rss(_item("Just a moment of quiet among the headlines", LINK), _item("A story", f"{LINK}/again"))))
+
+    etl.main()
+
+    assert {record[0] for record in saved(root)} == {"Just a moment of quiet among the headlines", "A story"}
+    assert sleeps == []  # nothing to try again: every feed was read at the first attempt

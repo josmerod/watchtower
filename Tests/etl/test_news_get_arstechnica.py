@@ -320,3 +320,12 @@ def test_a_request_no_attempt_can_mend_is_asked_once_and_ends_the_run(monkeypatc
     assert f"after 1 attempt: {error.__name__}" in caplog.text
     _assert_no_address(caplog.records)
     _assert_kept(folder)
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial."""
+    _serve(monkeypatch, _Answer(_rss(_story("Just a moment of quiet among the headlines"), _story("A story", f"{LINK}/again"))))
+
+    assert [record[:2] for record in records()] == [["Just a moment of quiet among the headlines", LINK], ["A story", f"{LINK}/again"]]

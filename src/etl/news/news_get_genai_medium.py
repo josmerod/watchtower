@@ -21,30 +21,18 @@ import re
 import time
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
 import feedparser
-import feedparser.http
 import requests
 
 # Add the project root to the path to ensure imports work correctly
+from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
 # Initialize logger for this module
 logger = get_logger("MediumGenAIETL")
-
-# The request as feedparser makes it: the user agent and the headers it sent while it fetched the feed itself, so
-# that the answer does not change (``Accept`` is its own).
-HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
-REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
-# Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.
-TRANSIENT_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
-# Cloudflare's interstitial. A plain client never passes it, so such an answer is never tried again.
-CHALLENGE_HEADER = "cf-mitigated"
-CHALLENGE_VALUE = "challenge"
-CHALLENGE_TITLE = "<title>Just a moment"
 
 RSS_URLS: list[str] = [
     "https://medium.com/feed/tag/generative-ai",
@@ -64,39 +52,6 @@ RSS_URLS: list[str] = [
 
 class MediumGenaiFeedUnavailable(RuntimeError):
     """The feed could not be read. The message names the host and the cause: never the address."""
-
-
-def _host(url: str) -> str:
-    """The name of the server of ``url``: what a failed request names, never the address."""
-    return urlsplit(url).hostname or "?"
-
-
-def _refusal(response: requests.Response) -> tuple[str, bool] | None:
-    """Why an answer is not the feed asked for, and whether another attempt may get it; ``None`` when it may be the feed.
-
-    The retry policy of the family: a 429 and a 5xx are tried again; any other 4xx is not, nor is a challenge.
-    """
-    status = response.status_code
-    head = response.content[:4000].decode("utf-8", errors="replace")
-    if response.headers.get(CHALLENGE_HEADER, "").lower() == CHALLENGE_VALUE or CHALLENGE_TITLE in head:
-        return f"HTTP {status}, Cloudflare challenge", False
-    if status == 429:
-        return "HTTP 429, rate limited", True
-    if status >= 500:
-        return f"HTTP {status}", True
-    if status >= 400:
-        return f"HTTP {status}", False
-    return None
-
-
-def _parse(response: requests.Response) -> feedparser.FeedParserDict:
-    """The document of ``response`` as a feed, with what feedparser keeps when it makes the request itself.
-
-    The headers of the answer settle the character set, and where the document came from completes a relative link.
-    Given the bytes alone, feedparser leaves a relative link as it is and may read the document in another encoding.
-    """
-    headers = {name.lower(): value for name, value in response.headers.items()}
-    return feedparser.parse(response.content, response_headers=headers | {"content-location": urljoin(response.url, headers.get("content-location", ""))})
 
 
 def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> feedparser.FeedParserDict:
@@ -124,10 +79,10 @@ def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> fee
         except requests.RequestException as exc:
             cause, again = type(exc).__name__, False
         else:
-            refusal = _refusal(response)
-            if refusal is None:
-                return _parse(response)
-            cause, again = refusal
+            verdict = refusal(response)
+            if verdict is None:
+                return parse(response)
+            cause, again = verdict
         if not again or attempt == max_retries:
             break
         logger.warning(f"Attempt {attempt}/{max_retries} failed for {label}: {cause}; trying again in {retry_delay} seconds")
@@ -139,7 +94,7 @@ def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> fee
 
 def _label(url: str) -> str:
     """What names a Medium feed in the log: its host and its tag, never the address."""
-    return f"{_host(url)}, tag {url.rsplit('/', 1)[-1]}"
+    return f"{host(url)}, tag {url.rsplit('/', 1)[-1]}"
 
 
 def get_medium_genai_data(max_retries: int = 3, retry_delay: int = 5) -> list[dict[str, Any]]:

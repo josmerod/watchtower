@@ -324,3 +324,35 @@ def test_a_date_that_takes_the_iso_branch_and_cannot_be_read_there_stays_raw(roo
     (entry,) = [item for item in _saved(root) if item["source"] == "techcrunch_main"]
     assert entry["published"] == malformed
     assert f"Could not parse publication date '{malformed}' for entry 'malformed' from techcrunch_main" in caplog.text
+
+
+SHAPES = [  # (the pubDate on the wire, the "published" it gives)
+    ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # a numeric offset: kept
+    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00+00:00"),  # a named zone: kept, as the offset it names
+    ("Sat, 05 Dec 2026 10:00:00 UT", "2026-12-05T10:00:00+00:00"),  # a zone strptime does not know: UTC all the same
+    ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
+    ("Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 XX"),  # a zone nobody reads: the raw value
+    ("1796464800", "2026-12-05T10:00:00+00:00"),  # a Unix time: the instant it names, in UTC
+]
+
+
+@pytest.mark.parametrize("pubdate, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "ISO", "unknown zone", "Unix time"])
+def test_a_date_gives_its_stamp_with_its_zone(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pubdate: str, stamp: str) -> None:
+    """The shapes of ``pubDate`` and the ``published`` each gives: the ones of VentureBeat, because both read a date through the one
+    function of the family now (T-392).
+
+    A date that names UTC (``GMT``, ``UT``) leaves with the ``+00:00`` it means. Here ``GMT`` came out without its zone and
+    ``UT`` stayed raw with a warning per entry. Every reader takes a stamp without a zone as UTC, so no entry moved: only
+    the text says the zone now, in the file and in the CSV export of the News tab.
+
+    A Unix time was read with the clock of the machine and written without its zone: one hour off once every reader took
+    the stamp as UTC, on a machine that is not on UTC.
+    """
+    _serve(monkeypatch, **{etl.RSS_FEEDS["techcrunch_main"]: _dated_feed(("dated", pubdate))})
+    caplog.set_level(logging.WARNING, logger="TechCrunchETL")
+
+    etl.main()
+
+    (entry,) = [item for item in _saved(root) if item["source"] == "techcrunch_main"]
+    assert entry["published"] == stamp
+    assert ("Could not parse publication date" in caplog.text) == (stamp == pubdate)  # said for the raw date alone

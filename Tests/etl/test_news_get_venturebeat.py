@@ -367,17 +367,21 @@ SHAPES = [  # (the pubDate on the wire, the "published" it gives)
     ("Sat, 05 Dec 2026 10:00:00 UT", "2026-12-05T10:00:00+00:00"),  # a zone strptime does not know: UTC all the same
     ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
     ("Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 XX"),  # a zone nobody reads: the raw value
+    ("1796464800", "2026-12-05T10:00:00+00:00"),  # a Unix time: the instant it names, in UTC
 ]
 
 
-@pytest.mark.parametrize("pubdate, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "ISO", "unknown zone"])
+@pytest.mark.parametrize("pubdate, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "ISO", "unknown zone", "Unix time"])
 def test_a_date_gives_its_stamp_with_its_zone(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pubdate: str, stamp: str) -> None:
-    """The five shapes of ``pubDate`` and the ``published`` each gives (T-381, T-390).
+    """The shapes of ``pubDate`` and the ``published`` each gives (T-381, T-390), through the one date function of the family (T-392).
 
     The feeds date most of their entries ``GMT``. A date that names UTC (``GMT``, ``UT``) leaves with the ``+00:00`` it
     means: ``strptime`` read ``GMT`` through ``%Z``, which drops the zone, and did not know ``UT``, which stayed raw with
     a warning per entry. Every reader takes a stamp without a zone as UTC, so no entry moved: only the text says the zone
     now, in the file and in the CSV export of the News tab, which writes the value in its date column.
+
+    A Unix time was read with the clock of the machine and written without its zone: one hour off once every reader took
+    the stamp as UTC, on a machine that is not on UTC.
 
     A date that stays raw is the one ``strptime`` cannot read, and it is warned about.
     """
