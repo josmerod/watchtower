@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import sys
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1352,6 +1353,31 @@ def test_a_deal_among_pages_that_state_none_still_makes_the_run(monkeypatch: pyt
 
     assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES, FC_POINTS]
     assert [record["title"] for record in _records(root, keys.OUTPUT_NAME)] == ["Syberia 2"]
+
+
+def test_a_page_that_states_what_the_shape_refuses_fails_the_run_with_the_field_and_nothing_else(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shape every key-shop source writes refuses the record: a failed run whose line says the field and what it asks (T-394).
+
+    The page states a currency the shape does not take. The run used to fail the same way, printing pydantic's
+    message twice (in the line and in its traceback): several lines, the refused value repeated, and the address
+    of its documentation.
+    """
+    site = keys_site()
+    site.pages[SYBERIA] = site.pages[SYBERIA].replace('itemprop="priceCurrency" content="EUR"', 'itemprop="priceCurrency" content="Euros"')
+    previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        keys.main()
+
+    assert excinfo.value.code == 1
+    assert _error_lines(caplog) == ["Key shop deals ETL failed: ValueError: currency: not an ISO 4217 currency code: Euros"]
+    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]
+    printed = failed.getMessage() + "".join(traceback.format_exception(*failed.exc_info))  # the line and what its traceback prints
+    assert "validation error" not in printed and "http" not in printed  # nothing of pydantic's framing, in either
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
 # --- The wiring: the cycle runs each script, the API lists each file, the freshness watcher dates its items ---

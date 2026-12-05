@@ -214,6 +214,7 @@ def test_a_label_that_disagrees_by_more_than_a_point_is_logged_and_the_two_price
 
 
 def test_a_product_without_a_link_or_a_price_is_left_out_with_a_line(caplog: pytest.LogCaptureFixture) -> None:
+    """One line each that names the product and what the shape refused in it (T-394): not pydantic's message, which runs over several lines, repeats the refused value and ends with the address of its documentation."""
     product = json.loads(fixture("fanatical_products.json"))[0]
 
     with caplog.at_level(logging.WARNING):
@@ -221,7 +222,11 @@ def test_a_product_without_a_link_or_a_price_is_left_out_with_a_line(caplog: pyt
         without_name = fanatical.build_record({**product, "name": None})
 
     assert without_link is None and without_name is None
-    assert "Football Manager 2023 is not recorded" in caplog.text and "football-manager-2023 is not recorded" in caplog.text
+    assert [record.getMessage() for record in caplog.records if "is not recorded" in record.getMessage()] == [
+        "Fanatical: Football Manager 2023 is not recorded: url: Input should be a valid string",
+        "Fanatical: football-manager-2023 is not recorded: title: String should have at least 1 character",
+    ]
+    assert all("\n" not in record.getMessage() and "http" not in record.getMessage() for record in caplog.records)
 
 
 # --- The run and its exit code ---
@@ -468,6 +473,7 @@ def test_itad_a_cut_that_disagrees_by_more_than_a_point_is_logged_and_the_two_pr
 
 
 def test_itad_a_deal_without_a_link_or_a_name_is_left_out_with_a_line(caplog: pytest.LogCaptureFixture) -> None:
+    """As for Fanatical (T-394): one line each, the field and what it asks, and nothing of pydantic's framing."""
     item = listed(0)
 
     with caplog.at_level(logging.WARNING):
@@ -475,7 +481,11 @@ def test_itad_a_deal_without_a_link_or_a_name_is_left_out_with_a_line(caplog: py
         without_name = itad.build_record({**item, "title": None})
 
     assert without_link is None and without_name is None
-    assert "IsThereAnyDeal: Terraria is not recorded" in caplog.text and "IsThereAnyDeal: 018d937e-e9ce-718b-9715-0000000000a1 is not recorded" in caplog.text
+    assert [record.getMessage() for record in caplog.records if "is not recorded" in record.getMessage()] == [
+        "IsThereAnyDeal: Terraria is not recorded: url: Input should be a valid string",
+        f"IsThereAnyDeal: {item['id']} is not recorded: title: String should have at least 1 character",
+    ]
+    assert all("\n" not in record.getMessage() and "http" not in record.getMessage() for record in caplog.records)
 
 
 def test_itad_the_link_is_kept_as_the_api_gives_it() -> None:
@@ -618,12 +628,25 @@ def test_instant_gaming_writes_the_same_shape_as_fanatical_and_itad() -> None:
     assert (itad_record["shop"], itad_record["deal_type"], itad_record["region_scope"]) == ("Steam", "best_price", "unknown")
 
 
-def test_a_record_that_is_no_deal_is_refused_by_the_shape() -> None:
-    deal = instant_gaming.build_record(common.parse_ig_tiles(fixture("instant_gaming_daily_deals.html"))[0], common.parse_ig_product(fixture("instant_gaming_daily_deal_product.html")))
+def test_a_record_that_is_no_deal_is_refused_by_the_shape_in_one_line() -> None:
+    """The refusal is a ValueError of one line: the field and what it asks (T-394).
 
-    with pytest.raises(ValueError, match="not a deal"):
-        common.key_shop_record(**{**deal, "sale_price": deal["base_price"]})
-    with pytest.raises(ValueError, match="not an ISO 4217"):
-        common.key_shop_record(**{**deal, "currency": "euros"})
-    with pytest.raises(ValueError, match="at least 1 character"):
-        common.key_shop_record(**{**deal, "title": ""})
+    Pydantic's message is left out of it: the count of errors, every refused value repeated after ``input_value=``,
+    and the address of its documentation. What a validator of the model says stays: it is the reason.
+    """
+    deal = instant_gaming.build_record(common.parse_ig_tiles(fixture("instant_gaming_daily_deals.html"))[0], common.parse_ig_product(fixture("instant_gaming_daily_deal_product.html")))
+    refused: dict[str, str] = {}
+
+    for field, value in (("sale_price", deal["base_price"]), ("currency", "euros"), ("title", "")):
+        with pytest.raises(ValueError) as excinfo:
+            common.key_shop_record(**{**deal, field: value})
+        assert type(excinfo.value) is ValueError  # what the sources catch, never pydantic's own class
+        assert excinfo.value.__cause__ is None and excinfo.value.__suppress_context__  # a traceback of it would print pydantic's message
+        refused[field] = str(excinfo.value)
+
+    assert refused == {
+        "sale_price": f"not a deal: {deal['base_price']} is not below the base price {deal['base_price']}",
+        "currency": "currency: not an ISO 4217 currency code: euros",
+        "title": "title: String should have at least 1 character",
+    }
+    assert all("\n" not in line and "http" not in line and "validation error" not in line for line in refused.values())

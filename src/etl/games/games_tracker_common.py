@@ -25,6 +25,7 @@ from typing import Any
 
 import pandas as pd
 import requests
+from pydantic import ValidationError
 
 from src.models.price_tracker import KeyShopDeal
 from src.utils.file_system import ensure_directories, get_project_root
@@ -202,8 +203,20 @@ def key_shop_record(**fields: Any) -> dict[str, Any]:
 
     The key-shop sources build their records through this, so their files hold the same keys with the same
     types and the Key Shops subtab reads them as one table.
+
+    The ValueError says in one line which field is wrong and what it asks ("url: Input should be a valid string").
+    Pydantic's framing is left out of it: the count of errors, every refused value repeated after ``input_value=``,
+    and the address of its documentation. The sources log this message (T-394).
     """
-    return KeyShopDeal.model_validate(fields).model_dump()
+    try:
+        return KeyShopDeal.model_validate(fields).model_dump()
+    except ValidationError as exc:
+        said = []
+        for error in exc.errors(include_url=False, include_context=False, include_input=False):
+            field = ".".join(str(part) for part in error["loc"])  # empty when the model as a whole is refused
+            what = error["msg"].removeprefix("Value error, ")  # pydantic's prefix on what a validator raised
+            said.append(f"{field}: {what}" if field else what)
+        raise ValueError("; ".join(said)) from None  # not from the ValidationError: a traceback of it prints its message
 
 
 def save_frame(frame: pd.DataFrame, name: str) -> bool:
