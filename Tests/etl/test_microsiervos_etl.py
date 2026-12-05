@@ -1,0 +1,128 @@
+"""Microsiervos ETL: a failed request fails the run; an empty answer is still an empty run.
+
+A request that failed was logged and replaced by an empty list, so the base class counted the run as empty (T-214): the cycle said ``SUCCESS`` for two more cycles and only the third in a row failed. The error of the request reaches the class now, which tries ``extract`` four times, records the failure in the circuit breaker and raises ``ETLError`` in that same cycle. A feed that answers with no post is an empty run as before: that is the rule of T-214 and it is right.
+
+No test touches the network: the session the ETL asks is faked. None reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
+"""
+
+import json
+import logging
+
+import pytest
+import requests
+
+from src.etl.base import ETLError
+from src.etl.news import microsiervos_etl
+from src.etl.news.microsiervos_etl import MicrosiervosETL, RSS_URL
+
+LATEST = "microsiervos_latest.json"
+PREVIOUS = b'[{"title": "the post of yesterday"}]'
+
+
+def _feed(*items: str) -> bytes:
+    """A well-formed RSS 2.0 feed holding ``items``; no item gives a feed without posts."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>A feed for the tests</title><link>https://example.com</link><description>Not read</description>'
+        f"{''.join(items)}</channel></rss>"
+    ).encode()
+
+
+ONE_POST = "<item><title>One post</title><link>https://example.com/one</link><guid>https://example.com/one</guid><pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><description><p>A summary</p></description></item>"
+
+
+class _Response:
+    """The parts of a ``requests`` response the ETL reads."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+class _Session:
+    """Answers every request alike, or raises; counts the requests."""
+
+    def __init__(self, answer: bytes | Exception) -> None:
+        self.answer = answer
+        self.requests = 0
+        self.closed = False
+
+    def get(self, url: str, timeout: int) -> _Response:
+        assert url == RSS_URL and timeout == 30
+        self.requests += 1
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return _Response(self.answer)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _etl(monkeypatch: pytest.MonkeyPatch, answer: bytes | Exception) -> tuple[MicrosiervosETL, _Session]:
+    """An instance on the isolated root that asks ``answer`` through a faked session, with no pause between the retries of the class."""
+    etl = MicrosiervosETL()
+    etl.retry_delay = 0  # the class waits 5, 10 and 20 s between its attempts in production; nothing here
+    monkeypatch.setattr(etl.proxy_manager, "proxies", [])  # so http_session hands out the session it keeps
+    session = _Session(answer)
+    etl._http_session = session
+    return etl, session
+
+
+def _summary(etl: MicrosiervosETL) -> dict:
+    """The summary of the last run, where the base class writes it."""
+    return json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+
+
+def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    etl, session = _etl(monkeypatch, requests.exceptions.ConnectionError("Name or service not known"))
+    previous = etl.output_dir / LATEST
+    previous.write_bytes(PREVIOUS)
+    caplog.set_level(logging.ERROR, logger=microsiervos_etl.logger.name)
+
+    with pytest.raises(ETLError, match="Name or service not known"):
+        etl.run()
+
+    assert session.requests == 4  # extract is tried 1 + max_retries (3) times by the class; the module retries nothing of its own
+    assert caplog.text.count("Failed to fetch feed: Name or service not known") == 4  # the cause stays in the log, once per attempt
+    summary = _summary(etl)
+    assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in etl.output_dir.glob("microsiervos_2*.json")] == []  # no dated copy of a failure
+    assert etl.circuit_breaker.state.failure_count == 1
+    assert session.closed is True
+
+
+def test_a_feed_without_posts_is_an_empty_run_not_a_failure(monkeypatch: pytest.MonkeyPatch):
+    etl, session = _etl(monkeypatch, _feed())
+
+    metrics = etl.run()  # returns: the first of three empty runs in a row is not a failure (T-214)
+
+    assert session.requests == 1  # the feed answered: nothing to retry
+    assert metrics.is_successful is False
+    summary = _summary(etl)
+    assert (summary["status"], summary["empty_streak"], summary["success"], summary["error_count"]) == ("empty", 1, False, 0)
+    assert etl.circuit_breaker.state.failure_count == 0
+
+
+def test_a_feed_with_posts_is_saved_as_before(monkeypatch: pytest.MonkeyPatch):
+    etl, session = _etl(monkeypatch, _feed(ONE_POST))
+
+    metrics = etl.run()
+
+    assert metrics.is_successful is True
+    summary = _summary(etl)
+    assert (summary["status"], summary["records_extracted"], summary["records_loaded"]) == ("ok", 1, 1)
+    (post,) = json.loads((etl.output_dir / LATEST).read_text(encoding="utf-8"))
+    assert post == {
+        "source": "microsiervos",
+        "id": "https://example.com/one",
+        "title": "One post",
+        "url": "https://example.com/one",
+        "published_at": "2026-12-04T10:00:00+00:00",
+        "description": "A summary",
+        "author": "Microsiervos",
+        "tags": [],
+    }
+    dated = [path for path in etl.output_dir.glob("microsiervos_2*.json")]
+    assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == [post]  # the dated copy of the run
