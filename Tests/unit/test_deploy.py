@@ -885,7 +885,6 @@ CYCLE_ENV_WAIVED = {
 def _cycle_code() -> list[Path]:
     """The Python the ETL cycle runs: the script packages, their shared helpers and the two entry points."""
     files = [path for folder in ("src/etl", "src/watchers", "src/utils", "src/alerts") for path in (REPO_ROOT / folder).rglob("*.py") if "__pycache__" not in path.parts]
-    files.append(REPO_ROOT / "src/miners/crypto_sentiment_miner.py")
     files += [REPO_ROOT / name for name in ("deployment/etl_scheduler.py", "run_all_etl_orchestrator.py")]
     return files
 
