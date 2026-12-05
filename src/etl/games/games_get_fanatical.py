@@ -144,8 +144,18 @@ def build_records(products: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def collect(api_key: str, previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Read the API once and build the deals; the key goes into the request and into nothing else."""
-    records = build_records(fetch_products(api_key))
+    """Read the API once and build the deals; the key goes into the request and into nothing else.
+
+    SourceError when products that match the request are listed and not one of them is a deal: the list is then not
+    the deals on trend this module reads, and ``finish`` would keep the previous file with the exit code 0 over a
+    run that read nothing (T-394). An empty list is an answer, and so is a list of padding alone: the API adds
+    products that match no filter when a list comes short.
+    """
+    products = fetch_products(api_key)
+    records = build_records(products)
+    matched = sum(1 for product in products if not product.get("isUnMatched"))
+    if matched and not records:
+        raise SourceError(f"{products_url()}: {matched} products match the request and none is a game at a discount")
     logger.info(f"Fanatical: {len(records)} deals among at most {MAX_PRODUCTS} products")
     return stamp_records(records, "deal_id", previous, now_iso)
 

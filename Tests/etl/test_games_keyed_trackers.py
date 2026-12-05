@@ -303,6 +303,40 @@ def test_an_empty_answer_keeps_the_last_file_and_is_not_a_failure(root: Path, ca
     assert not list(previous.parent.glob("*.partial"))
 
 
+def test_products_that_none_is_a_deal_fail_the_run_and_keep_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Products that match the request are listed and not one is a game at a discount: nothing was read (T-394).
+
+    The run used to keep the previous file with the exit code 0 and the line "No Fanatical deals to record", and
+    the cycle said SUCCESS over a file nothing had renewed.
+    """
+    answer(monkeypatch, json.dumps([{**product, "price": product["fullPrice"]} for product in json.loads(fixture("fanatical_products.json"))]))  # every product at full price
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts an answer from which nothing could be read as failed
+    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: 6 products match the request and none is a game at a discount" in caplog.text  # 7 listed: one is padding
+    assert "to record" not in caplog.text  # the line that said nothing about which way it failed
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
+def test_a_list_of_padding_alone_keeps_the_last_file_and_is_not_a_failure(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API pads a list that came short with products that match no filter: a list of padding alone is its empty answer."""
+    answer(monkeypatch, json.dumps(json.loads(fixture("fanatical_products.json"))[4:5]))  # the filler at full price
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        run(monkeypatch)  # not a failed run: the exit code is 0
+
+    assert "No Fanatical deals to record" in caplog.text
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
 def test_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """The API answered a list in which not one entry is a product: nothing was read. ``[]`` used to end the run with exit 0."""
     answer(monkeypatch, '[1, "two", null]')
