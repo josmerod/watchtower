@@ -618,6 +618,80 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # (a deal's, a launch's) that ages with the listing and not with the ETL, so the file alone is judged, like Uneed above.
     {"key": "lifetimo", "label": "Lifetimo (Shopping + Scavenging tab)", "path": "deals/lifetimo_deals.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "producthunt_radar", "label": "Product Hunt (Shopping + Scavenging tab)", "path": "news/producthunt_radar_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # The audit of the 125 scripts of the cycle (2026-12-05, T-365) found sixteen outputs that no entry watched although a tab or
+    # the public API reads them. Each runs every cycle, so a day missed is stale and a week dead.
+    # The six feeds of the Tech Radar, judged like every other feed of the tab: the ETL rewrites its file each cycle whatever
+    # the date of its items, so the file says whether it still runs and the newest item whether the source still publishes.
+    # Unraid's announcements and the Azure blog are quiet by nature, measured on the files of 2026-12-05: an announcement every
+    # week or three (41 days was the longest gap of the last eight months) and a blog that publishes in bursts two or three times
+    # a month. Each waits for its own gap before its newest item counts as old: 45 days stale, 90 critical; three weeks and six.
+    {"key": "phoronix", "label": "Phoronix (Tech Radar tab)", "path": "news/phoronix_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {
+        "key": "unraid_forums",
+        "label": "Unraid Forums (Tech Radar tab)",
+        "path": "news/unraid_forums_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 1080,
+        "content_critical_hours": 2160,
+    },
+    {"key": "servethehome", "label": "ServeTheHome (Tech Radar tab)", "path": "news/servethehome_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "xataka", "label": "Xataka (Tech Radar tab)", "path": "news/xataka_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {"key": "lemmy", "label": "Lemmy (Tech Radar tab)", "path": "news/lemmy_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
+    {
+        "key": "azure_blog",
+        "label": "Azure Blog (Tech Radar tab)",
+        "path": "news/azure_blog_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_warn_hours": 504,
+        "content_critical_hours": 1080,
+    },
+    # Three course catalogs of the Learning tab: the two scrapers of Class Central's Coursera catalog (the tab prefers one and falls
+    # back to the other) and Pluralsight's, read like the LinkedIn Learning file above: each is rewritten only when a run read
+    # courses, and "scraped_at" is when a course was last seen on the site.
+    {
+        "key": "coursera",
+        "label": "Coursera catalog (Learning tab)",
+        "path": "coursera/coursera_courses.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "scraped_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
+    {
+        "key": "classcentral",
+        "label": "Class Central catalog (Learning tab)",
+        "path": "classcentral/coursera_courses.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "scraped_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
+    {
+        "key": "pluralsight",
+        "label": "Pluralsight catalog (Learning tab)",
+        "path": "pluralsight_courses/output/pluralsight_courses.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "scraped_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+    },
+    # The other seven, by the age of the file alone. Six write it only when a run read something and keep the previous one
+    # otherwise; the weekly digest is rewritten every run whatever its inputs gave. Their items carry dates of their own
+    # (a release's, a model's) that a quiet week would turn into a false alarm.
+    {"key": "ollama", "label": "Ollama library (Tech Radar tab)", "path": "ai_platforms/ollama_library_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "github_trending", "label": "GitHub trending (Tech Radar tab)", "path": "github/github_trending_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "mi_stack", "label": "mi stack releases (Tech Radar tab)", "path": "github/stack_releases_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "weekly_digest", "label": "Weekly digest (Digest tab)", "path": "insights/digest_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "osv_stack", "label": "OSV advisories of the stack (Security tab)", "path": "security/osv_stack_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "stack_eol", "label": "End of life of the stack (Tech Radar tab)", "path": "stack/eol_latest.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "openrouter_models", "label": "OpenRouter catalog (Benchmarks tab)", "path": "benchmarks/openrouter_models_latest.json", "warn_hours": 26, "critical_hours": 168},
 ]
 
 

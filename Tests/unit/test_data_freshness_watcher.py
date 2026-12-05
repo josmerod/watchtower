@@ -1028,3 +1028,140 @@ def test_the_image_arena_board_is_watched_on_its_weekly_publication(tmp_path):
     file the ETL rewrites (two days stale, two weeks critical) and by the date of the board's last publication (ten days
     stale, three weeks critical)."""
     _assert_an_arena_board_that_publishes_weekly("arena_image", "arena_image_latest.json", tmp_path)
+
+
+# --- T-365: sixteen outputs that no entry watched (the audit of the 125 scripts of the cycle, 2026-12-05) ---
+
+
+def _files_of(source: dict) -> list[str]:
+    """The files a source of the Tech Radar reads: one ("file") or several merged ("files")."""
+    return [source["file"]] if "file" in source else list(source.get("files", []))
+
+
+def test_every_file_the_tech_radar_tab_reads_is_watched():
+    """T-365: eight columns of the Tech Radar had no entry — six feeds that also answer the public API, the Ollama library and GitHub
+    trending — although the guards above cover the configurations of the News, Knowledge and Skills tabs. A column whose file
+    stopped being written went silent: its ETL logs the error and ends at exit code 0."""
+    from src.web.dashboard.components.tech_radar_tab import RADAR_SOURCES
+
+    watched = {entry["path"] for entry in SOURCE_FILES}
+    unread = sorted(f"{source['key']} ({rel})" for source in RADAR_SOURCES for rel in _files_of(source) if rel not in watched)
+    assert unread == []
+    assert sum(len(_files_of(source)) for source in RADAR_SOURCES) == 24  # 22 columns with one file, one that merges two
+
+
+# The sixteen outputs, each with the script of the cycle that writes it.
+_UNWATCHED = [
+    ("phoronix", "news/phoronix_latest.json", "src/etl/news/news_get_phoronix.py"),
+    ("unraid_forums", "news/unraid_forums_latest.json", "src/etl/news/news_get_unraid_forums.py"),
+    ("servethehome", "news/servethehome_latest.json", "src/etl/news/news_get_sth.py"),
+    ("xataka", "news/xataka_latest.json", "src/etl/news/news_get_xataka.py"),
+    ("lemmy", "news/lemmy_latest.json", "src/etl/news/news_get_lemmy.py"),
+    ("azure_blog", "news/azure_blog_latest.json", "src/etl/news/news_get_azure_blog.py"),
+    ("coursera", "coursera/coursera_courses.json", "src/etl/goldigging/goldigging_coursera_courses.py"),
+    ("classcentral", "classcentral/coursera_courses.json", "src/etl/goldigging/goldigging_deeplearningai_courses.py"),
+    ("pluralsight", "pluralsight_courses/output/pluralsight_courses.json", "src/etl/goldigging/goldigging_pluralsight_courses.py"),
+    ("ollama", "ai_platforms/ollama_library_latest.json", "src/etl/ai_platforms/ollama_library_etl.py"),
+    ("github_trending", "github/github_trending_latest.json", "src/etl/github/github_trending_etl.py"),
+    ("mi_stack", "github/stack_releases_latest.json", "src/etl/github/stack_releases_etl.py"),
+    ("weekly_digest", "insights/digest_latest.json", "src/etl/analytics/weekly_digest_etl.py"),
+    ("osv_stack", "security/osv_stack_latest.json", "src/etl/security/osv_stack_advisories_etl.py"),
+    ("stack_eol", "stack/eol_latest.json", "src/etl/github/stack_eol_etl.py"),
+    ("openrouter_models", "benchmarks/openrouter_models_latest.json", "src/etl/benchmarks/openrouter_models_etl.py"),
+]
+
+# The two quiet feeds, with the gaps measured on the production files on 2026-12-05: Unraid's announcements come out every week
+# or three (the longest gap of the last eight months was 41 days) and the Azure blog publishes in bursts two or three times a
+# month (twelve days between its last two bursts). A week without news, the common threshold, would keep both stale for good.
+_QUIET_FEEDS = {"unraid_forums": (1080, 2160), "azure_blog": (504, 1080)}
+
+
+@pytest.mark.parametrize(("key", "path", "script"), _UNWATCHED)
+def test_the_file_a_source_writes_is_watched_by_its_whole_path(key, path, script):
+    """Each of the sixteen had no entry in SOURCE_FILES before T-365. The path is pinned whole and tied to the script of the cycle
+    that writes it: two of them end in the same file name (``coursera_courses.json`` under ``coursera/`` and under
+    ``classcentral/``), so a guard that matches by file name alone could not tell them apart."""
+    import run_all_etl_orchestrator as orch
+    from src.utils.file_system import get_project_root
+
+    assert [entry["key"] for entry in SOURCE_FILES if entry["path"] == path] == [key]  # watched once, under this key
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
+    assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)  # each runs every cycle: a day missed, a week dead
+    assert script in orch.ETL_SCRIPTS
+    assert f'"{Path(path).name}"' in (Path(get_project_root()) / script).read_text(encoding="utf-8")
+
+
+def _status_of(entry: dict, tmp_path: Path) -> dict:
+    return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+
+
+@pytest.mark.parametrize(("key", "path"), [(key, path) for key, path, _script in _UNWATCHED[:6]])
+def test_the_six_feeds_of_the_radar_are_watched_by_their_file_and_by_their_newest_item(tmp_path, key, path):
+    """The six feeds are judged like every other feed of the tab (T-176). The ETL rewrites its file each cycle whatever the date
+    of its items, so the date of the newest one says whether the source still publishes, and the file's age whether it still runs:
+    a day without a write is stale and a week critical. Four publish several items a day and take the common thresholds of the
+    content (a week stale, a month critical); the two quiet ones are measured below."""
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
+    assert entry["content_date"] == "published"
+    warn, critical = _QUIET_FEEDS.get(key, (168, 720))
+    assert (entry.get("content_warn_hours", 168), entry.get("content_critical_hours", 720)) == (warn, critical)
+
+    never = _status_of(entry, tmp_path)
+    assert (never["status"], never["exists"], never["missing"]) == ("critical", False, True)
+    # (age of the newest item, age of the file) → status, and the age that decided
+    for newest_hours, file_age, expected, age in ((1, 1, "fresh", 1.0), (1, 30, "stale", 30.0), (1, 200, "critical", 200.0), (warn - 1, 1, "fresh", 1.0), (warn, 1, "stale", float(warn)), (critical, 1, "critical", float(critical))):
+        _write_items(tmp_path / path, [_ago(newest_hours)], age_hours=file_age, field="published")
+        seen = _status_of(entry, tmp_path)
+        assert (seen["status"], seen["age_hours"]) == (expected, age), (newest_hours, file_age, seen)
+
+
+def test_the_two_quiet_feeds_warn_only_after_their_own_gaps():
+    """Their own thresholds, written in the entries: a day without a write is still stale for them (the file is judged as for any
+    other source); only the date of their newest item waits longer."""
+    by_key = {entry["key"]: entry for entry in SOURCE_FILES}
+
+    for key, (warn, critical) in _QUIET_FEEDS.items():
+        entry = by_key[key]
+        assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168) and entry["content_date"] == "published"
+        assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (warn, critical)
+    quiet = {key for key, entry in by_key.items() if entry.get("content_warn_hours", 168) > 168 and entry.get("content_date") == "published" and entry["path"].startswith("news/")}
+    assert quiet == set(_QUIET_FEEDS)  # the other feeds of the folder keep the common threshold
+
+
+@pytest.mark.parametrize(("key", "path"), [(key, path) for key, path, _script in _UNWATCHED[6:9]])
+def test_the_three_course_catalogs_are_watched_by_their_file_and_by_when_a_course_was_last_seen(tmp_path, key, path):
+    """The two scrapers of Class Central's Coursera catalog (the Learning tab prefers one and falls back to the other) and
+    Pluralsight's catalog, like the LinkedIn Learning file of the same tab (T-124). Each is rewritten only when a run read courses:
+    the file's age says whether the site is still read, and "scraped_at" is when a course was last seen on it, so a file restored
+    from a backup, new on disk with old stamps, is not taken for a live catalog."""
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
+    assert entry["content_date"] == "scraped_at"
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (26, 168)
+
+    def status(courses_age_hours, file_age_hours):
+        _write_items(tmp_path / path, [_ago(courses_age_hours)], age_hours=file_age_hours, field="scraped_at")  # ISO, as the three scrapers write it
+        return _status_of(entry, tmp_path)
+
+    assert status(2, 2)["status"] == "fresh"
+    assert status(30, 30)["status"] == "stale"
+    dead = status(200, 200)  # the ETL stopped reading the site a week ago: its file kept the stamps of the last good run
+    assert dead["status"] == "critical" and dead["age_hours"] == 200
+    restored = status(200, 1)  # a file restored from a backup is new on disk with old stamps
+    assert restored["status"] == "critical" and restored["age_hours"] == 200
+
+
+@pytest.mark.parametrize(("key", "path"), [(key, path) for key, path, _script in _UNWATCHED[9:]])
+def test_the_other_seven_are_watched_by_the_age_of_their_file_alone(tmp_path, key, path):
+    """Six of the seven write their file only when a run read something and keep the previous one otherwise, so the age of the file is
+    the time since the source was last read; the weekly digest is rewritten every run whatever its inputs gave. Never written is
+    critical, a day missed stale, a week dead. Judged by that age alone: their items carry dates of their own (a release's, a model's)
+    that a quiet week would turn into a false alarm."""
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
+    assert entry["path"] == path and "content_date" not in entry and "requires" not in entry
+
+    never = _status_of(entry, tmp_path)
+    assert (never["status"], never["exists"], never["missing"]) == ("critical", False, True)
+    for age, expected in ((2, "fresh"), (30, "stale"), (200, "critical")):
+        _touch(tmp_path / path, age, now=NOW)
+        seen = _status_of(entry, tmp_path)
+        assert (seen["status"], seen["age_hours"]) == (expected, float(age)) and "content_age_hours" not in seen
