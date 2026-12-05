@@ -244,14 +244,73 @@ def test_a_feed_cut_short_still_gives_the_giveaways_that_could_be_read(feeds, tm
 
 @pytest.mark.parametrize("name", ["deals", "bundles"])
 @pytest.mark.parametrize("body", list(NOT_THE_FEED.values()), ids=NOT_THE_FEED.keys())
-def test_a_deals_or_bundles_answer_that_is_not_the_feed_is_a_failed_run(feeds, tmp_path: Path, name: str, body: bytes) -> None:
+def test_a_deals_or_bundles_answer_that_is_not_the_feed_is_a_failed_run(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str, body: bytes) -> None:
     """The two other feeds fail that way already: an empty list is a failed run for them, never an empty file."""
     games = tmp_path / "data" / "games"
     previous = _previous_file(games, name)
     feeds["bodies"][getattr(etl, f"{name.upper()}_RSS")] = body
 
-    with pytest.raises(SystemExit) as excinfo:
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
         etl.main()
 
     assert excinfo.value.code == 1
     assert previous.read_bytes() == PREVIOUS
+    assert f"{FEEDS[name]} RSS feed read nothing: the answer is not a whole feed {_feed_url(name)}; nothing was saved and the previous file is kept" in caplog.text
+
+
+# --- What a deals or bundles run that read nothing says (T-381, item 11): the cause, in an ERROR line ---
+# Both feeds ended every one of these runs with exit 1 and the same WARNING, "No deals were successfully processed.":
+# the exit code said a feed failed and the line said nothing about which way.
+FEEDS = {"deals": "Deals", "bundles": "Bundles"}  # the word each line of the module names its feed by
+UNREADABLE = [  # two entries that each raise while they are read: no description, then a date in another format
+    "<item><title>No description</title><link>https://example.invalid/x/a</link><pubDate>Thu, 03 Dec 2026 10:00:00 +0000</pubDate></item>",
+    "<item><title>Another date format</title><link>https://example.invalid/x/b</link><pubDate>2026-12-03</pubDate><description><![CDATA[ <b>1,00 €</b> (<i>-10%</i>) on <a href=\"https://itad.link/x/\">Steam</a> ]]></description></item>",
+]
+
+
+def _feed_url(name: str) -> str:
+    return getattr(etl, f"{name.upper()}_RSS")
+
+
+@pytest.mark.parametrize("name", ["deals", "bundles"])
+def test_a_whole_feed_with_no_entry_says_so_and_keeps_the_previous_file(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str) -> None:
+    """The feed is whole and holds no item: a failed run for these two feeds, and the line says that."""
+    previous = _previous_file(tmp_path / "data" / "games", name)
+    feeds["bodies"][_feed_url(name)] = _rss([])
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert f"{FEEDS[name]} RSS feed holds no entry; nothing was saved and the previous file is kept" in caplog.text
+    assert "were successfully processed" not in caplog.text  # the line that said nothing about which way it failed
+    assert previous.read_bytes() == PREVIOUS
+
+
+@pytest.mark.parametrize("name", ["deals", "bundles"])
+def test_entries_that_none_could_be_read_fail_the_run_and_say_how_many(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str) -> None:
+    """The feed is whole but every entry raises while it is read: the shape the parser knows is gone."""
+    previous = _previous_file(tmp_path / "data" / "games", name)
+    feeds["bodies"][_feed_url(name)] = _rss(UNREADABLE)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert f"{FEEDS[name]} RSS feed read nothing: 2 of 2 {name} could not be processed; nothing was saved and the previous file is kept" in caplog.text
+    assert "were successfully processed" not in caplog.text
+    assert previous.read_bytes() == PREVIOUS
+
+
+@pytest.mark.parametrize(("name", "title"), [("deals", "Cheap"), ("bundles", "Two tiers")])
+def test_an_entry_that_cannot_be_read_costs_that_entry_alone(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str, title: str) -> None:
+    """One entry raises and the other is read: the run saves the one and is not a failure for the other."""
+    good = _deal(title, "0,47", 93, "Fanatical") if name == "deals" else _bundle(title, [("one", "4,57")], ["Alpha"])
+    feeds["bodies"][_feed_url(name)] = _rss([UNREADABLE[0], good])
+
+    with caplog.at_level(logging.WARNING):
+        etl.main()  # no SystemExit
+
+    assert f"Error processing {name[:-1]} entry 'No description'" in caplog.text  # the entry that raised says so
+    assert "read nothing" not in caplog.text
+    assert [record["title"] for record in _records(tmp_path, name)] == [title]

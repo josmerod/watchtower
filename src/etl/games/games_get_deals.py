@@ -77,15 +77,23 @@ def get_deals() -> bool:
     The deals are sorted by discount percentage.
 
     Returns:
-        True when the feed was read and its deals saved, False when nothing was written.
+        True when the feed was read and its deals saved, False when it was not: the answer was not a whole feed,
+        it holds no entry, or no entry could be processed.
     """
     logger.info("Fetching deals...")
     deals_list = []
+    unreadable = 0  # the entries that raised while they were read
     fetched = True
     try:
         deals_feed = feedparser.parse(fetch_with_retry(DEALS_RSS, headers=HEADERS))
         if deals_feed.bozo:
             logger.warning(f"Deals RSS feed is malformed or could not be parsed properly. Bozo exception: {deals_feed.bozo_exception}")
+        if not deals_feed.get("version") or (deals_feed.bozo and not deals_feed.entries):
+            # The site answered 200 with something else: a page, nothing at all, a feed cut before its first item.
+            # feedparser raises for none of them and only a recognized feed has a version: a failed read, not a day
+            # without a deal
+            logger.error(f"Deals RSS feed read nothing: the answer is not a whole feed {DEALS_RSS}; nothing was saved and the previous file is kept")
+            return False
         logger.debug(f"Retrieved {len(deals_feed.entries)} deals from RSS feed: {DEALS_RSS}")
 
         for entry in deals_feed.entries:
@@ -121,6 +129,7 @@ def get_deals() -> bool:
                     f"Error processing deal entry '{entry.get('title', 'Unknown title')}': {e}",
                     exc_info=True,
                 )
+                unreadable += 1
                 continue  # Skip to next entry
 
     except Exception as e:  # broad by design: feed fetch + parse wrapper (feedparser/network)
@@ -130,7 +139,12 @@ def get_deals() -> bool:
     if not fetched:
         return False
     if not deals_list:
-        logger.warning("No deals were successfully processed.")
+        if unreadable:
+            # A feed whose every entry raised while it was read: the shape the parser knows is gone
+            logger.error(f"Deals RSS feed read nothing: {unreadable} of {len(deals_feed.entries)} deals could not be processed; nothing was saved and the previous file is kept")
+        else:
+            # A whole feed with no item: for this feed a failed run, never an empty file
+            logger.error("Deals RSS feed holds no entry; nothing was saved and the previous file is kept")
         return False
 
     try:
@@ -154,15 +168,21 @@ def get_bundles() -> bool:
     - games : list of all included games in the bundle, using a python list
 
     Returns:
-        True when the feed was read and its bundles saved, False when nothing was written.
+        True when the feed was read and its bundles saved, False when it was not: the answer was not a whole
+        feed, it holds no entry, or no entry could be processed.
     """
     logger.info("Fetching bundles...")
     bundles_list = []
+    unreadable = 0  # the entries that raised while they were read
     fetched = True
     try:
         bundles_feed = feedparser.parse(fetch_with_retry(BUNDLES_RSS, headers=HEADERS))
         if bundles_feed.bozo:
             logger.warning(f"Bundles RSS feed is malformed. Bozo exception: {bundles_feed.bozo_exception}")
+        if not bundles_feed.get("version") or (bundles_feed.bozo and not bundles_feed.entries):
+            # The site answered 200 with something else: a page, nothing at all, a feed cut before its first item
+            logger.error(f"Bundles RSS feed read nothing: the answer is not a whole feed {BUNDLES_RSS}; nothing was saved and the previous file is kept")
+            return False
         logger.debug(f"Retrieved {len(bundles_feed.entries)} bundles from RSS feed: {BUNDLES_RSS}")
 
         for entry in bundles_feed.entries:
@@ -193,6 +213,7 @@ def get_bundles() -> bool:
                     f"Error processing bundle entry '{entry.get('title', 'Unknown title')}': {e}",
                     exc_info=True,
                 )
+                unreadable += 1
                 continue
 
     except Exception as e:  # broad by design: feed fetch + parse wrapper (feedparser/network)
@@ -205,7 +226,12 @@ def get_bundles() -> bool:
     if not fetched:
         return False
     if not bundles_list:
-        logger.warning("No bundles were successfully processed.")
+        if unreadable:
+            # A feed whose every entry raised while it was read: the shape the parser knows is gone
+            logger.error(f"Bundles RSS feed read nothing: {unreadable} of {len(bundles_feed.entries)} bundles could not be processed; nothing was saved and the previous file is kept")
+        else:
+            # A whole feed with no item: for this feed a failed run, never an empty file
+            logger.error("Bundles RSS feed holds no entry; nothing was saved and the previous file is kept")
         return False
 
     try:
