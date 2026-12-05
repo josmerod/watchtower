@@ -69,7 +69,8 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
             try:
                 # Try multiple date formats in order of preference
                 # 1. ISO 8601 format (used by modern feeds)
-                if "T" in published_raw and ("+" in published_raw or "-" in published_raw[-6:]):
+                # The "T" sits at index 10, after YYYY-MM-DD: "T" in the string was true for "Tue" and "Thu" too
+                if published_raw[10:11] == "T" and ("+" in published_raw or "-" in published_raw[-6:]):
                     try:
                         # Handle ISO 8601 with timezone offset
                         published = datetime.fromisoformat(published_raw).isoformat()
