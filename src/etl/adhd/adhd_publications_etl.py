@@ -42,14 +42,16 @@ class ADHDPublicationETL(BaseETL):
             # fetch_url(): the session of the base class, a 30 s timeout, three attempts on a connection error, and it raises for an error status
             esearch_response = self.fetch_url(ESEARCH_URL, params=esearch_params)
         except requests.exceptions.RequestException as e:
+            # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
+            # a failed request counted as an empty run (T-214) and only the third cycle in a row failed
             self.logger.error(f"Error during eSearch request: {e}")
-            return []
+            raise
 
         try:
             esearch_root = ET.fromstring(esearch_response.content)
         except ET.ParseError as e:
             self.logger.error(f"Error parsing eSearch XML response: {e}")
-            return []
+            raise  # an answer the parser cannot read is not a source without papers
 
         web_env = esearch_root.findtext("WebEnv")
         query_key = esearch_root.findtext("QueryKey")
@@ -74,13 +76,13 @@ class ADHDPublicationETL(BaseETL):
             efetch_response = self.fetch_url(EFETCH_URL, params=efetch_params)
         except requests.exceptions.RequestException as e:
             self.logger.error(f"Error during eFetch request: {e}")
-            return []
+            raise
 
         try:
             efetch_root = ET.fromstring(efetch_response.content)
         except ET.ParseError as e:
             self.logger.error(f"Error parsing eFetch XML response: {e}")
-            return []
+            raise
 
         articles = []
         for article_elem in efetch_root.findall(".//PubmedArticle"):
