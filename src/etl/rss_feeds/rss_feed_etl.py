@@ -11,6 +11,10 @@ address): the run goes on with the others, and fails when none could be read. A 
 a 5xx are tried again, three attempts in all; any other 4xx, and a 4xx or a 5xx that carries Cloudflare's challenge
 header, are not. No title is read for it: a feed called «Just a moment» is a feed. Every request carries the descriptive
 User-Agent of T-336. No line names a feed by its address: its name, or its host when it is configured without one (T-397).
+
+One level retries (T-397): the helper asks a feed three times, and the base class asks ``extract`` once, where it asks
+the other ETLs four times. A run in which every feed failed still fails on its own: one failure in the circuit breaker,
+and ``failed`` in its summary.
 """
 
 import json
@@ -61,6 +65,7 @@ class RSSFeedETL(BaseETL):
         name: str = "rss_feeds",
         feeds: list[dict[str, str]] | None = None,
         max_entries_per_feed: int = 50,
+        max_retries: int = 0,
         **kwargs,
     ):
         """Initialize RSSFeedETL.
@@ -69,9 +74,12 @@ class RSSFeedETL(BaseETL):
             name: ETL pipeline name.
             feeds: List of dicts with 'url' and 'name' keys.
             max_entries_per_feed: Cap entries per feed.
+            max_retries: How many times the base class asks a stage again after it raised, which ``extract`` does when
+                every feed failed. 0, where the base class gives the other ETLs 3 (T-397): the helper already asks a
+                feed that failed three times, 5 s apart, and a second level made up to twelve requests per feed and run.
             **kwargs: Additional BaseETL keyword arguments.
         """
-        super().__init__(name=name, **kwargs)
+        super().__init__(name=name, max_retries=max_retries, **kwargs)
         self.feeds = feeds or DEFAULT_FEEDS
         self.max_entries_per_feed = max_entries_per_feed
 

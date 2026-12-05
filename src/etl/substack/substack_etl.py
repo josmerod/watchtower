@@ -14,6 +14,10 @@ header, are not. No title is read for it: a newsletter called «Just a moment» 
 A newsletter is a slug, and its feed is the one Substack serves under it; or a dict with the slug and the full address
 of its feed, for a newsletter on its own domain (T-397). Every request carries the descriptive User-Agent of T-336.
 No line names a newsletter by the address of its feed: by its slug (T-397).
+
+One level retries (T-397): the helper asks a feed three times, and the base class asks ``extract`` once, where it asks
+the other ETLs four times. A run in which every feed failed still fails on its own: one failure in the circuit breaker,
+and ``failed`` in its summary.
 """
 
 import json
@@ -63,6 +67,7 @@ class SubstackETL(BaseETL):
         name: str = "substack",
         newsletters: list[str | dict[str, str]] | None = None,
         max_posts_per_newsletter: int = 30,
+        max_retries: int = 0,
         **kwargs,
     ):
         """Initialize SubstackETL.
@@ -72,9 +77,12 @@ class SubstackETL(BaseETL):
             newsletters: Substack newsletter slugs; or dicts with a slug and, for a newsletter on its own domain, the
                 address of its feed under ``url``.
             max_posts_per_newsletter: Max posts to fetch per newsletter.
+            max_retries: How many times the base class asks a stage again after it raised, which ``extract`` does when
+                every feed failed. 0, where the base class gives the other ETLs 3 (T-397): the helper already asks a
+                feed that failed three times, 5 s apart, and a second level made up to twelve requests per feed and run.
             **kwargs: Additional BaseETL keyword arguments.
         """
-        super().__init__(name=name, **kwargs)
+        super().__init__(name=name, max_retries=max_retries, **kwargs)
         self.newsletters = newsletters or DEFAULT_NEWSLETTERS
         self.max_posts_per_newsletter = max_posts_per_newsletter
 

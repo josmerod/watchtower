@@ -1,6 +1,6 @@
 """RSS feeds ETL: the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374), through the one helper of the family (T-392).
 
-Until the change ``feedparser.parse`` made the request itself, and it raises for neither an HTTP error nor a connection never made: nothing held a timeout on the socket, and a request that failed could not be tried again on purpose. The rule the module has kept since PR 113 stays as it was: a feed that cannot be read leaves ONE ERROR line with its cause (the HTTP status, or the class of the exception: never the address), the run goes on with the others, and when every feed failed the error reaches the base class, which tries ``extract`` four times, records the failure in the circuit breaker and raises ``ETLError`` in that same cycle. A feed that answers with no entry is an empty run as before: that is the rule of T-214 and it is right.
+Until the change ``feedparser.parse`` made the request itself, and it raises for neither an HTTP error nor a connection never made: nothing held a timeout on the socket, and a request that failed could not be tried again on purpose. The rule the module has kept since PR 113 stays as it was: a feed that cannot be read leaves ONE ERROR line with its cause (the HTTP status, or the class of the exception: never the address), the run goes on with the others, and when every feed failed the error reaches the base class, which records the failure in the circuit breaker and raises ``ETLError`` in that same cycle. Until T-397 it also tried ``extract`` four times on top of the helper's three attempts: up to twelve requests per feed and run; it asks ``extract`` once now. A feed that answers with no entry is an empty run as before: that is the rule of T-214 and it is right.
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with entries or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
 
@@ -19,6 +19,7 @@ import feedparser
 import pytest
 import requests
 
+import src.etl.rss_feeds.rss_feed_etl as rss_feed_etl
 from src.etl.base import ETLError
 from src.etl.rss_feeds.rss_feed_etl import RSSFeedETL
 from src.utils import feed_fetch
@@ -282,7 +283,7 @@ def test_a_feed_without_a_name_is_named_by_its_host_never_by_its_address(monkeyp
     with pytest.raises(ETLError, match="none of the 1 feeds asked could be read"):
         etl.run()
 
-    assert _errors(caplog) == ["  → Error parsing feed 'gamma.example.com' after 1 attempt: HTTP 404"] * 4  # one per attempt of the class
+    assert _errors(caplog) == ["  → Error parsing feed 'gamma.example.com' after 1 attempt: HTTP 404"]  # once: the class asks extract once (T-397)
     assert all("http" not in line for line in _errors(caplog))
 
 
@@ -411,7 +412,7 @@ FAILED_RUN_IDS = ["HTTP 404", "HTTP 429", "HTTP 503", "connection error", "chall
 
 @pytest.mark.parametrize(("failed", "attempts", "cause"), FAILED_RUNS, ids=FAILED_RUN_IDS)
 def test_a_run_whose_every_feed_failed_fails_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float], failed, attempts: int, cause: str) -> None:
-    """Every feed failed its request: the run fails in this cycle, each failed feed says why in the log, and nothing is written."""
+    """Every feed failed its request: the run fails in this cycle, each failed feed says why in the log once, and nothing is written."""
     etl = _etl()
     previous = etl.output_dir / LATEST
     previous.write_bytes(PREVIOUS)
@@ -421,10 +422,10 @@ def test_a_run_whose_every_feed_failed_fails_and_keeps_the_previous_file(monkeyp
     with pytest.raises(ETLError, match="none of the 2 feeds asked could be read"):
         etl.run()
 
-    assert len(calls) == 2 * 4 * attempts  # 2 feeds, 4 attempts of extract by the class (1 + max_retries), `attempts` of the module
+    assert len(calls) == 2 * attempts  # 2 feeds, ONE attempt of extract by the class (T-397), `attempts` of the helper
     plural = "s" if attempts > 1 else ""
-    assert _errors(caplog) == [f"  → Error parsing feed '{feed['name']}' after {attempts} attempt{plural}: {cause}" for _ in range(4) for feed in FEEDS]  # one line per feed and per attempt of the class
-    assert pauses == ([5, 5] * (2 * 4) if attempts == 3 else [])  # the module's own pauses: two per feed and per attempt of the class, when it asks again
+    assert _errors(caplog) == [f"  → Error parsing feed '{feed['name']}' after {attempts} attempt{plural}: {cause}" for feed in FEEDS]  # one line per feed: extract is asked once
+    assert pauses == ([5, 5] * 2 if attempts == 3 else [])  # the helper's own pauses: two per feed, when it asks again
     summary = _summary(etl)
     assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
     assert previous.read_bytes() == PREVIOUS
@@ -560,6 +561,40 @@ def test_the_warning_of_a_feed_without_entries_names_an_unnamed_feed_by_its_host
 
     (warning,) = [line for line in _warnings(caplog) if "returned errors" in line]
     assert warning.startswith("Feed 'gamma.example.com' returned errors: ") and warning.endswith("syntax error")  # the host, and what feedparser says of the body
+    _assert_no_address(caplog.records)
+
+
+# --- One level of retries (T-397) ---
+
+
+def test_the_class_asks_extract_once_by_default_and_a_caller_may_ask_for_more() -> None:
+    """T-397: the helper asks a feed that failed three times, 5 s apart; the base class asked ``extract`` four times on top, which made up
+    to twelve requests per feed and run. The class asks it once now (the test of Substack pins that the other ETLs keep their retries)."""
+    assert RSSFeedETL().max_retries == 0 and RSSFeedETL(max_retries=2).max_retries == 2
+
+
+def test_a_silent_feed_is_asked_three_times_in_a_run_never_twelve(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """The four feeds of production, none answering: twelve requests in all, where there were forty-eight. The run still fails as a failed
+    run must: the error reaches the base class, which counts it once in the circuit breaker and says so in the summary."""
+    etl = RSSFeedETL()  # the default configuration: four feeds
+    etl.retry_delay = 0
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, requests.exceptions.ReadTimeout("no answer in time"))
+
+    with pytest.raises(ETLError, match="none of the 4 feeds asked could be read"):
+        etl.run()
+
+    feeds = rss_feed_etl.DEFAULT_FEEDS
+    assert len(feeds) == 4
+    assert [call["url"] for call in calls] == [feed["url"] for feed in feeds for _ in range(3)]  # each feed three times, in turn: three, never twelve
+    assert pauses == [5, 5] * 4  # the helper's pauses, and none of the class
+    assert _errors(caplog) == [f"  → Error parsing feed '{feed['name']}' after 3 attempts: ReadTimeout" for feed in feeds]  # one line per feed, not four
+    class_errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR" and record.getMessage().startswith("extract failed")]
+    assert len(class_errors) == 1 and class_errors[0].startswith("extract failed after 1 attempts: RSS feeds ETL read nothing")
+    assert [line for line in _warnings(caplog) if "Retrying in" in line] == []  # the class does not ask extract again
+    summary = _summary(etl)
+    assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
+    assert etl.circuit_breaker.state.failure_count == 1
     _assert_no_address(caplog.records)
 
 
