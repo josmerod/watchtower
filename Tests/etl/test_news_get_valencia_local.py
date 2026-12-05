@@ -7,6 +7,10 @@ its file was a day old.
 Now the run fails only when no feed could be read: with nothing to save it ends with a ``RuntimeError``. One failed feed is
 still only logged, and the other is saved, as before.
 
+``fetch_feeds`` requests every feed with the certificate verified. A workaround that meant to skip the check for the
+transport feed never applied (its test looked for ``metrovalencia``, a name the key ``metro_valencia`` does not contain)
+and was removed: one test pins that nothing is relaxed.
+
 The tests never touch the network (``requests.get`` is faked) and never read or write a real ``data/``: the project root is
 ``tmp_path``.
 """
@@ -146,3 +150,19 @@ def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pyt
     assert {entry["summary"] for entry in saved} == {"What is new in the city this week."} and {entry["content_type"] for entry in saved} == {"local_news"}
     assert {entry["published"] for entry in saved} == {"2026-12-05T10:00:00+00:00"} and all(entry["categories"] == ["City"] for entry in saved)
     assert [path.name for path in (root / "data" / "valencia_local").iterdir()] == ["valencia_local_latest.json"]  # this ETL writes no timestamped copy
+
+
+def test_every_feed_is_requested_with_the_certificate_verified(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """``requests`` verifies unless told not to: ``verify`` must be ``True`` or absent for each feed of the table."""
+    source_by_url = {url: source for source, url in etl.FEEDS.items()}
+    verify_by_feed: dict[str, object] = {}
+
+    def fake_get(url: str, **kwargs: object) -> _Response:
+        verify_by_feed[url] = kwargs.get("verify", True)  # absent is the default of requests: verified
+        return _Response(_one_entry(source_by_url[url]))
+
+    monkeypatch.setattr(etl.requests, "get", fake_get)
+
+    etl.main()
+
+    assert verify_by_feed == dict.fromkeys(etl.FEEDS.values(), True)  # every feed once, none with the check off

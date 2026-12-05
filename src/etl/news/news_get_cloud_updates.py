@@ -3,7 +3,7 @@
 Fetches new service announcements and updates from major cloud providers.
 Outputs to data/cloud_updates/ for a new cloud-updates category.
 
-Sources: AWS What's New, Google Cloud Blog, CNCF Blog
+Sources: AWS What's New, CNCF Blog, GitHub Blog
 """
 
 import json

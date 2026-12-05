@@ -2,6 +2,8 @@
 
 Six feeds go into six files, and until now ``main()`` logged every error and ended with exit code 0, so the cycle said ``SUCCESS`` while the previous files grew old. One feed that cannot be read costs that feed alone; only a run that reads nothing at all is a failed one, and it keeps the previous files.
 
+A second defect, found by the agents of PR 108: ``save_kagi_articles`` logged a JSON file it could not write and went on, so the run ended with exit code 0 as well. Now a JSON write that fails ends the run: nothing is written after it. The CSV copy next to each JSON file has no reader in the repository: a CSV write that fails is still only logged, and the run goes on.
+
 No test touches the network: ``feedparser.parse``, which makes the requests, is faked. None reads or writes the real ``data/``: the project root is a ``tmp_path``.
 """
 
@@ -154,3 +156,43 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     assert {key: value for key, value in article["metadata"].items() if key != "processed_at"} == {"api_source": "kagi_rss", "feed_category": "ai", "author": "", "tags": []}
     assert (folder / "kagi_ai.csv").read_text(encoding="utf-8").startswith("title,url,source,published_at,category,description,metadata")
     assert sorted(_files(tmp_path)) == sorted(f"data/kagi_{category}/kagi_{category}.{suffix}" for category in FEEDS for suffix in ("json", "csv"))
+
+
+def test_a_json_file_that_cannot_be_written_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """The JSON file is the one every reader opens. Until now a write that failed was logged and the run went on: exit code 0, the previous file in place and older each cycle."""
+    previous = _previous(tmp_path)
+    _serve(monkeypatch, {url: _feed(ONE_ITEM) for url in URLS})
+    real_open = open
+
+    def refusing_open(file, *args, **kwargs):
+        if str(file).endswith(".json"):
+            raise OSError("disk full")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(etl, "open", refusing_open, raising=False)  # the ``open`` the module calls is the builtin
+
+    with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(OSError, match="disk full"):
+        etl.main()
+
+    assert "Error saving Kagi business articles to JSON: disk full" in caplog.text  # the line that names the file is kept
+    assert _files(tmp_path) == previous  # nothing was written: the run stopped at its first file
+
+
+def test_a_csv_file_that_cannot_be_written_is_still_only_logged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """Nothing in the repository reads the CSV copy, so a CSV write that fails costs the copy alone: it is logged, the six JSON files are saved and the run ends well, as before."""
+    import pandas as pd
+
+    def refusing_to_csv(self, *args, **kwargs):
+        raise OSError("disk full")
+
+    _serve(monkeypatch, {url: _feed(ONE_ITEM) for url in URLS})
+    monkeypatch.setattr(pd.DataFrame, "to_csv", refusing_to_csv)
+
+    with caplog.at_level(logging.ERROR, logger=etl.logger.name):
+        etl.main()
+
+    errors = sorted(record.getMessage() for record in caplog.records if record.levelname == "ERROR")
+    assert errors == sorted(f"Error saving Kagi {category} articles to CSV: disk full" for category in FEEDS)  # one per category, and nothing else: the run did not fail
+    files = _files(tmp_path)
+    assert sorted(files) == sorted(f"data/kagi_{category}/kagi_{category}.json" for category in FEEDS)  # no CSV was written
+    assert all(json.loads(files[f"data/kagi_{category}/kagi_{category}.json"])[0]["title"] == "One entry" for category in FEEDS)
