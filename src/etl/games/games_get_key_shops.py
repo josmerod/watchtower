@@ -83,8 +83,17 @@ def build_record(tile: dict[str, Any], product: dict[str, Any]) -> dict[str, Any
 
 
 def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Read the selection, then the page of each discounted tile."""
-    tiles = [tile for tile in parse_ig_tiles(fetch_page(DAILY_DEALS_URL)) if tile["discount_label"] is not None and tile["price"] is not None]
+    """Read the selection, then the page of each discounted tile.
+
+    SourceError when the selection holds tiles and not one of them states a discount and a price: the page
+    is then not the daily selection this module reads, and a run that saved ``[]`` over the last good file
+    would say that the shop has no deal today. A selection without a tile is an answer (``finish`` says so).
+    """
+    listed = parse_ig_tiles(fetch_page(DAILY_DEALS_URL))
+    tiles = [tile for tile in listed if tile["discount_label"] is not None and tile["price"] is not None]
+    if listed and not tiles:
+        # Tiles are there and not one could be read as a deal: nothing was read
+        raise SourceError(f"Instant Gaming: the selection holds {len(listed)} tiles and none states a discount and a price")
     tiles = tiles[:MAX_PRODUCTS]
     logger.info(f"daily selection: {len(tiles)} discounted tiles")
 

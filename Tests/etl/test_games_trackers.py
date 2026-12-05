@@ -707,6 +707,56 @@ def test_an_eneba_state_without_the_list_of_products_is_an_error(root_query: dic
         cards.parse_eneba_page(apollo_page(root_query))
 
 
+def trimmed_eneba_page(drop) -> str:
+    """The page of the PlayStation shelf with products removed from its state; its listing still names them."""
+    page = fixture("eneba_gift_cards_page.html")
+    state_text = cards._APOLLO_SCRIPT.search(page).group(1)
+    state = json.loads(state_text)
+    drop(state)
+    return page.replace(state_text, json.dumps(state))
+
+
+def test_a_product_the_state_does_not_hold_is_left_out_and_the_others_are_read() -> None:
+    """An edge that names no product of the state is a product to skip: the listing was read through the others."""
+    page = trimmed_eneba_page(lambda state: state.pop("Product::psn-playstation-network-card-60-eur-es-psn-key-spain"))
+
+    page_cards, next_url = cards.parse_eneba_page(page)
+
+    assert [c["title"] for c in page_cards] == ["Tarjeta Playstation Network 80 EUR (ES) PSN Key SPAIN", "Tarjeta Playstation Network 10 EUR (ES) PSN Key SPAIN"]
+    assert next_url == eneba("psn-gift-cards", 2)  # the page is still a shelf page: its next link is followed
+
+
+def test_a_listing_whose_products_the_state_does_not_hold_is_an_error() -> None:
+    """Every edge points outside the state: the page is not the shelf this parser reads, not a shelf without a card."""
+    without_products = trimmed_eneba_page(lambda state: [state.pop(key) for key in [key for key in state if key.startswith("Product::")]])
+    with pytest.raises(common.SourceError, match="Eneba: the listing holds 5 products and the state holds none"):
+        cards.parse_eneba_page(without_products)
+    with pytest.raises(common.SourceError, match="Eneba: the listing holds 2 products and the state holds none"):
+        cards.parse_eneba_page(apollo_state({"results": {"edges": [{"node": {"__ref": "Product::elsewhere"}}, "junk"]}}))
+
+
+def test_an_eneba_shelf_whose_products_the_state_does_not_hold_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shop answers 200 with a state that holds none of the products its listing names: a failed run."""
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ("psn-gift-cards",))
+    monkeypatch.setattr(cards, "IG_CATEGORIES", ())
+    site = Site()
+    site.pages[eneba("psn-gift-cards")] = trimmed_eneba_page(lambda state: [state.pop(key) for key in [key for key in state if key.startswith("Product::")]])
+    site.pages[eneba("psn-gift-cards", 2)] = apollo_state({"results": {"edges": []}})  # what the second page would answer, were it asked
+    previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        cards.main()
+
+    assert excinfo.value.code == 1
+    assert "Gift card deals ETL failed: Eneba: the listing holds 5 products and the state holds none" in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [eneba("psn-gift-cards")]  # no next page: the shelf was not read
+    assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
 def test_instant_gaming_tiles_tell_the_price_and_what_is_out_of_stock() -> None:
     tiles = common.parse_ig_tiles(fixture("instant_gaming_gift_cards_shelf.html"))
 
@@ -871,6 +921,52 @@ def test_a_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_fil
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
+GEM_APPLES = f"{common.IG_BASE}/es/1-comprar-super-kirby-clash-1000-gem-apples/"
+
+
+def test_a_shelf_whose_tiles_are_no_card_with_a_price_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shelf holds tiles and not one is a card with a price: a failed run, not a shelf without a deal.
+
+    A card out of stock next to in-game currency is what a shelf looks like when the shop stops stating its
+    prices, and also what one looks like the day every card is sold out; the page cannot tell the two apart.
+    """
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ())
+    monkeypatch.setattr(cards, "IG_CATEGORIES", (("nintendo", "Nintendo eShop"),))
+    site = Site()
+    site.pages[IG_NINTENDO_SHELF] = ig_listing(
+        ig_tile(CARD_15, "Tarjeta Nintendo eShop 15€", 7),  # a card without its price
+        ig_tile(GEM_APPLES, "Super Kirby Clash 1000 Gem Apples", 10, "9.99"),  # in-game currency is not a card
+    )
+    previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        cards.main()
+
+    assert excinfo.value.code == 1
+    assert "Gift card deals ETL failed: Instant Gaming: the nintendo shelf holds 2 tiles and none is a card with a price" in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [IG_NINTENDO_SHELF]  # no product page is asked for
+    assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_a_card_without_a_price_next_to_one_with_a_price_is_left_out(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """One tile out of stock does not make the shelf unreadable: the page of the other card is read."""
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ())
+    monkeypatch.setattr(cards, "IG_CATEGORIES", (("nintendo", "Nintendo eShop"),))
+    site = Site()
+    site.pages[IG_NINTENDO_SHELF] = ig_listing(ig_tile(CARD_15, "Tarjeta Nintendo eShop 15€", 7), ig_tile(CARD_50, "Tarjeta Nintendo eShop 50€", 9, "45.39"))
+    site.pages[CARD_50] = fixture("instant_gaming_card_product.html")
+    wire(monkeypatch, site, NOW)
+
+    cards.main()  # not a failed run: the exit code is 0
+
+    assert site.calls == [IG_NINTENDO_SHELF, CARD_50]
+    assert [r["card_id"] for r in _records(root, cards.OUTPUT_NAME)] == ["instant-gaming:4931"]
+
+
 def test_an_eneba_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The shop answers 200 with a page whose state is not the search of a shelf: a failed run, not a day without a card."""
     monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ("psn-gift-cards",))
@@ -1023,20 +1119,43 @@ def test_first_detected_at_of_a_deal_survives_the_next_run(monkeypatch: pytest.M
     assert [(r["title"], r["first_detected_at"], r["last_seen_at"]) for r in records] == [("Syberia 2", NOW, LATER)]
 
 
-def test_a_selection_without_a_discounted_tile_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_selection_whose_tiles_state_no_deal_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The listing holds tiles and not one is a deal: a failed run, not a day without a deal.
+
+    Rewritten on 2026-12-05: it used to pin exit 0 for the same page, and the run said "no deal to record".
+    """
     site = Site()
-    site.pages[keys.DAILY_DEALS_URL] = ig_listing(ig_tile(SYBERIA, "Syberia 2 - PC & Mac (Steam)"))  # the selection of a day without a discount
+    site.pages[keys.DAILY_DEALS_URL] = ig_listing(ig_tile(SYBERIA, "Syberia 2 - PC & Mac (Steam)"))  # a tile with neither a discount nor a price
     previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
-    previous.write_text('[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]', encoding="utf-8")
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        keys.main()
+
+    assert excinfo.value.code == 1  # the scheduler counts a selection without a readable deal as failed
+    assert "Key shop deals ETL failed: Instant Gaming: the selection holds 1 tiles and none states a discount and a price" in caplog.text  # the count as the family writes it (see parse_ig_tiles)
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [keys.DAILY_DEALS_URL]  # no product page is asked for
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_a_selection_without_a_tile_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The listing is there and holds nothing: an answer, with the previous file kept and exit 0."""
+    site = Site()
+    site.pages[keys.DAILY_DEALS_URL] = ig_listing()
+    previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
     wire(monkeypatch, site, NOW)
 
     with caplog.at_level(logging.WARNING):
         keys.main()  # not a failed run: the exit code is 0
 
     assert "No key shop deals to record" in caplog.text
-    assert site.calls == [keys.DAILY_DEALS_URL]  # a tile without a discount: its page is not asked for
-    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "instant-gaming:1245", "title": "the previous file"}]
-    assert not list(previous.parent.glob("*.partial"))
+    assert site.calls == [keys.DAILY_DEALS_URL]
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
 def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
