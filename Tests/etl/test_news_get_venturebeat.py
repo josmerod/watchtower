@@ -11,6 +11,9 @@ per entry, while its siblings got an ISO date.
 A third (T-381 (27)): the feeds were read through ``cloudscraper``, and the gaming feed, the one behind Cloudflare,
 answered 403 to it in most runs. They are read through ``requests`` now, one request each, a second apart.
 
+A fourth (T-390): a date the feed gave as ``GMT`` came out without its zone (``%Z`` drops it) and one given as ``UT``
+stayed raw. Both leave as ``+00:00`` now, which moves no entry: every reader takes a stamp without a zone as UTC.
+
 No test reaches the network: ``requests.get`` is replaced, and a run that went back to ``cloudscraper`` fails instead of
 asking the site. No test reads or writes a real ``data/``: the project root is ``tmp_path``.
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import cloudscraper
@@ -28,6 +32,10 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_venturebeat as etl
+from src.services import content_search
+from src.services.content_search import ContentSearchIndex
+from src.watchers.data_freshness_watcher import newest_item_epoch
+from Tests.etl.clocks import madrid_clock
 
 PUBLISHED = "2026-08-28T06:15:13-04:00"
 NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -353,25 +361,23 @@ def test_a_date_that_takes_the_iso_branch_and_cannot_be_read_there_stays_raw(roo
     assert f"Could not parse publication date '{malformed}' for entry 'malformed' from venturebeat_main" in caplog.text
 
 
-SHAPES = [  # (the pubDate on the wire, the "published" it gives today)
+SHAPES = [  # (the pubDate on the wire, the "published" it gives)
     ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # a numeric offset: kept
-    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00"),  # a named zone: parsed, without its offset
-    ("Sat, 05 Dec 2026 10:00:00 UT", "Sat, 05 Dec 2026 10:00:00 UT"),  # a zone strptime does not know: the raw value
+    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00+00:00"),  # a named zone: kept, as the offset it names
+    ("Sat, 05 Dec 2026 10:00:00 UT", "2026-12-05T10:00:00+00:00"),  # a zone strptime does not know: UTC all the same
     ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
+    ("Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 XX"),  # a zone nobody reads: the raw value
 ]
 
 
-@pytest.mark.parametrize("pubdate, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "ISO"])
-def test_a_date_keeps_the_stamp_of_today_while_the_zone_stays_lost(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pubdate: str, stamp: str) -> None:
-    """The four shapes of ``pubDate`` and the ``published`` each gives today (T-381).
+@pytest.mark.parametrize("pubdate, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "ISO", "unknown zone"])
+def test_a_date_gives_its_stamp_with_its_zone(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pubdate: str, stamp: str) -> None:
+    """The five shapes of ``pubDate`` and the ``published`` each gives (T-381, T-390).
 
-    The feeds date most of their entries ``GMT``. Giving those dates their ``+00:00``, which the entries dated with a numeric
-    offset already carry, would change what two readers return. The search service (``src/services/content_search.py``,
-    ``_sortable_date``) calls ``timestamp()`` on the parsed stamp, which takes one without offset as the local time of the
-    process (``Europe/Madrid`` in the container): an entry dated ``GMT`` would move one hour forward (two in summer) against
-    an entry dated with an offset in the order of its answers, and the ``published`` string of each answer would change. The
-    CSV export of the News tab writes the raw value in its date column. The loader (the News tab and the API through it) and
-    the freshness watcher take a stamp without offset as UTC and would show the same time.
+    The feeds date most of their entries ``GMT``. A date that names UTC (``GMT``, ``UT``) leaves with the ``+00:00`` it
+    means: ``strptime`` read ``GMT`` through ``%Z``, which drops the zone, and did not know ``UT``, which stayed raw with
+    a warning per entry. Every reader takes a stamp without a zone as UTC, so no entry moved: only the text says the zone
+    now, in the file and in the CSV export of the News tab, which writes the value in its date column.
 
     A date that stays raw is the one ``strptime`` cannot read, and it is warned about.
     """
@@ -383,3 +389,28 @@ def test_a_date_keeps_the_stamp_of_today_while_the_zone_stays_lost(root: Path, m
     (entry,) = [item for item in _saved(root) if item["source"] == "venturebeat_main"]
     assert entry["published"] == stamp
     assert ("Could not parse publication date" in caplog.text) == (stamp == pubdate)  # said for the raw date alone
+
+
+TEN_GMT, HALF_PAST_NINE = "Sat, 05 Dec 2026 10:00:00 GMT", "Sat, 05 Dec 2026 09:30:00 +0000"
+
+
+def test_an_entry_dated_gmt_is_the_newer_one_whatever_the_zone_of_the_machine(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An entry the feed dated ``GMT`` at ten is newer than one dated with an offset at half past nine, for every reader (T-390).
+
+    The search service used to read the stamp of the first one, ``10:00:00`` without a zone, as the local time of the
+    process: in the container it was the entry of nine, and ranked after the other. The freshness watcher, which dates
+    this file by its newest entry, read it as UTC already.
+    """
+    _serve(monkeypatch, **{etl.RSS_FEEDS["venturebeat_main"]: _dated_feed(("dated half past nine", HALF_PAST_NINE), ("dated ten", TEN_GMT))})
+
+    etl.main()
+
+    path = root / "data" / "news" / "venturebeat_latest.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert {item["title"]: item["published"] for item in saved if item["source"] == "venturebeat_main"} == {"dated half past nine": "2026-12-05T09:30:00+00:00", "dated ten": "2026-12-05T10:00:00+00:00"}
+    assert newest_item_epoch(path, "published") == datetime(2026, 12, 5, 10, 0, tzinfo=UTC).timestamp()
+
+    monkeypatch.setattr(content_search, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
+    results = ContentSearchIndex(data_dir=root / "data").search("dated")
+
+    assert [result["title"] for result in results] == ["dated ten", "dated half past nine"]

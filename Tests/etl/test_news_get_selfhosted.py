@@ -8,6 +8,7 @@ No test touches the network: ``requests.get`` is faked. None reads or writes the
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,9 @@ import pytest
 import requests
 
 from src.etl.news import news_get_selfhosted as etl
+from src.services import content_search
+from src.services.content_search import ContentSearchIndex
+from Tests.etl.clocks import madrid_clock
 
 SELFHST, LINUXSERVER = (feed["url"] for feed in etl.RSS_FEEDS)
 FOLDER = Path("data") / "selfhosted"
@@ -33,6 +37,11 @@ def _rss(*items: str) -> bytes:
 def _item(title: str, second: int) -> str:
     """One entry, published at 10:00:0``second`` UTC so two feeds can be told apart by their date."""
     return f"<item><title>{title}</title><link>https://example.com/{second}</link><guid>https://example.com/{second}</guid><pubDate>Sat, 05 Dec 2026 10:00:0{second} +0000</pubDate><description>A summary</description></item>"
+
+
+def _dated(title: str, pubdate: str) -> str:
+    """One entry with the ``pubDate`` given."""
+    return f"<item><title>{title}</title><link>https://example.com/{title.replace(' ', '-')}</link><guid>https://example.com/{title.replace(' ', '-')}</guid><pubDate>{pubdate}</pubDate></item>"
 
 
 class _Response:
@@ -148,22 +157,21 @@ def test_the_feeds_are_merged_newest_first_and_saved_as_before(monkeypatch: pyte
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved  # the dated copy of the run
 
 
-SHAPES = [  # (the pubDate on the wire, the "published" it gives today)
+SHAPES = [  # (the pubDate on the wire, the "published" it gives)
     ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # a numeric offset: kept
-    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00"),  # a named zone: parsed, without its offset
-    ("Sat, 05 Dec 2026 10:00:00 UT", "Sat, 05 Dec 2026 10:00:00 UT"),  # a zone strptime does not know: the raw value
+    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00+00:00"),  # a named zone: kept, as the offset it names
+    ("Sat, 05 Dec 2026 10:00:00 UT", "2026-12-05T10:00:00+00:00"),  # a zone strptime does not know: UTC all the same
     ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
+    ("Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 XX"),  # a zone nobody reads: the raw value
 ]
 
 
-def test_the_date_shapes_give_the_stamps_of_today_while_the_zone_decision_is_open(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    """The four shapes of ``pubDate`` and the ``published`` each gives today, pinned while the decision about the zone is open (T-381).
+def test_the_date_shapes_give_their_stamps_with_their_zone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """The five shapes of ``pubDate`` and the ``published`` each gives (T-381, T-390).
 
-    A date with a numeric offset keeps it, ``GMT`` loses its zone (``%Z`` parses it into a datetime without offset) and ``UT`` stays raw
-    (``strptime`` knows no such zone). Giving both their ``+00:00`` breaks nothing and would move four readers of this file:
-    ``tech_radar_tab``, ``content_search``, ``api/public`` and the weekly digest call ``timestamp()`` on the parsed stamp, which takes one
-    without offset as the local time of the process (``Europe/Madrid`` in the container), so those entries would sort one hour later (two
-    in summer) and the ``published`` string of two API answers would change. The freshness watcher dates this file by its mtime alone.
+    A date with a numeric offset keeps it. A date that names UTC (``GMT``, ``UT``) leaves with the ``+00:00`` it means:
+    ``strptime`` read ``GMT`` through ``%Z``, which drops the zone, and did not know ``UT``, which stayed raw. Every
+    reader takes a stamp without a zone as UTC, so no entry moved: only the text says the zone now.
     """
     items = "".join(f"<item><title>Entry {index}</title><link>https://example.com/{index}</link><guid>https://example.com/{index}</guid><pubDate>{pubdate}</pubDate></item>" for index, (pubdate, _) in enumerate(SHAPES))
     _serve(monkeypatch, {SELFHST: _rss(items), LINUXSERVER: _rss()})
@@ -172,3 +180,25 @@ def test_the_date_shapes_give_the_stamps_of_today_while_the_zone_decision_is_ope
 
     saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
     assert {entry["title"]: entry["published"] for entry in saved} == {f"Entry {index}": stamp for index, (_, stamp) in enumerate(SHAPES)}
+
+
+TEN_GMT, HALF_PAST_NINE = "Sat, 05 Dec 2026 10:00:00 GMT", "Sat, 05 Dec 2026 09:30:00 +0000"
+
+
+def test_an_entry_dated_gmt_is_the_newer_one_whatever_the_zone_of_the_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """An entry the feed dated ``GMT`` at ten is newer than one dated with an offset at half past nine, in the file and in a search (T-390).
+
+    The search service used to read the stamp of the first one, ``10:00:00`` without a zone, as the local time of the
+    process: in the container it was the entry of nine, and ranked after the other.
+    """
+    _serve(monkeypatch, {SELFHST: _rss(_dated("Dated ten", TEN_GMT)), LINUXSERVER: _rss(_dated("Dated half past nine", HALF_PAST_NINE))})
+
+    etl.main()
+
+    saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
+    assert [entry["title"] for entry in saved] == ["Dated ten", "Dated half past nine"]  # newest first in the file
+
+    monkeypatch.setattr(content_search, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
+    results = ContentSearchIndex(data_dir=tmp_path / "data").search("dated")
+
+    assert [result["title"] for result in results] == ["Dated ten", "Dated half past nine"]

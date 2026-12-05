@@ -6,6 +6,10 @@ or UTC (CI). A test that has to fail wherever it runs cannot count on the zone o
 fixed moment, and a clock or a timestamp read without a zone comes back in the hour of Madrid, as it does in the
 container. A read that names its zone is the real one. A stamp the module writes is then read back with the real
 ``datetime``, and has to name the instant whatever the clock was.
+
+The other way round, for a reader: a date the module parses with this class is one of its instances, so the epoch it
+takes from a date without a zone (``timestamp()``) is read in the hour of Madrid as well, as CPython does in the
+container.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -23,7 +27,8 @@ def madrid_clock(moment: datetime) -> type[datetime]:
     Returns:
         A subclass of ``datetime`` to set on the module under test as its ``datetime``. ``now()`` without a zone and
         ``fromtimestamp()`` without a zone answer the wall clock of Madrid, naive, as CPython does under
-        ``TZ=Europe/Madrid``; with a zone they answer as the real ``datetime`` does.
+        ``TZ=Europe/Madrid``; with a zone they answer as the real ``datetime`` does. The epoch of one of its instances
+        without a zone (``timestamp()``) is the one CPython takes there: the hour of Madrid read as local time.
     """
 
     class MadridClock(datetime):
@@ -38,5 +43,10 @@ def madrid_clock(moment: datetime) -> type[datetime]:
             if tz is None:
                 return datetime.fromtimestamp(timestamp, MADRID).replace(tzinfo=None)
             return datetime.fromtimestamp(timestamp, tz)
+
+        def timestamp(self):
+            if self.tzinfo is None:
+                return self.replace(tzinfo=MADRID).timestamp()
+            return datetime.timestamp(self)
 
     return MadridClock

@@ -28,6 +28,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 
@@ -107,10 +108,10 @@ def fetch_venturebeat_feeds() -> list[dict[str, Any]]:
                     except ValueError:
                         raise ValueError(f"Could not parse ISO format: {published_raw}") from None
 
-                # 2. RFC 2822 format (traditional RSS format)
+                # 2. RFC 2822 format (traditional RSS format). A date that names UTC ("GMT", "UT") keeps its +00:00 (T-390)
                 elif any(day in published_raw for day in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]):
                     try:
-                        published = datetime.strptime(published_raw, "%a, %d %b %Y %H:%M:%S %z").isoformat()
+                        published = datetime.strptime(utc_name_as_offset(published_raw), "%a, %d %b %Y %H:%M:%S %z").isoformat()
                     except ValueError:
                         published = datetime.strptime(published_raw, "%a, %d %b %Y %H:%M:%S %Z").isoformat()
 

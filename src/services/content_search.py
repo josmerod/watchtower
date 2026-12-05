@@ -30,7 +30,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -115,22 +115,29 @@ def _default_data_dir() -> Path:
     return Path(get_project_root()) / "data"
 
 
+def _in_utc(moment: datetime) -> datetime:
+    """The moment with its zone: one without a zone is UTC, as the loader and the freshness watcher read it (T-390)."""
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def _sortable_date(published: Any) -> float:
     """Best-effort epoch for date-desc sorting; undated entries sort last.
 
-    Mirrors ``_sortable_date`` in ``src/api/public.py`` / ``tech_radar_tab.py``
-    (same parsing fallbacks).
+    A date without a zone is UTC: ``timestamp()`` alone takes it as the local time
+    of the process, and the same entry sorted differently in the container
+    (``Europe/Madrid``) and in CI. Mirrors ``_sortable_date`` in
+    ``src/api/public.py`` / ``tech_radar_tab.py`` (same parsing fallbacks).
     """
     raw = str(published or "")
     if not raw:
         return 0.0
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        return _in_utc(datetime.fromisoformat(raw.replace("Z", "+00:00"))).timestamp()
     except ValueError:
         pass
     for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z", "%Y-%m-%d %H:%M:%S"):
         try:
-            return datetime.strptime(raw, fmt).timestamp()
+            return _in_utc(datetime.strptime(raw, fmt)).timestamp()
         except ValueError:
             continue
     return 0.0
