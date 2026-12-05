@@ -53,7 +53,7 @@ def fetch_markets() -> list[dict[str, Any]]:
         coins = response.json()
     except (requests.RequestException, ValueError) as exc:
         logger.error(f"Could not fetch CoinGecko markets: {exc}")
-        return records
+        raise
 
     for coin in coins:
         if not coin.get("id"):
@@ -108,8 +108,7 @@ def main() -> None:
     try:
         records = fetch_markets()
         if not records:
-            logger.warning("No records fetched from CoinGecko. Exiting.")
-            return
+            raise RuntimeError("CoinGecko markets ETL read nothing: the API answered with no coins; nothing was saved and the previous file is kept")
         save_markets(records)
         logger.info(f"CoinGecko markets ETL complete: {len(records)} coins.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
