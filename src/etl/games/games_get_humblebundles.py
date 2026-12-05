@@ -6,6 +6,10 @@ processed and saved into JSON and CSV files.
 
 Each listing page embeds an object per bundle (title, URL, end date, item count, the first item titles). The
 ETL reads those; reading the tiles alone gave a title and "Pay what you want", and nothing else.
+
+A listing that cannot be read costs that listing: the others still give their bundles, and the run fails only
+when none does. What the browser got from such a listing is kept under ``data/games/debug`` (the page as
+text, and a screenshot) for a look; a run that reads every listing writes nothing there.
 """
 
 import asyncio
@@ -143,9 +147,9 @@ class HumbleBundleScraper:
         self.output_dir = os.path.join(project_root, "data/games")
         ensure_directories(["data/games"])
 
-        # Ensure debug directory exists
+        # The debug folder is made when something is kept in it (_keep_debug_page), not here: a run that
+        # reads every listing has nothing to debug and leaves no file behind
         self.debug_dir = os.path.join(project_root, DEBUG_DIR)
-        ensure_directories([DEBUG_DIR])
 
     async def _setup_playwright(self, playwright):
         """Sets up the Playwright browser and context."""
@@ -160,20 +164,27 @@ class HumbleBundleScraper:
         await context.add_init_script("() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); }")
         return browser, context
 
-    async def _navigate_and_debug_page(self, page, url: str, bundle_type: str):
-        """Navigates to a URL, waits, and saves debug information."""
+    async def _navigate(self, page, url: str, bundle_type: str) -> str:
+        """Opens the listing at *url* and answers its content, as the browser holds it once its scripts ran."""
         logger.info(f"Scraping {bundle_type} bundles from {url}")
         await page.goto(url, timeout=60000)
         await page.wait_for_timeout(8000)  # Wait longer for JS to load
+        return await page.content()
 
-        content = await page.content()
+    async def _keep_debug_page(self, page, bundle_type: str, content: str) -> None:
+        """Keeps what the browser got from a listing that could not be read: the page as text, and a screenshot.
+
+        Both go to ``data/games/debug`` under fixed names, ``humble_<type>_page.html`` and ``.png``, so the
+        next listing of the same type that cannot be read overwrites them: at most eight files, and none
+        from a run that read every listing. Nothing deletes them; a healthy run writes none.
+        """
+        ensure_directories([DEBUG_DIR])
         debug_html_path = os.path.join(self.debug_dir, f"humble_{bundle_type}_page.html")
         debug_screenshot_path = os.path.join(self.debug_dir, f"humble_{bundle_type}_page.png")
         with open(debug_html_path, "w", encoding="utf-8") as f:
             f.write(content)
         await page.screenshot(path=debug_screenshot_path)
-        logger.info(f"Saved debug info to {debug_html_path} and {debug_screenshot_path}")
-        return content
+        logger.info(f"Kept what the {bundle_type} listing showed in {debug_html_path} and {debug_screenshot_path}")
 
     def _extract_bundles_with_bs(self, soup, bundle_type: str, all_bundles: list):
         """Extracts bundle elements from HTML content using BeautifulSoup."""
@@ -226,8 +237,16 @@ class HumbleBundleScraper:
         logger.info(f"Extracted {bundles_found_bs} bundle(s) from {bundle_type} page via BeautifulSoup")
         return bundles_found_bs
 
-    async def _extract_bundles_from_js(self, page, bundle_type: str, all_bundles: list):
-        """Extracts bundle data embedded in JavaScript variables on the page."""
+    async def _extract_bundles_from_js(self, page, bundle_type: str, all_bundles: list, keep_debug: bool = False):
+        """Extracts bundle data embedded in JavaScript variables on the page.
+
+        Args:
+            page: The page the browser holds.
+            bundle_type: The listing's type (``games``, ``books``, ``software``, ``all``).
+            all_bundles: The bundles read so far; what the scripts state is appended to it.
+            keep_debug: Whether to keep what the scripts hold under ``data/games/debug``, for a look. The
+                caller asks for it when the page embeds no bundle data, the case the dump is for.
+        """
         logger.info(f"Attempting to extract bundle data from JavaScript for {bundle_type}")
         js_bundles_data = await page.evaluate(r"""
             () => {
@@ -278,11 +297,12 @@ class HumbleBundleScraper:
             }
         """)
 
-        if js_bundles_data:
+        if js_bundles_data and keep_debug:
             debug_js_path = os.path.join(self.debug_dir, f"humble_{bundle_type}_js_data.json")
             with open(debug_js_path, "w", encoding="utf-8") as f:
                 json.dump(js_bundles_data, f, indent=2)
 
+        if js_bundles_data:
             for result in js_bundles_data:
                 source = result.get("source", "unknown")
                 data = result.get("data", [])
@@ -330,21 +350,26 @@ class HumbleBundleScraper:
         from bs4 import BeautifulSoup
 
         try:
-            content = await self._navigate_and_debug_page(page, url, bundle_type)
-            embedded = [b for b in embedded_bundles(content) if not any(known["link"] == b["link"] for known in all_bundles)]
+            content = await self._navigate(page, url, bundle_type)
+            stated = embedded_bundles(content)
+            if not stated:
+                # The page embeds no bundle: it is not the one this scraper reads, or it changed shape. Keep what the browser got, for a look
+                await self._keep_debug_page(page, bundle_type, content)
+                logger.warning(f"The {bundle_type} page embeds no bundle data; falling back to its markup")
+            embedded = [b for b in stated if not any(known["link"] == b["link"] for known in all_bundles)]
             all_bundles.extend(embedded)
             if embedded:
                 logger.info(f"Read {len(embedded)} new bundle(s) from the data embedded in the {bundle_type} page")
                 return
+            if stated:
+                logger.info(f"The {bundle_type} page embeds {len(stated)} bundle(s), all read from an earlier page; looking at its markup for more")
 
-            # No embedded data: the page changed shape. Read its markup instead, which states much less.
-            logger.warning(f"The {bundle_type} page embeds no bundle data; falling back to its markup")
             soup = BeautifulSoup(content, "html.parser")
 
             bundles_found_bs = self._extract_bundles_with_bs(soup, bundle_type, all_bundles)
 
             if bundles_found_bs == 0 or bundle_type == "all":  # "all" type might have more JS data
-                await self._extract_bundles_from_js(page, bundle_type, all_bundles)
+                await self._extract_bundles_from_js(page, bundle_type, all_bundles, keep_debug=not stated)
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
             logger.error(f"Error scraping {bundle_type} bundles from {url}: {e}")
 
@@ -374,8 +399,13 @@ class HumbleBundleScraper:
                 page = await context.new_page()
 
                 logger.info("Visiting main Humble Bundle site to establish cookies")
-                await page.goto("https://www.humblebundle.com/", timeout=60000)
-                await page.wait_for_timeout(3000)  # Allow cookies to settle
+                try:
+                    await page.goto("https://www.humblebundle.com/", timeout=60000)
+                    await page.wait_for_timeout(3000)  # Allow cookies to settle
+                except Exception as e:  # broad by design: Playwright scraping of external site
+                    # The visit only sets cookies: failing to make it is one failed read of the run, not its end.
+                    # The listings are read without them; if none gives a bundle, the run fails below
+                    logger.error(f"Could not open the home page to establish cookies ({type(e).__name__}); reading the listings without them")
 
                 for url, bundle_type in bundle_sources:
                     await self._process_single_bundle_url(page, url, bundle_type, all_bundles)
@@ -841,8 +871,6 @@ async def main_async() -> None:
 
 def main() -> None:
     """Main entry point for the Humble Bundle ETL process."""
-    logger.info("Starting Humble Bundle ETL process")
-
     try:
         # On Windows, use the ProactorEventLoop policy
         if sys.platform == "win32":
