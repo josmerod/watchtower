@@ -419,6 +419,76 @@ def test_a_price_api_answer_that_is_not_json_fails_the_run_with_one_line(monkeyp
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
 
 
+# The price API on a day when nothing of the listing is discounted: entries that state their title and no sale price
+NO_SALE_PRICES = json.dumps({"prices": [{"title_id": 70010000102604, "regular_price": {"raw_value": 4990}, "sales_status": "onsale"}, {"title_id": 70010000038868, "sales_status": "not_found"}]})
+
+
+@pytest.mark.parametrize(
+    ("body", "case"),
+    [
+        ('{"prices": []}', "an empty price list"),
+        (NO_SALE_PRICES, "no title with a sale price"),
+    ],
+)
+def test_a_price_api_answer_without_a_sale_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, body: str, case: str) -> None:
+    """An answer is not a failed read: the API lists nothing or puts nobody on sale, and the exit code says the run went well."""
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.pages[price_call(IDS)] = body
+    previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING):
+        eshop.main()  # not a failed run: the exit code is 0
+
+    assert "No games on sale to record" in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    assert rates.RATE_URL not in site.calls  # nothing to convert: the rate API is not asked
+    assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
+
+
+def test_a_product_list_whose_items_state_no_id_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The listing holds items and not one carries the id the run joins the prices on: a failed run, not a store without a sale."""
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.pages[listing(1)] = embedded_state({"resultProducts": [{"name": "a title without its id"}, "junk"]})
+    previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        eshop.main()
+
+    assert excinfo.value.code == 1
+    assert "eShop JP sales ETL failed: sale listing: the product list holds 2 items and none states its id" in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [listing(1)]  # the run stops there: no price call, no rate either
+    assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
+
+
+def test_a_price_list_whose_entries_state_no_title_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The list is there and not one entry is one of the API: a failed run, not a day without a sale."""
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.pages[price_call(IDS)] = '{"prices": ["70010000102604", {"neither": "a title"}]}'
+    previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        eshop.main()
+
+    assert excinfo.value.code == 1
+    assert "eShop JP sales ETL failed: price API: the list holds 2 entries and none states a title id" in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
+    assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
+
+
 # --- My Nintendo Store JP: the euros next to the yen ---
 def kept_rate(root: Path) -> dict | None:
     """The rate the last run kept on disk, or None when none was."""

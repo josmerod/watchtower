@@ -53,6 +53,10 @@ def parse_listing_page(html: str) -> list[dict[str, Any]]:
     """The tiles of a listing page: the state the store ships inside its HTML.
 
     Each tile keeps the nsuid, the title, the platform, the sale price and the discount label the store shows.
+
+    SourceError when the page is not a listing: no embedded state, a state without a product list, or a list
+    that holds items and not one with the id the prices are joined on. A list that is there and empty is an
+    answer: a page without titles.
     """
     match = _MOBIFY_SCRIPT.search(html)
     if match is None:
@@ -65,7 +69,11 @@ def parse_listing_page(html: str) -> list[dict[str, Any]]:
     for query in queries if isinstance(queries, list) else []:
         data = query.get("state", {}).get("data") if isinstance(query, dict) else None
         if isinstance(data, dict) and isinstance(data.get("resultProducts"), list):
-            tiles = [tile for tile in data["resultProducts"] if isinstance(tile, dict) and tile.get("id")]
+            listed = data["resultProducts"]
+            tiles = [tile for tile in listed if isinstance(tile, dict) and tile.get("id")]
+            if listed and not tiles:
+                # Items are there and not one can be read: the page is not the listing this parser reads
+                raise SourceError(f"sale listing: the product list holds {len(listed)} items and none states its id")
             logger.debug(f"sale listing: page {data.get('pagingInfo', {}).get('currentPage')}: {len(tiles)} titles")
             return tiles
     raise SourceError("sale listing: the embedded state has no product list")
@@ -94,15 +102,21 @@ def _yen(value: Any) -> int | None:
 def parse_prices(payload: Any) -> dict[str, dict[str, Any]]:
     """The price API answer as ``nsuid -> prices and sale window``; a title without a sale price stays out.
 
-    SourceError when the answer holds no list of prices: it is not the answer of the API.
+    SourceError when the answer holds no list of prices, or a list whose entries are there and not one states
+    its title: it is not the answer of the API. A list that is there and empty is an answer, as is a list of
+    titles nobody put on sale.
     """
     prices: dict[str, dict[str, Any]] = {}
     entries = payload.get("prices") if isinstance(payload, dict) else None
     if not isinstance(entries, list):
         raise SourceError(f"price API: no list of prices in the answer ({type(entries).__name__})")
-    for entry in entries:
-        discount = entry.get("discount_price") if isinstance(entry, dict) else None
-        regular = entry.get("regular_price") if isinstance(entry, dict) else None
+    titled = [entry for entry in entries if isinstance(entry, dict) and entry.get("title_id") is not None]
+    if entries and not titled:
+        # Entries are there and not one is one of this API: the answer is not the one this parser reads
+        raise SourceError(f"price API: the list holds {len(entries)} entries and none states a title id")
+    for entry in titled:
+        discount = entry.get("discount_price")
+        regular = entry.get("regular_price")
         if not isinstance(discount, dict) or not isinstance(regular, dict):
             continue
         prices[str(entry.get("title_id"))] = {
