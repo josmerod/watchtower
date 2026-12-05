@@ -3,6 +3,10 @@
 Fixture-based: nothing touches the network. ``Tests/etl/fixtures/linkly_best_100.csv`` and
 ``linkly_top_repos.csv`` are the two lists of 2026-12-01, cut to their first rows (the repositories list keeps
 rank 8 as well: a repository new on the list). The rows are the CSV's own, Chinese text included.
+
+A run whose two lists could neither be read, or that hold no row, ends with a ``RuntimeError`` and writes nothing:
+the previous files stay, as after a refusal. A run that read one list ends as it always did. The helper that ends
+such a run is tested in ``test_skills_mcp_common.py``.
 """
 
 import csv
@@ -12,6 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import requests
 
 from Tests.etl.skills_mcp_support import SNAPSHOT, SNAPSHOT_STAMP, SNAPSHOT_TEXT, fixture_text, isolated_project_root, no_network, no_polite_wait, retry_without_waiting
 from Tests.etl.skills_mcp_support import response as _response
@@ -24,10 +29,27 @@ BASE = "https://raw.githubusercontent.com/LinklyAI/best-skills/main/data/latest/
 URLS = {"linkly_best_skills": f"{BASE}/best-100.csv", "linkly_top_repos": f"{BASE}/top-repos.csv"}
 SKILLS = ["agent-browser", "frontend-design", "find-skills", "nano-banana-pro", "remotion-best-practices", "grill-me"]
 REPOS = ["mattpocock/skills", "obra/superpowers", "affaan-m/ECC", "anthropics/skills", "DietrichGebert/ponytail", "anthropics/claude-code", "Graphify-Labs/graphify"]
+READ_NOTHING = f"Linkly ETL read nothing: no record from {', '.join(URLS)}; nothing was saved and the previous file is kept"
 
 
 def _document(name: str) -> str:
     return fixture_text(name)
+
+
+def _header(name: str) -> str:
+    """A well-formed list of the source that holds no row: the header of the captured document."""
+    return _document(name).splitlines()[0] + "\n"
+
+
+def _previous_lists(folder: Path) -> None:
+    """The last good file of each list, as a previous run left it."""
+    for stem in URLS:
+        (folder / f"{stem}_latest.json").write_text(f'[{{"title": "the old {stem}"}}]', encoding="utf-8")
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, by name and byte for byte."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
 
 
 def _skill_entries() -> list[dict]:
@@ -198,6 +220,74 @@ class TestTheRun:
         assert written == {"linkly_best_skills": 6, "linkly_top_repos": 0}
         assert previous.read_text(encoding="utf-8") == '[{"title": "the old file"}]'
         assert len(json.loads((tmp_path / "linkly_best_skills_latest.json").read_text(encoding="utf-8"))) == 6
+
+    def test_the_first_list_refused_leaves_its_file_and_the_second_is_written(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        previous = tmp_path / "linkly_best_skills_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        _serve(monkeypatch, _response("", 429), _response(_document("linkly_top_repos.csv")))
+
+        written = etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert written == {"linkly_best_skills": 0, "linkly_top_repos": 7}  # one list read: the run ends as usual
+        assert previous.read_text(encoding="utf-8") == '[{"title": "the old file"}]'
+        assert len(json.loads((tmp_path / "linkly_top_repos_latest.json").read_text(encoding="utf-8"))) == 7
+
+    def test_a_refusal_on_every_list_fails_the_run_and_keeps_the_previous_files(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request):
+        _previous_lists(tmp_path)
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response("", 403), _response("", 403))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert [call["url"] for call in calls] == list(URLS.values())  # a refusal is not retried
+        assert request.getfixturevalue("no_polite_wait") == [1.0]  # the pause between the two requests stays
+        assert _tree(tmp_path) == before  # no snapshot of nothing
+
+    def test_a_network_error_on_every_list_fails_the_run_without_writing(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        _previous_lists(tmp_path)
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, requests.ConnectionError("name or service not known"))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 2 * 4 and _tree(tmp_path) == before  # one attempt and three retries per list
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            (_header("linkly_best_100.csv"), _header("linkly_top_repos.csv")),  # well-formed lists that hold no row
+            ("rank,skill\n1,\n", "rank,repo\n1,\n"),  # rows without a usable name
+        ],
+        ids=["no-row", "no-usable-row"],
+    )
+    def test_a_list_without_a_row_on_every_list_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, first: str, second: str):
+        _previous_lists(tmp_path)
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response(first), _response(second))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 2 and _tree(tmp_path) == before
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_files(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        _previous_lists(tmp_path)
+        before = _tree(tmp_path)
+        real = etl.run
+        monkeypatch.setattr(etl, "run", lambda *args, **kwargs: real(*args, output_dir=str(tmp_path), **kwargs))
+        _serve(monkeypatch, _response("", 503))  # a server error on both lists: retried, then given up
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == READ_NOTHING
+        assert f"Linkly ETL failed: {READ_NOTHING}" in caplog.text
+        assert _tree(tmp_path) == before
 
     def test_the_attribution_the_license_asks_for(self):
         assert "Best Skills by Linkly AI" in etl.ATTRIBUTION and "https://github.com/LinklyAI/best-skills" in etl.ATTRIBUTION and "CC BY 4.0" in etl.ATTRIBUTION
