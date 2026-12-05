@@ -12,8 +12,8 @@ What the source gives (checked on 2026-12-01 with ``requests``: no key, no login
 What it does not give: the 14,152 servers it ranks beyond the first hundred, or the 39,214 it saw. A server
 without an npm package has ``null`` there, which the record keeps as empty values.
 
-A refused, empty or changed answer leaves the last good file in place (see ``common``). Feeds the "Artifacta"
-subtab of Skills & MCPs (T-141). One request per run.
+A refused, empty or changed answer leaves the last good file in place (see ``common``), and a run that reads nothing
+fails instead of exiting 0. Feeds the "Artifacta" subtab of Skills & MCPs (T-141). One request per run.
 
 Usage:
     uv run python -m src.etl.skills_mcp.artifacta_etl
@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.etl.skills_mcp.common import Ranking, datetime_or_none, first_seen_key, float_or_none, int_or_none, report, run_rankings
+from src.etl.skills_mcp.common import Ranking, datetime_or_none, fail_if_nothing_read, first_seen_key, float_or_none, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import ArtifactaServerModel
 from src.utils.logging import get_logger
@@ -124,9 +124,14 @@ def run(now: datetime | None = None, output_dir: str | Path | None = None) -> di
     Returns:
         Records written (keyed by file stem). A 0 means the source gave nothing usable, and the previous file
         was left in place.
+
+    Raises:
+        RuntimeError: When the ranking could not be read or holds no server. Nothing was saved, and the previous
+            file is left in place.
     """
     written = run_rankings(RANKINGS, source=SOURCE, now=now, output_dir=output_dir)
     report(SOURCE, written)
+    fail_if_nothing_read(SOURCE, written)
     return written
 
 

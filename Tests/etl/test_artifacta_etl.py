@@ -3,12 +3,16 @@
 Fixture-based: nothing touches the network. ``Tests/etl/fixtures/artifacta_data.json`` is the Top 100 document of
 artifacta.io captured on 2026-11-29T15:02:43Z: its metadata as it is and its first four servers, plus the first
 server without an npm package (rank 10) moved up.
+
+A run whose ranking could not be read, or that holds no server, ends with a ``RuntimeError`` and writes nothing:
+the previous file stays, as after a refusal. The helper that ends such a run is tested in ``test_skills_mcp_common.py``.
 """
 
 import json
 from pathlib import Path
 
 import pytest
+import requests
 
 from Tests.etl.skills_mcp_support import SNAPSHOT, SNAPSHOT_STAMP, SNAPSHOT_TEXT, fixture_text, isolated_project_root, json_response, no_network, no_polite_wait, retry_without_waiting
 from Tests.etl.skills_mcp_support import response as _response
@@ -20,6 +24,7 @@ from src.models.skills_mcp import ArtifactaServerModel
 STEM = "artifacta_top_servers"
 URL = "https://artifacta.io/mcp-leaderboard/data.json"
 RANKS = [1, 2, 3, 4, 10]
+READ_NOTHING = f"Artifacta ETL read nothing: no record from {STEM}; nothing was saved and the previous file is kept"
 
 
 def _document() -> str:
@@ -32,6 +37,11 @@ def _entries() -> list[dict]:
 
 def _records() -> list[dict]:
     return etl.build_records(_entries(), snapshot_at=SNAPSHOT)
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, by name and byte for byte."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
 
 
 class TestTheDocument:
@@ -131,22 +141,71 @@ class TestTheRun:
         assert request.getfixturevalue("no_polite_wait") == []  # one request: no pause
         assert sorted(path.name for path in tmp_path.iterdir()) == [f"artifacta_top_servers_{SNAPSHOT_STAMP}.json", f"{STEM}_latest.json"]
 
-    def test_a_refusal_leaves_the_previous_file_and_is_not_retried(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    def test_a_refusal_leaves_the_previous_file_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         previous = tmp_path / f"{STEM}_latest.json"
         previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
         calls = _serve(monkeypatch, _response("", 403))
 
-        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {STEM: 0}
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
-        assert len(calls) == 1 and previous.read_text(encoding="utf-8") == '[{"title": "the old file"}]'
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before  # a refusal is not retried, and no snapshot of nothing
 
-    def test_an_answer_that_is_not_json_leaves_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    def test_an_answer_that_is_not_json_fails_the_run_and_leaves_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         previous = tmp_path / f"{STEM}_latest.json"
         previous.write_text("[1]", encoding="utf-8")
+        before = _tree(tmp_path)
         _serve(monkeypatch, _response("<html><h1>Moved</h1></html>"))
 
-        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {STEM: 0}
-        assert previous.read_text(encoding="utf-8") == "[1]"
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert _tree(tmp_path) == before
+
+    def test_a_network_error_is_retried_four_times_and_then_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text("[1]", encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, requests.ConnectionError("name or service not known"))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 4 and _tree(tmp_path) == before  # one attempt and three retries
+
+    @pytest.mark.parametrize("servers", [[], [{"display_name": "No repository"}]], ids=["no-server", "no-usable-server"])
+    def test_a_leaderboard_without_a_server_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, servers: list[dict]):
+        document = json.loads(_document())
+        document["servers"] = servers  # a well-formed document with no server, or none with a repository
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, json_response(document))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        real = etl.run
+        monkeypatch.setattr(etl, "run", lambda *args, **kwargs: real(*args, output_dir=str(tmp_path), **kwargs))
+        _serve(monkeypatch, _response("", 429))
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == READ_NOTHING
+        assert f"artifacta ETL failed: {READ_NOTHING}" in caplog.text
+        assert _tree(tmp_path) == before
 
     def test_the_files_under_the_data_domain_by_default(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         from src.etl.skills_mcp import common

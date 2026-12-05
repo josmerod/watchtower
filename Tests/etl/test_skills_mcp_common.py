@@ -1,4 +1,4 @@
-"""Tests of the shared pieces of the Skills & MCPs ETLs (T-141): the polite GET, the refusal rule, the files and the run loop.
+"""Tests of the shared pieces of the Skills & MCPs ETLs (T-141): the polite GET, the refusal rule, the files, the run loop and the end of a run.
 
 No network: a real ``requests.get`` fails the test, and the answers are fakes. Files live under tmp_path.
 """
@@ -328,6 +328,19 @@ class TestTheRunLoop:
 
         assert "example.test: 2 records written to toy_a_latest.json" in caplog.text
         assert "example.test: nothing usable for toy_b; the previous file is left as it was" in caplog.text
+
+
+class TestTheEndOfTheRun:
+    """The run loop keeps the previous file ranking by ranking; the end of the run tells a dead source from a quiet day."""
+
+    def test_nothing_read_fails_the_run(self):
+        with pytest.raises(RuntimeError) as failed:
+            common.fail_if_nothing_read("example.test", {"toy_a": 0, "toy_b": 0})
+
+        assert str(failed.value) == "example.test ETL read nothing: no record from toy_a, toy_b; nothing was saved and the previous file is kept"
+
+    def test_one_ranking_read_ends_the_run_as_usual(self):
+        common.fail_if_nothing_read("example.test", {"toy_a": 2, "toy_b": 0})  # a partial run: the previous file of toy_b stays
 
 
 def test_where_the_files_go_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

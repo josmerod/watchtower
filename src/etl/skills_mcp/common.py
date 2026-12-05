@@ -1,4 +1,4 @@
-"""Shared pieces of the Skills & MCPs ETLs (T-141): one polite GET, the refusal rule, the files and the run loop.
+"""Shared pieces of the Skills & MCPs ETLs (T-141): one polite GET, the refusal rule, the files, the run loop and the end of a run.
 
 Every ETL of the subpackage reads one or two public rankings (a page, a JSON document or a CSV), one request each,
 and writes one file per ranking under ``data/skills_mcp/``: ``<stem>_<timestamp>.json`` (the snapshot) and
@@ -13,6 +13,8 @@ The rules, the same for every source:
   freshness watcher reports the file as stale after a day without a rewrite.
 - An answer that carries no usable ranking (a changed page, an empty list) is treated like a refusal.
 - Nothing usable is ever overwritten with something empty: a 0 in the run's return means the previous file stayed.
+- A run that reads not one ranking fails instead of exiting 0 (``fail_if_nothing_read``): nothing was saved, the
+  previous files stay, and a dead source is not taken for a quiet day.
 - A record keeps ``first_seen``, the first run that listed its item, read from the previous files before the first
   one is rewritten.
 
@@ -292,3 +294,20 @@ def report(source: str, written: dict[str, int]) -> None:
     """Log what a run wrote, one line per ranking."""
     for stem, count in written.items():
         logger.info(f"{source}: {count} records written to {stem}_latest.json" if count else f"{source}: nothing usable for {stem}; the previous file is left as it was")
+
+
+def fail_if_nothing_read(source: str, written: dict[str, int]) -> None:
+    """End a run that read nothing: every ranking was refused, unreadable or carried no usable list.
+
+    Such a run used to exit 0, like a quiet day. The run loop wrote nothing (it never saves a ranking it could not
+    read), so the previous files stay. A run that read one ranking is left alone: it ends as it always did.
+
+    Args:
+        source: Name of the source, for the message.
+        written: What :func:`run_rankings` returned.
+
+    Raises:
+        RuntimeError: When ``written`` holds nothing but zeros.
+    """
+    if not any(written.values()):
+        raise RuntimeError(f"{source} ETL read nothing: no record from {', '.join(written)}; nothing was saved and the previous file is kept")
