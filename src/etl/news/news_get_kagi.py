@@ -216,7 +216,7 @@ def main():
 
         if not any(articles for articles in all_articles.values()):
             logger.warning("No articles retrieved from any Kagi RSS feeds, ETL process cannot continue")
-            return
+            raise RuntimeError("Kagi ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         # Process the articles
         processed_data = process_kagi_articles(all_articles)
@@ -229,6 +229,7 @@ def main():
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in Kagi RSS ETL process: {e}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":
