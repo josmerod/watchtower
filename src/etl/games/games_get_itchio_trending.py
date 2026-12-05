@@ -24,7 +24,8 @@ from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
 logger = get_logger("ItchIo_Trending_ETL")
-ITC_URL = "https://itch.io/games/top-sellers"  # Changed to use top sellers page
+ITC_URL = "https://itch.io/games/top-sellers"
+MAX_GAMES = 20  # the top sellers to record
 
 
 def own_text(element: Any, fallback: str) -> str:
@@ -49,15 +50,35 @@ def own_text(element: Any, fallback: str) -> str:
     return text or fallback
 
 
+def card_title(item: Any) -> str:
+    """The title an item of the page states by itself; "" when it states none.
+
+    A card (``div.game_cell``) states it in its title element, by the words of that element alone (``own_text``).
+    A link alone (``a.game_link``, the day the page holds no card) is its own title. The link on the thumbnail of
+    a game states none: it is no record.
+    """
+    if item.name == "a":
+        return item.get_text(strip=True)
+    return own_text(item.find("div", class_="game_title") or item.find("div", class_="title"), "")
+
+
+def _count(count: int, noun: str) -> str:
+    """``count`` with its noun: "1 card", "2 links"."""
+    return f"{count} {noun}{'s' if count != 1 else ''}"
+
+
 def get_itchio_trending() -> None:
-    """Fetches trending games from itch.io and saves them as JSON and CSV.
+    """Fetches the top sellers of itch.io and saves them as JSON and CSV.
 
     Extracted values:
-    - title: game title
-    - author: game developer/creator
-    - price: game price
-    - url: game URL on itch.io
+    - title: game title, as the card states it
+    - author: game developer/creator ("Unknown Author" when the card states none)
+    - price: the price tag of the card ("Free" when it has none); null when the page states none (a link alone)
+    - link: game URL on itch.io
     - fetched_at: ISO timestamp when the ETL was run
+
+    Raises:
+        SourceError: the page could not be read, or nothing in it is a game. Nothing is written then.
     """
     logger.info("Fetching itch.io trending games")
 
@@ -73,35 +94,42 @@ def get_itchio_trending() -> None:
 
     soup = BeautifulSoup(response.content, "html.parser")
 
-    # Find game items on the page
-    game_items = soup.find_all("div", class_="game_cell")
+    # Find the games on the page: one card each. The day the page holds no card, its links name them instead
+    # (two per game: the one on the thumbnail and the one on the title).
+    cards = soup.find_all("div", class_="game_cell")
+    is_card = bool(cards)
+    items, what = (cards, "card") if cards else (soup.find_all("a", class_="game_link"), "link")
+    logger.debug(f"Found {len(items)} game {what}s on the page")
 
-    logger.debug(f"Found {len(game_items)} game items on the page")
-
-    if not game_items:
-        # Try alternative selector
-        game_items = soup.find_all("a", class_="game_link")
-        logger.debug(f"Using alternative selector, found {len(game_items)} items")
-
-    trending_list: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
+    untitled = 0  # the cards that state no title
+    titled = 0  # the items that state one
     fetched_at = datetime.now(UTC).isoformat()
 
-    for item in game_items[:20]:  # Limit to top 20 games
+    for item in items:
+        if len(records) == MAX_GAMES:
+            break  # the top sellers
         try:
-            # Extract game information: the title and the author by their own words, not with the tags of the card
-            title = own_text(item.find("div", class_="game_title") or item.find("div", class_="title"), "Unknown Title")
+            title = card_title(item)
+            if not title:
+                # The link on a thumbnail is no record by design; a card that states no title is news, counted below
+                untitled += is_card
+                continue
+            titled += 1
+            # The author by its own words, not with the tags of the card
             author = own_text(item.find("div", class_="game_author") or item.find("div", class_="game_author_name"), "Unknown Author")
 
             price_elem = item.find("div", class_="price_value") or item.find("span", class_="price")
-            price = price_elem.get_text(strip=True) if price_elem else "Free"
+            # A card without a price tag is free, the way itch.io lists one; a link alone states no price at all
+            price = price_elem.get_text(strip=True) if price_elem else ("Free" if is_card else None)
 
             # Get the link
-            link_elem = item.find("a") if item.name != "a" else item
+            link_elem = item.find("a") if is_card else item
             url = cast("str", link_elem.get("href", "")) if link_elem else ""  # href is never multi-valued; cast drops bs4's AttributeValueList union
             if url and not url.startswith("http"):
                 url = f"https://itch.io{url}"
 
-            trending_list.append(
+            records.append(
                 {
                     "title": title,
                     "author": author,
@@ -115,16 +143,20 @@ def get_itchio_trending() -> None:
             logger.warning(f"A game of the page could not be read ({type(e).__name__})")
             continue
 
-    if not trending_list:
-        raise SourceError("itch.io trending games ETL read nothing: the page lists no game; nothing was saved and the previous files are kept")
+    if not records:
+        # A record without a title is not a record: items that state none used to be written as "Unknown Title",
+        # two per game on a page of links, and the run ended with the exit code 0
+        if not items:
+            why = "the page lists no game"
+        elif not titled:
+            why = f"the page holds {_count(len(items), what)} and none states a title"
+        else:
+            why = f"the page holds {_count(len(items), what)}, {titled} state{'s' if titled == 1 else ''} a title and none could be read"
+        raise SourceError(f"itch.io trending games ETL read nothing: {why}; nothing was saved and the previous files are kept")
+    if untitled:
+        logger.warning(f"{_count(untitled, 'card')} on the page state{'s' if untitled == 1 else ''} no title: not recorded")
 
-    df = pd.DataFrame(trending_list)
-
-    # Only sort if DataFrame is not empty and has required columns
-    if not df.empty and "title" in df.columns:
-        df = df.sort_values(by="title")
-    else:
-        logger.warning("DataFrame is empty or missing 'title' column, skipping sort")
+    df = pd.DataFrame(records).sort_values(by="title")
 
     output_dir = os.path.join(get_project_root(), "data/games")
     ensure_directories(["data/games"])

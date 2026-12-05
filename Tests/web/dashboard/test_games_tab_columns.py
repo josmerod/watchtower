@@ -254,6 +254,22 @@ def test_the_day_shown_is_the_one_in_spain(value, expected) -> None:
     assert games_tab.format_display_date(value) == expected
 
 
+def test_the_trending_table_does_not_call_a_price_nobody_stated_free(fresh_games_data, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """T-394: a record the Itch.io ETL builds from a link alone carries no price (null). "Gratis" would be a price nobody stated."""
+    rows = [
+        {"title": "Priced game", "link": "https://example.invalid/p", "author": "Studio", "price": "$4.99"},
+        {"title": "Free game", "link": "https://example.invalid/f", "author": "Studio", "price": "Free"},
+        {"title": "Link alone", "link": "https://example.invalid/l", "author": "Unknown Author", "price": None},
+    ]
+    (tmp_path / "itchio_trending.json").write_text(json.dumps(rows), encoding="utf-8")
+    monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
+
+    games_tab.load_trending_data()
+    cells = _texts(games_tab.render_trending_sub_tab(games_tab.ALL_GAMES_DATA["trending"]))
+
+    assert cells == ["Título", "Autor", "Precio", "Priced game", "Studio", "$4.99", "Free game", "Studio", "Gratis", "Link alone", "Unknown Author", "N/A"]
+
+
 # --- The stand-alone app: python -m src.web.dashboard.components.games_tab (T-198) ---
 # Its block read DATA_LOADED_SUCCESSFULLY["trending"] before that key existed (load_trending_data() adds it) and died on KeyError.
 

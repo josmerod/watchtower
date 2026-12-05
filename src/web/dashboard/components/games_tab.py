@@ -870,7 +870,12 @@ def render_trending_sub_tab(df):
     ]
     table_body_rows = []
     for row in df.head(50).to_dict("records"):
-        price_display = "Gratis" if row.get("price_numeric", -1) == 0.0 else (f"${row.get('price_numeric', 0.0):.2f}" if pd.notna(row.get("price_numeric")) else "N/A")
+        # "Gratis" is for a price the page stated as free ("Free", 0): a record the ETL builds from a link alone
+        # carries no price at all, and its cell says so
+        price = row.get("price")
+        stated = price is not None and not pd.isna(price) and str(price).strip() != ""
+        amount = row.get("price_numeric")
+        price_display = "N/A" if not stated or pd.isna(amount) else ("Gratis" if amount == 0.0 else f"${amount:.2f}")
         table_body_rows.append(
             html.Tr(
                 [
