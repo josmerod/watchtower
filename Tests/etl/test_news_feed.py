@@ -11,6 +11,7 @@ import pytest
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import _feed
+from src.etl.news import news_get_kdnuggets, news_get_thenewstack
 from src.etl.news._feed import utc_name_as_offset
 
 RFC = "%a, %d %b %Y %H:%M:%S %z"
@@ -159,3 +160,16 @@ def test_the_request_carries_the_user_agent_of_the_scrapers() -> None:
     that made ``requests`` ask (T-374). Every module of the family sends these headers: the test of each reads them on its request.
     """
     assert _feed.HEADERS == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+
+
+def test_two_feeds_keep_the_user_agent_of_feedparser() -> None:
+    """T-396: a feed whose answer changes with the user agent of the scrapers stays as it was.
+
+    Read on 2026-12-06, each feed once under both agents: KDnuggets answers 403 from its nginx to the one of the scrapers and 200
+    with 10 entries to the one of feedparser; The New Stack answers 403 with the header of a challenge of Cloudflare, and 200
+    with 26 entries. The two readers ask under ``FEEDPARSER_HEADERS``; the test of each reads it on its request.
+    """
+    assert _feed.FEEDPARSER_HEADERS == _feed.HEADERS | {"User-Agent": feedparser.USER_AGENT}
+    assert _feed.FEEDPARSER_HEADERS["User-Agent"] == feedparser.USER_AGENT != SCRAPER_DEFAULT_USER_AGENT
+    for module in (news_get_kdnuggets, news_get_thenewstack):
+        assert module.HEADERS is _feed.FEEDPARSER_HEADERS

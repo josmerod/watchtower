@@ -91,6 +91,10 @@ def published_date(published_raw: str) -> str:
 # scrapers (T-336) where it sent its own (T-396): its own was kept until the helpers were shared, so that the answer would not
 # change in the change that made ``requests`` ask.
 HEADERS = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+# The same request under the user agent feedparser sent while it fetched the feeds itself. Two feeds answer 403 to the one of the
+# scrapers and 200 to this one (read on 2026-12-06, each under both): KDnuggets from its nginx with an HTML page, The New Stack from
+# Cloudflare with a challenge. They keep this one, as T-396 says: a feed whose answer changes stays as it was.
+FEEDPARSER_HEADERS = HEADERS | {"User-Agent": feedparser.USER_AGENT}
 REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
 # Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.
 TRANSIENT_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
