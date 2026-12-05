@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ import requests
 
 from src.etl.news import news_get_meneame as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 FEEDS = {"general": "https://www.meneame.net/rss", "tecnologia": "https://www.meneame.net/m/tecnologia/rss"}  # what the module asks, in its order
 URLS = list(FEEDS.values())
@@ -499,3 +501,15 @@ def test_the_json_files_are_written_as_utf8(monkeypatch: pytest.MonkeyPatch, roo
 
     assert len(opened) == 2 * len(FEEDS) and all(name.endswith(".json") for name, _ in opened)  # the dated file and the latest one, per feed
     assert {encoding for _, encoding in opened} == {"utf-8"}
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _serve(monkeypatch, DEFAULT, **{url: _Answer(_rss(_item(f"Link of {feed}", f"https://www.meneame.net/story/{feed}"))) for feed, url in FEEDS.items()})
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    for feed in FEEDS:
+        (article,) = json.loads((root / "data" / "meneame" / f"meneame_{feed}_latest.json").read_text(encoding="utf-8"))
+        assert article["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00", feed

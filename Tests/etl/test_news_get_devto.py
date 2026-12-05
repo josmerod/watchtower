@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ import requests
 
 from src.etl.news import news_get_devto as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 ARTICLE = {
     "title": "A post",
@@ -145,3 +147,14 @@ def test_an_answer_with_one_article_is_saved_as_before(monkeypatch: pytest.Monke
     assert set(article["metadata"]) == {"api_source", "processed_at"} and article["metadata"]["api_source"] == "devto_public_api"
     assert sleeps == []  # a healthy run never waits
     assert (folder / "devto.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _answer(monkeypatch, [ARTICLE])
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    (article, *_) = json.loads((root / "data" / "devto" / "devto.json").read_text(encoding="utf-8"))
+    assert article["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00"

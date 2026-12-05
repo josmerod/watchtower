@@ -30,7 +30,7 @@ Output:
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -173,7 +173,7 @@ def get_tldr_articles(max_retries: int = 3, retry_delay: int = 5) -> list[dict[s
                         "summary": getattr(entry, "summary", ""),
                         "metadata": {
                             "api_source": "tldr_rss",
-                            "processed_at": datetime.now().isoformat(),
+                            "processed_at": datetime.now(UTC).isoformat(),
                         },
                     }
                 )

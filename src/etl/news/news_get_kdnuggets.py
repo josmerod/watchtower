@@ -23,7 +23,7 @@ Output:
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -212,7 +212,7 @@ def process_kdnuggets_articles(
                 "published_at": article.get("published_at", ""),
                 "metadata": {
                     "api_source": "kdnuggets_rss",
-                    "processed_at": datetime.now().isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                 },
             }
 

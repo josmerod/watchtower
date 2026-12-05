@@ -11,11 +11,12 @@ Covers the three merged sources with fixture HTML/JSON and monkeypatched
 """
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 import requests
 
+import src.etl.news.valencia_events_etl as valencia_events_etl
 from src.config.settings import get_settings
 from src.etl.news.valencia_events import geocode, http
 from src.etl.news.valencia_events_etl import (
@@ -25,6 +26,7 @@ from src.etl.news.valencia_events_etl import (
     _parse_dates_from_text,
     _to_iso_date,
 )
+from Tests.etl.clocks import madrid_clock
 
 
 class _Nothing:
@@ -619,6 +621,15 @@ def test_remove_duplicates_merges_venue_and_price():
     assert merged[0]["venue"] == "Feria de València"
     assert merged[0]["price_info"] == "Gratis"
     assert merged[0]["is_free"] is True
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch):
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    monkeypatch.setattr(valencia_events_etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    (event,) = ValenciaEventsETL().process_valencia_events([{"title": "Feria", "url": "https://example.com/1", "source": "eventbrite.com", "start_date": "2026-12-05"}])
+
+    assert event["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00"
 
 
 # ---------------------------------------------------------------------------

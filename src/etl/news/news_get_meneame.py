@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -210,7 +210,7 @@ def process_meneame_articles(
                 "published_at": article.get("published_at", ""),
                 "metadata": {
                     "api_source": "rss",
-                    "processed_at": datetime.now().isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                     "article_id": article.get("article_id", ""),
                     "author": article.get("author", ""),
                     "tags": article.get("tags", []),

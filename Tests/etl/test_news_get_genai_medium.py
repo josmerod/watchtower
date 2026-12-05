@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ import requests
 
 from src.etl.news import news_get_genai_medium as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 FEEDS = list(etl.RSS_URLS)  # what the module asks, in its order
 URLS = FEEDS
@@ -677,3 +679,14 @@ def test_the_cause_of_a_run_that_read_nothing_names_the_number_of_feeds_asked(mo
         etl.main()
 
     assert str(caught.value).endswith("; nothing was saved and the previous files are kept")
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _serve(monkeypatch, DEFAULT, **{URLS[0]: _one_entry()})
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    (article,) = _articles(root)
+    assert article["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00"

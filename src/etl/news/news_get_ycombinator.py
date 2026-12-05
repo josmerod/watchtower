@@ -172,7 +172,7 @@ def process_ycombinator_articles(articles: list[dict[str, Any]]) -> list[dict[st
                 "published_at": article.get("published_at", ""),
                 "metadata": {
                     "api_source": "hackernews_api",
-                    "processed_at": datetime.now().isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                     "hn_id": article.get("hn_id", ""),
                     "points": article.get("points", 0),
                     "comments_url": article.get("comments_url", ""),

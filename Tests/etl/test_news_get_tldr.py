@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ import requests
 
 from src.etl.news import news_get_tldr as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 FEEDS = {"tldr.tech/tech": "https://tldr.tech/api/rss/tech", "tldr.tech/ai": "https://tldr.tech/api/rss/ai", "tldr.tech/data": "https://tldr.tech/api/rss/data"}  # what the module asks, in its order
 URLS = list(FEEDS.values())
@@ -434,3 +436,14 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     }
     assert set(first["metadata"]) == {"api_source", "processed_at"} and first["metadata"]["api_source"] == "tldr_rss"
     assert (folder / "tldr_news.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _serve(monkeypatch, DEFAULT, **{url: _Answer(_rss(_item(f"A story of {edition}", f"https://tldr.tech/{edition}/a-story"))) for edition, url in FEEDS.items()})
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    saved = json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))
+    assert [article["metadata"]["processed_at"] for article in saved] == ["2026-12-05T12:00:00+00:00"] * len(FEEDS)

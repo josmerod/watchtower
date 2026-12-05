@@ -20,7 +20,7 @@ import json
 import os
 import re
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -244,7 +244,7 @@ def process_medium_articles(
                 "summary": summary,
                 "metadata": {
                     "api_source": "medium_rss",
-                    "processed_at": datetime.now().isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                     "medium_id": article.get("medium_id", ""),
                     "author": article.get("author", ""),
                     "tags": article.get("tags", []),

@@ -23,7 +23,7 @@ Output:
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -151,7 +151,7 @@ def get_infoq_articles(max_retries: int = 3, retry_delay: int = 5) -> list[dict[
                     "published_at": getattr(entry, "published", getattr(entry, "updated", "")),
                     "source": SOURCE_NAME,
                     "summary": getattr(entry, "summary", ""),
-                    "metadata": {"api_source": "infoq_rss", "processed_at": datetime.now().isoformat()},
+                    "metadata": {"api_source": "infoq_rss", "processed_at": datetime.now(UTC).isoformat()},
                 }
             )
         except (AttributeError, KeyError, TypeError) as e:

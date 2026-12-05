@@ -184,3 +184,14 @@ def test_the_publication_date_names_the_instant_of_the_story_whatever_the_clock_
     moment = datetime.fromisoformat(article["published_at"])
     assert moment.tzinfo is not None and moment.utcoffset() == timedelta(0)  # the string names its zone, and it is UTC
     assert moment == published  # and it means the instant of the story
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float]) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _api(monkeypatch, {LIST_URL: [1], f"{API}/item/1.json": STORY})
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    (article,) = json.loads((root / "data" / "hackernews" / "hackernews.json").read_text(encoding="utf-8"))
+    assert article["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00"

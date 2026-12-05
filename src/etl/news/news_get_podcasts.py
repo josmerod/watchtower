@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -120,7 +120,7 @@ def process_podcast_episodes(
             "published_at": ep.get("published_at", ""),
             "metadata": {
                 "api_source": "rss",
-                "processed_at": datetime.now().isoformat(),
+                "processed_at": datetime.now(UTC).isoformat(),
                 "episode_id": ep.get("episode_id", ""),
                 "feed_source": ep.get("feed_source", ""),
             },

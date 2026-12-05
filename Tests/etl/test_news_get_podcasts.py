@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ import requests
 
 from src.etl.news import news_get_podcasts as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
@@ -169,3 +171,14 @@ def test_every_feed_is_asked_over_tls() -> None:
     """
     assert [source for source, url in etl.PODCAST_FEEDS.items() if not url.startswith("https://")] == []
     assert etl.PODCAST_FEEDS["ADHDExperts"] == "https://feeds.libsyn.com/44408/rss"
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _answer(monkeypatch, _healthy({}))
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    saved = json.loads(root.joinpath(*FOLDERS, "podcasts_latest.json").read_text(encoding="utf-8"))
+    assert {episode["metadata"]["processed_at"] for episode in saved} == {"2026-12-05T12:00:00+00:00"} and len(saved) == len(etl.PODCAST_FEEDS)

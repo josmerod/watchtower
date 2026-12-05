@@ -15,7 +15,7 @@ Output:
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -76,7 +76,7 @@ def get_devto_articles(per_page: int = 50, max_retries: int = 3, retry_delay: in
                     "summary": html_to_text(item.get("description", "")),
                     "metadata": {
                         "api_source": "devto_public_api",
-                        "processed_at": datetime.now().isoformat(),
+                        "processed_at": datetime.now(UTC).isoformat(),
                     },
                 }
             )
