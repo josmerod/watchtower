@@ -19,8 +19,8 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
-# Set up logging
-logger = get_logger("classcentral_scraper")
+# The logger's name is written out: the orchestrator runs this file by path, where ``__name__`` is ``__main__`` (T-378).
+logger = get_logger("DeepLearningAICoursesETL")
 
 # Constants
 BASE_OUTPUT_DIR = "data/classcentral"

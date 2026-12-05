@@ -21,8 +21,8 @@ from src.utils.course_deduplication import deduplicate_courses
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
-# Set up logging
-logger = get_logger("classcentral_scraper")
+# The logger's name is written out: the orchestrator runs this file by path, where ``__name__`` is ``__main__`` (T-378).
+logger = get_logger("CourseraCoursesETL")
 
 # Constants
 BASE_OUTPUT_DIR = "data/coursera"

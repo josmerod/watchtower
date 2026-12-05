@@ -204,7 +204,7 @@ def _titles(root: Path) -> list[str]:
 
 
 def _lines(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.name == "classcentral_scraper" and record.levelno == level]
+    return [record.getMessage() for record in caplog.records if record.name == "DeepLearningAICoursesETL" and record.levelno == level]
 
 
 # --- The run ---
@@ -270,7 +270,7 @@ def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monke
 @pytest.mark.parametrize("second_page", [TIMEOUT, EMPTY_GRID], ids=["the next page fails", "the end of the catalog"])
 def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, second_page: str | Exception) -> None:
     """One page gave its courses and the crawl stops at the next one, on an error or at the end: the run ends normally, as it always did."""
-    caplog.set_level(logging.ERROR, logger="classcentral_scraper")
+    caplog.set_level(logging.ERROR, logger="DeepLearningAICoursesETL")
     _previous_run(root)
     site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course"), _course("zeta", "Zeta Course"), next_page=True), 2: second_page})
 
