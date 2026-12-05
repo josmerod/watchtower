@@ -299,12 +299,26 @@ def test_github_trending_caps_items_at_25(monkeypatch):
     assert records[0]["repo"] == "o/r0"  # page (rank) order kept
 
 
-def test_github_trending_fetch_failure_returns_empty(monkeypatch):
-    def _boom(*a, **kw):
+def test_github_trending_fetch_failure_is_tried_four_times_and_raises(monkeypatch):
+    """Until T-362 / T-363 the fetch answered a failed request with an empty list: the ``@with_retry`` retries never
+    happened and the run exited 0. The error propagates now, which is what makes the retries real.
+    """
+    import pytest  # local: this file is shared with the tests of the other Radar sources
+    import tenacity
+
+    attempts = []
+
+    def _boom(url, **kw):
+        attempts.append(url)
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(trending_etl.requests, "get", _boom)
-    assert trending_etl.fetch_github_trending() == []
+    monkeypatch.setattr(trending_etl.fetch_github_trending.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+
+    with pytest.raises(requests.ConnectionError, match="network down"):
+        trending_etl.fetch_github_trending()
+
+    assert len(attempts) == 4  # 1 + the 3 retries of @with_retry
 
 
 def test_github_trending_save_keeps_last_good_on_empty(tmp_path, monkeypatch):

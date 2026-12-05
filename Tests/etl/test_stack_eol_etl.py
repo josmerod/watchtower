@@ -8,14 +8,24 @@ representative subset) — no live network access. Day math freezes "today" at
     python 3.14 eol 2030-10-31 -> +1512d   python 3.13 eol 2029-10-31 -> +1147d
     ubuntu 26.04 eol 2031-05-29 -> +1722d  ubuntu 25.10 eol 2026-07-01 -> -71d (past)
     debian 13 eol 2030-06-30 -> +1383d     debian 12 eol 2028-06-30 -> +659d
+
+The end of a run is pinned through ``main()`` in ``TestTheEndOfTheRun``, with no network and a stand-in for the
+alert-rule sync: not one tracked product answering with a cycle ends the run with a ``RuntimeError`` and touches
+no file, nor the alert rules (it used to exit 0); a partial run ends as it always did.
 """
 
 import json
 from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import Mock
 
 import pytest
 import requests
 
+from src.alerts import rules_store
+from src.etl.github import stack_eol_etl as etl
 from src.etl.github.stack_eol_etl import (
     MAX_CYCLES_PER_PRODUCT,
     STACK_EOL_PRODUCTS,
@@ -30,6 +40,10 @@ from src.etl.github.stack_eol_etl import (
 )
 
 NOW = date(2026, 9, 10)
+
+# The real alert-rule sync, taken once at import: the fixture below replaces the module's attribute, and this test
+# file must never let a run reach the real rule store (it resolves ``data/alerts/rules.json`` on its own).
+_REAL_SYNC = rules_store.sync_stack_eol_rules
 
 # Captured from https://endoflife.date/api/v1/products/python (2026-09-10),
 # trimmed to 3 cycles — enough to prove only the 2 newest are kept.
@@ -412,3 +426,154 @@ class TestMiStackEolSection:
         eol_dir.mkdir(parents=True)
         (eol_dir / "eol_latest.json").write_text("{not json", encoding="utf-8")
         assert tab._render_stack_eol_section() == []
+
+
+def _response(document: Any = None, status: int = 200) -> Mock:
+    """A fake ``requests.Response``: ``raise_for_status`` raises on an error status, as the real one does."""
+    result: Mock = Mock()
+    if status >= 400:
+        result.raise_for_status.side_effect = requests.HTTPError(f"{status} Client Error", response=SimpleNamespace(status_code=status))
+    else:
+        result.raise_for_status.return_value = None
+        result.json.return_value = document
+    return result
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, documents: dict[str, Any], others: Any) -> list[str]:
+    """Make ``requests.get`` answer ``product`` from ``documents`` and every other tracked product with ``others``; returns what was asked, in order."""
+    asked: list[str] = []
+
+    def fake_get(url: str, **kwargs: Any) -> Mock:
+        asked.append(url.rsplit("/", 1)[1])
+        answer = documents.get(asked[-1], others)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    return asked
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, by relative path and byte for byte."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
+
+
+class TestTheEndOfTheRun:
+    """What ``main()`` ends with, per what the tracked products gave: it used to exit 0 whatever it read."""
+
+    FETCHABLE = [cfg["product"] for cfg in STACK_EOL_PRODUCTS if cfg.get("fetch")]
+    ANSWERING = {"debian": PYTHON_V1, "ubuntu": UBUNTU_V1, "python": PYTHON_V1}
+    NO_CYCLE = {"result": {"label": "Debian", "releases": []}}
+    READ_NOTHING = f"Mi-stack EOL ETL read nothing: 0/{len(FETCHABLE)} tracked products answered with a cycle; nothing was saved and the previous file is kept"
+    PAUSES = [etl.REQUEST_DELAY_SECONDS] * (len(FETCHABLE) - 1)  # after each tracked product but the last: an untracked entry pauses nothing
+
+    @pytest.fixture
+    def last_good(self, tmp_path, monkeypatch):
+        """The files a previous run left under the tmp root. Returns what the alert sync was given, and the pauses, recorded instead of waited."""
+        folder = tmp_path / "data" / "stack"
+        folder.mkdir(parents=True)
+        for name in ("eol_20261101_060000.json", "eol_latest.json"):
+            (folder / name).write_text('{"generated_at": "sentinel"}', encoding="utf-8")
+        (folder / "run_summary_latest.json").write_text('{"etl_name": "stack_eol"}', encoding="utf-8")
+        monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+        monkeypatch.setattr(etl._fetch_product.retry, "sleep", lambda seconds: None)  # the retry does not wait
+        pauses = []
+        monkeypatch.setattr(etl.time, "sleep", pauses.append)
+        synced = []
+        monkeypatch.setattr(rules_store, "sync_stack_eol_rules", lambda products: synced.append(products) or {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0})
+        return synced, pauses
+
+    def _latest(self, tmp_path):
+        return json.loads((tmp_path / "data" / "stack" / "eol_latest.json").read_text(encoding="utf-8"))
+
+    def test_every_product_refused_fails_the_run_and_keeps_the_previous_files(self, tmp_path, last_good, monkeypatch, caplog):
+        synced, pauses = last_good
+        before = _tree(tmp_path)
+        asked = _serve(monkeypatch, {}, _response(status=403))
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == self.READ_NOTHING
+        assert f"Mi-stack EOL ETL failed: {self.READ_NOTHING}" in caplog.text
+        assert asked[::4] == self.FETCHABLE and len(asked) == len(self.FETCHABLE) * 4  # every tracked product, four attempts each
+        assert pauses == self.PAUSES  # the pause between two tracked products stays
+        assert _tree(tmp_path) == before  # nothing written, nothing stamped with this run
+        assert synced == []  # a run that read nothing leaves the alert rules alone
+
+    def test_a_network_error_on_every_product_fails_the_run_without_writing(self, tmp_path, last_good, monkeypatch):
+        synced, _pauses = last_good
+        before = _tree(tmp_path)
+        asked = _serve(monkeypatch, {}, requests.ConnectionError("name or service not known"))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == self.READ_NOTHING
+        assert len(asked) == len(self.FETCHABLE) * 4 and _tree(tmp_path) == before
+        assert synced == []
+
+    def test_a_product_without_a_cycle_on_every_product_fails_the_run(self, tmp_path, last_good, monkeypatch):
+        synced, _pauses = last_good
+        before = _tree(tmp_path)
+        asked = _serve(monkeypatch, {}, _response(self.NO_CYCLE))  # every tracked product answers a well-formed document with no cycle
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == self.READ_NOTHING
+        assert asked == self.FETCHABLE and _tree(tmp_path) == before  # a document that answers is not asked again
+        assert synced == []
+
+    def test_every_product_answering_with_a_cycle_saves_the_run_and_syncs_the_alert_rules(self, tmp_path, last_good, monkeypatch):
+        synced, pauses = last_good
+        asked = _serve(monkeypatch, {product: _response(document) for product, document in self.ANSWERING.items()}, AssertionError("every tracked product has its document"))
+
+        etl.main()
+
+        latest = self._latest(tmp_path)
+        assert [p["product"] for p in latest["products"]] == [cfg["product"] for cfg in STACK_EOL_PRODUCTS]
+        assert [(p["product"], p["nearest_eol"]) for p in latest["products"] if p["tracked"]] == [("debian", "2029-10-31"), ("ubuntu", "2031-05-29"), ("python", "2029-10-31")]
+        assert asked == self.FETCHABLE and pauses == self.PAUSES
+        assert len(synced) == 1 and [p["product"] for p in synced[0]] == [cfg["product"] for cfg in STACK_EOL_PRODUCTS]
+
+    @pytest.mark.parametrize("others", [_response(status=403), _response(NO_CYCLE)], ids=["others-refused", "others-answer-no-cycle"])
+    def test_one_product_answering_with_a_cycle_is_a_partial_run_that_keeps_the_previous_files(self, tmp_path, last_good, monkeypatch, caplog, others):
+        synced, _pauses = last_good
+        before = _tree(tmp_path)
+        asked = _serve(monkeypatch, {"debian": _response(self.ANSWERING["debian"])}, others)
+
+        with caplog.at_level("WARNING", logger=etl.logger.name):
+            etl.main()  # ends as it always did: exit 0, and the alert rules are synced from what was read
+
+        assert "Partial run (1/3 products)" in caplog.text
+        assert "Mi-stack EOL ETL produced no usable data; previous outputs kept." in caplog.text and "read nothing" not in caplog.text
+        assert list(dict.fromkeys(asked)) == self.FETCHABLE and _tree(tmp_path) == before
+        assert len(synced) == 1
+
+    def test_two_products_answering_with_a_cycle_save_the_run(self, tmp_path, last_good, monkeypatch):
+        _synced, _pauses = last_good
+        answering = {product: _response(document) for product, document in list(self.ANSWERING.items())[:2]}
+        _serve(monkeypatch, answering, _response(status=403))
+
+        etl.main()
+
+        adjacent = [p for p in self._latest(tmp_path)["products"] if p["role"] == "adjacent"]
+        assert [(p["product"], p["tracked"], p["nearest_eol"]) for p in adjacent] == [("debian", True, "2029-10-31"), ("ubuntu", True, "2031-05-29"), ("python", True, None)]
+
+    def test_a_partial_run_leaves_the_rules_of_the_products_it_could_not_read(self, tmp_path, last_good, monkeypatch):
+        """The chain end to end, with the real sync over a rule store under the tmp root: a product that answered decides its rule,
+        and one that was refused keeps the rule of its last good run (it used to be resolved, as if back in the clear)."""
+        _synced, _pauses = last_good
+        rules_file = tmp_path / "alerts" / "rules.json"
+        rules_file.parent.mkdir()
+        near = [{"product": product, "label": product, "tracked": True, "days_to_eol": 30, "nearest_eol": "2027-01-04"} for product in self.FETCHABLE]
+        assert _REAL_SYNC(near, rules_file=rules_file)["created"] == len(self.FETCHABLE)  # what a good run leaves
+        monkeypatch.setattr(rules_store, "sync_stack_eol_rules", lambda products: _REAL_SYNC(products, rules_file=rules_file))
+        _serve(monkeypatch, {"debian": _response(self.ANSWERING["debian"])}, _response(status=403))  # debian answers with a far date; the other two are refused
+
+        etl.main()
+
+        left = sorted(rule["id"] for rule in rules_store.load_rules(rules_file))
+        assert left == sorted(f"stack_eol_{product}" for product in self.FETCHABLE[1:])  # debian's is resolved: it answered

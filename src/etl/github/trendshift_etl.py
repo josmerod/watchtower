@@ -27,10 +27,12 @@ What it does not give:
   challenge.
 
 The site sits behind Cloudflare. A blocked, empty or changed answer leaves the
-last good file in place: the run logs a warning and exits 0, and the freshness
-watcher reports the file as stale after a day without a rewrite. Every ranking's
-file is rewritten on each run whatever the cadence the site republishes it at,
-so the same day-old rule tells a period that stopped being fetched.
+last good file in place and the run logs a warning. When not one ranking can be
+read, the run fails instead of exiting 0: a dead source is not a quiet day. The
+freshness watcher reports the file as stale after a day without a rewrite.
+Every ranking's file is rewritten on each run whatever the cadence the site
+republishes it at, so the same day-old rule tells a period that stopped being
+fetched.
 
 Adult content stays out of the garden (T-224). An entry whose ``owner/repo``
 or topic tags carry a marker of ``ADULT_MARKERS`` or a whole word of
@@ -452,6 +454,10 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
         Repositories written per period. A 0 means the source gave nothing
         usable, or nothing that is not adult content, and the previous file
         was left in place.
+
+    Raises:
+        RuntimeError: When not one ranking gave a repository list. Nothing
+        was saved, and the previous files are left in place.
     """
     folder = Path(output_dir) if output_dir is not None else Path(get_project_root()) / "data" / "github"
     snapshot_at = now or datetime.now(UTC)
@@ -459,6 +465,8 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
     # ranking for another in this run keeps the sighting of the file that is about to go.
     stamps = load_first_seen([latest_path(folder, name) for name in periods])
     written: dict[str, int] = {}
+    # The rankings the source answered, before the adult blocklist: a run without one read nothing.
+    read: list[TrendshiftPeriod] = []
     for index, period in enumerate(periods):
         if index:
             time.sleep(REQUEST_DELAY_SECONDS)
@@ -468,6 +476,7 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
             logger.warning(f"No usable {period} ranking from trendshift.io: {latest.name} is left as it was")
             written[period] = 0
             continue
+        read.append(period)
         entries = exclude_adult_entries(entries, period)
         if not entries:
             logger.warning(f"Every repository of the trendshift.io {period} ranking is excluded by the adult blocklist: {latest.name} is left as it was")
@@ -478,6 +487,8 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
         written[period] = len(records)
         empty = empty_field_counts(records)
         logger.info(f"trendshift.io {period}: {len(records)} repositories. Filled per field: " + ", ".join(f"{field} {len(records) - count}/{len(records)}" for field, count in empty.items()))
+    if not read:
+        raise RuntimeError(f"Trendshift ETL read nothing: none of the {len(periods)} rankings asked ({', '.join(periods)}) gave a repository list; nothing was saved and the previous file is kept")
     return written
 
 

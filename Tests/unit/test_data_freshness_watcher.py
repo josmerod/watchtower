@@ -464,6 +464,31 @@ def test_the_game_deal_feeds_are_watched_by_the_age_of_their_items(tmp_path):
     assert record["age_hours"] == 128 * 24  # the rule shows the age of the deals, not of the file
 
 
+def test_the_giveaways_file_is_watched_by_the_age_of_the_file(tmp_path):
+    """The third file of games_get_deals.py — deals.json and bundles.json were watched — had no entry until the read-only
+    classification of 2026-12-05 found it: only the Games tab reads it. Judged by the age of the file alone: a week without a live
+    giveaway is normal, and the module rewrites its file on every run, empty or not."""
+    import run_all_etl_orchestrator as orch
+    from src.utils.file_system import get_project_root
+
+    (entry,) = [entry for entry in SOURCE_FILES if entry["path"] == "games/giveaways.json"]
+    assert entry["key"] == "games_giveaways"
+    assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168) and "content_date" not in entry
+    script = "src/etl/games/games_get_deals.py"
+    assert script in orch.ETL_SCRIPTS and '"giveaways"' in (Path(get_project_root()) / script).read_text(encoding="utf-8")
+
+    def status() -> dict:
+        return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+
+    never = status()  # as on a fresh install, before the first run
+    assert (never["status"], never["exists"], never["missing"]) == ("critical", False, True)
+    _touch(tmp_path / "games/giveaways.json", 1, now=NOW)  # rewritten this cycle, with no live giveaway: "[]"
+    quiet_week = status()
+    assert (quiet_week["status"], quiet_week["age_hours"]) == ("fresh", 1.0) and "content_age_hours" not in quiet_week
+    _touch(tmp_path / "games/giveaways.json", 200, now=NOW)  # the ETL stopped rewriting it
+    assert status()["status"] == "critical"
+
+
 def test_a_source_keeps_the_common_thresholds_unless_it_sets_its_own(tmp_path):
     entry = {**_dated_source("games/b.json", field="published")[0], "content_warn_hours": 72, "content_critical_hours": 336}
     _write_items(tmp_path / "games/b.json", [_ago(100)], field="published")

@@ -82,11 +82,40 @@ def parse_published(date_str: str) -> str:
         return date_str  # Fallback to raw string
 
 
+class FeedFetchError(Exception):
+    """The request behind a feed failed. Its message is the HTTP status or the class of the failure: never the address, which is the account."""
+
+
+def _request_failure(feed: Any) -> str | None:
+    """Why the request behind ``feed`` failed, or ``None`` when it was answered (any 2xx, whatever the body held).
+
+    feedparser keeps two kinds of failed request in the feed it returns instead of raising: an HTTP error comes back
+    as the status of the feed (the body is parsed anyway), and a connection that could not be made (refused, unknown
+    host, timed out while connecting) as ``bozo`` with the ``URLError`` and no status at all (seen against a local server
+    on 2026-12-05). Any other exception of the exchange raises out of ``feedparser.parse``, into the ``except`` of the
+    fetch. Until T-362 the two kept ones looked like a malformed feed, and the run exited 0.
+    """
+    status = feed.get("status")
+    if isinstance(status, int):
+        return None if 200 <= status < 300 else f"HTTP {status}"
+    if feed.get("bozo"):
+        return type(feed.bozo_exception).__name__
+    return None
+
+
 def fetch_rss_entries(url: str) -> list[dict[str, Any]]:
-    """Fetch entries from an RSS/Atom feed URL."""
+    """Fetch entries from an RSS/Atom feed URL.
+
+    Raises:
+        FeedFetchError: the request failed. Nothing is logged or chained with the address, which is the account.
+    """
     items: list[dict[str, Any]] = []
     try:
         feed = feedparser.parse(url)
+        failure = _request_failure(feed)
+        if failure:
+            logger.error(f"Failed fetching {_public_url(url)}: {failure}")
+            raise FeedFetchError(failure)
         if feed.bozo:
             logger.warning(f"Malformed feed at {_public_url(url)}: {feed.bozo_exception}")
         for entry in feed.entries:
@@ -98,15 +127,25 @@ def fetch_rss_entries(url: str) -> list[dict[str, Any]]:
                     "summary": entry.get("summary", entry.get("description", "")),
                 }
             )
+    except FeedFetchError:
+        raise
     except Exception as e:  # broad by design: feedparser network fetch + parse of external feed
         # The class only: the message of a network error quotes the address it was given.
         logger.error(f"Failed fetching {_public_url(url)}: {type(e).__name__}")
+        # Chained to nothing for the same reason: the traceback of the run would print that message.
+        raise FeedFetchError(type(e).__name__) from None
     return items
 
 
-def process_category(category: str, sources: dict[str, dict[str, str]]) -> None:
-    """Process all sources for a single category and save results."""
+def process_category(category: str, sources: dict[str, dict[str, str]]) -> tuple[int, int, int]:
+    """Process all sources for a single category and save results.
+
+    Returns:
+        The listings that had their tokens, those of them that gave an entry, and the requests that failed. A
+        listing that cannot be read costs its own files only; the run fails when none could be read (``main``).
+    """
     all_entries: list[dict[str, Any]] = []
+    asked = read = failed = 0
     for source_name, source_info in sources.items():
         if source_info.get("type") != "rss":
             logger.info(f"Skipping non-RSS source {source_name} of category {category}")
@@ -120,7 +159,14 @@ def process_category(category: str, sources: dict[str, dict[str, str]]) -> None:
             logger.warning(f"Skipping source {source_name} in category {category}: missing env vars {missing_env} (set them in .env, e.g. IPT_USER_ID / IPT_PASSKEY)")
             continue
         logger.info(f"Fetching {category}/{source_name} -> {_public_url(url)}")
-        entries = fetch_rss_entries(url)
+        asked += 1
+        try:
+            entries = fetch_rss_entries(url)
+        except FeedFetchError:
+            # Its line is logged by the fetch. The previous files of this listing stay, and the others are still read.
+            failed += 1
+            continue
+        read += bool(entries)
         for item in entries:
             item.update(
                 {
@@ -148,6 +194,7 @@ def process_category(category: str, sources: dict[str, dict[str, str]]) -> None:
         logger.info(f"Saved {len(all_entries)} combined entries for category '{category}'")
     else:
         logger.warning(f"No entries fetched for category '{category}'")
+    return asked, read, failed
 
 
 def _write_output(entries: list[dict[str, Any]], json_path: Path, csv_path: Path) -> None:
@@ -173,11 +220,17 @@ def main() -> None:
         logger.error("No configuration loaded. Exiting.")
         return
 
+    asked = read = failed = 0
     for category, sources in config.items():
         if not isinstance(sources, dict):
             logger.warning(f"Skipping malformed category entry: {category}")
             continue
-        process_category(category, sources)
+        category_asked, category_read, category_failed = process_category(category, sources)
+        asked, read, failed = asked + category_asked, read + category_read, failed + category_failed
+
+    if asked and not read:
+        # Every listing failed its request or gave no entry: nothing was written, and the previous files stay.
+        raise RuntimeError(f"Scavenging ETL read nothing: none of the {asked} listings gave an entry ({failed} of their requests failed); nothing was saved and the previous file is kept")
 
     logger.info("Scavenging RSS ETL completed")
 

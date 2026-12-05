@@ -2,6 +2,9 @@
 
 Fixture-based: nothing touches the network. ``Tests/etl/fixtures/mcpso_rankings.html`` is the ranking page of
 2026-12-01 with its JSON-LD list cut to three servers and its first three cards, verbatim.
+
+A run whose ranking could not be read, or that holds no server, ends with a ``RuntimeError`` and writes nothing:
+the previous file stays, as after a refusal. The helper that ends such a run is tested in ``test_skills_mcp_common.py``.
 """
 
 import json
@@ -9,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import requests
 
 from Tests.etl.skills_mcp_support import SNAPSHOT, SNAPSHOT_STAMP, SNAPSHOT_TEXT, fixture_text, isolated_project_root, no_network, no_polite_wait, retry_without_waiting
 from Tests.etl.skills_mcp_support import response as _response
@@ -19,14 +23,22 @@ from src.models.skills_mcp import McpSoServerModel
 
 PAGE = "mcpso_rankings.html"
 URL = "https://mcp.so/rankings/servers"
+STEM = "mcpso_top_servers"
 SLUGS = ["playwright-mcp", "github-mcp-server", "figma-context-mcp"]
 CARDS = '<div class="flex flex-col gap-3"><a class="group border-border" href="/servers/playwright-mcp"><span class="size-9 tabular-nums">1</span><div class="min-w-0 flex-1"><div><h3>Playwright MCP Server</h3><span>microsoft</span></div><p>Playwright MCP server</p></div><div><span><svg class="lucide-search"></svg>12.1K/mo searches</span><span><svg class="lucide-star"></svg>34.8K</span></div><div class="font-mono">84</div></a></div>'
 JSONLD = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"ItemList","itemListElement":[{"@type":"ListItem","position":1,"url":"https://mcp.so/servers/playwright-mcp","name":"Playwright MCP Server"}]}</script>'
+EMPTY_LIST = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"ItemList","itemListElement":[]}</script>'
 CHALLENGE = "<html><head><title>Just a moment...</title></head><body></body></html>"
+READ_NOTHING = f"mcp.so ETL read nothing: no record from {STEM}; nothing was saved and the previous file is kept"
 
 
 def _page() -> str:
     return fixture_text(PAGE)
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, by name and byte for byte."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
 
 
 def _entries() -> list[dict]:
@@ -145,16 +157,43 @@ class TestTheRun:
         assert calls[0]["headers"]["User-Agent"] == SCRAPER_BRANDED_USER_AGENT
         assert sorted(path.name for path in tmp_path.iterdir()) == ["mcpso_top_servers_20261201_060000.json", "mcpso_top_servers_latest.json"]
 
-    def test_a_refusal_keeps_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
-        previous = tmp_path / "mcpso_top_servers_latest.json"
+    def test_a_refusal_keeps_the_previous_file_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        previous = tmp_path / f"{STEM}_latest.json"
         previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
-        _serve(monkeypatch, _response(CHALLENGE, 403, {"cf-mitigated": "challenge"}))
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response(CHALLENGE, 403, {"cf-mitigated": "challenge"}))
 
-        written = etl.run(now=SNAPSHOT, output_dir=tmp_path)
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
-        assert written == {"mcpso_top_servers": 0}
-        assert previous.read_text(encoding="utf-8") == '[{"title": "the old file"}]'
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before  # a challenge is not retried, and no snapshot of nothing
         assert "Cloudflare challenge" in caplog.text and "mcpso_top_servers_latest.json is left as it was" in caplog.text
+
+    def test_a_network_error_is_retried_four_times_and_then_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text("[1]", encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, requests.ConnectionError("name or service not known"))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 4 and _tree(tmp_path) == before  # one attempt and three retries
+
+    @pytest.mark.parametrize("page", [EMPTY_LIST, "<html><body><h1>Rankings</h1></body></html>"], ids=["empty-list", "page-without-the-ranking"])
+    def test_a_page_without_a_server_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: str):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response(page))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before
 
     def test_a_second_run_keeps_the_first_sighting(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         _serve(monkeypatch, _response(_page()))
@@ -173,4 +212,19 @@ class TestTheRun:
 
         etl.main()
 
-        assert (tmp_path / "mcpso_top_servers_latest.json").exists()
+        assert (tmp_path / f"{STEM}_latest.json").exists()
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        real = etl.run
+        monkeypatch.setattr(etl, "run", lambda *args, **kwargs: real(*args, output_dir=str(tmp_path), **kwargs))
+        _serve(monkeypatch, _response("", 429))
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == READ_NOTHING
+        assert f"mcp.so ETL failed: {READ_NOTHING}" in caplog.text
+        assert _tree(tmp_path) == before

@@ -29,9 +29,10 @@ What it does not give:
 
 A refused (403, 429, any other 4xx), unreadable or changed answer leaves the
 last good file in place: the run logs a warning, and the freshness watcher
-reports the file as stale after a day without a rewrite. Only a server error
-or a network error is retried. Adult content stays out of the garden on the
-rule of ``common``.
+reports the file as stale after a day without a rewrite. When not one listing
+can be read, the run fails instead of exiting 0: a dead source is not a quiet
+day. Only a server error or a network error is retried. Adult content stays
+out of the garden on the rule of ``common``.
 
 Two requests per run, one per listing, with a pause between them. Feeds the
 "Impresión 3D" subtab of Knowledge Garden (T-152).
@@ -215,6 +216,10 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
         Models written per listing. A 0 means the source gave nothing usable,
         or nothing that is not adult content, and the previous file was left
         in place.
+
+    Raises:
+        RuntimeError: When not one listing gave a model. Nothing was saved,
+        and the previous files are left in place.
     """
     folder = Path(output_dir) if output_dir is not None else common.data_folder()
     snapshot_at = now or datetime.now(UTC)
@@ -222,6 +227,8 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
     # this run keeps the sighting of the file that is about to go.
     stamps = common.load_first_seen([latest_path(folder, name) for name in listings])
     written: dict[str, int] = {}
+    # The listings the source answered, before the adult blocklist: a run without one read nothing.
+    read: list[StlList] = []
     for index, listing in enumerate(listings):
         if index:
             time.sleep(common.REQUEST_DELAY_SECONDS)
@@ -230,7 +237,11 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
             logger.warning(f"No usable {common.LISTING_LABELS[listing]} listing from Printables: {latest_path(folder, listing).name} is left as it was")
             written[listing] = 0
             continue
+        read.append(listing)
         written[listing] = common.store_list(models, "printables", listing, snapshot_at=snapshot_at, stamps=stamps, folder=folder)
+    if not read:
+        asked = ", ".join(common.LISTING_LABELS[name] for name in listings)
+        raise RuntimeError(f"Printables ETL read nothing: none of the {len(listings)} listings asked ({asked}) gave a model; nothing was saved and the previous file is kept")
     return written
 
 

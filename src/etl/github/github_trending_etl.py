@@ -136,7 +136,7 @@ def fetch_github_trending() -> list[dict[str, Any]]:
         response.raise_for_status()
     except requests.RequestException as exc:
         logger.error(f"Could not fetch the GitHub trending page: {exc}")
-        return []
+        raise
     records = parse_trending_html(response.text)
     if not records:
         logger.warning("GitHub trending page parsed to zero rows — markup may have changed.")
@@ -165,8 +165,7 @@ def main() -> None:
     try:
         records = fetch_github_trending()
         if not records:
-            logger.warning("No records fetched from GitHub trending. Exiting.")
-            return
+            raise RuntimeError("GitHub trending ETL read nothing: the page yielded no repository rows; nothing was saved and the previous file is kept")
         save_github_trending(records)
         logger.info(f"GitHub trending ETL complete: {len(records)} repos.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)

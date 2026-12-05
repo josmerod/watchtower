@@ -62,8 +62,12 @@ def get_channel_name(channel_url: str) -> str:
         return "unknown_channel"
 
 
-def get_video_metadata(channel_url: str, limit: int, lookback_days: int) -> list[dict]:
-    """Fetches metadata for videos from a given YouTube channel URL."""
+def get_video_metadata(channel_url: str, limit: int, lookback_days: int) -> list[dict] | None:
+    """Fetches metadata for videos from a given YouTube channel URL.
+
+    Answers ``None`` when yt-dlp returned no result (a failed read, or a
+    channel without a shorts tab): the caller fails the run on it.
+    """
 
     logger.info(f"Fetching video metadata from {channel_url}...")
 
@@ -84,7 +88,7 @@ def get_video_metadata(channel_url: str, limit: int, lookback_days: int) -> list
 
             if not result:
                 logger.warning("No result from yt-dlp")
-                return []
+                return None
 
             entries = result.get("entries", [])
             if not entries:
@@ -145,10 +149,15 @@ def main(args):
     # Extract channel name for directory
     channel_name = get_channel_name(TARGET_CHANNEL_URL)
     output_dir = os.path.join(base_output_dir, channel_name)
-    ensure_directories([output_dir])
 
     # Fetch videos
     videos = get_video_metadata(TARGET_CHANNEL_URL, args.limit, args.days)
+
+    if videos is None:
+        raise RuntimeError("YouTube Shorts Metadata ETL read nothing: the channel's shorts could not be read; nothing was saved and the previous file is kept")
+
+    # Made only once the channel could be read: a run that reads nothing leaves nothing behind
+    ensure_directories([output_dir])
 
     if not videos:
         logger.warning("No videos found.")

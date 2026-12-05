@@ -412,13 +412,17 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
     Every tracked product whose ``nearest_eol`` falls within
     :data:`EOL_ALERT_DAYS` days (or is already past) gets a HIGH rule upserted
     (idempotent, keyed by ``stack_eol_{product}``); products back in the clear
-    get their rule resolved. Untracked products are never touched.
+    get their rule resolved. Untracked products are never touched, and neither
+    is the rule of a tracked product that carries an ``error``: it could not be
+    read in that run, so whether it is near its end is unknown, and unknown
+    must not pass for "back in the clear".
 
     Args:
         products: Product records from
             :func:`src.etl.github.stack_eol_etl.fetch_stack_eol` (each carries
             ``product``, ``label``, ``tracked`` and, when tracked,
-            ``days_to_eol``/``nearest_eol``).
+            ``days_to_eol``/``nearest_eol``; one that could not be read carries
+            ``error`` and no date).
         rules_file: Alert-rule store to write (defaults to ``data/alerts/rules.json``).
         today: Reference date for the days computation (defaults to today).
 
@@ -437,6 +441,10 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
         if not product:
             continue
         rule_id = stack_eol_rule_id(product)
+        if record.get("error"):
+            # Not read in this run: its rule stays as the last good run left it (it counts as managed, so nothing resolves it below)
+            managed_ids.add(rule_id)
+            continue
         days = record.get("days_to_eol")
         if isinstance(days, (int, float)) and days <= EOL_ALERT_DAYS:
             state = "ya sin soporte" if days <= 0 else f"en {days:g} días"

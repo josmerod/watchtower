@@ -1,9 +1,11 @@
 """Unit tests for the HF daily papers ETL (T-040 — PWC successor, T-058 — CrossRef citations, T-079 — OpenAlex primary, T-259 — the OpenAlex API key)."""
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import tenacity
 
 from src.etl.arxiv import hf_daily_papers_etl as hf_etl
 
@@ -548,3 +550,90 @@ def test_a_429_from_openalex_leaves_the_field_absent_and_tries_crossref(monkeypa
     assert "citation_count" not in record and "citation_source" not in record
     assert cache == {}
     assert [url.split("/")[2] for url in asked] == ["api.openalex.org", "api.crossref.org"]  # paced between the two, no sleep waited here
+
+
+# --- T-362 / T-363: a run that reads nothing fails instead of exiting 0 (fixtures only) ---
+# Until then a failed request was logged and answered with an empty list, so the @with_retry retries never
+# happened and the cycle printed SUCCESS while the source was dead. The project root of every test is tmp_path.
+
+PREVIOUS = b'[{"id": "yesterday"}]\n'  # the feed of the last good run, byte for byte
+
+
+def _no_wait(monkeypatch):
+    """The shared retry policy waits between attempts; not in a test."""
+    monkeypatch.setattr(hf_etl.fetch_daily_papers.retry, "wait", tenacity.wait_none())
+
+
+def _get_answering(monkeypatch, handler):
+    """Make ``requests.get`` call ``handler`` and return the list of the attempts."""
+    attempts = []
+
+    def get(url, **kwargs):
+        attempts.append(url)
+        return handler(url, **kwargs)
+
+    monkeypatch.setattr(hf_etl.requests, "get", get)
+    return attempts
+
+
+def _with_previous_files(root):
+    """The last good run under the temporary root: the feed and its citation sidecar."""
+    folder = root / "data" / "arxiv"
+    folder.mkdir(parents=True)
+    (folder / hf_etl.CITATION_CACHE_FILENAME).write_bytes(b'{"title:optuna": {"citation_count": 1}}')
+    previous = folder / "hf_daily_papers_latest.json"
+    previous.write_bytes(PREVIOUS)
+    return previous
+
+
+def _files(root):
+    return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+
+
+def test_a_failed_request_fails_the_run_keeps_the_previous_files_and_is_tried_four_times(monkeypatch, tmp_path):
+    monkeypatch.setattr(hf_etl, "get_project_root", lambda: str(tmp_path))
+    previous = _with_previous_files(tmp_path)
+    before = _files(tmp_path)
+    _no_wait(monkeypatch)
+
+    def refusing(url, **kwargs):
+        raise hf_etl.requests.ConnectionError("connection refused")
+
+    attempts = _get_answering(monkeypatch, refusing)
+
+    with pytest.raises(hf_etl.requests.ConnectionError, match="connection refused"):
+        hf_etl.main()
+
+    assert len(attempts) == 4  # 1 + the 3 retries of @with_retry: real now that the error propagates
+    assert previous.read_bytes() == PREVIOUS
+    assert _files(tmp_path) == before  # neither the feed nor the citation sidecar is touched, no dated copy of a failure
+
+
+@pytest.mark.parametrize("items", [[], [_item(paper_id="", title="x"), _item(paper_id="9", title="")]], ids=["no papers", "papers without an id or a title"])
+def test_an_answer_without_papers_fails_the_run_and_keeps_the_previous_files(monkeypatch, tmp_path, items):
+    monkeypatch.setattr(hf_etl, "get_project_root", lambda: str(tmp_path))
+    previous = _with_previous_files(tmp_path)
+    before = _files(tmp_path)
+    _no_wait(monkeypatch)
+    attempts = _get_answering(monkeypatch, lambda url, **kwargs: _FakeResponse(items))
+
+    with pytest.raises(RuntimeError, match="HF daily papers ETL read nothing"):
+        hf_etl.main()
+
+    assert len(attempts) == 1  # a well-formed answer is not retried: there is nothing to wait for
+    assert previous.read_bytes() == PREVIOUS
+    assert _files(tmp_path) == before
+
+
+def test_a_source_with_papers_is_saved_as_before(monkeypatch, tmp_path):
+    monkeypatch.setattr(hf_etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(hf_etl, "enrich_with_citations", lambda records, *args, **kwargs: {})  # no OpenAlex, no CrossRef: not what this test reads
+    _get_answering(monkeypatch, lambda url, **kwargs: _FakeResponse([_item(), _item(paper_id="2608.00002", upvotes=99)]))
+
+    hf_etl.main()
+
+    latest = tmp_path / "data" / "arxiv" / "hf_daily_papers_latest.json"
+    saved = json.loads(latest.read_text(encoding="utf-8"))
+    assert [record["upvotes"] for record in saved] == [99, 10]  # highest community vote first
+    (dated,) = [path for path in latest.parent.glob("hf_daily_papers_2*.json")]
+    assert json.loads(dated.read_text(encoding="utf-8")) == saved  # the snapshot of the same run

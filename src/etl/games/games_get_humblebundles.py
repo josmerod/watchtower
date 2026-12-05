@@ -402,18 +402,9 @@ class HumbleBundleScraper:
                     pass
 
         if not all_bundles:
-            logger.warning("All scraping methods failed. Creating placeholder bundle.")
-            all_bundles = [
-                {
-                    "title": "Humble Bundle Scraping Failed",
-                    "link": "https://www.humblebundle.com/",
-                    "end_date": datetime.now(UTC).isoformat(),
-                    "price": "Unknown",
-                    "games": ["Scraping Failed - Check https://www.humblebundle.com/ directly"],
-                    "type": "error",
-                    "note": "Automatic scraping failed. Please visit the Humble Bundle website to see current bundles.",
-                }
-            ]
+            logger.warning("All scraping methods failed")
+            # No placeholder record takes the place of the last good bundles: the run fails
+            raise RuntimeError("Humble Bundle ETL read nothing: not one of the listing pages gave a bundle; nothing was saved and the previous file is kept")
 
         logger.info(f"Retrieved a total of {len(all_bundles)} bundles")
         return all_bundles
@@ -832,19 +823,7 @@ def get_humblebundle_data() -> list[dict[str, Any]]:
         return asyncio.run(get_humblebundle_data_async())
     except Exception as e:  # broad by design: asyncio entry point incl. event-loop policy setup
         logger.error(f"Error in get_humblebundle_data: {e!s}")
-
-        # Return placeholder bundle data in case of failure
-        return [
-            {
-                "title": "Humble Bundle Scraping Failed",
-                "link": "https://www.humblebundle.com/",
-                "end_date": datetime.now(UTC).isoformat(),
-                "price": "Unknown",
-                "games": ["Scraping Failed - Check https://www.humblebundle.com/ directly"],
-                "type": "error",
-                "note": "Automatic scraping failed. Please visit the Humble Bundle website to see current bundles.",
-            }
-        ]
+        raise  # the run fails: no placeholder bundle takes the place of the data
 
 
 async def main_async() -> None:

@@ -51,19 +51,10 @@ def get_itchio_trending() -> None:
 
     except (requests.RequestException, ValueError, TypeError, AttributeError) as e:
         logger.error(f"Error fetching itch.io trending games: {e}")
-        # Create empty data to avoid breaking the data service
-        trending_list: list[dict[str, Any]] = []
-        df = pd.DataFrame(trending_list)
-        output_dir = os.path.join(get_project_root(), "data/games")
-        ensure_directories(["data/games"])
-        json_path = os.path.join(output_dir, "itchio_trending.json")
-        csv_path = os.path.join(output_dir, "itchio_trending.csv")
-        df.to_json(json_path, orient="records")
-        df.to_csv(csv_path, index=False, sep="|")
-        logger.info("Created empty itch.io trending files due to fetch error")
-        return
+        # The run fails: an empty file used to take the place of the last good one, and the cycle said SUCCESS
+        raise
 
-    trending_list = []
+    trending_list: list[dict[str, Any]] = []
     fetched_at = datetime.now(UTC).isoformat()
 
     for item in game_items[:20]:  # Limit to top 20 games
@@ -100,25 +91,7 @@ def get_itchio_trending() -> None:
 
     if not trending_list:
         logger.warning("No trending games found")
-        # Create empty files to maintain consistency with data structure
-        try:
-            output_dir = os.path.join(get_project_root(), "data/games")
-            ensure_directories(["data/games"])
-
-            json_path = os.path.join(output_dir, "itchio_trending.json")
-            csv_path = os.path.join(output_dir, "itchio_trending.csv")
-
-            # Create empty JSON and CSV files
-            with open(json_path, "w") as f:
-                f.write("[]")
-
-            with open(csv_path, "w") as f:
-                f.write("title|author|price|link|fetched_at\n")  # Header only
-
-            logger.info(f"Empty itch.io trending files created at {json_path} and {csv_path}")
-        except OSError as e:
-            logger.error(f"Error creating empty itch.io trending files: {e}")
-        return
+        raise RuntimeError("itch.io trending games ETL read nothing: the page lists no game; nothing was saved and the previous file is kept")
 
     df = pd.DataFrame(trending_list)
 

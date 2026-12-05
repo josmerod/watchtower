@@ -144,7 +144,7 @@ def fetch_ollama_library() -> list[dict[str, Any]]:
         response.raise_for_status()
     except requests.RequestException as exc:
         logger.error(f"Could not fetch the Ollama library page: {exc}")
-        return []
+        raise
     records = parse_library_html(response.text)
     if not records:
         logger.warning("Ollama library page parsed to zero cards — markup may have changed.")
@@ -178,8 +178,7 @@ def main() -> None:
     try:
         records = fetch_ollama_library()
         if not records:
-            logger.warning("No records fetched from the Ollama library. Exiting.")
-            return
+            raise RuntimeError("Ollama library ETL read nothing: the page yielded no model cards; nothing was saved and the previous file is kept")
         save_ollama_library(records)
         logger.info(f"Ollama library ETL complete: {len(records)} newest models.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)

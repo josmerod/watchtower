@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import requests
+import tenacity
 
 from src.etl.ai_platforms import ollama_library_etl as etl
 
@@ -105,17 +106,28 @@ def test_fetch_parses_page_and_caps_at_25(monkeypatch):
     assert records[0]["published"] >= records[-1]["published"]  # newest first survives the cap
 
 
-def test_fetch_failure_returns_empty(monkeypatch):
-    def _boom(*a, **kw):
+def test_fetch_failure_is_tried_four_times_and_raises(monkeypatch):
+    """Until T-362 / T-363 the fetch answered a failed request with an empty list: the ``@with_retry`` retries never
+    happened and the run exited 0. The error propagates now, which is what makes the retries real.
+    """
+    attempts = []
+
+    def _boom(url, **kw):
+        attempts.append(url)
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(etl.requests, "get", _boom)
-    assert etl.fetch_ollama_library() == []
+    monkeypatch.setattr(etl.fetch_ollama_library.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+
+    with pytest.raises(requests.ConnectionError, match="network down"):
+        etl.fetch_ollama_library()
+
+    assert len(attempts) == 4  # 1 + the 3 retries of @with_retry
 
 
 def test_fetch_empty_markup_returns_empty(monkeypatch):
     monkeypatch.setattr(etl.requests, "get", lambda *a, **kw: _FakeResponse("<html>client-side app</html>"))
-    assert etl.fetch_ollama_library() == []
+    assert etl.fetch_ollama_library() == []  # the fetch reports what it parsed; the run decides that it is a failure
 
 
 # ---------------------------------------------------------------------------
@@ -147,3 +159,70 @@ def test_save_empty_run_keeps_last_good(tmp_path, monkeypatch, _records):
     latest_path = tmp_path / "data" / "ai_platforms" / "ollama_library_latest.json"
     assert etl.save_ollama_library([]) is False  # markup change → nothing parsed
     assert json.loads(latest_path.read_text(encoding="utf-8")) == _records  # last-good untouched
+
+
+# ---------------------------------------------------------------------------
+# The run: a run that reads nothing fails instead of exiting 0 (T-362 / T-363)
+# ---------------------------------------------------------------------------
+
+
+PREVIOUS = b'[{"name": "yesterday"}]\n'  # the file of the last good run, byte for byte
+
+
+def _root_with_previous_file(monkeypatch, tmp_path):
+    """The temporary project root, holding the file of the last good run and nothing else."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    previous = tmp_path / "data" / "ai_platforms" / "ollama_library_latest.json"
+    previous.parent.mkdir(parents=True)
+    previous.write_bytes(PREVIOUS)
+    return previous
+
+
+def _files(root):
+    return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+
+
+def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch, tmp_path):
+    previous = _root_with_previous_file(monkeypatch, tmp_path)
+    before = _files(tmp_path)
+    attempts = []
+
+    def refusing(url, **kw):
+        attempts.append(url)
+        raise requests.ConnectionError("network down")
+
+    monkeypatch.setattr(etl.requests, "get", refusing)
+    monkeypatch.setattr(etl.fetch_ollama_library.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+
+    with pytest.raises(requests.ConnectionError, match="network down"):
+        etl.main()
+
+    assert len(attempts) == 4  # 1 + the 3 retries of @with_retry: real now that the error propagates
+    assert previous.read_bytes() == PREVIOUS
+    assert _files(tmp_path) == before  # no dated copy of a failure, no empty file
+
+
+def test_a_page_without_cards_fails_the_run_and_keeps_the_previous_file(monkeypatch, tmp_path):
+    """The page came, but holds no model card: the markup may have changed. Nothing is invented and nothing saved."""
+    previous = _root_with_previous_file(monkeypatch, tmp_path)
+    before = _files(tmp_path)
+    monkeypatch.setattr(etl.requests, "get", lambda *a, **kw: _FakeResponse("<html>client-side app</html>"))
+
+    with pytest.raises(RuntimeError, match="Ollama library ETL read nothing"):
+        etl.main()
+
+    assert previous.read_bytes() == PREVIOUS
+    assert _files(tmp_path) == before
+
+
+def test_a_page_with_cards_is_saved_as_before(monkeypatch, tmp_path):
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl.requests, "get", lambda *a, **kw: _FakeResponse(_page([_card("fresh", updated="1 day ago"), _card("older", updated="2 weeks ago")])))
+
+    etl.main()
+
+    data_dir = tmp_path / "data" / "ai_platforms"
+    latest = json.loads((data_dir / "ollama_library_latest.json").read_text(encoding="utf-8"))
+    assert [record["name"] for record in latest] == ["fresh", "older"]  # newest first
+    (dated,) = [path for path in data_dir.glob("ollama_library_2*.json")]
+    assert json.loads(dated.read_text(encoding="utf-8")) == latest  # the snapshot of the same run

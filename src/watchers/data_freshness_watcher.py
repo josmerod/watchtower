@@ -381,6 +381,15 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 72,
         "content_critical_hours": 336,
     },
+    # Game giveaways (IsThereAnyDeal): the third file of games_get_deals.py and the only one without an entry until
+    # 2026-12-05. Judged by the age of the file alone: a week can pass without a live giveaway.
+    {
+        "key": "games_giveaways",
+        "label": "Game giveaways (IsThereAnyDeal)",
+        "path": "games/giveaways.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+    },
     # Game price trackers (T-139, T-140). A tracker keeps its previous file when its source answers nothing, and
     # a file restored from a backup is new on disk with old items: "last_seen_at" says when its items were seen.
     {

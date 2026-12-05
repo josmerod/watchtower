@@ -5,18 +5,23 @@ The server got an empty feed from every one of the 39 subreddits between
 cycle for no posts. No network here: the feed fetcher is replaced.
 
 Since 2026-11-30 (T-154) the list holds only the subreddits a consumer reads.
+
+A run that reads nothing ends with an error and saves nothing (T-362 / T-363);
+one that read some feeds saves theirs.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import requests
 
 from src.etl.news import reddit_oauth
 from src.etl.news import reddit_unified_etl as reddit
@@ -167,18 +172,176 @@ def test_a_good_run_writes_the_files_the_garden_and_the_radar_read(monkeypatch: 
         assert json.loads((tmp_path / "data" / "reddit_unified" / f"{name}_latest.json").read_text(encoding="utf-8")) == posts[name]
 
 
-def test_a_stopped_run_leaves_the_previous_files_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """What the consumers read stays what the last good run wrote."""
+def test_a_run_that_read_nothing_fails_and_leaves_the_previous_files_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Until T-362 / T-363 a run that read nothing (three empty feeds, the early stop) returned from the save and the cycle said
+    SUCCESS. It ends with an error, and what the consumers read stays what the last good run wrote."""
     (tmp_path / "data" / "reddit_unified").mkdir(parents=True)
     previous = tmp_path / "data" / "reddit_unified" / "reddit_news_latest.json"
     previous.write_text(json.dumps([{"title": "from the last good run"}]), encoding="utf-8")
     monkeypatch.setattr(reddit, "get_project_root", lambda: tmp_path)
     monkeypatch.setattr(reddit, "ensure_directories", lambda folders: None)
 
-    reddit.save_reddit_data({name: [] for name in FEEDS[:3]})
+    with pytest.raises(RuntimeError, match="read nothing"):
+        reddit.save_reddit_data({name: [] for name in FEEDS[:3]})
 
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"title": "from the last good run"}]
     assert sorted(path.name for path in previous.parent.iterdir()) == ["reddit_news_latest.json"]
+
+
+# --- The run (T-362 / T-363): a run that reads nothing ends it ---
+
+# A feed of Reddit as the RSS path reads it (Atom), with one post, and the same without any.
+ONE_POST_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>/r/technology</title>
+  <link rel="self" href="https://www.reddit.com/r/technology/.rss"/>
+  <link rel="alternate" href="https://www.reddit.com/r/technology/"/>
+  <entry>
+    <author>
+      <name>/u/Example</name>
+    </author>
+    <title>Example &amp; post</title>
+    <link href="https://www.reddit.com/r/technology/comments/example/"/>
+    <published>2026-12-04T10:00:00+00:00</published>
+    <updated>2026-12-04T10:00:00+00:00</updated>
+    <content type="html">&lt;!-- SC_OFF --&gt;&lt;div class="md"&gt;&lt;p&gt;A self post.&lt;/p&gt;&lt;/div&gt;&lt;!-- SC_ON --&gt;</content>
+  </entry>
+</feed>"""
+EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>/r/technology</title>
+  <link rel="self" href="https://www.reddit.com/r/technology/.rss"/>
+  <link rel="alternate" href="https://www.reddit.com/r/technology/"/>
+  <updated>2026-12-04T10:00:00+00:00</updated>
+</feed>"""
+# The checkpoint of the JSON API path, as an earlier run of it leaves it: a run that reads nothing must not move it.
+CHECKPOINT = {"hypeurls": "t3_last_good"}
+
+
+def _http_answer(status: int, body: bytes) -> requests.Response:
+    """A Reddit answer as far as the RSS path reads it: a status and a body."""
+    response = requests.Response()
+    response.status_code = status
+    response._content = body
+    return response
+
+
+def _rss_answers(monkeypatch: pytest.MonkeyPatch, answer: Callable[[str, int], requests.Response | Exception]) -> list[tuple[str, int]]:
+    """Replace the RSS request: ``answer(subreddit, attempt)`` is what that feed answers or raises. Returns every attempt."""
+    attempts: list[tuple[str, int]] = []
+
+    def fake_get(url: str, headers: Any = None, timeout: Any = None) -> requests.Response:
+        subreddit = url.split("/r/", 1)[1].split("/", 1)[0]
+        attempt = 1 + sum(name == subreddit for name, _ in attempts)
+        attempts.append((subreddit, attempt))
+        result = answer(subreddit, attempt)
+        if isinstance(result, Exception):
+            raise result
+        result.url = url
+        return result
+
+    monkeypatch.setattr(reddit.requests, "get", fake_get)
+    return attempts
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
+
+
+@pytest.fixture()
+def run_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A run of ``main()`` whose files go under ``tmp_path``, where ``data/reddit_unified`` already exists, as in production.
+
+    ``STATE_FILE`` is resolved when the module is imported, so the checkpoint is moved here too, and read and written for real.
+    """
+    folder = tmp_path / "data" / "reddit_unified"
+    folder.mkdir(parents=True)
+    (folder / "etl_state.json").write_text(json.dumps(CHECKPOINT, indent=2), encoding="utf-8")
+    monkeypatch.setattr(reddit, "get_project_root", lambda: tmp_path)
+    monkeypatch.setattr(reddit, "ensure_directories", lambda folders: None)
+    monkeypatch.setattr(reddit, "STATE_FILE", str(folder / "etl_state.json"))
+    return tmp_path
+
+
+def _last_good_run(monkeypatch: pytest.MonkeyPatch, root: Path) -> dict[str, bytes]:
+    """A good run first, so the folder holds what the ETL itself writes. Returns the folder as bytes, to compare with after."""
+    _rss_answers(monkeypatch, lambda subreddit, attempt: _http_answer(200, ONE_POST_FEED))
+    reddit.main()
+    return _files(root / "data" / "reddit_unified")
+
+
+def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path) -> None:
+    """Reddit cannot be reached at all: three feeds are asked once each, the run stops there and ends with an error instead of exiting 0.
+
+    The files are those of a good run of the ETL itself; after the failed one the folder is byte for byte as it was, the checkpoint included.
+    """
+    before = _last_good_run(monkeypatch, run_root)
+    attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: requests.ConnectionError("refused"))
+
+    with pytest.raises(RuntimeError, match="read nothing") as caught:
+        reddit.main()
+
+    assert attempts == [(name, 1) for name in FEEDS[:3]]  # one attempt per feed: a connection error is not retried
+    assert waits[len(FEEDS) :] == [3.0, 3.0]  # after the good run's pacing: the pacing between the three feeds tried
+    assert "nothing was saved and the previous file is kept" in str(caught.value)
+    assert _files(run_root / "data" / "reddit_unified") == before
+
+
+def test_a_run_refused_with_a_429_and_then_a_404_fails_the_run(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path) -> None:
+    """What Reddit has answered this address since 2026-11-17: each feed backs off a minute after its 429, is asked again, and gets a 404."""
+    before = _last_good_run(monkeypatch, run_root)
+    attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: _http_answer(429 if attempt == 1 else 404, b""))
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        reddit.main()
+
+    assert attempts == [(name, attempt) for name in FEEDS[:3] for attempt in (1, 2)]  # two attempts per feed: the 429 is retried once
+    assert waits[len(FEEDS) :] == [60, 3.0, 60, 4.0, 60]  # a minute after each 429; the pacing between the feeds, slower after each rate limit
+    assert _files(run_root / "data" / "reddit_unified") == before
+
+
+def test_a_feed_without_posts_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path) -> None:
+    """Every feed answers 200 with a well-formed feed that holds no post: nothing is read, so nothing is saved."""
+    before = _last_good_run(monkeypatch, run_root)
+    attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: _http_answer(200, EMPTY_FEED))
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        reddit.main()
+
+    assert attempts == [(name, 1) for name in FEEDS[:3]]
+    assert _files(run_root / "data" / "reddit_unified") == before
+
+
+def test_a_run_that_reads_the_feeds_saves_the_files_the_readers_open(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path) -> None:
+    """A good run through ``main()`` writes what it wrote before: one file per feed, one per category and the combined one."""
+    attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: _http_answer(200, ONE_POST_FEED))
+
+    reddit.main()
+
+    assert attempts == [(name, 1) for name in FEEDS]
+    assert waits == [3.0] * len(FEEDS)
+    folder = run_root / "data" / "reddit_unified"
+    combined = json.loads((folder / "reddit_unified_latest.json").read_text(encoding="utf-8"))
+    assert [post["subreddit"] for post in combined] == FEEDS and all(post["title"] == "Example & post" for post in combined)
+    tech = json.loads((folder / "reddit_tech_latest.json").read_text(encoding="utf-8"))
+    assert [post["subreddit"] for post in tech] == [name for name, config in reddit.SUBREDDITS_CONFIG.items() if config["category"] == "tech"]
+    self_hosted = json.loads((folder / "SelfHosted_latest.json").read_text(encoding="utf-8"))
+    assert [(post["subreddit"], post["category"]) for post in self_hosted] == [("SelfHosted", "selfhosting")]
+    assert json.loads((folder / "etl_state.json").read_text(encoding="utf-8")) == CHECKPOINT  # the RSS run leaves the checkpoint where it was
+
+
+def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The clause of an aggregator: a feed that cannot be read is logged as before and the run saves the others."""
+    attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: requests.ConnectionError("refused") if subreddit == FEEDS[0] else _http_answer(200, ONE_POST_FEED))
+    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+
+    reddit.main()
+
+    assert attempts == [(name, 1) for name in FEEDS]
+    assert f"Error fetching r/{FEEDS[0]} via RSS: refused" in caplog.text
+    folder = run_root / "data" / "reddit_unified"
+    assert [post["subreddit"] for post in json.loads((folder / "reddit_unified_latest.json").read_text(encoding="utf-8"))] == FEEDS[1:]
+    assert not (folder / f"{FEEDS[0]}_latest.json").exists()  # no file of a feed that gave nothing, as before
 
 
 # --- The date of a record is the date of its entry ---

@@ -4,14 +4,21 @@ Covers the CVSS scoring helpers, the >=HIGH severity filter, fixed-version
 extraction (SEMVER/ECOSYSTEM/GIT ranges), GHSA/PYSEC dedupe, pagination and
 per-service resilience (one failing service never kills the run), the saved
 envelope shape and the tab's OSV companion card (calm state, hits, absent
-file). Fixtures only — no live network; every file assertion runs against
+file). A run that reads nothing (every service failed, or none yielded an
+advisory) ends with an error and keeps the previous file (T-362 / T-363).
+Fixtures only — no live network; every file assertion runs against
 ``tmp_path``.
 """
 
 import json
+from pathlib import Path
+from typing import Any
 
+import pytest
 import requests
+import tenacity
 
+from src.alerts import rules_store
 from src.etl.security import osv_stack_advisories_etl as etl
 from src.web.dashboard.components import security_tab
 
@@ -273,6 +280,127 @@ class TestSaveEnvelope:
         payload = json.loads((tmp_path / "data" / "security" / "osv_stack_latest.json").read_text(encoding="utf-8"))
         assert payload["total_advisories"] == 1
         assert payload["services"][0]["advisories"][0]["id"] == "GHSA-z"
+
+
+# --- The run (T-362 / T-363): a run that reads nothing ends it ---
+
+# Every wired service, in the order the run asks them.
+WIRED = [etl.repo_key(cfg) for cfg in etl.STACK_REPOS if etl.repo_key(cfg) in etl.OSV_SERVICE_MAP]
+_PACKAGE_OF = {service["package_name"]: key for key, service in etl.OSV_SERVICE_MAP.items()}
+# The file of the last good run, as bytes: it must come out of a failed run untouched.
+PREVIOUS = b'{"generated_at": "2026-11-01T00:00:00+00:00", "services": [{"repo": "n8n-io/n8n", "service_label": "n8n", "advisories": [{"id": "GHSA-old"}]}], "total_advisories": 1}'
+
+
+def _osv_answers(monkeypatch, answers: dict[str, Any]) -> list[str]:
+    """Replace the OSV query: ``answers`` maps each service to what its query returns or raises. Returns the services asked, one entry per attempt."""
+    asked: list[str] = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        key = _PACKAGE_OF[json["package"]["name"]]  # the query body is {"package": {"name", "ecosystem"}}
+        asked.append(key)
+        answer = answers[key]
+        if isinstance(answer, Exception):
+            raise answer
+        return _FakeResponse(answer)
+
+    monkeypatch.setattr(etl.requests, "post", fake_post)
+    return asked
+
+
+def _previous_output(root: Path) -> Path:
+    """Write the file of the last good run under ``root`` and return its path."""
+    data_dir = root / "data" / "security"
+    data_dir.mkdir(parents=True)
+    previous = data_dir / "osv_stack_latest.json"
+    previous.write_bytes(PREVIOUS)
+    return previous
+
+
+def _nothing_new_was_written(previous: Path) -> bool:
+    """The folder of the previous file holds it alone, unchanged."""
+    return previous.read_bytes() == PREVIOUS and [path.name for path in previous.parent.iterdir()] == ["osv_stack_latest.json"]
+
+
+@pytest.fixture()
+def run_root(monkeypatch, tmp_path) -> Path:
+    """A run of ``main()`` under ``tmp_path``, at no pace, that resolves no alert rule.
+
+    ``stack_cves`` (imported for ``repo_key``) shares ``rules_store``, which resolves ``data/alerts/rules.json``
+    through its own ``get_project_root`` import: patching the ETL's root would not isolate it, so the rule file
+    is forbidden instead.
+    """
+
+    def no_rule_file(*args, **kwargs):
+        pytest.fail("the run resolved the real alert rule file")
+
+    monkeypatch.setattr(rules_store, "default_rules_file", no_rule_file)
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl, "SERVICE_DELAY_SECONDS", 0)
+    return tmp_path
+
+
+class TestRunFailsWhenNothingIsRead:
+    """The run ends with an error when nothing could be read; a run that reads something writes what it wrote before."""
+
+    def test_a_run_that_reads_advisories_saves_the_envelope(self, monkeypatch, run_root):
+        """A good run writes what it wrote before: one envelope, one snapshot, the services in registry order."""
+        _osv_answers(monkeypatch, {key: {"vulns": [_advisory(f"GHSA-{index}", severity="HIGH")]} for index, key in enumerate(WIRED)})
+
+        etl.main()
+
+        payload = json.loads((run_root / "data" / "security" / "osv_stack_latest.json").read_text(encoding="utf-8"))
+        assert payload["total_advisories"] == len(WIRED) == 4
+        assert [group["repo"] for group in payload["services"]] == WIRED and all("fetch_error" not in group for group in payload["services"])
+        (snapshot,) = [path for path in (run_root / "data" / "security").iterdir() if path.name != "osv_stack_latest.json"]
+        assert json.loads(snapshot.read_text(encoding="utf-8")) == payload
+
+    def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(self, monkeypatch, run_root):
+        """OSV answers no service: four attempts each (1 + 3 retries), then the run ends with the file of the last good run still there."""
+        previous = _previous_output(run_root)
+        monkeypatch.setattr(etl._osv_query_page.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+        asked = _osv_answers(monkeypatch, {key: requests.ConnectionError("OSV down") for key in WIRED})
+
+        with pytest.raises(RuntimeError, match="read nothing") as caught:
+            etl.main()
+
+        assert asked == [key for key in WIRED for _ in range(4)]  # every service, four attempts each
+        assert "0/4 wired services answered" in str(caught.value)
+        assert _nothing_new_was_written(previous)
+
+    def test_a_source_without_advisories_fails_the_run_and_keeps_the_previous_file(self, monkeypatch, run_root):
+        """Every service answers a well-formed page that holds no advisory: nothing is read, so nothing is saved."""
+        previous = _previous_output(run_root)
+        asked = _osv_answers(monkeypatch, {key: {"vulns": []} for key in WIRED})
+
+        with pytest.raises(RuntimeError, match="read nothing"):
+            etl.main()
+
+        assert asked == WIRED  # answered, once each
+        assert _nothing_new_was_written(previous)
+
+    def test_a_run_where_every_service_failed_or_yielded_nothing_fails(self, monkeypatch, run_root):
+        """The edge of the clause: the services that answered hold nothing, so there is nothing to save either."""
+        previous = _previous_output(run_root)
+        monkeypatch.setattr(etl._osv_query_page.retry, "wait", tenacity.wait_none())
+        _osv_answers(monkeypatch, {**{key: requests.ConnectionError("OSV down") for key in WIRED[:3]}, WIRED[3]: {"vulns": []}})
+
+        with pytest.raises(RuntimeError, match="read nothing"):
+            etl.main()
+
+        assert _nothing_new_was_written(previous)
+
+    def test_one_service_failing_is_reported_and_the_others_are_saved(self, monkeypatch, run_root):
+        """A run of several listings: a service that is down is logged, carries its flag, and the run saves the rest as before."""
+        monkeypatch.setattr(etl._osv_query_page.retry, "wait", tenacity.wait_none())
+        _osv_answers(monkeypatch, {**{key: {"vulns": [_advisory(f"GHSA-{index}", severity="HIGH")]} for index, key in enumerate(WIRED[1:], start=1)}, WIRED[0]: requests.ConnectionError("OSV down")})
+
+        etl.main()
+
+        payload = json.loads((run_root / "data" / "security" / "osv_stack_latest.json").read_text(encoding="utf-8"))
+        assert payload["total_advisories"] == 3
+        failed, *answered = payload["services"]
+        assert failed["repo"] == WIRED[0] and failed["advisories"] == [] and failed["fetch_error"] is True
+        assert all("fetch_error" not in group and group["advisories"] for group in answered)
 
 
 class TestTabOsvSection:

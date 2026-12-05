@@ -36,7 +36,8 @@ Output:
     ``{"generated_at", "services": [{"repo", "service_label", "advisories":
     [...]}], "total_advisories": N}`` consumed by the Security tab's "🧰 Tu
     stack" OSV companion card. One service failing never kills the run; a run
-    where EVERY wired service failed keeps the previous last-good file.
+    where every wired service failed, or none yielded an advisory, keeps the
+    previous last-good file and ends with an error.
 """
 
 import json
@@ -398,10 +399,14 @@ def save_stack_advisories(services: list[dict[str, Any]]) -> bool:
     """Persist the OSV envelope under ``data/security/``; return whether files were written.
 
     Writes ``osv_stack_latest.json`` plus a timestamped snapshot. A run where
-    every wired service failed keeps the previous last-good file untouched.
+    every wired service failed, or none yielded an advisory, keeps the
+    previous last-good file untouched.
     """
     if services and all(group.get("fetch_error") for group in services):
         logger.warning("Every OSV service query failed — keeping previous latest file")
+        return False
+    if not total_advisories(services):
+        logger.warning("No wired service yielded an advisory — keeping previous latest file")
         return False
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),
@@ -429,6 +434,9 @@ def main() -> None:
             logger.info(f"OSV stack advisories ETL complete: {total_advisories(services)} advisories across {ok_count}/{len(services)} wired services.")
         else:
             logger.warning("OSV stack advisories ETL produced no usable data; previous outputs kept.")
+            raise RuntimeError(
+                f"OSV stack advisories ETL read nothing: {ok_count}/{len(services)} wired services answered, {total_advisories(services)} advisories kept; nothing was saved and the previous file is kept"
+            )
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.error(f"OSV stack advisories ETL failed: {exc}")
         raise
