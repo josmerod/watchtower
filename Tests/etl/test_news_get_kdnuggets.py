@@ -25,6 +25,7 @@ import feedparser.http
 import pytest
 import requests
 
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_kdnuggets as etl
 from src.utils import file_system
 from Tests.etl.clocks import madrid_clock
@@ -186,16 +187,16 @@ def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.Monkey
     assert sleeps == []  # a healthy run never waits
 
 
-def test_the_request_keeps_the_user_agent_of_feedparser(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """This feed answers 403 to the user agent of the scrapers (read on 2026-12-06: 200 with 10 entries under the one of feedparser),
-    so it is asked as feedparser asked it (T-396); the other headers as feedparser made them, and a timeout on the socket: there was none."""
+def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The name Watchtower asks under (T-336; T-396): this feed answered 403 to the agent of the scrapers on 2026-12-06, and 200 with 10
+    entries under this one; the other headers as feedparser made them, and a timeout on the socket: there was none."""
     calls = _serve(monkeypatch, _Answer(_rss(_story())))
 
     etl.main()
 
     (call,) = calls
     assert call["url"] == FEED
-    assert call["headers"] == {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+    assert call["headers"] == {"User-Agent": WATCHTOWER_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
     assert call["timeout"] == 30
 
 

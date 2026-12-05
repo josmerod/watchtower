@@ -26,7 +26,7 @@ import feedparser
 import pytest
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_google_ai_blog as etl
 from src.utils import file_system
 
@@ -327,15 +327,15 @@ def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.Monkey
     assert len(list(folder.iterdir())) == 4 and sleeps == []  # two JSON files, two CSV files; a healthy run never waits
 
 
-def test_the_request_carries_the_user_agent_of_the_scrapers(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The user agent of the scrapers (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
+def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The name Watchtower asks under (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
     calls = _serve(monkeypatch, _Answer(_rss(_story())))
 
     etl.main()
 
     (call,) = calls
     assert call["url"] == etl.FEED_URL
-    assert call["headers"] == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+    assert call["headers"] == {"User-Agent": WATCHTOWER_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
     assert call["timeout"] == 30
 
 

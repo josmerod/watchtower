@@ -28,7 +28,7 @@ import feedparser
 import pytest
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_kagi as etl
 from src.utils import file_system
 
@@ -322,15 +322,15 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
     assert sleeps == [1.0] * len(URLS)  # the pause after each feed, and nothing else
 
 
-def test_the_request_carries_the_user_agent_of_the_scrapers(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The user agent of the scrapers (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
+def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The name Watchtower asks under (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
     calls = _serve(monkeypatch, DEFAULT, **DOCUMENTS)
 
     etl.main()
 
     assert [call["url"] for call in calls] == URLS
     for call in calls:
-        assert call["headers"] == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+        assert call["headers"] == {"User-Agent": WATCHTOWER_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
         assert call["timeout"] == 30
 
 

@@ -28,10 +28,8 @@ from typing import Any
 import feedparser
 import requests
 
-# This feed answers 403 with a challenge of Cloudflare to the user agent of the scrapers, so it is asked under the one of
-# feedparser (T-396).
-from src.etl.news._feed import FEEDPARSER_HEADERS as HEADERS
-from src.etl.news._feed import REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
+# Add the project root to the path to ensure imports work correctly
+from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
