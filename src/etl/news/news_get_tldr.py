@@ -107,7 +107,7 @@ def main():
         articles = get_tldr_articles()
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            return
+            raise RuntimeError("TLDR ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         output_file = os.path.join(output_dir, "tldr_news.json")
         with open(output_file, "w", encoding="utf-8") as f:
@@ -121,6 +121,7 @@ def main():
         logger.info(f"Saved CSV data to {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in tldr.tech ETL process: {e!s}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":
