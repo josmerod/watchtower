@@ -221,6 +221,39 @@ def test_a_script_that_exits_nonzero_is_a_failed_step(tmp_path: Path, monkeypatc
     assert orch.run_script(str(script))[0] is True
 
 
+class _EachWrite:
+    """A stdout that notes every write on its own, as the unbuffered one of the container hands each to the system."""
+
+    def __init__(self) -> None:
+        self.pieces: list[str] = []
+
+    def write(self, text: str) -> int:
+        self.pieces.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def test_a_row_of_the_pool_is_one_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-403: the workers of the pool print at once, and ``print`` writes a line in two pieces, the text and then its newline.
+
+    On 2026-12-05 two rows ended glued on one line of the cycle's log, and a reader of it lost one.
+    """
+    monkeypatch.chdir(tmp_path)  # run_script writes its logs under the working directory
+    stdout = _EachWrite()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    script = tmp_path / "quiet_etl.py"
+    script.write_text("", encoding="utf-8")
+    monkeypatch.setattr(orch.subprocess, "Popen", lambda *args, **kwargs: MagicMock(returncode=0))
+
+    assert orch.run_script(str(script))[0] is True
+
+    assert len(stdout.pieces) == 2  # "Starting" and "SUCCESS": one write each
+    assert all(piece.endswith("\n") for piece in stdout.pieces)
+    assert [piece.split("] ", 1)[1].startswith(word) for piece, word in zip(stdout.pieces, ("Starting ", "SUCCESS: "), strict=True)] == [True, True]
+
+
 def test_kill_process_tree_kills_live_child() -> None:
     """T-112: platform-appropriate tree kill leaves no orphan behind."""
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
