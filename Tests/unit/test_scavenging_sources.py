@@ -275,11 +275,11 @@ def test_product_hunt_adapter_leaves_other_records_alone():
     assert scavenging_tab._adapt_product_hunt(dict(other)) == other
 
 
-def test_the_two_shopping_sources_read_the_files_the_etls_write():
+def test_the_shopping_sources_read_the_files_the_etls_write():
     """Paths by name only: the real data/ is never read here."""
     by_key = {source["key"]: source for source in scavenging_tab.SCAVENGING_SOURCES}
 
-    assert [source["key"] for source in scavenging_tab.SCAVENGING_SOURCES][-2:] == ["lifetimo", "product_hunt"]  # the shopping ones, last
+    assert [source["key"] for source in scavenging_tab.SCAVENGING_SOURCES][-3:] == ["lifetimo", "product_hunt", "uneed"]  # the shopping ones, last (uneed since T-362)
     assert [Path(p).as_posix().endswith("/deals/lifetimo_deals.json") for p in by_key["lifetimo"]["paths"]] == [True]
     assert [Path(p).as_posix().endswith("/news/producthunt_radar_latest.json") for p in by_key["product_hunt"]["paths"]] == [True]
     assert (by_key["lifetimo"]["label"], by_key["product_hunt"]["label"]) == ("Lifetimo", "Product Hunt")
@@ -308,6 +308,99 @@ def test_shopping_sources_get_their_subtabs_and_serve_adapted_records(tmp_path, 
     assert deal["category"] == "Software, Productivity, AI…" and deal["deal_type"] == "Lifetime deal"
     (launch,) = get_scavenging_data("product_hunt")
     assert launch["source"] == "Product Hunt" and launch["deal_type"] == "Launch" and launch["link"] == PRODUCT_HUNT_LAUNCH["link"]
+
+
+# --- Shopping: Uneed (T-362) ------------------------------------------------------
+
+# A launch as data/uneed/uneed_latest.json holds it: the record news_get_uneed.py writes. "created_at" is the time of the
+# run that read the page, the same for every record of a file: the day a launch was read, not the day it went live.
+UNEED_LAUNCH = {
+    "id": "uneed_product_0",
+    "name": "Notely",
+    "tagline": "Notes that sort themselves",
+    "description": "Notes that sort themselves, with a review of the day",
+    "url": "https://www.uneed.best/tool/notely",
+    "website": "https://www.uneed.best/tool/notely",
+    "votes_count": 0,
+    "featured_at": "2026-12-05T09:30:00+00:00",
+    "created_at": "2026-12-05T09:30:00+00:00",
+    "platform": "uneed.best",
+    "data_source": "uneed_scrape_playwright",
+    "topics": ["tech", "tools"],
+}
+
+# What a row of the subtab is built from: seven fields, and none of the id, the votes or the stamps of the run.
+UNEED_DISPLAY = {
+    "title": "Notely",
+    "link": "https://www.uneed.best/tool/notely",
+    "published": "2026-12-05T09:30:00+00:00",
+    "summary": "Notes that sort themselves",
+    "category": "tech, tools",
+    "source": "Uneed",
+    "deal_type": "Launch",
+}
+
+
+def test_uneed_adapter_maps_a_launch():
+    """The name as the title, the tagline as the summary, the topics as the category; "Uneed" as the source, not the raw platform."""
+    assert scavenging_tab._adapt_uneed_product(dict(UNEED_LAUNCH)) == UNEED_DISPLAY
+
+
+def test_uneed_adapter_falls_back_to_the_description_and_survives_a_sparse_record():
+    """The ETL writes one text as tagline and as description; without a tagline the description is the summary, and a record without link, date or topics still renders."""
+    sparse = {**UNEED_LAUNCH, "tagline": "", "url": None, "created_at": None, "topics": None}
+    assert scavenging_tab._adapt_uneed_product(sparse) == {**UNEED_DISPLAY, "link": "", "published": "", "summary": "Notes that sort themselves, with a review of the day", "category": ""}
+
+
+def test_uneed_adapter_shows_three_topics_and_says_when_there_are_more():
+    """Like Product Hunt with its categories: three, an ellipsis when some are left out, and nothing that is not a word."""
+    four = {**UNEED_LAUNCH, "topics": ["tech", "saas", "marketing", "no-code"]}
+    assert scavenging_tab._adapt_uneed_product(four)["category"] == "tech, saas, marketing…"
+    mixed = {**UNEED_LAUNCH, "topics": [1, " tech ", None, ""]}
+    assert scavenging_tab._adapt_uneed_product(mixed)["category"] == "tech"
+
+
+def test_uneed_adapter_leaves_other_records_alone():
+    """Only a record of uneed.best is reshaped: one of another platform, or of none, keeps its shape."""
+    other = {"title": "T", "url": "https://example.com/t", "platform": "product_hunt", "topics": ["a"]}
+    assert scavenging_tab._adapt_uneed_product(dict(other)) == other
+    no_platform = {"title": "T", "link": "l"}
+    assert scavenging_tab._adapt_uneed_product(dict(no_platform)) == no_platform
+
+
+def test_uneed_entry_reads_the_file_its_etl_writes_and_sorts_between_product_hunt_and_viajeros():
+    """T-362. One path, the file ``news_get_uneed.py`` writes; the bar sorts by key, so the subtab follows «Product Hunt»."""
+    (source,) = [source for source in scavenging_tab.SCAVENGING_SOURCES if source["key"] == "uneed"]
+
+    assert (source["label"], source["category"]) == ("Uneed", "uneed") and source["adapter"] is scavenging_tab._adapt_uneed_product
+    assert [Path(p).as_posix().endswith("/uneed/uneed_latest.json") for p in source["paths"]] == [True]  # the latest file, never one of the dated copies
+    order = sorted(entry["key"] for entry in scavenging_tab.SCAVENGING_SOURCES)
+    assert order[order.index("uneed") - 1 : order.index("uneed") + 2] == ["product_hunt", "uneed", "viajeros_piratas"]
+
+
+def test_uneed_gets_its_subtab_after_product_hunt_and_serves_adapted_records(tmp_path, monkeypatch):
+    """Drawn from the file of the ETL, where its key sorts whatever the order of the list, and its rows are built when it is opened (T-170)."""
+    deals = _write_json(tmp_path / "viajeros_piratas" / "output" / "viajeros_piratas_deals.json", [VIAJEROS_DUMP])
+    tools = _write_json(tmp_path / "uneed" / "uneed_latest.json", [UNEED_LAUNCH])
+    launches = _write_json(tmp_path / "news" / "producthunt_radar_latest.json", [PRODUCT_HUNT_LAUNCH])
+    _patch_sources(
+        monkeypatch,
+        [
+            _source("viajeros_piratas", "Viajeros piratas", deals, _adapt_travel_deal),
+            _source("uneed", "Uneed", tools, scavenging_tab._adapt_uneed_product),
+            _source("product_hunt", "Product Hunt", launches, scavenging_tab._adapt_product_hunt),
+        ],
+    )
+
+    layout = render_scavenging_tab()
+    rendered = str(layout)
+    assert "🛒 Shopping + Scavenging" in rendered and "Uneed" in rendered and "scavenging-search-uneed" in rendered
+    assert "Notely" not in rendered  # built when the subtab is opened (T-170)
+    (bar,) = [node for node in layout.children if getattr(node, "id", None) == scavenging_tab.TABS_ID]
+    assert [subtab.label for subtab in bar.children] == ["Product Hunt", "Uneed", "Viajeros piratas"]
+    assert bar.active_tab == "tab-scavenging-product_hunt"  # the first in key order stays the subtab in view
+    (tool,) = get_scavenging_data("uneed")
+    assert tool == UNEED_DISPLAY
 
 
 # --- The real configuration (T-157) ---------------------------------------------

@@ -601,6 +601,59 @@ def test_the_abtorrents_subtab_is_absent_without_a_file_and_says_sin_datos_on_an
     assert "Sin datos." in _json_text(page[f"{SID_ABT}-results.children"]) and _json_prop(page[f"{SID_ABT}-pager.children"], "hidden") is True
 
 
+# ---------------------------------------------------------------------------
+# Uneed: the launches of uneed.best, as its ETL writes them (T-362)
+# ---------------------------------------------------------------------------
+
+UNEED = "uneed"
+SID_UNEED = f"scavenging-search-{UNEED}"
+TAB_UNEED = f"tab-scavenging-{UNEED}"
+
+
+def _uneed_records(products: list[tuple[str, str, str]]) -> list[dict]:
+    """What the ETL makes of a page: the records it would write for ``products`` (name, address, description), built by its own ``process_data`` without a request."""
+    from src.etl.news import news_get_uneed
+
+    return news_get_uneed.process_data([{"name": name, "url": url, "description": description, "source": "uneed.best"} for name, url, description in products])
+
+
+def _read_at(record: dict) -> str:
+    """The minute of the run a record is dated with ("created_at"), as the Fecha column prints it."""
+    from datetime import datetime
+
+    return datetime.fromisoformat(record["created_at"]).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def test_the_uneed_subtab_shows_the_launches_as_they_were_read(tmp_path, monkeypatch):
+    """T-362. The ETL had written since February 2026 with nothing reading it. Over the records of its own ``process_data``: opened, the subtab builds
+    its rows. The name links to the page of the tool on uneed.best, the tagline is the summary, the source reads «Uneed», the badge says LAUNCH
+    and the date column the minute of the run. The topics are not printed (the badge is the type); a search is what reads them."""
+    written = _uneed_records([("Notely", "https://www.uneed.best/tool/0", "Notes that sort themselves"), ("Boardly", "https://www.uneed.best/tool/1", "Feedback boards for product teams")])
+    path = tmp_path / "uneed" / "uneed_latest.json"
+    _write(path, written)
+    monkeypatch.setattr(tab, "SCAVENGING_SOURCES", [_real_source(UNEED, path)])
+    app = _app()
+
+    bar = _by_id(tab.render_scavenging_tab(), TAB_BAR)[0]
+    assert [subtab.label for subtab in bar.children] == ["Uneed"]  # the real entry, its label and its adapter
+
+    _open(app, TAB_UNEED)
+    page = _fire(app, SID_UNEED, activate=1, changed=f"{SID_UNEED}-activate.data")
+    results = page[f"{SID_UNEED}-results.children"]
+    shown = _json_text(results)
+    assert _json_rows(results) == 2
+    assert "Notely" in shown and "Boardly" in shown and shown.count("Fuente: Uneed") == 2
+    assert shown.count("LAUNCH") == 2 and shown.count(_read_at(written[0])) == 2  # "created_at": the time of the run, as the tab prints every date
+    assert "Notes that sort themselves" in shown and "Feedback boards for product teams" in shown
+    assert [node["props"].get("href") for node in _json_all(results) if node.get("type") == "A"] == ["https://www.uneed.best/tool/0", "https://www.uneed.best/tool/1"]
+    serialized = json.dumps(results)
+    assert "uneed_product_" not in serialized and "uneed_scrape_playwright" not in serialized and "votes_count" not in serialized  # the fields of the file that no row shows
+
+    assert "tools" not in shown and '"tech, tools"' not in serialized  # the topics are in the file (the same two for every record), never on the row
+    found = _fire(app, SID_UNEED, term="tools", activate=1, page=1, changed=f"{SID_UNEED}.value")
+    assert "⛏️ 2 resultados para «tools»" in _json_text(found[f"{SID_UNEED}-results.children"]) and _json_rows(found[f"{SID_UNEED}-results.children"]) == 2  # a search is what reads them
+
+
 def test_the_controllers_stay_idle_when_their_shells_arrive(root):
     # Everything the controller takes as an input is new at the same time as what it writes, so Dash shows it the
     # inserted components once: that is not a trigger, with or without the dispatcher having marked the subtab.

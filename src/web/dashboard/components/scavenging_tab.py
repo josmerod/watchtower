@@ -14,6 +14,8 @@ the Deals tab of its own (Lifetimo) is a subtab here, and so is Product Hunt,
 which reads the keyless front-page feed the Tech Radar also reads (T-132).
 The ETL that used to feed the Product Hunt subtab of the Knowledge Garden
 never produced a record without a token and left the cycle with it.
+Uneed, the launches of uneed.best, is one too (T-362): its ETL had written
+since February 2026 with nothing reading it.
 
 The layout is a shell per source and each subtab is built when it is opened
 (T-170). The layout used to carry the first page of every source and every
@@ -111,6 +113,7 @@ def _adapt_gumroad_product(item: dict[str, Any]) -> dict[str, Any]:
 
 _LIFETIMO_TAGS_SHOWN = 3
 _PRODUCT_HUNT_TOPICS_SHOWN = 3
+_UNEED_TOPICS_SHOWN = 3
 
 
 def _adapt_lifetimo_deal(item: dict[str, Any]) -> dict[str, Any]:
@@ -141,6 +144,25 @@ def _adapt_product_hunt(item: dict[str, Any]) -> dict[str, Any]:
         "summary": item.get("summary") or "",
         "category": ", ".join(topics[:_PRODUCT_HUNT_TOPICS_SHOWN]) + ("…" if len(topics) > _PRODUCT_HUNT_TOPICS_SHOWN else ""),
         "source": "Product Hunt",
+        "deal_type": "Launch",
+    }
+
+
+def _adapt_uneed_product(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a launch of uneed.best: a readable source, its tagline as the summary and its topics as the category a search reads.
+
+    The date is the time of the run that read the page (``created_at``): the ETL knows of no launch date, so every record of a file carries the same one.
+    """
+    if item.get("platform") != "uneed.best":
+        return item
+    topics = [tag.strip() for tag in (item.get("topics") or []) if isinstance(tag, str) and tag.strip()]
+    return {
+        "title": item.get("name", ""),
+        "link": str(item.get("url") or ""),
+        "published": _iso(item.get("created_at")),
+        "summary": item.get("tagline") or item.get("description") or "",
+        "category": ", ".join(topics[:_UNEED_TOPICS_SHOWN]) + ("…" if len(topics) > _UNEED_TOPICS_SHOWN else ""),
+        "source": "Uneed",
         "deal_type": "Launch",
     }
 
@@ -241,6 +263,14 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
         "category": "product_hunt",
         "adapter": _adapt_product_hunt,
         "paths": [get_data_path("news", "producthunt_radar_latest.json")],
+    },
+    {
+        # The launches of uneed.best, which its ETL wrote from February 2026 until this entry (T-362).
+        "key": "uneed",
+        "label": "Uneed",
+        "category": "uneed",
+        "adapter": _adapt_uneed_product,
+        "paths": [get_data_path("uneed", "uneed_latest.json")],
     },
 ]
 

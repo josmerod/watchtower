@@ -494,6 +494,30 @@ def test_linkedin_learning_is_watched_by_its_file_and_by_when_its_courses_were_l
     assert restored["status"] == "critical" and restored["age_hours"] == 200
 
 
+def test_uneed_is_watched_by_the_age_of_its_file(tmp_path):
+    """T-362: the ETL of uneed.best ran in the cycle since February 2026 with nothing reading its file, so nobody saw whether it still wrote.
+
+    It dates every record with the time of its own run ("created_at"): the age of the file told again, and not a launch date that
+    could age on its own. So the file alone is judged: a day without a write is stale, a week dead.
+    """
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == "uneed"]
+    assert entry["path"] == "uneed/uneed_latest.json"
+    assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)
+    assert "content_date" not in entry and "requires" not in entry
+
+    never = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert never["status"] == "critical" and never["exists"] is False and never["missing"] is True  # the ETL has not written yet
+    for age, expected in ((2, "fresh"), (30, "stale"), (200, "critical")):
+        _touch(tmp_path / entry["path"], age, now=NOW)
+        seen = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+        assert (seen["status"], seen["age_hours"]) == (expected, float(age))
+
+    # What "the age of the file alone" costs: a file restored from a backup is an hour old on disk with records dated a month ago.
+    _write_items(tmp_path / entry["path"], [_ago(30 * 24)], age_hours=1, field="created_at")
+    restored = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert restored["status"] == "fresh" and restored["age_hours"] == 1.0 and "content_age_hours" not in restored
+
+
 def test_a_source_with_old_items_gets_a_high_rule_that_names_the_date(tmp_path, monkeypatch):
     from src.watchers import data_freshness_watcher as dfw
 
