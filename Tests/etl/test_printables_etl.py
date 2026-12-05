@@ -88,6 +88,21 @@ def _latest(tmp_path: Path, listing: str) -> Path:
     return tmp_path / f"printables_{listing}_latest.json"
 
 
+READ_NOTHING = "Printables ETL read nothing: "
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, with its bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def _previous_listings(folder: Path) -> None:
+    """A previous ``_latest`` file per listing, as a run that read nothing must leave them."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for listing in LISTINGS:
+        _latest(folder, listing).write_text(f"[the previous {listing} listing]", encoding="utf-8")
+
+
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(*args: Any, **kwargs: Any) -> None:
@@ -346,6 +361,54 @@ class TestRun:
         assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"popular": 0, "newest": 6}
         assert _latest(tmp_path, "popular").read_text(encoding="utf-8") == "[the previous popular listing]"
 
+    def test_a_refusal_on_every_listing_fails_the_run_and_keeps_the_previous_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """Every listing refused: nothing is written, the files stay as they were, and the run ends with an error, not with exit 0."""
+        calls = _serve(monkeypatch, _response("", 403, {"cf-mitigated": "challenge"}))
+        _previous_listings(tmp_path)
+        before = _tree(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match=READ_NOTHING) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == "Printables ETL read nothing: none of the 2 listings asked (most popular, newest) gave a model; nothing was saved and the previous file is kept"
+        assert len(calls) == 2  # one request per listing: a refusal is not retried
+        assert "Printables did not answer the most popular listing (HTTP 403, Cloudflare challenge); not retrying this run" in caplog.text
+        assert _tree(tmp_path) == before
+
+    def test_a_network_error_on_every_listing_fails_the_run_without_writing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        calls = _serve(monkeypatch, requests.ConnectionError("name not resolved"))
+        _previous_listings(tmp_path)
+        before = _tree(tmp_path)
+
+        with pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert len(calls) == 4 * len(LISTINGS)  # every listing is tried four times, none is answered
+        assert _tree(tmp_path) == before
+
+    def test_an_answer_without_models_on_every_listing_fails_the_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """The API answered both listings, and neither carried a model: nothing was read, and the run says so."""
+        calls = _serve(monkeypatch, _response({"data": {"searchPrints2": {"items": []}}}))
+        _previous_listings(tmp_path)
+        before = _tree(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert len(calls) == 2  # a well-formed answer is not retried
+        assert "The Printables most popular listing carries no model: the API changed or is blocked" in caplog.text
+        assert _tree(tmp_path) == before
+
+    def test_listings_that_only_hold_excluded_models_were_read_and_end_the_run_as_usual(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """The site answered both listings: the blocklist, not a dead source, left nothing to store."""
+        payload = _payload("popular")
+        for item in payload["data"]["searchPrints2"]["items"]:
+            item["nsfw"] = True
+        _serve(monkeypatch, _response(payload))
+
+        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"popular": 0, "newest": 0}
+        assert list(tmp_path.iterdir()) == []
+
     def test_the_latest_path_of_a_listing(self, tmp_path: Path):
         assert etl.latest_path(tmp_path, "newest") == tmp_path / "printables_newest_latest.json"
 
@@ -364,6 +427,17 @@ class TestRun:
         monkeypatch.setattr(etl, "run", broken)
         with pytest.raises(RuntimeError, match="disk full"):
             etl.main()
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
+        _serve(monkeypatch, _response("", 429))
+        _previous_listings(tmp_path / "data" / "stl")
+        before = _tree(tmp_path)
+
+        with pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.main()
+
+        assert _tree(tmp_path) == before
 
 
 class TestWiring:
