@@ -28,6 +28,7 @@ Usage:
 """
 
 import json
+import re
 import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -714,6 +715,9 @@ CONTENT_CRITICAL_HOURS = 720
 
 _LEVEL_RANK = {"fresh": 0, "stale": 1, "critical": 2}
 
+# A date that names a month and no day ("2026-11"): models.dev gives one for a model whose day it does not know.
+_YEAR_MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
 
 def _level(age_hours: float, warn_hours: float, critical_hours: float) -> str:
     """Fresh, stale or critical for an age and its two thresholds."""
@@ -725,10 +729,22 @@ def _level(age_hours: float, warn_hours: float, critical_hours: float) -> str:
 
 
 def _date_epoch(value: Any) -> float | None:
-    """Epoch of a date in ISO-8601 or RFC-2822 form; a date without a zone is taken as UTC."""
+    """Epoch of a date in ISO-8601 or RFC-2822 form; a date without a zone is taken as UTC.
+
+    A date that names a month and no day (``2026-11``) is the instant the month
+    began, as one that names a day is its midnight: the oldest the item can be,
+    so that an alarm comes early and never late. A year alone is not read: its
+    first instant can be a year away from the day.
+    """
     if not isinstance(value, str) or not value.strip():
         return None
     text = value.strip()
+    month = _YEAR_MONTH.match(text)
+    if month:
+        try:
+            return datetime(int(text[:4]), int(month.group(1)), 1, tzinfo=UTC).timestamp()
+        except ValueError:  # "0000-01": there is no year zero
+            return None
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:

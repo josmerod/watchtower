@@ -1273,3 +1273,38 @@ def test_an_entry_of_valencia_local_without_a_date_is_not_dated_by_the_run(tmp_p
     _valencia_local_file(monkeypatch, path, [None], file_age_hours=30)
     seen = _status_of(entry, tmp_path)
     assert (seen["status"], seen["age_hours"]) == ("stale", 30.0) and "content_age_hours" not in seen
+
+
+def test_a_date_the_source_gives_without_its_day_is_read_as_the_first_of_its_month(tmp_path):
+    """models.dev dates a model "YYYY-MM-DD", or "YYYY-MM" when it knows no day, and the leaderboard ETL keeps what it is given
+    (``clean_release_date``); the publication date of the two Arena boards validates against the same pattern. Until the audit
+    of 2026-12-05 the watcher read the day and not the month: such a row dated nothing, and the rule fell to an older row or
+    to the age of the file. A month is read as the instant it began, as a day is read as its midnight."""
+    from src.etl.benchmarks.model_leaderboard_etl import clean_release_date
+    from src.models.benchmarks import ArenaImageEntryModel, ArenaTextEntryModel
+
+    month = clean_release_date("2027-01")
+    assert month == "2027-01"  # what the ETL writes when models.dev gives no day
+    assert ArenaTextEntryModel(model="A", leaderboard_publish_date=month).leaderboard_publish_date == month  # and what its models let into the Arena files
+    assert ArenaImageEntryModel(model_name="A", rating=1.0, votes=1, rank=1, leaderboard_publish_date=month).leaderboard_publish_date == month
+
+    now = datetime(2027, 1, 11, 12, tzinfo=timezone.utc).timestamp()  # the month began ten days and a half ago
+
+    def seen(key: str, dates: list[str]) -> tuple:
+        """(status, age that decided, age of the newest dated row) of the entry's file, written an hour before ``now``."""
+        entry = {entry["key"]: entry for entry in SOURCE_FILES}[key]
+        _write_board(tmp_path / entry["path"], dates, age_hours=1, field=entry["content_date"])
+        os.utime(tmp_path / entry["path"], (now - 3600, now - 3600))
+        record = assess_freshness([entry], data_dir=tmp_path, now=now)["sources"][0]
+        return (record["status"], record["age_hours"], record.get("content_age_hours"))
+
+    # A model of this month beside one of the first of December: on the December model alone the rule said critical.
+    assert seen("model_leaderboard", ["2026-12-01", month]) == ("fresh", 1.0, 252.0)
+    assert seen("model_leaderboard", ["2026-11", "2026-12"]) == ("critical", 996.0, 996.0)  # nothing but month-precision rows: the newest began on the first of December
+    assert seen("llm_leaderboard", [month]) == ("stale", 252.0, 252.0)  # ten days and a half without a new board: ten days is the line
+    assert seen("arena_image", [month]) == ("stale", 252.0, 252.0)
+
+    assert _date_epoch(month) == datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp() == _date_epoch("2027-01-01")  # a month is its first day, as a day is its midnight
+    assert _date_epoch("2026-12") == datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+    for unread in ("2027", "2027-1", "2027-00", "2027-13", "0000-01"):  # a year alone, a month of one digit, no such month, no year zero: none raises
+        assert _date_epoch(unread) is None, unread
