@@ -57,8 +57,9 @@ class _Response:
         self.status_code = status_code
 
     def raise_for_status(self):
+        # As the real one: the error carries the response, and the response is how the shared retry tells a refusal (a 4xx) from a server error.
         if self.status_code >= 400:
-            raise axv.requests.HTTPError(f"{self.status_code} for the alphaXiv home page")
+            raise axv.requests.HTTPError(f"{self.status_code} for the alphaXiv home page", response=self)
 
 
 # --- reading the page ---
@@ -183,15 +184,30 @@ def test_the_request_is_keyless_and_says_who_reads(monkeypatch):
 def test_a_failed_request_is_tried_four_times_and_then_raises(monkeypatch):
     attempts = []
 
+    def failing(url, **kwargs):
+        attempts.append(url)
+        return _Response("", status_code=503)  # a server error: what the shared retry asks again
+
+    monkeypatch.setattr(axv.requests, "get", failing)
+    monkeypatch.setattr(axv.fetch_home_page.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+    with pytest.raises(axv.requests.HTTPError):
+        axv.fetch_home_page()
+    assert len(attempts) == 4
+
+
+def test_a_refused_request_is_raised_at_the_first_attempt(monkeypatch):
+    """A 403 is final: asking three more times only waits longer for the same refusal. It used to be asked four times."""
+    attempts = []
+
     def refusing(url, **kwargs):
         attempts.append(url)
         return _Response("", status_code=403)
 
     monkeypatch.setattr(axv.requests, "get", refusing)
-    monkeypatch.setattr(axv.fetch_home_page.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+    monkeypatch.setattr(axv.fetch_home_page.retry, "wait", tenacity.wait_none())
     with pytest.raises(axv.requests.HTTPError):
         axv.fetch_home_page()
-    assert len(attempts) == 4
+    assert len(attempts) == 1
 
 
 # --- the run ---

@@ -35,6 +35,13 @@ Usage:
 
 Output:
     data/stack/eol_{timestamp}.json + eol_latest.json + run_summary_latest.json
+    (the last one beside the data files, as it always was)
+    data/stack/output/run_summary_{timestamp}.json + run_summary_latest.json
+
+The run summary the Metrics tab reads is the one under ``output/``: the fields
+``BaseETL`` writes, with the naive UTC times every summary there carries. A run
+that fails leaves only that one, saying that it failed; a partial run writes
+nothing, as before.
 """
 
 import json
@@ -47,6 +54,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -54,6 +62,8 @@ from src.utils.retry import with_retry
 logger = get_logger("StackEolETL")
 
 OUTPUT_SUBDIR = "data/stack"
+ETL_NAME = "stack_eol"
+SUMMARY_SUBDIR = "output"  # under OUTPUT_SUBDIR: where the Metrics tab reads the run summaries of every ETL
 API_BASE = "https://endoflife.date/api/v1/products"
 MAX_CYCLES_PER_PRODUCT = 2  # the 2 newest cycles carry the support story
 REQUEST_TIMEOUT = 30
@@ -236,6 +246,12 @@ def eol_badge(product: dict[str, Any]) -> tuple[str, str]:
     return "⚪", "ok"
 
 
+def _note_error(stats: dict[str, Any], product: str, exc: Exception, message: str) -> None:
+    """Count one failed reading: ``errors`` (product -> the error, as the summary beside the data files has always carried it) and ``errors_detail`` (one entry per reading, as ``BaseETL`` keeps them, for the summary under ``output/``)."""
+    stats["errors"][product] = str(exc)
+    stats["errors_detail"].append({"timestamp": utc_now().isoformat(), "message": message, "type": type(exc).__name__, "context": {"product": product}})
+
+
 def fetch_stack_eol(now: date | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Fetch every fetchable registry product; return records plus run stats.
 
@@ -243,6 +259,9 @@ def fetch_stack_eol(now: date | None = None) -> tuple[list[dict[str, Any]], dict
     endoflife.date) or malformed JSON degrades that one product to a
     no-cycles record and never aborts the run. Registry entries marked
     ``fetch: False`` are emitted as untracked without touching the network.
+    ``stats["errors_detail"]`` holds one entry per product that could not be
+    read, a 404 included; a product that answers without a cycle is not an
+    error, only not read.
     """
     today = now or _today()
     products: list[dict[str, Any]] = []
@@ -252,6 +271,7 @@ def fetch_stack_eol(now: date | None = None) -> tuple[list[dict[str, Any]], dict
         "products_tracked_expected": len(fetchable),
         "products_ok": 0,
         "errors": {},
+        "errors_detail": [],
     }
     for index, cfg in enumerate(STACK_EOL_PRODUCTS):
         if not cfg.get("fetch"):
@@ -269,28 +289,94 @@ def fetch_stack_eol(now: date | None = None) -> tuple[list[dict[str, Any]], dict
             if status == 404:
                 logger.warning(f"{cfg['product']} is no longer tracked by endoflife.date")
                 products.append(_untracked_product(cfg, error="not tracked by endoflife.date"))
+                _note_error(stats, cfg["product"], exc, f"{cfg['product']} is no longer tracked by endoflife.date")
             else:
                 logger.error(f"HTTP {status} fetching {cfg['product']}: {exc}")
                 products.append({**_untracked_product(cfg), "tracked": True, "error": f"HTTP {status}"})
-            stats["errors"][cfg["product"]] = str(exc)
+                _note_error(stats, cfg["product"], exc, f"HTTP {status} fetching {cfg['product']}: {exc}")
         except (requests.RequestException, ValueError) as exc:
             logger.error(f"Could not fetch {cfg['product']}: {exc}")
             products.append({**_untracked_product(cfg), "tracked": True, "error": str(exc)})
-            stats["errors"][cfg["product"]] = str(exc)
+            _note_error(stats, cfg["product"], exc, f"Could not fetch {cfg['product']}: {exc}")
         if index < len(STACK_EOL_PRODUCTS) - 1:
             time.sleep(REQUEST_DELAY_SECONDS)
     logger.info(f"EOL radar: {stats['products_ok']}/{stats['products_tracked_expected']} tracked products answered")
     return products, stats
 
 
+def _counts(stats: dict[str, Any]) -> dict[str, Any]:
+    """This ETL's own figures for a run summary: the products, how many answered with a cycle, and the errors."""
+    return {
+        "products_total": stats.get("products_total", 0),
+        "products_tracked_expected": stats.get("products_tracked_expected", 0),
+        "products_ok": stats.get("products_ok", 0),
+        "errors": stats.get("errors", {}),
+    }
+
+
+def _run_summary(status: str, started: datetime, records: int, errors: list[dict[str, Any]], counts: dict[str, Any], output_dir: str) -> dict[str, Any]:
+    """The run summary in the shape ``BaseETL.run()`` writes, plus the figures of this ETL (``counts``).
+
+    ``status`` is ``ok`` (the records were saved) or ``failed``: this ETL never ends a saved run empty, it fails
+    instead. The times are naive UTC, as in every summary under ``output/``: the orchestrator compares them with
+    its own clock. A saved run is a success even with errors in it, as the summary beside the data files says;
+    only a run that read nothing fails.
+    """
+    ended = utc_now()
+    begin = started.replace(tzinfo=None) if started.tzinfo else started
+    return {
+        "etl_name": ETL_NAME,
+        "start_time": begin.isoformat(),
+        "end_time": ended.isoformat(),
+        "duration_seconds": (ended - begin).total_seconds(),
+        "records_extracted": records,
+        "records_transformed": records,
+        "records_loaded": records,
+        "records_failed": len(errors),
+        "error_count": len(errors),
+        "errors_detail": errors,
+        "checkpoint_status": None,
+        "success": status == "ok",
+        "status": status,
+        "empty_streak": 0,
+        "last_records_at": ended.isoformat() if records else None,
+        **counts,
+        "output_dir": output_dir,
+    }
+
+
+def _write_run_summaries(output_dir: str, run_summary: dict[str, Any]) -> None:
+    """Write the run summary where the Metrics tab reads it: a dated file and its ``run_summary_latest.json`` twin, the same bytes."""
+    folder = os.path.join(output_dir, SUMMARY_SUBDIR)
+    ensure_directories([folder])
+    text = json.dumps(run_summary, indent=2, ensure_ascii=False)
+    for name in (f"run_summary_{utc_now().strftime('%Y%m%d_%H%M%S')}.json", "run_summary_latest.json"):
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def _note_failed_run(start_time: datetime, stats: dict[str, Any], errors: list[dict[str, Any]], exc: Exception) -> None:
+    """Leave the summary of a run that raised under ``output/``: what was read until then, and the error itself.
+
+    Best-effort: a summary that cannot be written is logged, and never replaces the error of the run.
+    """
+    if not errors:
+        errors = [{"timestamp": utc_now().isoformat(), "message": str(exc), "type": type(exc).__name__}]
+    output_dir = os.path.join(get_project_root(), OUTPUT_SUBDIR)
+    try:
+        _write_run_summaries(output_dir, _run_summary("failed", start_time, 0, errors, _counts(stats), output_dir))
+    except OSError as failure:
+        logger.error(f"Could not write the run summary of the failed run: {failure}")
+
+
 def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_time: datetime | None = None) -> bool:
     """Persist the EOL envelope under ``data/stack/``; return whether files were written.
 
-    Writes a timestamped snapshot, ``eol_latest.json`` and a
-    ``run_summary_latest.json`` with the fields other ETLs expose. Graceful
-    failure: when less than half of the fetchable products answered, the
-    previous last-good ``eol_latest.json`` is kept untouched (mirrors
-    ``stack_releases_etl``).
+    Writes a timestamped snapshot, ``eol_latest.json``, a ``run_summary_latest.json``
+    beside them with the fields other ETLs expose, and the same run as ``BaseETL``
+    writes it under ``output/``. Graceful failure: when less than half of the
+    fetchable products answered, the previous last-good ``eol_latest.json`` is kept
+    untouched (mirrors ``stack_releases_etl``).
     """
     if stats.get("products_ok", 0) < (stats.get("products_tracked_expected", 0) + 1) // 2:
         logger.warning(f"Partial run ({stats.get('products_ok', 0)}/{stats.get('products_tracked_expected', 0)} products) — keeping previous latest file")
@@ -314,8 +400,9 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
 
     end_time = datetime.now(UTC)
     started = start_time or end_time
+    errors = stats.get("errors_detail", [])
     run_summary = {
-        "etl_name": "stack_eol",
+        "etl_name": ETL_NAME,
         "start_time": started.isoformat(),
         "end_time": end_time.isoformat(),
         "duration_seconds": (end_time - started).total_seconds(),
@@ -325,14 +412,12 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
         "records_failed": len(stats.get("errors", {})),
         "error_count": len(stats.get("errors", {})),
         "success": True,
-        "products_total": stats.get("products_total", 0),
-        "products_tracked_expected": stats.get("products_tracked_expected", 0),
-        "products_ok": stats.get("products_ok", 0),
-        "errors": stats.get("errors", {}),
+        **_counts(stats),
         "output_dir": output_dir,
     }
     with open(os.path.join(output_dir, "run_summary_latest.json"), "w", encoding="utf-8") as f:
         json.dump(run_summary, f, indent=2, ensure_ascii=False)
+    _write_run_summaries(output_dir, _run_summary("ok", started, len(products), errors, _counts(stats), output_dir))
 
     logger.info(f"Saved {len(products)} product EOL records to {latest_file}")
     return True
@@ -348,8 +433,11 @@ def main() -> None:
     """
     logger.info("Starting mi-stack EOL cycles ETL")
     start_time = datetime.now(UTC)
+    stats: dict[str, Any] = {}
+    errors: list[dict[str, Any]] = []
     try:
         products, stats = fetch_stack_eol()
+        errors = stats["errors_detail"]
         if not stats["products_ok"]:
             answered = f"{stats['products_ok']}/{stats['products_tracked_expected']}"
             raise RuntimeError(f"Mi-stack EOL ETL read nothing: {answered} tracked products answered with a cycle; nothing was saved and the previous file is kept")
@@ -359,6 +447,7 @@ def main() -> None:
             logger.warning("Mi-stack EOL ETL produced no usable data; previous outputs kept.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.error(f"Mi-stack EOL ETL failed: {exc}")
+        _note_failed_run(start_time, stats, errors, exc)
         raise
 
     # Notifications rules: products EOL-ing within the alert horizon (T-092).

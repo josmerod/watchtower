@@ -11,11 +11,28 @@ representative subset) — no live network access. Day math freezes "today" at
 
 The end of a run is pinned through ``main()`` in ``TestTheEndOfTheRun``, with no network and a stand-in for the
 alert-rule sync: not one tracked product answering with a cycle ends the run with a ``RuntimeError`` and touches
-no file, nor the alert rules (it used to exit 0); a partial run ends as it always did.
+no data file, nor the alert rules (it used to exit 0); a partial run ends as it always did. The only file a failed
+run leaves is its own run summary, saying that it failed, as every ETL leaves one.
+
+The run summary is read by the Metrics tab under ``data/<component>/output/`` only. This ETL used to write it
+beside its data files, where nothing read it, so it was never in the history of the tab. It now writes it there
+too, as ``BaseETL`` does (a dated file and its ``run_summary_latest.json`` twin, the same fields), and keeps the
+file beside the data files.
+
+A refusal (403, 404) is pinned at three levels, and never by its number of attempts, which is the shared retry's policy
+(``Tests/unit/test_retry.py``): the refusal leaves ``_fetch_product`` as the HTTP error ``requests`` raises for it; the run
+counts one failed reading per refused product and logs it once (a 403 keeps the product tracked with its error, a 404 marks
+it as no longer tracked); and as a process the script exits 1 and keeps every previous file when nothing was read, and exits
+0, saves and syncs the alert rules when some products answered. The processes run with ``requests.get`` replaced before a
+request leaves and the project root under ``tmp_path``; nothing else is doubled.
 """
 
 import json
-from datetime import date
+import os
+import shutil
+import subprocess
+import sys
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -40,10 +57,32 @@ from src.etl.github.stack_eol_etl import (
 )
 
 NOW = date(2026, 9, 10)
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# The real alert-rule sync, taken once at import: the fixture below replaces the module's attribute, and this test
-# file must never let a run reach the real rule store (it resolves ``data/alerts/rules.json`` on its own).
+# The real alert-rule sync, taken once at import: the fixture ``last_good`` replaces the module's attribute with a stand-in, and
+# one test runs the real one over a file of its own under ``tmp_path``.
 _REAL_SYNC = rules_store.sync_stack_eol_rules
+
+
+@pytest.fixture(autouse=True)
+def alert_rules_under_the_tmp_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """No test of this file reaches the real alert rules: the store resolves its default file under the tmp root.
+
+    ``stack_eol_etl.main()`` syncs the rules with no file named, so the store takes ``data/alerts/rules.json`` of the project
+    root it resolves on its own (``rules_store.get_project_root``, which a double of the module's ``get_project_root`` does not
+    cover). The tests that run ``main()`` replace the sync with a stand-in; with this guard a run that forgot to would still
+    write inside ``tmp_path``, as ``Tests/dashboard/test_notifications_tab.py`` has it.
+    """
+    monkeypatch.setattr(rules_store, "get_project_root", lambda: str(tmp_path))
+    return tmp_path / "data" / "alerts" / "rules.json"
+
+
+def test_the_alert_rules_of_every_test_are_under_the_tmp_root(alert_rules_under_the_tmp_root: Path, tmp_path: Path):
+    """The guard above, checked: the file the store takes by default is under ``tmp_path``, and so is where a write lands."""
+    assert rules_store.default_rules_file() == alert_rules_under_the_tmp_root == tmp_path / "data" / "alerts" / "rules.json"
+    assert rules_store.save_rules([{"id": "probe"}]) is True and rules_store.load_rules() == [{"id": "probe"}]
+    assert [path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_file()] == ["data/alerts/rules.json"]
+
 
 # Captured from https://endoflife.date/api/v1/products/python (2026-09-10),
 # trimmed to 3 cycles — enough to prove only the 2 newest are kept.
@@ -332,6 +371,44 @@ class TestFetchStackEol:
         assert all(p["tracked"] is False for p in products)
         assert all(p.get("error") == "not tracked by endoflife.date" for p in products if p.get("error"))
 
+    # A refusal as ``requests`` gives it, a 403 or a 404: what the module does with it, at the level of the fetch and of the run. Its number of
+    # attempts is the shared retry's policy (Tests/unit/test_retry.py) and is pinned there, not here.
+
+    @pytest.mark.parametrize("status", [403, 404])
+    def test_a_refused_product_leaves_the_fetch_as_it_came(self, monkeypatch, status):
+        """The refusal reaches the module as the HTTP error ``requests`` raises for it, the response attached: what it means is the module's call, not the retry's."""
+        asked = _serve(monkeypatch, {}, _response(status=status))
+
+        with pytest.raises(requests.HTTPError) as refused:
+            etl._fetch_product("debian")
+
+        assert asked and set(asked) == {"debian"}  # the product is asked; how many times is not this module's to pin
+        assert refused.value.response is not None and refused.value.response.status_code == status
+
+    @pytest.mark.parametrize(
+        "status, tracked, error, level, line",
+        [
+            (403, True, "HTTP 403", "ERROR", "HTTP 403 fetching {product}: 403 Client Error"),
+            (404, False, "not tracked by endoflife.date", "WARNING", "{product} is no longer tracked by endoflife.date"),
+        ],
+        ids=["403-refused", "404-no-longer-tracked"],
+    )
+    def test_a_refused_product_is_one_failed_reading_counted_and_logged_once(self, monkeypatch, caplog, no_waiting, status, tracked, error, level, line):
+        """However many times the product was asked, a refused product is one failed reading: one entry for the run summary and one line in the log; and the run goes on to the last product. The module tells the two apart."""
+        fetchable = [cfg["product"] for cfg in STACK_EOL_PRODUCTS if cfg.get("fetch")]
+        _serve(monkeypatch, {}, _response(status=status))
+
+        with caplog.at_level("WARNING", logger=etl.logger.name):
+            products, stats = fetch_stack_eol(now=NOW)
+
+        by_slug = {product["product"]: product for product in products}
+        assert [(by_slug[product]["tracked"], by_slug[product].get("error")) for product in fetchable] == [(tracked, error)] * len(fetchable)
+        assert (stats["products_ok"], stats["products_tracked_expected"]) == (0, len(fetchable)) and list(stats["errors"]) == fetchable
+        assert [(detail["type"], detail.get("context")) for detail in stats["errors_detail"]] == [("HTTPError", {"product": product}) for product in fetchable]
+        assert no_waiting == [etl.REQUEST_DELAY_SECONDS] * (len(fetchable) - 1)
+        logged = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelname in {"ERROR", "WARNING"}]
+        assert logged == [(level, line.format(product=product)) for product in fetchable]
+
 
 class TestSaveStackEol:
     """File persistence, envelope shape and last-good behaviour."""
@@ -429,10 +506,12 @@ class TestMiStackEolSection:
 
 
 def _response(document: Any = None, status: int = 200) -> Mock:
-    """A fake ``requests.Response``: ``raise_for_status`` raises on an error status, as the real one does."""
+    """A fake ``requests.Response``: ``raise_for_status`` raises on an error status, as the real one does, and a refusal carries no document to read."""
     result: Mock = Mock()
+    result.status_code = status
     if status >= 400:
         result.raise_for_status.side_effect = requests.HTTPError(f"{status} Client Error", response=SimpleNamespace(status_code=status))
+        result.json.side_effect = ValueError("a refusal carries no document")
     else:
         result.raise_for_status.return_value = None
         result.json.return_value = document
@@ -459,6 +538,152 @@ def _tree(folder: Path) -> dict[str, bytes]:
     return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
+SUMMARY_FOLDER = Path("data") / "stack" / "output"  # where the Metrics tab reads the run summaries
+# The fields ``BaseETL.run()`` writes to each of its run summaries.
+RUN_SUMMARY_FIELDS = {
+    "etl_name",
+    "start_time",
+    "end_time",
+    "duration_seconds",
+    "records_extracted",
+    "records_transformed",
+    "records_loaded",
+    "records_failed",
+    "error_count",
+    "errors_detail",
+    "checkpoint_status",
+    "success",
+    "status",
+    "empty_streak",
+    "last_records_at",
+    "output_dir",
+}
+
+
+def _scan(tmp_path: Path) -> tuple:
+    """What the Metrics tab's directory scan names under the tmp root: the runs file and every run summary, as (path, mtime, size)."""
+    from src.web.dashboard.components.metrics_tab import MetricsManager
+
+    return MetricsManager._scan(tmp_path / "data")
+
+
+def _metrics(tmp_path: Path) -> tuple[list[dict], list[dict]]:
+    """What the Metrics tab builds from the tmp root: one record per source, and its run history."""
+    from src.web.dashboard.components.metrics_tab import MetricsManager
+
+    return MetricsManager()._build(_scan(tmp_path), datetime.now(UTC))
+
+
+def _summary(tmp_path: Path) -> dict:
+    return json.loads((tmp_path / SUMMARY_FOLDER / "run_summary_latest.json").read_text(encoding="utf-8"))
+
+
+def _failed_run_summary(tmp_path: Path, before: dict[str, bytes]) -> dict:
+    """Check that a run which read nothing left nothing but its own summary (a dated file and the latest one, one content), and return that summary."""
+    tree = _tree(tmp_path)
+    folder = SUMMARY_FOLDER.as_posix()
+    assert [path for path in tree if path not in before and not path.startswith(f"{folder}/run_summary_")] == []  # no data file, nothing stamped with this run
+    dated = [path for path in tree if path not in before and not path.endswith("/run_summary_latest.json")]
+    assert len(dated) == 1 and dated[0].startswith(f"{folder}/run_summary_2") and tree[dated[0]] == tree[f"{folder}/run_summary_latest.json"]
+    assert all(tree[path] == content for path, content in before.items())  # the previous files as they were
+    return json.loads(tree[f"{folder}/run_summary_latest.json"])
+
+
+def _last_good_files(root: Path) -> None:
+    """What a previous run left under ``root``: a snapshot, the latest file and the summary beside them."""
+    folder = root / "data" / "stack"
+    folder.mkdir(parents=True)
+    for name in ("eol_20261101_060000.json", "eol_latest.json"):
+        (folder / name).write_text('{"generated_at": "sentinel"}', encoding="utf-8")
+    (folder / "run_summary_latest.json").write_text('{"etl_name": "stack_eol"}', encoding="utf-8")
+
+
+@pytest.fixture
+def no_waiting(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The retry does not back off, and the pauses between two products are recorded instead of waited."""
+    monkeypatch.setattr(etl._fetch_product.retry, "sleep", lambda seconds: None)
+    pauses: list[float] = []
+    monkeypatch.setattr(etl.time, "sleep", pauses.append)
+    return pauses
+
+
+def _cycle_document(label: str, eol_in_days: int) -> str:
+    """A product's document as endoflife.date gives it: one cycle, ending support ``eol_in_days`` days from today (a process runs with the real date)."""
+    eol = (date.today() + timedelta(days=eol_in_days)).isoformat()
+    return json.dumps({"result": {"label": label, "releases": [{"name": "13", "label": "13", "releaseDate": "2025-08-09", "eolFrom": eol, "latest": {"name": "13.6", "date": "2026-08-05"}}]}})
+
+
+# The ETL as a process: the real entry point end to end, with ``requests.get`` replaced before a request leaves and every wait taken out. The
+# arguments are the root it must write under (checked before anything runs, for the data and for the alert rules), the folder ``src`` is
+# imported from, the status every product outside ``answering`` refuses with, ``answering`` (comma-separated) and the documents they answer.
+RUNNING_PROCESS = """
+import json
+import sys
+import time
+from pathlib import Path
+
+import requests
+
+sys.path.insert(0, sys.argv[2])
+
+import src.etl.github.stack_eol_etl as etl
+from src.alerts import rules_store
+from src.utils.file_system import get_project_root
+
+ROOT = Path(sys.argv[1])
+assert get_project_root() == sys.argv[1], "the process would write outside the root it was given"
+assert rules_store.default_rules_file() == ROOT / "data" / "alerts" / "rules.json", "the alert rules would be written outside the root"
+STATUS, ANSWERING = int(sys.argv[3]), sys.argv[4].split(",")
+DOCUMENTS = json.loads(sys.argv[5])
+
+
+class Answer:
+    \"\"\"A response as ``requests`` gives it: ``raise_for_status`` raises on an error status, carrying the response; ``json()`` reads the body.\"\"\"
+
+    def __init__(self, status, body=b""):
+        self.status_code, self.content = status, body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Error", response=self)
+
+    def json(self):
+        return json.loads(self.content)
+
+
+def answer(url, **kwargs):
+    product = url.rsplit("/", 1)[1]
+    if product in ANSWERING:
+        return Answer(200, DOCUMENTS[product].encode("utf-8"))
+    return Answer(STATUS)
+
+
+requests.get = answer
+time.sleep = lambda seconds: None
+etl._fetch_product.retry.sleep = lambda seconds: None
+etl.main()
+"""
+
+
+def _as_a_process(root: Path, status: int, answering: list[str], documents: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run ``main()`` as a process whose project root and working folder are ``root``: the products in ``answering`` answer their document, every other one refuses with ``status``."""
+    environment = {**os.environ, "WATCHTOWER_PROJECT_ROOT": str(root), "PYTHONIOENCODING": "utf-8"}
+    return subprocess.run(
+        [sys.executable, "-c", RUNNING_PROCESS, str(root), str(REPO_ROOT), str(status), ",".join(answering), json.dumps(documents)],
+        cwd=root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+
+
+def _forget_the_log(root: Path) -> None:
+    """A run as a process keeps its log under its root when the environment names no other place. It is not a file of the ETL: the tree is checked without it."""
+    shutil.rmtree(root / "logs", ignore_errors=True)
+
+
 class TestTheEndOfTheRun:
     """What ``main()`` ends with, per what the tracked products gave: it used to exit 0 whatever it read."""
 
@@ -469,20 +694,13 @@ class TestTheEndOfTheRun:
     PAUSES = [etl.REQUEST_DELAY_SECONDS] * (len(FETCHABLE) - 1)  # after each tracked product but the last: an untracked entry pauses nothing
 
     @pytest.fixture
-    def last_good(self, tmp_path, monkeypatch):
-        """The files a previous run left under the tmp root. Returns what the alert sync was given, and the pauses, recorded instead of waited."""
-        folder = tmp_path / "data" / "stack"
-        folder.mkdir(parents=True)
-        for name in ("eol_20261101_060000.json", "eol_latest.json"):
-            (folder / name).write_text('{"generated_at": "sentinel"}', encoding="utf-8")
-        (folder / "run_summary_latest.json").write_text('{"etl_name": "stack_eol"}', encoding="utf-8")
+    def last_good(self, tmp_path, monkeypatch, no_waiting):
+        """The files a previous run left under the tmp root, and a run that writes there, does not wait and keeps a record of what the alert sync is given. Returns that record and the pauses between two products."""
+        _last_good_files(tmp_path)
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-        monkeypatch.setattr(etl._fetch_product.retry, "sleep", lambda seconds: None)  # the retry does not wait
-        pauses = []
-        monkeypatch.setattr(etl.time, "sleep", pauses.append)
         synced = []
         monkeypatch.setattr(rules_store, "sync_stack_eol_rules", lambda products: synced.append(products) or {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0})
-        return synced, pauses
+        return synced, no_waiting
 
     def _latest(self, tmp_path):
         return json.loads((tmp_path / "data" / "stack" / "eol_latest.json").read_text(encoding="utf-8"))
@@ -497,9 +715,12 @@ class TestTheEndOfTheRun:
 
         assert str(failed.value) == self.READ_NOTHING
         assert f"Mi-stack EOL ETL failed: {self.READ_NOTHING}" in caplog.text
-        assert asked[::4] == self.FETCHABLE and len(asked) == len(self.FETCHABLE) * 4  # every tracked product, four attempts each
+        assert list(dict.fromkeys(asked)) == self.FETCHABLE  # every tracked product, in order; how many times is the shared retry's policy (Tests/unit/test_retry.py)
         assert pauses == self.PAUSES  # the pause between two tracked products stays
-        assert _tree(tmp_path) == before  # nothing written, nothing stamped with this run
+        summary = _failed_run_summary(tmp_path, before)  # no data file written; the run's own summary says how it ended
+        assert summary.keys() >= RUN_SUMMARY_FIELDS and summary["etl_name"] == "stack_eol"
+        assert (summary["success"], summary["status"], summary["records_loaded"], summary["error_count"]) == (False, "failed", 0, len(self.FETCHABLE))
+        assert [(detail["type"], detail.get("context")) for detail in summary["errors_detail"]] == [("HTTPError", {"product": product}) for product in self.FETCHABLE]
         assert synced == []  # a run that read nothing leaves the alert rules alone
 
     def test_a_network_error_on_every_product_fails_the_run_without_writing(self, tmp_path, last_good, monkeypatch):
@@ -511,7 +732,10 @@ class TestTheEndOfTheRun:
             etl.main()
 
         assert str(failed.value) == self.READ_NOTHING
-        assert len(asked) == len(self.FETCHABLE) * 4 and _tree(tmp_path) == before
+        assert list(dict.fromkeys(asked)) == self.FETCHABLE  # every tracked product is asked; the attempts per product are the retry's, not this module's
+        summary = _failed_run_summary(tmp_path, before)
+        assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", len(self.FETCHABLE))
+        assert [detail["type"] for detail in summary["errors_detail"]] == ["ConnectionError"] * len(self.FETCHABLE)
         assert synced == []
 
     def test_a_product_without_a_cycle_on_every_product_fails_the_run(self, tmp_path, last_good, monkeypatch):
@@ -523,7 +747,10 @@ class TestTheEndOfTheRun:
             etl.main()
 
         assert str(failed.value) == self.READ_NOTHING
-        assert asked == self.FETCHABLE and _tree(tmp_path) == before  # a document that answers is not asked again
+        assert asked == self.FETCHABLE  # a document that answers is not asked again
+        summary = _failed_run_summary(tmp_path, before)  # no product failed, and still nothing was read: the run is its own error
+        assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
+        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RuntimeError", self.READ_NOTHING)]
         assert synced == []
 
     def test_every_product_answering_with_a_cycle_saves_the_run_and_syncs_the_alert_rules(self, tmp_path, last_good, monkeypatch):
@@ -537,6 +764,30 @@ class TestTheEndOfTheRun:
         assert [(p["product"], p["nearest_eol"]) for p in latest["products"] if p["tracked"]] == [("debian", "2029-10-31"), ("ubuntu", "2031-05-29"), ("python", "2029-10-31")]
         assert asked == self.FETCHABLE and pauses == self.PAUSES
         assert len(synced) == 1 and [p["product"] for p in synced[0]] == [cfg["product"] for cfg in STACK_EOL_PRODUCTS]
+        summaries = sorted((tmp_path / SUMMARY_FOLDER).glob("run_summary_*.json"))
+        assert len(summaries) == 2 and summaries[0].name.startswith("run_summary_2") and summaries[1].name == "run_summary_latest.json"  # a dated file and its twin
+        assert summaries[0].read_bytes() == summaries[1].read_bytes()
+        summary = _summary(tmp_path)
+        assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"], summary["records_loaded"]) == (True, "ok", 0, len(STACK_EOL_PRODUCTS))
+        records, history = _metrics(tmp_path)
+        assert [(event["name"], event["success"]) for event in history] == [("stack_eol", True)]  # once, though the run is left twice
+        assert [(record["name"], record["runs_7d"], record["success_count"], record["error_count"]) for record in records] == [("stack_eol", 1, 1, 0)]
+
+    def test_a_failed_run_is_in_the_metrics_history_once_counted_as_failed(self, tmp_path, last_good, monkeypatch):
+        """The file beside the data files is not where the tab looks: it never showed that this source had failed."""
+        _synced, _pauses = last_good
+        _serve(monkeypatch, {}, _response(status=403))
+
+        with pytest.raises(RuntimeError):
+            etl.main()
+
+        summary = _summary(tmp_path)
+        assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", len(self.FETCHABLE))
+        _runs_stamp, scanned = _scan(tmp_path)
+        assert [Path(path).parent for path, _mtime, _size in scanned] == [tmp_path / SUMMARY_FOLDER] * 2  # the dated file and its twin, nothing beside the data files
+        records, history = _metrics(tmp_path)
+        assert [(event["name"], event["success"], event["error_count"]) for event in history] == [("stack_eol", False, len(self.FETCHABLE))]
+        assert [(record["name"], record["runs_7d"], record["success_count"], record["error_count"]) for record in records] == [("stack_eol", 1, 0, len(self.FETCHABLE))]
 
     @pytest.mark.parametrize("others", [_response(status=403), _response(NO_CYCLE)], ids=["others-refused", "others-answer-no-cycle"])
     def test_one_product_answering_with_a_cycle_is_a_partial_run_that_keeps_the_previous_files(self, tmp_path, last_good, monkeypatch, caplog, others):
@@ -549,7 +800,7 @@ class TestTheEndOfTheRun:
 
         assert "Partial run (1/3 products)" in caplog.text
         assert "Mi-stack EOL ETL produced no usable data; previous outputs kept." in caplog.text and "read nothing" not in caplog.text
-        assert list(dict.fromkeys(asked)) == self.FETCHABLE and _tree(tmp_path) == before
+        assert list(dict.fromkeys(asked)) == self.FETCHABLE and _tree(tmp_path) == before  # nothing written: a partial run leaves no summary either, it neither saved nor failed
         assert len(synced) == 1
 
     def test_two_products_answering_with_a_cycle_save_the_run(self, tmp_path, last_good, monkeypatch):
@@ -561,6 +812,16 @@ class TestTheEndOfTheRun:
 
         adjacent = [p for p in self._latest(tmp_path)["products"] if p["role"] == "adjacent"]
         assert [(p["product"], p["tracked"], p["nearest_eol"]) for p in adjacent] == [("debian", True, "2029-10-31"), ("ubuntu", True, "2031-05-29"), ("python", True, None)]
+        summary = _summary(tmp_path)
+        assert (summary["success"], summary["status"], summary["records_loaded"], summary["error_count"]) == (
+            True,
+            "ok",
+            len(STACK_EOL_PRODUCTS),
+            1,
+        )  # saved: a run with errors, not a failed one (only a run that read nothing fails), as the summary beside the data files says
+        records, history = _metrics(tmp_path)
+        assert [(event["success"], event["error_count"]) for event in history] == [(True, 1)]
+        assert [(record["runs_7d"], record["success_count"], record["error_count"]) for record in records] == [(1, 1, 1)]
 
     def test_a_partial_run_leaves_the_rules_of_the_products_it_could_not_read(self, tmp_path, last_good, monkeypatch):
         """The chain end to end, with the real sync over a rule store under the tmp root: a product that answered decides its rule,
@@ -577,3 +838,38 @@ class TestTheEndOfTheRun:
 
         left = sorted(rule["id"] for rule in rules_store.load_rules(rules_file))
         assert left == sorted(f"stack_eol_{product}" for product in self.FETCHABLE[1:])  # debian's is resolved: it answered
+
+    # --- The same as a process: the exit code the orchestrator reads ---
+
+    @pytest.mark.parametrize("status", [403, 404])
+    def test_a_run_as_a_process_that_reads_nothing_exits_1_and_keeps_the_previous_files(self, tmp_path, status):
+        """Every tracked product refusing, the script fails (exit 1), leaves every previous file as it was, touches no alert rule, and says how it ended in its own summary."""
+        _last_good_files(tmp_path)
+        before = _tree(tmp_path)
+
+        done = _as_a_process(tmp_path, status, answering=[], documents={})
+
+        assert done.returncode == 1, done.stderr[-800:]
+        assert f"RuntimeError: {self.READ_NOTHING}" in done.stderr
+        _forget_the_log(tmp_path)
+        summary = _failed_run_summary(tmp_path, before)  # no data file and no alert rule: the only new files are the run's own summary
+        assert (summary["success"], summary["status"], summary["records_loaded"], summary["error_count"]) == (False, "failed", 0, len(self.FETCHABLE))
+        assert [detail["type"] for detail in summary["errors_detail"]] == ["HTTPError"] * len(self.FETCHABLE)
+
+    @pytest.mark.parametrize("status", [403, 404])
+    def test_a_run_as_a_process_that_reads_two_products_exits_0_saves_and_syncs_the_alert_rules(self, tmp_path, status):
+        """Two tracked products answer and the third refuses: the script succeeds (exit 0), the latest file holds the run, the alert rules are synced under the root, and the summary counts the refusal."""
+        _last_good_files(tmp_path)
+        documents = {"debian": _cycle_document("Debian", 10), "ubuntu": _cycle_document("Ubuntu", 2000)}  # python is the one that refuses; debian ends support soon, ubuntu in years
+
+        done = _as_a_process(tmp_path, status, answering=list(documents), documents=documents)
+
+        assert done.returncode == 0, done.stderr[-800:]
+        latest = self._latest(tmp_path)
+        assert [product["product"] for product in latest["products"]] == [cfg["product"] for cfg in STACK_EOL_PRODUCTS]
+        assert [(product["product"], product["tracked"]) for product in latest["products"] if product["role"] == "adjacent"] == [("debian", True), ("ubuntu", True), ("python", status == 403)]
+        rules = rules_store.load_rules(tmp_path / "data" / "alerts" / "rules.json")  # the real sync, under the root: a rule for the product near its end, none for the far one or the refused one
+        assert [rule["id"] for rule in rules] == ["stack_eol_debian"]
+        summary = _summary(tmp_path)
+        assert (summary["success"], summary["status"], summary["error_count"]) == (True, "ok", 1)
+        assert [(detail["type"], detail.get("context")) for detail in summary["errors_detail"]] == [("HTTPError", {"product": "python"})]

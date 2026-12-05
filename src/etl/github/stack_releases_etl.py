@@ -16,7 +16,13 @@ Usage:
 
 Output:
     data/github/stack_releases_{timestamp}.json + stack_releases_latest.json
-    + run_summary_latest.json
+    + run_summary_latest.json (beside the data files, as it always was)
+    data/github/output/run_summary_{timestamp}.json + run_summary_latest.json
+
+The run summary the Metrics tab reads is the one under ``output/``: the fields
+``BaseETL`` writes, with the naive UTC times every summary there carries. A run
+that fails leaves only that one, saying that it failed; a partial run writes
+nothing, as before.
 """
 
 import html
@@ -33,6 +39,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -40,6 +47,8 @@ from src.utils.retry import with_retry
 logger = get_logger("StackReleasesETL")
 
 OUTPUT_SUBDIR = "data/github"
+ETL_NAME = "stack_releases"
+SUMMARY_SUBDIR = "output"  # under OUTPUT_SUBDIR: where the Metrics tab reads the run summaries of every ETL
 DEFAULT_MAX_RELEASES = 5  # per-repo cap keeping the feed signal > noise
 SUMMARY_MAX_CHARS = 200
 FEED_DELAY_SECONDS = 1.0  # polite pacing between GitHub feed fetches
@@ -166,14 +175,26 @@ def parse_repo_releases(content: bytes, repo_cfg: dict[str, Any]) -> list[dict[s
     return releases
 
 
-def fetch_repo_releases(repo_cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Fetch and parse one stack repo's releases feed; failures return []."""
+def _note_error(stats: dict[str, Any] | None, repo_cfg: dict[str, Any], url: str, exc: Exception) -> None:
+    """Keep one failed reading for the run summary, as ``BaseETL`` keeps its errors: when, what, the type, and which repository.
+
+    ``stats`` is ``None`` for a caller that asks for one repository alone and keeps no count.
+    """
+    if stats is not None:
+        stats["errors_detail"].append(
+            {"timestamp": utc_now().isoformat(), "message": f"Could not fetch {url}: {exc}", "type": type(exc).__name__, "context": {"repo": f"{repo_cfg['owner']}/{repo_cfg['repo']}"}}
+        )
+
+
+def fetch_repo_releases(repo_cfg: dict[str, Any], *, stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Fetch and parse one stack repo's releases feed; failures return ``[]`` and are counted in ``stats`` when it is given."""
     url = _releases_atom_url(repo_cfg["owner"], repo_cfg["repo"])
     logger.info(f"Fetching releases feed for {repo_cfg['owner']}/{repo_cfg['repo']}")
     try:
         content = _fetch_feed(url)
     except requests.RequestException as exc:
         logger.error(f"Could not fetch {url}: {exc}")
+        _note_error(stats, repo_cfg, url, exc)
         return []
     releases = parse_repo_releases(content, repo_cfg)
     logger.info(f"Retrieved {len(releases)} releases from {repo_cfg['owner']}/{repo_cfg['repo']}")
@@ -184,12 +205,14 @@ def fetch_stack_releases() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Fetch every stack repo feed; return date-sorted releases plus stats.
 
     A dead feed yields an empty list instead of aborting the run, so one
-    flaky repo never takes the whole radar down.
+    flaky repo never takes the whole radar down. ``stats["errors_detail"]``
+    holds one entry per feed that could not be read; a feed that answers
+    without a release is not an error, only a repository not read.
     """
     all_releases: list[dict[str, Any]] = []
-    stats: dict[str, Any] = {"repos_total": len(STACK_REPOS), "repos_ok": 0, "releases_per_repo": {}}
+    stats: dict[str, Any] = {"repos_total": len(STACK_REPOS), "repos_ok": 0, "releases_per_repo": {}, "errors_detail": []}
     for index, repo_cfg in enumerate(STACK_REPOS):
-        releases = fetch_repo_releases(repo_cfg)
+        releases = fetch_repo_releases(repo_cfg, stats=stats)
         stats["releases_per_repo"][repo_cfg["repo"]] = len(releases)
         if releases:
             stats["repos_ok"] += 1
@@ -201,11 +224,77 @@ def fetch_stack_releases() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     return all_releases, stats
 
 
+def _counts(stats: dict[str, Any]) -> dict[str, Any]:
+    """This ETL's own figures for a run summary: the repositories, how many gave a release, and what each gave."""
+    return {
+        "repos_total": stats.get("repos_total", 0),
+        "repos_ok": stats.get("repos_ok", 0),
+        "releases_per_repo": stats.get("releases_per_repo", {}),
+        "repos": [f"{cfg['owner']}/{cfg['repo']}" for cfg in STACK_REPOS],
+    }
+
+
+def _run_summary(status: str, started: datetime, records: int, errors: list[dict[str, Any]], counts: dict[str, Any], output_dir: str) -> dict[str, Any]:
+    """The run summary in the shape ``BaseETL.run()`` writes, plus the figures of this ETL (``counts``).
+
+    ``status`` is ``ok`` (the releases were saved) or ``failed``: this ETL never ends a saved run empty, it fails
+    instead. The times are naive UTC, as in every summary under ``output/``: the orchestrator compares them with
+    its own clock. A saved run is a success even with errors in it, as the summary beside the data files says;
+    only a run that read nothing fails.
+    """
+    ended = utc_now()
+    begin = started.replace(tzinfo=None) if started.tzinfo else started
+    return {
+        "etl_name": ETL_NAME,
+        "start_time": begin.isoformat(),
+        "end_time": ended.isoformat(),
+        "duration_seconds": (ended - begin).total_seconds(),
+        "records_extracted": records,
+        "records_transformed": records,
+        "records_loaded": records,
+        "records_failed": 0,
+        "error_count": len(errors),
+        "errors_detail": errors,
+        "checkpoint_status": None,
+        "success": status == "ok",
+        "status": status,
+        "empty_streak": 0,
+        "last_records_at": ended.isoformat() if records else None,
+        **counts,
+        "output_dir": output_dir,
+    }
+
+
+def _write_run_summaries(output_dir: str, run_summary: dict[str, Any]) -> None:
+    """Write the run summary where the Metrics tab reads it: a dated file and its ``run_summary_latest.json`` twin, the same bytes."""
+    folder = os.path.join(output_dir, SUMMARY_SUBDIR)
+    ensure_directories([folder])
+    text = json.dumps(run_summary, indent=2, ensure_ascii=False)
+    for name in (f"run_summary_{utc_now().strftime('%Y%m%d_%H%M%S')}.json", "run_summary_latest.json"):
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def _note_failed_run(start_time: datetime, stats: dict[str, Any], errors: list[dict[str, Any]], exc: Exception) -> None:
+    """Leave the summary of a run that raised under ``output/``: what was read until then, and the error itself.
+
+    Best-effort: a summary that cannot be written is logged, and never replaces the error of the run.
+    """
+    if not errors:
+        errors = [{"timestamp": utc_now().isoformat(), "message": str(exc), "type": type(exc).__name__}]
+    output_dir = os.path.join(get_project_root(), OUTPUT_SUBDIR)
+    try:
+        _write_run_summaries(output_dir, _run_summary("failed", start_time, 0, errors, _counts(stats), output_dir))
+    except OSError as failure:
+        logger.error(f"Could not write the run summary of the failed run: {failure}")
+
+
 def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], start_time: datetime | None = None) -> bool:
     """Persist releases under ``data/github/``; return whether files were written.
 
-    Writes a timestamped snapshot, ``stack_releases_latest.json`` and a
-    ``run_summary_latest.json`` with the fields other ETLs expose. Graceful
+    Writes a timestamped snapshot, ``stack_releases_latest.json``, a
+    ``run_summary_latest.json`` beside them with the fields other ETLs expose,
+    and the same run as ``BaseETL`` writes it under ``output/``. Graceful
     failure: an empty run or a partial run (less than half the repos answered)
     keeps the previous last-good ``*_latest.json`` untouched.
     """
@@ -230,7 +319,7 @@ def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], s
     end_time = datetime.now(UTC)
     started = start_time or end_time
     run_summary = {
-        "etl_name": "stack_releases",
+        "etl_name": ETL_NAME,
         "start_time": started.isoformat(),
         "end_time": end_time.isoformat(),
         "duration_seconds": (end_time - started).total_seconds(),
@@ -240,14 +329,12 @@ def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], s
         "records_failed": 0,
         "error_count": stats.get("repos_total", 0) - stats.get("repos_ok", 0),
         "success": True,
-        "repos_total": stats.get("repos_total", 0),
-        "repos_ok": stats.get("repos_ok", 0),
-        "releases_per_repo": stats.get("releases_per_repo", {}),
-        "repos": [f"{cfg['owner']}/{cfg['repo']}" for cfg in STACK_REPOS],
+        **_counts(stats),
         "output_dir": output_dir,
     }
     with open(os.path.join(output_dir, "run_summary_latest.json"), "w", encoding="utf-8") as f:
         json.dump(run_summary, f, indent=2, ensure_ascii=False)
+    _write_run_summaries(output_dir, _run_summary("ok", started, len(releases), stats.get("errors_detail", []), _counts(stats), output_dir))
 
     logger.info(f"Saved {len(releases)} stack releases to {latest_file}")
     return True
@@ -262,8 +349,11 @@ def main() -> None:
     """
     logger.info("Starting mi-stack GitHub releases ETL")
     start_time = datetime.now(UTC)
+    stats: dict[str, Any] = {}
+    errors: list[dict[str, Any]] = []
     try:
         releases, stats = fetch_stack_releases()
+        errors = stats["errors_detail"]
         if not stats["repos_ok"]:
             raise RuntimeError(f"Mi-stack releases ETL read nothing: {stats['repos_ok']}/{stats['repos_total']} stack repos gave a release; nothing was saved and the previous file is kept")
         if save_stack_releases(releases, stats, start_time=start_time):
@@ -272,6 +362,7 @@ def main() -> None:
             logger.warning("Mi-stack ETL produced no usable data; previous outputs kept.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.error(f"Mi-stack ETL failed: {exc}")
+        _note_failed_run(start_time, stats, errors, exc)
         raise
 
 

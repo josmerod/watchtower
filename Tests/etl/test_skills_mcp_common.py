@@ -77,6 +77,14 @@ class TestTheRequest:
             assert common.http_get(URL_A).status_code == status
             assert len(calls) == 1
 
+    def test_a_challenge_answered_with_a_server_error_is_returned_as_it_is_too(self, monkeypatch: pytest.MonkeyPatch):
+        """Cloudflare serves its interstitial with a 503 at times: that is a refusal, not a server hiccup, so the request is not left to the retry."""
+        for answer in (_response("", 503, {"cf-mitigated": "challenge"}), _response("<html><head><title>Just a moment...</title></head></html>", 503)):
+            calls = _serve(monkeypatch, answer)
+
+            assert common.http_get(URL_A) is answer
+            assert len(calls) == 1
+
     def test_the_pause_between_two_rankings(self):
         assert common.REQUEST_DELAY_SECONDS == 1.0
 
@@ -118,6 +126,25 @@ class TestTheRefusalRule:
             assert common.fetch(URL_A, source="example.test") is None
 
         assert "Could not fetch" in caplog.text and "name or service not known" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("answer", "attempts", "line"),
+        [
+            (_response("", 503), 4, "Could not fetch"),  # a server error: the shared retry asks again, then gives up
+            (_response("", 503, {"cf-mitigated": "challenge"}), 1, "example.test did not answer the ranking (HTTP 503, Cloudflare challenge); not retrying this run"),
+            (_response("<html><head><title>Just a moment...</title></head></html>", 503), 1, "example.test did not answer the ranking (HTTP 503, Cloudflare challenge); not retrying this run"),
+        ],
+        ids=["server-error", "challenge-header", "challenge-title"],
+    )
+    def test_a_server_error_is_asked_again_unless_it_is_a_challenge(self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer, attempts: int, line: str):
+        """A challenge is recognised before the status raises: it used to be asked four times, for the same page every time."""
+        calls = _serve(monkeypatch, answer)
+
+        with caplog.at_level(logging.WARNING, logger=common.logger.name):
+            assert common.fetch(URL_A, source="example.test") is None
+
+        assert len(calls) == attempts
+        assert line in caplog.text
 
 
 class TestTheValues:
@@ -295,6 +322,21 @@ class TestTheRunLoop:
 
         assert common.run_rankings((_toy("toy_a", URL_A),), source="example.test", now=SNAPSHOT, output_dir=tmp_path) == {"toy_a": 0}
         assert previous.read_text(encoding="utf-8") == "[1]"
+
+    def test_a_challenge_served_with_a_server_error_leaves_the_previous_file_alone_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        """The reading still fails loudly: the ranking counts as not read, so a run that meets only challenges ends as one that read nothing."""
+        previous = tmp_path / "toy_a_latest.json"
+        previous.write_text("[1]", encoding="utf-8")
+        calls = _serve(monkeypatch, _response("", 503, {"cf-mitigated": "challenge"}))
+
+        written = common.run_rankings((_toy("toy_a", URL_A),), source="example.test", now=SNAPSHOT, output_dir=tmp_path)
+
+        assert written == {"toy_a": 0}
+        with pytest.raises(RuntimeError, match=r"example\.test ETL read nothing"):
+            common.fail_if_nothing_read("example.test", written)
+        assert previous.read_text(encoding="utf-8") == "[1]"
+        assert [path.name for path in tmp_path.iterdir()] == ["toy_a_latest.json"]  # no snapshot of nothing
+        assert len(calls) == 1
 
     def test_an_answer_that_carries_no_ranking_counts_as_a_refusal(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
         previous = tmp_path / "toy_a_latest.json"

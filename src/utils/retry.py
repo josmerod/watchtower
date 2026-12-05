@@ -8,10 +8,17 @@ Retry policy
 ------------
 - 3 retries (4 total attempts: 1 initial + 3 retries)
 - Exponential backoff: ~1 s, 2 s, 4 s
-- Retryable exceptions:
+- Retried: a connection error, a timeout, a 429 and a 5xx. The errors looked at are
     ``urllib.error.URLError``, ``urllib.error.HTTPError``,
     ``TimeoutError``, ``ConnectionError``,
     and (when *requests* is available) ``requests.exceptions.RequestException``.
+- Not retried: an HTTP 4xx other than 429, the refusal of a request that was
+  understood. Its status is read from the ``code`` of a ``urllib`` ``HTTPError``
+  or from the ``response`` that a ``requests`` error carries (one raised without
+  a response is retried). Such an error leaves the function at the first
+  attempt, as an exception outside the set does: nothing is logged here, and
+  the caller logs it once.
+- Anything else (``ValueError``, a parsing error, ...) is not retried either.
 
 Usage
 -----
@@ -41,7 +48,7 @@ from typing import Any, TypeVar
 from tenacity import (
     before_sleep_log,
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -53,16 +60,20 @@ logger = get_logger("watchtower.retry")
 # ---------------------------------------------------------------------------
 # Retryable exception set
 # ---------------------------------------------------------------------------
+# The errors the policy looks at. Membership is necessary, not sufficient: an HTTP 4xx other than 429 among
+# them is a refusal, and ``_is_retryable`` lets it out at once.
 _RETRY_BASE: tuple[type[BaseException], ...] = (
     urllib.error.URLError,
     urllib.error.HTTPError,
     TimeoutError,
     ConnectionError,
 )
+_REQUESTS_ERRORS: tuple[type[BaseException], ...] = ()
 
 try:
     from requests.exceptions import RequestException as _RequestsRequestException
 
+    _REQUESTS_ERRORS = (_RequestsRequestException,)
     RETRYABLE_ERRORS: tuple[type[BaseException], ...] = (
         *_RETRY_BASE,
         _RequestsRequestException,
@@ -70,13 +81,42 @@ try:
 except ImportError:  # pragma: no cover - requests not installed
     RETRYABLE_ERRORS = _RETRY_BASE
 
+
+def _refusal_status(error: BaseException) -> int | None:
+    """The HTTP status an error carries, or None when it carries none.
+
+    ``urlopen`` raises an ``HTTPError`` whose ``code`` is the status of the answer. ``requests`` attaches the
+    response to the ``HTTPError`` that ``raise_for_status`` raises, and to the errors it raises once an answer
+    came; an error raised by hand, without a response, carries none.
+    """
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code
+    if isinstance(error, _REQUESTS_ERRORS):
+        response = getattr(error, "response", None)
+        status = getattr(response, "status_code", None)
+        return status if isinstance(status, int) else None
+    return None
+
+
+def _is_retryable(error: BaseException) -> bool:
+    """Whether the policy asks again after ``error``.
+
+    Retried: one of ``RETRYABLE_ERRORS`` that carries no refusal. A refusal is an HTTP status of 400 to 499
+    other than 429; a 429, a 5xx and an error with no status (connection error, timeout) are asked again.
+    """
+    if not isinstance(error, RETRYABLE_ERRORS):
+        return False
+    status = _refusal_status(error)
+    return status is None or not 400 <= status < 500 or status == 429
+
+
 # ---------------------------------------------------------------------------
 # Shared tenacity configuration
 # ---------------------------------------------------------------------------
 _TENACITY_KW: dict[str, Any] = {
     "stop": stop_after_attempt(4),  # 1 initial + 3 retries
     "wait": wait_exponential(multiplier=1, min=1, max=4),  # ~1s, 2s, 4s
-    "retry": retry_if_exception_type(RETRYABLE_ERRORS),
+    "retry": retry_if_exception(_is_retryable),
     "before_sleep": before_sleep_log(logger, logging.WARNING),
     "reraise": True,
 }
@@ -89,6 +129,12 @@ F = TypeVar("F", bound=Callable[..., Any])
 # ---------------------------------------------------------------------------
 def with_retry(func: F | None = None, *, max_retries: int = 3) -> F:
     """Decorator that retries *func* on transient network / HTTP errors.
+
+    Retried: a connection error, a timeout, a 429 and a 5xx. Not retried: an
+    HTTP 4xx other than 429 (the ``code`` of a ``urllib`` ``HTTPError``, or the
+    status of the ``response`` a ``requests`` error carries), which is raised at
+    the first attempt, as is any exception outside the set. The last error is
+    raised as it is, never wrapped in a ``RetryError``.
 
     Parameters
     ----------
@@ -128,7 +174,9 @@ def fetch_with_retry(
 ) -> bytes:
     """Fetch *url* via ``urllib.request`` and return the response **bytes**.
 
-    Retries automatically on transient errors (see module docstring).
+    Retries automatically on transient errors, under the policy of the module
+    docstring: a 4xx answer other than 429 raises at the first attempt, a 429
+    and a 5xx are asked again.
 
     Parameters
     ----------
@@ -147,7 +195,8 @@ def fetch_with_retry(
     Raises
     -------
     Exception
-        The last exception encountered after all retries are exhausted.
+        The last exception encountered, raised as it is once no retry is left
+        or the first one is a refusal.
     """
     req = urllib.request.Request(url, headers=headers or {})
 

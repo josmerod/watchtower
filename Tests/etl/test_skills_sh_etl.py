@@ -309,12 +309,19 @@ class TestTheRun:
         assert len(list(tmp_path.glob("skills_sh_trending_2026*.json"))) == 2
 
     def test_main_runs_the_three_rankings(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        _serve_pages(monkeypatch, "trending", "hot", "all_time")
-        monkeypatch.setattr(etl, "run", lambda **kwargs: common.run_rankings(etl.RANKINGS, source=etl.SOURCE, output_dir=str(tmp_path), **kwargs))
+        """The real entry point end to end: only the three fetches are doubled.
+
+        It used to replace ``run`` with a stand-in that called the run loop itself, so nothing here ran the real
+        ``run``: one that read a single ranking instead of three still passed.
+        """
+        calls = _serve_pages(monkeypatch, "trending", "hot", "all_time")
+        folder = tmp_path / "data" / "skills_mcp"  # the autouse isolated_project_root sends the default folder under tmp_path
 
         etl.main()
 
-        assert (tmp_path / "skills_sh_all_time_latest.json").exists()
+        assert [call["url"] for call in calls] == [URLS["trending"], URLS["hot"], URLS["all_time"]]
+        assert sorted(path.name for path in folder.glob("*_latest.json")) == sorted(f"{stem}_latest.json" for stem in STEMS.values())
+        assert [len(json.loads(path.read_text(encoding="utf-8"))) for path in sorted(folder.glob("*_latest.json"))] == [6, 6, 6]
 
     def test_main_fails_when_nothing_was_read_and_keeps_the_previous_files(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
         _previous_rankings(tmp_path)

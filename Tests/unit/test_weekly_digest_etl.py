@@ -1,12 +1,38 @@
-"""Unit tests for the weekly digest ETL (T-054) — local files only, tmp_path fixtures."""
+"""Unit tests for the weekly digest ETL (T-054) — local files only, tmp_path fixtures.
+
+The run summary has its tests at the end: the Metrics tab reads the summaries under ``data/<component>/output/``
+only, and this ETL used to write its own beside the digest, where nothing read it.
+"""
 
 import json
-from datetime import datetime, timedelta
+import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import pytest
 
 from src.etl.analytics import weekly_digest_etl as wde
 
 NOW = datetime(2026, 8, 28, 10, 0, 0)
+# The fields ``BaseETL.run()`` writes to each of its run summaries.
+RUN_SUMMARY_FIELDS = {
+    "etl_name",
+    "start_time",
+    "end_time",
+    "duration_seconds",
+    "records_extracted",
+    "records_transformed",
+    "records_loaded",
+    "records_failed",
+    "error_count",
+    "errors_detail",
+    "checkpoint_status",
+    "success",
+    "status",
+    "empty_streak",
+    "last_records_at",
+    "output_dir",
+}
 
 
 def _write(path: Path, payload) -> None:
@@ -124,3 +150,74 @@ def test_save_writes_latest_dated_and_summary(tmp_path):
     assert summary["sections"]["top_terms"] == 2
     assert summary["sections"]["radar_best"] == 3
     assert summary["sections"]["market_movers"] == 5
+
+
+# --- The run summary the Metrics tab reads ---
+
+
+def _metrics(data_root: Path):
+    """What the Metrics tab builds from ``data_root``: one record per source, and its run history."""
+    from src.web.dashboard.components.metrics_tab import MetricsManager
+
+    manager = MetricsManager()
+    return manager._build(manager._scan(data_root), datetime.now(UTC))
+
+
+def _output_summaries(out: Path) -> list[Path]:
+    return sorted((out / "output").glob("run_summary_*.json"))
+
+
+def test_the_run_summary_is_written_where_the_metrics_tab_reads_it_once(tmp_path):
+    out = tmp_path / "data" / "insights"
+    digest = wde.build_digest(data_root=_seed_data_root(tmp_path), now=NOW)
+
+    wde.save_digest(digest, output_dir=out)
+
+    summaries = _output_summaries(out)
+    assert len(summaries) == 2 and summaries[0].name.startswith("run_summary_2") and summaries[1].name == "run_summary_latest.json"  # a dated file and its twin
+    assert summaries[0].read_bytes() == summaries[1].read_bytes()
+    summary = json.loads(summaries[1].read_text(encoding="utf-8"))
+    assert summary.keys() >= RUN_SUMMARY_FIELDS and summary["etl_name"] == "weekly_digest"
+    assert (summary["success"], summary["status"], summary["records_loaded"], summary["error_count"]) == (True, "ok", 2 + 3 + 5, 0)
+    beside = json.loads((out / "run_summary_latest.json").read_text(encoding="utf-8"))  # the summary beside the digest, still written as before
+    assert (beside["sections"], beside["ran_at"], beside["missing_inputs"]) == (summary["sections"], summary["ran_at"], summary["missing_inputs"])
+    records, history = _metrics(tmp_path / "data")
+    assert [(event["name"], event["success"]) for event in history] == [("weekly_digest", True)]  # once, though the run is left twice
+    assert [(record["name"], record["runs_7d"], record["success_count"], record["error_count"]) for record in records] == [("weekly_digest", 1, 1, 0)]
+
+
+def test_a_digest_without_one_item_is_an_empty_run_that_still_ends_well(tmp_path):
+    """No input at all is a legitimately empty answer: the digest is written and nothing fails, and the summary says ``empty``, as ``BaseETL`` would."""
+    out = tmp_path / "data" / "insights"
+    digest = wde.build_digest(data_root=tmp_path / "nowhere", now=NOW)
+
+    wde.save_digest(digest, output_dir=out)
+
+    summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert (summary["success"], summary["status"], summary["records_loaded"], summary["error_count"]) == (False, "empty", 0, 0)
+    assert (out / "digest_latest.json").exists()
+
+
+def test_a_failed_run_leaves_a_summary_that_counts_as_failed_and_no_digest(tmp_path, monkeypatch, caplog):
+    out = tmp_path / "data" / "insights"
+    out.mkdir(parents=True)
+    (out / "digest_latest.json").write_text('{"date": "last good"}', encoding="utf-8")
+    monkeypatch.setattr(wde, "get_project_root", lambda: str(tmp_path))
+
+    def broken(*args, **kwargs):
+        raise TypeError("a changed input")
+
+    monkeypatch.setattr(wde, "build_digest", broken)
+
+    with caplog.at_level(logging.ERROR, logger=wde.logger.name), pytest.raises(TypeError, match="a changed input"):
+        wde.run()
+
+    assert "Weekly digest ETL failed: a changed input" in caplog.text
+    summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("TypeError", "a changed input")]
+    assert json.loads((out / "digest_latest.json").read_text(encoding="utf-8")) == {"date": "last good"}  # the previous digest as it was
+    assert not list(out.glob("digest_2*.json"))  # nothing stamped with this run
+    records, history = _metrics(tmp_path / "data")
+    assert [(event["name"], event["success"], event["error_count"]) for event in history] == [("weekly_digest", False, 1)]
+    assert [(record["name"], record["runs_7d"], record["success_count"], record["error_count"]) for record in records] == [("weekly_digest", 1, 0, 1)]
