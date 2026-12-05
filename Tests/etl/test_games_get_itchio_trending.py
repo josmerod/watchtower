@@ -1,0 +1,148 @@
+"""itch.io trending games: a run that reads nothing fails instead of writing empty files (the T-362 rule).
+
+Until now the module wrote an empty ``itchio_trending.json`` and an empty CSV "to avoid breaking the data service"
+when the request failed, wrote ``[]`` and a header-only CSV when the page held no game, and ended normally, so the
+cycle printed ``SUCCESS`` over an empty table. No test reaches itch.io: ``requests.get`` is faked, and the project
+root is ``tmp_path``.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from src.etl.games import games_get_itchio_trending as etl
+
+ITC_URL = "https://itch.io/games/top-sellers"
+JSON_FILE = "data/games/itchio_trending.json"
+CSV_FILE = "data/games/itchio_trending.csv"
+
+# What a good run left behind: a failed run must leave both files as they are, and add nothing next to them.
+PREVIOUS_JSON = b'[{"title":"Yesterday Game","author":"Studio","price":"Free","link":"https://example.invalid/yesterday","fetched_at":"2026-12-04T06:00:00+00:00"}]'
+PREVIOUS_CSV = b"title|author|price|link|fetched_at\r\nYesterday Game|Studio|Free|https://example.invalid/yesterday|2026-12-04T06:00:00+00:00\r\n"
+
+
+def _page(*cells: str) -> str:
+    """A top-sellers page in the shape the module reads: one ``game_cell`` per game."""
+    return "<html><body><div class='game_list'>" + "".join(cells) + "</div></body></html>"
+
+
+def _game(slug: str, title: str, author: str, price: str = "Free") -> str:
+    """One game as the page lists it: the title links to the game, then its author and its price."""
+    return f"<div class='game_cell'><div class='game_title'><a href='https://{slug}.itch.io/{slug}'>{title}</a></div><div class='game_author_name'><a>{author}</a></div><div class='price_value'>{price}</div></div>"
+
+
+class _Response:
+    """What requests answers: a status and the page."""
+
+    def __init__(self, text: str = "", status_code: int = 200) -> None:
+        self.content = text.encode("utf-8")
+        self.status_code = status_code
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise etl.requests.HTTPError(f"{self.status_code} Server Error for url: {etl.ITC_URL}")
+
+
+def _refused(url: str, **kwargs) -> None:
+    raise etl.requests.ConnectionError(f"HTTPSConnectionPool(host='itch.io', port=443): Max retries exceeded with url: {url} (Caused by NewConnectionError)")
+
+
+@pytest.fixture
+def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path``: the paths the module builds and the folders it asks for land there, never under data/."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl, "ensure_directories", lambda directories: [(tmp_path / name).mkdir(parents=True, exist_ok=True) for name in directories])
+    return tmp_path
+
+
+def _previous_run(root: Path) -> dict[str, bytes]:
+    """The two files a good run left, under the root; the same dictionary is what the root must hold after a failed run."""
+    previous = {JSON_FILE: PREVIOUS_JSON, CSV_FILE: PREVIOUS_CSV}
+    for name, content in previous.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    return previous
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    """Every file under the root's data/, by path and byte for byte: all that a run left behind."""
+    data = root / "data"
+    if not data.exists():
+        return {}
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in data.rglob("*") if path.is_file()}
+
+
+# --- the run ---
+
+
+def test_a_page_with_games_is_saved_as_json_and_csv_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """A page with games: the run ends, and the two files hold them in the format they always had."""
+    page = _page(_game("zeta", "Zeta Game", "Studio Z", "$4.99"), _game("alpha", "Alpha Game", "Studio A"))
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(page))
+
+    etl.get_itchio_trending()
+
+    records = json.loads((root / JSON_FILE).read_text(encoding="utf-8"))
+    assert [(record["title"], record["author"], record["price"], record["link"]) for record in records] == [
+        ("Alpha Game", "Studio A", "Free", "https://alpha.itch.io/alpha"),  # sorted by title, as before
+        ("Zeta Game", "Studio Z", "$4.99", "https://zeta.itch.io/zeta"),
+    ]
+    assert len({record["fetched_at"] for record in records}) == 1 and records[0]["fetched_at"]  # one clock for the whole run
+    lines = (root / CSV_FILE).read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "title|author|price|link|fetched_at"
+    assert [line.split("|")[:4] for line in lines[1:]] == [["Alpha Game", "Studio A", "Free", "https://alpha.itch.io/alpha"], ["Zeta Game", "Studio Z", "$4.99", "https://zeta.itch.io/zeta"]]
+
+
+@pytest.mark.parametrize("answer", [None, 500], ids=["the connection is refused", "the site answers 500"])
+def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, answer: int | None) -> None:
+    """A failed request ends the run with its error: no empty file takes the place of the last good one."""
+    previous = _previous_run(root)
+    attempts: list[str] = []
+
+    def answering(url: str, **kwargs) -> _Response:
+        attempts.append(url)
+        if answer is None:
+            _refused(url)
+        return _Response("<html><body>Internal Server Error</body></html>", status_code=answer)
+
+    monkeypatch.setattr(etl.requests, "get", answering)
+
+    with pytest.raises(etl.requests.RequestException):
+        etl.get_itchio_trending()
+
+    assert attempts == [ITC_URL]  # the fetch has no retry: one attempt, and its error ends the run
+    assert _files(root) == previous
+
+
+@pytest.mark.parametrize("page", ["<html><body>Just a moment...</body></html>", "<html><body><div class='landing'>itch.io</div></body></html>"], ids=["a challenge page", "a page without a game cell"])
+def test_a_page_without_games_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, page: str) -> None:
+    """The request succeeded and the page holds no game: nothing was read, and the run says so instead of saving ``[]``."""
+    previous = _previous_run(root)
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(page))
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.get_itchio_trending()
+
+    assert _files(root) == previous
+
+
+@pytest.mark.parametrize("page", [None, "<html><body>Just a moment...</body></html>"], ids=["a refused connection", "a page without games"])
+def test_no_empty_file_is_written_on_a_root_that_had_none(monkeypatch: pytest.MonkeyPatch, root: Path, page: str | None) -> None:
+    """Where no good run ever wrote, a failed one writes nothing either: there is no file to keep."""
+    attempts: list[str] = []
+
+    def answering(url: str, **kwargs) -> _Response:
+        attempts.append(url)
+        if page is None:
+            _refused(url)
+        return _Response(page)
+
+    monkeypatch.setattr(etl.requests, "get", answering)
+
+    with pytest.raises((etl.requests.RequestException, RuntimeError)):
+        etl.get_itchio_trending()
+
+    assert attempts == [ITC_URL]
+    assert _files(root) == {} and not (root / "data").exists()
