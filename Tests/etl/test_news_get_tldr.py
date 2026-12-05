@@ -1,92 +1,153 @@
-"""TLDR (``news_get_tldr``): a run that reads nothing ends with an error and keeps the previous files (T-362 / T-363).
+"""TLDR (``news_get_tldr``): the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374).
 
-The module reads its three editions (Tech, AI, Data) and merges them into one file. A feed that fails is logged and
-skipped as before; a run fails only when no feed gave an article. Until the change such a run logged a warning and
-exited 0, and the cycle said SUCCESS.
+The module reads its three editions (Tech, AI, Data) and merges them into one file. Until the change ``feedparser.parse``
+made the request itself, and it raises for neither an HTTP error nor a connection never made: a dead feed came back as a
+feed without entries, which the loop asked for again at once, and nothing held a timeout on the socket. Now a failed
+request is logged with its cause (the HTTP status, or the class of the exception: never the address) and is worth another
+attempt when it is a connection error, a timeout, a 429 or a 5xx; any other 4xx, and an answer that carries a challenge,
+are not. An empty feed is an answer, not a failure: it is asked for once. A feed that stays unread costs that feed alone;
+a run fails only when no feed gave an article, and then the previous files are kept (T-362 / T-363). Until the change the
+loop never waited: a feed that came back without entries was asked for again at once, three times, whatever the matter.
 
-No test touches the network: ``feedparser.parse`` is faked, or the real one runs against an opener that refuses every
-request. No test reads or writes a real ``data/``: the project root is ``tmp_path``.
+No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test
+reads or writes a real ``data/``: the project root is ``tmp_path``.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import socket
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 import feedparser
 import pytest
+import requests
 
 from src.etl.news import news_get_tldr as etl
 from src.utils import file_system
 
+FEEDS = {"tldr.tech/tech": "https://tldr.tech/api/rss/tech", "tldr.tech/ai": "https://tldr.tech/api/rss/ai", "tldr.tech/data": "https://tldr.tech/api/rss/data"}  # what the module asks, in its order
+URLS = list(FEEDS.values())
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
 NAMES = ["tldr_news.csv", "tldr_news.json"]
-ATTEMPTED = [url for url in etl.FEEDS.values() for _ in range(3)]  # every feed is tried three times when it gives nothing
+NOTHING = "TLDR ETL read nothing"
+PAUSES_PER_DEAD_FEED = [5, 5]  # the pause before the second and the third attempt
+PAUSES_AROUND: list[float] = []  # and it adds nothing between two feeds
+CHALLENGE_HEADERS = {"cf-mitigated": "challenge", "Content-Type": "text/html"}
+CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></body></html>"
+# What the connection does when it fails: refused, cut while the answer is read, never answered. Each one raises its own class.
+CONNECTION_FAILURES = [requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError]
+# What no attempt can mend: the address is wrong, the answer cannot be decoded.
+HOPELESS_REQUESTS = [requests.exceptions.TooManyRedirects, requests.exceptions.InvalidURL, requests.exceptions.ContentDecodingError]
+
+
+def label(url: str) -> str:
+    """What names the feed in the log of the module: its edition."""
+    return next(name for name, address in FEEDS.items() if address == url)
 
 
 def _rss(*items: str) -> bytes:
     """A well-formed RSS 2.0 feed: one ``<item>`` per argument, and a channel with nothing when there is none."""
     return (
         '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>TLDR</title><link>https://tldr.tech/</link><description>newsletter</description>' + "".join(items) + "</channel></rss>"
-    ).encode("utf-8")
+    ).encode()
 
 
-def _item(edition: str) -> str:
-    link = f"https://tldr.tech/{edition}/a-story"
-    return f"<item><title>A story of {edition}</title><link>{link}</link><guid>{link}</guid><pubDate>{PUBLISHED}</pubDate><description>A summary</description></item>"
+def _item(title: str, link: str, published: str = PUBLISHED, summary: str = "A summary") -> str:
+    return f'<item><title>{title}</title><link>{link}</link><guid isPermaLink="false">{link}</guid><pubDate>{published}</pubDate><description>{summary}</description></item>'
 
 
-def _answer(monkeypatch: pytest.MonkeyPatch, answers: dict[str, bytes | Exception]) -> list[str]:
-    """Make ``feedparser.parse`` give each URL its answer, a feed in bytes or an error to raise. Returns what was asked, in order."""
-    real_parse = feedparser.parse
-    asked: list[str] = []
+# Three editions in a known order. The first declares no encoding, so the character set comes from the answer's Content-Type,
+# and its first link is relative, so it is completed from where the document came from. The last repeats a story of the
+# second under another title: the module keeps a story once, under the first edition that gave it.
+DOCUMENTS_TEXT = (
+    (
+        '<?xml version="1.0"?>\n<rss version="2.0">\n<channel>\n  <title>TLDR Tech</title>\n  <link>https://tldr.tech/</link>\n  <description>newsletter</description>\n'
+        '  <item><title>Third: café &amp; code</title><link>/a-story/third</link><guid isPermaLink="false">t-3</guid><pubDate>Fri, 04 Dec 2026 17:30:00 +0000</pubDate><description>&lt;p&gt;Body &lt;b&gt;three&lt;/b&gt;&lt;/p&gt;</description></item>\n'
+        '  <item><title>Second: una ni&#241;a</title><link>https://tldr.tech/a-story/second</link><guid isPermaLink="false">t-2</guid><pubDate>Thu, 03 Dec 2026 09:00:00 GMT</pubDate><description>Body two</description></item>\n'
+        "</channel>\n</rss>\n"
+    ),
+    (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0">\n<channel>\n  <title>TLDR AI</title>\n  <link>https://tldr.tech/</link>\n  <description>newsletter</description>\n'
+        '  <item><title>A story of both</title><link>https://tldr.tech/a-story/both</link><guid isPermaLink="false">ai-1</guid><pubDate>Wed, 02 Dec 2026 23:15:00 +0100</pubDate><description>Body of both</description></item>\n'
+        "</channel>\n</rss>\n"
+    ),
+    (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0">\n<channel>\n  <title>TLDR Data</title>\n  <link>https://tldr.tech/</link>\n  <description>newsletter</description>\n'
+        '  <item><title>The same story, named another way</title><link>https://tldr.tech/a-story/both</link><guid isPermaLink="false">d-1</guid><pubDate>Wed, 02 Dec 2026 20:00:00 +0000</pubDate><description>Body of both, again</description></item>\n'
+        '  <item><title>First</title><link>https://tldr.tech/a-story/first</link><guid isPermaLink="false">d-2</guid><pubDate>Tue, 01 Dec 2026 08:00:00 -0500</pubDate><description>Body one</description></item>\n'
+        "</channel>\n</rss>\n"
+    ),
+)
 
-    def parse(source: str, *args: Any, **kwargs: Any) -> feedparser.FeedParserDict:
-        asked.append(source)
-        answer = answers[source]
+
+class _Answer:
+    """What ``requests.get`` hands back: a status, the document in bytes and the headers of the answer."""
+
+    def __init__(self, content: bytes = b"", status: int = 200, headers: dict[str, str] | None = None) -> None:
+        self.status_code = status
+        self.content = content
+        self.headers = dict(headers) if headers is not None else {"Content-Type": "application/rss+xml; charset=utf-8"}
+        self.url = ""  # the address asked, as requests fills it
+
+
+DOCUMENTS = {url: _Answer(text.encode()) for url, text in zip(URLS, DOCUMENTS_TEXT, strict=True)}  # what each edition answers
+DEFAULT = _Answer(_rss())  # a feed without entries
+DEAD: set[str] = set()  # for ``capture.py``: the addresses its fake server refuses
+
+
+def records(root: Path) -> list[list[Any]]:
+    """What a run saves for the documents above, in the shape of ``saved``."""
+    etl.main()
+    return saved(root)
+
+
+def records_first_feed_dead(root: Path) -> list[list[Any]]:
+    """What a run saves while its first feed is dead (``capture.py`` refuses the addresses in ``DEAD``)."""
+    return records(root)
+
+
+GOLDEN = [
+    ["Third: café & code", "https://tldr.tech/a-story/third", "Fri, 04 Dec 2026 17:30:00 +0000", "tldr.tech/tech", "<p>Body <b>three</b></p>"],
+    ["Second: una niña", "https://tldr.tech/a-story/second", "Thu, 03 Dec 2026 09:00:00 GMT", "tldr.tech/tech", "Body two"],
+    ["A story of both", "https://tldr.tech/a-story/both", "Wed, 02 Dec 2026 23:15:00 +0100", "tldr.tech/ai", "Body of both"],
+    ["First", "https://tldr.tech/a-story/first", "Tue, 01 Dec 2026 08:00:00 -0500", "tldr.tech/data", "Body one"],
+]  # captured on the unchanged module, through feedparser's own fetch, before T-374
+
+GOLDEN_FIRST_FEED_DEAD = [
+    ["A story of both", "https://tldr.tech/a-story/both", "Wed, 02 Dec 2026 23:15:00 +0100", "tldr.tech/ai", "Body of both"],
+    ["First", "https://tldr.tech/a-story/first", "Tue, 01 Dec 2026 08:00:00 -0500", "tldr.tech/data", "Body one"],
+]  # captured the same way: the first feed dead, the others read
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answers: Any) -> list[dict[str, Any]]:
+    """Make ``requests.get`` answer every address with ``default``, except the addresses in ``answers``.
+
+    An answer is a status with its document (``_Answer``) or an exception to raise; a list of them is used one per call, the
+    last one repeating. Returns the calls, in order: an address the retry loop tries again appears once per attempt.
+    """
+    calls: list[dict[str, Any]] = []
+
+    def get(url: str, **kwargs: Any) -> _Answer:
+        calls.append({"url": url, **kwargs})
+        answer = answers.get(url, default)
+        if isinstance(answer, list):
+            answer = answer[min(len([call for call in calls if call["url"] == url]), len(answer)) - 1]
         if isinstance(answer, Exception):
             raise answer
-        return real_parse(answer)
+        answer.url = url
+        return answer
 
-    monkeypatch.setattr(etl.feedparser, "parse", parse)
-    return asked
-
-
-def _refuse_every_request(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """What urllib does when nothing answers. The real ``feedparser.parse`` then hands back a feed with no entries instead of raising."""
-    asked: list[str] = []
-
-    def refused(self: Any, fullurl: Any, data: Any = None, timeout: Any = None) -> None:
-        asked.append(fullurl.full_url)
-        raise urllib.error.URLError("<urlopen error [Errno 111] Connection refused>")
-
-    monkeypatch.setattr(urllib.request.OpenerDirector, "open", refused)
-    return asked
+    monkeypatch.setattr(etl.requests, "get", get)
+    return calls
 
 
-def _healthy(overrides: dict[str, bytes | Exception]) -> dict[str, bytes | Exception]:
-    """Every edition with one story of its own, except the ones in ``overrides``."""
-    return {url: _rss(_item(edition)) for edition, url in etl.FEEDS.items()} | overrides
-
-
-def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
-    folder = root / "data" / "tldr"
-    folder.mkdir(parents=True)
-    for name in NAMES:
-        (folder / name).write_bytes(PREVIOUS)
-    return folder
-
-
-def _assert_kept(folder: Path) -> None:
-    assert sorted(path.name for path in folder.iterdir()) == NAMES
-    for name in NAMES:
-        assert (folder / name).read_bytes() == PREVIOUS
+def _assert_no_address(records: list[logging.LogRecord]) -> None:
+    """No warning and no error of the run names the address: the host and the cause, never more."""
+    assert all("http" not in record.getMessage() for record in records if record.levelname in ("WARNING", "ERROR"))
 
 
 @pytest.fixture(autouse=True)
@@ -94,6 +155,7 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("the TLDR tests never touch the network")
 
+    monkeypatch.setattr(requests, "get", refused)
     monkeypatch.setattr(socket, "create_connection", refused)
 
 
@@ -113,67 +175,256 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return pauses
 
 
-def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
-    """A dead feed as it really comes: urllib raises, and feedparser returns it as a feed with no entries, which the module tries three times."""
-    folder = _previous(root)
-    asked = _refuse_every_request(monkeypatch)
+def _previous(root: Path) -> Path:
+    """The two files of the last good run. A failed run must leave every one as it is."""
+    folder = root / "data" / "tldr"
+    folder.mkdir(parents=True)
+    for name in NAMES:
+        (folder / name).write_bytes(PREVIOUS)
+    return folder
 
-    with pytest.raises(RuntimeError, match="TLDR ETL read nothing"):
+
+def _assert_kept(folder: Path) -> None:
+    assert sorted(path.name for path in folder.iterdir()) == NAMES
+    for name in NAMES:
+        assert (folder / name).read_bytes() == PREVIOUS
+
+
+def saved(root: Path) -> list[list[Any]]:
+    """The articles of the run, in the shape of ``records``."""
+    return [[article["title"], article["url"], article["published_at"], article["source"], article["summary"]] for article in json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))]
+
+
+def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """Same titles, links, dates, editions, summaries and order in the file as while feedparser fetched the feeds itself (T-374)."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+
+    etl.main()
+
+    assert saved(root) == GOLDEN
+    articles = json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))
+    assert all(set(article) == {"title", "url", "published_at", "source", "summary", "metadata"} and article["metadata"]["api_source"] == "tldr_rss" for article in articles)
+    folder = root / "data" / "tldr"
+    assert (folder / "tldr_news.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+    assert sleeps == []  # a healthy run never waits
+
+
+def test_the_request_is_the_one_feedparser_made(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The same user agent and the same headers as until now, and a timeout on the socket: there was none."""
+    calls = _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+
+    etl.main()
+
+    assert [call["url"] for call in calls] == URLS
+    for call in calls:
+        assert call["headers"] == {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+        assert call["timeout"] == 30
+
+
+DEAD_MESSAGE = "HTTPSConnectionPool(host='feeds.example', port=443): Max retries exceeded with url: /feed"  # what a failure of the library quotes: the address, in full
+
+
+def _dead(status: int) -> _Answer:
+    """An answer that refuses the feed with ``status``."""
+    return _Answer(b"<html><body>no</body></html>", status, {"Content-Type": "text/html"})
+
+
+def _every_failure(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The lines of the run that name a failed feed."""
+    return [record.getMessage() for record in caplog.records if "Error fetching" in record.getMessage()]
+
+
+@pytest.mark.parametrize("error", CONNECTION_FAILURES)
+def test_a_connection_failure_on_every_feed_is_tried_three_times_each_and_ends_the_run(
+    monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], error: type[Exception]
+) -> None:
+    """Refused, cut or never answered on every feed: three attempts each, the class of the failure in the log, and the run fails."""
+    folder = _previous(root)
+    calls = _serve(monkeypatch, error(DEAD_MESSAGE))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
         etl.main()
 
-    assert asked == ATTEMPTED
-    assert sleeps == []  # a feed without entries is tried again at once; only a fetch that raises waits
+    assert [call["url"] for call in calls] == [url for url in URLS for _ in range(3)]  # three attempts per feed, each feed in its turn
+    assert sleeps == (PAUSES_PER_DEAD_FEED + PAUSES_AROUND) * len(URLS)
+    for url in URLS:  # the cause of every feed: the class, never the message, which quotes the address
+        assert f"Error fetching {label(url)} after 3 attempts: {error.__name__}" in caplog.text
+    _assert_no_address(caplog.records)
     _assert_kept(folder)
 
 
-def test_a_fetch_that_raises_is_tried_three_times_per_feed_and_ends_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
-    """A connection that drops while the feed is read makes ``feedparser.parse`` raise: each feed is tried three times, then the run fails."""
-    folder = _previous(root)
-    asked = _answer(monkeypatch, {url: ConnectionResetError("Connection reset by peer") for url in etl.FEEDS.values()})
+def test_a_connection_failure_on_one_feed_costs_that_feed_alone(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """The first feed fails three times and the others are read: the cause is in the log, and the run saves the rest."""
+    dead, *rest = URLS
+    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {dead: requests.exceptions.ConnectionError("the wire was cut")}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    with pytest.raises(RuntimeError, match="TLDR ETL read nothing"):
+    etl.main()
+
+    assert [call["url"] for call in calls] == [dead] * 3 + rest
+    assert sleeps == PAUSES_PER_DEAD_FEED + PAUSES_AROUND * len(URLS)
+    assert _every_failure(caplog) == [f"Error fetching {label(dead)} after 3 attempts: ConnectionError"]  # the dead feed alone
+    _assert_no_address(caplog.records)
+    assert saved(root) == GOLDEN_FIRST_FEED_DEAD
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_refusal_on_every_feed_ends_the_run_with_the_causes_in_the_log(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
+    """HTTP 403 or 404 on every feed: each address once, every cause in the log, the run ends with an error and the previous files are kept."""
+    folder = _previous(root)
+    calls = _serve(monkeypatch, _dead(status))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
         etl.main()
 
-    assert asked == ATTEMPTED
-    assert len(sleeps) == 3 * len(etl.FEEDS)  # one pause after every attempt, the last one included
+    assert [call["url"] for call in calls] == URLS  # each address once: any other 4xx is not tried again
+    assert sleeps == PAUSES_AROUND * len(URLS)
+    for url in URLS:
+        assert f"Error fetching {label(url)} after 1 attempt: HTTP {status}" in caplog.text
+    _assert_no_address(caplog.records)
     _assert_kept(folder)
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_refusal_on_one_feed_costs_that_feed_alone(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
+    """The first feed refuses and the others are read: the cause is in the log, and the run saves the rest."""
+    dead, *rest = URLS
+    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {dead: _dead(status)}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [call["url"] for call in calls] == [dead, *rest]  # asked once, then on to the next feed
+    assert sleeps == PAUSES_AROUND * len(URLS)
+    assert _every_failure(caplog) == [f"Error fetching {label(dead)} after 1 attempt: HTTP {status}"]
+    _assert_no_address(caplog.records)
+    assert saved(root) == GOLDEN_FIRST_FEED_DEAD
+
+
+@pytest.mark.parametrize("status", [500, 429])
+def test_a_server_error_or_a_rate_limit_on_every_feed_is_tried_three_times_each_and_ends_the_run(
+    monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int
+) -> None:
+    folder = _previous(root)
+    calls = _serve(monkeypatch, _dead(status))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
+        etl.main()
+
+    assert [call["url"] for call in calls] == [url for url in URLS for _ in range(3)]  # a 5xx and a 429 are tried again
+    assert sleeps == (PAUSES_PER_DEAD_FEED + PAUSES_AROUND) * len(URLS)
+    for url in URLS:
+        assert f"Error fetching {label(url)} after 3 attempts: HTTP {status}" in caplog.text
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_rate_limit_or_an_error_behind_a_challenge_is_not_tried_again(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
+    """The status alone would be tried again; Cloudflare's header says a plain client will never pass."""
+    folder = _previous(root)
+    calls = _serve(monkeypatch, _Answer(b"", status, CHALLENGE_HEADERS))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
+        etl.main()
+
+    assert [call["url"] for call in calls] == URLS and sleeps == PAUSES_AROUND * len(URLS)
+    for url in URLS:
+        assert f"Error fetching {label(url)} after 1 attempt: HTTP {status}, Cloudflare challenge" in caplog.text
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+def test_a_challenge_page_with_status_200_on_every_feed_ends_the_run_and_names_the_cause(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """Until the change such a page was a feed without entries: "the ETL read nothing" said nothing of the challenge."""
+    folder = _previous(root)
+    calls = _serve(monkeypatch, _Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
+        etl.main()
+
+    assert [call["url"] for call in calls] == URLS and sleeps == PAUSES_AROUND * len(URLS)
+    for url in URLS:
+        assert f"Error fetching {label(url)} after 1 attempt: HTTP 200, Cloudflare challenge" in caplog.text
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+@pytest.mark.parametrize("error", HOPELESS_REQUESTS)
+def test_a_request_no_attempt_can_mend_is_asked_once_on_every_feed_and_ends_the_run(
+    monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], error: type[Exception]
+) -> None:
+    folder = _previous(root)
+    calls = _serve(monkeypatch, error("the address leads in circles"))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
+        etl.main()
+
+    assert [call["url"] for call in calls] == URLS and sleeps == PAUSES_AROUND * len(URLS)
+    for url in URLS:
+        assert f"Error fetching {label(url)} after 1 attempt: {error.__name__}" in caplog.text
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+def test_feeds_without_entries_fail_the_run_and_keep_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """Every feed answered, with nothing in it: an empty answer is not tried again, and a run that reads nothing is no success."""
+    folder = _previous(root)
+    calls = _serve(monkeypatch, DEFAULT)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
+        etl.main()
+
+    assert [call["url"] for call in calls] == URLS and sleeps == PAUSES_AROUND * len(URLS)  # one request per feed: nothing to try again
+    _assert_kept(folder)
+
+
+def test_a_feed_without_entries_costs_that_feed_alone(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """The first feed is empty: asked once, with no pause of a retry, and the run saves the rest."""
+    empty, *_ = URLS
+    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {empty: DEFAULT}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [call["url"] for call in calls] == URLS  # the empty feed too is asked once, like the others
+    assert sleeps == PAUSES_AROUND * len(URLS)
+    assert _every_failure(caplog) == []  # an empty feed is not a failed request
+    assert saved(root) == GOLDEN_FIRST_FEED_DEAD
 
 
 @pytest.mark.parametrize("broken", ["raises", "no entries"])
 def test_one_failed_feed_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], broken: str) -> None:
     """The healthy editions are saved: one dead feed is not a dead source."""
-    _previous(root)
-    edition, dead_url = next(iter(etl.FEEDS.items()))
-    _answer(monkeypatch, _healthy({dead_url: ConnectionResetError("Connection reset by peer") if broken == "raises" else _rss()}))
+    edition, dead_url = next(iter(FEEDS.items()))
+    answers: dict[str, Any] = {url: _Answer(_rss(_item(f"A story of {name}", f"https://tldr.tech/{name}/a-story"))) for name, url in FEEDS.items()}
+    answers[dead_url] = requests.exceptions.ConnectionError("the wire was cut") if broken == "raises" else _Answer(_rss())
+    _serve(monkeypatch, DEFAULT, **answers)
 
     etl.main()
 
-    saved = json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))
-    assert [article["source"] for article in saved] == [name for name in etl.FEEDS if name != edition]
-
-
-def test_a_feed_without_entries_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    folder = _previous(root)
-    asked = _answer(monkeypatch, {url: _rss() for url in etl.FEEDS.values()})
-
-    with pytest.raises(RuntimeError, match="TLDR ETL read nothing"):
-        etl.main()
-
-    assert asked == ATTEMPTED
-    _assert_kept(folder)
+    articles = json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))
+    assert [article["source"] for article in articles] == [name for name in FEEDS if name != edition]
 
 
 def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    _answer(monkeypatch, _healthy({}))
+    _serve(monkeypatch, DEFAULT, **{url: _Answer(_rss(_item(f"A story of {edition}", f"https://tldr.tech/{edition}/a-story"))) for edition, url in FEEDS.items()})
 
     etl.main()
 
     folder = root / "data" / "tldr"
     latest = folder / "tldr_news.json"
-    saved = json.loads(latest.read_text(encoding="utf-8"))
-    (first, *_) = saved
-    edition = next(iter(etl.FEEDS))
-    assert len(saved) == len(etl.FEEDS) == 3  # one story per edition
+    saved_articles = json.loads(latest.read_text(encoding="utf-8"))
+    (first, *_) = saved_articles
+    edition = next(iter(FEEDS))
+    assert len(saved_articles) == len(FEEDS) == 3  # one story per edition
     assert {key: value for key, value in first.items() if key != "metadata"} == {
         "title": f"A story of {edition}",
         "url": f"https://tldr.tech/{edition}/a-story",
