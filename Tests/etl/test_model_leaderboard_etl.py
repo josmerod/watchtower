@@ -1046,6 +1046,24 @@ class TestRun:
             etl.main()
         assert excinfo.value.code == 1
 
+    def test_nothing_read_keeps_the_previous_files_whole_and_exits_non_zero(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """The files a good run wrote stay whole when every source fails afterwards: none is written over, not even the cache, and nothing else lands."""
+        _install(monkeypatch, _good_answers(), data_dir)
+        assert etl.run() == 0
+        before = {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in data_dir.iterdir()}
+        assert sorted(before) == ["arena_image_latest.json", "llm_leaderboard.json", "model_leaderboard_latest.json", "model_leaderboard_modelsdev_cache.json"]
+
+        _install(monkeypatch, _good_answers(openrouter=_dead(), modelsdev=_dead(), overall=_dead(), coding=_dead(), math=_dead(), image=_dead()), data_dir)
+        with caplog.at_level(logging.INFO):
+            assert etl.run() == 1
+
+        assert {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in data_dir.iterdir()} == before  # the same files, the same bytes, not rewritten
+        assert len(_warnings(caplog)) == 6 and len(_errors(caplog)) == 1 and "Nothing was written" in _errors(caplog)[0]
+        with pytest.raises(SystemExit) as excinfo:
+            etl.main()
+        assert excinfo.value.code == 1
+        assert {path.name: path.read_bytes() for path in data_dir.iterdir()} == {name: content for name, (content, _) in before.items()}
+
     def test_main_exits_zero_when_something_was_written(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _install(monkeypatch, _good_answers(), data_dir)
         with pytest.raises(SystemExit) as excinfo:
