@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -556,7 +557,7 @@ def test_a_json_file_that_cannot_be_written_fails_the_run_and_keeps_the_previous
     real_open = open
 
     def refusing_open(file, *args, **kwargs):
-        if str(file).endswith(".json"):
+        if str(file).endswith(".json.tmp"):  # the file the module opens now: the temporary one beside the JSON file
             raise OSError("disk full")
         return real_open(file, *args, **kwargs)
 
@@ -588,3 +589,45 @@ def test_a_csv_file_that_cannot_be_written_is_still_only_logged(monkeypatch: pyt
     files = _files(root / "data")
     assert sorted(files) == sorted(f"kagi_{category}/kagi_{category}.json" for category in FEEDS)  # no CSV was written
     assert all(json.loads(files[f"kagi_{category}/kagi_{category}.json"])[0]["title"] == "One entry" for category in FEEDS)
+
+
+def test_a_json_write_that_fails_midway_keeps_the_previous_file_and_leaves_no_temporary_file(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """Written in place until now (T-381): a write that failed after its first bytes left a file no reader could open."""
+    folder = _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]))
+
+    def dump_cut_short(articles: Any, handle: Any, **kwargs: Any) -> None:
+        handle.write("[\n  {")  # the document has begun to reach the disk when it is full
+        raise OSError("disk full")
+
+    monkeypatch.setattr(etl.json, "dump", dump_cut_short)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="disk full"):
+        etl.main()
+
+    assert "Error saving Kagi business articles to JSON: disk full" in caplog.text
+    _assert_kept(folder)  # the previous file as it was, and no temporary file left beside it
+
+
+def test_the_json_file_is_written_beside_itself_and_moved_over_it(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """As the courses catalog is since PR 109: no reader sees half of a Kagi file."""
+    _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]))
+    moved: list[tuple[Path, Path]] = []
+    real_replace = os.replace
+
+    def recording_replace(source: Any, destination: Any) -> None:
+        moved.append((Path(source), Path(destination)))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(etl.os, "replace", recording_replace)
+
+    etl.main()
+
+    assert sorted((source.name, destination.name) for source, destination in moved) == sorted((f"kagi_{category}.json.tmp", f"kagi_{category}.json") for category in FEEDS)
+    assert all(source.parent == destination.parent for source, destination in moved)  # the same folder: the move is one rename
+    assert not list((root / "data").rglob("*.tmp"))  # nothing is left beside the files
+    for category in FEEDS:  # and every file says what the run read
+        (article,) = json.loads((root / "data" / f"kagi_{category}" / f"kagi_{category}.json").read_text(encoding="utf-8"))
+        assert article["title"] == "One entry"
