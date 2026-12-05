@@ -8,20 +8,25 @@ A second defect, found by the agents of that PR: the test that sends a date to t
 true for ``Tue`` and ``Thu`` too. An RSS date of those two days took that branch, failed there and stayed raw, with a warning
 per entry, while its siblings got an ISO date.
 
-No test reaches the network: the scraper ``cloudscraper.create_scraper()`` hands back is replaced. No test reads or
-writes a real ``data/``: the project root is ``tmp_path``.
+A third (T-381 (27)): the feeds were read through ``cloudscraper``, and the gaming feed, the one behind Cloudflare,
+answered 403 to it in most runs. They are read through ``requests`` now, one request each, a second apart.
+
+No test reaches the network: ``requests.get`` is replaced, and a run that went back to ``cloudscraper`` fails instead of
+asking the site. No test reads or writes a real ``data/``: the project root is ``tmp_path``.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import time
 from pathlib import Path
 
 import cloudscraper
 import pytest
 import requests
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_venturebeat as etl
 
 PUBLISHED = "2026-08-28T06:15:13-04:00"
@@ -59,35 +64,58 @@ FEEDS = list(etl.RSS_FEEDS)
 
 
 class _Response:
-    def __init__(self, content: bytes) -> None:
+    """What ``requests.get`` hands back: the feed's bytes, and a status that ``raise_for_status`` turns into the error ``requests``
+    raises (an ``HTTPError`` that carries the response, so that a reader of the status code finds it)."""
+
+    def __init__(self, content: bytes, status: int = 200) -> None:
         self.content = content
+        self.status = status
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status >= 400:
+            response = requests.Response()
+            response.status_code = self.status
+            raise requests.HTTPError(f"{self.status} Client Error for the feed", response=response)
 
 
-class _Scraper:
-    """What ``cloudscraper.create_scraper()`` hands back: ``get`` answers every address with its own entry, except those told."""
+class _Client:
+    """What the module asked: the addresses in order, and the headers and the timeout of each request."""
 
     def __init__(self, answers: dict) -> None:
         self.answers = answers
         self.asked: list[str] = []
+        self.headers: list[dict] = []
         self.timeouts: list = []
 
-    def get(self, url: str, timeout=None) -> _Response:
+    def get(self, url: str, **kwargs) -> _Response:
         self.asked.append(url)
-        self.timeouts.append(timeout)
+        self.headers.append(kwargs.get("headers"))
+        self.timeouts.append(kwargs.get("timeout"))
         answer = self.answers.get(url, ONE_ENTRY_EACH[url])
         if isinstance(answer, Exception):
             raise answer
-        return _Response(answer)
+        return answer if isinstance(answer, _Response) else _Response(answer)
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, **answers) -> _Scraper:
-    """``answers`` maps an address to feed bytes or to an error to raise."""
-    scraper = _Scraper(answers)
-    monkeypatch.setattr(cloudscraper, "create_scraper", lambda *args, **kwargs: scraper)
-    return scraper
+def _serve(monkeypatch: pytest.MonkeyPatch, **answers) -> _Client:
+    """``answers`` maps an address to feed bytes, a ``_Response`` or an error to raise."""
+    client = _Client(answers)
+    monkeypatch.setattr(etl.requests, "get", client.get)
+    return client
+
+
+@pytest.fixture(autouse=True)
+def no_cloudscraper(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The module stopped reading its feeds through ``cloudscraper``: a run that goes back to it fails here, instead of reaching the site."""
+    monkeypatch.setattr(cloudscraper, "create_scraper", lambda *args, **kwargs: pytest.fail("the feeds are read through cloudscraper again"))
+
+
+@pytest.fixture(autouse=True)
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The pauses of the run, in seconds: ``time.sleep`` is not waited here."""
+    slept: list[float] = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    return slept
 
 
 @pytest.fixture
@@ -116,35 +144,35 @@ def _saved(root: Path) -> list[dict]:
 
 
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: Path) -> None:
-    """Every feed refuses the connection: nothing was read, so the run ends with an error."""
-    scraper = _serve(monkeypatch, **{url: requests.ConnectionError("network down") for url in etl.RSS_FEEDS.values()})
+    """Every feed refuses the connection: nothing was read, so the run ends with an error. Each feed is asked once: a failure is logged and the run goes on, as before."""
+    client = _serve(monkeypatch, **{url: requests.ConnectionError("network down") for url in etl.RSS_FEEDS.values()})
     caplog.set_level(logging.ERROR, logger="VentureBeatETL")
 
     with pytest.raises(RuntimeError, match="VentureBeat ETL read nothing"):
         etl.main()
 
-    assert scraper.asked == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed once: one failure is logged and skipped, as before
+    assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
     assert caplog.text.count("Could not fetch or parse feed from") == len(FEEDS)  # said for each feed, as before
     _kept(previous)
 
 
 def test_a_feed_without_entries_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, previous: Path) -> None:
-    scraper = _serve(monkeypatch, **dict.fromkeys(etl.RSS_FEEDS.values(), NO_ENTRIES))
+    client = _serve(monkeypatch, **dict.fromkeys(etl.RSS_FEEDS.values(), NO_ENTRIES))
 
     with pytest.raises(RuntimeError, match="VentureBeat ETL read nothing"):
         etl.main()
 
-    assert scraper.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
+    assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
     _kept(previous)
 
 
 def test_a_feed_with_one_entry_is_saved_as_before(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One entry per feed: the output holds the six, each under its own feed."""
-    scraper = _serve(monkeypatch)
+    client = _serve(monkeypatch)
 
     etl.main()
 
-    assert scraper.asked == [etl.RSS_FEEDS[source] for source in FEEDS] and scraper.timeouts == [30] * len(FEEDS)
+    assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS] and client.timeouts == [etl.REQUEST_TIMEOUT] * len(FEEDS)
     saved = _saved(root)
     assert [(item["title"], item["source"], item["published"]) for item in saved] == [(f"{source} story", source, PUBLISHED) for source in FEEDS]
     first = saved[0]
@@ -158,14 +186,54 @@ def test_a_feed_with_one_entry_is_saved_as_before(root: Path, monkeypatch: pytes
 def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """Five feeds read, one down: a run that reads something is saved and ends well, as before."""
     dead = etl.RSS_FEEDS["venturebeat_security"]
-    scraper = _serve(monkeypatch, **{dead: requests.ConnectionError("network down")})
+    client = _serve(monkeypatch, **{dead: requests.ConnectionError("network down")})
     caplog.set_level(logging.ERROR, logger="VentureBeatETL")
 
     etl.main()
 
-    assert scraper.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
+    assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
     assert "Could not fetch or parse feed from venturebeat_security: network down" in caplog.text
     assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "venturebeat_security"]
+
+
+def test_the_feeds_are_read_with_requests_and_the_project_user_agent(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One request per feed, through ``requests``, with the User-Agent of the project and the timeout of the module (T-381 (27)).
+
+    ``cloudscraper`` read the six feeds until 2026-12-05 and the gaming feed, behind Cloudflare, answered 403 to it in most
+    runs. A plain request with this User-Agent got the same feed.
+    """
+    client = _serve(monkeypatch)
+
+    etl.main()
+
+    assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
+    assert client.headers == [{"User-Agent": SCRAPER_DEFAULT_USER_AGENT}] * len(FEEDS)
+
+
+def test_a_refused_feed_is_asked_once_and_the_others_are_saved(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The gaming feed answers 403: it is not asked again in the run, the line says the status, and the five others are saved.
+
+    A refusal is left alone until the next cycle: the site answers 429 to a burst of requests, so asking again at once
+    would cost the run the feeds that come next.
+    """
+    gaming = etl.RSS_FEEDS["venturebeat_gaming"]
+    client = _serve(monkeypatch, **{gaming: _Response(b"", status=403)})
+    caplog.set_level(logging.ERROR, logger="VentureBeatETL")
+
+    etl.main()
+
+    assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]  # the refused feed once, like the others
+    assert "Could not fetch or parse feed from venturebeat_gaming: 403 Client Error for the feed" in caplog.text
+    assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "venturebeat_gaming"]
+
+
+def test_a_pause_separates_two_feeds(root: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float]) -> None:
+    """The site answers 429 to a burst of requests from one address: a second between two feeds, and none after the last."""
+    _serve(monkeypatch)
+
+    etl.main()
+
+    assert pauses == [etl.FEED_PAUSE_SECONDS] * (len(FEEDS) - 1)
 
 
 TUESDAY, WEDNESDAY, THURSDAY = "Tue, 02 Dec 2026 10:00:00 +0000", "Wed, 02 Dec 2026 10:00:00 +0000", "Thu, 03 Dec 2026 10:00:00 +0000"

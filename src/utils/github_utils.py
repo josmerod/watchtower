@@ -194,7 +194,13 @@ def get_github_repo_info(
         # The limiter has said why once for the whole batch; a line per repository would say it again
         logger.debug(f"Skipped GitHub repo {owner}/{repo}: {e}")
     except requests.exceptions.HTTPError as e:
-        logger.error(f"HTTP error fetching GitHub repo {owner}/{repo}: {e}")
+        status = e.response.status_code if e.response is not None else None
+        if status == 404:
+            # A repository a paper cites that is gone is a datum of the paper, not a failed lookup: one line at WARNING,
+            # not the ERROR it was until T-381 (28), which put a healthy arXiv run among the errors of every cycle
+            logger.warning(f"GitHub repo {owner}/{repo} answers 404: gone, private or misspelt; skipped")
+        else:
+            logger.error(f"HTTP error fetching GitHub repo {owner}/{repo}: {e}")
     except requests.exceptions.RequestException as e:
         logger.error(f"Request error fetching GitHub repo {owner}/{repo}: {e}")
     except Exception as e:

@@ -28,6 +28,7 @@ Usage:
 """
 
 import json
+import re
 import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -87,15 +88,16 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "tldr", "label": "tldr.tech (Tech/AI/Data)", "path": "tldr/tldr_news.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     # Valencia local news (the News tab's Valencia local subtab and /api/v1/valencia-local, T-234). The ETL saves only when a run
     # brings entries, so the age of the file says whether it wrote. Its 38 items on 2026-12-01 (through the public API) had a
-    # median gap of 2.5 h between them and a longest one of 74 h: the newest "published_at" is stale after five days without news
-    # and critical after two weeks.
+    # median gap of 2.5 h between them and a longest one of 74 h: the newest "published" is stale after five days without news
+    # and critical after two weeks. "published" is the ETL's key, like its siblings'; until the audit of 2026-12-05 this rule
+    # named "published_at", which no record of the file carries, and it never fired.
     {
         "key": "valencia_local",
         "label": "Valencia local (20minutos CV, Metro VLC)",
         "path": "valencia_local/valencia_local_latest.json",
         "warn_hours": 26,
         "critical_hours": 168,
-        "content_date": "published_at",
+        "content_date": "published",
         "content_warn_hours": 120,
         "content_critical_hours": 336,
     },
@@ -713,6 +715,9 @@ CONTENT_CRITICAL_HOURS = 720
 
 _LEVEL_RANK = {"fresh": 0, "stale": 1, "critical": 2}
 
+# A date that names a month and no day ("2026-11"): models.dev gives one for a model whose day it does not know.
+_YEAR_MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
 
 def _level(age_hours: float, warn_hours: float, critical_hours: float) -> str:
     """Fresh, stale or critical for an age and its two thresholds."""
@@ -724,10 +729,22 @@ def _level(age_hours: float, warn_hours: float, critical_hours: float) -> str:
 
 
 def _date_epoch(value: Any) -> float | None:
-    """Epoch of a date in ISO-8601 or RFC-2822 form; a date without a zone is taken as UTC."""
+    """Epoch of a date in ISO-8601 or RFC-2822 form; a date without a zone is taken as UTC.
+
+    A date that names a month and no day (``2026-11``) is the instant the month
+    began, as one that names a day is its midnight: the oldest the item can be,
+    so that an alarm comes early and never late. A year alone is not read: its
+    first instant can be a year away from the day.
+    """
     if not isinstance(value, str) or not value.strip():
         return None
     text = value.strip()
+    month = _YEAR_MONTH.match(text)
+    if month:
+        try:
+            return datetime(int(text[:4]), int(month.group(1)), 1, tzinfo=UTC).timestamp()
+        except ValueError:  # "0000-01": there is no year zero
+            return None
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
@@ -745,7 +762,9 @@ def newest_item_epoch(path: Path, field: str) -> float | None:
 
     The file holds a list of records, or an object with one list among its
     values. Returns ``None`` when the file cannot be read, holds no item or no
-    date is understood.
+    date is understood. An item saved without a date ("" or null: its ETL
+    leaves it to ``fetched_at``) dates nothing: ``fetched_at`` is the clock of
+    the run, not of a publication, and is never taken for a date here.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

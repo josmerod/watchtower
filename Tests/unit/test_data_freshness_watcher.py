@@ -903,7 +903,7 @@ def test_the_benchmark_categories_are_judged_by_their_age(tmp_path):
         assert (record["status"], record["age_hours"]) == (expected, float(age))
 
 
-def test_the_research_and_listing_sources_are_watched_on_their_measured_gaps(tmp_path):
+def test_the_research_and_listing_sources_are_watched_on_their_measured_gaps(tmp_path, monkeypatch):
     """T-234: the five sources of /api/v1/expanded, Replicate's explore page and Valencia local news, measured on 2026-12-01. GitHub Trending,
     the package registries and Replicate rewrite their file on every run, and the dates in their items are a repository's creation or the
     ETL's own fetch: the file's age alone. Stack Exchange dates its questions by their last activity, on a day's rule. OpenAlex keeps its
@@ -916,7 +916,7 @@ def test_the_research_and_listing_sources_are_watched_on_their_measured_gaps(tmp
         "package_registry": ("package_registry/output/packages_latest.json", 26, 168, None),
         "kaggle": ("kaggle/output/kaggle_latest.json", 26, 168, None),
         "replicate": ("ai_platforms/replicate_explore_latest.json", 26, 168, None),
-        "valencia_local": ("valencia_local/valencia_local_latest.json", 26, 168, "published_at"),
+        "valencia_local": ("valencia_local/valencia_local_latest.json", 26, 168, "published"),
     }
     for key, (path, warn, critical, field) in expected.items():
         entry = entries[key]
@@ -935,9 +935,11 @@ def test_the_research_and_listing_sources_are_watched_on_their_measured_gaps(tmp
         _touch(tmp_path / entries["openalex"]["path"], age, now=NOW)
         assert assess_freshness([entries["openalex"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == expected_status
 
-    # Valencia local: the newest item four days old is on time, five days is stale, two weeks critical; the file itself a month old, critical.
+    # Valencia local: the newest item four days old is on time, five days is stale, two weeks critical; the file itself 30 h old, stale (a day missed).
+    # Until the audit of 2026-12-05 this fixture wrote "published_at", the key the rule named and the ETL never writes, so it proved nothing.
+    # The file is the ETL's own output now (``_valencia_local_file``, in the last section of this file).
     for newest, expected_status in ((4 * 24, "fresh"), (5 * 24 + 1, "stale"), (14 * 24 + 1, "critical")):
-        _write_items(tmp_path / entries["valencia_local"]["path"], [_ago(newest)], age_hours=1, field="published_at")
+        _valencia_local_file(monkeypatch, tmp_path / entries["valencia_local"]["path"], [newest])
         assert assess_freshness([entries["valencia_local"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == expected_status
     _touch(tmp_path / entries["valencia_local"]["path"], 30, now=NOW)
     assert assess_freshness([entries["valencia_local"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == "stale"
@@ -1190,3 +1192,119 @@ def test_the_other_seven_are_watched_by_the_age_of_their_file_alone(tmp_path, ke
         _touch(tmp_path / path, age, now=NOW)
         seen = _status_of(entry, tmp_path)
         assert (seen["status"], seen["age_hours"]) == (expected, float(age)) and "content_age_hours" not in seen
+
+
+# --- The content date names the key the ETL writes (the audit of the 140 entries of SOURCE_FILES, 2026-12-05) ---
+# A rule that names a key no record carries never fires, and nothing in the suite said so: the fixtures were written by hand,
+# after the rule and not after the file. The files of this section come out of the ETLs' own code.
+
+
+def _valencia_local_file(monkeypatch: pytest.MonkeyPatch, path: Path, ages: list[int | None], file_age_hours: float = 1) -> list[dict]:
+    """Write ``path`` as the Valencia local ETL writes it, from feeds whose items carry the given dates; returns the records.
+
+    ``ages`` are hours before NOW, one item each, spread over the ETL's two feeds; ``None`` is an item whose feed gives no date.
+    The records come from the ETL's own ``fetch_feeds`` over two faked feeds, so the file holds the keys and the date form it
+    writes. Only ``fetched_at`` is set by hand: the ETL stamps the clock of the run, which here was ``file_age_hours`` ago.
+    """
+    from src.etl.news import news_get_valencia_local as etl
+
+    def item(age: int | None) -> str:
+        date = "" if age is None else f"<pubDate>{_ago(age, 'rfc')}</pubDate>"
+        return f"<item><title>item {age}</title><link>https://example.invalid/{age}</link>{date}<description>text</description></item>"
+
+    first, second = list(etl.FEEDS)
+    bodies = {
+        etl.FEEDS[first]: "".join(item(age) for age in ages[::2]),
+        etl.FEEDS[second]: "".join(item(age) for age in ages[1::2]),
+    }
+
+    class _Response:
+        def __init__(self, body: str):
+            self.content = f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>feed</title>{body}</channel></rss>'.encode("utf-8")
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_get(url: str, headers=None, timeout=None) -> _Response:
+        assert url in bodies, "the ETL asked for a feed this fixture does not serve: no request leaves the test"
+        return _Response(bodies[url])
+
+    monkeypatch.setattr(etl.requests, "get", fake_get)
+    records = etl.fetch_feeds()
+    for record in records:
+        record["fetched_at"] = _ago(file_age_hours)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    stamp = NOW - file_age_hours * 3600
+    os.utime(path, (stamp, stamp))
+    return records
+
+
+def test_valencia_local_is_dated_by_the_published_its_etl_writes(tmp_path, monkeypatch):
+    """Until the audit of 2026-12-05 the rule named "published_at" and the ETL writes "published": no record carried the key, so
+    the rule that should say when Valencia's news stopped never fired, and the file was judged by its age alone."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["valencia_local"]
+    records = _valencia_local_file(monkeypatch, tmp_path / entry["path"], [8 * 24, 6 * 24])
+
+    assert [record["published"] for record in records] == [_ago(8 * 24), _ago(6 * 24)]  # ISO 8601, as the ETL writes it
+    assert {"published", "fetched_at"} <= set(records[0]) and "published_at" not in records[0]
+    assert entry["content_date"] in records[0], f"the rule names {entry['content_date']!r}: no record of the ETL carries it"
+
+    seen = _status_of(entry, tmp_path)
+    assert (seen["status"], seen["age_hours"], seen["content_age_hours"]) == ("stale", 144.0, 144.0)  # six days without news, on a file an hour old
+
+
+def test_an_entry_of_valencia_local_without_a_date_is_not_dated_by_the_run(tmp_path, monkeypatch):
+    """The ETL saves "" as the date of an item whose feed gives none, and leaves it to ``fetched_at``, by which the other readers
+    sort and show such an entry. The watcher takes the newest of the dates, and ``fetched_at`` is the clock of the run, not of a
+    publication: taken for a date, one undated item would read as news of the hour for as long as the ETL keeps saving it, and
+    the rule would never fire again. An undated item dates nothing: the dated ones decide, and without any, the file."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["valencia_local"]
+    path = tmp_path / entry["path"]
+
+    records = _valencia_local_file(monkeypatch, path, [None, 6 * 24])
+    assert [record["published"] for record in records] == ["", _ago(6 * 24)] and {record["fetched_at"] for record in records} == {_ago(1)}
+    seen = _status_of(entry, tmp_path)
+    assert (seen["status"], seen["age_hours"], seen["content_age_hours"]) == ("stale", 144.0, 144.0)  # not fresh by the undated item, fetched an hour ago
+
+    _valencia_local_file(monkeypatch, path, [None])  # nothing dated in the file: the age of the file decides
+    seen = _status_of(entry, tmp_path)
+    assert (seen["status"], seen["age_hours"]) == ("fresh", 1.0) and "content_age_hours" not in seen
+    _valencia_local_file(monkeypatch, path, [None], file_age_hours=30)
+    seen = _status_of(entry, tmp_path)
+    assert (seen["status"], seen["age_hours"]) == ("stale", 30.0) and "content_age_hours" not in seen
+
+
+def test_a_date_the_source_gives_without_its_day_is_read_as_the_first_of_its_month(tmp_path):
+    """models.dev dates a model "YYYY-MM-DD", or "YYYY-MM" when it knows no day, and the leaderboard ETL keeps what it is given
+    (``clean_release_date``); the publication date of the two Arena boards validates against the same pattern. Until the audit
+    of 2026-12-05 the watcher read the day and not the month: such a row dated nothing, and the rule fell to an older row or
+    to the age of the file. A month is read as the instant it began, as a day is read as its midnight."""
+    from src.etl.benchmarks.model_leaderboard_etl import clean_release_date
+    from src.models.benchmarks import ArenaImageEntryModel, ArenaTextEntryModel
+
+    month = clean_release_date("2027-01")
+    assert month == "2027-01"  # what the ETL writes when models.dev gives no day
+    assert ArenaTextEntryModel(model="A", leaderboard_publish_date=month).leaderboard_publish_date == month  # and what its models let into the Arena files
+    assert ArenaImageEntryModel(model_name="A", rating=1.0, votes=1, rank=1, leaderboard_publish_date=month).leaderboard_publish_date == month
+
+    now = datetime(2027, 1, 11, 12, tzinfo=timezone.utc).timestamp()  # the month began ten days and a half ago
+
+    def seen(key: str, dates: list[str]) -> tuple:
+        """(status, age that decided, age of the newest dated row) of the entry's file, written an hour before ``now``."""
+        entry = {entry["key"]: entry for entry in SOURCE_FILES}[key]
+        _write_board(tmp_path / entry["path"], dates, age_hours=1, field=entry["content_date"])
+        os.utime(tmp_path / entry["path"], (now - 3600, now - 3600))
+        record = assess_freshness([entry], data_dir=tmp_path, now=now)["sources"][0]
+        return (record["status"], record["age_hours"], record.get("content_age_hours"))
+
+    # A model of this month beside one of the first of December: on the December model alone the rule said critical.
+    assert seen("model_leaderboard", ["2026-12-01", month]) == ("fresh", 1.0, 252.0)
+    assert seen("model_leaderboard", ["2026-11", "2026-12"]) == ("critical", 996.0, 996.0)  # nothing but month-precision rows: the newest began on the first of December
+    assert seen("llm_leaderboard", [month]) == ("stale", 252.0, 252.0)  # ten days and a half without a new board: ten days is the line
+    assert seen("arena_image", [month]) == ("stale", 252.0, 252.0)
+
+    assert _date_epoch(month) == datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp() == _date_epoch("2027-01-01")  # a month is its first day, as a day is its midnight
+    assert _date_epoch("2026-12") == datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+    for unread in ("2027", "2027-1", "2027-00", "2027-13", "0000-01"):  # a year alone, a month of one digit, no such month, no year zero: none raises
+        assert _date_epoch(unread) is None, unread
