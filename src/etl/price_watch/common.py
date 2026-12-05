@@ -3,7 +3,8 @@
 The adapters read pages that their sites serve to any anonymous visitor, one request per address and run, with a
 User-Agent that names the tool. ``fetch`` does not retry: when a site refuses (403, 429, any other error status)
 the reading is reported and the data of the previous run stays where the tab reads it — the rule of the game
-trackers (``src/etl/games/games_tracker_common.py``), kept here on purpose so the two domains stay apart.
+trackers (``src/etl/games/games_tracker_common.py``), kept here on purpose so the two domains stay apart. The
+refusal carries its status: the ETL asks no more of a platform that answered 403 or 429 during the run.
 
 Everything is read and written under ``data/price_watch/`` of the project root. The user's list,
 ``products.json``, is read by the ETL and never written by it.
@@ -46,9 +47,15 @@ PAUSE_SECONDS = 1.0  # between two requests
 class SourceError(Exception):
     """A page could not be read: there was no answer."""
 
+    status: int | None = None  # the HTTP status when the site answered with an error one; None when nobody answered
+
 
 class SourceRefused(SourceError):
     """The site answered with an error status. Asking again is not an option: the reading is reported."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 # --- Paths ---
@@ -125,8 +132,8 @@ def fetch(url: str, pause: float = PAUSE_SECONDS) -> str:
     """GET *url* once and return the body as UTF-8 text. Nothing here retries.
 
     Raises:
-        SourceRefused: The status is an error (403 and 429 included).
-        SourceError: There was no answer (connection error, timeout).
+        SourceRefused: The status is an error (403 and 429 included); the exception carries it as ``status``.
+        SourceError: There was no answer (connection error, timeout); ``status`` is None.
     """
     time.sleep(pause)
     try:
@@ -134,7 +141,7 @@ def fetch(url: str, pause: float = PAUSE_SECONDS) -> str:
     except requests.RequestException as exc:
         raise SourceError(f"{url}: no answer ({type(exc).__name__})") from exc
     if response.status_code >= 400:
-        raise SourceRefused(f"{url}: HTTP {response.status_code}")
+        raise SourceRefused(f"{url}: HTTP {response.status_code}", status=response.status_code)
     return response.content.decode("utf-8", errors="replace")
 
 

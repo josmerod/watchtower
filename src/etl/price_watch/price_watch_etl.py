@@ -11,8 +11,11 @@ on every cycle, the others once a UTC day (``state.py``) — and writes:
   previous price, the lowest ever and whether it is under the target;
 * ``etl_state.json`` — when every product and platform was last read.
 
-A platform that refuses (403, 429) is not asked again in the run: its previous row stays in the snapshot, the
-reading is reported and the run exits 1 — the orchestrator logs it — while the other platforms are read as usual.
+A platform that answers 403 or 429 is not asked again in the run: the readings still due on it are not made, their
+previous rows stay in the snapshot and the platform is asked again the next UTC day, not next cycle. Any other
+refusal (a 404 of one address, a 5xx, no answer) is one reading, and the rest of the platform is read as usual.
+Every reading refused or not made is reported, the summary line of the run counts both, and the run exits 1 — the
+orchestrator logs it.
 Products under their target get one alert rule each in ``data/alerts/rules.json`` (``rules_store.sync_price_rules``),
 which the Notifications tab shows; the rule is resolved when the price goes back above.
 
@@ -39,6 +42,7 @@ from src.models.price_watch import PriceRow, WatchProduct
 Fetcher = Callable[..., str]
 fetch: Fetcher = common.fetch  # module-level so a test swaps it
 PRODUCTS_FILE = "data/price_watch/products.json"
+REFUSAL_STATUSES = frozenset({403, 429})  # what a platform answers when it does not want to be asked again: blocked, too many requests
 
 
 class ProductsError(ValueError):
@@ -78,8 +82,9 @@ class CycleResult:
     asked: int = 0  # requests made
     answered: int = 0  # pages read
     refused: list[str] = field(default_factory=list)  # "<product id>/<platform>" of every refused reading
+    skipped: list[str] = field(default_factory=list)  # the readings not asked: their platform had answered 403 or 429 earlier in the run
     written: bool = False  # whether the snapshot was written
-    failed: bool = False  # whether anything asked was refused
+    failed: bool = False  # whether a reading was refused or not asked because its platform refused
     alert_counts: dict[str, int] = field(default_factory=dict)
 
 
@@ -162,6 +167,7 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
     result = CycleResult()
     checks = state.read_state(data_dir / common.STATE_FILE_NAME)
     carried = previous_rows(data_dir)
+    refusing: set[str] = set()  # the platforms that answered 403 or 429 in this run
 
     for product in products:
         readings_file = history_file(data_dir, product.id)
@@ -177,23 +183,33 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
                 if last:
                     result.rows.append(last)
                 continue
-            result.asked += 1
-            try:
-                page = fetcher(adapter.url_for(lookup))
-            except SourceError as exc:
-                result.refused.append(key)
-                logger.warning(f"{product.name} on {adapter.label} ({key}) was not read: {exc}; the previous data stays")
+            page: str | None
+            if platform in refusing:
+                page = None
+                result.skipped.append(key)
+                logger.warning(f"{product.name} on {adapter.label} ({key}) was not asked: {adapter.label} had refused earlier in this run; the previous data stays")
+            else:
+                result.asked += 1
+                try:
+                    page = fetcher(adapter.url_for(lookup))
+                except SourceError as exc:
+                    page = None
+                    result.refused.append(key)
+                    logger.warning(f"{product.name} on {adapter.label} ({key}) was not read: {exc}; the previous data stays")
+                    if exc.status in REFUSAL_STATUSES:
+                        refusing.add(platform)
+            if page is None:  # a reading not made: the previous row stays and the platform is asked again tomorrow, not next cycle
                 if last:
                     result.rows.append(last)
                 if platform not in state.EVERY_CYCLE:
-                    checks = state.record(checks, product.id, platform, now)  # asked again tomorrow, not next cycle
+                    checks = state.record(checks, product.id, platform, now)
                 continue
             result.answered += 1
             result.rows.append(read_product(product, platform, adapter, page, lookup, readings_file, readings, now))
             readings = history.read_history(readings_file)
             checks = state.record(checks, product.id, platform, now)
 
-    result.failed = bool(result.refused)
+    result.failed = bool(result.refused or result.skipped)
     if result.answered:
         common.write_json(data_dir / common.SNAPSHOT_FILE_NAME, {"generated_at": common.utc_now_iso(now), "products": len(products), "rows": result.rows})
         result.written = True
@@ -222,8 +238,11 @@ def main() -> int:
     logger.info(f"Price watch ETL: {len(products)} products on {platforms} platforms")
     result = run_cycle(products, now=datetime.now(UTC), fetcher=fetch, data_dir=common.data_dir(), rules_file=common.rules_path())
     if result.failed:
-        kept = "the snapshot keeps the rows of the others" if result.written else "nothing was written"
-        logger.error(f"Price watch ETL: {len(result.refused)} of {result.asked} readings refused ({', '.join(result.refused)}); {kept}")
+        parts = [f"Price watch ETL: {len(result.refused)} of {result.asked} readings refused ({', '.join(result.refused)})"]
+        if result.skipped:
+            parts.append(f"{len(result.skipped)} more not asked, their platform having refused earlier in the run ({', '.join(result.skipped)})")
+        parts.append("the snapshot keeps the rows of the others" if result.written else "nothing was written")
+        logger.error("; ".join(parts))
         return 1
     logger.info(f"Price watch ETL: asked {result.asked}, answered {result.answered}, {len(result.rows)} rows written" if result.written else "Price watch ETL: nothing was due")
     if result.alert_counts:

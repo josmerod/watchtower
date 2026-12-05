@@ -50,10 +50,11 @@ class Fetcher:
     A page of ``pages`` is the name of a fixture or the HTML itself (a page built for one assertion).
     """
 
-    def __init__(self, refused: set[str] | None = None, pages: dict[str, str] | None = None) -> None:
+    def __init__(self, refused: set[str] | None = None, pages: dict[str, str] | None = None, status: int = 403) -> None:
         self.calls: list[str] = []
         self.refused = refused or set()
         self.pages = {**PAGES, **(pages or {})}
+        self.status = status  # the status every refused address answers
 
     def reset(self) -> None:
         self.calls.clear()
@@ -61,7 +62,9 @@ class Fetcher:
     def __call__(self, url: str, pause: float = 0) -> str:
         self.calls.append(url)
         if url in self.refused:
-            raise common.SourceRefused(f"{url}: HTTP 403")
+            refusal = common.SourceRefused(f"{url}: HTTP {self.status}")
+            refusal.status = self.status  # set here, not in the constructor: the double works before and after the status was part of it
+            raise refusal
         page = self.pages.get(url, "price_watch_camel_home.html")
         return page if page.lstrip().startswith("<") else fixture(page)
 
@@ -235,6 +238,22 @@ def test_fetch_raises_source_error_when_nobody_answers(monkeypatch: pytest.Monke
     monkeypatch.setattr(requests, "get", get)
     with pytest.raises(common.SourceError, match="no answer"):
         common.fetch("https://example.test/x", pause=0)
+
+
+def test_a_refusal_carries_its_status_and_a_silence_carries_none(monkeypatch: pytest.MonkeyPatch):
+    """The run decides by the status whether a platform refused (403, 429) or one address is gone: the exception says which it was."""
+    monkeypatch.setattr(requests, "get", lambda url, headers=None, timeout=None: Answer(429))
+    with pytest.raises(common.SourceRefused) as refused:
+        common.fetch("https://example.test/x", pause=0)
+    assert (refused.value.status, str(refused.value)) == (429, "https://example.test/x: HTTP 429")
+
+    def get(url, headers=None, timeout=None):
+        raise requests.ConnectionError("no route")
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(common.SourceError) as silent:
+        common.fetch("https://example.test/x", pause=0)
+    assert silent.value.status is None and not isinstance(silent.value, common.SourceRefused)
 
 
 # --- The once-a-day state ---
@@ -451,6 +470,94 @@ def test_a_refusal_keeps_the_previous_row_of_that_platform_and_fails_the_run(roo
     assert snapshot(root)["rows"] == second.rows
     assert state.read_state(data / "etl_state.json")["mx-keys-s/amazon"] == TOMORROW.isoformat()  # asked again tomorrow, not next cycle
     assert any("mx-keys-s/amazon" in r.getMessage() and "HTTP 403" in r.getMessage() for r in caplog.records)
+
+
+# --- A platform that refuses is not asked again in the run ---
+
+
+def on_amazon(number: int) -> dict:
+    """An invented product watched on Amazon alone, at an invented ASIN that camel answers with its Spanish product page."""
+    return {"id": f"invent-{number:02d}", "name": f"Invented {number:02d}", "target_price": 40.0, "currency": "EUR", "platforms": {"amazon": f"B0INVENT{number:02d}"}}
+
+
+def camel_url(number: int) -> str:
+    return f"https://es.camelcamelcamel.com/product/B0INVENT{number:02d}"
+
+
+THREE_ON_AMAZON = [*(on_amazon(number) for number in (1, 2, 3)), LIST[1]]
+CAMEL_PAGES = {camel_url(number): "price_watch_camel_product_es.html" for number in (1, 2, 3)}
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_after_a_403_or_a_429_on_a_platform_its_other_readings_of_the_run_are_not_made(root: Path, status: int) -> None:
+    """What the module promises: three invented products share Amazon, the first reading is refused with 403 or 429 and the other two are
+    not asked — their previous rows stay in the snapshot and the platform is asked again tomorrow, not next cycle — while ShopMania is read."""
+    data = root / "data" / "price_watch"
+    first = etl.run_cycle(products(THREE_ON_AMAZON), now=NOW, fetcher=Fetcher(pages=CAMEL_PAGES), data_dir=data)
+    refusing = Fetcher({camel_url(1)}, pages=CAMEL_PAGES, status=status)
+
+    second = etl.run_cycle(products(THREE_ON_AMAZON), now=TOMORROW, fetcher=refusing, data_dir=data)
+
+    assert refusing.calls == [camel_url(1), SHOPMANIA]  # one request to the platform that refused, not three
+    assert (second.asked, second.answered, second.refused, second.skipped, second.written, second.failed) == (2, 1, ["invent-01/amazon"], ["invent-02/amazon", "invent-03/amazon"], True, True)
+    for number in (1, 2, 3):
+        assert row_of(second.rows, f"invent-{number:02d}", "amazon") == row_of(first.rows, f"invent-{number:02d}", "amazon")  # the previous row stays
+    assert snapshot(root)["rows"] == second.rows
+    assert row_of(second.rows, "m705", "shopmania")["checked_at"] == TOMORROW.isoformat()  # the other platform was read as usual
+    assert [state.read_state(data / "etl_state.json")[f"invent-{number:02d}/amazon"] for number in (1, 2, 3)] == [TOMORROW.isoformat()] * 3
+    assert [line["date"] for line in history_lines(data, "invent-02")] == [DAY]  # nothing was read: nothing was appended
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_any_other_status_is_one_address_and_the_rest_of_the_platform_is_read(root: Path, status: int) -> None:
+    """A 404 is one address the site does not serve and a 5xx may be one page: neither says the platform refuses, so the other readings are
+    made as usual, and the refused one still fails the run."""
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(THREE_ON_AMAZON), now=NOW, fetcher=Fetcher(pages=CAMEL_PAGES), data_dir=data)
+    refusing = Fetcher({camel_url(1)}, pages=CAMEL_PAGES, status=status)
+
+    second = etl.run_cycle(products(THREE_ON_AMAZON), now=TOMORROW, fetcher=refusing, data_dir=data)
+
+    assert refusing.calls == [camel_url(1), camel_url(2), camel_url(3), SHOPMANIA]
+    assert (second.asked, second.answered, second.refused, second.skipped, second.failed) == (4, 3, ["invent-01/amazon"], [], True)
+    assert row_of(second.rows, "invent-02", "amazon")["checked_at"] == TOMORROW.isoformat()
+
+
+def test_a_reading_not_made_on_chollometro_is_asked_again_next_cycle(root: Path) -> None:
+    """Chollometro is read on every cycle and takes no stamp: a reading not made is back next cycle, as a refused one is."""
+    keyboard = {"id": "invent-k", "name": "Invented Keyboard", "target_price": 50.0, "currency": "EUR", "platforms": {"chollometro": "invented keyboard"}}
+    search = "https://www.chollometro.com/search?q=invented+keyboard"
+    data = root / "data" / "price_watch"
+    pages = {search: "price_watch_chollometro_search.html"}
+    etl.run_cycle(products([LIST[0], keyboard]), now=NOW, fetcher=Fetcher(pages=pages), data_dir=data)
+
+    limiting = Fetcher({CHOLLOMETRO}, status=429)
+    second = etl.run_cycle(products([LIST[0], keyboard]), now=LATER, fetcher=limiting, data_dir=data)
+
+    assert limiting.calls == [CHOLLOMETRO]
+    assert (second.asked, second.answered, second.refused, second.skipped, second.written, second.failed) == (1, 0, ["mx-keys-s/chollometro"], ["invent-k/chollometro"], False, True)
+    assert state.read_state(data / "etl_state.json")["invent-k/chollometro"] == NOW.isoformat()  # no new stamp: the reading was not made
+
+    back = Fetcher(pages=pages)
+    third = etl.run_cycle(products([LIST[0], keyboard]), now=LATER + timedelta(hours=1), fetcher=back, data_dir=data)
+
+    assert back.calls == [CHOLLOMETRO, search]
+    assert (third.answered, third.skipped, third.failed) == (2, [], False)
+
+
+def test_the_summary_of_the_run_counts_the_readings_that_were_not_made(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The line the orchestrator keeps: the readings refused, then those not asked because their platform had refused."""
+    write_list(root, [on_amazon(1), on_amazon(2), LIST[1]])
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    state.write_state(root / "data" / "price_watch" / "etl_state.json", {"invent-01/amazon": yesterday, "invent-02/amazon": yesterday, "m705/shopmania": yesterday})  # everything is due
+    monkeypatch.setattr(etl, "fetch", Fetcher({camel_url(1)}, pages=CAMEL_PAGES, status=429))
+
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "Price watch ETL: 1 of 2 readings refused (invent-01/amazon); 1 more not asked, their platform having refused earlier in the run (invent-02/amazon); the snapshot keeps the rows of the others"
+    ]
 
 
 def test_when_everything_that_was_asked_is_refused_nothing_is_written(root: Path, fetch: Fetcher, rules: Path) -> None:
