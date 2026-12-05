@@ -5,6 +5,10 @@ summary inside the seven-day window were read again each time (832 events in pro
 load is kept now and repeated only when one of those files changes (path, size and mtime), as the repositories do; the
 former five-minute TTL stays as the upper bound.
 
+The run history counts each run once. ``BaseETL`` leaves every run twice, as ``run_summary_<timestamp>.json`` and
+again, with the same content, as ``run_summary_latest.json``, and the newest run of every source counted twice: in
+``runs_7d``, in the success rate, in the errors and in the mean duration.
+
 Fixtures only: a temporary data root built here, stamped with the current time. Nothing under ``data/`` is read or
 written, and the files the loader opens are counted by patching ``open`` in the tab's module alone.
 """
@@ -87,6 +91,11 @@ def root(tmp_path, monkeypatch) -> Root:
 
 def _names(manager) -> list[str]:
     return sorted(metric["name"] for metric in manager.metrics_data)
+
+
+def _runs(manager, name: str) -> list[dict]:
+    """The events of one source in the history, oldest first."""
+    return [event for event in manager.get_time_series_data(days=7) if event["name"] == name]
 
 
 class TestWhatIsRead:
@@ -185,6 +194,52 @@ class TestWhatIsRead:
         manager.load_data()
 
         assert _names(manager) == []  # the stamp names the files: another root is another stamp
+
+
+class TestRunHistory:
+    """One event per run: BaseETL leaves every run twice, as run_summary_<timestamp>.json and again as run_summary_latest.json."""
+
+    def test_a_run_left_twice_counts_once(self, root):
+        newest = json.loads((root.alpha / "run_summary_2.json").read_text(encoding="utf-8"))
+        _write(root.alpha / "run_summary_latest.json", newest)  # the same run, as BaseETL.run() writes it right after the timestamped one
+        manager = tab.MetricsManager()
+
+        manager.load_data()
+
+        assert len(_runs(manager, "alpha")) == 2  # not 3: its newest run once
+
+    def test_a_lone_latest_summary_still_counts_once(self, root):
+        _write(root.path / "delta" / "output" / "run_summary_latest.json", _record("delta", _iso(_now() - timedelta(hours=3))))  # no timestamped file beside it
+        manager = tab.MetricsManager()
+
+        manager.load_data()
+
+        assert len(_runs(manager, "delta")) == 1
+
+    def test_the_latest_summary_counts_though_its_timestamped_file_is_gone(self, root):
+        output = root.path / "delta" / "output"
+        _write(output / "run_summary_1.json", _record("delta", _iso(_now() - timedelta(hours=30))))
+        _write(output / "run_summary_latest.json", _record("delta", _iso(_now() - timedelta(hours=6)), success=False))  # a later run, known by this file alone
+        manager = tab.MetricsManager()
+
+        manager.load_data()
+
+        assert len(_runs(manager, "delta")) == 2  # a run is told by its name and time, never by the name of its file
+
+    def test_the_table_counts_each_run_once(self, root):
+        output = root.path / "delta" / "output"
+        for hours in (50, 26):
+            _write(output / f"run_summary_{hours}.json", _record("delta", _iso(_now() - timedelta(hours=hours)), duration=2.0))  # two runs with records
+        empty = {**_record("delta", _iso(_now() - timedelta(hours=2)), success=False, errors=1, loaded=0, duration=8.0), "status": "empty"}
+        _write(output / "run_summary_2.json", empty)
+        _write(output / "run_summary_latest.json", empty)
+        root.write_runs({"delta": empty})
+        manager = tab.MetricsManager()
+
+        manager.load_data()
+
+        metric = manager.get_source_by_name("delta")
+        assert (metric["success_rate"], metric["runs_7d"], metric["error_count"], metric["avg_duration"]) == (66.7, 3, 1, 4.0)
 
 
 class TestBounds:

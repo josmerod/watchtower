@@ -324,10 +324,17 @@ class MetricsManager:
         return metrics_data, history
 
     def _load_recent_history(self, summaries: tuple[tuple[str, int, int], ...], now: datetime) -> list[dict]:
-        """Collect run events from the summaries whose mtime falls within the recent window."""
+        """Collect run events from the summaries whose mtime falls within the recent window, one per run.
+
+        ``BaseETL`` leaves each run twice, as ``run_summary_<timestamp>.json`` and again, with the same content, as
+        ``run_summary_latest.json``. Two summaries are the same run when they carry the same name and the same end
+        time (start time when there is none), and a run is told by that, never by the name of its file: one known
+        by ``run_summary_latest.json`` alone still counts.
+        """
         cutoff = now - timedelta(days=self.RECENT_WINDOW_DAYS)
         events: list[dict] = []
         files_read = 0
+        seen: set[tuple] = set()  # (name, time) of the runs counted so far
         for path, mtime_ns, _size in summaries:
             if datetime.fromtimestamp(mtime_ns / 1_000_000_000, tz=UTC) < cutoff:
                 continue
@@ -344,9 +351,13 @@ class MetricsManager:
                     ts = self._parse_datetime(rec.get("end_time") or rec.get("start_time"))
                     if ts is None:
                         continue
+                    name = rec.get("etl_name", rec.get("name", "Unknown ETL"))
+                    if (name, ts) in seen:  # the run_summary_latest.json twin of a summary read already
+                        continue
+                    seen.add((name, ts))
                     events.append(
                         {
-                            "name": rec.get("etl_name", rec.get("name", "Unknown ETL")),
+                            "name": name,
                             "timestamp": ts,
                             "duration": rec.get("duration_seconds", 0.0),
                             "success": bool(rec.get("success", rec.get("status") == "success")),
