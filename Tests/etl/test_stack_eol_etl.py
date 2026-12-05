@@ -11,8 +11,10 @@ representative subset) — no live network access. Day math freezes "today" at
 
 The end of a run is pinned through ``main()`` in ``TestTheEndOfTheRun``, with no network and a stand-in for the
 alert-rule sync: not one tracked product answering with a cycle ends the run with a ``RuntimeError`` and touches
-no data file, nor the alert rules (it used to exit 0); a partial run ends as it always did. The only file a failed
-run leaves is its own run summary, saying that it failed, as every ETL leaves one.
+no data file, nor the alert rules (it used to exit 0); a partial run ends as it always did. An alert store that
+cannot be read or written ends the run the same way, before anything is saved (T-386: it used to log a warning and
+end with exit 0). The only file a failed run leaves is its own run summary, saying that it failed, as every ETL
+leaves one.
 
 The run summary is read by the Metrics tab under ``data/<component>/output/`` only. This ETL used to write it
 beside its data files, where nothing read it, so it was never in the history of the tab. It now writes it there
@@ -840,6 +842,34 @@ class TestTheEndOfTheRun:
         left = sorted(rule["id"] for rule in rules_store.load_rules(rules_file))
         assert left == sorted(f"stack_eol_{product}" for product in self.FETCHABLE[1:])  # debian's is resolved: it answered
 
+    # --- The alert store is half of what the run owes (T-386): the real sync over a store under the tmp root ---
+
+    CORRUPT_STORE = "{not json"
+    UNREADABLE = "The alert-rule store does not hold a list of rules (JSONDecodeError)"
+
+    def test_a_corrupt_alert_store_fails_the_run_and_is_left_as_it_is(self, tmp_path, last_good, monkeypatch, caplog):
+        """Every product answers and the store is not a list of rules: the run ends with that error before anything is saved, and the file stays as it was."""
+        _synced, _pauses = last_good
+        rules_file = tmp_path / "data" / "alerts" / "rules.json"
+        rules_file.parent.mkdir(parents=True)
+        rules_file.write_text(self.CORRUPT_STORE, encoding="utf-8")
+        before = _tree(tmp_path)
+        monkeypatch.setattr(rules_store, "sync_stack_eol_rules", _REAL_SYNC)  # the real sync, over the default file under the tmp root
+        _serve(monkeypatch, {product: _response(document) for product, document in self.ANSWERING.items()}, AssertionError("every tracked product has its document"))
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(rules_store.RulesStoreCorrupt) as failed:
+            etl.main()
+
+        assert str(failed.value) == self.UNREADABLE
+        assert rules_file.read_text(encoding="utf-8") == self.CORRUPT_STORE
+        summary = _failed_run_summary(tmp_path, before)  # no data file written: the only new files are the run's own summary, saying that it failed
+        assert (summary["success"], summary["status"], summary["records_loaded"]) == (False, "failed", 0)
+        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RulesStoreCorrupt", self.UNREADABLE)]
+        assert "the alert rules were not synced (RulesStoreCorrupt)" in caplog.text
+        assert str(tmp_path) not in caplog.text and self.CORRUPT_STORE not in caplog.text  # the type alone: no path, no text of the store
+        records, history = _metrics(tmp_path)
+        assert [(event["name"], event["success"]) for event in history] == [("stack_eol", False)]  # once, counted as failed
+
     # --- The same as a process: the exit code the orchestrator reads ---
 
     @pytest.mark.parametrize("status", [403, 404])
@@ -874,3 +904,21 @@ class TestTheEndOfTheRun:
         summary = _summary(tmp_path)
         assert (summary["success"], summary["status"], summary["error_count"]) == (True, "ok", 1)
         assert [(detail["type"], detail.get("context")) for detail in summary["errors_detail"]] == [("HTTPError", {"product": "python"})]
+
+    def test_a_run_as_a_process_that_meets_a_corrupt_alert_store_exits_1_and_keeps_every_previous_file(self, tmp_path):
+        """Every product answers and the store is not a list of rules: the script fails (exit 1) before it saves, leaves the previous files and the store byte for byte, and says how it ended in its own summary."""
+        _last_good_files(tmp_path)
+        store = tmp_path / "data" / "alerts" / "rules.json"
+        store.parent.mkdir(parents=True)
+        store.write_text(self.CORRUPT_STORE, encoding="utf-8")
+        before = _tree(tmp_path)
+        documents = {product: _cycle_document(product.capitalize(), 2000) for product in self.FETCHABLE}  # nobody refused: the run's only error is the store's
+
+        done = _as_a_process(tmp_path, 403, answering=list(documents), documents=documents)
+
+        assert done.returncode == 1, done.stderr[-800:]
+        assert f"RulesStoreCorrupt: {self.UNREADABLE}" in done.stderr
+        _forget_the_log(tmp_path)
+        summary = _failed_run_summary(tmp_path, before)  # no data file, no lock, no temporary file: the only new files are the run's own summary
+        assert (summary["success"], summary["status"], summary["records_loaded"]) == (False, "failed", 0)
+        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RulesStoreCorrupt", self.UNREADABLE)]

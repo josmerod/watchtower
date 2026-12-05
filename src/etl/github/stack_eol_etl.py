@@ -15,6 +15,10 @@ are left alone. In a partial run a product that could not be read keeps its
 alert rule until a run reads it again (its record carries ``error``): not
 read is not "back in the clear".
 
+The alert rules are half of what the run owes (T-386): they are synced before
+the snapshot is saved, and a store that cannot be read or written fails the
+run as a dead source does, with nothing saved and the previous files kept.
+
 API note (probed live 2026-09-10): the canonical v1 endpoint is
 ``GET https://endoflife.date/api/v1/products/{slug}`` (plural, no extension).
 The ``api/v1/product/{slug}.json`` shape 404s for every slug; the legacy
@@ -53,6 +57,7 @@ from typing import Any
 
 import requests
 
+from src.alerts import rules_store
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root
@@ -423,6 +428,22 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
     return True
 
 
+def _sync_alert_rules(products: list[dict[str, Any]]) -> None:
+    """Mirror the products EOL-ing within the alert horizon into the shared alert store (T-092), before the snapshot is saved.
+
+    The rules are half of what the run owes (T-386): a store that cannot be read or written raises here and the run
+    fails as any other does, with nothing saved. Only the store's own error is caught, to log its type; nothing else
+    is taken from the caller.
+    """
+    try:
+        counts = rules_store.sync_stack_eol_rules(products)
+    except rules_store.RulesStoreError as exc:  # the type alone: it is what the common log keeps of the failure
+        logger.error(f"Mi-stack EOL ETL: the alert rules were not synced ({type(exc).__name__}); the store stays as it was")
+        raise
+    if counts["created"] or counts["updated"] or counts["resolved"]:
+        logger.info(f"Stack EOL alert rules synced: {counts}")
+
+
 def main() -> None:
     """Run the mi-stack EOL cycles ETL.
 
@@ -430,6 +451,8 @@ def main() -> None:
         RuntimeError: When not one tracked product answers with a cycle. Nothing was saved, the previous files
             are left in place and the alert rules are not synced. A partial run (fewer than half of them) ends
             as it always did.
+        rules_store.RulesStoreError: When the alert-rule store cannot be read or written. Nothing was saved
+            either: the rules are synced before the snapshot.
     """
     logger.info("Starting mi-stack EOL cycles ETL")
     start_time = datetime.now(UTC)
@@ -441,25 +464,15 @@ def main() -> None:
         if not stats["products_ok"]:
             answered = f"{stats['products_ok']}/{stats['products_tracked_expected']}"
             raise RuntimeError(f"Mi-stack EOL ETL read nothing: {answered} tracked products answered with a cycle; nothing was saved and the previous file is kept")
+        _sync_alert_rules(products)  # before the save: a store that fails ends the run with the previous files kept
         if save_stack_eol(products, stats, start_time=start_time):
             logger.info(f"Mi-stack EOL ETL complete: {stats['products_ok']}/{stats['products_tracked_expected']} tracked products answered.")
         else:
             logger.warning("Mi-stack EOL ETL produced no usable data; previous outputs kept.")
-    except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
+    except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + alert sync + save)
         logger.error(f"Mi-stack EOL ETL failed: {exc}")
         _note_failed_run(start_time, stats, errors, exc)
         raise
-
-    # Notifications rules: products EOL-ing within the alert horizon (T-092).
-    # Best-effort — alert wiring must never fail the data pipeline.
-    try:
-        from src.alerts.rules_store import sync_stack_eol_rules
-
-        counts = sync_stack_eol_rules(products)
-        if counts["created"] or counts["updated"] or counts["resolved"]:
-            logger.info(f"Stack EOL alert rules synced: {counts}")
-    except Exception as exc:  # broad by design: alert wiring must never fail the ETL
-        logger.warning(f"Could not sync stack EOL alert rules: {exc}")
 
 
 if __name__ == "__main__":

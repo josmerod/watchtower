@@ -2,10 +2,12 @@
 
 import json
 import logging
+from pathlib import Path
 
 import pytest
 import tenacity
 
+from src.alerts import rules_store
 from src.etl.security import security_feeds_etl as etl
 from src.web.dashboard.components import security_tab
 
@@ -262,6 +264,46 @@ def test_an_empty_kev_answer_is_a_real_answer_and_the_rules_follow_it(monkeypatc
     etl.main()
 
     assert len(handed) == 1 and handed[0] == []
+
+
+# --- T-386 (3): the alert rules are half of what the run owes --------------------------------------------
+# The store is the real one, under the tmp root: ``rules_store`` resolves ``data/alerts/rules.json`` through its own
+# import of ``get_project_root``, which the stand-in of ``_run_hermetic`` for the sync leaves alone.
+
+CORRUPT_STORE = "{not json"
+UNREADABLE = "The alert-rule store does not hold a list of rules (JSONDecodeError)"
+
+
+def _with_a_corrupt_store(monkeypatch, tmp_path) -> Path:
+    """Put a store that is not a list of rules under the tmp root, and let the run reach it with the real sync; return the file."""
+    monkeypatch.setattr(rules_store, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl, "sync_stack_cve_rules", rules_store.sync_stack_cve_rules)
+    store = tmp_path / "data" / "alerts" / "rules.json"
+    store.parent.mkdir(parents=True)
+    store.write_text(CORRUPT_STORE, encoding="utf-8")
+    return store
+
+
+def test_a_corrupt_alert_store_fails_the_run_and_is_left_as_it_is(monkeypatch, tmp_path, caplog):
+    """The store is not a list of rules: the run ends with that error before anything is saved, and the file stays as it was.
+
+    It used to log the failure, save the feeds of the run and end with exit 0.
+    """
+    _run_hermetic(monkeypatch, tmp_path)
+    store = _with_a_corrupt_store(monkeypatch, tmp_path)
+    previous = _with_previous_file(tmp_path)
+    before = _files(tmp_path)
+    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    _get_answering(monkeypatch)
+
+    with pytest.raises(rules_store.RulesStoreCorrupt) as failed:
+        etl.main()
+
+    assert str(failed.value) == UNREADABLE
+    assert store.read_text(encoding="utf-8") == CORRUPT_STORE
+    assert previous.read_bytes() == PREVIOUS and _files(tmp_path) == before  # nothing saved over the previous feeds, no dated copy, no temporary file
+    assert f"Security feeds ETL: the stack-CVE alert rules were not synced (RulesStoreCorrupt)" in caplog.text
+    assert str(tmp_path) not in caplog.text and CORRUPT_STORE not in caplog.text  # the type alone: no path, no text of the store
 
 
 def test_tab_renders_sections_with_data(tmp_path, monkeypatch):

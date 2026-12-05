@@ -2,12 +2,16 @@
 
 Covers the pure matcher (``src/etl/security/stack_cves.py``), the
 ``security_latest.json`` envelope round-trip, the Security tab's "🧰 Tu stack"
-card/match list, and the ETL's best-effort alert wiring. Fixtures only — no
-network, and every rule-store assertion runs against ``tmp_path`` files.
+card/match list, and the ETL's alert wiring: the rules are half of what a run
+owes, and a store that fails ends the run (T-386). Fixtures only — no network,
+and every rule-store assertion runs against ``tmp_path`` files.
 """
 
 import json
 
+import pytest
+
+from src.alerts import rules_store
 from src.etl.security import security_feeds_etl as etl
 from src.etl.security.stack_cves import VENDOR_ALIASES, match_stack_to_kev, total_stack_matches
 from src.web.dashboard.components import security_tab
@@ -277,7 +281,7 @@ class TestTabStackSection:
 
 
 class TestEtlAlertWiring:
-    """main() computes matches and never breaks on alert-store failures."""
+    """main() computes matches and hands them to the alert store, which is half of what the run owes."""
 
     def test_main_computes_matches_and_calls_alert_sync(self, tmp_path, monkeypatch):
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
@@ -290,17 +294,27 @@ class TestEtlAlertWiring:
         assert payload["stack_matches"][0]["repo"] == "n8n-io/n8n"
         assert calls and calls[0][0]["repo"] == "n8n-io/n8n"
 
-    def test_alert_store_failure_does_not_break_etl(self, tmp_path, monkeypatch):
+    def test_alert_store_failure_fails_the_run_and_keeps_the_previous_feeds(self, tmp_path, monkeypatch, caplog):
+        """A store that cannot be written ends the run before a feed is saved, and the error is the caller's (T-386).
+
+        It used to log the failure and end with exit 0, the feeds of the run saved as if nothing were missing.
+        """
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
         monkeypatch.setattr(etl, "fetch_security_feed", lambda: ([_kev("CVE-2026-0501", "jellyfin")], True))
+        envelope = tmp_path / "data" / "security" / "security_latest.json"
+        envelope.parent.mkdir(parents=True)
+        envelope.write_bytes(b'{"items": [{"title": "yesterday"}]}')
 
-        def boom(_matches):
-            raise RuntimeError("rules store down")
+        def refusing(_matches):
+            raise rules_store.RulesStoreWriteError("The alert-rule store could not be written (OSError)")
 
-        monkeypatch.setattr(etl, "sync_stack_cve_rules", boom)
-        etl.main()  # must not raise; envelope still written
-        payload = json.loads((tmp_path / "data" / "security" / "security_latest.json").read_text(encoding="utf-8"))
-        assert payload["items"][0]["cve"] == "CVE-2026-0501"
+        monkeypatch.setattr(etl, "sync_stack_cve_rules", refusing)
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(rules_store.RulesStoreWriteError):
+            etl.main()
+
+        assert envelope.read_bytes() == b'{"items": [{"title": "yesterday"}]}'  # the previous feeds as they were
+        assert "the stack-CVE alert rules were not synced (RulesStoreWriteError)" in caplog.text
 
     def test_kev_records_carry_matcher_fields(self, monkeypatch):
         class _FakeResponse:
