@@ -23,7 +23,6 @@ Output:
 """
 
 import json
-import os
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -35,7 +34,7 @@ import requests
 from pydantic import BaseModel
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -195,9 +194,7 @@ def load_first_seen(paths: Iterable[Path]) -> dict[str, datetime]:
 
 def _write_json(path: Path, data: Any) -> None:
     """Write JSON so a reader never sees half a file: a sibling temporary file, then replaced."""
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, path)
+    write_json_whole(path, data)
 
 
 def save_records(records: list[dict[str, Any]], stem: str, output_dir: str | Path | None = None, now: datetime | None = None) -> Path:

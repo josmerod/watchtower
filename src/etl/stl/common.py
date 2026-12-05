@@ -18,7 +18,6 @@ many were left out of each listing, and their names at DEBUG only.
 """
 
 import json
-import os
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +27,7 @@ import requests
 
 from src.etl.github.trendshift_etl import adult_marker
 from src.models.stl import StlList, StlModel, StlSite
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import plain_excerpt
 
@@ -246,9 +245,7 @@ def empty_field_counts(records: list[dict[str, Any]]) -> dict[str, int]:
 
 def _write_json(path: Path, data: Any) -> None:
     """Write JSON so a reader never sees half a file: a sibling temporary file, then replaced."""
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, path)
+    write_json_whole(path, data)
 
 
 def save_records(records: list[dict[str, Any]], site: StlSite, listing: StlList, output_dir: str | Path | None = None, now: datetime | None = None) -> Path:

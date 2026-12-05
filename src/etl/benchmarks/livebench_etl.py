@@ -33,7 +33,6 @@ Runnable standalone: ``uv run python -m src.etl.benchmarks.livebench_etl``
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import time
@@ -42,7 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import get_project_root
+from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:  # Playwright is imported when the ETL scrapes, as it always was; the names are for the type checker
@@ -292,9 +291,8 @@ def fetch_livebench_data(max_retries: int = 3) -> dict[str, Any] | None:
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
-    """Write ``data`` as pretty JSON to ``path``."""
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str, ensure_ascii=False)
+    """Write ``data`` as pretty JSON to ``path``, whole or not at all."""
+    write_json_whole(path, data)
 
 
 def save_json(data: dict[str, Any], filename: str) -> Path:

@@ -39,7 +39,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import get_project_root
+from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -196,9 +196,8 @@ def diff_new_models(models: list[dict[str, Any]], seen: dict[str, str], now_iso:
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
-    """Write ``data`` as pretty JSON to ``path``."""
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str, ensure_ascii=False)
+    """Write ``data`` as pretty JSON to ``path``, whole or not at all."""
+    write_json_whole(path, data)
 
 
 def save_json(data: dict[str, Any], filename: str) -> Path:

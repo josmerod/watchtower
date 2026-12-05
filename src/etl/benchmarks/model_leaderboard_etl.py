@@ -54,7 +54,7 @@ from src.models.benchmarks import (
     ModelLeaderboardEnvelopeModel,
     ModelLeaderboardRowModel,
 )
-from src.utils.file_system import get_project_root
+from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("src.etl.benchmarks.model_leaderboard_etl")
@@ -1041,8 +1041,8 @@ def fetch_arena(category: str, config: str = ARENA_TEXT_CONFIG) -> ArenaPage | N
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, indent=2, ensure_ascii=False)
+    """Write ``data`` as JSON to ``path``, whole or not at all."""
+    write_json_whole(path, data)
 
 
 def save_json(data: dict[str, Any], filename: str) -> Path:
