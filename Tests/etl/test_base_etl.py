@@ -1057,3 +1057,16 @@ def test_a_run_closes_the_session_fetch_url_asks_through_too(monkeypatch):
 
     close.assert_called_once()
     assert etl._request_session is not first
+
+
+def test_the_last_line_of_a_stage_asked_once_says_one_attempt(monkeypatch, caplog):
+    """A class that asks its stage once (``max_retries=0``, as the feed ETLs do since T-397) does not fail «after 1 attempts»."""
+    etl = FetchingETL(max_retries=0)
+    _no_proxies(etl, monkeypatch)
+    etl.extract = MagicMock(side_effect=ETLError("the parser lost the feed"))
+
+    with pytest.raises(ETLError):
+        etl.run()
+
+    assert etl.extract.call_count == 1
+    assert "extract failed after 1 attempt: the parser lost the feed" in caplog.text

@@ -459,7 +459,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     self.logger.warning(f"{operation_name} failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. Retrying in {delay}s...")
                     time.sleep(delay)
                 else:
-                    self.logger.error(f"{operation_name} failed after {self.max_retries + 1} attempts: {e}")
+                    attempts = self.max_retries + 1
+                    self.logger.error(f"{operation_name} failed after {attempts} attempt{'s' if attempts != 1 else ''}: {e}")
         if last_exception:
             raise last_exception
 
