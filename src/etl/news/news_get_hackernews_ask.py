@@ -63,6 +63,10 @@ def create_session() -> requests.Session:
 def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[dict[str, Any]]:
     """Fetch Ask HN posts from Hacker News API.
 
+    A story the API does not give is left out, not swallowed: it is said at ERROR level with the class of its error
+    (the message of a ``requests`` error quotes the address of the story) and counted in one line at the end. The
+    stories that were read are returned; ``main()`` fails the run only when not one was.
+
     Args:
         session: Requests session with retry configuration
         max_posts: Maximum number of posts to fetch
@@ -72,6 +76,7 @@ def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[
     """
     base_url = "https://hacker-news.firebaseio.com/v0"
     posts = []
+    lost = 0
 
     try:
         # Get Ask HN stories specifically
@@ -123,12 +128,16 @@ def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[
                 time.sleep(0.1)
 
             except requests.exceptions.RequestException as e:
-                logger.warning(f"Error fetching story {story_id}: {e}")
+                lost += 1
+                logger.error(f"Could not read story {story_id}: {type(e).__name__}")
                 continue
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError) as e:
-                logger.warning(f"Unexpected error processing story {story_id}: {e}")
+                lost += 1
+                logger.error(f"Could not process story {story_id}: {type(e).__name__}")
                 continue
 
+        if lost:
+            logger.error(f"Could not read {lost} of the {len(story_ids)} listed stories; Ask HN posts read: {len(posts)}")
         logger.info(f"Found {len(posts)} Ask HN posts")
         return posts
 
@@ -140,6 +149,9 @@ def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[
 def process_ask_hn_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Process and enrich Ask HN posts with additional metrics and categorization.
 
+    A post the processing fails on is left out, not swallowed: one ERROR line with the class of the error, and the
+    count in one line at the end. The posts that were processed are returned.
+
     Args:
         posts: List of Ask HN post dictionaries
 
@@ -149,6 +161,7 @@ def process_ask_hn_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     logger.info(f"Processing {len(posts)} Ask HN posts")
 
     processed_posts = []
+    lost = 0
     current_time = datetime.now()
 
     for post in posts:
@@ -308,12 +321,15 @@ def process_ask_hn_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
             processed_posts.append(processed_post)
 
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError) as e:
-            logger.warning(f"Error processing post {post.get('id', 'unknown')}: {e}")
+            lost += 1
+            logger.error(f"Could not process post {post.get('id', 'unknown')}: {type(e).__name__}")
             continue
 
     # Sort by priority score
     processed_posts.sort(key=lambda x: x.get("priority_score", 0), reverse=True)
 
+    if lost:
+        logger.error(f"Could not process {lost} of the {len(posts)} posts read; kept: {len(processed_posts)}")
     logger.info(f"Successfully processed {len(processed_posts)} Ask HN posts")
     return processed_posts
 
@@ -397,6 +413,10 @@ def main():
         # Process data
         logger.info("Processing and enriching Ask HN data")
         processed_data = process_ask_hn_posts(posts)
+
+        if not processed_data:
+            # Saving an empty list would put it over the files of the last good run
+            raise RuntimeError("Hacker News Ask ETL read nothing: none of the posts it read could be processed; nothing was saved and the previous file is kept")
 
         # Save data
         file_paths = save_data(processed_data, output_dir)

@@ -92,6 +92,59 @@ def _saved(root: Path) -> list[dict[str, object]]:
     return json.loads((root / "data" / "valencia_local" / "valencia_local_latest.json").read_text(encoding="utf-8"))
 
 
+def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> None:
+    """Make ``json.dump`` write ``writes_before`` files whole and fail on the next, as a full disk does, once the start of the text is out."""
+    real_dump = json.dump
+    written = 0
+
+    def dump(entries: object, file: object, **kwargs: object) -> None:
+        nonlocal written
+        written += 1
+        if written <= writes_before:
+            real_dump(entries, file, **kwargs)  # type: ignore[arg-type]
+            return
+        file.write("[{")  # type: ignore[attr-defined]
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(etl.json, "dump", dump)
+
+
+def test_a_write_that_fails_halfway_keeps_the_previous_file_and_leaves_no_half_one(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The file was written in place, and ``open(..., "w")`` empties it before the first byte of the new text is there: a run that died
+    mid-write (a full disk, here) left the previous file gone and the start of the new text in its place.
+
+    The text now goes to a temporary file next to it that then replaces it: the previous file stays, the run fails with the error
+    of the disk, and the temporary file goes (T-381).
+    """
+    previous = _previous(root)
+    _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+    _run_out_of_space(monkeypatch, writes_before=0)
+
+    with pytest.raises(OSError, match="No space left"):
+        etl.main()
+
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == ["valencia_local_latest.json"]  # nothing half written, no temporary file left
+
+
+UNDATED = _one_entry("20minutos_cv").replace(b"<pubDate>Sat, 05 Dec 2026 10:00:00 +0000</pubDate>", b"")
+
+
+def test_an_entry_whose_feed_gives_no_date_is_saved_without_one(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """An entry whose feed gives no date is saved without a date. Until the change it was stamped with the time of the run, an instant at which
+    nothing was published.
+
+    Every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the search service; the
+    public radar; the Tech Radar tab; the weekly digest), which is that same instant, so nothing moves for it. Only the CSV export of the News tab
+    changes: an empty date cell where it had the invented time.
+    """
+    _answer(monkeypatch, **{"20minutos_cv": UNDATED, "metro_valencia": _one_entry("metro_valencia")})
+
+    etl.main()
+
+    assert [(entry["source"], entry["published"]) for entry in _saved(root)] == [("valencia_20minutos_cv", ""), ("valencia_metro_valencia", "2026-12-05T10:00:00+00:00")]
+
+
 def test_a_failed_request_of_every_feed_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     previous = _previous(root)
     calls = _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, REFUSED))

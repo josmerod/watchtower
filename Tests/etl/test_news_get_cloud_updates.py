@@ -147,3 +147,80 @@ def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pyt
     assert {entry["published"] for entry in saved} == {"2026-12-05T10:00:00+00:00"} and all(entry["categories"] == ["Compute"] for entry in saved)
     dated = list((root / "data" / "cloud_updates").glob("cloud_updates_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
+
+
+def test_the_cncf_feed_keeps_its_key_with_the_typo_because_readers_use_its_value(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The key of the CNCF feed carries a typo (``cncc``) and reaches the file as the ``source`` of each of its entries. It stays.
+
+    Readers take that value as it is: the News tab shows it in the Source column of its table and of its global search, and that search
+    matches the term against it; the CSV export of the tab writes it; the search service (``src/services/content_search.py``) indexes
+    it, ranks a term found in it and returns it. A rename would change what they show and what a search for "cncc" finds (T-381).
+    """
+    assert "cncc_blog" in etl.FEEDS and etl.FEEDS["cncc_blog"] == "https://www.cncf.io/feed/"
+    _answer(monkeypatch, cncc_blog=_one_entry("cncc_blog"), aws_whats_new=EMPTY_FEED, github_blog=EMPTY_FEED)
+
+    etl.main()
+
+    assert [entry["source"] for entry in _saved(root)] == ["cloud_cncc_blog"]  # the key, as the readers know it
+
+
+def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> None:
+    """Make ``json.dump`` write ``writes_before`` files whole and fail on the next, as a full disk does, once the start of the text is out."""
+    real_dump = json.dump
+    written = 0
+
+    def dump(entries: object, file: object, **kwargs: object) -> None:
+        nonlocal written
+        written += 1
+        if written <= writes_before:
+            real_dump(entries, file, **kwargs)  # type: ignore[arg-type]
+            return
+        file.write("[{")  # type: ignore[attr-defined]
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(etl.json, "dump", dump)
+
+
+@pytest.mark.parametrize("failing", ["the latest file", "the dated copy"])
+def test_a_json_write_that_fails_halfway_leaves_no_half_file(monkeypatch: pytest.MonkeyPatch, root: Path, failing: str) -> None:
+    """The two JSON files were written in place, the latest file first and then the dated copy, and ``open(..., "w")`` empties a file before the
+    first byte of its new text is there: a run that died mid-write (a full disk, here) left the start of the new text in place of the file it
+    was writing, the latest file gone or half a dated copy next to it.
+
+    Each now goes to a temporary file next to it that then replaces it: a file is either the previous one or the whole new one, the run
+    fails with the error of the disk, and the temporary file goes (T-381).
+    """
+    previous = _previous(root)
+    _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+    _run_out_of_space(monkeypatch, writes_before=0 if failing == "the latest file" else 1)
+
+    with pytest.raises(OSError, match="No space left"):
+        etl.main()
+
+    if failing == "the latest file":
+        assert previous.read_bytes() == PREVIOUS  # never opened for writing
+    else:
+        assert [entry["source"] for entry in _saved(root)] == [f"cloud_{source}" for source in etl.FEEDS]  # the latest file was replaced, whole, before the failure
+    assert [path.name for path in previous.parent.iterdir()] == ["cloud_updates_latest.json"]  # nothing half written, no temporary file left
+
+
+UNDATED = _one_entry("cncc_blog").replace(b"<pubDate>Sat, 05 Dec 2026 10:00:00 +0000</pubDate>", b"")
+
+
+def test_an_entry_whose_feed_gives_no_date_is_saved_without_one(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """An entry whose feed gives no date is saved without a date. Until the change it was stamped with the time of the run, an instant at which
+    nothing was published.
+
+    Every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the search service; the
+    public radar; the Tech Radar tab; the weekly digest), which is that same instant, so nothing moves for it. Only the CSV export of the News tab
+    changes: an empty date cell where it had the invented time.
+    """
+    _answer(monkeypatch, cncc_blog=UNDATED, aws_whats_new=_one_entry("aws_whats_new"), github_blog=_one_entry("github_blog"))
+
+    etl.main()
+
+    assert [(entry["source"], entry["published"]) for entry in _saved(root)] == [
+        ("cloud_aws_whats_new", "2026-12-05T10:00:00+00:00"),
+        ("cloud_cncc_blog", ""),
+        ("cloud_github_blog", "2026-12-05T10:00:00+00:00"),
+    ]

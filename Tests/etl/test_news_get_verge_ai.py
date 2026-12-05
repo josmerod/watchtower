@@ -121,3 +121,28 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     }
     dated = [path for path in folder.iterdir() if path.name != LATEST]
     assert len(dated) == 1 and dated[0].name.startswith("verge_ai_2") and json.loads(dated[0].read_text(encoding="utf-8")) == [entry]  # the dated copy of the run
+
+
+SHAPES = [  # (the pubDate on the wire, the "published" it gives today)
+    ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # a numeric offset: kept
+    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00"),  # a named zone: parsed, without its offset
+    ("Sat, 05 Dec 2026 10:00:00 UT", "Sat, 05 Dec 2026 10:00:00 UT"),  # a zone strptime does not know: the raw value
+    ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
+]
+
+
+def test_the_date_shapes_give_the_stamps_of_today_while_the_zone_decision_is_open(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """The four shapes of ``pubDate`` and the ``published`` each gives today, pinned while the decision about the zone is open (T-381).
+
+    A date with a numeric offset keeps it, ``GMT`` loses its zone (``%Z`` parses it into a datetime without offset) and ``UT`` stays raw
+    (``strptime`` knows no such zone). Giving both their ``+00:00`` breaks nothing and would move four readers of this file:
+    ``tech_radar_tab``, ``content_search``, ``api/public`` and the weekly digest call ``timestamp()`` on the parsed stamp, which takes one
+    without offset as the local time of the process (``Europe/Madrid`` in the container), so those entries would sort one hour later (two
+    in summer) and the ``published`` string of two API answers would change. The freshness watcher dates this file by its mtime alone.
+    """
+    _serve(monkeypatch, _feed(*[f"<item><title>Entry {index}</title><link>https://example.com/{index}</link><guid>https://example.com/{index}</guid><pubDate>{pubdate}</pubDate></item>" for index, (pubdate, _) in enumerate(SHAPES)]))
+
+    etl.main()
+
+    saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
+    assert {entry["title"]: entry["published"] for entry in saved} == {f"Entry {index}": stamp for index, (_, stamp) in enumerate(SHAPES)}

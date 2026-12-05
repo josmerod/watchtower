@@ -14,6 +14,7 @@ Output:
 
 import json
 import os
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,7 +22,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -39,29 +40,55 @@ RSS_FEEDS: dict[str, str] = {
 
 
 @with_retry
+def fetch_techcrunch_feed(source: str, url: str) -> feedparser.FeedParserDict:
+    """Fetches and parses ONE feed of TechCrunch.
+
+    A failed request raises, so ``with_retry`` asks again on a transient error (a connection error, a timeout, a 429, a 5xx).
+    The error that remains, and one the policy does not retry, reaches ``fetch_techcrunch_feeds``, which counts the feed as
+    lost and goes on with the others. Until T-381 the decorator sat on that function, with the loop of feeds and its own
+    ``except`` inside it: no error ever reached the decorator, and a failing feed was asked once.
+
+    Returns:
+        The parsed feed.
+
+    Raises:
+        requests.RequestException: The feed refused the request, did not answer in time or answered with an error status,
+            after the attempts of the retry policy.
+        ValueError: The body of the feed cannot be parsed.
+        TypeError: The body of the feed cannot be parsed.
+    """
+    # Use requests with User-Agent to avoid blocking
+    headers = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}
+    response = requests.get(url, headers=headers, timeout=30)
+    response.raise_for_status()
+
+    feed = feedparser.parse(response.content)
+
+    if feed.bozo:
+        logger.warning(f"Error parsing feed from {source}: {feed.bozo_exception}")
+        # Continue anyway as bozo often triggers on minor encoding issues but data is usable
+    return feed
+
+
 def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
     """Fetches and parses RSS feeds from TechCrunch.
+
+    A feed that fails after the attempts of ``with_retry`` is said at ERROR and counted. The feeds that answered are saved,
+    and the run ends with an error only when none did (see ``main``).
 
     Returns:
         List of news entries with metadata from TechCrunch RSS feeds.
     """
     entries: list[dict[str, Any]] = []
+    failed_feeds = 0
 
     for source, url in RSS_FEEDS.items():
         logger.info(f"Fetching TechCrunch RSS feed from {source} at {url}")
         try:
-            # Use requests with User-Agent to avoid blocking
-            headers = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}
-            response = requests.get(url, headers=headers, timeout=30)
-            response.raise_for_status()
-
-            feed = feedparser.parse(response.content)
-
-            if feed.bozo:
-                logger.warning(f"Error parsing feed from {source}: {feed.bozo_exception}")
-                # Continue anyway as bozo often triggers on minor encoding issues but data is usable
+            feed = fetch_techcrunch_feed(source, url)
         except (requests.RequestException, ValueError, TypeError) as e:
             logger.error(f"Could not fetch or parse feed from {source}: {e}")
+            failed_feeds += 1
             continue
 
         for entry in feed.entries:
@@ -75,12 +102,7 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
                         # Handle ISO 8601 with timezone offset
                         published = datetime.fromisoformat(published_raw).isoformat()
                     except ValueError:
-                        # Try ISO 8601 with Z timezone
-                        if published_raw.endswith("Z"):
-                            published_raw_utc = published_raw[:-1] + "+00:00"
-                            published = datetime.fromisoformat(published_raw_utc).isoformat()
-                        else:
-                            raise ValueError(f"Could not parse ISO format: {published_raw}") from None
+                        raise ValueError(f"Could not parse ISO format: {published_raw}") from None
 
                 # 2. RFC 2822 format (traditional RSS format)
                 elif any(day in published_raw for day in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]):
@@ -91,7 +113,8 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
 
                 # 3. Try other common formats
                 else:
-                    # Try simple ISO format without timezone
+                    # Try simple ISO format without timezone (a date ending in "Z" takes this branch too: it carries no
+                    # offset, and fromisoformat reads the "Z" itself on Python 3.11+)
                     try:
                         published = datetime.fromisoformat(published_raw).isoformat()
                     except ValueError:
@@ -159,6 +182,9 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
             }
 
             entries.append(entry_data)
+
+    if failed_feeds:
+        logger.error(f"Could not read {failed_feeds} of the {len(RSS_FEEDS)} feeds; feeds read: {len(RSS_FEEDS) - failed_feeds}")
 
     logger.info(f"Retrieved {len(entries)} items from TechCrunch RSS feeds")
     return entries
@@ -332,6 +358,27 @@ def _extract_company_mentions(text: str) -> list[str]:
     return mentioned_companies
 
 
+def _write_json(path: str, entries: list[dict[str, Any]]) -> None:
+    """Write ``entries`` to ``path`` whole: the text goes to a temporary file next to it that then replaces it.
+
+    ``open(path, "w")`` empties the file before the first byte of the new text is there, so a run that dies mid-write
+    (a full disk) leaves the start of the new text in place of the previous file, and a reader can read it half written.
+    The temporary file goes when the write fails.
+
+    Raises:
+        OSError: The file or its directory cannot be written.
+    """
+    temporary = f"{path}.tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as f:
+            json.dump(entries, f, indent=2, ensure_ascii=False)
+        replace_file(temporary, path)
+    except BaseException:
+        with suppress(OSError):
+            os.remove(temporary)
+        raise
+
+
 def save_techcrunch_entries(entries: list[dict[str, Any]]) -> None:
     """Saves TechCrunch RSS feed entries to JSON and CSV in the data/news directory.
 
@@ -358,11 +405,9 @@ def save_techcrunch_entries(entries: list[dict[str, Any]]) -> None:
     latest_csv = os.path.join(output_dir, "techcrunch_latest.csv")
 
     # Save JSON files
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    _write_json(json_file, entries)
 
-    with open(latest_json, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    _write_json(latest_json, entries)
 
     # Save CSV files
     if entries:

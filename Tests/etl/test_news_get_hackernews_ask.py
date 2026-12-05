@@ -4,6 +4,10 @@ The module reads the Ask HN stories of the official API: one request for the lis
 the stories whose title starts with "Ask HN:". Until the change a failed request, and a list that gave no post, ended
 the run with a log line and exit code 0, and the cycle said SUCCESS.
 
+A run that reads part of the list keeps what it read and says the rest (T-381): one ERROR line per story lost, with
+the class of its error and never the address its message quotes, one line with the count, and a failure when nothing
+at all could be saved. Until that change each loss was a WARNING and an empty result was saved over the previous files.
+
 No test touches the network: the session is faked. No test reads or writes a real ``data/``: the project root is
 ``tmp_path``.
 """
@@ -42,7 +46,10 @@ class _Response:
 
 
 class _Session:
-    """The API: one answer per URL, a JSON value or an error to raise. It records what was asked, in order."""
+    """The API: one answer per URL, a JSON value or an error to raise. It records what was asked, in order.
+
+    An error is given as a class (raised with a fixed message) or as an instance, ready raised with the message a real one carries.
+    """
 
     def __init__(self, answers: dict[str, Any]) -> None:
         self.answers = answers
@@ -53,6 +60,8 @@ class _Session:
         answer = self.answers[url]
         if isinstance(answer, type):
             raise answer("no answer")
+        if isinstance(answer, Exception):
+            raise answer
         return _Response(answer)
 
 
@@ -220,3 +229,60 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     (dated_json,) = list(folder.glob("hackernews_ask_2*.json"))
     assert dated_json.read_bytes() == latest.read_bytes() and len(list(folder.glob("hackernews_ask_2*.csv"))) == 1
     assert (folder / "hackernews_ask_latest.csv").read_bytes() != PREVIOUS
+
+
+# What requests says for a story it could not get: the class, and a message that quotes the address of the story.
+STORY_HOST = "hacker-news.firebaseio.com"
+REFUSED = requests.ConnectionError(f"HTTPSConnectionPool(host='{STORY_HOST}', port=443): Max retries exceeded with url: /v0/item/1.json (Caused by NameResolutionError)")
+UNAVAILABLE = requests.HTTPError(f"503 Server Error: Service Unavailable for url: https://{STORY_HOST}/v0/item/2.json")
+
+
+def _error_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the module wrote at ERROR level, one string per record."""
+    return [record.getMessage() for record in caplog.records if record.name == "HackerNewsAskETL" and record.levelname == "ERROR"]
+
+
+def test_the_stories_the_list_loses_are_counted_and_said_once_each_at_error_level(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """A list of three stories of which two cannot be read is not a clean run of one story: each story lost is said at ERROR level with
+    the class of its error, and the run says how many of the list were lost. The rest is saved, as before.
+
+    Until the change each failure was a WARNING with the whole message of the exception, which quotes the address of the story, and
+    nothing counted them: a run that loaded one story and lost the rest looked like a good one.
+    """
+    _api(monkeypatch, {LIST_URL: [1, 2, 7], f"{API}/item/1.json": REFUSED, f"{API}/item/2.json": UNAVAILABLE, f"{API}/item/7.json": STORY})
+
+    etl.main()
+
+    saved = json.loads((root / "data" / "hackernews_ask" / "hackernews_ask_latest.json").read_text(encoding="utf-8"))
+    assert [post["id"] for post in saved] == [7]  # what was read is saved
+    errors = _error_lines(caplog)
+    assert [line for line in errors if "story 1" in line and "ConnectionError" in line] and [line for line in errors if "story 2" in line and "HTTPError" in line]
+    assert len([line for line in errors if "Could not read story" in line or "Could not process story" in line]) == 2  # one line per story lost, neither for the one that was read
+    assert any(line.startswith("Could not read 2 of the 3 listed stories") and line.endswith("Ask HN posts read: 1") for line in errors)  # the count, in one line
+    assert not any(STORY_HOST in line for line in errors)  # the class of the error, never the address it quotes
+
+
+def test_a_post_that_cannot_be_processed_is_counted_and_said_at_error_level(caplog: pytest.LogCaptureFixture) -> None:
+    """The second place a story is lost: the fetch gives a post and the processing fails on it. It is said at ERROR level and counted."""
+    good = {"id": 7, "title": "Ask HN: How do you test a feed?", "created_at": "2026-01-01T00:00:00"}
+    broken = {"id": 8, "title": "Ask HN: A post without a date the module understands", "created_at": "not a date"}
+
+    processed = etl.process_ask_hn_posts([broken, good])
+
+    assert [post["id"] for post in processed] == [7]
+    errors = _error_lines(caplog)
+    assert [line for line in errors if "post 8" in line and "ValueError" in line]
+    assert any(line.startswith("Could not process 1 of the 2 posts read") and line.endswith("kept: 1") for line in errors)
+
+
+def test_stories_that_are_read_but_none_can_be_processed_fail_the_run_and_keep_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float]) -> None:
+    """The list gave a story and the processing cannot handle it: nothing would be saved. Until the change ``main()`` did not look at
+    what the processing returned and wrote an empty list over the two files of the last good run.
+    """
+    folder = _previous(root)
+    _api(monkeypatch, {LIST_URL: [7], f"{API}/item/7.json": {**STORY, "score": None}})  # a score the processing cannot add
+
+    with pytest.raises(RuntimeError, match="Hacker News Ask ETL read nothing"):
+        etl.main()
+
+    _assert_kept(folder)

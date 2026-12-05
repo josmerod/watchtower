@@ -33,7 +33,7 @@ PODCAST_FEEDS: dict[str, str] = {
     "PracticalAI": "https://feeds.transistor.fm/practical-ai-machine-learning-data-science-llm",
     "MLOpsCommunity": "https://anchor.fm/s/174cb1b8/podcast/rss",
     "IHaveADHD": "https://ihaveadhd.com/feed/",
-    "ADHDExperts": "http://feeds.libsyn.com/44408/rss",
+    "ADHDExperts": "https://feeds.libsyn.com/44408/rss",
     "LexFridman": "https://lexfridman.com/feed/podcast/",
 }
 

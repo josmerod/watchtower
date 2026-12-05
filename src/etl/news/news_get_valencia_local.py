@@ -9,6 +9,7 @@ Sources: 20minutos Comunidad Valenciana, Metro Valencia service alerts
 import json
 import os
 import re
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -16,7 +17,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 
 logger = get_logger("ValenciaLocalETL")
@@ -30,8 +31,14 @@ HEADERS = {"User-Agent": SCRAPER_BRANDED_USER_AGENT}
 
 
 def _parse_date(date_str: str) -> str:
+    """The date in ISO 8601, or ``""`` when the feed gives none.
+
+    An entry without a date is not stamped with the time of the run, an instant at which nothing was published. It carries none:
+    every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the
+    search service; the public radar; the Tech Radar tab; the weekly digest), so the entry sorts and shows as before.
+    """
     if not date_str:
-        return datetime.now(UTC).isoformat()
+        return ""
     try:
         return datetime.fromisoformat(date_str).isoformat()
     except ValueError:
@@ -92,6 +99,27 @@ def fetch_feeds() -> list[dict[str, Any]]:
     return entries
 
 
+def _write_json(path: str, entries: list[dict[str, Any]]) -> None:
+    """Write ``entries`` to ``path`` whole: the text goes to a temporary file next to it that then replaces it.
+
+    ``open(path, "w")`` empties the file before the first byte of the new text is there, so a run that dies mid-write
+    (a full disk) leaves the start of the new text in place of the previous file, and a reader can read it half written.
+    The temporary file goes when the write fails.
+
+    Raises:
+        OSError: The file or its directory cannot be written.
+    """
+    temporary = f"{path}.tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as f:
+            json.dump(entries, f, indent=2, ensure_ascii=False)
+        replace_file(temporary, path)
+    except BaseException:
+        with suppress(OSError):
+            os.remove(temporary)
+        raise
+
+
 def save_entries(entries: list[dict[str, Any]]) -> None:
     if not entries:
         logger.info("No entries to save.")
@@ -101,8 +129,7 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
     ensure_directories([output_dir])
 
     latest = os.path.join(output_dir, "valencia_local_latest.json")
-    with open(latest, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    _write_json(latest, entries)
 
     logger.info(f"Saved {len(entries)} entries to {latest}")
 
