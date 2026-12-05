@@ -78,6 +78,8 @@ TRACKER = "https://iptorrents.com/t.rss"
 ACCOUNT = ("not-a-real-user", "not-a-real-key")
 RSS_HEADERS = {"Content-Type": "application/rss+xml; charset=utf-8"}
 HTML_HEADERS = {"Content-Type": "text/html"}
+# The descriptive User-Agent of T-336, on every request since T-396 (feedparser's until then, as long as feedparser made the request).
+USER_AGENT = "Watchtower/1.0 (https://github.com/josmerod/watchtower)"
 
 
 class _Answer:
@@ -208,6 +210,7 @@ def test_a_keyed_run_that_reads_the_listings_saves_their_entries(monkeypatch: py
         call["url"].startswith("https://iptorrents.com/t.rss?u=not-a-real-user;tp=not-a-real-key;") for call in calls
     )  # one request per listing: a listing that answered is not asked again
     assert [call["timeout"] for call in calls] == [30, 30]  # the request no longer holds the socket for as long as the tracker likes
+    assert [call["headers"]["User-Agent"] for call in calls] == [USER_AGENT] * 2  # the request names the tool, not a library (T-396)
     output = run_root / OUTPUT
     for category in CATEGORIES:
         records = json.loads((output / f"{category}_rss_entries.json").read_text(encoding="utf-8"))

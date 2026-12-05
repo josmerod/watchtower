@@ -19,6 +19,10 @@ moment» is a feed. Until then the first 4000 bytes were searched for Cloudflare
 200 is an answer whatever its body holds: a page there is a feed that answered nothing, which feedparser marks ``bozo``
 and the module reports in its warning of a feed without entries.
 
+Every request carries the descriptive User-Agent of T-336 since T-396: the tool, its version and where its code is.
+Until then the three modules sent feedparser's, which names a library and says nothing about who asks. The other three
+headers stay feedparser's, so that the answer does not change.
+
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake.
 """
 
@@ -52,8 +56,9 @@ CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></bod
 CONNECTION_FAILURES = [requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError]
 # What no attempt can mend: the address leads in circles, is not one, or the answer cannot be decoded.
 HOPELESS_REQUESTS = [requests.exceptions.TooManyRedirects, requests.exceptions.InvalidURL, requests.exceptions.ContentDecodingError]
-# The request as feedparser made it while it fetched the feeds itself: its user agent and its four headers.
-FEEDPARSER_HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+# The request: the descriptive User-Agent of T-336, and the three headers feedparser sent while it fetched the feeds itself.
+USER_AGENT = "Watchtower/1.0 (https://github.com/josmerod/watchtower)"
+HEADERS = {"User-Agent": USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
 
 
 def _feed(*entries: str) -> bytes:
@@ -182,14 +187,27 @@ def test_the_three_modules_keep_no_request_of_their_own() -> None:
 
 
 def test_every_request_carries_the_timeout_and_the_headers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same headers as until now (so that the answer does not change), and 30 seconds on the socket: there were none."""
+    """The three headers feedparser sent while it fetched the feeds itself (so that the answer does not change), a User-Agent that names the tool, and 30 seconds on the socket: there were none."""
     calls = _serve(monkeypatch, GOOD)
 
     feed = fetch_feed(URL, LABEL, _logger())
 
     assert [call["url"] for call in calls] == [URL]  # one request: a feed that answered is not asked again
-    assert calls[0]["headers"] == FEEDPARSER_HEADERS and calls[0]["timeout"] == 30
+    assert calls[0]["headers"] == HEADERS and calls[0]["timeout"] == 30
     assert feed.version.startswith("rss") and [entry.title for entry in feed.entries] == ["One entry"]
+
+
+def test_every_request_names_the_tool_in_its_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-396: the descriptive User-Agent of T-336, the one the arXiv watcher, the games trackers and the price watchers send. Each attempt
+    carries it, and feedparser's is gone from the request."""
+    calls = _serve(monkeypatch, [_Answer(b"", 503), GOOD])  # asked twice: the header is on every attempt
+
+    fetch_feed(URL, LABEL, _logger())
+
+    agents = [call["headers"]["User-Agent"] for call in calls]
+    assert agents == [USER_AGENT] * 2
+    assert USER_AGENT.startswith("Watchtower/") and "(https://github.com/josmerod/watchtower)" in USER_AGENT  # the tool, and where its code is
+    assert feedparser.USER_AGENT not in agents and feedparser.USER_AGENT != USER_AGENT
 
 
 # --- The bytes given to feedparser ---

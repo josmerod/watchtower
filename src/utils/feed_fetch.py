@@ -14,6 +14,9 @@ nowhere, and is a failed request like a 4xx.
 A challenge is a 4xx or a 5xx that carries Cloudflare's header of one (T-392): no title is read for it, so a feed
 called «Just a moment» is a feed, and a 200 that holds a page is a feed that answered nothing.
 
+Every request carries the descriptive User-Agent of T-336 (T-396): the tool, its version and where its code is. The
+other headers are the ones feedparser sent while it fetched the feeds itself, so that the answer does not change.
+
 The bytes are given to ``feedparser`` with the headers of the answer, as when feedparser made the request itself:
 they settle the character set, and where the document came from completes a relative link.
 
@@ -32,9 +35,11 @@ import feedparser
 import feedparser.http
 import requests
 
-# The request as feedparser makes it: the user agent and the headers it sent while it fetched the feeds itself, so
-# that the answer does not change (``Accept`` is its own).
-HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+# The descriptive User-Agent of T-336, on every request since T-396: the tool, its version and where its code is. Until T-396 the
+# three modules sent feedparser's, which names a library and says nothing about who asks.
+USER_AGENT = "Watchtower/1.0 (https://github.com/josmerod/watchtower)"
+# The headers feedparser sent while it fetched the feeds itself, so that the answer does not change (``Accept`` is its own), but for the user agent.
+HEADERS = {"User-Agent": USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
 REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
 MAX_ATTEMPTS = 3  # a connection error, a timeout, a 429 and a 5xx are worth another attempt: three at most
 RETRY_DELAY = 5  # seconds between two attempts

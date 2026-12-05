@@ -4,7 +4,7 @@ Until the change ``feedparser.parse`` made the request itself, and it raises for
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with posts or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
 
-Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with RSS Feeds and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first post called «Just a moment», and a 200 that holds a page is a newsletter that answered nothing, like a feed without posts.
+Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with RSS Feeds and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first post called «Just a moment», and a 200 that holds a page is a newsletter that answered nothing, like a feed without posts. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's.
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
@@ -35,8 +35,9 @@ CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></bod
 CONNECTION_FAILURES = [requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError]
 # What no attempt can mend: the address leads in circles, is not one, or the answer cannot be decoded.
 HOPELESS_REQUESTS = [requests.exceptions.TooManyRedirects, requests.exceptions.InvalidURL, requests.exceptions.ContentDecodingError]
-# The request as feedparser made it while it fetched the feeds itself: its user agent and its four headers.
-FEEDPARSER_HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+# The request: the descriptive User-Agent of T-336 (T-396), and the three headers feedparser sent while it fetched the feeds itself.
+USER_AGENT = "Watchtower/1.0 (https://github.com/josmerod/watchtower)"
+HEADERS = {"User-Agent": USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
 
 
 def _url(slug: str) -> str:
@@ -233,8 +234,8 @@ def test_the_output_is_the_one_of_the_unchanged_module(monkeypatch: pytest.Monke
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved  # the dated copy of the run
 
 
-def test_every_request_carries_the_timeout_and_the_headers_feedparser_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same user agent and the same headers as until now (so that the answer does not change), and 30 seconds on the socket: there were none."""
+def test_every_request_carries_the_timeout_and_names_the_tool_in_its_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Since T-396 the descriptive User-Agent of T-336 (feedparser's until then); feedparser's three other headers, so that the answer does not change; and 30 seconds on the socket: there were none."""
     etl = _etl()
     calls = _serve(monkeypatch, GOOD, **DOCUMENTS)
 
@@ -242,7 +243,7 @@ def test_every_request_carries_the_timeout_and_the_headers_feedparser_sent(monke
 
     assert [call["url"] for call in calls] == [_url("alpha"), _url("beta")]  # one request each: a feed that answered is not asked again
     for call in calls:
-        assert call["headers"] == FEEDPARSER_HEADERS
+        assert call["headers"] == HEADERS
         assert call["timeout"] == 30
 
 
