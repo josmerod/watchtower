@@ -41,6 +41,7 @@ PLAIN_MODULES = (
     "src.etl.base",
     "src.etl.circuit_breaker",
     "src.alerts.rules_store",
+    "src.alerts.file_lock",
     "src.services.data_loader",
     "src.watchers.data_freshness_watcher",
     "src.api.main",

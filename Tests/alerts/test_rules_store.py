@@ -4,9 +4,14 @@ All tests run against tmp_path rule files — the real ``data/alerts/rules.json`
 is never touched.
 """
 
+import functools
 import json
 import logging
+import os
+import threading
+import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -229,6 +234,170 @@ class TestTheStoreIsWrittenWhole:
 
         assert type(failed.value) is rules_store.RulesStoreWriteError and store.read_bytes() == before
         assert [path.name for path in tmp_path.iterdir()] == ["rules.json"]  # the half-written temporary file is removed
+
+
+NOTHING = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+
+
+class TestTheProducersTakeTurns:
+    """T-386 (4): the producers change one file, five workers of a cycle at most, and the dashboard with them. Every change is one
+    transaction under a lock next to the store: two producers that read the same store at the same moment write in turn, and the
+    second one changes what the first one left. The syncs used to be a row of read-modify-writes with no lock, one per rule.
+    """
+
+    @staticmethod
+    def _at_once(monkeypatch: pytest.MonkeyPatch, calls: list[Callable[[], object]]) -> list:
+        """Run ``calls`` in one thread each, all at once; return what each one answers.
+
+        Every writer's first read of the store waits for the others' (the race of two producers at the same moment, every
+        time), and the reads that follow are slow: without a lock every writer would read before any of them writes,
+        and each write would drop the rules of the others. The answer of a writer is kept; an error one meets fails the test.
+        """
+        real_load = rules_store.load_rules
+        gate = threading.Barrier(len(calls), timeout=30)
+        writer = threading.local()
+        outcomes: list[object] = [None] * len(calls)
+        errors: list[BaseException] = []
+
+        def load(rules_file=None):
+            rules = real_load(rules_file)
+            reads = getattr(writer, "reads", 0) + 1
+            writer.reads = reads
+            if reads == 1:
+                gate.wait()  # every writer has read the same store: each one has decided what to change
+            else:
+                time.sleep(0.05)  # the read before the write: long enough for every writer without a lock to read too
+            return rules
+
+        def run(number: int) -> None:
+            try:
+                outcomes[number] = calls[number]()
+            except BaseException as error:  # reported in the main thread
+                errors.append(error)
+
+        monkeypatch.setattr(rules_store, "load_rules", load)
+        threads = [threading.Thread(target=run, args=(number,)) for number in range(len(calls))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+        assert not any(thread.is_alive() for thread in threads), "a writer never ended"
+        assert not errors, errors
+        return outcomes
+
+    @pytest.mark.parametrize("writers", [2, 3, 5], ids=["two", "three", "five"])
+    def test_writers_at_once_lose_no_rule(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writers: int):
+        store = tmp_path / "rules.json"
+
+        outcomes = self._at_once(monkeypatch, [functools.partial(upsert_rule, {"id": f"rule_{number}", "name": f"Regla {number}"}, rules_file=store) for number in range(writers)])
+
+        assert outcomes == ["created"] * writers
+        assert sorted(rule["id"] for rule in load_rules(store)) == [f"rule_{number}" for number in range(writers)]
+        assert [path.name for path in tmp_path.iterdir()] == ["rules.json"]  # neither a lock nor a temporary file is left behind
+
+    def test_two_syncs_at_once_keep_their_rules_and_the_users(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        store = tmp_path / "rules.json"
+        upsert_rule({"id": "rule_manual", "name": "Hecho a mano"}, rules_file=store)
+        summary = _summary(_record(), _record(key="other", label="Other", status="critical", age_hours=90.0))
+        matches = [_stack_match(), _stack_match(cve="CVE-2026-2222")]
+
+        freshness, cves = self._at_once(
+            monkeypatch,
+            [functools.partial(sync_freshness_rules, summary, rules_file=store, now=NOW), functools.partial(sync_stack_cve_rules, matches, rules_file=store)],
+        )
+
+        assert freshness == cves == {"created": 2, "updated": 0, "unchanged": 0, "resolved": 0}
+        assert sorted(rule["id"] for rule in load_rules(store)) == ["data_freshness_other", "data_freshness_t", "rule_manual", "stack_cve_n8n-io_n8n_cve-2026-1234", "stack_cve_n8n-io_n8n_cve-2026-2222"]
+        assert [path.name for path in tmp_path.iterdir()] == ["rules.json"]
+
+    def test_a_sync_is_one_transaction_and_writes_the_store_once(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        store = tmp_path / "rules.json"
+        written: list[int] = []
+        real_save = rules_store.save_rules
+
+        def counting_save(rules, rules_file=None):
+            written.append(len(rules))
+            real_save(rules, rules_file)
+
+        monkeypatch.setattr(rules_store, "save_rules", counting_save)
+        upsert_rule({"id": "rule_manual", "name": "Hecho a mano"}, rules_file=store)
+
+        counts = sync_stack_cve_rules([_stack_match(cve=f"CVE-2026-{number:04d}") for number in range(4)], rules_file=store)
+
+        assert counts["created"] == 4 and written == [1, 5]  # the rule made by hand, then the whole sync: it used to write once per rule
+        assert len(load_rules(store)) == 5
+
+    def test_a_producer_that_cannot_take_the_lock_in_time_gives_up_with_a_typed_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        store = tmp_path / "rules.json"
+        upsert_rule({"id": "rule_1", "name": "Uno"}, rules_file=store)
+        lock = store.with_name(f"{store.name}.lock")
+        lock.write_text("another producer", encoding="utf-8")  # taken, and not old: nobody breaks it
+        monkeypatch.setattr(rules_store, "LOCK_TIMEOUT_SECONDS", 0.2, raising=False)
+        before = store.read_bytes()
+
+        with pytest.raises(Exception) as failed:
+            upsert_rule({"id": "rule_2", "name": "Dos"}, rules_file=store)
+
+        assert type(failed.value) is rules_store.RulesStoreLocked
+        assert store.read_bytes() == before and lock.read_text(encoding="utf-8") == "another producer"  # the store and a lock that is not ours
+        assert [path.name for path in tmp_path.iterdir()] == ["rules.json", "rules.json.lock"]
+        assert str(store) not in str(failed.value)
+
+    def test_a_lock_left_by_a_process_that_died_is_broken(self, tmp_path: Path):
+        store = tmp_path / "rules.json"
+        store.write_text(json.dumps([{"id": "rule_1", "name": "Uno"}]), encoding="utf-8")
+        lock = store.with_name(f"{store.name}.lock")
+        lock.write_text("a process that died holding it", encoding="utf-8")
+        old = time.time() - 10 * 60
+        os.utime(lock, (old, old))
+
+        assert upsert_rule({"id": "rule_2", "name": "Dos"}, rules_file=store) == "created"
+
+        assert [rule["id"] for rule in load_rules(store)] == ["rule_1", "rule_2"]
+        assert [path.name for path in tmp_path.iterdir()] == ["rules.json"]
+
+    def test_the_lock_is_taken_for_the_change_and_never_left_behind(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """The lock is taken once per change; a write that fails inside it leaves no lock to block the next producer."""
+        store = tmp_path / "rules.json"
+        before = _a_store_whose_write_is_refused(store)
+        real_lock = getattr(rules_store, "file_lock", None)
+        taken: list[Path] = []
+
+        def spy(path, **timing):
+            taken.append(Path(path))
+            return real_lock(path, **timing) if real_lock else nullcontext()
+
+        monkeypatch.setattr(rules_store, "file_lock", spy, raising=False)
+
+        with pytest.raises(Exception) as failed:
+            upsert_rule({"id": "rule_2", "name": "Dos"}, rules_file=store)
+
+        assert type(failed.value) is rules_store.RulesStoreWriteError and store.read_bytes() == before
+        assert taken == [store]
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["rules.json", "rules.json.tmp"]
+
+    def test_nothing_to_write_takes_no_lock_and_creates_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """The lock comes only with something to write (T-255): a rule that is already there, an absent rule or a sync with nothing to
+        say takes none, and a store that was never written stays a folder that does not exist."""
+        store = tmp_path / "data" / "alerts" / "rules.json"
+        real_lock = getattr(rules_store, "file_lock", None)
+        taken: list[Path] = []
+
+        def spy(path, **timing):
+            taken.append(Path(path))
+            return real_lock(path, **timing) if real_lock else nullcontext()
+
+        monkeypatch.setattr(rules_store, "file_lock", spy, raising=False)
+        rule = {"id": "rule_1", "name": "Hecho a mano"}
+
+        assert pause_rule("nope", rules_file=store) is False and not store.parent.exists()  # nothing to write, and no store to lock
+        assert upsert_rule(rule, rules_file=store) == "created"
+        assert upsert_rule(rule, rules_file=store) == "unchanged"
+        assert sync_freshness_rules(_summary(_record(status="fresh", age_hours=1.0)), rules_file=store, now=NOW) == NOTHING
+        assert sync_stack_cve_rules([], rules_file=store) == NOTHING
+
+        assert taken == [store]  # the one change of them all
+        assert [path.name for path in store.parent.iterdir()] == ["rules.json"]
 
 
 class TestUpsertRule:
