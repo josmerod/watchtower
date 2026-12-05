@@ -162,8 +162,9 @@ What `run()` does (`src/etl/base.py`):
 
 - **Fetch**: `requests` with a timeout, sending `SCRAPER_DEFAULT_USER_AGENT`
   (`src/constants/etl.py`), or `feedparser` for RSS. Retry with `@with_retry`
-  or `fetch_with_retry(url, timeout=...)` from `src/utils/retry.py` — 4
-  attempts with ~1/2/4 s backoff on network errors.
+  or `fetch_with_retry(url, timeout=...)` from `src/utils/retry.py`: 4 attempts (the first
+  and three retries) with ~1/2/4 s backoff on a connection error, a timeout, a 429 and a
+  5xx. Any other 4xx, and a challenge page, is asked once (since PR 116).
 - **Save**: resolve the folder with `get_project_root()` and
   `ensure_directories([...])` from `src/utils/file_system.py` — never a
   hardcoded absolute path, and never a path derived from `__file__`: that one
