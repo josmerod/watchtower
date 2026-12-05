@@ -40,29 +40,55 @@ RSS_FEEDS: dict[str, str] = {
 
 
 @with_retry
+def fetch_techcrunch_feed(source: str, url: str) -> feedparser.FeedParserDict:
+    """Fetches and parses ONE feed of TechCrunch.
+
+    A failed request raises, so ``with_retry`` asks again on a transient error (a connection error, a timeout, a 429, a 5xx).
+    The error that remains, and one the policy does not retry, reaches ``fetch_techcrunch_feeds``, which counts the feed as
+    lost and goes on with the others. Until T-381 the decorator sat on that function, with the loop of feeds and its own
+    ``except`` inside it: no error ever reached the decorator, and a failing feed was asked once.
+
+    Returns:
+        The parsed feed.
+
+    Raises:
+        requests.RequestException: The feed refused the request, did not answer in time or answered with an error status,
+            after the attempts of the retry policy.
+        ValueError: The body of the feed cannot be parsed.
+        TypeError: The body of the feed cannot be parsed.
+    """
+    # Use requests with User-Agent to avoid blocking
+    headers = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}
+    response = requests.get(url, headers=headers, timeout=30)
+    response.raise_for_status()
+
+    feed = feedparser.parse(response.content)
+
+    if feed.bozo:
+        logger.warning(f"Error parsing feed from {source}: {feed.bozo_exception}")
+        # Continue anyway as bozo often triggers on minor encoding issues but data is usable
+    return feed
+
+
 def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
     """Fetches and parses RSS feeds from TechCrunch.
+
+    A feed that fails after the attempts of ``with_retry`` is said at ERROR and counted. The feeds that answered are saved,
+    and the run ends with an error only when none did (see ``main``).
 
     Returns:
         List of news entries with metadata from TechCrunch RSS feeds.
     """
     entries: list[dict[str, Any]] = []
+    failed_feeds = 0
 
     for source, url in RSS_FEEDS.items():
         logger.info(f"Fetching TechCrunch RSS feed from {source} at {url}")
         try:
-            # Use requests with User-Agent to avoid blocking
-            headers = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}
-            response = requests.get(url, headers=headers, timeout=30)
-            response.raise_for_status()
-
-            feed = feedparser.parse(response.content)
-
-            if feed.bozo:
-                logger.warning(f"Error parsing feed from {source}: {feed.bozo_exception}")
-                # Continue anyway as bozo often triggers on minor encoding issues but data is usable
+            feed = fetch_techcrunch_feed(source, url)
         except (requests.RequestException, ValueError, TypeError) as e:
             logger.error(f"Could not fetch or parse feed from {source}: {e}")
+            failed_feeds += 1
             continue
 
         for entry in feed.entries:
@@ -156,6 +182,9 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
             }
 
             entries.append(entry_data)
+
+    if failed_feeds:
+        logger.error(f"Could not read {failed_feeds} of the {len(RSS_FEEDS)} feeds; feeds read: {len(RSS_FEEDS) - failed_feeds}")
 
     logger.info(f"Retrieved {len(entries)} items from TechCrunch RSS feeds")
     return entries

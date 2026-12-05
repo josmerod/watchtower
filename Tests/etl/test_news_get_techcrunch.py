@@ -8,6 +8,11 @@ A second defect, found by the agents of that PR: the test that sends a date to t
 true for ``Tue`` and ``Thu`` too. An RSS date of those two days took that branch, failed there and stayed raw, with a warning
 per entry, while its siblings got an ISO date.
 
+A third defect (T-381): ``@with_retry`` sat on the function that loops over the six feeds, and the error of a failed feed was
+caught inside that loop, so none ever reached the decorator and a failing feed was asked once. The decorator is on the request
+of ONE feed now: a transient failure is asked again, a feed that still fails is counted, and the run ends with an error only
+when no feed could be read, as before. How many attempts the shared policy makes is not pinned here, only that it was reached.
+
 No test reaches the network: ``requests.get`` is replaced at the module's namespace. No test reads or writes a real
 ``data/``: the project root is ``tmp_path``.
 """
@@ -20,6 +25,7 @@ from pathlib import Path
 
 import pytest
 import requests
+import tenacity
 
 from src.etl.news import news_get_techcrunch as etl
 
@@ -58,15 +64,22 @@ FEEDS = list(etl.RSS_FEEDS)
 
 
 class _Response:
-    def __init__(self, content: bytes) -> None:
+    """What ``requests.get`` hands back: the feed's bytes, and a status that ``raise_for_status`` turns into the error ``requests`` raises
+    (an ``HTTPError`` that carries the response, so that a reader of the status code finds it)."""
+
+    def __init__(self, content: bytes, status: int = 200) -> None:
         self.content = content
+        self.status = status
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status >= 400:
+            response = requests.Response()
+            response.status_code = self.status
+            raise requests.HTTPError(f"{self.status} Server Error for the feed", response=response)
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, **answers) -> list[str]:
-    """Make ``requests.get`` answer every feed with its own entry, except the addresses in ``answers`` (feed bytes or an error to raise).
+    """Make ``requests.get`` answer every feed with its own entry, except the addresses in ``answers`` (feed bytes, a ``_Response`` or an error to raise).
 
     Returns the addresses asked, in order.
     """
@@ -77,7 +90,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, **answers) -> list[str]:
         answer = answers.get(url, ONE_ENTRY_EACH[url])
         if isinstance(answer, Exception):
             raise answer
-        return _Response(answer)
+        return answer if isinstance(answer, _Response) else _Response(answer)
 
     monkeypatch.setattr(etl.requests, "get", get)
     return asked
@@ -98,6 +111,12 @@ def previous(root: Path) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shared retry policy waits between the attempts of ``with_retry``; not here."""
+    monkeypatch.setattr(etl.fetch_techcrunch_feed.retry, "wait", tenacity.wait_none())
+
+
 def _kept(previous: Path) -> None:
     """The previous file is as it was, and no dated copy of the failed run was written next to it."""
     assert previous.read_bytes() == PREVIOUS
@@ -109,15 +128,17 @@ def _saved(root: Path) -> list[dict]:
 
 
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: Path) -> None:
-    """Every feed refuses the connection: nothing was read, so the run ends with an error."""
+    """Every feed refuses the connection: nothing was read, so the run ends with an error. Each failure reached ``with_retry``, which asked again."""
     asked = _serve(monkeypatch, **{url: requests.ConnectionError("network down") for url in etl.RSS_FEEDS.values()})
     caplog.set_level(logging.ERROR, logger="TechCrunchETL")
 
     with pytest.raises(RuntimeError, match="TechCrunch ETL read nothing"):
         etl.main()
 
-    assert asked == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed once: one failure never reaches with_retry, as before
-    assert caplog.text.count("Could not fetch or parse feed from") == len(FEEDS)  # said for each feed, as before
+    assert list(dict.fromkeys(asked)) == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed, in order
+    assert min(asked.count(url) for url in asked) >= 2  # asked again by with_retry, every one (how many times is the policy's)
+    assert caplog.text.count("Could not fetch or parse feed from") == len(FEEDS)  # said once for each feed, after its last attempt
+    assert "Could not read 6 of the 6 feeds; feeds read: 0" in caplog.text
     _kept(previous)
 
 
@@ -156,9 +177,36 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeyp
 
     etl.main()
 
-    assert asked == [etl.RSS_FEEDS[source] for source in FEEDS]
+    assert list(dict.fromkeys(asked)) == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed, in order
+    assert asked.count(dead) >= 2  # the failure left the decorated function and reached with_retry, which asked again
+    assert caplog.text.count("Could not fetch or parse feed from techcrunch_ai") == 1  # said once, after its last attempt
     assert "Could not fetch or parse feed from techcrunch_ai: network down" in caplog.text
+    assert "Could not read 1 of the 6 feeds; feeds read: 5" in caplog.text
     assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "techcrunch_ai"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "failure"),
+    [
+        (requests.ConnectionError("network down"), "a connection error"),
+        (requests.Timeout("read timed out"), "a timeout"),
+        (_Response(b"", status=429), "an HTTP 429"),
+        (_Response(b"", status=503), "an HTTP 5xx"),
+    ],
+    ids=["connection error", "timeout", "HTTP 429", "HTTP 503"],
+)
+def test_a_transient_failure_of_one_feed_reaches_with_retry_and_is_asked_again(root: Path, monkeypatch: pytest.MonkeyPatch, answer, failure: str) -> None:
+    """Each failure the retry policy asks again for (a connection error, a timeout, a 429, a 5xx) leaves the request of the feed and
+    reaches ``with_retry``: the feed is asked more than once. Until T-381 the error was caught inside the decorated loop and the feed was
+    asked once, whatever the failure."""
+    dead = etl.RSS_FEEDS["techcrunch_funding"]
+    asked = _serve(monkeypatch, **{dead: answer})
+
+    etl.main()
+
+    assert asked.count(dead) >= 2, f"{failure} was asked once: it never reached with_retry"
+    assert list(dict.fromkeys(asked)) == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed, in order
+    assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "techcrunch_funding"]
 
 
 TUESDAY, WEDNESDAY, THURSDAY = "Tue, 02 Dec 2026 10:00:00 +0000", "Wed, 02 Dec 2026 10:00:00 +0000", "Thu, 03 Dec 2026 10:00:00 +0000"
