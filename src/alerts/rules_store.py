@@ -25,10 +25,12 @@ dependency-free API against that shared file:
   it is resumed or resolves.
 * :func:`set_rule_active` — deactivate or reactivate a rule made by hand.
 
-Rules managed by the freshness sync are namespaced with
-``FRESHNESS_RULE_PREFIX``, stack-CVE rules with ``STACK_CVE_RULE_PREFIX`` and
-price-watch rules with ``PRICE_RULE_PREFIX``, so manually-created user rules
-are never touched.
+A sync makes its rules under ids of its own (``FRESHNESS_RULE_PREFIX``,
+``STACK_CVE_RULE_PREFIX``, ``STACK_EOL_RULE_PREFIX``, ``PRICE_RULE_PREFIX``)
+and marks them ``auto_managed``. It upserts a rule only when its id is free or
+the rule holding it is one it made, and it retires only those: a rule made by
+hand is never written over nor deleted, not even under the id of a rule the
+sync wanted (it then counts as ``unchanged``).
 
 The store fails loudly (T-386). A store that does not exist is a first run: an
 empty list. One that cannot be read, or that does not hold a list of rules,
@@ -396,9 +398,22 @@ def set_rule_active(rule_id: str, active: bool, rules_file: Path | None = None) 
     return _change_rule(rule_id, lambda rule: {"active": active}, rules_file)
 
 
+def _made_by_a_sync(rule: dict[str, Any]) -> bool:
+    """Whether a sync made ``rule``: every rule a sync writes carries ``auto_managed``, and a rule made by hand does not."""
+    return rule.get("auto_managed") is True
+
+
+def _upsert_of_a_sync(rules: list[dict[str, Any]], rule: dict[str, Any]) -> str:
+    """A sync's upsert: :func:`_upsert`, unless a rule made by hand holds the id; that one is left as it is and counts as ``unchanged``."""
+    position = _place_of(rules, rule.get("id"))
+    if position is not None and not _made_by_a_sync(rules[position]):
+        return "unchanged"
+    return _upsert(rules, rule)
+
+
 def _retire(rules: list[dict[str, Any]], prefix: str, keep: set[str]) -> int:
-    """Remove in place the rules of the ``prefix`` namespace whose id is not in ``keep``; return how many were there."""
-    kept = [rule for rule in rules if not (isinstance(rule, dict) and str(rule.get("id", "")).startswith(prefix) and rule.get("id") not in keep)]
+    """Remove in place the rules a sync made under ``prefix`` whose id is not in ``keep``; return how many were there."""
+    kept = [rule for rule in rules if not (isinstance(rule, dict) and _made_by_a_sync(rule) and str(rule.get("id", "")).startswith(prefix) and rule.get("id") not in keep)]
     removed = len(rules) - len(kept)
     rules[:] = kept
     return removed
@@ -410,7 +425,9 @@ def sync_freshness_rules(summary: dict[str, Any], rules_file: Path | None = None
     For every source in the summary: ``stale``/``critical`` sources get their
     rule upserted (idempotent, keyed by ``data_freshness_{key}``); sources back
     to ``fresh`` get their rule resolved (removed). Rules for sources no longer
-    in the registry are also cleaned up. Manually-created rules are untouched.
+    in the registry are also cleaned up. Only the rules this sync made are
+    written over or retired: a rule made by hand stays as it is, even under
+    the id of a rule the sync wanted (it counts as ``unchanged``).
     One transaction: the store is written once, under its lock, and the counts
     are of what is on the disk when it answers.
 
@@ -434,7 +451,7 @@ def sync_freshness_rules(summary: dict[str, Any], rules_file: Path | None = None
     def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
         counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
         for rule in wanted:
-            counts[_upsert(rules, rule)] += 1
+            counts[_upsert_of_a_sync(rules, rule)] += 1
         # Sources back to fresh, and sources removed from the registry (their keys vanish from SOURCE_FILES).
         counts["resolved"] = _retire(rules, FRESHNESS_RULE_PREFIX, keep)
         return counts
@@ -493,8 +510,10 @@ def sync_stack_cve_rules(stack_matches: list[dict[str, Any]], rules_file: Path |
     (idempotent, keyed by ``stack_cve_{repo}_{cve}``); matches that dropped
     out of the KEV window get their rule resolved (removed). Manually-created
     and freshness rules are untouched — cleanup only touches the
-    ``stack_cve_`` namespace. One transaction: the store is written once, under
-    its lock, and the counts are of what is on the disk when it answers.
+    ``stack_cve_`` namespace, and in it only the rules this sync made: a rule
+    made by hand stays as it is, even under the id of a rule the sync wanted
+    (it counts as ``unchanged``). One transaction: the store is written once,
+    under its lock, and the counts are of what is on the disk when it answers.
 
     Args:
         stack_matches: Match groups from
@@ -535,7 +554,7 @@ def sync_stack_cve_rules(stack_matches: list[dict[str, Any]], rules_file: Path |
     def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
         counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
         for rule in wanted:
-            counts[_upsert(rules, rule)] += 1
+            counts[_upsert_of_a_sync(rules, rule)] += 1
         counts["resolved"] = _retire(rules, STACK_CVE_RULE_PREFIX, keep)  # CVEs aged out of the KEV window (no longer matched)
         return counts
 
@@ -557,9 +576,11 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
     get their rule resolved. Untracked products are never touched, and neither
     is the rule of a tracked product that carries an ``error``: it could not be
     read in that run, so whether it is near its end is unknown, and unknown
-    must not pass for "back in the clear". One transaction: the store is written
-    once, under its lock, and the counts are of what is on the disk when it
-    answers.
+    must not pass for "back in the clear". Only the rules this sync made are
+    written over or retired: a rule made by hand stays as it is, even under
+    the id of a rule the sync wanted (it counts as ``unchanged``).
+    One transaction: the store is written once, under its lock, and the counts
+    are of what is on the disk when it answers.
 
     Args:
         products: Product records from
@@ -616,7 +637,7 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
     def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
         counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
         for rule in wanted:
-            counts[_upsert(rules, rule)] += 1
+            counts[_upsert_of_a_sync(rules, rule)] += 1
         counts["resolved"] = _retire(rules, STACK_EOL_RULE_PREFIX, keep)  # products back inside the support window, or no longer emitting days
         return counts
 
@@ -687,9 +708,11 @@ def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None)
     (idempotent, keyed by ``price_<product id>``); a product back above its
     target, or absent from ``rows`` because it left the user's list, gets its
     rule resolved (removed). Manually-created, freshness and stack rules are
-    untouched — cleanup only touches the ``price_`` namespace. One transaction:
-    the store is written once, under its lock, and the counts are of what is on
-    the disk when it answers.
+    untouched — cleanup only touches the ``price_`` namespace, and in it only
+    the rules this sync made: a rule made by hand stays as it is, even under
+    the id of a rule the sync wanted (it counts as ``unchanged``).
+    One transaction: the store is written once, under its lock, and the counts
+    are of what is on the disk when it answers.
 
     Args:
         rows: The snapshot's ``rows`` (``data/price_watch/price_watch_latest.json``).
@@ -713,7 +736,7 @@ def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None)
     def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
         counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
         for rule in wanted:
-            counts[_upsert(rules, rule)] += 1
+            counts[_upsert_of_a_sync(rules, rule)] += 1
         counts["resolved"] = _retire(rules, PRICE_RULE_PREFIX, keep)  # back above the target, or gone from the user's list (the history file stays)
         return counts
 

@@ -21,10 +21,12 @@ from src.alerts import rules_store
 from src.alerts.rules_store import (
     SEVERITY_BY_FRESHNESS,
     build_freshness_rule,
+    build_price_rule,
     build_stack_cve_rule,
     load_rules,
     pause_rule,
     resolve_rule,
+    save_rules,
     set_rule_active,
     stack_cve_rule_id,
     sync_freshness_rules,
@@ -176,7 +178,7 @@ class TestTheStoreFailsLoudly:
         assert str(tmp_path) not in str(failed.value) + str(refused.value)
 
 
-THE_RULE_OF_THE_KEYBOARD = {"id": "price_mx-keys-s", "name": "Precio antiguo", "active": True}  # every change of CHANGES has something to write over it
+THE_RULE_OF_THE_KEYBOARD = {"id": "price_mx-keys-s", "name": "Precio antiguo", "active": True, "auto_managed": True}  # made by the price watch: every change of CHANGES has something to write over it
 
 
 def _a_store_whose_write_is_refused(store: Path) -> bytes:
@@ -398,6 +400,81 @@ class TestTheProducersTakeTurns:
 
         assert taken == [store]  # the one change of them all
         assert [path.name for path in store.parent.iterdir()] == ["rules.json"]
+
+
+BY_HAND = {"name": "Hecha a mano", "description": "Una regla mía, con sus campos", "active": True, "notes": "mía"}  # a rule made by hand: no ``auto_managed``
+
+
+def _product(product: str, days: int = 30) -> dict:
+    """A tracked product of the EOL ETL, ending support in ``days`` days (in years when far)."""
+    return {"product": product, "label": product.capitalize(), "tracked": True, "days_to_eol": days, "nearest_eol": "2026-10-10" if days < 100 else "2028-05-01"}
+
+
+# Per sync: the two calls that put it to work (one that makes rules, one that justifies none of its kind), the id of the
+# rule it makes besides the one a rule made by hand holds, and the two ids under its namespace that no rule of its own has.
+KINDS = {
+    "freshness": {
+        "held": "data_freshness_t",
+        "orphan": "data_freshness_gone",
+        "raise": lambda store: sync_freshness_rules(_summary(_record(), _record(key="other", label="Other", status="critical", age_hours=90.0)), rules_file=store, now=NOW),
+        "clear": lambda store: sync_freshness_rules(_summary(_record(status="fresh", age_hours=1.0), _record(key="other", label="Other", status="fresh", age_hours=1.0)), rules_file=store, now=NOW),
+        "made": "data_freshness_other",
+    },
+    "stack-cve": {
+        "held": "stack_cve_n8n-io_n8n_cve-2026-1234",
+        "orphan": "stack_cve_jellyfin_jellyfin_cve-2020-0001",
+        "raise": lambda store: sync_stack_cve_rules([_stack_match(), _stack_match(cve="CVE-2026-2222")], rules_file=store),
+        "clear": lambda store: sync_stack_cve_rules([], rules_file=store),
+        "made": "stack_cve_n8n-io_n8n_cve-2026-2222",
+    },
+    "stack-eol": {
+        "held": "stack_eol_debian",
+        "orphan": "stack_eol_alpine",
+        "raise": lambda store: sync_stack_eol_rules([_product("debian"), _product("ubuntu")], rules_file=store),
+        "clear": lambda store: sync_stack_eol_rules([_product("debian", 600), _product("ubuntu", 600)], rules_file=store),
+        "made": "stack_eol_ubuntu",
+    },
+    "price": {
+        "held": "price_mx-keys-s",
+        "orphan": "price_oldthing",
+        "raise": lambda store: sync_price_rules([_price_row("amazon", 29.99), _price_row("shopmania", 35.0, product_id="m705", target=40.0, name="Logitech M705")], rules_file=store),
+        "clear": lambda store: sync_price_rules([], rules_file=store),
+        "made": "price_m705",
+    },
+}
+
+
+def _the_other_kinds(kind: str) -> list[dict]:
+    """One rule of each of the three kinds a sync does not make, as its sync makes it."""
+    made = {
+        "freshness": lambda: build_freshness_rule(_record(key="other", label="Other", status="critical", age_hours=90.0), now=NOW),
+        "stack-cve": lambda: build_stack_cve_rule("jellyfin/jellyfin", "jellyfin", "CVE-2026-3333"),
+        "stack-eol": lambda: {"id": "stack_eol_python", "name": "Fin de soporte: Python", "severity": "high", "status": "eol-approaching", "source": "stack_eol", "source_key": "python", "active": True, "auto_managed": True},
+        "price": lambda: build_price_rule([_price_row("shopmania", 35.0, product_id="g502", target=40.0, name="Logitech G502")]),
+    }
+    return [make() for name, make in made.items() if name != kind]
+
+
+class TestTheUsersRules:
+    """T-386: the rules of the user are never touched. A sync makes and retires the rules it made (they carry ``auto_managed``, under
+    its ids); a rule made by hand stays as it is, even under the id of a rule the sync wanted: it is neither written over nor
+    deleted. The cleanup used to go by the id alone, and so did the upsert: a rule made by hand under the namespace of a sync
+    was overwritten, and deleted when the sync stopped wanting that id."""
+
+    @pytest.mark.parametrize("kind", list(KINDS))
+    def test_a_sync_touches_only_the_rules_it_made(self, tmp_path: Path, kind: str):
+        store = tmp_path / "rules.json"
+        sync = KINDS[kind]
+        by_hand = [{**BY_HAND, "id": sync["held"]}, {**BY_HAND, "id": sync["orphan"]}, {**BY_HAND, "id": "rule_1"}]
+        others = _the_other_kinds(kind)
+        save_rules([*by_hand, *others], rules_file=store)
+
+        assert sync["raise"](store) == {"created": 1, "updated": 0, "unchanged": 1, "resolved": 0}  # its other rule is made; the id held by hand is left alone, and so is the orphan
+        assert [rule["id"] for rule in load_rules(store)] == [*(rule["id"] for rule in by_hand), *(rule["id"] for rule in others), sync["made"]]
+
+        assert sync["clear"](store) == {"created": 0, "updated": 0, "unchanged": 0, "resolved": 1}  # the rule it made goes; the ones made by hand stay, the orphan too
+
+        assert load_rules(store) == [*by_hand, *others]  # every rule of the user, and every rule of the other kinds, field for field
 
 
 class TestUpsertRule:
