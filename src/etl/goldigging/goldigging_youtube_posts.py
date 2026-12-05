@@ -108,7 +108,6 @@ UNAVAILABLE_VIDEO_MARKERS = ("members-only", "this channel's members", "premiere
 RAW_CHANNEL_ID = re.compile(r"UC[\w-]{22}")
 
 MAX_WORKERS_PER_CHANNEL = 2  # Max concurrent video fetches per channel (reduced from 8 to save memory)
-RATE_LIMIT_DELAY = 0.1  # Delay between API calls in seconds
 CACHE_TTL = 300  # Cache TTL in seconds (5 minutes)
 MAX_CACHE_ENTRIES = 200  # Hard cap per cache: evict oldest beyond this (was unbounded -> leak)
 CHANNEL_CACHE: dict[str, tuple[dict, float]] = {}  # Cache for channel info
@@ -135,14 +134,6 @@ def _cache_put(cache: dict, key: str, value) -> None:
         while len(cache) >= MAX_CACHE_ENTRIES:
             cache.pop(next(iter(cache)))
     cache[key] = (value, time.time())
-
-
-def caches_memory_mb() -> float:
-    """Rough estimate of cache footprint (for logging/monitoring)."""
-    import sys
-
-    total = sum(sys.getsizeof(c) for c in (CHANNEL_CACHE, VIDEO_CACHE))
-    return total / (1024 * 1024)
 
 
 def clear_caches() -> None:
@@ -233,20 +224,6 @@ def youtube_wont_serve(error: str) -> bool:
     """
     lowered = error.lower()
     return any(marker in lowered for marker in UNAVAILABLE_VIDEO_MARKERS)
-
-
-def rate_limited_fetch(url: str, ydl: yt_dlp.YoutubeDL, delay: float = RATE_LIMIT_DELAY) -> dict | None:
-    """Fetch data with rate limiting."""
-    try:
-        result = ydl.extract_info(url, download=False)
-        if delay > 0:
-            time.sleep(delay)
-        return result
-    except Exception as e:  # broad by design: yt-dlp extract_info on external site
-        logger.debug(f"Rate limited fetch failed for {url}: {e!s}")
-        if delay > 0:
-            time.sleep(delay)
-        return None
 
 
 _SERVED, _UNAVAILABLE, _FAILED = "served", "unavailable", "failed"
