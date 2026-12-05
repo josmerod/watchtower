@@ -1310,6 +1310,40 @@ def test_an_entry_of_valencia_local_without_a_date_is_not_dated_by_the_run(tmp_p
     assert (seen["status"], seen["age_hours"]) == ("stale", 30.0) and "content_age_hours" not in seen
 
 
+def test_valencia_local_is_watched_by_its_file_and_by_its_newest_item(tmp_path, monkeypatch):
+    """T-395: the test per source that Valencia Local lacked. The guard that reads the real files needs a copy of ``data/`` and skips in CI,
+    so only a test per source says there whether the rule reads the date the ETL writes: without one, the misnamed key above lasted
+    from T-234 to PR 121.
+
+    The file is the ETL's own output (``_valencia_local_file``). Its 38 items of 2026-12-01 had a median gap of 2.5 h and a longest
+    one of 74 h, so the file is judged like any feed (a day without a write is stale, a week dead) and its newest item is given five
+    days before stale and two weeks before critical.
+    """
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["valencia_local"]
+    assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == ("valencia_local/valencia_local_latest.json", 26, 168, "published")
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (120, 336) and "requires" not in entry
+    path = tmp_path / entry["path"]
+
+    never = _status_of(entry, tmp_path)
+    assert (never["status"], never["exists"], never["missing"]) == ("critical", False, True)  # never written: before the first run, or every run failed
+
+    # (age of the newest item, age of the file) → status, and the age that decided, which is the one the alert rule shows
+    for newest, file_age, expected, age in (
+        (1, 1, "fresh", 1.0),
+        (74, 1, "fresh", 1.0),  # the longest gap measured between two items: still on time
+        (119, 1, "fresh", 1.0),  # just under five days without news
+        (120, 1, "stale", 120.0),  # five days without news on a file an hour old: the item's age is the one that decided
+        (335, 1, "stale", 335.0),
+        (336, 1, "critical", 336.0),  # two weeks without news
+        (1, 30, "stale", 30.0),  # the file a day and a quarter old: the ETL wrote nothing, whatever its items say
+        (1, 200, "critical", 200.0),
+    ):
+        records = _valencia_local_file(monkeypatch, path, [newest, newest + 2], file_age)  # two items over the two feeds: the older one says nothing
+        assert [record["published"] for record in records] == [_ago(newest), _ago(newest + 2)]
+        seen = _status_of(entry, tmp_path)
+        assert (seen["status"], seen["age_hours"]) == (expected, age), (newest, file_age, seen)
+
+
 def test_a_date_the_source_gives_without_its_day_is_read_as_the_first_of_its_month(tmp_path):
     """models.dev dates a model "YYYY-MM-DD", or "YYYY-MM" when it knows no day, and the leaderboard ETL keeps what it is given
     (``clean_release_date``); the publication date of the two Arena boards validates against the same pattern. Until the audit
