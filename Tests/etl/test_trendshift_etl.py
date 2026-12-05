@@ -111,6 +111,24 @@ def _records(period: str) -> list[dict[str, Any]]:
     return etl.build_records(_entries(period), period, snapshot_at=SNAPSHOT)
 
 
+READ_NOTHING = "Trendshift ETL read nothing: "
+CHALLENGE = "<html><head><title>Just a moment</title></head></html>"
+# The page without its ranking: the site redesigned it, or serves something else to a plain client.
+PAGE_WITHOUT_THE_LIST = "<html><body><h1>Trendshift</h1>A redesigned page</body></html>"
+
+
+def _previous_rankings(folder: Path) -> dict[str, bytes]:
+    """A previous ``_latest`` file per fetched ranking, as a run that read nothing must leave them."""
+    for period in FETCHED:
+        (folder / f"trendshift_{period}_latest.json").write_text(f"[the previous {period} ranking]", encoding="utf-8")
+    return _tree(folder)
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, with its bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(*args: Any, **kwargs: Any) -> None:
@@ -661,22 +679,36 @@ class TestRun:
         assert records["m-bain/whisperX"]["first_seen"] == "2026-11-28T10:00:00Z"
         assert records["trustno1-coder/VIctory-NVIDIA"]["first_seen"] == SNAPSHOT_TEXT
 
-    def test_nothing_usable_keeps_the_last_good_file_and_exits_cleanly(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_nothing_usable_keeps_the_last_good_file_and_fails_the_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """Every ranking refused: the files stay as they were, and the run ends with an error, not with exit 0."""
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-        challenge = _response("<html><head><title>Just a moment</title></head></html>", status=403, headers={"cf-mitigated": "challenge"})
+        challenge = _response(CHALLENGE, status=403, headers={"cf-mitigated": "challenge"})
         _serve(monkeypatch, _response(_page("daily")), challenge)
         etl.run(now=SNAPSHOT, periods=("daily",), output_dir=tmp_path / "data" / "github")
         latest = tmp_path / "data" / "github" / "trendshift_daily_latest.json"
         good, good_mtime = latest.read_bytes(), latest.stat().st_mtime_ns
 
-        assert etl.run() == {"daily": 0, "weekly": 0, "monthly": 0}
-        etl.main()
-        etl.main()
+        with pytest.raises(RuntimeError, match=READ_NOTHING) as failed:
+            etl.run()
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match=READ_NOTHING):
+                etl.main()
 
+        assert str(failed.value) == "Trendshift ETL read nothing: none of the 3 rankings asked (daily, weekly, monthly) gave a repository list; nothing was saved and the previous file is kept"
         assert latest.read_bytes() == good
         assert latest.stat().st_mtime_ns == good_mtime
         # The rankings that were never answered get no file either.
         assert sorted(path.name for path in latest.parent.iterdir()) == ["trendshift_daily_20261128_060000.json", latest.name]
+
+    def test_a_network_error_on_every_ranking_fails_the_run_without_writing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        calls = _serve(monkeypatch, requests.ConnectionError("Name or service not known"))
+        before = _previous_rankings(tmp_path)
+
+        with pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert len(calls) == 4 * len(FETCHED)  # every ranking is tried four times, none is answered
+        assert _tree(tmp_path) == before
 
     def test_the_adult_repository_of_the_2026_11_28_ranking_never_reaches_the_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         adult = {**_entry("daily", "openBitFun/OpenBitFun"), "rank": 3, "full_name": "dirdon1234/Hentai-Park"}
@@ -715,15 +747,36 @@ class TestRun:
         assert latest.stat().st_mtime_ns == good_mtime
         assert sorted(path.name for path in tmp_path.iterdir()) == ["trendshift_daily_20261128_060000.json", latest.name]
 
-    def test_a_blocked_run_warns(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    def test_a_blocked_run_warns_and_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         _serve(monkeypatch, _response(status=429))
 
-        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match=READ_NOTHING):
             etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
         assert "HTTP 429, rate limited" in caplog.text
         for period in FETCHED:
             assert f"trendshift_{period}_latest.json is left as it was" in caplog.text
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize("body", [_page_with([]), PAGE_WITHOUT_THE_LIST], ids=["empty-ranking", "page-without-the-list"])
+    def test_a_page_without_repositories_on_every_ranking_fails_the_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, body: str):
+        """The source answered, but no answer holds a ranking: nothing was read, and the run says so."""
+        calls = _serve(monkeypatch, _response(body))
+        before = _previous_rankings(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert len(calls) == len(FETCHED)  # a well-formed answer is not retried
+        assert "carries no repository list: the page changed or is blocked" in caplog.text
+        assert _tree(tmp_path) == before
+
+    def test_rankings_that_only_hold_excluded_repositories_were_read_and_end_the_run_as_usual(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """The source answered every ranking: the blocklist, not a dead source, left nothing to store."""
+        adult = {**_entry("daily", "trustno1-coder/VIctory-NVIDIA"), "full_name": "owner/hentai-1"}
+        _serve(monkeypatch, _response(_page_with([adult])))
+
+        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"daily": 0, "weekly": 0, "monthly": 0}
         assert list(tmp_path.iterdir()) == []
 
     def test_a_ranking_that_is_not_answered_leaves_the_others_alone(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
