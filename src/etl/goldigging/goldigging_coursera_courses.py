@@ -324,6 +324,9 @@ class CourseraScraper:
         """Run the scraper asynchronously."""
         logger.info("Starting Coursera course scraper")
         courses = await self.scrape_courses()
+        if not courses:
+            # No course was read from any page: the run fails here, and the catalog keeps what it had
+            raise RuntimeError("Coursera courses ETL read nothing: no course was read from the Class Central catalog; nothing was saved and the previous file is kept")
         self.save_courses(courses)
         logger.info("Coursera course scraping completed")
 
@@ -342,6 +345,7 @@ async def main_async(max_pages: int | None = None) -> None:
         logger.info("Coursera course scraping completed successfully")
     except Exception as e:  # broad by design: wrapper around Playwright scraper run()
         logger.error(f"Error during Coursera course scraping: {e!s}", exc_info=True)
+        raise  # the script exits 1: what failed here, a run that read nothing included, is no success
 
 
 def main(max_pages: int | None = None) -> None:

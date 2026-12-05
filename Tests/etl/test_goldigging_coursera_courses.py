@@ -1,0 +1,279 @@
+"""Class Central's Coursera catalog (goldigging_coursera_courses): a run that reads no course fails (the T-362 rule).
+
+Until now a page error, a browser that could not launch or a catalog that held no course ended the run with a warning
+("No courses to save") and exit code 0, so the cycle printed SUCCESS while nothing was read. A crawl that read some
+pages and then failed keeps what it read, as it always did. No test launches a browser: ``async_playwright()``
+answers fakes, and the scraper's files go to tmp_path.
+"""
+
+import asyncio
+import json
+import logging
+import re
+from pathlib import Path
+
+import pytest
+from playwright.async_api import Error as PlaywrightError
+
+from Tests.conftest import run_coroutine
+from src.etl.goldigging import goldigging_coursera_courses as etl
+
+OUTPUT = "data/coursera"  # BASE_OUTPUT_DIR of the module
+TIMEOUT = PlaywrightError("Page.goto: Timeout 60000ms exceeded.")
+LAUNCH_ERROR = PlaywrightError("Executable doesn't exist at /nowhere/chrome.exe")
+# Pages the site may serve in order that list no course. Neither carries the challenge marker: that path calls cloudscraper.
+EMPTY_GRID = "<html><body><div class='catalog-grid__results'></div></body></html>"
+MAINTENANCE = "<html><body><h1>We will be back soon</h1></body></html>"
+
+# What a good run left: a failed run must leave the three files as they are, and add nothing next to them.
+PREVIOUS_CATALOG = b'[{"title": "Yesterday Course", "url": "https://www.classcentral.com/course/yesterday/", "scraped_at": "2026-12-04T06:00:00.000000"}]'
+PREVIOUS_CSV = b"title,url\nYesterday Course,https://www.classcentral.com/course/yesterday/\n"
+PREVIOUS_LAST_RUN = b'{"timestamp": "2026-12-04T06:00:00.000000", "courses_count": 1, "new_courses_added": 1, "duplicates_removed": 0}'
+
+
+def _course(slug: str, title: str) -> str:
+    """One listing as the catalog page carries it: the title links to the course, then its institution and its facts."""
+    return (
+        '<li class="course-list-course">'
+        f'<a href="/course/{slug}/"><h2 class="text-1">{title}</h2></a>'
+        '<a href="/institution/example-university/">Example University</a>'
+        '<p class="text-2"><a>A description of the course</a></p>'
+        "<ul>"
+        '<li><i class="icon-provider-charcoal"></i>Coursera</li>'
+        '<li><i class="icon-clock-charcoal"></i>25 hours</li>'
+        '<li><i class="icon-calendar-charcoal"></i>Jan 5th</li>'
+        '<li><i class="icon-tag-charcoal"></i>Free</li>'
+        "</ul>"
+        "<span data-track-props='{\"course_subject\": \"Computer Science\", \"course_language\": \"English\", \"course_certificate\": true}'></span>"
+        "</li>"
+    )
+
+
+def _catalog(*courses: str) -> str:
+    return f"<html><body><ul class='catalog'>{''.join(courses)}</ul></body></html>"
+
+
+def _expected(slug: str, title: str) -> dict:
+    """The record the scraper builds from one listing, its time stamp aside."""
+    return {
+        "title": title,
+        "url": f"https://www.classcentral.com/course/{slug}/",
+        "institution": "Example University",
+        "description": "A description of the course",
+        "provider": "Coursera",
+        "duration": "25 hours",
+        "start_date": "Jan 5th",
+        "cost": "Free",
+        "is_free": True,
+        "subject": "Computer Science",
+        "language": "English",
+        "certificate_offered": True,
+    }
+
+
+def _unstamped(courses: list[dict]) -> list[str]:
+    """The records of a catalog without their time stamp, as sorted JSON lines: the catalog is compared whatever its order."""
+    return sorted(json.dumps({key: value for key, value in course.items() if key != "scraped_at"}, sort_keys=True) for course in courses)
+
+
+def _lines(*records: dict) -> list[str]:
+    """The expected records in the same form."""
+    return sorted(json.dumps(record, sort_keys=True) for record in records)
+
+
+# --- Fakes of the browser the scraper drives ---
+
+
+class _FakeSite:
+    """What the site answers page by page: its content, or an error, which the navigation raises.
+
+    The pages are told by the number in the address; 0 is the home page the scraper visits first.
+    """
+
+    def __init__(self, pages: dict[int, str | Exception]) -> None:
+        self.pages, self.visited, self._content = pages, [], ""
+
+    async def goto(self, url, timeout=None):
+        found = re.search(r"page=(\d+)", url)
+        number = int(found.group(1)) if found else 0
+        self.visited.append(number)
+        answer = self.pages.get(number, MAINTENANCE)
+        if isinstance(answer, Exception):
+            raise answer
+        self._content = answer
+
+    async def wait_for_timeout(self, ms):
+        pass
+
+    async def content(self):
+        return self._content
+
+    async def screenshot(self, path=None):
+        pass
+
+
+class _FakeContext:
+    def __init__(self, page: _FakeSite) -> None:
+        self.page = page
+
+    async def add_init_script(self, script) -> None:
+        pass
+
+    async def new_page(self) -> _FakeSite:
+        return self.page
+
+
+class _FakeBrowser:
+    def __init__(self, page: _FakeSite) -> None:
+        self.page, self.closed = page, False
+
+    async def new_context(self, **options) -> _FakeContext:
+        return _FakeContext(self.page)
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class _FakeChromium:
+    """``p.chromium``: it launches the browser unless ``launch_error`` is set."""
+
+    def __init__(self, page: _FakeSite, launch_error: Exception | None = None) -> None:
+        self.page, self.launch_error = page, launch_error
+
+    async def launch(self, **options) -> _FakeBrowser:
+        if self.launch_error is not None:
+            raise self.launch_error
+        return _FakeBrowser(self.page)
+
+
+class _FakeManager:
+    def __init__(self, chromium: _FakeChromium) -> None:
+        self.chromium = chromium
+
+
+class _FakePlaywright:
+    """``async_playwright()`` as the scraper uses it."""
+
+    def __init__(self, manager: _FakeManager) -> None:
+        self.manager = manager
+
+    async def __aenter__(self) -> _FakeManager:
+        return self.manager
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+# --- Fixtures and helpers ---
+
+
+@pytest.fixture
+def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path``: the scraper's paths and folders land there, never under data/."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl, "ensure_directories", lambda directories: None)
+    return tmp_path
+
+
+def _site(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | Exception], launch_error: Exception | None = None) -> _FakeSite:
+    """Make ``async_playwright()`` answer a browser that serves ``pages`` (any other: a maintenance page)."""
+    site = _FakeSite(pages)
+    manager = _FakeManager(_FakeChromium(site, launch_error))
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _FakePlaywright(manager))
+    return site
+
+
+def _saved(root: Path) -> dict[str, bytes]:
+    """The files directly under the output folder (its debug folder aside), by name and byte for byte."""
+    return {path.name: path.read_bytes() for path in (root / OUTPUT).iterdir() if path.is_file()}
+
+
+def _previous_run(root: Path) -> dict[str, bytes]:
+    """The three files a good run left; the same dictionary is what a failed run must leave."""
+    (root / OUTPUT).mkdir(parents=True)
+    (root / OUTPUT / "coursera_courses.json").write_bytes(PREVIOUS_CATALOG)
+    (root / OUTPUT / "coursera_courses.csv").write_bytes(PREVIOUS_CSV)
+    (root / OUTPUT / "last_run_info.json").write_bytes(PREVIOUS_LAST_RUN)
+    return _saved(root)
+
+
+def _catalog_as_saved(root: Path) -> list[dict]:
+    return json.loads((root / OUTPUT / "coursera_courses.json").read_text(encoding="utf-8"))
+
+
+# --- The run ---
+
+
+def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """A page with courses: the run ends, and the catalog, the run's record and the CSV hold them as they always did."""
+    site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course"), _course("zeta", "Zeta Course"))})
+
+    run_coroutine(etl.main_async(max_pages=1))
+
+    saved = _catalog_as_saved(root)
+    assert _unstamped(saved) == _lines(_expected("alpha", "Alpha Course"), _expected("zeta", "Zeta Course"))
+    assert all(course["scraped_at"] for course in saved)
+    assert json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))["new_courses_added"] == 2
+    assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
+    assert site.visited == [0, 1]  # the cookie visit, then the one page asked for
+
+
+@pytest.mark.parametrize(
+    ("pages", "launch_error", "visits"),
+    [
+        ({1: TIMEOUT}, None, [0, 1]),  # a page that raises ends the crawl, as it always did
+        ({}, LAUNCH_ERROR, []),
+        ({0: TIMEOUT}, None, [0]),
+    ],
+    ids=["page 1 times out", "the browser cannot launch", "the cookie visit times out"],
+)
+def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, pages: dict, launch_error: Exception | None, visits: list[int]) -> None:
+    """The first page fails, so no course was read: the run ends with an error instead of a warning and exit 0."""
+    previous = _previous_run(root)
+    site = _site(monkeypatch, pages, launch_error)
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        run_coroutine(etl.main_async(max_pages=2))
+
+    assert site.visited == visits
+    assert _saved(root) == previous
+
+
+@pytest.mark.parametrize("page", [EMPTY_GRID, MAINTENANCE], ids=["an empty results grid", "a maintenance page"])
+def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, page: str) -> None:
+    """The request succeeded and the page lists no course: nothing was read, and nothing is saved or stamped again."""
+    previous = _previous_run(root)
+    site = _site(monkeypatch, {1: page})
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        run_coroutine(etl.main_async(max_pages=2))
+
+    assert site.visited == [0, 1]
+    assert _saved(root) == previous  # the catalog, its CSV and the record of the last good run
+    assert (root / OUTPUT / "debug" / "page_1_failed.html").read_text(encoding="utf-8") == page  # what the browser got, for a look
+
+
+def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """One page gave its courses and the next one fails: the crawl stops there, the run ends normally, as it always did."""
+    caplog.set_level(logging.ERROR, logger="classcentral_scraper")
+    _previous_run(root)
+    site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course")), 2: TIMEOUT})
+
+    run_coroutine(etl.main_async(max_pages=3))  # ends normally: exit 0
+
+    assert sorted(course["title"] for course in _catalog_as_saved(root)) == ["Alpha Course", "Yesterday Course"]  # merged into the catalog
+    assert site.visited == [0, 1, 2]  # the failed page ended the crawl: no third page was asked
+    assert f"Error processing page 2: {TIMEOUT}" in [record.getMessage() for record in caplog.records if record.name == "classcentral_scraper"]
+
+
+def test_the_script_exits_1_and_saves_nothing_when_no_course_was_read(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The orchestrator runs the script as a process: a run that read nothing ends with code 1."""
+    previous = _previous_run(root)
+    _site(monkeypatch, {1: TIMEOUT})
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # main() runs its loop through the helper, in a thread
+
+    with pytest.raises(SystemExit) as stopped:
+        etl.main(max_pages=1)
+
+    assert stopped.value.code == 1
+    assert _saved(root) == previous
