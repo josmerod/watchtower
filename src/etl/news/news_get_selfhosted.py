@@ -21,7 +21,7 @@ from typing import Any
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -58,7 +58,7 @@ def _fetch_single_feed(feed_info: dict[str, str]) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     logger.info(f"Fetching {platform} RSS feed from {url}")
     try:
-        response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
+        response = requests.get(url, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=30)
         response.raise_for_status()
         feed = feedparser.parse(response.content)
         if feed.bozo:

@@ -28,6 +28,7 @@ import requests
 import tenacity
 
 from src.etl.news import news_get_techcrunch as etl
+from src.constants.etl import WATCHTOWER_USER_AGENT
 
 PUBLISHED = "2026-08-28T06:15:13-04:00"
 NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -356,3 +357,20 @@ def test_a_date_gives_its_stamp_with_its_zone(root: Path, monkeypatch: pytest.Mo
     (entry,) = [item for item in _saved(root) if item["source"] == "techcrunch_main"]
     assert entry["published"] == stamp
     assert ("Could not parse publication date" in caplog.text) == (stamp == pubdate)  # said for the raw date alone
+
+
+def test_the_request_carries_the_user_agent_of_watchtower(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-396: every feed is asked under the name of Watchtower, the descriptive agent of T-336, as the readers of the family."""
+    _serve(monkeypatch)
+    served = etl.requests.get
+    seen: list[object] = []
+
+    def spy(url: str, **kwargs: object) -> _Response:
+        seen.append(kwargs["headers"])
+        return served(url, **kwargs)
+
+    monkeypatch.setattr(etl.requests, "get", spy)
+
+    etl.main()
+
+    assert seen == [{"User-Agent": WATCHTOWER_USER_AGENT}] * len(FEEDS)

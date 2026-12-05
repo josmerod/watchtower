@@ -21,7 +21,7 @@ from typing import Any
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import published_date
 from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
@@ -58,8 +58,8 @@ def fetch_techcrunch_feed(source: str, url: str) -> feedparser.FeedParserDict:
         ValueError: The body of the feed cannot be parsed.
         TypeError: The body of the feed cannot be parsed.
     """
-    # Use requests with User-Agent to avoid blocking
-    headers = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}
+    # Asked under the name of Watchtower (T-336; T-396)
+    headers = {"User-Agent": WATCHTOWER_USER_AGENT}
     response = requests.get(url, headers=headers, timeout=30)
     response.raise_for_status()
 
