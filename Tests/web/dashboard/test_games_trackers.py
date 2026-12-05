@@ -8,14 +8,17 @@ the ETL computed from the two; the eShop JP one shows the euros next to the yen.
 
 Each subtab opens at its own minimum discount, and the gift cards on Spain; the filters stay adjustable, and the
 counts line of the gift cards says what the region filter hides. The key shops merge one file per source: the
-file a source writes only with a key the user opts into is there or is not, and the table shows what it finds.
+file a source writes only with a key the user opts into is there or is not, and the table shows what it finds,
+except a file that nothing renews any more, which is left out with a line that says so.
 
 The records are the ones the ETLs build from the real pages saved under Tests/etl/fixtures, so the tab reads the
 shape the ETLs write. Fixtures only: every file lives under tmp_path, never data/.
 """
 
 import json
+import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import dash
@@ -159,12 +162,19 @@ def _ident(key: str) -> str:
     return f"games-{key.replace('_', '-')}"
 
 
+def _pin_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The subtabs believe it is NOW, the moment the files were written."""
+    monkeypatch.setattr(games_tab, "_utc_now", lambda: pd.Timestamp(NOW))
+
+
 @pytest.fixture
 def root(tmp_path, monkeypatch) -> Path:
     """The three tracker files under tmp_path, built from the saved pages; every other source finds no file.
 
     A key shop source that needs a key (Fanatical, IsThereAnyDeal) has no file either, as on a machine without it.
+    The subtabs read the clock as NOW, the moment the files were written: no test depends on the day it runs.
     """
+    _pin_the_clock(monkeypatch)
     monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
     for key, tracker in games_tab.GAME_TRACKERS.items():
         file_name = tracker["file"]
@@ -176,7 +186,8 @@ def root(tmp_path, monkeypatch) -> Path:
 
 
 def _only_tracker_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
-    """Point every tracker repository at tmp_path, where only the files ``names`` say are."""
+    """Point every tracker repository at tmp_path, where only the files ``names`` say are; the clock reads NOW."""
+    _pin_the_clock(monkeypatch)
     monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
     for tracker in games_tab.GAME_TRACKERS.values():
         monkeypatch.setitem(tracker, "repos", {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]})
@@ -711,6 +722,111 @@ def test_an_empty_file_is_a_quiet_state_not_an_error(tmp_path, monkeypatch) -> N
     assert _shown(response[f"{ident}-content"]["children"]) == ["Ninguna tienda de claves tiene ofertas ahora mismo.", *games_tab.GAME_TRACKERS["key_shops"]["note"](pd.DataFrame())]
     assert response[f"{ident}-platform"]["options"] == []
     assert response[f"{ident}-rendered"]["data"] is True
+
+
+# --- A file that needs a key and that nothing renews any more (T-394) ---
+# The file a keyed source wrote stays after its key is gone: nothing deletes it and nothing rewrites it. Once its
+# items are older than the threshold the freshness watcher holds for a key-shop file, the table leaves it out.
+THREE_DAYS_BEFORE = "2026-11-25T06:00:00+00:00"
+STALE_LINE = "⚠ Sin renovar y fuera de la tabla: {source} (visto por última vez el 2026-11-25, hace 3 días). Sus ofertas pueden haber terminado: con su clave configurada de nuevo, la tienda vuelve a la tabla."
+KEYED_SOURCES = [("fanatical_deals.json", _fanatical_records, "Fanatical"), ("isthereanydeal_deals.json", _itad_records, "IsThereAnyDeal")]
+
+
+def _stamped(records: list[dict], moment: str) -> list[dict]:
+    """The records as the run at ``moment`` wrote them."""
+    return [dict(record, first_detected_at=moment, last_seen_at=moment) for record in records]
+
+
+def _shops_on_screen(content: list, position: int) -> set[str]:
+    return {row[1] for row in _rows(_of_type(content[position], "Table")[0])}
+
+
+@pytest.mark.parametrize(("file_name", "records", "source"), KEYED_SOURCES)
+def test_a_keyed_file_that_nothing_renews_is_left_out_and_the_line_says_so(root, file_name, records, source) -> None:
+    """Its key is gone, the file of the run that had it is still there, and its items are days old (T-394).
+
+    The table shows the deals of now: a record last seen three days ago is not one of them. The file is left out
+    of the merge, never deleted, and a line above the table names the source and the day it was last seen.
+    """
+    stale = json.dumps(_stamped(records(), THREE_DAYS_BEFORE), ensure_ascii=False)
+    (root / file_name).write_text(stale, encoding="utf-8")
+    ident = _ident("key_shops")
+
+    response = _open(_app(), "key_shops", **_any_discount("key_shops"))
+    content = response[f"{ident}-content"]["children"]
+
+    assert _shown(content[0]) == [STALE_LINE.format(source=source)]
+    assert _shown(content[1]) == ["3 ofertas · los mayores descuentos primero"]  # Instant Gaming alone
+    assert _shops_on_screen(content, 2) == {"Instant Gaming"}
+    assert _shown(content[3]) == KEY_SHOP_NOTE  # the note names the sources on screen: the other one is not promised
+    assert {option["value"] for option in response[f"{ident}-platform"]["options"]} == {"PC", "PC & Mac"}  # no platform only its records name
+    assert response[f"{ident}-rendered"]["data"] is True
+    assert (root / file_name).read_text(encoding="utf-8") == stale  # nothing is deleted in production
+
+
+@pytest.mark.parametrize(("seen_at", "left_out"), [("2026-11-27T04:00:00+00:00", True), ("2026-11-27T04:01:00+00:00", False)], ids=["26 hours", "25 hours 59 minutes"])
+def test_a_keyed_file_goes_stale_when_the_watcher_would_call_it_stale(root, seen_at, left_out) -> None:
+    """26 hours, the threshold of the watcher, counted from the newest item: stale at it, current one minute under."""
+    (root / "fanatical_deals.json").write_text(json.dumps(_stamped(_fanatical_records(), seen_at), ensure_ascii=False), encoding="utf-8")
+    ident = _ident("key_shops")
+
+    content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
+
+    shops = _shops_on_screen(content, 2 if left_out else 1)
+    assert ("Fanatical" in shops) is not left_out
+    assert _shown(content[0])[0].startswith("⚠ Sin renovar") is left_out  # a line only when something was left out
+
+
+def test_with_only_a_keyed_file_that_nothing_renews_the_subtab_says_why_it_has_no_table(tmp_path, monkeypatch) -> None:
+    _only_tracker_file(tmp_path, monkeypatch)
+    (tmp_path / "fanatical_deals.json").write_text(json.dumps(_stamped(_fanatical_records(), THREE_DAYS_BEFORE), ensure_ascii=False), encoding="utf-8")
+    ident = _ident("key_shops")
+
+    assert "games-sub-tabs" in _ids(games_tab.render_games_tab())  # the file is there, so the subtabs are shown
+    response = _open(_app(), "key_shops")
+    content = response[f"{ident}-content"]["children"]
+
+    assert _shown(content) == [STALE_LINE.format(source="Fanatical"), "No se pudieron cargar los datos de tiendas de claves, o no hay datos todavía."]
+    assert response[f"{ident}-rendered"]["data"] is False  # the next visit asks again
+    assert f"{ident}-platform" not in response
+
+
+def test_a_keyed_file_whose_items_carry_no_stamp_is_dated_by_the_day_it_was_written(root) -> None:
+    """As the watcher dates a file whose items it cannot: by the file alone."""
+    records = [{key: value for key, value in record.items() if key not in ("first_detected_at", "last_seen_at")} for record in _fanatical_records()]
+    path = root / "fanatical_deals.json"
+    path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+    ident = _ident("key_shops")
+    today = pd.Timestamp(NOW).timestamp()
+
+    os.utime(path, (today - 3 * 24 * 3600,) * 2)  # written three days ago
+    content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
+    assert _shops_on_screen(content, 2) == {"Instant Gaming"} and _shown(content[0]) == [STALE_LINE.format(source="Fanatical")]
+
+    os.utime(path, (today - 3600,) * 2)  # written an hour ago
+    content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
+    assert _shops_on_screen(content, 1) == {"Instant Gaming", "Fanatical"} and _shown(content[0]) == ["8 ofertas · los mayores descuentos primero"]
+
+
+def test_a_file_that_nothing_can_date_is_not_called_stale(tmp_path) -> None:
+    """No stamp on its items and no date on the file: the helper says None, and the subtab shows the file rather than guess."""
+    gone = SimpleNamespace(data_path=tmp_path / "fanatical_deals.json")  # no file there: nothing to date it by
+
+    assert games_tab._items_last_seen([{"title": "A deal", "last_seen_at": None}], gone) is None
+    assert games_tab._items_last_seen([], gone) is None
+
+
+def test_the_threshold_of_a_keyed_file_is_the_one_the_watcher_holds() -> None:
+    """The tab keeps a constant of its own (the dashboard imports no watcher): this pins it to the registry."""
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    entries = {source["path"]: source for source in SOURCE_FILES}
+    keyed = {f"games/{file_name}" for file_name, _records, _source in KEYED_SOURCES}
+    # The entry of a keyed file itself, the day it has one; until then the one of the file with the same records
+    watched = [entries[path] for path in keyed & entries.keys()] or [entries["games/key_shop_deals.json"]]
+
+    for entry in watched:
+        assert games_tab.KEYED_FILE_STALE_AFTER_HOURS == entry["warn_hours"] == entry["content_warn_hours"]
 
 
 # --- The app ---
