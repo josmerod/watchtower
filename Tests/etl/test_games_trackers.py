@@ -553,6 +553,30 @@ def test_an_eneba_page_without_the_embedded_state_is_an_error() -> None:
         cards.parse_eneba_page("<html><body></body></html>")
 
 
+def apollo_page(root_query: dict) -> str:
+    """An Eneba page reduced to the state it ships inside its HTML, ``ROOT_QUERY`` as given."""
+    return f'<script id="__APOLLO_STATE__" type="application/json">{json.dumps({"ROOT_QUERY": root_query})}</script>'
+
+
+def test_an_eneba_shelf_without_a_card_is_empty_and_not_an_error() -> None:
+    assert cards.parse_eneba_page(apollo_state({"results": {"edges": []}})) == ([], None)  # the search is there and its list is empty
+
+
+@pytest.mark.parametrize(
+    "root_query",
+    [
+        {"__typename": "Query", "footerPayments": []},  # the state of a page that is not a shelf
+        {"search(x)": {"__typename": "Error", "message": "no answer from the service"}},  # a search that failed
+        {"search(x)": {"results": None}},
+        {"search(x)": {"results": {"totalCount": 0}}},  # no list at all: not the same as an empty one
+    ],
+    ids=["no search", "a search that failed", "no results", "no list of products"],
+)
+def test_an_eneba_state_without_the_list_of_products_is_an_error(root_query: dict) -> None:
+    with pytest.raises(common.SourceError, match="Eneba: .*no search with a list of products"):
+        cards.parse_eneba_page(apollo_page(root_query))
+
+
 def test_instant_gaming_tiles_tell_the_price_and_what_is_out_of_stock() -> None:
     tiles = common.parse_ig_tiles(fixture("instant_gaming_gift_cards_shelf.html"))
 
@@ -713,6 +737,26 @@ def test_a_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_fil
     assert excinfo.value.code == 1  # the scheduler counts an unreadable shop as failed
     assert "Gift card deals ETL failed: Instant Gaming: the page holds no listing" in caplog.text
     assert site.calls == [IG_NINTENDO_SHELF]  # nothing else is asked for
+    assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_an_eneba_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shop answers 200 with a page whose state is not the search of a shelf: a failed run, not a day without a card."""
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ("psn-gift-cards",))
+    monkeypatch.setattr(cards, "IG_CATEGORIES", ())
+    site = Site()
+    site.pages[eneba("psn-gift-cards")] = apollo_page({"__typename": "Query", "footerPayments": []})
+    previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        cards.main()
+
+    assert excinfo.value.code == 1
+    assert "Gift card deals ETL failed: Eneba: the embedded state holds no search with a list of products" in caplog.text
+    assert site.calls == [eneba("psn-gift-cards")]  # no next page, no Instant Gaming shelf: the run stops there
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
