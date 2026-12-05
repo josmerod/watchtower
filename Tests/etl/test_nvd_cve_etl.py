@@ -1,42 +1,65 @@
-"""The NVD CVE ETL asks for the newest page of a short window (T-258).
+"""The NVD CVE ETL asks for the newest page of a short window (T-258), and a failed request fails its run.
 
 Before T-258 the window was the last 90 days starting at midnight and the run kept the first page: NVD answers a
 window oldest first, so those were the 50 oldest CVEs of the window and the 90-day guard of ``extract`` discarded
 every one of them. No network: the session is replaced by one that answers from a list.
+
+A request that failed (a connection error, an error status, a 404) was caught in ``extract()``, logged and turned into
+an empty list, so the base class counted the run as empty (T-214) and only the third cycle in a row failed. The error
+reaches the class now, which tries ``extract`` four times, records the failure in the circuit breaker and raises
+``ETLError`` in that same cycle. A window that holds no CVE is an empty run as before: that is the rule of T-214 and it
+is right. None reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py``
+gives every ETL test.
 """
 
+import json
+import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Union
 
 import pytest
+import requests
 
+from src.etl.base import ETLError
 from src.etl.intelligence import nvd_cve_etl
 from src.etl.intelligence.nvd_cve_etl import NVDEtl, cves_endpoint
 
+LATEST = "nvd_cve_latest.json"
+PREVIOUS = b'[{"id": "CVE-2026-0000", "title": "[UNKNOWN] CVE-2026-0000: CVSS 0.0"}]'
+
 
 class _Response:
-    def __init__(self, payload: dict[str, Any]) -> None:
+    """The parts of a ``requests`` response the ETL reads."""
+
+    def __init__(self, payload: dict[str, Any], status_code: int = 200) -> None:
         self.payload = payload
-        self.status_code = 200
+        self.status_code = status_code
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(f"{self.status_code} Error")
 
     def json(self) -> dict[str, Any]:
         return self.payload
 
 
+Answer = Union[dict[str, Any], _Response, Exception]  # what a request answers: a payload, a response with its status, or the exception it raises
+
+
 class _Session:
     """Answers the requests in order, and remembers their URLs."""
 
-    def __init__(self, answers: list[dict[str, Any]]) -> None:
+    def __init__(self, answers: list[Answer]) -> None:
         self.answers = answers
         self.urls: list[str] = []
 
     def get(self, url: str, headers: dict[str, str] | None = None, timeout: float = 0) -> _Response:
         self.urls.append(url)
         assert len(self.urls) <= len(self.answers), f"request {len(self.urls)} has no answer"
-        return _Response(self.answers[len(self.urls) - 1])
+        answer = self.answers[len(self.urls) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if isinstance(answer, _Response) else _Response(answer)
 
 
 def _cve(number: int, published: str) -> dict[str, Any]:
@@ -57,6 +80,18 @@ def _etl_with(monkeypatch: pytest.MonkeyPatch, answers: list[dict[str, Any]]) ->
     session = _Session(answers)
     monkeypatch.setattr(etl.proxy_manager, "get_session", lambda **_: session)
     return etl, session
+
+
+def _run_with(monkeypatch: pytest.MonkeyPatch, answers: list[Answer]) -> tuple[NVDEtl, _Session]:
+    """The same, for a run through the base class: no pause between its attempts."""
+    etl, session = _etl_with(monkeypatch, answers)
+    etl.retry_delay = 0  # the class waits 5, 10 and 20 s between its attempts in production; nothing here
+    return etl, session
+
+
+def _summary(etl: NVDEtl) -> dict[str, Any]:
+    """The summary of the last run, where the base class writes it."""
+    return json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
 
 
 def test_endpoint_is_the_last_three_days_with_marks_to_the_second():
@@ -111,3 +146,57 @@ def test_transform_drops_the_cves_that_nvd_rejected():
     assert [record["id"] for record in records] == ["CVE-2026-0001", "CVE-2026-0003"]
     assert etl.metrics.records_transformed == 2
     assert etl.metrics.records_failed == 0
+
+
+@pytest.mark.parametrize(
+    ("failed", "line"),
+    [
+        (lambda: requests.exceptions.ConnectionError("Name or service not known"), "Extraction failed: Name or service not known"),
+        (lambda: _Response({}, status_code=500), "Extraction failed: 500 Error"),
+        (lambda: _Response({}, status_code=404), "NVD API returned 404 — service may be temporarily unavailable."),  # the module's own line for a 404
+    ],
+    ids=["connection error", "HTTP 500", "HTTP 404"],
+)
+def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failed, line: str):
+    """The request fails, by a connection error or by an error status (a 404 is one): the run fails in this cycle."""
+    etl, session = _run_with(monkeypatch, [failed() for _ in range(4)])
+    previous = etl.output_dir / LATEST
+    previous.write_bytes(PREVIOUS)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(ETLError, match="ETL process 'nvd_cve' failed"):
+        etl.run()
+
+    assert len(session.urls) == 4  # 4 attempts of extract (1 + max_retries of the class), one request each, and the first one fails; the adapter's own retries live in the session the fake replaces
+    assert caplog.text.count("Extraction failed:") == 4 and caplog.text.count(line) == 4  # every failed attempt stays in the log
+    summary = _summary(etl)
+    assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in etl.output_dir.glob("nvd_cve_2*.json")] == []  # no dated copy of a failure
+    assert etl.circuit_breaker.state.failure_count == 1
+
+
+def test_a_window_without_cves_is_an_empty_run_not_a_failure(monkeypatch: pytest.MonkeyPatch):
+    etl, session = _run_with(monkeypatch, [{"totalResults": 0, "vulnerabilities": []}])
+
+    metrics = etl.run()  # returns: the first of three empty runs in a row is not a failure (T-214)
+
+    assert len(session.urls) == 1  # the request was answered: nothing to retry
+    assert metrics.is_successful is False
+    summary = _summary(etl)
+    assert (summary["status"], summary["empty_streak"], summary["success"], summary["error_count"]) == ("empty", 1, False, 0)
+    assert etl.circuit_breaker.state.failure_count == 0
+
+
+def test_the_cves_of_the_window_are_saved_as_before(monkeypatch: pytest.MonkeyPatch):
+    etl, session = _run_with(monkeypatch, [{"totalResults": 2, "vulnerabilities": [_cve(7, "2026-12-01T02:00:00.000"), _cve(8, "2026-12-01T03:00:00.000")]}])
+
+    metrics = etl.run()
+
+    assert metrics.is_successful is True
+    summary = _summary(etl)
+    assert (summary["status"], summary["records_extracted"], summary["records_transformed"], summary["records_loaded"]) == ("ok", 2, 2, 2)
+    saved = json.loads((etl.output_dir / LATEST).read_text(encoding="utf-8"))
+    assert [record["id"] for record in saved] == ["CVE-2026-0008", "CVE-2026-0007"]  # newest first, as extract sorts them
+    dated = list(etl.output_dir.glob("nvd_cve_2*.json"))
+    assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved  # the dated copy of the run
