@@ -82,11 +82,12 @@ DOCUMENT = (
 ).encode()
 
 # The same three posts in the fallback's format, Atom: the link is an attribute there, and the date is the updated one.
+ATOM_SECOND = '  <entry><title>Second: una ni&#241;a</title><link rel="alternate" href="https://blog.google/technology/ai/second/"/><id>tag:blogger.com,1999:blog-123.post-2</id><updated>2026-12-03T09:00:00-05:00</updated><category term="products"/><content type="html">&lt;p&gt;Body two&lt;/p&gt;</content></entry>\n'
 ATOM = (
     '<?xml version="1.0"?>\n<feed xmlns="http://www.w3.org/2005/Atom">\n  <title>Google AI Blog</title>\n  <link rel="alternate" href="https://blog.google/technology/ai/"/>\n  <id>tag:blogger.com,1999:blog-123</id>\n  <updated>2026-12-05T09:00:00Z</updated>\n'
     '  <entry><title>Third: café &amp; code</title><link rel="alternate" href="/technology/ai/third/"/><id>tag:blogger.com,1999:blog-123.post-3</id><published>2026-12-04T17:30:00Z</published><updated>2026-12-04T18:30:00+01:00</updated><author><name>Ada Lovelace</name></author><category term="ai"/><category term="research"/><content type="html">&lt;p&gt;Body &lt;b&gt;three&lt;/b&gt;.&lt;/p&gt;</content></entry>\n'
-    '  <entry><title>Second: una ni&#241;a</title><link rel="alternate" href="https://blog.google/technology/ai/second/"/><id>tag:blogger.com,1999:blog-123.post-2</id><updated>2026-12-03T09:00:00-05:00</updated><category term="products"/><content type="html">&lt;p&gt;Body two&lt;/p&gt;</content></entry>\n'
-    '  <entry><title>First</title><link rel="alternate" href="https://blog.google/technology/ai/first/"/><id>tag:blogger.com,1999:blog-123.post-1</id><published>2026-12-02T23:15:00+01:00</published><updated>2026-12-02T23:15:00+01:00</updated><content type="html">&lt;p&gt;Body one&lt;/p&gt;</content></entry>\n'
+    + ATOM_SECOND
+    + '  <entry><title>First</title><link rel="alternate" href="/technology/ai/first/"/><id>tag:blogger.com,1999:blog-123.post-1</id><published>2026-12-02T23:15:00+01:00</published><updated>2026-12-02T23:15:00+01:00</updated><content type="html">&lt;p&gt;Body one&lt;/p&gt;</content></entry>\n'
     "</feed>\n"
 ).encode()
 
@@ -128,10 +129,11 @@ GOLDEN = [
 ]  # captured on the unchanged module, through feedparser's own fetch, before T-374: the primary feed
 
 GOLDEN_FALLBACK = [
-    ["Third: café & code", "https://blog.google/technology/ai/third/", "2026-12-04T18:30:00+01:00", "Body three.", ["ai", "research"], "Ada Lovelace", "tag:blogger.com,1999:blog-123.post-3"],
+    ["Third: café & code", "https://blog.google/technology/ai/third/", "2026-12-04T17:30:00+00:00", "Body three.", ["ai", "research"], "Ada Lovelace", "tag:blogger.com,1999:blog-123.post-3"],
     ["Second: una niña", "https://blog.google/technology/ai/second/", "2026-12-03T09:00:00-05:00", "Body two", ["products"], "", "tag:blogger.com,1999:blog-123.post-2"],
     ["First", "https://blog.google/technology/ai/first/", "2026-12-02T23:15:00+01:00", "Body one", [], "", "tag:blogger.com,1999:blog-123.post-1"],
-]  # captured the same way: the fallback feed while the primary one is dead
+]  # captured the same way: the fallback feed while the primary one is dead. The third post carries a date of publication and a
+# date of change that are the same instant written two ways: until T-397 (8) the module kept the second, and now it keeps the first.
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answers: Any) -> list[dict[str, Any]]:
@@ -425,3 +427,28 @@ def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: p
 
     assert [record[:2] for record in records()] == [["Just a moment of quiet among the headlines", LINK], ["A story", f"{LINK}/again"]]
     assert [call["url"] for call in calls] == [etl.FEED_URL]  # the primary feed gave entries: the fallback is not asked
+
+
+CORRECTED_LATER = (
+    '  <entry><title>Corrected a day later</title><link rel="alternate" href="https://blog.google/technology/ai/corrected/"/><id>tag:blogger.com,1999:blog-123.post-9</id>'
+    '<published>2026-12-04T17:30:00Z</published><updated>2026-12-05T09:00:00Z</updated><content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry>\n'
+)
+
+
+def test_the_date_of_publication_is_kept_over_the_date_of_the_last_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-397 (8): until now the module preferred ``updated``, the date of the last change. A post corrected a day after it went out
+    was dated by the correction, and sorted and showed as published that day."""
+    _serve(monkeypatch, DEFAULT, **{etl.FEED_URL: _dead(404), etl.FALLBACK_FEED_URL: _Answer(_atom(CORRECTED_LATER))})
+
+    (post,) = etl.fetch_google_ai_blog()
+
+    assert post["published"] == "2026-12-04T17:30:00+00:00"  # the day it went out, not the day it was corrected
+
+
+def test_an_entry_with_no_date_of_publication_keeps_the_date_of_its_last_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second post of the fallback's fixture carries ``updated`` alone: it is its date, as before."""
+    _serve(monkeypatch, DEFAULT, **{etl.FEED_URL: _dead(404), etl.FALLBACK_FEED_URL: _Answer(_atom(ATOM_SECOND))})
+
+    (post,) = etl.fetch_google_ai_blog()
+
+    assert post["published"] == "2026-12-03T09:00:00-05:00"

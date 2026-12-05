@@ -113,8 +113,8 @@ def fetch_google_ai_blog(max_retries: int = 3, retry_delay: int = 5) -> list[dic
             "source_category": "ai_research",
             "title": getattr(entry, "title", ""),
             "link": getattr(entry, "link", ""),
-            # Prefer updated, fall back to published
-            "published": _parse_date(getattr(entry, "updated", None) or getattr(entry, "published", None)),
+            # The date the post went out; the date of its last change only when the feed carries no other (T-397)
+            "published": _parse_date(getattr(entry, "published", None) or getattr(entry, "updated", None)),
             "summary": summary,
             "author": getattr(entry, "author", ""),
             "categories": [t.term for t in getattr(entry, "tags", []) if hasattr(t, "term")],
