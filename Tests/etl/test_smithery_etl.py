@@ -3,6 +3,9 @@
 Fixture-based: nothing touches the network. ``Tests/etl/fixtures/smithery_servers.json`` is the answer of the
 Smithery registry to one page of 100 servers, captured on 2026-12-01 and cut to its first five servers; the
 registry answers its own ranking (verified servers first), which is not the order of the use counts.
+
+A run whose ranking could not be read, or that holds no server, ends with a ``RuntimeError`` and writes nothing:
+the previous file stays, as after a refusal. The helper that ends such a run is tested in ``test_skills_mcp_common.py``.
 """
 
 import json
@@ -10,6 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.skills_mcp import smithery_etl as etl
@@ -20,6 +24,12 @@ from Tests.etl.skills_mcp_support import serve as _serve
 
 STEM = "smithery_servers"
 URL = "https://registry.smithery.ai/servers?page=1&pageSize=100"
+READ_NOTHING = f"Smithery ETL read nothing: no record from {STEM}; nothing was saved and the previous file is kept"
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, by name and byte for byte."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
 
 # The servers of the fixture in the registry's own order: (qualified name, use count).
 REGISTRY_ORDER = [("brave", 87579), ("gmail", 57738), ("onesignal/onesignal", 22491), ("theagenttimes/news", 43392), ("subwayinfo", 16873)]
@@ -156,21 +166,57 @@ class TestTheRun:
         saved = json.loads((tmp_path / f"{STEM}_latest.json").read_text(encoding="utf-8"))
         assert [record["title"] for record in saved] == ["Brave Search", "Gmail", "Agent News", "OneSignal", "SubwayInfo NYC"]
 
-    def test_a_refusal_leaves_the_previous_file_and_is_not_retried(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    def test_a_refusal_leaves_the_previous_file_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         previous = tmp_path / f"{STEM}_latest.json"
         previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
         calls = _serve(monkeypatch, _response("", 429))
 
-        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {STEM: 0}
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
-        assert len(calls) == 1
-        assert previous.read_text(encoding="utf-8") == '[{"title": "the old file"}]'
-        assert sorted(path.name for path in tmp_path.iterdir()) == [f"{STEM}_latest.json"]
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before  # a refusal is not retried, and no snapshot of nothing
 
-    def test_a_cloudflare_challenge_is_a_refusal(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        _serve(monkeypatch, _response("<html><title>Just a moment</title></html>", 503, {"cf-mitigated": "challenge"}))
+    def test_a_network_error_is_retried_four_times_and_then_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text("[1]", encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, requests.ConnectionError("name or service not known"))
 
-        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {STEM: 0}
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 4 and _tree(tmp_path) == before  # one attempt and three retries
+
+    def test_a_cloudflare_challenge_on_a_server_error_is_retried_and_then_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        """A challenge answered with a 5xx is a server error to the request (it is retried), and nothing to read to the run."""
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text("[1]", encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response("<html><title>Just a moment</title></html>", 503, {"cf-mitigated": "challenge"}))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 4 and _tree(tmp_path) == before  # one attempt and three retries
+
+    @pytest.mark.parametrize("servers", [[], [{"displayName": "No name"}]], ids=["no-server", "no-usable-server"])
+    def test_a_registry_without_a_server_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, servers: list[dict]):
+        document = json.loads(_document())
+        document["servers"] = servers  # a well-formed answer with no server, or none with a name
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, json_response(document))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before
 
     def test_the_files_under_the_data_domain_by_default(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         from src.etl.skills_mcp import common
@@ -190,3 +236,18 @@ class TestTheRun:
         etl.main()
 
         assert (tmp_path / f"{STEM}_latest.json").exists()
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        real = etl.run
+        monkeypatch.setattr(etl, "run", lambda *args, **kwargs: real(*args, output_dir=str(tmp_path), **kwargs))
+        _serve(monkeypatch, _response("", 403))
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == READ_NOTHING
+        assert f"Smithery ETL failed: {READ_NOTHING}" in caplog.text
+        assert _tree(tmp_path) == before
