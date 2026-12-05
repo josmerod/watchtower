@@ -5,8 +5,11 @@ No test reaches the network: an answer is built here as ``requests`` would hand 
 
 from datetime import UTC, datetime
 
+import feedparser
+import feedparser.http
 import pytest
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import _feed
 from src.etl.news._feed import utc_name_as_offset
 
@@ -147,3 +150,12 @@ def test_the_document_is_read_with_what_the_answer_says_of_it() -> None:
     (entry,) = _feed.parse(_Answer(document, headers=RSS)).entries
 
     assert (entry.title, entry.link) == ("Café y niña", "https://www.example.com/a/story/")
+
+
+def test_the_request_carries_the_user_agent_of_the_scrapers() -> None:
+    """T-396: the descriptive user agent of T-336, and the other headers as feedparser made them while it fetched the feeds itself.
+
+    ``HEADERS`` carried the user agent of ``feedparser`` until now, left so that the answer would not change in the change
+    that made ``requests`` ask (T-374). Every module of the family sends these headers: the test of each reads them on its request.
+    """
+    assert _feed.HEADERS == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}

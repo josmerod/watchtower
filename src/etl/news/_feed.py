@@ -11,6 +11,8 @@ import feedparser
 import feedparser.http
 import requests
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+
 # ---- The date of an entry ----
 
 # The zone names that mean UTC at the end of a date, as a feed writes them: "Sat, 05 Dec 2026 10:00:00 GMT", "... UT".
@@ -85,9 +87,10 @@ def published_date(published_raw: str) -> str:
 
 # ---- Asking for a feed, and reading the answer ----
 
-# The request as feedparser makes it: the user agent and the headers it sent while it fetched the feed itself, so
-# that the answer does not change (``Accept`` is its own).
-HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+# The request: the headers feedparser sent while it fetched the feed itself (``Accept`` is its own), with the user agent of the
+# scrapers (T-336) where it sent its own (T-396): its own was kept until the helpers were shared, so that the answer would not
+# change in the change that made ``requests`` ask.
+HEADERS = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
 REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
 # Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.
 TRANSIENT_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
