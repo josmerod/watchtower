@@ -12,7 +12,7 @@ from src.etl.base import BaseETL
 from src.models.course import GcpSkillsBoostModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.courses.gcp_skills_boost_etl")
 
 CATALOG_URL = "https://partner.skills.google/catalog/list"
 BASE_URL = "https://partner.skills.google"

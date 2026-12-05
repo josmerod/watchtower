@@ -43,7 +43,7 @@ from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.benchmarks.openrouter_models_etl")
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 OUTPUT_LATEST = "openrouter_models_latest.json"

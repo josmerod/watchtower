@@ -48,7 +48,7 @@ from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.benchmarks.bridgebench_etl")
 
 BASE_URL = "https://www.bridgebench.ai"
 LEADERBOARD_URL = f"{BASE_URL}/leaderboard"

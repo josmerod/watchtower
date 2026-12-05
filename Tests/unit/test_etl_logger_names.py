@@ -1,0 +1,228 @@
+"""No script of the cycle logs under ``__main__`` nor through the root logger (T-388).
+
+``run_all_etl_orchestrator.run_script`` runs every entry of ``ETL_SCRIPTS`` by its path, so in that process
+``__name__`` is ``__main__``. Twenty-one scripts took their logger with ``get_logger(__name__)`` and had that one
+name between them in the common log; the five wrappers of YouTube sent their lines to the root logger, which has
+none. A script of the cycle names its logger with its own dotted path: ``get_logger("src.etl.<package>.<module>")``.
+
+Each script is read as a syntax tree: nothing of ``src`` is imported. A tree does not say where a name comes from,
+so ``get_logger`` is taken for what the scripts import from ``src.utils.logging`` and ``logging`` for the library's.
+"""
+
+import ast
+import sys
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import run_all_etl_orchestrator as orch
+
+# The calls of ``logging`` and of a logger that write a record. ``setLevel``, ``addHandler`` and ``basicConfig`` tune
+# one and write none.
+WRITES_A_RECORD = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log"})
+
+WHY = {
+    "__name__": "names its logger with __name__, which is __main__ in a script run by its path",
+    "no name": "takes a logger with no name: get_logger() reads __name__ off the calling frame",
+    "root logger": "sends a record through the root logger, which carries no name",
+}
+
+# A script of the cycle keeps ``__name__``, or emits through the root logger, only by being named here with what makes
+# it an exception. None today: since T-388 every script of ``ETL_SCRIPTS`` names its logger. A script that takes the
+# root logger object to tune it is no exception (``logging.getLogger().setLevel(...)`` under ``--debug``, in three of
+# ``goldigging``): it sends no record through it, and the guard does not count it.
+ALLOWED: dict[str, str] = {}
+
+# The scripts T-388 gave a name: the twenty-one that took it with ``__name__`` and the five wrappers of YouTube.
+NAMED_IN_T388 = frozenset(
+    {
+        "src/etl/ai_platforms/ollama_library_etl.py",
+        "src/etl/arxiv/alphaxiv_trending_etl.py",
+        "src/etl/benchmarks/bridgebench_etl.py",
+        "src/etl/benchmarks/livebench_etl.py",
+        "src/etl/benchmarks/model_leaderboard_etl.py",
+        "src/etl/benchmarks/openrouter_models_etl.py",
+        "src/etl/courses/aws_skill_builder_etl.py",
+        "src/etl/courses/gcp_skills_boost_etl.py",
+        "src/etl/courses/ms_applied_skills_etl.py",
+        "src/etl/expanded/kaggle_etl.py",
+        "src/etl/github/github_trending_etl.py",
+        "src/etl/github/trendshift_etl.py",
+        "src/etl/goldigging/goldigging_youtube_daily_1.py",
+        "src/etl/goldigging/goldigging_youtube_daily_2.py",
+        "src/etl/goldigging/goldigging_youtube_main_0.py",
+        "src/etl/goldigging/goldigging_youtube_main_1.py",
+        "src/etl/goldigging/goldigging_youtube_main_2.py",
+        "src/etl/skills_mcp/artifacta_etl.py",
+        "src/etl/skills_mcp/github_mcp_etl.py",
+        "src/etl/skills_mcp/linkly_etl.py",
+        "src/etl/skills_mcp/mcpso_etl.py",
+        "src/etl/skills_mcp/skills_sh_etl.py",
+        "src/etl/skills_mcp/smithery_etl.py",
+        "src/etl/stl/makerworld_etl.py",
+        "src/etl/stl/printables_etl.py",
+        "src/etl/youtube_shorts_ocr_etl.py",
+    }
+)
+
+
+def _dotted(script: str) -> str:
+    """The dotted path of a script: the name its logger takes."""
+    return script.removesuffix(".py").replace("/", ".")
+
+
+def _name_argument(call: ast.Call) -> ast.AST | None:
+    """The first positional argument of a call, else the one its ``name`` keyword holds."""
+    if call.args:
+        return call.args[0]
+    return next((keyword.value for keyword in call.keywords if keyword.arg == "name"), None)
+
+
+def _reads_logging(node: ast.AST, attribute: str) -> bool:
+    """Whether the expression is ``logging.<attribute>``."""
+    return isinstance(node, ast.Attribute) and node.attr == attribute and isinstance(node.value, ast.Name) and node.value.id == "logging"
+
+
+def _built_from_the_module_name(node: ast.AST) -> bool:
+    """Whether ``__name__`` is anywhere in the expression: ``__name__``, ``__name__ + ".child"``, an f-string."""
+    return any(isinstance(part, ast.Name) and part.id == "__name__" for part in ast.walk(node))
+
+
+def _is_the_root_logger(node: ast.AST) -> bool:
+    """Whether the expression is ``logging.getLogger()`` or ``logging.getLogger("")``: the root logger."""
+    if not isinstance(node, ast.Call) or not _reads_logging(node.func, "getLogger"):
+        return False
+    name = _name_argument(node)
+    return name is None or (isinstance(name, ast.Constant) and name.value in ("", None))
+
+
+def violations(source: str) -> list[tuple[int, str]]:
+    """Where a script names its logger with the module's name, takes none, or sends a record to the root logger.
+
+    Each is ``(line, kind)`` with a kind of ``WHY``. A script run by its path is ``__main__``, so a logger named with
+    ``__name__`` is called ``__main__`` in the common log, and one taken with no name is too: ``get_logger()`` reads
+    the module's name off the calling frame. Tuning a logger (its level, its handlers) writes no record.
+    """
+    tree = ast.parse(source)
+    root_logger_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and _is_the_root_logger(node.value):
+            targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
+            root_logger_names.update(target.id for target in targets if isinstance(target, ast.Name))
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _name_argument(node)
+        takes_a_logger = isinstance(node.func, ast.Name) and node.func.id == "get_logger" or _reads_logging(node.func, "getLogger")
+        if takes_a_logger and name is not None and _built_from_the_module_name(name):
+            found.append((node.lineno, "__name__"))
+        elif isinstance(node.func, ast.Name) and node.func.id == "get_logger" and name is None:
+            found.append((node.lineno, "no name"))
+        elif isinstance(node.func, ast.Attribute) and node.func.attr in WRITES_A_RECORD:
+            sender = node.func.value
+            through_the_library = isinstance(sender, ast.Name) and sender.id == "logging"
+            if through_the_library or _is_the_root_logger(sender) or (isinstance(sender, ast.Name) and sender.id in root_logger_names):
+                found.append((node.lineno, "root logger"))
+    return sorted(found)
+
+
+def _offenders(root: Path, scripts: Iterable[str], allowed: Mapping[str, str]) -> list[str]:
+    """Every script that logs without a name of its own, where, and the name it takes; those on ``allowed`` are not read."""
+    found = []
+    for script in scripts:
+        if script in allowed:
+            continue
+        for line, kind in violations((root / script).read_text(encoding="utf-8")):
+            found.append(f"{script}:{line}: {WHY[kind]}; a script of the cycle names it {_dotted(script)}")
+    return found
+
+
+def _module_level_logger_names(source: str) -> list[str]:
+    """What each ``logger = get_logger("...")`` at the module level of a script names."""
+    names = []
+    for statement in ast.parse(source).body:
+        if not isinstance(statement, ast.Assign) or not isinstance(statement.value, ast.Call):
+            continue
+        call = statement.value
+        named_logger = any(isinstance(target, ast.Name) and target.id == "logger" for target in statement.targets)
+        if named_logger and isinstance(call.func, ast.Name) and call.func.id == "get_logger":
+            name = _name_argument(call)
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                names.append(name.value)
+    return names
+
+
+def test_no_script_of_the_cycle_logs_without_a_name() -> None:
+    """Every entry of ETL_SCRIPTS: no ``__name__``, no nameless ``get_logger()``, no record through the root logger."""
+    offenders = _offenders(REPO_ROOT, orch.ETL_SCRIPTS, ALLOWED)
+    assert offenders == [], "\n".join(offenders)
+    assert not ALLOWED.keys() - set(orch.ETL_SCRIPTS), "an allowed script that left the cycle: " + ", ".join(sorted(ALLOWED.keys() - set(orch.ETL_SCRIPTS)))
+
+
+def test_a_script_on_the_list_is_not_read(tmp_path: Path) -> None:
+    """The list is the one way in: a script on it is spared, the same script off it is named."""
+    (tmp_path / "x.py").write_text("import logging\n\nlogging.info('one line')\n", encoding="utf-8")
+    assert _offenders(tmp_path, ["x.py"], {}) == ["x.py:3: " + WHY["root logger"] + "; a script of the cycle names it x"]
+    assert _offenders(tmp_path, ["x.py"], {"x.py": "written before T-388"}) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param("logger = get_logger(__name__)", ["__name__"], id="get_logger of the module name"),
+        pytest.param("logger = get_logger(name=__name__)", ["__name__"], id="get_logger of the name keyword"),
+        pytest.param("logger = get_logger(f'{__name__}.child')", ["__name__"], id="a name built from __name__"),
+        pytest.param("def fetch():\n    return get_logger(__name__).info('fetched')", ["__name__"], id="inside a function"),
+        pytest.param("logger = logging.getLogger(__name__)", ["__name__"], id="the library's getLogger of __name__"),
+        pytest.param("logger = get_logger()", ["no name"], id="get_logger with no argument"),
+        pytest.param("logger = get_logger(extra_fields={'etl': 'x'})", ["no name"], id="get_logger with its other keyword alone"),
+        pytest.param('logging.info("started")', ["root logger"], id="logging.info"),
+        pytest.param('logging.error("failed")\nlogging.exception("failed")', ["root logger", "root logger"], id="logging.error and logging.exception"),
+        pytest.param('logging.getLogger().error("failed")', ["root logger"], id="on getLogger() in one expression"),
+        pytest.param('logging.getLogger("").warning("w")', ["root logger"], id="on getLogger of an empty string"),
+        pytest.param('root = logging.getLogger()\n\n\ndef main():\n    root.error("failed")', ["root logger"], id="through a name bound to the root logger"),
+        pytest.param("logging.getLogger().setLevel(logging.DEBUG)", [], id="tuning the level of the root logger"),
+        pytest.param("logging.basicConfig(level=logging.INFO)", [], id="basicConfig"),
+        pytest.param('logging.getLogger("urllib3").setLevel(logging.INFO)', [], id="tuning the level of a library logger"),
+        pytest.param("logger = logging.getLogger(__name__)\nlogger.setLevel(logging.DEBUG)", ["__name__"], id="a logger named with the module name counts, tuned or not"),
+        pytest.param('logger = get_logger("src.etl.goldigging.goldigging_youtube_main_0")\nlogger.info("one group")\nlogger.error("a problem")', [], id="a logger named with the path of its script"),
+    ],
+)
+def test_what_the_guard_counts(source: str, expected: list[str]) -> None:
+    """On shapes the cycle no longer holds, so that the next one is caught: where it logs, not where it is written."""
+    assert [kind for _, kind in violations(source)] == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param('logger = get_logger("src.etl.a.b_c")', ["src.etl.a.b_c"], id="one name at the module level"),
+        pytest.param('logger = get_logger("a")\nlogger = get_logger("b")', ["a", "b"], id="the last one counts, and the one before it"),
+        pytest.param('logger = logging.getLogger("a")', [], id="not get_logger"),
+        pytest.param('self.logger = get_logger("a")', [], id="not the module's own logger"),
+        pytest.param('def fetch():\n    logger = get_logger("a")', [], id="inside a function"),
+    ],
+)
+def test_what_the_module_level_reader_reads(source: str, expected: list[str]) -> None:
+    assert _module_level_logger_names(source) == expected
+
+
+def test_the_scripts_of_t388_name_their_own_path() -> None:
+    """Each of the 26 names its logger with its own dotted path.
+
+    The five wrappers of YouTube are near copies of one another: two of them under one name would again merge the
+    lines of two groups, and ``main_0`` and ``main_1`` fetch two halves of one theme at the same time.
+    """
+    assert NAMED_IN_T388 <= set(orch.ETL_SCRIPTS), "a script of the list that left the cycle"
+    wrong = []
+    for script in sorted(NAMED_IN_T388):
+        named = _module_level_logger_names((REPO_ROOT / script).read_text(encoding="utf-8"))
+        if named != [_dotted(script)]:
+            wrong.append(f"{script} names {named}, not {_dotted(script)}")
+    assert wrong == [], "\n".join(wrong)

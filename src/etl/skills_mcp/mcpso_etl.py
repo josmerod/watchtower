@@ -40,7 +40,7 @@ from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import McpSoServerModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.skills_mcp.mcpso_etl")
 
 SOURCE = "mcp.so"
 RANKING_URL = "https://mcp.so/rankings/servers"

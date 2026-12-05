@@ -32,7 +32,7 @@ from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.ai_platforms.ollama_library_etl")
 
 LIBRARY_URL = "https://ollama.com/library"
 

@@ -36,7 +36,7 @@ from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.github.github_trending_etl")
 
 TRENDING_URL = "https://github.com/trending"
 

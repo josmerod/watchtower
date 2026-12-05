@@ -39,7 +39,7 @@ from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import GithubMcpServerModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.skills_mcp.github_mcp_etl")
 
 SOURCE = "GitHub MCP"
 REGISTRY_URL = "https://github.com/mcp"

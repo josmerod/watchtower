@@ -22,7 +22,7 @@ from src.models.course import MsAppliedSkillModel
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.courses.ms_applied_skills_etl")
 
 API_URL = "https://learn.microsoft.com/api/catalog/"
 

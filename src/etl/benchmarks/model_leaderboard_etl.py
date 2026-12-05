@@ -57,7 +57,7 @@ from src.models.benchmarks import (
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.benchmarks.model_leaderboard_etl")
 
 USER_AGENT = "watchtower-etl/1.0"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"

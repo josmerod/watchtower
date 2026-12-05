@@ -48,7 +48,7 @@ from src.utils.logging import get_logger
 if TYPE_CHECKING:  # Playwright is imported when the ETL scrapes, as it always was; the names are for the type checker
     from playwright.sync_api import Browser, BrowserContext, Playwright
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.benchmarks.livebench_etl")
 
 LIVEBENCH_URL = "https://livebench.ai/"
 OUTPUT_LATEST = "livebench_latest.json"

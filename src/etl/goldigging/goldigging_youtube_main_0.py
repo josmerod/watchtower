@@ -8,10 +8,11 @@ This group fetches the first shard of ``aa-dev``, its channels 0, 2, 4…: ``mai
 the same time, and the theme's file is composed from both parts (``compose_theme`` in ``goldigging_youtube_posts``).
 """
 
-import logging
-
 from src.etl.goldigging.goldigging_youtube_posts import group_state_file, main
 from src.etl.goldigging.theme_groups import GROUPS, coverage_problems, shard_requests, themes_of
+from src.utils.logging import get_logger
+
+logger = get_logger("src.etl.goldigging.goldigging_youtube_main_0")
 
 GROUP = "main_0"
 
@@ -20,7 +21,7 @@ if __name__ == "__main__":
     # says that a theme of channels.json is in no group, or in two.
     problems = coverage_problems()
     for problem in problems:
-        logging.error(problem)
-    logging.info("Grupo %s: %s", GROUP, ", ".join(f"{part.theme} (fragmento {part.shard})" if part.shard is not None else part.theme for part in GROUPS[GROUP]))
+        logger.error(problem)
+    logger.info("Grupo %s: %s", GROUP, ", ".join(f"{part.theme} (fragmento {part.shard})" if part.shard is not None else part.theme for part in GROUPS[GROUP]))
     code = main(topics=themes_of(GROUP), state_file=group_state_file(GROUP), due_only=True, shards=shard_requests(GROUP))
     raise SystemExit(1 if problems or code else 0)

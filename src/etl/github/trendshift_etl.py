@@ -69,7 +69,7 @@ from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.github.trendshift_etl")
 
 TRENDSHIFT_BASE_URL = "https://trendshift.io"
 GITHUB_BASE_URL = "https://github.com"
