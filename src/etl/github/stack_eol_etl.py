@@ -6,6 +6,13 @@ releases (``stack_releases_etl``) + CVEs (``src/etl/security/stack_cves.py``)
 of the products around the self-hosted stack are still supported, so the
 dashboard can badge "plan the upgrade" before a runtime quietly goes EOL.
 
+A product that cannot be read, or whose answer holds no cycle, degrades that
+product to a no-cycles record and the run goes on. With fewer than half of
+the tracked products answering, the previous files stay and the run ends as
+a partial one; when not one of them answers with a cycle, the run fails
+instead of exiting 0: a dead source is not a quiet day, and the alert rules
+are left alone.
+
 API note (probed live 2026-09-10): the canonical v1 endpoint is
 ``GET https://endoflife.date/api/v1/products/{slug}`` (plural, no extension).
 The ``api/v1/product/{slug}.json`` shape 404s for every slug; the legacy
@@ -330,11 +337,20 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
 
 
 def main() -> None:
-    """Run the mi-stack EOL cycles ETL."""
+    """Run the mi-stack EOL cycles ETL.
+
+    Raises:
+        RuntimeError: When not one tracked product answers with a cycle. Nothing was saved, the previous files
+            are left in place and the alert rules are not synced. A partial run (fewer than half of them) ends
+            as it always did.
+    """
     logger.info("Starting mi-stack EOL cycles ETL")
     start_time = datetime.now(UTC)
     try:
         products, stats = fetch_stack_eol()
+        if not stats["products_ok"]:
+            answered = f"{stats['products_ok']}/{stats['products_tracked_expected']}"
+            raise RuntimeError(f"Mi-stack EOL ETL read nothing: {answered} tracked products answered with a cycle; nothing was saved and the previous file is kept")
         if save_stack_eol(products, stats, start_time=start_time):
             logger.info(f"Mi-stack EOL ETL complete: {stats['products_ok']}/{stats['products_tracked_expected']} tracked products answered.")
         else:
