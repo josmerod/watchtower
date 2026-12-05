@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
+from bs4 import BeautifulSoup
 
 from src.etl.games import games_get_itchio_trending as etl
 
@@ -146,3 +147,79 @@ def test_no_empty_file_is_written_on_a_root_that_had_none(monkeypatch: pytest.Mo
 
     assert attempts == [ITC_URL]
     assert _files(root) == {} and not (root / "data").exists()
+
+
+# --- T-377: the title of a card is the name its link states, not the text of the whole element ---
+#
+# Until now the module read the text of the whole title element, and the price tag and the sale tag ("In bundle",
+# "-20%") of the card came with it ("Night of the Nun... aka Nun Massacre$4.95In bundle"); the author came with the
+# "Verified Account" badge of the card next to it ("YeahMaybeVerified Account").
+
+# The top-sellers page as itch.io served it on 2026-12-05, trimmed to seven cards kept whole (their screenshots dropped)
+TOP_SELLERS = Path(__file__).parent / "fixtures" / "itchio_top_sellers.html"
+
+CARDS = [  # what the card's title and author elements say as a whole, then the title, the author and the price it states
+    ("The Choicer Voicer$5", "The Choicer Voicer", "YeahMaybeVerified Account", "YeahMaybe", "$5"),  # a price tag next to the title; the author's badge
+    ("Empty Box:空盒子$2.99", "Empty Box:空盒子", "MIMU製作組", "MIMU製作組", "$2.99"),  # a price tag; a title outside ASCII
+    ("Suzy Says!", "Suzy Says!", "MOONBIT", "MOONBIT", "Free"),  # no price tag
+    ("Trench Engr.$19.99-20%", "Trench Engr.", "Turkraft Games", "Turkraft Games", "$19.99"),  # a price tag with a sale tag
+    ("Night of the Nun... aka Nun Massacre$4.95In bundle", "Night of the Nun... aka Nun Massacre", "Puppet Combo", "Puppet Combo", "$4.95"),  # a price tag with a bundle tag
+    ("Flopbox – Gore Ragdoll Physics Sandbox$4.99", "Flopbox – Gore Ragdoll Physics Sandbox", "kareem8", "kareem8", "$4.99"),  # a price tag; a dash inside the title
+    ("Of The World", "Of The World", "temmieVerified Account", "temmie", "Free"),  # no price tag; the author's badge
+]
+
+
+def _cells() -> list:
+    """The cards of the captured page, in the order it lists them."""
+    return BeautifulSoup(TOP_SELLERS.read_text(encoding="utf-8"), "html.parser").find_all("div", class_="game_cell")
+
+
+def _stated() -> list[tuple[str, str, str]]:
+    """The title, the author and the price each captured card states, sorted by title as the module sorts its list."""
+    return sorted((title, author, price) for _, title, _, author, price in CARDS)
+
+
+@pytest.mark.parametrize("card", CARDS, ids=[glued for glued, *_ in CARDS])
+def test_a_card_is_recorded_by_the_title_and_the_author_it_states(monkeypatch: pytest.MonkeyPatch, root: Path, card: tuple) -> None:
+    """One card of the captured page per case: its title and its author as the card states them, with nothing of what sits next to them."""
+    glued_title, title, glued_author, author, price = card
+    cell = next(cell for cell in _cells() if cell.find("div", class_="game_title").get_text(strip=True) == glued_title)
+    assert cell.find("div", class_="game_author").get_text(strip=True) == glued_author  # the capture is the page as served: whole elements read glued
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(_page(str(cell))))
+
+    etl.get_itchio_trending()
+
+    (record,) = json.loads((root / JSON_FILE).read_text(encoding="utf-8"))
+    assert (record["title"], record["author"], record["price"]) == (title, author, price)
+
+
+def test_the_top_sellers_page_is_recorded_by_the_names_its_cards_state(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The captured page, seven cards: the JSON list keeps its keys and the CSV its columns, and no price tag, sale tag or badge is left inside a title or an author."""
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(TOP_SELLERS.read_text(encoding="utf-8")))
+
+    etl.get_itchio_trending()
+
+    records = json.loads((root / JSON_FILE).read_text(encoding="utf-8"))
+    assert [list(record) for record in records] == [["title", "author", "price", "link", "fetched_at"]] * 7  # the keys, as before
+    assert [(record["title"], record["author"], record["price"]) for record in records] == _stated()
+    assert all(record["link"].startswith("https://") and record["fetched_at"] for record in records)
+    lines = (root / CSV_FILE).read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "title|author|price|link|fetched_at"  # the columns, as before
+    assert [line.split("|")[:3] for line in lines[1:]] == [list(values) for values in _stated()]
+
+
+@pytest.mark.parametrize(
+    ("element", "expected"),
+    [
+        ("<div class='game_title'>A title that links nowhere</div>", "A title that links nowhere"),  # no link: the element's own text
+        ("<div class='game_title'><a href='/x'><span>A title in a span</span></a><div class='price_tag'><div class='price_value'>$3</div></div></div>", "A title in a span"),  # the name inside the link, whatever wraps it
+        ("<div class='game_title'></div>", "Unknown Title"),  # nothing stated: the fallback, as before
+        (None, "Unknown Title"),  # no element: the fallback, as before
+    ],
+    ids=["no link", "a span inside the link", "an empty element", "no element"],
+)
+def test_what_is_read_when_a_card_links_nowhere(element: str | None, expected: str) -> None:
+    """The helper's contract at its edges: the text of the link, else the element's own, else the fallback."""
+    card = BeautifulSoup(f"<html><body>{element}</body></html>", "html.parser").find("div")
+
+    assert etl.own_text(card, "Unknown Title") == expected

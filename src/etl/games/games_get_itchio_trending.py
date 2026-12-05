@@ -20,6 +20,28 @@ logger = get_logger("ItchIo_Trending_ETL")
 ITC_URL = "https://itch.io/games/top-sellers"  # Changed to use top sellers page
 
 
+def own_text(element: Any, fallback: str) -> str:
+    """The name an element of a card states by itself: the text of its link, or its own when it has none.
+
+    On a card of itch.io the title shares its element with the price tag and the sale tag of the card
+    ("Game$19.99-20%", "Game$4.95In bundle"), and the author sits next to the "Verified Account" badge
+    ("StudioVerified Account"). The text of the whole element glued them together, so the name is read from
+    the link that states it and nothing else.
+
+    Args:
+        element: The element that holds the name, or ``None`` when the card has none.
+        fallback: What to record when nothing can be read.
+
+    Returns:
+        The name without what sits next to it, or ``fallback`` when the card states none.
+    """
+    if element is None:
+        return fallback
+    link = element.find("a", class_="title") or element.find("a")
+    text = (link if link is not None else element).get_text(strip=True)
+    return text or fallback
+
+
 def get_itchio_trending() -> None:
     """Fetches trending games from itch.io and saves them as JSON and CSV.
 
@@ -59,12 +81,9 @@ def get_itchio_trending() -> None:
 
     for item in game_items[:20]:  # Limit to top 20 games
         try:
-            # Extract game information
-            title_elem = item.find("div", class_="game_title") or item.find("div", class_="title")
-            title = title_elem.get_text(strip=True) if title_elem else "Unknown Title"
-
-            author_elem = item.find("div", class_="game_author") or item.find("div", class_="game_author_name")
-            author = author_elem.get_text(strip=True) if author_elem else "Unknown Author"
+            # Extract game information: the title and the author by their own words, not with the tags of the card
+            title = own_text(item.find("div", class_="game_title") or item.find("div", class_="title"), "Unknown Title")
+            author = own_text(item.find("div", class_="game_author") or item.find("div", class_="game_author_name"), "Unknown Author")
 
             price_elem = item.find("div", class_="price_value") or item.find("span", class_="price")
             price = price_elem.get_text(strip=True) if price_elem else "Free"
