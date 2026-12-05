@@ -228,16 +228,24 @@ def get_giveaways() -> bool:
     - expires
 
     Returns:
-        True when the feed was read (empty files when it holds no live giveaway), False when it was not.
+        True when the feed was read (empty files when it holds no live giveaway), False when it was not: the
+        answer was not a whole feed, or no entry could be processed.
     """
     logger.info("Fetching giveaways...")
     giveaways_list = []
+    unreadable = 0  # the entries that raised while they were read
     fetched = True
     try:
         giveaways_feed = feedparser.parse(fetch_with_retry(GIVEAWAYS_RSS, headers=HEADERS))
         if giveaways_feed.bozo:
             logger.warning(f"Giveaways RSS feed is malformed. Bozo exception: {giveaways_feed.bozo_exception}")
             # Still try to process what we can
+        if not giveaways_feed.get("version") or (giveaways_feed.bozo and not giveaways_feed.entries):
+            # The site answered 200 with something else: a page, nothing at all, a feed cut before its first item.
+            # feedparser raises for none of them and only a recognized feed has a version: a failed read, not a
+            # week without a giveaway
+            logger.error(f"Giveaways RSS feed read nothing: the answer is not a whole feed {GIVEAWAYS_RSS}; nothing was saved and the previous file is kept")
+            return False
 
         logger.debug(f"Retrieved {len(giveaways_feed.entries)} giveaways from RSS feed: {GIVEAWAYS_RSS}")
 
@@ -273,6 +281,7 @@ def get_giveaways() -> bool:
                     f"Error processing giveaway entry '{entry.get('title', 'Unknown title')}': {e}",
                     exc_info=True,
                 )
+                unreadable += 1
                 continue
 
     except Exception as e:  # broad by design: feed fetch + parse wrapper (feedparser/network)
@@ -285,6 +294,10 @@ def get_giveaways() -> bool:
     if not fetched:
         return False
     if not giveaways_list:
+        if unreadable:
+            # A feed whose every entry raised while it was read: the shape the parser knows is gone
+            logger.error(f"Giveaways RSS feed read nothing: {unreadable} of {len(giveaways_feed.entries)} giveaways could not be processed; nothing was saved and the previous file is kept")
+            return False
         # Empty files keep the shape of the data for whoever reads it
         logger.warning("No giveaways were successfully processed.")
         return _save(pd.DataFrame(columns=["title", "link", "published", "expires"]), "giveaways")

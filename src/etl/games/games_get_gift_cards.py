@@ -121,7 +121,11 @@ def build_eneba_card(product: dict[str, Any], auction: dict[str, Any], href: str
 
 
 def parse_eneba_page(page: str) -> tuple[list[dict[str, Any]], str | None]:
-    """The discounted cards of a shelf page and the address of the next page, if the page links to one."""
+    """The discounted cards of a shelf page and the address of the next page, if the page links to one.
+
+    SourceError when the page is not a shelf: no embedded state, or a state without the list of products of a
+    search. A shelf without a card has that list, empty.
+    """
     match = _APOLLO_SCRIPT.search(page)
     if match is None:
         raise SourceError("Eneba: no embedded state in the page")
@@ -131,10 +135,12 @@ def parse_eneba_page(page: str) -> tuple[list[dict[str, Any]], str | None]:
         raise SourceError(f"Eneba: embedded state is not JSON ({type(exc).__name__})") from exc
     root = state.get("ROOT_QUERY") if isinstance(state, dict) else None
     search = next((value for key, value in root.items() if key.startswith("search(") and isinstance(value, dict)), None) if isinstance(root, dict) else None
-    edges = ((search or {}).get("results") or {}).get("edges") or []
+    edges = ((search or {}).get("results") or {}).get("edges")
+    if not isinstance(edges, list):  # the cards come only from that list: the shop answered 200 with another page
+        raise SourceError("Eneba: the embedded state holds no search with a list of products")
     links = _product_links(page)
     cards = []
-    for edge in edges if isinstance(edges, list) else []:
+    for edge in edges:
         node = edge.get("node", {}).get("__ref") if isinstance(edge, dict) else None
         product = state.get(node) if isinstance(node, str) else None
         if not isinstance(product, dict):

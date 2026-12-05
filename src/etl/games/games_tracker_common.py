@@ -2,7 +2,9 @@
 
 The trackers read pages that their sites serve to any anonymous visitor, one request per address and run.
 ``fetch_page`` does not retry: when a site refuses (403, 429, any other error status) the run stops and
-reports it, and the file of the previous run stays where the dashboard reads it.
+reports it, and the file of the previous run stays where the dashboard reads it. A page answered with 200
+that is not the one a parser reads ends the run the same way (``SourceError``): only a listing that is whole
+and holds no offer is an empty run, which keeps the previous file too.
 
 A key-shop deal has one shape whoever sells it (``key_shop_record``): this shop, Fanatical, IsThereAnyDeal.
 """
@@ -229,16 +231,21 @@ def finish(records: list[dict[str, Any]], name: str, what: str) -> None:
 # microdata and ``window.productModel``. A tile has the price and the discount label but not the regular price.
 IG_BASE = "https://www.instant-gaming.com"
 _IG_ARTICLE = re.compile(r'<article\s+class="\s*item\s*"\s*>(.*?)</article>', re.S)
+_IG_LISTING = re.compile(r'class="[^"]*\blisting-items\b[^"]*"')  # the container the tiles of a shelf or of a selection live in
 _IG_PRODUCT_MODEL = re.compile(r"window\.productModel\s*=\s*(\{[^\n]*?\})\s*;")
 
 
 def parse_ig_tiles(page: str) -> list[dict[str, Any]]:
     """The product tiles of a listing page: url and title always; discount label and price when there is a sale.
 
-    A tile without a price is out of stock.
+    A tile without a price is out of stock. A listing that holds no tile is empty (``[]``): a day without an
+    offer. SourceError when no tile could be read because the page holds no listing, or because its tiles are
+    not the ones read here: the shop answered 200 with something else, and only the shape of the page tells
+    that from an empty shelf.
     """
     tiles: list[dict[str, Any]] = []
-    for block in _IG_ARTICLE.findall(page):
+    blocks = _IG_ARTICLE.findall(page)
+    for block in blocks:
         link = re.search(r'<a\s+class="cover\s*"\s+href="([^"]+)"', block)
         title = re.search(r'class="title"[^>]*\btitle="([^"]*)"', block)
         if not link or not title:
@@ -253,6 +260,11 @@ def parse_ig_tiles(page: str) -> list[dict[str, Any]]:
                 "price": to_amount(price.group(1)) if price else None,
             }
         )
+    if not tiles:
+        if not _IG_LISTING.search(page):
+            raise SourceError("Instant Gaming: the page holds no listing")
+        if blocks:
+            raise SourceError(f"Instant Gaming: the listing holds {len(blocks)} tiles and none could be read")
     return tiles
 
 

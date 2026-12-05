@@ -8,6 +8,11 @@ every file goes to tmp_path, never data/.
 
 The eShop JP records carry their euros next to the yen, at the ECB reference rate ``exchange_rates`` reads
 once per run and keeps on disk; the rate answer is a fixture too.
+
+A source that keeps the last good file quietly is the other failure: a shop that answers 200 with a page that is
+not the one the parser reads (a maintenance page, a check page, a shelf whose markup moved) used to read as a
+day without offers. The parsers raise on a page that is not their shape, and only a listing that is whole and
+holds no offer keeps the last file.
 """
 
 import json
@@ -265,6 +270,26 @@ def test_a_title_the_price_api_does_not_put_on_sale_stays_out() -> None:
     assert eshop.build_records([{"id": 70010000000003, "name": "Full price"}], prices) == []
 
 
+def test_a_price_answer_that_lists_nothing_gives_no_record() -> None:
+    assert eshop.parse_prices({"prices": []}) == {}  # the list is there, empty: not an error of the parser
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"error": {"code": "0001", "message": "Over ids limit number"}},
+        {},
+        [],
+        {"prices": None},
+        {"prices": {}},
+    ],
+    ids=["an error", "an empty object", "a list", "no prices", "prices that are no list"],
+)
+def test_a_price_answer_without_its_list_is_an_error(payload) -> None:
+    with pytest.raises(common.SourceError, match="price API: no list of prices in the answer"):
+        eshop.parse_prices(payload)
+
+
 def test_a_label_that_disagrees_by_more_than_a_point_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     prices = eshop.parse_prices(json.loads(fixture("eshop_jp_price_api.json")))
     tiles = eshop.parse_listing_page(fixture("eshop_jp_sale_listing.html"))
@@ -352,6 +377,26 @@ def test_a_refused_store_fails_the_run_and_keeps_the_last_file(monkeypatch: pyte
     assert excinfo.value.code == 1  # the scheduler counts a refused store as failed
     assert site.calls == [listing(1)]  # it stops there: no second page, no retry, no rate either
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"nsuid": "70010000038868", "title": "the previous file"}]
+
+
+@pytest.mark.parametrize("body", ['{"error": {"code": "0001", "message": "Over ids limit number"}}', "{}", "[]"], ids=["an error", "an empty object", "a list"])
+def test_a_price_api_answer_without_its_list_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, body: str) -> None:
+    """The API answers 200 with something that is not its prices: a failed run, not a store without a sale."""
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.pages[price_call(IDS)] = body
+    previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        eshop.main()
+
+    assert excinfo.value.code == 1
+    assert "eShop JP sales ETL failed: price API: no list of prices in the answer" in caplog.text
+    assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
+    assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
 
 
 # --- My Nintendo Store JP: the euros next to the yen ---
@@ -548,6 +593,30 @@ def test_an_eneba_page_without_the_embedded_state_is_an_error() -> None:
         cards.parse_eneba_page("<html><body></body></html>")
 
 
+def apollo_page(root_query: dict) -> str:
+    """An Eneba page reduced to the state it ships inside its HTML, ``ROOT_QUERY`` as given."""
+    return f'<script id="__APOLLO_STATE__" type="application/json">{json.dumps({"ROOT_QUERY": root_query})}</script>'
+
+
+def test_an_eneba_shelf_without_a_card_is_empty_and_not_an_error() -> None:
+    assert cards.parse_eneba_page(apollo_state({"results": {"edges": []}})) == ([], None)  # the search is there and its list is empty
+
+
+@pytest.mark.parametrize(
+    "root_query",
+    [
+        {"__typename": "Query", "footerPayments": []},  # the state of a page that is not a shelf
+        {"search(x)": {"__typename": "Error", "message": "no answer from the service"}},  # a search that failed
+        {"search(x)": {"results": None}},
+        {"search(x)": {"results": {"totalCount": 0}}},  # no list at all: not the same as an empty one
+    ],
+    ids=["no search", "a search that failed", "no results", "no list of products"],
+)
+def test_an_eneba_state_without_the_list_of_products_is_an_error(root_query: dict) -> None:
+    with pytest.raises(common.SourceError, match="Eneba: .*no search with a list of products"):
+        cards.parse_eneba_page(apollo_page(root_query))
+
+
 def test_instant_gaming_tiles_tell_the_price_and_what_is_out_of_stock() -> None:
     tiles = common.parse_ig_tiles(fixture("instant_gaming_gift_cards_shelf.html"))
 
@@ -569,6 +638,45 @@ def test_instant_gaming_tiles_tell_the_price_and_what_is_out_of_stock() -> None:
         "price_valid_until": None,
     }
     assert common.parse_ig_product("<html><body>not a product</body></html>") is None
+
+
+# --- Instant Gaming: a listing is told from any other page by its container and its tiles ---
+def ig_tile(url: str, title: str, discount: int | None = None, price: str | None = None) -> str:
+    """A product tile reduced to what the parser reads; without a discount label and a price it is out of stock."""
+    return (
+        f'<article class="item"><a class="cover " href="{url}" title="comprar {title}"></a><div class="title" title="{title}"></div>'
+        + (f'<div class="discount"> -{discount}% </div>' if discount is not None else "")
+        + (f'<div class=" price "> {price}&nbsp;€ </div>' if price is not None else "")
+        + "</article>"
+    )
+
+
+def ig_listing(*tiles: str) -> str:
+    """An Instant Gaming listing page reduced to what the parser reads: the container and its tiles."""
+    return '<!DOCTYPE html><html lang="es"><body><div class="listing-items search">' + "".join(tiles) + "</div></body></html>"
+
+
+def test_a_listing_without_a_tile_is_empty_and_not_an_error() -> None:
+    assert common.parse_ig_tiles(ig_listing()) == []  # the selection of a day without an offer
+
+
+def test_tiles_that_can_be_read_are_returned_whatever_wraps_them() -> None:
+    assert len(common.parse_ig_tiles(ig_tile(SYBERIA, "Syberia 2 - PC & Mac (Steam)", 92, "0.99"))) == 1
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<html><body></body></html>",
+        "<html><body>a captcha page</body></html>",
+        ig_listing('<article class="item"><a class="product-link" href="/es/1-x/">A tile whose parts moved</a></article>'),
+    ],
+    ids=["empty page", "check page", "tiles whose parts moved"],
+)
+def test_a_page_that_is_not_a_listing_is_an_error(page: str) -> None:
+    """Answered with HTTP 200: nothing distinguishes it from a dead source but its shape."""
+    with pytest.raises(common.SourceError, match="Instant Gaming"):
+        common.parse_ig_tiles(page)
 
 
 def test_an_instant_gaming_card_takes_its_face_value_as_the_base_price() -> None:
@@ -637,8 +745,8 @@ def test_first_detected_at_of_a_card_survives_the_next_run(monkeypatch: pytest.M
 
 def test_shelves_without_a_deal_keep_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     site = Site()
-    site.pages[eneba("psn-gift-cards")] = apollo_state({"results": {"edges": []}})
-    site.pages[IG_NINTENDO_SHELF] = "<html><body></body></html>"
+    site.pages[eneba("psn-gift-cards")] = apollo_state({"results": {"edges": []}})  # a shelf without a card
+    site.pages[IG_NINTENDO_SHELF] = ig_listing()  # a shelf without a tile
     monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ("psn-gift-cards",))
     monkeypatch.setattr(cards, "IG_CATEGORIES", (("nintendo", "Nintendo eShop"),))
     previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
@@ -653,7 +761,47 @@ def test_shelves_without_a_deal_keep_the_last_file(monkeypatch: pytest.MonkeyPat
     assert not list(previous.parent.glob("*.partial"))
 
 
-def test_a_refused_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+def test_a_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shop answers 200 with a page that is not the shelf: a failed run, not a day without a card."""
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ())
+    monkeypatch.setattr(cards, "IG_CATEGORIES", (("nintendo", "Nintendo eShop"),))
+    site = Site()
+    site.pages[IG_NINTENDO_SHELF] = "<html><body>a maintenance page</body></html>"
+    previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        cards.main()
+
+    assert excinfo.value.code == 1  # the scheduler counts an unreadable shop as failed
+    assert "Gift card deals ETL failed: Instant Gaming: the page holds no listing" in caplog.text
+    assert site.calls == [IG_NINTENDO_SHELF]  # nothing else is asked for
+    assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_an_eneba_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shop answers 200 with a page whose state is not the search of a shelf: a failed run, not a day without a card."""
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ("psn-gift-cards",))
+    monkeypatch.setattr(cards, "IG_CATEGORIES", ())
+    site = Site()
+    site.pages[eneba("psn-gift-cards")] = apollo_page({"__typename": "Query", "footerPayments": []})
+    previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        cards.main()
+
+    assert excinfo.value.code == 1
+    assert "Gift card deals ETL failed: Eneba: the embedded state holds no search with a list of products" in caplog.text
+    assert site.calls == [eneba("psn-gift-cards")]  # no next page, no Instant Gaming shelf: the run stops there
+    assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_a_refused_gift_card_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     small_shelves(monkeypatch)
     site = cards_site()
     site.refused = eneba("psn-gift-cards")
@@ -787,7 +935,7 @@ def test_first_detected_at_of_a_deal_survives_the_next_run(monkeypatch: pytest.M
 
 def test_a_selection_without_a_discounted_tile_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     site = Site()
-    site.pages[keys.DAILY_DEALS_URL] = "<html><body></body></html>"
+    site.pages[keys.DAILY_DEALS_URL] = ig_listing(ig_tile(SYBERIA, "Syberia 2 - PC & Mac (Steam)"))  # the selection of a day without a discount
     previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
     previous.write_text('[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]', encoding="utf-8")
     wire(monkeypatch, site, NOW)
@@ -796,12 +944,30 @@ def test_a_selection_without_a_discounted_tile_keeps_the_last_file(monkeypatch: 
         keys.main()  # not a failed run: the exit code is 0
 
     assert "No key shop deals to record" in caplog.text
-    assert site.calls == [keys.DAILY_DEALS_URL]
+    assert site.calls == [keys.DAILY_DEALS_URL]  # a tile without a discount: its page is not asked for
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "instant-gaming:1245", "title": "the previous file"}]
     assert not list(previous.parent.glob("*.partial"))
 
 
-def test_a_refused_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shop answers 200 with a page that is not the selection: a failed run, not a day without a deal."""
+    site = Site()
+    site.pages[keys.DAILY_DEALS_URL] = "<html><body>a maintenance page</body></html>"
+    previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        keys.main()
+
+    assert excinfo.value.code == 1  # the scheduler counts an unreadable shop as failed
+    assert "Key shop deals ETL failed: Instant Gaming: the page holds no listing" in caplog.text
+    assert site.calls == [keys.DAILY_DEALS_URL]  # no product page is asked for
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_a_refused_key_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     site = keys_site()
     site.refused = LITTLE_NIGHTMARES
     previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"

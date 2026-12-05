@@ -3,11 +3,14 @@
 IsThereAnyDeal answered 403 to the default Python client from 2026-07-22 on. The ETL swallowed it, logged
 "completed successfully" and exited 0, so deals.json and bundles.json kept July data for four months while the
 scheduler counted the script as a success. The giveaways feed had moved to another address meanwhile and was
-written as an empty list every cycle, the same way. Fixtures only: the feeds are strings built here and every
-file goes to tmp_path, never data/.
+written as an empty list every cycle, the same way. What T-192 left open: a feed answered with HTTP 200 and a
+body that is not the feed (a maintenance page, nothing at all, a feed cut short) still went for "no giveaway
+this week" and rewrote giveaways.json as empty. Fixtures only: the feeds are strings built here and every file
+goes to tmp_path, never data/.
 """
 
 import json
+import logging
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -152,3 +155,103 @@ def test_no_live_giveaway_is_not_a_failure(feeds, tmp_path: Path) -> None:
     etl.main()  # no SystemExit
 
     assert (tmp_path / "data" / "games" / "giveaways.json").read_text(encoding="utf-8") == "[]"
+
+
+def test_a_giveaways_feed_without_entries_is_not_a_failure(feeds, tmp_path: Path) -> None:
+    feeds["bodies"][etl.GIVEAWAYS_RSS] = _rss([])
+
+    etl.main()  # no SystemExit
+
+    assert (tmp_path / "data" / "games" / "giveaways.json").read_text(encoding="utf-8") == "[]"
+
+
+# --- A feed answered with HTTP 200 that could not be read: a failed read, not a week without a giveaway ---
+# What a site answers with 200 when the feed is gone or the request was not understood. feedparser raises for none
+# of them: an HTML page is "bozo", an empty body and a well-formed XHTML page are not, and none is a feed.
+NOT_THE_FEED = {
+    "an HTML page": b"<!doctype html><html><head><title>Maintenance</title></head><body><p>Back soon</p><br></body></html>",
+    "nothing at all": b"",
+    "a JSON error": b'{"error":"SomethingElse"}',
+    "a well-formed XHTML page": b'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Home</title></head><body></body></html>',
+    "plain text": b"Checking your browser...",
+    "the feed cut before its first item": b'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>test</title>',
+}
+PREVIOUS = b'[{"title": "the previous file"}]'
+
+
+def _previous_file(games: Path, name: str) -> Path:
+    """A file of the previous run; what is under the folder before the run is what must be under it after a failed one."""
+    path = games / f"{name}.json"
+    path.write_bytes(PREVIOUS)
+    return path
+
+
+def _names(games: Path) -> list[str]:
+    """What is under data/games, to tell "nothing was written for giveaways" from "the two other feeds were saved"."""
+    return sorted(entry.name for entry in games.iterdir())
+
+
+@pytest.mark.parametrize("body", list(NOT_THE_FEED.values()), ids=NOT_THE_FEED.keys())
+def test_a_giveaways_answer_that_is_not_the_feed_fails_the_run_and_keeps_the_previous_file(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, body: bytes) -> None:
+    games = tmp_path / "data" / "games"
+    previous = _previous_file(games, "giveaways")
+    before = _names(games)
+    feeds["bodies"][etl.GIVEAWAYS_RSS] = body
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1  # the scheduler counts an unreadable feed as failed
+    assert "Giveaways RSS feed read nothing" in caplog.text
+    assert previous.read_bytes() == PREVIOUS  # byte-identical
+    # The two other feeds were read and saved; nothing was written for giveaways: no empty file, no csv, no .partial
+    assert _names(games) == sorted(before + ["bundles.csv", "bundles.json", "deals.csv", "deals.json"])
+    assert [deal["title"] for deal in _records(tmp_path, "deals")] == ["Cheap", "Pricey"]
+
+
+def test_giveaways_that_none_could_be_read_fail_the_run_and_keep_the_previous_file(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The feed is whole but every entry raises while it is read: the shape the parser knows is gone."""
+    games = tmp_path / "data" / "games"
+    previous = _previous_file(games, "giveaways")
+    feeds["bodies"][etl.GIVEAWAYS_RSS] = _rss(
+        [
+            "<item><title>No description</title><link>https://example.invalid/g/a</link><pubDate>Thu, 03 Dec 2026 10:00:00 +0000</pubDate></item>",
+            "<item><title>Another date format</title><link>https://example.invalid/g/b</link><pubDate>2026-12-03</pubDate><description><![CDATA[ expires on 2026-12-05 | go ]]></description></item>",
+        ]
+    )
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert "Giveaways RSS feed read nothing: 2 of 2 giveaways could not be processed" in caplog.text
+    assert previous.read_bytes() == PREVIOUS
+    assert [deal["title"] for deal in _records(tmp_path, "deals")] == ["Cheap", "Pricey"]  # the other feeds were read and saved
+
+
+def test_a_feed_cut_short_still_gives_the_giveaways_that_could_be_read(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A feed cut inside its second item: the first was read whole, so the run saves it and is not a failure."""
+    feeds["bodies"][etl.GIVEAWAYS_RSS] = _rss([_giveaway("Live one", 48), _giveaway("Cut one", 48)])
+    feeds["bodies"][etl.GIVEAWAYS_RSS] = feeds["bodies"][etl.GIVEAWAYS_RSS][: feeds["bodies"][etl.GIVEAWAYS_RSS].rindex(b"expires on")]
+
+    with caplog.at_level(logging.WARNING):
+        etl.main()  # no SystemExit
+
+    assert "Giveaways RSS feed is malformed" in caplog.text
+    assert "read nothing" not in caplog.text
+    assert [giveaway["title"] for giveaway in _records(tmp_path, "giveaways")] == ["Live one"]
+
+
+@pytest.mark.parametrize("name", ["deals", "bundles"])
+@pytest.mark.parametrize("body", list(NOT_THE_FEED.values()), ids=NOT_THE_FEED.keys())
+def test_a_deals_or_bundles_answer_that_is_not_the_feed_is_a_failed_run(feeds, tmp_path: Path, name: str, body: bytes) -> None:
+    """The two other feeds fail that way already: an empty list is a failed run for them, never an empty file."""
+    games = tmp_path / "data" / "games"
+    previous = _previous_file(games, name)
+    feeds["bodies"][getattr(etl, f"{name.upper()}_RSS")] = body
+
+    with pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert previous.read_bytes() == PREVIOUS
