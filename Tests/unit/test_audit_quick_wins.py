@@ -8,8 +8,11 @@ Covers:
 
 import logging
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
+import feedparser
 import pytest
+import requests
 
 import src.etl.goldigging.goldigging_scavenging_etl as scavenging_etl
 from src.etl.goldigging.goldigging_scavenging_etl import _expand_env_tokens, _public_url
@@ -141,20 +144,24 @@ class TestScavengingFeedLog:
         assert "u=12345" not in caplog.text and "tp=abc" not in caplog.text
 
     def test_a_failed_fetch_raises_and_logs_the_class_of_the_error_only(self, monkeypatch, caplog):
-        """A request that raises ends the read of its feed with an error: until T-362 / T-363 it returned ``[]`` and the run exited 0.
+        """What reading a feed raises ends its read with an error: until T-362 / T-363 the fetch returned ``[]`` and the run exited 0.
 
-        The error carries the class alone and chains nothing, because the traceback of the run would print the message of
-        the original, which quotes the address.
+        Since T-392 the request is made by ``requests`` (faked here with an answer) and the document is read from its bytes. The
+        error carries the class alone and chains nothing, because the traceback of the run would print the message of the
+        original, which quotes the address.
         """
-        def refuse(url):
-            raise OSError(f"cannot read {url}")
+        answer = SimpleNamespace(status_code=200, content=b"<rss><channel></channel></rss>", headers={"Content-Type": "application/rss+xml"}, url="https://tracker.example/t.rss")
 
-        monkeypatch.setattr(scavenging_etl.feedparser, "parse", refuse)
+        def refuse(*args, **kwargs):
+            raise OSError("cannot read https://tracker.example/t.rss?u=12345;tp=abc")
+
+        monkeypatch.setattr(requests, "get", lambda url, **kwargs: answer)
+        monkeypatch.setattr(feedparser, "parse", refuse)
 
         with caplog.at_level(logging.ERROR, logger="ScavengingETL"), pytest.raises(Exception) as caught:
             scavenging_etl.fetch_rss_entries("https://tracker.example/t.rss?u=12345;tp=abc")
 
-        assert type(caught.value).__name__ == "FeedFetchError" and str(caught.value) == "OSError"
+        assert type(caught.value).__name__ == "FeedUnavailable" and str(caught.value) == "OSError"
         assert caught.value.__cause__ is None and caught.value.__suppress_context__
         assert "Failed fetching https://tracker.example/t.rss: OSError" in caplog.text
         assert "tp=abc" not in caplog.text and "tp=abc" not in str(caught.value)

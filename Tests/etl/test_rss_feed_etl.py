@@ -1,8 +1,10 @@
-"""RSS feeds ETL: the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374).
+"""RSS feeds ETL: the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374), through the one helper of the family (T-392).
 
-Until the change ``feedparser.parse`` made the request itself, and it raises for neither an HTTP error nor a connection never made: nothing held a timeout on the socket, and a request that failed could not be tried again on purpose. The rule the module has kept since PR 113 stays as it was: a feed that cannot be read leaves ONE ERROR line with its cause (the HTTP status, or the class of the exception: never the address), the run goes on with the others, and when every feed failed the error reaches the base class, which tries ``extract`` four times, records the failure in the circuit breaker and raises ``ETLError`` in that same cycle. A feed that answers with no entry is an empty run as before: that is the rule of T-214 and it is right.
+Until the change ``feedparser.parse`` made the request itself, and it raises for neither an HTTP error nor a connection never made: nothing held a timeout on the socket, and a request that failed could not be tried again on purpose. The rule the module has kept since PR 113 stays as it was: a feed that cannot be read leaves ONE ERROR line with its cause (the HTTP status, or the class of the exception: never the address), the run goes on with the others, and when every feed failed the error reaches the base class, which records the failure in the circuit breaker and raises ``ETLError`` in that same cycle. Until T-397 it also tried ``extract`` four times on top of the helper's three attempts: up to twelve requests per feed and run; it asks ``extract`` once now. A feed that answers with no entry is an empty run as before: that is the rule of T-214 and it is right.
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with entries or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
+
+Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with Substack and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first entry called «Just a moment», and a 200 that holds a page is a feed that answered nothing, like a feed without entries. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's. Since T-397 no line of the module names a feed by its address: its name, or its host when it is configured without one.
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
@@ -17,11 +19,13 @@ import feedparser
 import pytest
 import requests
 
+import src.etl.rss_feeds.rss_feed_etl as rss_feed_etl
 from src.etl.base import ETLError
-from src.etl.rss_feeds import rss_feed_etl
 from src.etl.rss_feeds.rss_feed_etl import RSSFeedETL
+from src.utils import feed_fetch
 
 FEEDS = [{"url": "https://alpha.example.com/feed", "name": "Alpha"}, {"url": "https://beta.example.com/feed", "name": "Beta"}]  # two feeds, so one can fail while the other answers
+UNNAMED = {"url": "https://gamma.example.com/feed"}  # configured without a name: named by its host in the lines of the log
 LATEST = "latest.json"
 PREVIOUS = b'[{"title": "the entry of yesterday"}]'
 MOVED = 302  # what Alpha's address answers to MOVED_TO: a redirect requests follows itself
@@ -33,8 +37,9 @@ CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></bod
 CONNECTION_FAILURES = [requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError]
 # What no attempt can mend: the address leads in circles, is not one, or the answer cannot be decoded.
 HOPELESS_REQUESTS = [requests.exceptions.TooManyRedirects, requests.exceptions.InvalidURL, requests.exceptions.ContentDecodingError]
-# The request as feedparser made it while it fetched the feeds itself: its user agent and its four headers.
-FEEDPARSER_HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+# The request: the descriptive User-Agent of T-336 (T-396), and the three headers feedparser sent while it fetched the feeds itself.
+USER_AGENT = "Watchtower/1.0 (https://github.com/josmerod/watchtower)"
+HEADERS = {"User-Agent": USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
 
 
 def _url(name: str) -> str:
@@ -51,6 +56,10 @@ def _feed(*entries: str) -> bytes:
 ONE_ENTRY = (
     "<item><title>One entry</title><link>https://example.com/one</link><guid>https://example.com/one</guid><pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><description><p>A summary</p></description></item>"
 )
+JUST_A_MOMENT_ENTRY = "<item><title>Just a moment, please</title><link>https://example.com/wait</link><guid>https://example.com/wait</guid><pubDate>Fri, 04 Dec 2026 09:00:00 +0000</pubDate><description><p>An entry about waiting</p></description></item>"
+# Two feeds nobody would refuse: their first entry, or their channel, is called the way Cloudflare calls its challenge page.
+JUST_A_MOMENT_FIRST_ENTRY = _feed(JUST_A_MOMENT_ENTRY, ONE_ENTRY)
+JUST_A_MOMENT_CHANNEL = _feed(ONE_ENTRY).replace(b"<title>A blog</title>", b"<title>Just a moment: notes on waiting</title>")
 
 
 def _item(title: str, link: str, pub_date: str, author: str = "", body: str = "Body") -> str:
@@ -191,10 +200,19 @@ def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [record.getMessage() for record in caplog.records if record.levelname == "ERROR" and "Error parsing feed" in record.getMessage()]
 
 
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+
+
+def _info(caplog: pytest.LogCaptureFixture, logger: str) -> list[str]:
+    """The INFO lines of ``logger``, in order."""
+    return [record.getMessage() for record in caplog.records if record.levelname == "INFO" and record.name == logger]
+
+
 def _assert_no_address(records: list[logging.LogRecord]) -> None:
-    """No warning and no error of the run names the address: the name of the feed and the cause, never more."""
+    """No warning and no error of the run names the address: the name of the feed, or its host, and the cause, never more."""
     lines = [record.getMessage() for record in records if record.levelname in ("WARNING", "ERROR")]
-    assert lines and all("http" not in line and ".example.com" not in line for line in lines), lines
+    assert lines and all("http" not in line and "/feed" not in line for line in lines), lines
 
 
 @pytest.fixture(autouse=True)
@@ -208,9 +226,9 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Collect every pause of the module instead of waiting. The class waits nothing here: ``retry_delay`` is 0."""
+    """Collect every pause of the helper instead of waiting. The class waits nothing here: ``retry_delay`` is 0."""
     waited: list[float] = []
-    monkeypatch.setattr(rss_feed_etl, "time", SimpleNamespace(sleep=waited.append), raising=False)
+    monkeypatch.setattr(feed_fetch, "time", SimpleNamespace(sleep=waited.append))
     return waited
 
 
@@ -227,8 +245,8 @@ def test_the_output_is_the_one_of_the_unchanged_module(monkeypatch: pytest.Monke
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved  # the dated copy of the run
 
 
-def test_every_request_carries_the_timeout_and_the_headers_feedparser_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same user agent and the same headers as until now (so that the answer does not change), and 30 seconds on the socket: there were none."""
+def test_every_request_carries_the_timeout_and_names_the_tool_in_its_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Since T-396 the descriptive User-Agent of T-336 (feedparser's until then); feedparser's three other headers, so that the answer does not change; and 30 seconds on the socket: there were none."""
     etl = _etl()
     calls = _serve(monkeypatch, GOOD, **DOCUMENTS)
 
@@ -236,7 +254,7 @@ def test_every_request_carries_the_timeout_and_the_headers_feedparser_sent(monke
 
     assert [call["url"] for call in calls] == [_url("Alpha"), _url("Beta")]  # one request each: a feed that answered is not asked again
     for call in calls:
-        assert call["headers"] == FEEDPARSER_HEADERS
+        assert call["headers"] == HEADERS
         assert call["timeout"] == 30
 
 
@@ -265,7 +283,7 @@ def test_a_feed_without_a_name_is_named_by_its_host_never_by_its_address(monkeyp
     with pytest.raises(ETLError, match="none of the 1 feeds asked could be read"):
         etl.run()
 
-    assert _errors(caplog) == ["  → Error parsing feed 'gamma.example.com' after 1 attempt: HTTP 404"] * 4  # one per attempt of the class
+    assert _errors(caplog) == ["  → Error parsing feed 'gamma.example.com' after 1 attempt: HTTP 404"]  # once: the class asks extract once (T-397)
     assert all("http" not in line for line in _errors(caplog))
 
 
@@ -318,13 +336,9 @@ def test_a_connection_failure_is_asked_three_times(monkeypatch: pytest.MonkeyPat
     _assert_no_address(caplog.records)
 
 
-@pytest.mark.parametrize(
-    ("answer", "status"),
-    [(_Answer(b"", 503, CHALLENGE_HEADERS), 503), (_Answer(b"", 429, CHALLENGE_HEADERS), 429), (_Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}), 200)],
-    ids=["header with a 503", "header with a 429", "page with a 200"],
-)
+@pytest.mark.parametrize(("answer", "status"), [(_Answer(b"", 503, CHALLENGE_HEADERS), 503), (_Answer(b"", 429, CHALLENGE_HEADERS), 429)], ids=["header with a 503", "header with a 429"])
 def test_a_challenge_is_asked_once_even_behind_a_status_worth_another_attempt(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float], answer: _Answer, status: int) -> None:
-    """The status alone would be tried again; Cloudflare's header, or its page, says a plain client will never pass."""
+    """The status alone would be tried again; Cloudflare's header says a plain client will never pass."""
     etl = _etl()
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
     calls = _serve(monkeypatch, GOOD, **{_url("Alpha"): answer})
@@ -335,6 +349,42 @@ def test_a_challenge_is_asked_once_even_behind_a_status_worth_another_attempt(mo
     assert _errors(caplog) == [f"  → Error parsing feed 'Alpha' after 1 attempt: HTTP {status}, Cloudflare challenge"]
     assert [entry["source"] for entry in _saved(etl)] == ["RSS (Beta)"]
     _assert_no_address(caplog.records)
+
+
+def test_a_page_answered_with_a_200_is_a_feed_that_answered_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """Its title used to make it a challenge: an ERROR line that counted as a failure. A 200 is an answer whatever its body holds (T-392): the
+    warning of a feed without entries, the feed is not counted as failed, and the others are saved."""
+    etl = _etl()
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, GOOD, **{_url("Alpha"): _Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"})})
+
+    assert etl.run().is_successful is True
+
+    assert [call["url"] for call in calls] == [_url("Alpha"), _url("Beta")] and pauses == []  # answered: not asked again
+    assert _errors(caplog) == []
+    assert [line for line in _warnings(caplog) if "returned errors" in line] == ["Feed 'Alpha' returned errors: text/html is not an XML media type"]
+    assert [entry["source"] for entry in _saved(etl)] == ["RSS (Beta)"]
+    assert _summary(etl)["status"] == "ok"
+    _assert_no_address(caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("document", "titles"),
+    [(JUST_A_MOMENT_FIRST_ENTRY, ["Just a moment, please", "One entry"]), (JUST_A_MOMENT_CHANNEL, ["One entry"])],
+    ids=["first entry", "channel"],
+)
+def test_a_feed_called_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float], document: bytes, titles: list[str]) -> None:
+    """The title rule of T-375 took this feed for Cloudflare's page and refused it (T-392). Its entries are saved, and it is asked once."""
+    etl = _etl()
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, GOOD, **{_url("Alpha"): _Answer(document)})
+
+    assert etl.run().is_successful is True
+
+    assert [call["url"] for call in calls] == [_url("Alpha"), _url("Beta")] and pauses == []
+    assert _errors(caplog) == [] and _warnings(caplog) == []
+    assert [(entry["title"], entry["source"]) for entry in _saved(etl)] == [(title, "RSS (Alpha)") for title in titles] + [("One entry", "RSS (Beta)")]
+    assert _summary(etl)["status"] == "ok"
 
 
 @pytest.mark.parametrize("error", HOPELESS_REQUESTS)
@@ -362,7 +412,7 @@ FAILED_RUN_IDS = ["HTTP 404", "HTTP 429", "HTTP 503", "connection error", "chall
 
 @pytest.mark.parametrize(("failed", "attempts", "cause"), FAILED_RUNS, ids=FAILED_RUN_IDS)
 def test_a_run_whose_every_feed_failed_fails_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float], failed, attempts: int, cause: str) -> None:
-    """Every feed failed its request: the run fails in this cycle, each failed feed says why in the log, and nothing is written."""
+    """Every feed failed its request: the run fails in this cycle, each failed feed says why in the log once, and nothing is written."""
     etl = _etl()
     previous = etl.output_dir / LATEST
     previous.write_bytes(PREVIOUS)
@@ -372,10 +422,10 @@ def test_a_run_whose_every_feed_failed_fails_and_keeps_the_previous_file(monkeyp
     with pytest.raises(ETLError, match="none of the 2 feeds asked could be read"):
         etl.run()
 
-    assert len(calls) == 2 * 4 * attempts  # 2 feeds, 4 attempts of extract by the class (1 + max_retries), `attempts` of the module
+    assert len(calls) == 2 * attempts  # 2 feeds, ONE attempt of extract by the class (T-397), `attempts` of the helper
     plural = "s" if attempts > 1 else ""
-    assert _errors(caplog) == [f"  → Error parsing feed '{feed['name']}' after {attempts} attempt{plural}: {cause}" for _ in range(4) for feed in FEEDS]  # one line per feed and per attempt of the class
-    assert pauses == ([5, 5] * (2 * 4) if attempts == 3 else [])  # the module's own pauses: two per feed and per attempt of the class, when it asks again
+    assert _errors(caplog) == [f"  → Error parsing feed '{feed['name']}' after {attempts} attempt{plural}: {cause}" for feed in FEEDS]  # one line per feed: extract is asked once
+    assert pauses == ([5, 5] * 2 if attempts == 3 else [])  # the helper's own pauses: two per feed, when it asks again
     summary = _summary(etl)
     assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
     assert previous.read_bytes() == PREVIOUS
@@ -396,7 +446,7 @@ def test_what_the_reading_of_the_document_raises_leaves_one_error_line_with_its_
             raise ValueError("the document broke the parser")
         return parse(source, **kwargs)
 
-    monkeypatch.setattr(rss_feed_etl.feedparser, "parse", raising)
+    monkeypatch.setattr(feedparser, "parse", raising)
 
     assert etl.run().is_successful is True
 
@@ -483,25 +533,70 @@ def test_a_feed_behind_a_redirect_is_read_and_a_redirect_to_a_404_names_the_404(
     assert [entry["source"] for entry in _saved(etl)] == ["RSS (Alpha)"]
 
 
-@pytest.mark.parametrize(
-    ("answer", "refusal"),
-    [
-        (_Answer(_feed(ONE_ENTRY)), None),
-        (_Answer(_feed()), None),
-        (_Answer(b"not a feed at all"), None),  # answered, whatever the body held: today's warning says the body is no feed
-        (_Answer(b""), None),
-        (_Answer(_feed(ONE_ENTRY), 204), None),
-        (_Answer(b"", 304), ("HTTP 304", False)),  # a 3xx that is still the final answer led nowhere: never retried
-        (_Answer(b"", 400), ("HTTP 400", False)),
-        (_Answer(b"", 403), ("HTTP 403", False)),
-        (_Answer(b"", 404), ("HTTP 404", False)),
-        (_Answer(b"", 429), ("HTTP 429, rate limited", True)),
-        (_Answer(b"", 500), ("HTTP 500", True)),
-        (_Answer(b"", 503), ("HTTP 503", True)),
-        (_Answer(b"", 429, CHALLENGE_HEADERS), ("HTTP 429, Cloudflare challenge", False)),  # the status alone would be tried again
-        (_Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}), ("HTTP 200, Cloudflare challenge", False)),
-    ],
-    ids=["200 with entries", "200 without entries", "200 malformed", "200 empty", "204", "304", "400", "403", "404", "429", "500", "503", "429 with the header", "200 with the page"],
-)
-def test_what_counts_as_a_refusal(answer: _Answer, refusal: tuple[str, bool] | None) -> None:
-    assert rss_feed_etl._refusal(answer) == refusal
+# --- Names, not addresses (T-397) ---
+
+
+def test_no_line_names_a_feed_by_its_address_even_one_configured_without_a_name(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: the line that said a feed was being parsed gave its name AND its address, and a feed without a name was named by its address in
+    the line of its entries. Every line names a feed by its name now, or by its host when it is configured without one."""
+    etl = _etl(feeds=[FEEDS[0], UNNAMED])
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
+    _serve(monkeypatch, _Answer(_feed(ONE_ENTRY)))
+
+    assert etl.run().is_successful is True
+
+    lines = _info(caplog, etl.logger.name)
+    assert [line for line in lines if line.startswith("Parsing feed:")] == ["Parsing feed: Alpha", "Parsing feed: gamma.example.com"]
+    assert [line for line in lines if "entries from" in line] == ["  → Got 1 entries from 'Alpha'", "  → Got 1 entries from 'gamma.example.com'"]
+    assert all("http" not in line and "/feed" not in line for line in lines), lines
+
+
+def test_the_warning_of_a_feed_without_entries_names_an_unnamed_feed_by_its_host(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: the warning of a malformed body named a feed without a name by its address. Its host names it, as in the line of a failure."""
+    etl = _etl(feeds=[FEEDS[0], UNNAMED])
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, GOOD, **{UNNAMED["url"]: _Answer(b"not a feed at all")})
+
+    assert etl.run().is_successful is True
+
+    (warning,) = [line for line in _warnings(caplog) if "returned errors" in line]
+    assert warning.startswith("Feed 'gamma.example.com' returned errors: ") and warning.endswith("syntax error")  # the host, and what feedparser says of the body
+    _assert_no_address(caplog.records)
+
+
+# --- One level of retries (T-397) ---
+
+
+def test_the_class_asks_extract_once_by_default_and_a_caller_may_ask_for_more() -> None:
+    """T-397: the helper asks a feed that failed three times, 5 s apart; the base class asked ``extract`` four times on top, which made up
+    to twelve requests per feed and run. The class asks it once now (the test of Substack pins that the other ETLs keep their retries)."""
+    assert RSSFeedETL().max_retries == 0 and RSSFeedETL(max_retries=2).max_retries == 2
+
+
+def test_a_silent_feed_is_asked_three_times_in_a_run_never_twelve(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """The four feeds of production, none answering: twelve requests in all, where there were forty-eight. The run still fails as a failed
+    run must: the error reaches the base class, which counts it once in the circuit breaker and says so in the summary."""
+    etl = RSSFeedETL()  # the default configuration: four feeds
+    etl.retry_delay = 0
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, requests.exceptions.ReadTimeout("no answer in time"))
+
+    with pytest.raises(ETLError, match="none of the 4 feeds asked could be read"):
+        etl.run()
+
+    feeds = rss_feed_etl.DEFAULT_FEEDS
+    assert len(feeds) == 4
+    assert [call["url"] for call in calls] == [feed["url"] for feed in feeds for _ in range(3)]  # each feed three times, in turn: three, never twelve
+    assert pauses == [5, 5] * 4  # the helper's pauses, and none of the class
+    assert _errors(caplog) == [f"  → Error parsing feed '{feed['name']}' after 3 attempts: ReadTimeout" for feed in feeds]  # one line per feed, not four
+    class_errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR" and record.getMessage().startswith("extract failed")]
+    assert len(class_errors) == 1 and class_errors[0].startswith("extract failed after 1 attempt: RSS feeds ETL read nothing")
+    assert [line for line in _warnings(caplog) if "Retrying in" in line] == []  # the class does not ask extract again
+    summary = _summary(etl)
+    assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
+    assert etl.circuit_breaker.state.failure_count == 1
+    _assert_no_address(caplog.records)
+
+
+# What counts as a refusal is the helper's rule, pinned once for the three modules in ``Tests/unit/test_feed_fetch.py``; the runs above
+# are the same rule seen from this module: a 404 and a 403 once, a 429, a 5xx and a connection failure three times, a challenge once.
