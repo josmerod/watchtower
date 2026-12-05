@@ -1,13 +1,17 @@
 """Unit tests for the T-070/T-078/T-082 Tech Radar source ETLs: Phoronix,
 Unraid forums, the hardened Lobsters fetch, the T-078 additions (GitHub
 Trending HTML, ServeTheHome RSS, Xataka RSS) and the T-082 additions (Lemmy
-merged community feeds, Product Hunt radar Atom, Azure blog RSS).
+merged community feeds, Product Hunt radar Atom, Azure blog RSS), and the
+eleven feeds of T-374, read with ``requests`` and handed to ``feedparser``.
 
 All feeds are exercised through fixture XML/HTML + monkeypatched
 ``requests.get`` — no network in unit tests.
 """
 
 import json
+import logging
+import time
+from collections import Counter
 
 import feedparser
 import pytest
@@ -15,12 +19,23 @@ import requests
 import tenacity
 
 from src.etl.github import github_trending_etl as trending_etl
+from src.etl.news import news_get_arstechnica as arstechnica_etl
 from src.etl.news import news_get_azure_blog as azure_etl
+from src.etl.news import news_get_changelog as changelog_etl
+from src.etl.news import news_get_genai_medium as genai_medium_etl
+from src.etl.news import news_get_gooddevs as gooddevs_etl
+from src.etl.news import news_get_google_ai_blog as google_ai_blog_etl
+from src.etl.news import news_get_infoq as infoq_etl
+from src.etl.news import news_get_kagi as kagi_etl
+from src.etl.news import news_get_kdnuggets as kdnuggets_etl
 from src.etl.news import news_get_lemmy as lemmy_etl
 from src.etl.news import news_get_lobsters as lobsters_etl
+from src.etl.news import news_get_meneame as meneame_etl
 from src.etl.news import news_get_phoronix as phoronix_etl
 from src.etl.news import news_get_producthunt_radar as ph_etl
 from src.etl.news import news_get_sth as sth_etl
+from src.etl.news import news_get_thenewstack as thenewstack_etl
+from src.etl.news import news_get_tldr as tldr_etl
 from src.etl.news import news_get_unraid_forums as unraid_etl
 from src.etl.news import news_get_xataka as xataka_etl
 
@@ -705,3 +720,136 @@ def test_azure_save_writes_latest_and_keeps_last_good(tmp_path, monkeypatch):
     assert len(snapshots) == 1
     azure_etl.save_azure_blog_entries([])  # empty run skips saving…
     assert json.loads((data_dir / "azure_blog_latest.json").read_text(encoding="utf-8")) == good  # …last-good kept
+
+
+# ---------------------------------------------------------------------------
+# T-374: the eleven feeds read with ``requests`` and handed to ``feedparser`` as bytes
+# ---------------------------------------------------------------------------
+# None of them was named here until T-395. Each row goes through the module's own reading function, with the two
+# arguments every one of them takes. ``requests.get`` and ``time.sleep`` are patched on the library modules, so a row
+# holds whether a module reads its feed itself or through a helper it shares with the others. Every address asked gets
+# the same answer.
+
+
+class _FeedResponse:
+    """A ``requests.Response`` stand-in as these readers take it: a status, the raw bytes, headers and the address asked."""
+
+    def __init__(self, content: bytes, url: str = "", status: int = 200):
+        self.status_code = status
+        self.content = content
+        self.headers = {"content-type": "application/rss+xml; charset=utf-8"}
+        self.url = url
+
+    def raise_for_status(self):
+        return None
+
+
+def _news_item(title: str, link: str, pub: str) -> str:
+    """One RSS <item> with a ``<guid>``, as the captured feeds of these readers carry: several tell their entries apart by it."""
+    return f"<item><title>{title}</title><link>{link}</link><guid>{link}</guid><pubDate>{pub}</pubDate><description>plain text</description></item>"
+
+
+NEWS_FEED = _rss(
+    [
+        _news_item("A model that fits in a pocket", "https://example.test/news/pocket-model", "Mon, 30 Nov 2026 09:15:00 +0000"),
+        _news_item("The end of the hard dependency", "https://example.test/news/no-hard-dependency", "Sun, 29 Nov 2026 18:30:00 +0000"),
+    ]
+)
+NEWS_TITLES = ["A model that fits in a pocket", "The end of the hard dependency"]
+NEWS_ADDRESSES = ["https://example.test/news/no-hard-dependency", "https://example.test/news/pocket-model"]
+
+# (the module, the function that reads the source, the key of an entry's address, whether a feed that stays unread ends
+# the reading with an error, a logger to keep out of every log)
+NEWS_READERS = [
+    (arstechnica_etl, "fetch_arstechnica", "link", True, None),
+    (changelog_etl, "get_changelog_articles", "url", True, None),
+    (genai_medium_etl, "get_medium_genai_data", "url", False, None),
+    # Good Devs names each of its feeds in its own lines at INFO, and one of them waits for the user's answer (T-384).
+    (gooddevs_etl, "get_gooddevs_articles", "url", False, "GoodDevsETL"),
+    (google_ai_blog_etl, "fetch_google_ai_blog", "link", False, None),
+    (infoq_etl, "get_infoq_articles", "url", True, None),
+    (kagi_etl, "get_kagi_rss_data", "url", False, None),
+    (kdnuggets_etl, "get_kdnuggets_data", "url", True, None),
+    (meneame_etl, "get_meneame_articles", "url", False, None),
+    (thenewstack_etl, "get_thenewstack_articles", "url", True, None),
+    (tldr_etl, "get_tldr_articles", "url", False, None),
+]
+NEWS_IDS = ["arstechnica", "changelog", "genai_medium", "gooddevs", "google_ai_blog", "infoq", "kagi", "kdnuggets", "meneame", "thenewstack", "tldr"]
+
+
+def _news_answer(monkeypatch, answer):
+    """Make ``requests.get`` answer every address with ``answer(address)``, an object or the exception it raises.
+
+    No pause is waited out, between two attempts or between two feeds. Returns the addresses asked.
+    """
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append(url)
+        reply = answer(url)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    return asked
+
+
+def _news_lists(kept):
+    """The lists a reader keeps: itself when it is one, its values when it is a dict by category or feed."""
+    return list(kept.values()) if isinstance(kept, dict) else [kept]
+
+
+def _read_news(monkeypatch, caplog, reader, answer, attempts, dead):
+    """Read one source with every address answered by ``answer(address)`` and at most ``attempts`` tries per address.
+
+    ``dead`` says whether this is the reading where every address fails. Returns the addresses asked and what the reader
+    kept: ``None`` when the reading ended with an error, as a reader of one feed does.
+    """
+    etl, function, _, raises, quiet = reader
+    if quiet:
+        caplog.set_level(logging.CRITICAL, logger=quiet)
+    asked = _news_answer(monkeypatch, answer)
+    reading = getattr(etl, function)
+
+    if dead and raises:
+        with pytest.raises(RuntimeError):  # every reader's ``*FeedUnavailable`` is one
+            reading(max_retries=attempts, retry_delay=0)
+        return asked, None
+    return asked, reading(max_retries=attempts, retry_delay=0)
+
+
+@pytest.mark.parametrize("reader", NEWS_READERS, ids=NEWS_IDS)
+def test_a_feed_reader_parses_the_fixture_feed(monkeypatch, caplog, reader):
+    """Every address gets the same feed: each list the reader keeps holds its entries once, with their titles and addresses."""
+    _, kept = _read_news(monkeypatch, caplog, reader, lambda address: _FeedResponse(NEWS_FEED, url=address), attempts=1, dead=False)
+
+    lists = _news_lists(kept)
+    assert lists, "nothing kept"
+    address_key = reader[2]
+    for entries in lists:
+        assert sorted(entry["title"] for entry in entries) == NEWS_TITLES
+        assert sorted(entry[address_key] for entry in entries) == NEWS_ADDRESSES
+
+
+@pytest.mark.parametrize("reader", NEWS_READERS, ids=NEWS_IDS)
+def test_a_feed_that_cannot_be_reached_is_asked_again_then_ends_the_reading(monkeypatch, caplog, reader):
+    """A connection error is worth another attempt: every address is asked twice. A source of one feed then ends with an
+    error; one of several feeds keeps nothing, and its run ends there.
+    """
+    asked, kept = _read_news(monkeypatch, caplog, reader, lambda address: requests.ConnectionError("network down"), attempts=2, dead=True)
+
+    assert set(Counter(asked).values()) == {2}, "every address twice"
+    if kept is not None:
+        assert _news_lists(kept) and all(entries == [] for entries in _news_lists(kept))
+
+
+@pytest.mark.parametrize("reader", NEWS_READERS, ids=NEWS_IDS)
+def test_a_refusal_is_asked_once_then_ends_the_reading(monkeypatch, caplog, reader):
+    """A 403 is an answer, not a hiccup: every address is asked once, and the reading ends as after an unreachable feed."""
+    asked, kept = _read_news(monkeypatch, caplog, reader, lambda address: _FeedResponse(b"", url=address, status=403), attempts=2, dead=True)
+
+    assert set(Counter(asked).values()) == {1}, "every address once"
+    if kept is not None:
+        assert _news_lists(kept) and all(entries == [] for entries in _news_lists(kept))
