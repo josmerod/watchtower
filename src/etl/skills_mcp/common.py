@@ -9,8 +9,8 @@ The rules, the same for every source:
 - Polite: a User-Agent that says what the tool is (``SCRAPER_BRANDED_USER_AGENT``), one request per ranking, a
   pause of ``REQUEST_DELAY_SECONDS`` between two requests, and no API key.
 - Network errors and server errors (5xx) are retried with a backoff; a refusal (403, 429, any other 4xx, a
-  Cloudflare challenge) is not retried: the run logs a warning and leaves the last good file in place, and the
-  freshness watcher reports the file as stale after a day without a rewrite.
+  Cloudflare challenge, whatever status it comes with) is not retried: the run logs a warning and leaves the last
+  good file in place, and the freshness watcher reports the file as stale after a day without a rewrite.
 - An answer that carries no usable ranking (a changed page, an empty list) is treated like a refusal.
 - Nothing usable is ever overwritten with something empty: a 0 in the run's return means the previous file stayed.
 - A run that reads not one ranking fails instead of exiting 0 (``fail_if_nothing_read``): nothing was saved, the
@@ -58,19 +58,29 @@ _CHALLENGE_TITLE = "<title>just a moment"
 
 @with_retry
 def http_get(url: str, *, accept: str | None = None) -> requests.Response:
-    """One GET. Network and server errors are retried with a backoff; a refused request is returned as it is."""
+    """One GET. Network and server errors are retried with a backoff; a refusal is returned as it is.
+
+    A server error is raised, and the shared retry policy asks again. A Cloudflare challenge that comes with a
+    5xx is returned instead of being raised: a plain client never passes it, so asking again only waits for the
+    same interstitial. :func:`fetch` then reports it as the refusal it is, and the run fails as after any refusal.
+    """
     headers = {"User-Agent": SCRAPER_BRANDED_USER_AGENT, "Accept": accept or DEFAULT_ACCEPT}
     response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
-    if response.status_code >= 500:
+    if response.status_code >= 500 and not _is_challenge(response):
         response.raise_for_status()
     return response
+
+
+def _is_challenge(response: requests.Response) -> bool:
+    """Whether an answer is Cloudflare's interstitial: its header says so, or its head carries the title."""
+    head = response.content[:4000].decode("utf-8", errors="replace").lower()
+    return response.headers.get(_CHALLENGE_HEADER, "").lower() == _CHALLENGE_VALUE or _CHALLENGE_TITLE in head
 
 
 def blocked_reason(response: requests.Response) -> str | None:
     """Why an answer is not the document asked for, or ``None`` when it may be."""
     status = response.status_code
-    head = response.content[:4000].decode("utf-8", errors="replace").lower()
-    if response.headers.get(_CHALLENGE_HEADER, "").lower() == _CHALLENGE_VALUE or _CHALLENGE_TITLE in head:
+    if _is_challenge(response):
         return f"HTTP {status}, Cloudflare challenge"
     if status == 429:
         return "HTTP 429, rate limited"

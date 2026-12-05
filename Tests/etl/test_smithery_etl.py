@@ -190,18 +190,22 @@ class TestTheRun:
         assert str(failed.value) == READ_NOTHING
         assert len(calls) == 4 and _tree(tmp_path) == before  # one attempt and three retries
 
-    def test_a_cloudflare_challenge_on_a_server_error_is_retried_and_then_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """A challenge answered with a 5xx is a server error to the request (it is retried), and nothing to read to the run."""
+    def test_a_cloudflare_challenge_on_a_server_error_is_asked_once_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        """A challenge answered with a 5xx is a refusal, recognised before the status is raised: asked once and never retried.
+
+        It used to be asked four times, as any server error: three more waits for the same interstitial.
+        """
         previous = tmp_path / f"{STEM}_latest.json"
         previous.write_text("[1]", encoding="utf-8")
         before = _tree(tmp_path)
         calls = _serve(monkeypatch, _response("<html><title>Just a moment</title></html>", 503, {"cf-mitigated": "challenge"}))
 
-        with pytest.raises(RuntimeError) as failed:
+        with caplog.at_level("WARNING", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
             etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
         assert str(failed.value) == READ_NOTHING
-        assert len(calls) == 4 and _tree(tmp_path) == before  # one attempt and three retries
+        assert len(calls) == 1 and _tree(tmp_path) == before  # one attempt: the challenge will not lift, and no snapshot of nothing
+        assert "Smithery did not answer the ranking (HTTP 503, Cloudflare challenge); not retrying this run" in caplog.text
 
     @pytest.mark.parametrize("servers", [[], [{"displayName": "No name"}]], ids=["no-server", "no-usable-server"])
     def test_a_registry_without_a_server_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, servers: list[dict]):
