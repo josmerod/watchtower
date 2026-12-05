@@ -19,7 +19,7 @@ from datetime import datetime
 from urllib.parse import urljoin, urlsplit
 
 import feedparser
-import feedparser.http  # type: ignore[import-untyped]  # the override in pyproject names feedparser, not its submodules
+import feedparser.http
 import requests
 
 from src.etl.base import BaseETL

@@ -25,7 +25,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import feedparser
-import feedparser.http  # type: ignore[import-untyped]  # the override in pyproject names feedparser, not its submodules
+import feedparser.http
 import requests
 
 from src.utils.file_system import ensure_directories, get_project_root

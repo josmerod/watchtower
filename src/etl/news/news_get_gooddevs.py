@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import feedparser
-import feedparser.http  # type: ignore[import-untyped]  # the override in pyproject names feedparser, not its submodules
+import feedparser.http
 import requests
 
 # Add the project root to the path to ensure imports work correctly

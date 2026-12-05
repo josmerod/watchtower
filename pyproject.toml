@@ -235,6 +235,7 @@ show_error_codes = true
 module = [
     "dash_bootstrap_components",
     "feedparser",
+    "feedparser.http",
     "plotly",
     "plotly.express",
     "plotly.graph_objects",
