@@ -801,7 +801,7 @@ def test_an_eneba_shelf_answered_with_another_page_fails_the_run_and_keeps_the_l
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
-def test_a_refused_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+def test_a_refused_gift_card_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     small_shelves(monkeypatch)
     site = cards_site()
     site.refused = eneba("psn-gift-cards")
@@ -967,7 +967,7 @@ def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
-def test_a_refused_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+def test_a_refused_key_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     site = keys_site()
     site.refused = LITTLE_NIGHTMARES
     previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
