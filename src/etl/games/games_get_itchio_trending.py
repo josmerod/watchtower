@@ -1,8 +1,14 @@
 # Use Case: Itch.io Trending Games
 
-"""Fetch trending games from itch.io and save to JSON and CSV."""
+"""Fetches the top sellers of itch.io and saves them as JSON and CSV.
+
+A run that reads nothing fails: the exit code is 1 and the previous files stay where they are. The line of a
+failure names the type of the error, and the HTTP status when there is one: never the message of the exception,
+which repeats the address that was asked.
+"""
 
 import os
+import sys
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -11,6 +17,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.games.games_tracker_common import SourceError
 from src.utils.file_system import ensure_directories, get_project_root
 
 # Add the project root to the path for imports
@@ -58,23 +65,23 @@ def get_itchio_trending() -> None:
 
     try:
         response = requests.get(ITC_URL, headers=headers, timeout=30)
-        response.raise_for_status()
-        soup = BeautifulSoup(response.content, "html.parser")
+    except requests.RequestException as exc:
+        # The message of the exception repeats the address that was asked: its type says what happened without it
+        raise SourceError(f"itch.io did not answer ({type(exc).__name__})") from None
+    if response.status_code >= 400:
+        raise SourceError(f"itch.io answered HTTP {response.status_code}")
 
-        # Find game items on the page
-        game_items = soup.find_all("div", class_="game_cell")
+    soup = BeautifulSoup(response.content, "html.parser")
 
-        logger.debug(f"Found {len(game_items)} game items on the page")
+    # Find game items on the page
+    game_items = soup.find_all("div", class_="game_cell")
 
-        if not game_items:
-            # Try alternative selector
-            game_items = soup.find_all("a", class_="game_link")
-            logger.debug(f"Using alternative selector, found {len(game_items)} items")
+    logger.debug(f"Found {len(game_items)} game items on the page")
 
-    except (requests.RequestException, ValueError, TypeError, AttributeError) as e:
-        logger.error(f"Error fetching itch.io trending games: {e}")
-        # The run fails: an empty file used to take the place of the last good one, and the cycle said SUCCESS
-        raise
+    if not game_items:
+        # Try alternative selector
+        game_items = soup.find_all("a", class_="game_link")
+        logger.debug(f"Using alternative selector, found {len(game_items)} items")
 
     trending_list: list[dict[str, Any]] = []
     fetched_at = datetime.now(UTC).isoformat()
@@ -105,12 +112,11 @@ def get_itchio_trending() -> None:
             )
 
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            logger.warning(f"Error processing game item: {e}")
+            logger.warning(f"A game of the page could not be read ({type(e).__name__})")
             continue
 
     if not trending_list:
-        logger.warning("No trending games found")
-        raise RuntimeError("itch.io trending games ETL read nothing: the page lists no game; nothing was saved and the previous file is kept")
+        raise SourceError("itch.io trending games ETL read nothing: the page lists no game; nothing was saved and the previous files are kept")
 
     df = pd.DataFrame(trending_list)
 
@@ -132,5 +138,14 @@ def get_itchio_trending() -> None:
     logger.info(f"Itch.io trending games saved to {csv_path}")
 
 
+def main() -> None:
+    """Read the page once; the exit code tells the scheduler whether the files are fresh."""
+    try:
+        get_itchio_trending()
+    except SourceError as e:
+        logger.error(f"Itch.io trending ETL failed: {e}")
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    get_itchio_trending()
+    main()
