@@ -73,10 +73,12 @@ def feeds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
     monkeypatch.setattr(etl, "ensure_directories", lambda dirs: None)
     calls: list[tuple[str, dict[str, str] | None]] = []
-    state = {"bodies": dict(LIVE), "calls": calls, "refused": set()}
+    state = {"bodies": dict(LIVE), "calls": calls, "refused": set(), "raising": {}}
 
     def fake_fetch(url: str, *, headers: dict[str, str] | None = None, **_kw) -> bytes:
         calls.append((url, headers))
+        if url in state["raising"]:
+            raise state["raising"][url]
         if url in state["refused"]:
             raise urllib.error.HTTPError(url, 403, "Forbidden", None, None)
         return state["bodies"][url]
@@ -314,3 +316,79 @@ def test_an_entry_that_cannot_be_read_costs_that_entry_alone(feeds, tmp_path: Pa
     assert f"Error processing {name[:-1]} entry 'No description'" in caplog.text  # the entry that raised says so
     assert "read nothing" not in caplog.text
     assert [record["title"] for record in _records(tmp_path, name)] == [title]
+
+
+# --- What a request that failed says (T-394, item 4): the type of the error and its status, never its message ---
+# The three wrappers logged str(e), then its traceback. The message of the exception a request raises repeats an
+# address: the one that was asked, or the one the site sent the request on to, and an address can carry a credential.
+# The line names the feed, the type of the error and the HTTP status when there is one, and no address.
+SAID_AS = {"deals": "deals RSS feed", "bundles": "bundles RSS feed", "giveaways": "giveaways RSS feed"}
+ASKED = "https://example.invalid/asked"  # the address an exception of a request is raised with
+LOOPED = "The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error request was:\nGET /feeds/ES/EUR/ HTTP/1.1\nHost: example.invalid"  # what urllib says of a redirect loop: the request it gave up on, the address included
+REQUEST_ERRORS = {  # the kind of failure, what the request raises, and what the line says of it
+    "a refusal": (urllib.error.HTTPError(ASKED, 403, "Forbidden", None, None), "HTTPError (HTTP 403)"),
+    "a redirect that loops": (urllib.error.HTTPError(ASKED, 302, LOOPED, None, None), "HTTPError (HTTP 302)"),
+    "no answer": (urllib.error.URLError("<urlopen error timed out>"), "URLError"),
+    "a timeout": (TimeoutError("timed out"), "TimeoutError"),
+}
+
+
+@pytest.mark.parametrize("name", list(SAID_AS))
+@pytest.mark.parametrize("kind", list(REQUEST_ERRORS))
+def test_a_failed_request_is_named_by_the_type_of_its_error_and_never_by_its_message(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str, kind: str) -> None:
+    """What the exception carries reaches no line: not the address that was asked, not the one its message holds."""
+    games = tmp_path / "data" / "games"
+    for other in SAID_AS:
+        _previous_file(games, other)
+    error, said = REQUEST_ERRORS[kind]
+    feeds["raising"][_feed_url(name)] = error
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Failed")] == [f"Failed to fetch or parse {SAID_AS[name]}: {said}"]
+    assert all(record.exc_info is None for record in caplog.records)  # a traceback prints the message of the exception
+    lines = [record.getMessage() for record in caplog.records]
+    assert all("example.invalid" not in line for line in lines)  # the address the message of the exception carries
+    assert all(feed not in line for line in lines for feed in LIVE)  # the address that was asked
+    assert (games / f"{name}.json").read_bytes() == PREVIOUS  # the previous file, byte for byte
+    assert not (games / f"{name}.csv").exists()
+    assert [url for url, _headers in feeds["calls"]] == [etl.DEALS_RSS, etl.BUNDLES_RSS, etl.GIVEAWAYS_RSS]  # a failed feed stops no other
+    for other in SAID_AS:
+        if other != name:
+            assert (games / f"{other}.json").read_bytes() != PREVIOUS  # read and saved
+
+
+def test_an_error_raised_while_a_feed_is_parsed_is_named_by_its_type_too(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wrapper parses what was fetched: an error of the parser is named the same way, its message left out."""
+
+    def broken_parse(document: bytes, **_options):
+        raise ValueError(f"cannot decode this document: {document[:24]!r} (https://example.invalid/docs/encodings)")
+
+    monkeypatch.setattr(etl.feedparser, "parse", broken_parse)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Failed")] == [f"Failed to fetch or parse {said}: ValueError" for said in SAID_AS.values()]
+    assert all(record.exc_info is None and "example.invalid" not in record.getMessage() for record in caplog.records)
+    assert _names(tmp_path / "data" / "games") == []  # nothing was written
+
+
+def test_what_the_line_about_a_malformed_feed_quotes_carries_no_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The warning that a feed is malformed stays as it is: feedparser is handed the body, never the address.
+
+    What it says of a body it could not read is an error of the parser and the place in the body (an HTML page
+    gives ``<unknown>:2:0: syntax error``), so the line quotes no address and no content of the feed. This pins it.
+    """
+    feeds["bodies"][etl.GIVEAWAYS_RSS] = NOT_THE_FEED["an HTML page"]
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    malformed = [record.getMessage() for record in caplog.records if "malformed" in record.getMessage()]
+    assert malformed == ["Giveaways RSS feed is malformed. Bozo exception: <unknown>:2:0: syntax error"]
+    assert "http" not in malformed[0] and "Maintenance" not in malformed[0]  # neither an address nor the body
