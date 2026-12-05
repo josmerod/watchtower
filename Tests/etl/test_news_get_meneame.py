@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -479,3 +480,22 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         (dated,) = list(folder.glob(f"meneame_{feed}_2*.json"))
         assert dated.read_text(encoding="utf-8") == latest.read_text(encoding="utf-8")
         assert len(list(folder.glob(f"meneame_{feed}_*"))) == 4  # the dated and the latest file, in JSON and in CSV
+
+
+def test_the_json_files_are_written_as_utf8(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """Until now the encoding was the default of the machine (T-381): on a Windows server without UTF-8 as its default these files were written in another character set."""
+    links = {feed: f"https://www.meneame.net/story/{feed}" for feed in FEEDS}
+    _serve(monkeypatch, DEFAULT, **{url: _Answer(_rss(_item(f"Link of {feed}", links[feed]))) for feed, url in FEEDS.items()})
+    opened: list[tuple[str, str | None]] = []
+    real_open = open
+
+    def recording_open(file: Any, *args: Any, encoding: str | None = None, **kwargs: Any) -> Any:
+        opened.append((os.path.basename(str(file)), encoding))
+        return real_open(file, *args, encoding=encoding, **kwargs)
+
+    monkeypatch.setattr(etl, "open", recording_open, raising=False)  # the ``open`` the module calls is the builtin
+
+    etl.main()
+
+    assert len(opened) == 2 * len(FEEDS) and all(name.endswith(".json") for name, _ in opened)  # the dated file and the latest one, per feed
+    assert {encoding for _, encoding in opened} == {"utf-8"}

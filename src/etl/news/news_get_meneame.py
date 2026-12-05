@@ -254,10 +254,10 @@ def main():
             # Save processed data as JSON and CSV
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             json_file = os.path.join(output_dir, f"meneame_{feed_type}_{timestamp}.json")
-            with open(json_file, "w") as f:
+            with open(json_file, "w", encoding="utf-8") as f:
                 json.dump(processed_articles, f, indent=2)
             latest_json = os.path.join(output_dir, f"meneame_{feed_type}_latest.json")
-            with open(latest_json, "w") as f:
+            with open(latest_json, "w", encoding="utf-8") as f:
                 json.dump(processed_articles, f, indent=2)
 
             # Also save CSV for easier viewing
