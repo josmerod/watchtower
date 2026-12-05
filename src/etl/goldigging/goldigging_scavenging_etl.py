@@ -89,9 +89,11 @@ class FeedFetchError(Exception):
 def _request_failure(feed: Any) -> str | None:
     """Why the request behind ``feed`` failed, or ``None`` when it was answered (any 2xx, whatever the body held).
 
-    feedparser raises nothing when its request fails: an HTTP error comes back as the status of the feed, and a
-    connection refused or lost as ``bozo`` with the exception and no status at all (seen against a local server
-    on 2026-12-05). Until T-362 both looked like a malformed feed, and the run exited 0.
+    feedparser keeps two kinds of failed request in the feed it returns instead of raising: an HTTP error comes back
+    as the status of the feed (the body is parsed anyway), and a connection that could not be made (refused, unknown
+    host, timed out while connecting) as ``bozo`` with the ``URLError`` and no status at all (seen against a local server
+    on 2026-12-05). Any other exception of the exchange raises out of ``feedparser.parse``, into the ``except`` of the
+    fetch. Until T-362 the two kept ones looked like a malformed feed, and the run exited 0.
     """
     status = feed.get("status")
     if isinstance(status, int):

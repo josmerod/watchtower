@@ -2,8 +2,9 @@
 
 The feeds are opt-in: ``scavenging.json`` expands ``${IPT_USER_ID}`` and ``${IPT_PASSKEY}`` into the address of its two
 listings, so without both nothing is asked and the run ends well, as it always did. With them, a run that read nothing
-exited 0 until T-362: feedparser raises nothing when a request fails, so a tracker that refused or never answered looked
-like two categories without entries.
+exited 0 until T-362: a tracker that answered with an HTTP error, or refused the connection, never reached the ``except``
+of the fetch, because feedparser keeps those two failures in the feed it returns. The run saw two categories without
+entries. (The failures the library does raise are covered in ``Tests/unit/test_audit_quick_wins.py``.)
 
 No network and no real credential here. ``feedparser.parse`` is replaced with what the library returns for each kind of
 answer (shapes taken from it on 2026-12-05, against a local server), and the two variables hold made-up values.
@@ -173,7 +174,7 @@ def test_a_keyed_run_that_reads_the_listings_saves_their_entries(monkeypatch: py
 
 @pytest.mark.parametrize(("answer", "why"), [(partial(_answered, PAGE, status=403), "HTTP 403"), (_not_answered, "URLError")], ids=["forbidden", "no answer"])
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], Any], why: str) -> None:
-    """Neither listing can be read. feedparser raises nothing for that, so until T-362 the run logged two feeds it called malformed, wrote nothing and exited 0."""
+    """Neither listing can be read: an HTTP error for the first kind of answer, a connection never answered for the second. feedparser keeps both in the feed it returns, so until T-362 the run logged two feeds it called malformed, wrote nothing and exited 0."""
     _with_tokens(monkeypatch)
     before = _previous_outputs(run_root)
     asked = _feedparser_answers(monkeypatch, lambda url: answer())
