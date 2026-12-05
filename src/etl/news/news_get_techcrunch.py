@@ -76,12 +76,7 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
                         # Handle ISO 8601 with timezone offset
                         published = datetime.fromisoformat(published_raw).isoformat()
                     except ValueError:
-                        # Try ISO 8601 with Z timezone
-                        if published_raw.endswith("Z"):
-                            published_raw_utc = published_raw[:-1] + "+00:00"
-                            published = datetime.fromisoformat(published_raw_utc).isoformat()
-                        else:
-                            raise ValueError(f"Could not parse ISO format: {published_raw}") from None
+                        raise ValueError(f"Could not parse ISO format: {published_raw}") from None
 
                 # 2. RFC 2822 format (traditional RSS format)
                 elif any(day in published_raw for day in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]):
@@ -92,7 +87,8 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
 
                 # 3. Try other common formats
                 else:
-                    # Try simple ISO format without timezone
+                    # Try simple ISO format without timezone (a date ending in "Z" takes this branch too: it carries no
+                    # offset, and fromisoformat reads the "Z" itself on Python 3.11+)
                     try:
                         published = datetime.fromisoformat(published_raw).isoformat()
                     except ValueError:
