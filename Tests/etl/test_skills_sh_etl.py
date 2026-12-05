@@ -4,6 +4,10 @@ Fixture-based: nothing touches the network (a real ``requests.get`` fails the te
 ``Tests/etl/fixtures/skills_sh_*.html`` are the three ranking pages of skills.sh (trending, hot and all time)
 captured on 2026-12-01: the flight pushes are the pages' own, with the skills list cut to the first six
 (all time keeps, as its sixth, the first skill whose source is a domain rather than owner/repo).
+
+A run whose three rankings could neither be read, or that hold no skill, ends with a ``RuntimeError`` and writes
+nothing: the previous files stay, as after a refusal. A run that read one ranking ends as it always did. The helper
+that ends such a run is tested in ``test_skills_mcp_common.py``.
 """
 
 import json
@@ -13,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.skills_mcp import common
@@ -25,6 +30,7 @@ from Tests.etl.skills_mcp_support import serve as _serve
 PERIODS = ("trending", "hot", "all_time")
 URLS = {"trending": "https://www.skills.sh/trending", "hot": "https://www.skills.sh/hot", "all_time": "https://www.skills.sh/"}
 STEMS = {"trending": "skills_sh_trending", "hot": "skills_sh_hot", "all_time": "skills_sh_all_time"}
+READ_NOTHING = f"skills.sh ETL read nothing: no record from {', '.join(STEMS.values())}; nothing was saved and the previous file is kept"
 
 # The skills of each fixture, in page order: (source, skill id).
 RANKINGS = {
@@ -73,6 +79,23 @@ def _serve_pages(monkeypatch: pytest.MonkeyPatch, *periods: str) -> list[dict[st
 
 def _records(period: str) -> list[dict[str, Any]]:
     return etl.build_records(_entries(period), period, snapshot_at=SNAPSHOT)
+
+
+def _page_with(skills: list[dict[str, Any]]) -> str:
+    """A well-formed page of the source whose list is ``skills``; one push, as the captured pages carry it."""
+    payload = "53:" + json.dumps({"before": 1, "initialSkills": skills, "totalSkills": len(skills)})
+    return f"<script>self.__next_f.push([1,{json.dumps(payload)}])</script>"
+
+
+def _previous_rankings(folder: Path) -> None:
+    """The last good file of each ranking, as a previous run left it."""
+    for stem in STEMS.values():
+        (folder / f"{stem}_latest.json").write_text(f'[{{"title": "the old {stem}"}}]', encoding="utf-8")
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, by name and byte for byte."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
 
 
 class TestThePage:
@@ -218,11 +241,60 @@ class TestTheRun:
         assert previous.read_text(encoding="utf-8") == '[{"title": "the old file"}]'
         assert not (tmp_path / f"skills_sh_hot_{SNAPSHOT_STAMP}.json").exists()
 
-    def test_a_blocked_page_is_not_retried(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    def test_two_rankings_refused_leave_their_files_and_the_third_is_written(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        _previous_rankings(tmp_path)
+        _serve(monkeypatch, _response("", 404), _response(_page("hot")), _response("", 404))
+
+        written = etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert written == {STEMS["trending"]: 0, STEMS["hot"]: 6, STEMS["all_time"]: 0}  # one ranking read: the run ends as usual
+        for period in ("trending", "all_time"):
+            assert (tmp_path / f"{STEMS[period]}_latest.json").read_text(encoding="utf-8") == f'[{{"title": "the old {STEMS[period]}"}}]'
+        assert len(json.loads((tmp_path / "skills_sh_hot_latest.json").read_text(encoding="utf-8"))) == 6
+
+    def test_a_blocked_page_on_every_ranking_is_not_retried_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_polite_wait):
+        _previous_rankings(tmp_path)
+        before = _tree(tmp_path)
         calls = _serve(monkeypatch, _response("<html><title>Just a moment</title></html>", 403, {"cf-mitigated": "challenge"}))
 
-        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == dict.fromkeys(STEMS.values(), 0)
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
         assert len(calls) == 3  # one per period, none repeated
+        assert no_polite_wait == [common.REQUEST_DELAY_SECONDS] * 2  # the pauses between the requests stay
+        assert _tree(tmp_path) == before  # no snapshot of nothing
+
+    def test_a_network_error_on_every_ranking_fails_the_run_without_writing(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        _previous_rankings(tmp_path)
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, requests.ConnectionError("name or service not known"))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 3 * 4 and _tree(tmp_path) == before  # one attempt and three retries per ranking
+
+    @pytest.mark.parametrize(
+        "page",
+        [
+            _page_with([]),  # a well-formed page whose list is empty
+            _page_with([{"source": "a/b", "skillId": ""}]),
+            "<html><body><h1>Moved</h1></body></html>",  # a page without the list: the page changed
+        ],
+        ids=["no-skill", "no-usable-skill", "page-without-the-list"],
+    )
+    def test_a_page_without_a_skill_on_every_ranking_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: str):
+        _previous_rankings(tmp_path)
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response(page))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 3 and _tree(tmp_path) == before
 
     def test_first_seen_survives_a_second_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         _serve_pages(monkeypatch, "trending", "hot", "all_time")
@@ -243,3 +315,17 @@ class TestTheRun:
         etl.main()
 
         assert (tmp_path / "skills_sh_all_time_latest.json").exists()
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_files(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        _previous_rankings(tmp_path)
+        before = _tree(tmp_path)
+        real = etl.run
+        monkeypatch.setattr(etl, "run", lambda *args, **kwargs: real(*args, output_dir=str(tmp_path), **kwargs))
+        _serve(monkeypatch, _response("", 429))
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == READ_NOTHING
+        assert f"skills.sh ETL failed: {READ_NOTHING}" in caplog.text
+        assert _tree(tmp_path) == before

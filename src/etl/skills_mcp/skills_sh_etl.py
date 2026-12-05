@@ -17,8 +17,9 @@ What it does not give: a description and a publication date. The record carries 
 file. A skill's page is ``https://www.skills.sh/<owner>/<repo>/<skillId>`` for a repository and
 ``https://www.skills.sh/site/<domain>/<skillId>`` for a site, as the page links them.
 
-A refused, empty or changed answer leaves the last good file in place (see ``common``). Feeds the "skills.sh"
-subtab of Skills & MCPs (T-141). Three requests per run, a pause between each.
+A refused, empty or changed answer leaves the last good file in place (see ``common``), and a run that reads not one
+ranking fails instead of exiting 0. Feeds the "skills.sh" subtab of Skills & MCPs (T-141). Three requests per run,
+a pause between each.
 
 Usage:
     uv run python -m src.etl.skills_mcp.skills_sh_etl
@@ -34,7 +35,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from src.etl.skills_mcp.common import Ranking, first_seen_key, int_or_none, report, run_rankings
+from src.etl.skills_mcp.common import Ranking, fail_if_nothing_read, first_seen_key, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import SkillsShPeriod, SkillsShSkillModel
 from src.utils.logging import get_logger
@@ -205,9 +206,14 @@ def run(now: datetime | None = None, periods: tuple[SkillsShPeriod, ...] = FETCH
     Returns:
         Records written per ranking (keyed by file stem). A 0 means the source gave nothing usable, and the
         previous file was left in place.
+
+    Raises:
+        RuntimeError: When not one ranking could be read or holds a skill. Nothing was saved, and the previous
+            files are left in place.
     """
     written = run_rankings(tuple(RANKING_BY_PERIOD[period] for period in periods), source=SOURCE, now=now, output_dir=output_dir)
     report(SOURCE, written)
+    fail_if_nothing_read(SOURCE, written)
     return written
 
 
