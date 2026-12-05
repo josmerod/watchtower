@@ -153,30 +153,34 @@ def _fetch_rss_feed(feed: dict[str, str]) -> list[dict[str, Any]]:
     return entries
 
 
-def _read_listing(source: str, listing: Callable[[], list[dict[str, Any]]]) -> list[dict[str, Any]]:
+def _read_listing(source: str, listing: Callable[[], list[dict[str, Any]]]) -> list[dict[str, Any]] | None:
     """Read one listing of the merged feed, skipping it when it fails.
 
     The listing logs its own error before it raises; a failed one costs only
-    itself, the other sources are still merged and saved.
+    itself, the other sources are still merged and saved. ``None`` is a listing
+    that failed; an empty list is one that answered with no item.
     """
     try:
         return listing()
     except (requests.RequestException, ValueError):  # what a listing logs before it raises; anything else still fails the whole run, as it always did
         logger.warning(f"Skipping {source} in the security feed: it could not be read, the other sources are still saved")
-        return []
+        return None
 
 
-def fetch_security_feed() -> list[dict[str, Any]]:
+def fetch_security_feed() -> tuple[list[dict[str, Any]], bool]:
     """Fetch every security source and merge into one feed (KEV first).
 
     A listing that fails is logged and skipped so the others are still saved.
     An empty answer means nothing at all could be read: ``main`` fails the run.
+    Returns the merged entries and whether the KEV listing was read: when it was
+    not, its matches are unknown, and unknown must not pass for "none".
     """
-    entries = _read_listing("CISA KEV", fetch_kev)
+    kev_entries = _read_listing("CISA KEV", fetch_kev)
+    entries = list(kev_entries or [])
     for feed in RSS_FEEDS:
-        entries.extend(_read_listing(feed["source"], partial(_fetch_rss_feed, feed)))
+        entries.extend(_read_listing(feed["source"], partial(_fetch_rss_feed, feed)) or [])
     logger.info(f"Security feed merged: {len(entries)} items")
-    return entries
+    return entries, kev_entries is not None
 
 
 def save_security_entries(entries: list[dict[str, Any]], stack_matches: list[dict[str, Any]] | None = None) -> None:
@@ -226,13 +230,16 @@ def main() -> None:
     """Run the security feeds ETL."""
     logger.info("Starting security feeds ETL")
     try:
-        entries = fetch_security_feed()
+        entries, kev_read = fetch_security_feed()
         if not entries:
             raise RuntimeError("Security feeds ETL read nothing: every source failed or answered with no items (see the errors above); nothing was saved and the previous file is kept")
-        kev_entries = [e for e in entries if e.get("source") == "cisa_kev"]
-        stack_matches = match_stack_to_kev(kev_entries)
+        stack_matches = match_stack_to_kev([e for e in entries if e.get("source") == "cisa_kev"])
         save_security_entries(entries, stack_matches)
-        _sync_stack_cve_alerts(stack_matches)
+        if kev_read:
+            _sync_stack_cve_alerts(stack_matches)
+        else:
+            # No KEV entry because the listing failed, not because none matches: syncing would retire every stack-CVE alert rule
+            logger.warning("CISA KEV could not be read: the stack-CVE alert rules are left as they are until it is")
         logger.info(f"Security feeds ETL complete: {len(entries)} items, {total_stack_matches(stack_matches)} stack matches.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.error(f"Security feeds ETL failed: {exc}")

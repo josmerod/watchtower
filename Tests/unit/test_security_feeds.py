@@ -228,6 +228,42 @@ def test_listings_with_items_are_saved_as_before(monkeypatch, tmp_path):
     assert json.loads(dated.read_text(encoding="utf-8")) == saved  # the timestamped copy of the same run
 
 
+def _spy_on_the_alert_store(monkeypatch) -> list[list]:
+    """Record what the run hands to the alert store; nothing real is read or written there."""
+    handed: list[list] = []
+    monkeypatch.setattr(etl, "sync_stack_cve_rules", lambda matches: handed.append(matches) or {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0})
+    return handed
+
+
+def test_a_failed_kev_read_leaves_the_stack_cve_alert_rules_as_they_are(monkeypatch, tmp_path, caplog):
+    """KEV could not be read: its matches are unknown, not none. The other listings are saved and no rule is touched.
+
+    Until now the run went on with no KEV entry, matched nothing and handed "no match" to the store, which retires every
+    ``stack_cve_`` rule: one refused request of CISA, and the alerts were gone until the next good run.
+    """
+    _run_hermetic(monkeypatch, tmp_path)
+    handed = _spy_on_the_alert_store(monkeypatch)
+    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    _get_answering(monkeypatch, refusing={KEV})
+
+    etl.main()  # the run ends well: three listings were read
+
+    assert handed == []  # nothing reached the store: no rule created, none retired
+    assert [item["source"] for item in _saved(tmp_path)["items"]] == SAVED_ORDER[1:] and _saved(tmp_path)["stack_matches"] == []
+    assert "the stack-CVE alert rules are left as they are" in caplog.text
+
+
+def test_an_empty_kev_answer_is_a_real_answer_and_the_rules_follow_it(monkeypatch, tmp_path):
+    """A KEV listing that answers with no entry is read, not failed: its matches are none, and the store hears so."""
+    _run_hermetic(monkeypatch, tmp_path)
+    handed = _spy_on_the_alert_store(monkeypatch)
+    _get_answering(monkeypatch, empty={KEV})
+
+    etl.main()
+
+    assert len(handed) == 1 and handed[0] == []
+
+
 def test_tab_renders_sections_with_data(tmp_path, monkeypatch):
     data_dir = tmp_path / "data" / "security"
     data_dir.mkdir(parents=True)

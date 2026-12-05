@@ -281,7 +281,7 @@ class TestEtlAlertWiring:
 
     def test_main_computes_matches_and_calls_alert_sync(self, tmp_path, monkeypatch):
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-        monkeypatch.setattr(etl, "fetch_security_feed", lambda: [_kev("CVE-2026-0500", "n8n")])
+        monkeypatch.setattr(etl, "fetch_security_feed", lambda: ([_kev("CVE-2026-0500", "n8n")], True))  # the merged entries, and KEV was read
         calls: list[list[dict]] = []
         monkeypatch.setattr(etl, "sync_stack_cve_rules", lambda matches: calls.append(matches) or {"created": 1, "updated": 0, "unchanged": 0, "resolved": 0})
         etl.main()
@@ -292,7 +292,7 @@ class TestEtlAlertWiring:
 
     def test_alert_store_failure_does_not_break_etl(self, tmp_path, monkeypatch):
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-        monkeypatch.setattr(etl, "fetch_security_feed", lambda: [_kev("CVE-2026-0501", "jellyfin")])
+        monkeypatch.setattr(etl, "fetch_security_feed", lambda: ([_kev("CVE-2026-0501", "jellyfin")], True))
 
         def boom(_matches):
             raise RuntimeError("rules store down")
