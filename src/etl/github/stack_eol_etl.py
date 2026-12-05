@@ -59,6 +59,7 @@ import requests
 
 from src.alerts import rules_store
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.run_summary import build_run_summary, note_failed_run, the_error_itself, write_run_summaries
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
@@ -68,7 +69,6 @@ logger = get_logger("StackEolETL")
 
 OUTPUT_SUBDIR = "data/stack"
 ETL_NAME = "stack_eol"
-SUMMARY_SUBDIR = "output"  # under OUTPUT_SUBDIR: where the Metrics tab reads the run summaries of every ETL
 API_BASE = "https://endoflife.date/api/v1/products"
 MAX_CYCLES_PER_PRODUCT = 2  # the 2 newest cycles carry the support story
 REQUEST_TIMEOUT = 30
@@ -328,36 +328,20 @@ def _run_summary(status: str, started: datetime, records: int, errors: list[dict
     only a run that read nothing fails.
     """
     ended = utc_now()
-    begin = started.replace(tzinfo=None) if started.tzinfo else started
     return {
-        "etl_name": ETL_NAME,
-        "start_time": begin.isoformat(),
-        "end_time": ended.isoformat(),
-        "duration_seconds": (ended - begin).total_seconds(),
-        "records_extracted": records,
-        "records_transformed": records,
-        "records_loaded": records,
-        "records_failed": len(errors),
-        "error_count": len(errors),
-        "errors_detail": errors,
-        "checkpoint_status": None,
-        "success": status == "ok",
-        "status": status,
-        "empty_streak": 0,
-        "last_records_at": ended.isoformat() if records else None,
+        **build_run_summary(
+            etl_name=ETL_NAME,
+            started=started,
+            ended=ended,
+            status=status,
+            records=records,
+            records_failed=len(errors),
+            errors=errors,
+            last_records_at=ended.isoformat() if records else None,
+        ),
         **counts,
         "output_dir": output_dir,
     }
-
-
-def _write_run_summaries(output_dir: str, run_summary: dict[str, Any]) -> None:
-    """Write the run summary where the Metrics tab reads it: a dated file and its ``run_summary_latest.json`` twin, the same bytes."""
-    folder = os.path.join(output_dir, SUMMARY_SUBDIR)
-    ensure_directories([folder])
-    text = json.dumps(run_summary, indent=2, ensure_ascii=False)
-    for name in (f"run_summary_{utc_now().strftime('%Y%m%d_%H%M%S')}.json", "run_summary_latest.json"):
-        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
-            f.write(text)
 
 
 def _note_failed_run(start_time: datetime, stats: dict[str, Any], errors: list[dict[str, Any]], exc: Exception) -> None:
@@ -366,12 +350,9 @@ def _note_failed_run(start_time: datetime, stats: dict[str, Any], errors: list[d
     Best-effort: a summary that cannot be written is logged, and never replaces the error of the run.
     """
     if not errors:
-        errors = [{"timestamp": utc_now().isoformat(), "message": str(exc), "type": type(exc).__name__}]
+        errors = [the_error_itself(exc, utc_now())]
     output_dir = os.path.join(get_project_root(), OUTPUT_SUBDIR)
-    try:
-        _write_run_summaries(output_dir, _run_summary("failed", start_time, 0, errors, _counts(stats), output_dir))
-    except OSError as failure:
-        logger.error(f"Could not write the run summary of the failed run: {failure}")
+    note_failed_run(logger, output_dir, _run_summary("failed", start_time, 0, errors, _counts(stats), output_dir))
 
 
 def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_time: datetime | None = None) -> bool:
@@ -422,7 +403,7 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
     }
     with open(os.path.join(output_dir, "run_summary_latest.json"), "w", encoding="utf-8") as f:
         json.dump(run_summary, f, indent=2, ensure_ascii=False)
-    _write_run_summaries(output_dir, _run_summary("ok", started, len(products), errors, _counts(stats), output_dir))
+    write_run_summaries(output_dir, _run_summary("ok", started, len(products), errors, _counts(stats), output_dir))
 
     logger.info(f"Saved {len(products)} product EOL records to {latest_file}")
     return True

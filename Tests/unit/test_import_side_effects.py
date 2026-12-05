@@ -40,6 +40,7 @@ PLAIN_MODULES = (
     "src.utils.file_system",
     "src.etl.base",
     "src.etl.circuit_breaker",
+    "src.etl.run_summary",
     "src.alerts.rules_store",
     "src.alerts.file_lock",
     "src.services.data_loader",
