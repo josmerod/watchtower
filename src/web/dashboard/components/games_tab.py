@@ -115,6 +115,22 @@ def _eshop_note(frame: pd.DataFrame) -> str:
 _KEY_SHOP_SOURCES = {"daily_deal": "Instant Gaming (la selección del día)", "trending_deal": "Fanatical (las ofertas en tendencia)", "best_price": "las tiendas que compara IsThereAnyDeal"}
 _ITAD_URL = "https://isthereanydeal.com"
 
+# A file that needs a key and that nothing renews any more (T-394). Fanatical and IsThereAnyDeal write their file
+# only with a key the user opts into. The day the key is gone the file stays where it is (nothing deletes data) and
+# nothing rewrites it: its items were last seen by the last run that had the key. The table shows the deals of now,
+# so a file whose newest item is this many hours old or more is left out of the merge, and the subtab says so in a
+# line. The number is the one at which the freshness watcher calls a file of key-shop deals stale (``warn_hours`` of
+# its entry for games/key_shop_deals.json: a run comes every two hours, and a day has passed at 26). The dashboard
+# imports no watcher, so the constant is kept here; a test pins the two together.
+KEYED_FILE_STALE_AFTER_HOURS = 26
+# How that line names such a file: by its source, the way the note of the subtab does
+_KEYED_FILE_SOURCES = {"fanatical_deals.json": "Fanatical", "isthereanydeal_deals.json": "IsThereAnyDeal"}
+
+
+def _utc_now() -> pd.Timestamp:
+    """The clock a tracker subtab reads; a test sets it, so that none depends on the day it runs."""
+    return pd.Timestamp.now(tz="UTC")
+
 
 def _key_shops_note(frame: pd.DataFrame) -> list[Any]:
     """The note of the Tiendas de claves subtab: which sources are on screen, and which ones appear only with a key.
@@ -146,7 +162,7 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
     },
     "key_shops": {
         "file": "key_shop_deals.json",
-        "more_files": ("fanatical_deals.json", "isthereanydeal_deals.json"),  # one file per source that needs a key: there only once the user opts in
+        "more_files": ("fanatical_deals.json", "isthereanydeal_deals.json"),  # one file per source that needs a key: there only once the user opts in, and left out once nothing renews it
         "name": "tiendas de claves",
         "what": "ofertas",
         "empty": "Ninguna tienda de claves tiene ofertas ahora mismo.",
@@ -180,7 +196,7 @@ GAME_TRACKERS: dict[str, dict[str, Any]] = {
 }
 for _key, _tracker in GAME_TRACKERS.items():
     # A repository on each file the tracker reads: the first is the one its ETL writes, the others are there only
-    # when the user opts into the key of their source. The table merges them all.
+    # when the user opts into the key of their source. The table merges them all while their items are recent.
     _tracker["repos"] = {name: GamesRepository(get_data_path("games", name)) for name in (_tracker["file"], *_tracker.get("more_files", ()))}
     _tracker["tab_id"] = f"subtab-{_key.replace('_', '-')}"
 
@@ -854,7 +870,12 @@ def render_trending_sub_tab(df):
     ]
     table_body_rows = []
     for row in df.head(50).to_dict("records"):
-        price_display = "Gratis" if row.get("price_numeric", -1) == 0.0 else (f"${row.get('price_numeric', 0.0):.2f}" if pd.notna(row.get("price_numeric")) else "N/A")
+        # "Gratis" is for a price the page stated as free ("Free", 0): a record the ETL builds from a link alone
+        # carries no price at all, and its cell says so
+        price = row.get("price")
+        stated = price is not None and not pd.isna(price) and str(price).strip() != ""
+        amount = row.get("price_numeric")
+        price_display = "N/A" if not stated or pd.isna(amount) else ("Gratis" if amount == 0.0 else f"${amount:.2f}")
         table_body_rows.append(
             html.Tr(
                 [
@@ -929,14 +950,48 @@ def render_tracker_sub_tab(key: str) -> list:
     ]
 
 
-def _tracker_frame(key: str) -> pd.DataFrame | None:
-    """The records of a tracker as one frame, the best discount first; None when none of its files could be read.
+def _items_last_seen(rows: list[dict[str, Any]], repo: BaseRepository[Any]) -> pd.Timestamp | None:
+    """When the items of a file were last seen: its newest ``last_seen_at``, else the moment the file was written.
 
-    The key shops read one file per source. A file that is not there is a source whose key the user has not set,
-    not an error; a file that cannot be read says so and is left out while the others are shown.
+    None when neither tells (a file without a stamp that cannot be dated): such a file is shown.
+    """
+    stamps = pd.to_datetime([row["last_seen_at"] for row in rows if isinstance(row.get("last_seen_at"), str)], errors="coerce", utc=True, format="mixed")
+    if not stamps.empty and not pd.isna(stamps.max()):
+        return stamps.max()
+    try:
+        return pd.Timestamp(repo.data_path.stat().st_mtime, unit="s", tz="UTC")
+    except OSError:
+        return None
+
+
+def _not_renewed_note(not_renewed: dict[str, pd.Timestamp], now: pd.Timestamp) -> html.P | None:
+    """The line that names the files left out of the table because nothing renews them; None when there is none."""
+    if not not_renewed:
+        return None
+    names = []
+    for file_name, seen in not_renewed.items():
+        days = (now - seen).days
+        day = seen.tz_convert(ZoneInfo("Europe/Madrid")).strftime("%Y-%m-%d")
+        names.append(f"{_KEYED_FILE_SOURCES.get(file_name, file_name)} (visto por última vez el {day}, hace {days} día{'s' if days != 1 else ''})")
+    text = "⚠ Sin renovar y fuera de la tabla: " + "; ".join(names) + ". Sus ofertas pueden haber terminado: con su clave configurada de nuevo, la tienda vuelve a la tabla."
+    return html.P(text, className="text-warning small mt-3 mb-0")
+
+
+def _tracker_frame(key: str, now: pd.Timestamp | None = None) -> tuple[pd.DataFrame | None, dict[str, pd.Timestamp]]:
+    """The records of a tracker as one frame, the best discount first, and the files of it that nothing renews.
+
+    The frame is None when none of its files could be read. The key shops read one file per source. A file that is
+    not there is a source whose key the user has not set, not an error; a file that cannot be read says so and is
+    left out while the others are shown.
+
+    A file that needs a key (``more_files``) whose items were last seen ``KEYED_FILE_STALE_AFTER_HOURS`` ago or
+    more is not merged: its deals are not the deals of now. It is the second value instead, by file name with the
+    moment its items were last seen, so that the subtab can say it was left out. Nothing deletes it.
     """
     tracker = GAME_TRACKERS[key]
+    moment = _utc_now() if now is None else pd.Timestamp(now)
     frames = []
+    not_renewed: dict[str, pd.Timestamp] = {}
     for file_name, repo in tracker["repos"].items():
         if not repo.is_available():
             continue
@@ -946,13 +1001,20 @@ def _tracker_frame(key: str) -> pd.DataFrame | None:
             print(f"Error ({tracker['name']} tracker, {file_name}): {e}")
             continue
         results = data.get("results") if isinstance(data, dict) else None
-        if isinstance(results, list):
-            frames.append(pd.json_normalize([row for row in results if isinstance(row, dict)]))
+        if not isinstance(results, list):
+            continue
+        rows = [row for row in results if isinstance(row, dict)]
+        if rows and file_name in tracker.get("more_files", ()):
+            seen = _items_last_seen(rows, repo)
+            if seen is not None and (moment - seen).total_seconds() / 3600 >= KEYED_FILE_STALE_AFTER_HOURS:
+                not_renewed[file_name] = seen
+                continue
+        frames.append(pd.json_normalize(rows))
     if not frames:
-        return None
+        return None, not_renewed
     frame = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     if frame.empty or "discount_pct" not in frame.columns:
-        return frame
+        return frame, not_renewed
     frame["discount_pct"] = pd.to_numeric(frame["discount_pct"], errors="coerce")
     if "sale_end" in frame.columns:
         # Each source writes the day its own way (a date, or the moment the sale ends): parsed one by one, since
@@ -960,7 +1022,7 @@ def _tracker_frame(key: str) -> pd.DataFrame | None:
         frame["sale_end"] = pd.to_datetime(frame["sale_end"], errors="coerce", utc=True, format="mixed")
     # The best discount first; among equals, the sale that ends first. A row without a date or a discount goes last.
     order = ["discount_pct"] + (["sale_end"] if "sale_end" in frame.columns else [])
-    return frame.sort_values(order, ascending=[False] + [True] * (len(order) - 1), na_position="last", kind="stable").reset_index(drop=True)
+    return frame.sort_values(order, ascending=[False] + [True] * (len(order) - 1), na_position="last", kind="stable").reset_index(drop=True), not_renewed
 
 
 def _filter_tracker(frame: pd.DataFrame, min_discount: Any, platform: Any, region: Any = None) -> pd.DataFrame:
@@ -1053,13 +1115,27 @@ def _tracker_cell(row: dict[str, Any], column: str) -> html.Td:
     return html.Td(text, className="text-nowrap")
 
 
-def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0, platform: Any = None, region: Any = None) -> list:
-    """What a tracker subtab shows once its file was read: a line of context, the table or the reason there is none."""
+def render_tracker_content(
+    key: str,
+    frame: pd.DataFrame,
+    min_discount: Any = 0,
+    platform: Any = None,
+    region: Any = None,
+    not_renewed: dict[str, pd.Timestamp] | None = None,
+    now: pd.Timestamp | None = None,
+) -> list:
+    """What a tracker subtab shows once its file was read: a line of context, the table or the reason there is none.
+
+    ``not_renewed`` names, by file, the sources left out of the frame because nothing renews their file; when there
+    is one, the first line says so.
+    """
     tracker = GAME_TRACKERS[key]
     note = tracker["note"](frame) if callable(tracker["note"]) else tracker["note"]  # a note may state what is in the records
     note_paragraph = html.P(note, className="text-muted small mt-2 mb-0")
+    left_out = _not_renewed_note(not_renewed or {}, _utc_now() if now is None else pd.Timestamp(now))
+    opening = [left_out] if left_out is not None else []
     if frame.empty:
-        return [dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note_paragraph]
+        return [*opening, dbc.Alert(tracker["empty"], color="info", className="mt-3 alert-info"), note_paragraph]
     rows = _filter_tracker(frame, min_discount, platform, region)
     context = [f"{len(rows)} de {len(frame)} {tracker['what']}" if len(rows) != len(frame) else f"{len(frame)} {tracker['what']}"]
     if min_discount:
@@ -1071,7 +1147,7 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
     context.append("los mayores descuentos primero" + (f", se muestran {TRACKER_ROWS}" if len(rows) > TRACKER_ROWS else ""))
     line = html.P(" · ".join(context), className="text-muted small mt-3 mb-0")
     if rows.empty:
-        return [line, dbc.Alert("Ninguna fila coincide con estos filtros.", color="info", className="mt-3 alert-info"), note_paragraph]
+        return [*opening, line, dbc.Alert("Ninguna fila coincide con estos filtros.", color="info", className="mt-3 alert-info"), note_paragraph]
     columns = tracker["columns"]
     table = dbc.Table(
         [
@@ -1086,7 +1162,7 @@ def render_tracker_content(key: str, frame: pd.DataFrame, min_discount: Any = 0,
         color="dark",
         className="table-responsive mt-3",
     )
-    return [line, table, note_paragraph]
+    return [*opening, line, table, note_paragraph]
 
 
 def _tracker_controller(key: str):
@@ -1100,13 +1176,16 @@ def _tracker_controller(key: str):
             return idle  # another subtab was opened
         if rendered and list(dash.ctx.triggered_prop_ids) == ["games-sub-tabs.active_tab"]:
             return idle  # back on a subtab whose table is still on screen
-        frame = _tracker_frame(key)
+        moment = _utc_now()
+        frame, not_renewed = _tracker_frame(key, moment)
         if frame is None:
             # Not marked as rendered: the next visit asks again, and shows the table once the file is there
-            return dbc.Alert(f"No se pudieron cargar los datos de {tracker['name']}, o no hay datos todavía.", color="info", className="mt-3 alert-info"), dash.no_update, False
+            alert = dbc.Alert(f"No se pudieron cargar los datos de {tracker['name']}, o no hay datos todavía.", color="info", className="mt-3 alert-info")
+            left_out = _not_renewed_note(not_renewed, moment)
+            return ([left_out, alert] if left_out is not None else alert), dash.no_update, False
         platforms = frame["platform"].value_counts().index.tolist() if "platform" in frame.columns else []
         options = [{"label": str(name), "value": str(name)} for name in platforms]  # the most frequent first
-        return render_tracker_content(key, frame, min_discount, platform, region), options, True
+        return render_tracker_content(key, frame, min_discount, platform, region, not_renewed, moment), options, True
 
     def update_with_region(active_tab, min_discount, platform, region, rendered):
         """The table of the subtab, for the request that opened it or changed one of its filters."""

@@ -103,8 +103,9 @@ def parse_prices(payload: Any) -> dict[str, dict[str, Any]]:
     """The price API answer as ``nsuid -> prices and sale window``; a title without a sale price stays out.
 
     SourceError when the answer holds no list of prices, or a list whose entries are there and not one states
-    its title: it is not the answer of the API. A list that is there and empty is an answer, as is a list of
-    titles nobody put on sale.
+    its title: it is not the answer of the API. SourceError too when entries are there and not one states a
+    sale price: the listing puts these titles on sale, so the answer is not the one this parser reads (T-394).
+    A list that is there and empty is an answer.
     """
     prices: dict[str, dict[str, Any]] = {}
     entries = payload.get("prices") if isinstance(payload, dict) else None
@@ -126,6 +127,9 @@ def parse_prices(payload: Any) -> dict[str, dict[str, Any]]:
             "sale_end": discount.get("end_datetime"),
             "sales_status": entry.get("sales_status"),
         }
+    if titled and not prices:
+        # The listing puts these titles on sale, each with a label: an answer that states no sale price for one of them is not the one this parser reads, and ``finish`` used to end the run with exit 0 over it (T-394)
+        raise SourceError(f"price API: the list holds {len(titled)} entries and none states a sale price")
     return prices
 
 
@@ -180,7 +184,12 @@ def build_records(tiles: list[dict[str, Any]], prices: dict[str, dict[str, Any]]
 
 
 def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Read the first ``LISTING_PAGES`` pages of the sale listing and price their titles in batches."""
+    """Read the first ``LISTING_PAGES`` pages of the sale listing and price their titles in batches.
+
+    SourceError when titles state a sale price and not one could be read as a deal: the amounts are then not the
+    ones this module reads, and ``finish`` would keep the previous file with the exit code 0 over a run that read
+    nothing (T-394).
+    """
     # The same nsuid can come back twice; a dict keeps the first tile of each
     tiles: dict[str, dict[str, Any]] = {}
     pages = 0
@@ -200,6 +209,9 @@ def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]
         batch = ",".join(ids[start : start + PRICE_BATCH])
         prices.update(parse_price_answer(fetch_page(f"{PRICE_URL}?country=JP&lang=ja&ids={batch}")))
     records = build_records(list(tiles.values()), prices)
+    if prices and not records:
+        # Sale prices are stated and not one could be read as a deal, the day the API renames its amount: nothing was read, and ``finish`` used to end the run with exit 0 over it (T-394)
+        raise SourceError(f"price API: {len(prices)} titles state a sale price and none could be read as a deal")
     logger.info(f"price API: {len(prices)} titles with a sale price, {len(records)} with a discount")
     return stamp_records(records, "nsuid", previous, now_iso)
 

@@ -1,4 +1,5 @@
-"""itch.io trending games: a run that reads nothing fails instead of writing empty files (the T-362 rule).
+"""itch.io trending games: a run that reads nothing fails instead of writing empty files (the T-362 rule), and the line of a
+failure names the type of the error, never the message of the exception (T-394).
 
 Until now the module wrote an empty ``itchio_trending.json`` and an empty CSV "to avoid breaking the data service"
 when the request failed, wrote ``[]`` and a header-only CSV when the page held no game, and ended normally, so the
@@ -7,6 +8,7 @@ root is ``tmp_path``.
 """
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -110,9 +112,10 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch
 
     monkeypatch.setattr(etl.requests, "get", answering)
 
-    with pytest.raises(etl.requests.RequestException):
-        etl.get_itchio_trending()
+    with pytest.raises(SystemExit) as stopped:
+        etl.main()
 
+    assert stopped.value.code == 1
     assert attempts == [ITC_URL]  # the fetch has no retry: one attempt, and its error ends the run
     assert _files(root) == previous
 
@@ -123,9 +126,10 @@ def test_a_page_without_games_fails_the_run_and_keeps_the_previous_files(monkeyp
     previous = _previous_run(root)
     monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(page))
 
-    with pytest.raises(RuntimeError, match="read nothing"):
-        etl.get_itchio_trending()
+    with pytest.raises(SystemExit) as stopped:
+        etl.main()
 
+    assert stopped.value.code == 1
     assert _files(root) == previous
 
 
@@ -142,9 +146,10 @@ def test_no_empty_file_is_written_on_a_root_that_had_none(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(etl.requests, "get", answering)
 
-    with pytest.raises((etl.requests.RequestException, RuntimeError)):
-        etl.get_itchio_trending()
+    with pytest.raises(SystemExit) as stopped:
+        etl.main()
 
+    assert stopped.value.code == 1
     assert attempts == [ITC_URL]
     assert _files(root) == {} and not (root / "data").exists()
 
@@ -223,3 +228,189 @@ def test_what_is_read_when_a_card_links_nowhere(element: str | None, expected: s
     card = BeautifulSoup(f"<html><body>{element}</body></html>", "html.parser").find("div")
 
     assert etl.own_text(card, "Unknown Title") == expected
+
+
+# --- T-394: the line of a failure names the type of the error, never the message of the exception ---
+#
+# The message of a ``requests`` exception repeats the address that was asked ("Max retries exceeded with url: …",
+# "Server Error for url: …"), and an uncaught exception printed its whole traceback to the log of the script.
+
+
+@pytest.mark.parametrize(
+    ("answer", "line"),
+    [(None, "itch.io did not answer (ConnectionError)"), (500, "itch.io answered HTTP 500")],
+    ids=["the connection is refused", "the site answers 500"],
+)
+def test_a_failed_request_ends_the_run_with_one_line_by_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, answer: int | None, line: str) -> None:
+    """The exit code is 1, the previous files stay, and the one line of the error holds the type and the status, no address."""
+    previous = _previous_run(root)
+
+    def answering(url: str, **kwargs) -> _Response:
+        if answer is None:
+            _refused(url)
+        return _Response("<html><body>Internal Server Error</body></html>", status_code=answer)
+
+    monkeypatch.setattr(etl.requests, "get", answering)
+
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(SystemExit) as stopped:
+            etl.main()
+
+    assert stopped.value.code == 1
+    errors = [record for record in caplog.records if record.levelname == "ERROR"]
+    assert [record.getMessage() for record in errors] == [f"Itch.io trending ETL failed: {line}"]
+    assert all(record.exc_info is None for record in caplog.records)  # one line: no traceback in the log
+    assert "https://" not in caplog.text and "url:" not in caplog.text and "host=" not in caplog.text  # no address, however the exception words it
+    assert _files(root) == previous
+
+
+def test_a_page_without_games_ends_the_run_with_one_line(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Nothing was read: the exit code is 1, and the log holds the reason once, not a traceback."""
+    previous = _previous_run(root)
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response("<html><body>Just a moment...</body></html>"))
+
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(SystemExit) as stopped:
+            etl.main()
+
+    assert stopped.value.code == 1
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("INFO", "Fetching itch.io trending games"),
+        ("ERROR", "Itch.io trending ETL failed: itch.io trending games ETL read nothing: the page lists no game; nothing was saved and the previous files are kept"),
+    ]
+    assert all(record.exc_info is None for record in caplog.records)
+    assert _files(root) == previous
+
+
+def test_a_game_that_cannot_be_read_is_skipped_with_one_line_by_the_type_of_its_error(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """One card fails while it is read: the others are recorded, and the line of the warning says what failed without its message."""
+    reading = etl.own_text
+
+    def failing_on_one_author(element, fallback: str) -> str:
+        if element is not None and "Studio A" in element.get_text() and fallback == "Unknown Author":
+            raise ValueError("the message of this exception repeats an address: https://example.invalid/a/game")
+        return reading(element, fallback)
+
+    monkeypatch.setattr(etl, "own_text", failing_on_one_author)
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(_page(_game("alpha", "Alpha Game", "Studio A"), _game("beta", "Beta Game", "Studio B"))))
+
+    with caplog.at_level(logging.INFO):
+        etl.main()  # the run ends: the other card is a record
+
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert warnings == ["A game of the page could not be read (ValueError)"]
+    assert "example.invalid" not in caplog.text and all(record.exc_info is None for record in caplog.records)
+    assert [record["title"] for record in json.loads((root / JSON_FILE).read_text(encoding="utf-8"))] == ["Beta Game"]
+
+
+# --- T-394: a record needs a title the page states ---
+#
+# For every game the page holds a link on its thumbnail and a link on its title, both ``a.game_link``. The day it
+# holds no card (``div.game_cell``) the module fell back to those links and recorded every one of them, the
+# thumbnails included: "Unknown Title" by "Unknown Author" at "Free", two records per game, with the exit code 0.
+
+GAME = "https://{slug}.itch.io/{slug}"
+
+
+def _links_page(*games: tuple[str, str]) -> str:
+    """A page without cards: per game, the link on its thumbnail (an image, no text) and the link on its title."""
+    return "<html><body><div class='game_grid'>" + "".join(f"<a class='thumb_link game_link' href='{GAME.format(slug=slug)}'><img src='/x.gif'></a><a class='title game_link' href='{GAME.format(slug=slug)}'>{title}</a>" for slug, title in games) + "</div></body></html>"
+
+
+def _thumb_links_page(*slugs: str) -> str:
+    """A page without cards and without a title: the links on thumbnails alone."""
+    return "<html><body>" + "".join(f"<a class='thumb_link game_link' href='{GAME.format(slug=slug)}'><img src='/x.gif'></a>" for slug in slugs) + "</body></html>"
+
+
+def _records(root: Path) -> list[dict]:
+    return json.loads((root / JSON_FILE).read_text(encoding="utf-8"))
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+
+
+def test_a_page_of_links_alone_records_the_links_that_state_a_title(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """One record per game, by the title its link states; a link states no price, so none is written (not "Free")."""
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(_links_page(("zeta", "Zeta Game"), ("alpha", "Alpha Game"))))
+
+    with caplog.at_level(logging.INFO):
+        etl.main()
+
+    records = _records(root)
+    (fetched_at,) = {record["fetched_at"] for record in records}
+    assert records == [
+        {"title": "Alpha Game", "author": "Unknown Author", "price": None, "link": GAME.format(slug="alpha"), "fetched_at": fetched_at},
+        {"title": "Zeta Game", "author": "Unknown Author", "price": None, "link": GAME.format(slug="zeta"), "fetched_at": fetched_at},
+    ]  # sorted by title, as the cards are
+    assert (root / CSV_FILE).read_text(encoding="utf-8").splitlines() == [
+        "title|author|price|link|fetched_at",
+        f"Alpha Game|Unknown Author||{GAME.format(slug='alpha')}|{fetched_at}",  # no price: an empty field
+        f"Zeta Game|Unknown Author||{GAME.format(slug='zeta')}|{fetched_at}",
+    ]
+    assert _warnings(caplog) == []  # the link on a thumbnail is no record by design: nothing warns
+
+
+@pytest.mark.parametrize(
+    ("page", "held"),
+    [
+        (_thumb_links_page("alpha", "beta"), "2 links"),
+        ("<html><body><div class='game_cell'><div class='game_title'></div><div class='game_author'><a>Studio</a></div></div></body></html>", "1 card"),
+        ("<html><body><div class='game_cell'><div class='game_author'><a>Studio</a></div></div></body></html>", "1 card"),  # no title element at all
+    ],
+    ids=["thumbnails alone", "a card with an empty title", "a card without a title element"],
+)
+def test_a_page_whose_items_state_no_title_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, page: str, held: str) -> None:
+    """A record without a title is not a record: the page was read and nothing in it is a game, which is a failed run."""
+    previous = _previous_run(root)
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(page))
+
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(SystemExit) as stopped:
+            etl.main()
+
+    assert stopped.value.code == 1
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("INFO", "Fetching itch.io trending games"),
+        ("ERROR", f"Itch.io trending ETL failed: itch.io trending games ETL read nothing: the page holds {held} and none states a title; nothing was saved and the previous files are kept"),
+    ]
+    assert all(record.exc_info is None for record in caplog.records)
+    assert _files(root) == previous
+
+
+def test_a_card_that_states_no_title_is_left_out_and_the_run_says_how_many(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The other cards are records and the run ends well; one warning gives the count of those left out."""
+    untitled = "<div class='game_cell'><div class='game_title'></div><div class='game_author_name'><a>Studio</a></div></div>"
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(_page(_game("alpha", "Alpha Game", "Studio A"), untitled, _game("zeta", "Zeta Game", "Studio Z"))))
+
+    with caplog.at_level(logging.INFO):
+        etl.main()  # no SystemExit
+
+    assert [record["title"] for record in _records(root)] == ["Alpha Game", "Zeta Game"]
+    assert _warnings(caplog) == ["1 card on the page states no title: not recorded"]
+
+
+def test_a_second_run_on_an_unchanged_page_keeps_the_exit_code_0(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Nothing new on the page is no failure: the same games are written again, and the scheduler reads SUCCESS."""
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(_page(_game("alpha", "Alpha Game", "Studio A"), _game("zeta", "Zeta Game", "Studio Z", "$4.99"))))
+
+    with caplog.at_level(logging.INFO):
+        etl.main()
+        first = _records(root)
+        etl.main()
+
+    second = _records(root)
+    assert [dict(record, fetched_at=None) for record in first] == [dict(record, fetched_at=None) for record in second] == [
+        {"title": "Alpha Game", "author": "Studio A", "price": "Free", "link": GAME.format(slug="alpha"), "fetched_at": None},
+        {"title": "Zeta Game", "author": "Studio Z", "price": "$4.99", "link": GAME.format(slug="zeta"), "fetched_at": None},
+    ]
+    assert _warnings(caplog) == [] and not [record for record in caplog.records if record.levelname == "ERROR"]
+
+
+def test_twenty_games_are_recorded_whatever_the_page_holds_per_game(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The limit counts games, not items: on a page of links, two of them make one game."""
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(_links_page(*[(f"game{n:02d}", f"Game {n:02d}") for n in range(30)])))
+
+    etl.main()
+
+    assert [record["title"] for record in _records(root)] == [f"Game {n:02d}" for n in range(20)]

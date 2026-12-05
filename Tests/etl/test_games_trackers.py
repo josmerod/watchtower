@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import sys
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -223,6 +224,11 @@ def eshop_site() -> Site:
     return site
 
 
+# The price API on entries that state their title and no sale price: what it answers the day it renames its sale
+# price, and also the day nobody of a listing were on sale any more
+NO_SALE_PRICES = json.dumps({"prices": [{"title_id": 70010000102604, "regular_price": {"raw_value": 4990}, "sales_status": "onsale"}, {"title_id": 70010000038868, "sales_status": "not_found"}]})
+
+
 def test_the_sale_listing_gives_the_tiles_and_their_platform() -> None:
     tiles = eshop.parse_listing_page(fixture("eshop_jp_sale_listing.html"))
 
@@ -277,6 +283,16 @@ def test_a_title_the_price_api_does_not_put_on_sale_stays_out() -> None:
 
 def test_a_price_answer_that_lists_nothing_gives_no_record() -> None:
     assert eshop.parse_prices({"prices": []}) == {}  # the list is there, empty: not an error of the parser
+
+
+def test_a_price_list_whose_entries_state_no_sale_price_is_an_error() -> None:
+    """Every entry states its title and not one a sale price: the answer is not the one the parser reads (T-394).
+
+    The listing puts these titles on sale, its tiles say so with a label. The parser used to answer an empty dict, and the
+    run kept the previous file with the exit code 0.
+    """
+    with pytest.raises(common.SourceError, match=r"price API: the list holds 2 entries and none states a sale price"):
+        eshop.parse_prices(json.loads(NO_SALE_PRICES))
 
 
 @pytest.mark.parametrize(
@@ -424,22 +440,11 @@ def test_a_price_api_answer_that_is_not_json_fails_the_run_with_one_line(monkeyp
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
 
 
-# The price API on a day when nothing of the listing is discounted: entries that state their title and no sale price
-NO_SALE_PRICES = json.dumps({"prices": [{"title_id": 70010000102604, "regular_price": {"raw_value": 4990}, "sales_status": "onsale"}, {"title_id": 70010000038868, "sales_status": "not_found"}]})
-
-
-@pytest.mark.parametrize(
-    ("body", "case"),
-    [
-        ('{"prices": []}', "an empty price list"),
-        (NO_SALE_PRICES, "no title with a sale price"),
-    ],
-)
-def test_a_price_api_answer_without_a_sale_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, body: str, case: str) -> None:
-    """An answer is not a failed read: the API lists nothing or puts nobody on sale, and the exit code says the run went well."""
+def test_an_empty_price_list_keeps_the_last_file_and_is_not_a_failure(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The price API answers a list that is there and empty: an answer, with the previous file kept and the exit code 0."""
     monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
     site = eshop_site()
-    site.pages[price_call(IDS)] = body
+    site.pages[price_call(IDS)] = '{"prices": []}'
     previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
     previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
     wire(monkeypatch, site, NOW)
@@ -452,6 +457,70 @@ def test_a_price_api_answer_without_a_sale_keeps_the_last_file(monkeypatch: pyte
     assert rates.RATE_URL not in site.calls  # nothing to convert: the rate API is not asked
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
+
+
+def test_a_price_list_whose_entries_state_no_sale_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The listing puts these titles on sale and the price API states no sale price for one of them: nothing was read (T-394).
+
+    Rewritten on 2026-12-05: it used to pin exit 0 for the same answer ("the API puts nobody on sale"). It is also what
+    the API answers the day it renames its sale price, and the run kept the previous file with the exit code 0 over it.
+    The run cannot tell the two apart, and at the scale of the listing (hundreds of titles, every one with a sale
+    label) the first does not happen: a failed run. A price list that is there and empty stays an answer.
+    """
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.pages[price_call(IDS)] = NO_SALE_PRICES
+    previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        eshop.main()
+
+    assert excinfo.value.code == 1  # the scheduler counts an answer that states no sale as failed
+    assert "eShop JP sales ETL failed: price API: the list holds 2 entries and none states a sale price" in caplog.text
+    assert "to record" not in caplog.text  # the line that said nothing about which way it failed
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
+    assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
+
+
+def test_sale_prices_that_none_could_be_read_fail_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Every entry states its sale price and not one could be read as a deal (the day the API renames its amount): nothing was read (T-394).
+
+    The run used to keep the previous file with the exit code 0 and the line "No games on sale to record".
+    """
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.pages[price_call(IDS)] = fixture("eshop_jp_price_api.json").replace('"raw_value"', '"renamed"')
+    previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        eshop.main()
+
+    assert excinfo.value.code == 1
+    assert "eShop JP sales ETL failed: price API: 3 titles state a sale price and none could be read as a deal" in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [listing(1), price_call(IDS)]
+    assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
+
+
+def test_a_sale_price_that_cannot_be_read_costs_that_title_alone(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """One title of three states a sale price that cannot be read: the two others are recorded and the run is not a failure."""
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    unreadable = json.loads(fixture("eshop_jp_price_api.json"))
+    del unreadable["prices"][0]["discount_price"]["raw_value"]
+    site.pages[price_call(IDS)] = json.dumps(unreadable)
+    wire(monkeypatch, site, NOW)
+
+    eshop.main()  # not a failed run: the exit code is 0
+
+    assert [record["title"] for record in _records(root, eshop.OUTPUT_NAME)] == ["Overcooked!® - オーバークック 王国のフルコース", "スーパーボンバーマン コレクション Nintendo Switch 2 Edition"]
 
 
 def test_a_product_list_whose_items_state_no_id_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1249,7 +1318,7 @@ def test_a_selection_without_a_tile_keeps_the_last_file(monkeypatch: pytest.Monk
     with caplog.at_level(logging.WARNING):
         keys.main()  # not a failed run: the exit code is 0
 
-    assert "No key shop deals to record" in caplog.text
+    assert "No key shop deals to record" in caplog.text and _error_lines(caplog) == []  # an answer, said once at WARNING: nothing failed
     assert site.calls == [keys.DAILY_DEALS_URL]
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1273,19 +1342,110 @@ def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
-def test_a_refused_key_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+# --- Key shops: the second stage, the page of each discounted tile (T-394) ---
+#
+# The stage reads one page per discounted tile and can come back with no record at all. Three situations end there,
+# and only one of them is an answer: a request that failed, a page that is not a product, and pages that were read
+# and state no deal. The last one used to end with "No key shop deals to record" and the exit code 0.
+
+
+@pytest.mark.parametrize(("refusal", "line"), [("refused", f"{LITTLE_NIGHTMARES}: HTTP 403"), ("down", f"{LITTLE_NIGHTMARES}: no answer (ConnectionError)")], ids=["the page answers 403", "the page does not answer"])
+def test_a_failed_request_for_a_game_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, refusal: str, line: str) -> None:
+    """A request that failed is a failed run: the exit code is 1, one line names the page and the status, the previous file is kept."""
     site = keys_site()
-    site.refused = LITTLE_NIGHTMARES
+    setattr(site, refusal, LITTLE_NIGHTMARES)
     previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
-    previous.write_text('[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]', encoding="utf-8")
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
     wire(monkeypatch, site, NOW)
 
-    with pytest.raises(SystemExit) as excinfo:
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
         keys.main()
 
     assert excinfo.value.code == 1
+    assert _error_lines(caplog) == [f"Key shop deals ETL failed: {line}"] and all(record.exc_info is None for record in caplog.records)
     assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES]  # the refusal ends the run at once
-    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "instant-gaming:1245", "title": "the previous file"}]
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_a_game_page_without_its_product_model_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shop answers 200 with a page that is not the one that states the product."""
+    site = keys_site()
+    site.pages[LITTLE_NIGHTMARES] = "<html><body>a maintenance page</body></html>"
+    previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        keys.main()
+
+    assert excinfo.value.code == 1
+    assert _error_lines(caplog) == [f"Key shop deals ETL failed: Instant Gaming: {LITTLE_NIGHTMARES} has no product model"]
+    assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES]
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_discounted_tiles_whose_pages_state_no_deal_fail_the_run_and_keep_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The selection holds deals, every page of a game was read, and not one states a deal: a failed run (T-394).
+
+    The product model of the pages stopped naming its regular price. The run used to end with "No key shop deals to
+    record" and the exit code 0, and the cycle said SUCCESS over a file nothing had renewed.
+    """
+    site = keys_site()
+    for url in (SYBERIA, LITTLE_NIGHTMARES, FC_POINTS):
+        site.pages[url] = site.pages[url].replace('"retail":', '"renamed":')  # the field of the regular price, renamed by the shop
+    previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        keys.main()
+
+    assert excinfo.value.code == 1  # the scheduler counts a selection whose pages state no deal as failed
+    assert _error_lines(caplog) == ["Key shop deals ETL failed: Instant Gaming: the selection holds 3 discounted tiles and not one of their pages states a deal"]
+    assert all(record.exc_info is None for record in caplog.records)
+    assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES, FC_POINTS]  # every page was read: the run gives up on what it read, not on a request
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
+
+
+def test_a_deal_among_pages_that_state_none_still_makes_the_run(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """One page states a deal: the run is a run, with the games whose page stated none left out."""
+    site = keys_site()
+    for url in (LITTLE_NIGHTMARES, FC_POINTS):
+        site.pages[url] = site.pages[url].replace('"retail":', '"renamed":')
+    wire(monkeypatch, site, NOW)
+
+    keys.main()  # no SystemExit
+
+    assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES, FC_POINTS]
+    assert [record["title"] for record in _records(root, keys.OUTPUT_NAME)] == ["Syberia 2"]
+
+
+def test_a_page_that_states_what_the_shape_refuses_fails_the_run_with_the_field_and_nothing_else(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shape every key-shop source writes refuses the record: a failed run whose line says the field and what it asks (T-394).
+
+    The page states a currency the shape does not take. The run used to fail the same way, printing pydantic's
+    message twice (in the line and in its traceback): several lines, the refused value repeated, and the address
+    of its documentation.
+    """
+    site = keys_site()
+    site.pages[SYBERIA] = site.pages[SYBERIA].replace('itemprop="priceCurrency" content="EUR"', 'itemprop="priceCurrency" content="Euros"')
+    previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        keys.main()
+
+    assert excinfo.value.code == 1
+    assert _error_lines(caplog) == ["Key shop deals ETL failed: ValueError: currency: not an ISO 4217 currency code: Euros"]
+    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]
+    printed = failed.getMessage() + "".join(traceback.format_exception(*failed.exc_info))  # the line and what its traceback prints
+    assert "validation error" not in printed and "http" not in printed  # nothing of pydantic's framing, in either
+    assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
 # --- The wiring: the cycle runs each script, the API lists each file, the freshness watcher dates its items ---

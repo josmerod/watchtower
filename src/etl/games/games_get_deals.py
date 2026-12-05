@@ -22,6 +22,7 @@ The fetched data is processed and saved into JSON and CSV files.
 import os
 import re
 import sys
+import urllib.error
 from datetime import datetime, timedelta
 
 import feedparser
@@ -44,6 +45,17 @@ GIVEAWAYS_RSS = "https://isthereanydeal.com/feeds/ES/giveaways.rss"
 # unread from 2026-07-22 on while every run still ended with exit code 0.
 HEADERS = {"User-Agent": "Watchtower/1.0 (https://github.com/josmerod/watchtower)"}
 CURRENCY = "EUR"  # the feeds above are the ES/EUR ones: prices come as "10,80 €"
+
+
+def _fault(error: Exception) -> str:
+    """What a line may say of an exception: its type, and the HTTP status when it carries one.
+
+    Never its message: the exception a request raises repeats the address that was asked, or the one the site
+    sent the request on to, and an address can carry a credential (T-394). No traceback goes with the line
+    either: a traceback prints that message.
+    """
+    status = error.code if isinstance(error, urllib.error.HTTPError) else None
+    return f"{type(error).__name__} (HTTP {status})" if status is not None else type(error).__name__
 
 
 def _save(frame: pd.DataFrame, name: str) -> bool:
@@ -133,7 +145,7 @@ def get_deals() -> bool:
                 continue  # Skip to next entry
 
     except Exception as e:  # broad by design: feed fetch + parse wrapper (feedparser/network)
-        logger.error(f"Failed to fetch or parse deals RSS feed {DEALS_RSS}: {e}", exc_info=True)
+        logger.error(f"Failed to fetch or parse deals RSS feed: {_fault(e)}")
         fetched = False
 
     if not fetched:
@@ -217,10 +229,7 @@ def get_bundles() -> bool:
                 continue
 
     except Exception as e:  # broad by design: feed fetch + parse wrapper (feedparser/network)
-        logger.error(
-            f"Failed to fetch or parse bundles RSS feed {BUNDLES_RSS}: {e}",
-            exc_info=True,
-        )
+        logger.error(f"Failed to fetch or parse bundles RSS feed: {_fault(e)}")
         fetched = False
 
     if not fetched:
@@ -311,10 +320,7 @@ def get_giveaways() -> bool:
                 continue
 
     except Exception as e:  # broad by design: feed fetch + parse wrapper (feedparser/network)
-        logger.error(
-            f"Failed to fetch or parse giveaways RSS feed {GIVEAWAYS_RSS}: {e}",
-            exc_info=True,
-        )
+        logger.error(f"Failed to fetch or parse giveaways RSS feed: {_fault(e)}")
         fetched = False
 
     if not fetched:

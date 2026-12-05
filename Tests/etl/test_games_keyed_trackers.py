@@ -97,6 +97,31 @@ def test_without_the_key_the_run_skips_with_one_line_and_writes_nothing(root: Pa
     assert not list((root / "data" / "games").iterdir())
 
 
+def test_without_the_key_and_with_the_file_of_an_earlier_run_the_line_warns_that_the_file_outlived_its_key(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key is gone and ``fanatical_deals.json`` is still there (T-394).
+
+    Nothing rewrites that file and no freshness alert names it, so the run says in one WARNING what the situation is:
+    the file has outlived its key. One line, the exit code 0 all the same (a user who took the key out has no failed
+    run to look at), the file untouched, and no address in the line: the file is named by its name, not by its path.
+    """
+    calls = answer(monkeypatch, fixture("fanatical_products.json"))
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "fanatical:football-manager-2023", "title": "the file of an earlier run"}]')
+
+    with caplog.at_level(logging.INFO):
+        fanatical.main()  # no SystemExit
+
+    assert calls == []  # there is no key to send
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", f"Fanatical deals ETL skipped: FANATICAL_API_KEY is not set, and the file an earlier run wrote with it ({fanatical.OUTPUT_NAME}.json) is still on disk: the file has outlived its key and nothing renews it")
+    ]
+    assert all(record.exc_info is None for record in caplog.records)  # one line: nothing is printed as a traceback
+    line = caplog.records[0].getMessage()
+    assert str(root) not in line and "/" not in line and "\\" not in line and "http" not in line  # no path, no address
+    assert previous.read_bytes() == b'[{"deal_id": "fanatical:football-manager-2023", "title": "the file of an earlier run"}]'  # nothing is deleted in production
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{fanatical.OUTPUT_NAME}.json"]  # and nothing is added next to it
+
+
 # --- With the key ---
 def test_the_run_asks_the_documented_address_once_and_writes_key_shop_deals(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = answer(monkeypatch, fixture("fanatical_products.json"))
@@ -189,6 +214,7 @@ def test_a_label_that_disagrees_by_more_than_a_point_is_logged_and_the_two_price
 
 
 def test_a_product_without_a_link_or_a_price_is_left_out_with_a_line(caplog: pytest.LogCaptureFixture) -> None:
+    """One line each that names the product and what the shape refused in it (T-394): not pydantic's message, which runs over several lines, repeats the refused value and ends with the address of its documentation."""
     product = json.loads(fixture("fanatical_products.json"))[0]
 
     with caplog.at_level(logging.WARNING):
@@ -196,7 +222,11 @@ def test_a_product_without_a_link_or_a_price_is_left_out_with_a_line(caplog: pyt
         without_name = fanatical.build_record({**product, "name": None})
 
     assert without_link is None and without_name is None
-    assert "Football Manager 2023 is not recorded" in caplog.text and "football-manager-2023 is not recorded" in caplog.text
+    assert [record.getMessage() for record in caplog.records if "is not recorded" in record.getMessage()] == [
+        "Fanatical: Football Manager 2023 is not recorded: url: Input should be a valid string",
+        "Fanatical: football-manager-2023 is not recorded: title: String should have at least 1 character",
+    ]
+    assert all("\n" not in record.getMessage() and "http" not in record.getMessage() for record in caplog.records)
 
 
 # --- The run and its exit code ---
@@ -273,6 +303,40 @@ def test_an_empty_answer_keeps_the_last_file_and_is_not_a_failure(root: Path, ca
     assert not list(previous.parent.glob("*.partial"))
 
 
+def test_products_that_none_is_a_deal_fail_the_run_and_keep_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Products that match the request are listed and not one is a game at a discount: nothing was read (T-394).
+
+    The run used to keep the previous file with the exit code 0 and the line "No Fanatical deals to record", and
+    the cycle said SUCCESS over a file nothing had renewed.
+    """
+    answer(monkeypatch, json.dumps([{**product, "price": product["fullPrice"]} for product in json.loads(fixture("fanatical_products.json"))]))  # every product at full price
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts an answer from which nothing could be read as failed
+    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: 6 products match the request and none is a game at a discount" in caplog.text  # 7 listed: one is padding
+    assert "to record" not in caplog.text  # the line that said nothing about which way it failed
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
+def test_a_list_of_padding_alone_keeps_the_last_file_and_is_not_a_failure(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API pads a list that came short with products that match no filter: a list of padding alone is its empty answer."""
+    answer(monkeypatch, json.dumps(json.loads(fixture("fanatical_products.json"))[4:5]))  # the filler at full price
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        run(monkeypatch)  # not a failed run: the exit code is 0
+
+    assert "No Fanatical deals to record" in caplog.text
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
 def test_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """The API answered a list in which not one entry is a product: nothing was read. ``[]`` used to end the run with exit 0."""
     answer(monkeypatch, '[1, "two", null]')
@@ -331,6 +395,26 @@ def test_itad_without_the_key_the_run_skips_with_one_line_and_writes_nothing(roo
     assert calls == []
     assert [record.getMessage() for record in caplog.records] == ["IsThereAnyDeal ETL skipped: API_ITAD_KEY is not set"]
     assert not list((root / "data" / "games").iterdir())
+
+
+def test_itad_without_the_key_and_with_the_file_of_an_earlier_run_the_line_warns_that_the_file_outlived_its_key(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As for Fanatical (T-394): the file of a run that had the key stays, and the run without it says so in one WARNING."""
+    calls = answer(monkeypatch, fixture(ITAD_FIXTURE))
+    previous = root / "data" / "games" / f"{itad.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "isthereanydeal:x:61", "title": "the file of an earlier run"}]')
+
+    with caplog.at_level(logging.INFO):
+        itad.main()  # no SystemExit
+
+    assert calls == []
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", f"IsThereAnyDeal ETL skipped: API_ITAD_KEY is not set, and the file an earlier run wrote with it ({itad.OUTPUT_NAME}.json) is still on disk: the file has outlived its key and nothing renews it")
+    ]
+    assert all(record.exc_info is None for record in caplog.records)
+    line = caplog.records[0].getMessage()
+    assert str(root) not in line and "/" not in line and "\\" not in line and "http" not in line
+    assert previous.read_bytes() == b'[{"deal_id": "isthereanydeal:x:61", "title": "the file of an earlier run"}]'
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{itad.OUTPUT_NAME}.json"]
 
 
 # --- With the key ---
@@ -423,6 +507,7 @@ def test_itad_a_cut_that_disagrees_by_more_than_a_point_is_logged_and_the_two_pr
 
 
 def test_itad_a_deal_without_a_link_or_a_name_is_left_out_with_a_line(caplog: pytest.LogCaptureFixture) -> None:
+    """As for Fanatical (T-394): one line each, the field and what it asks, and nothing of pydantic's framing."""
     item = listed(0)
 
     with caplog.at_level(logging.WARNING):
@@ -430,7 +515,11 @@ def test_itad_a_deal_without_a_link_or_a_name_is_left_out_with_a_line(caplog: py
         without_name = itad.build_record({**item, "title": None})
 
     assert without_link is None and without_name is None
-    assert "IsThereAnyDeal: Terraria is not recorded" in caplog.text and "IsThereAnyDeal: 018d937e-e9ce-718b-9715-0000000000a1 is not recorded" in caplog.text
+    assert [record.getMessage() for record in caplog.records if "is not recorded" in record.getMessage()] == [
+        "IsThereAnyDeal: Terraria is not recorded: url: Input should be a valid string",
+        f"IsThereAnyDeal: {item['id']} is not recorded: title: String should have at least 1 character",
+    ]
+    assert all("\n" not in record.getMessage() and "http" not in record.getMessage() for record in caplog.records)
 
 
 def test_itad_the_link_is_kept_as_the_api_gives_it() -> None:
@@ -507,6 +596,28 @@ def test_itad_an_empty_list_keeps_the_last_file_and_is_not_a_failure(root: Path,
     assert not list(previous.parent.glob("*.partial"))
 
 
+def test_itad_a_list_whose_deals_none_could_be_recorded_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its list holds deals and not one could be recorded: nothing was read, the way it is the day the API stops naming the link of a deal (T-394).
+
+    The run used to keep the previous file with the exit code 0, and the cycle said SUCCESS over a file nothing had renewed.
+    """
+    items = [listed(0), listed(2)]
+    for item in items:
+        item["deal"]["url"] = None
+    answer(monkeypatch, json.dumps({"nextOffset": None, "hasMore": False, "list": items}))
+    previous = root / "data" / "games" / f"{itad.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        run_itad(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts an answer from which nothing could be read as failed
+    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: the list holds 2 deals and none could be recorded" in caplog.text
+    assert sum("is not recorded" in record.getMessage() for record in caplog.records) == 2  # each deal says why, in its own line
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
 def test_itad_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """Its list holds entries and not one is a deal object: nothing was read. ``[]`` used to end the run with exit 0."""
     answer(monkeypatch, '{"nextOffset": null, "hasMore": false, "list": [1, "two", null]}')
@@ -573,12 +684,25 @@ def test_instant_gaming_writes_the_same_shape_as_fanatical_and_itad() -> None:
     assert (itad_record["shop"], itad_record["deal_type"], itad_record["region_scope"]) == ("Steam", "best_price", "unknown")
 
 
-def test_a_record_that_is_no_deal_is_refused_by_the_shape() -> None:
-    deal = instant_gaming.build_record(common.parse_ig_tiles(fixture("instant_gaming_daily_deals.html"))[0], common.parse_ig_product(fixture("instant_gaming_daily_deal_product.html")))
+def test_a_record_that_is_no_deal_is_refused_by_the_shape_in_one_line() -> None:
+    """The refusal is a ValueError of one line: the field and what it asks (T-394).
 
-    with pytest.raises(ValueError, match="not a deal"):
-        common.key_shop_record(**{**deal, "sale_price": deal["base_price"]})
-    with pytest.raises(ValueError, match="not an ISO 4217"):
-        common.key_shop_record(**{**deal, "currency": "euros"})
-    with pytest.raises(ValueError, match="at least 1 character"):
-        common.key_shop_record(**{**deal, "title": ""})
+    Pydantic's message is left out of it: the count of errors, every refused value repeated after ``input_value=``,
+    and the address of its documentation. What a validator of the model says stays: it is the reason.
+    """
+    deal = instant_gaming.build_record(common.parse_ig_tiles(fixture("instant_gaming_daily_deals.html"))[0], common.parse_ig_product(fixture("instant_gaming_daily_deal_product.html")))
+    refused: dict[str, str] = {}
+
+    for field, value in (("sale_price", deal["base_price"]), ("currency", "euros"), ("title", "")):
+        with pytest.raises(ValueError) as excinfo:
+            common.key_shop_record(**{**deal, field: value})
+        assert type(excinfo.value) is ValueError  # what the sources catch, never pydantic's own class
+        assert excinfo.value.__cause__ is None and excinfo.value.__suppress_context__  # a traceback of it would print pydantic's message
+        refused[field] = str(excinfo.value)
+
+    assert refused == {
+        "sale_price": f"not a deal: {deal['base_price']} is not below the base price {deal['base_price']}",
+        "currency": "currency: not an ISO 4217 currency code: euros",
+        "title": "title: String should have at least 1 character",
+    }
+    assert all("\n" not in line and "http" not in line and "validation error" not in line for line in refused.values())

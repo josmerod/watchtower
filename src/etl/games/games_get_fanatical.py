@@ -7,8 +7,10 @@ ends, and the link Fanatical wants its partners to use. The key is the ``apiKey`
 gives it to partners of its affiliate programme (Awin, "Fanatical Global") and asks to be written to at
 ``affiliates@fanatical.com`` for one; the Products API has a key of its own, distinct from the product feeds'.
 
-Without ``FANATICAL_API_KEY`` the run skips: one line in the log, the exit code 0, nothing written. With a key
-the API refuses, the run fails: the exit code tells the scheduler so. The prices are the ones of the Spanish
+Without ``FANATICAL_API_KEY`` the run skips: one line in the log, the exit code 0, nothing written; the line
+is a warning when ``fanatical_deals.json`` is still there from a run that had the key, because that file has
+outlived its key and nothing renews it. With a key the API refuses, the run fails: the exit code tells the
+scheduler so. The prices are the ones of the Spanish
 storefront (``cc=ES``), in euros. The API says nothing about the region a key is sold for, and neither does
 the record. The link is kept as the API returns it, tracking included: that is the programme's side of the
 deal, and nothing here republishes the data: the dashboard shows the deals and links back to Fanatical.
@@ -32,6 +34,7 @@ from src.etl.games.games_tracker_common import (
     finish,
     key_shop_record,
     logger,
+    note_run_without_key,
     previous_records,
     stamp_records,
     to_amount,
@@ -141,8 +144,18 @@ def build_records(products: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def collect(api_key: str, previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Read the API once and build the deals; the key goes into the request and into nothing else."""
-    records = build_records(fetch_products(api_key))
+    """Read the API once and build the deals; the key goes into the request and into nothing else.
+
+    SourceError when products that match the request are listed and not one of them is a deal: the list is then not
+    the deals on trend this module reads, and ``finish`` would keep the previous file with the exit code 0 over a
+    run that read nothing (T-394). An empty list is an answer, and so is a list of padding alone: the API adds
+    products that match no filter when a list comes short.
+    """
+    products = fetch_products(api_key)
+    records = build_records(products)
+    matched = sum(1 for product in products if not product.get("isUnMatched"))
+    if matched and not records:
+        raise SourceError(f"{products_url()}: {matched} products match the request and none is a game at a discount")
     logger.info(f"Fanatical: {len(records)} deals among at most {MAX_PRODUCTS} products")
     return stamp_records(records, "deal_id", previous, now_iso)
 
@@ -151,7 +164,7 @@ def main() -> None:
     """Read the API once; the exit code tells the scheduler whether the file is fresh."""
     api_key = os.getenv(ENV_KEY)
     if not api_key:
-        logger.info(f"Fanatical deals ETL skipped: {ENV_KEY} is not set")
+        note_run_without_key("Fanatical deals", ENV_KEY, OUTPUT_NAME)
         return  # one line and the exit code 0: a user who has not opted in has no failed run to look at
     logger.info("Starting Fanatical deals ETL")
     try:

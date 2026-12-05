@@ -7,6 +7,8 @@ that is not the one a parser reads ends the run the same way (``SourceError``): 
 and holds no offer is an empty run, which keeps the previous file too.
 
 A key-shop deal has one shape whoever sells it (``key_shop_record``): this shop, Fanatical, IsThereAnyDeal.
+Fanatical and IsThereAnyDeal need a key the user opts into; without it their run skips, and
+``note_run_without_key`` says so in one line.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from typing import Any
 
 import pandas as pd
 import requests
+from pydantic import ValidationError
 
 from src.models.price_tracker import KeyShopDeal
 from src.utils.file_system import ensure_directories, get_project_root
@@ -172,6 +175,20 @@ def previous_records(name: str) -> list[dict[str, Any]]:
     return [row for row in data if isinstance(row, dict)]
 
 
+def note_run_without_key(what: str, env_key: str, output_name: str) -> None:
+    """Say in one line that a run went without its key: an information, or a warning once a file is there.
+
+    While the source never wrote a file, the line is an information: a user who has not opted in has no failed
+    run to look at. When the file of a run that had the key is still under data/games/, it is a warning: that
+    file has outlived its key, nothing rewrites it, and the line is the only place that says so (T-394). The
+    file is named by its name: no path and no address goes into the log.
+    """
+    if os.path.exists(tracker_paths(output_name)[0]):
+        logger.warning(f"{what} ETL skipped: {env_key} is not set, and the file an earlier run wrote with it ({output_name}.json) is still on disk: the file has outlived its key and nothing renews it")
+    else:
+        logger.info(f"{what} ETL skipped: {env_key} is not set")
+
+
 def stamp_records(records: list[dict[str, Any]], key_field: str, previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
     """Add ``first_detected_at`` (kept from *previous* for a record already seen) and ``last_seen_at``."""
     first_seen = {str(row[key_field]): row["first_detected_at"] for row in previous if row.get(key_field) is not None and row.get("first_detected_at")}
@@ -186,8 +203,20 @@ def key_shop_record(**fields: Any) -> dict[str, Any]:
 
     The key-shop sources build their records through this, so their files hold the same keys with the same
     types and the Key Shops subtab reads them as one table.
+
+    The ValueError says in one line which field is wrong and what it asks ("url: Input should be a valid string").
+    Pydantic's framing is left out of it: the count of errors, every refused value repeated after ``input_value=``,
+    and the address of its documentation. The sources log this message (T-394).
     """
-    return KeyShopDeal.model_validate(fields).model_dump()
+    try:
+        return KeyShopDeal.model_validate(fields).model_dump()
+    except ValidationError as exc:
+        said = []
+        for error in exc.errors(include_url=False, include_context=False, include_input=False):
+            field = ".".join(str(part) for part in error["loc"])  # empty when the model as a whole is refused
+            what = error["msg"].removeprefix("Value error, ")  # pydantic's prefix on what a validator raised
+            said.append(f"{field}: {what}" if field else what)
+        raise ValueError("; ".join(said)) from None  # not from the ValidationError: a traceback of it prints its message
 
 
 def save_frame(frame: pd.DataFrame, name: str) -> bool:

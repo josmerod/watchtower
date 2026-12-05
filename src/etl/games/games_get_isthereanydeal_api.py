@@ -7,8 +7,10 @@ the best price among those that have it on sale. This module asks for Spain (``c
 Epic Game Store, GOG, Humble Store, GreenManGaming and Fanatical, the 200 deepest discounts first. That is one
 request a run, far from the limit of the API (1,000 in five minutes).
 
-Without ``API_ITAD_KEY`` the run skips: one line in the log, the exit code 0, nothing written. With a key the
-API refuses, the run fails: the exit code tells the scheduler so. What is written is the shape every key-shop
+Without ``API_ITAD_KEY`` the run skips: one line in the log, the exit code 0, nothing written; the line is a
+warning when ``isthereanydeal_deals.json`` is still there from a run that had the key, because that file has
+outlived its key and nothing renews it. With a key the API refuses, the run fails: the exit code tells the
+scheduler so. What is written is the shape every key-shop
 deal shares (``KeyShopDeal``), so the Key Shops subtab shows these deals next to Instant Gaming's and
 Fanatical's. A deal that asks for a voucher code is left out: a record cannot carry the code, and the price is
 not one without it. The API says nothing about the region a key is sold for, and neither does the record.
@@ -35,6 +37,7 @@ from src.etl.games.games_tracker_common import (
     finish,
     key_shop_record,
     logger,
+    note_run_without_key,
     previous_records,
     stamp_records,
     to_amount,
@@ -146,9 +149,16 @@ def build_records(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def collect(api_key: str, previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Read the list once and build the deals; the key goes into the request and into nothing else."""
+    """Read the list once and build the deals; the key goes into the request and into nothing else.
+
+    SourceError when the list holds deals and not one could be recorded: nothing was read then, the way it is the
+    day the API stops naming the link of a deal, and ``finish`` would keep the previous file with the exit code 0
+    over it (T-394). An empty list is an answer.
+    """
     items = fetch_deals(api_key)
     records = build_records(items)
+    if items and not records:
+        raise SourceError(f"{deals_url()}: the list holds {len(items)} deals and none could be recorded")
     left_out = len(items) - len(records)
     logger.info(f"IsThereAnyDeal: {len(records)} deals among {len(items)} listed" + (f", {left_out} left out (a voucher price, no discount, or a field the shape needs)" if left_out else ""))
     return stamp_records(records, "deal_id", previous, now_iso)
@@ -158,7 +168,7 @@ def main() -> None:
     """Read the list once; the exit code tells the scheduler whether the file is fresh."""
     api_key = os.getenv(ENV_KEY)
     if not api_key:
-        logger.info(f"IsThereAnyDeal ETL skipped: {ENV_KEY} is not set")
+        note_run_without_key("IsThereAnyDeal", ENV_KEY, OUTPUT_NAME)
         return  # one line and the exit code 0: a user who has not opted in has no failed run to look at
     logger.info("Starting IsThereAnyDeal ETL")
     try:
