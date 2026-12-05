@@ -47,9 +47,29 @@ from src.etl.github.stack_eol_etl import (
 
 NOW = date(2026, 9, 10)
 
-# The real alert-rule sync, taken once at import: the fixture below replaces the module's attribute, and this test
-# file must never let a run reach the real rule store (it resolves ``data/alerts/rules.json`` on its own).
+# The real alert-rule sync, taken once at import: the fixture ``last_good`` replaces the module's attribute with a stand-in, and
+# one test runs the real one over a file of its own under ``tmp_path``.
 _REAL_SYNC = rules_store.sync_stack_eol_rules
+
+
+@pytest.fixture(autouse=True)
+def alert_rules_under_the_tmp_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """No test of this file reaches the real alert rules: the store resolves its default file under the tmp root.
+
+    ``stack_eol_etl.main()`` syncs the rules with no file named, so the store takes ``data/alerts/rules.json`` of the project
+    root it resolves on its own (``rules_store.get_project_root``, which a double of the module's ``get_project_root`` does not
+    cover). The tests that run ``main()`` replace the sync with a stand-in; with this guard a run that forgot to would still
+    write inside ``tmp_path``, as ``Tests/dashboard/test_notifications_tab.py`` has it.
+    """
+    monkeypatch.setattr(rules_store, "get_project_root", lambda: str(tmp_path))
+    return tmp_path / "data" / "alerts" / "rules.json"
+
+
+def test_the_alert_rules_of_every_test_are_under_the_tmp_root(alert_rules_under_the_tmp_root: Path, tmp_path: Path):
+    """The guard above, checked: the file the store takes by default is under ``tmp_path``, and so is where a write lands."""
+    assert rules_store.default_rules_file() == alert_rules_under_the_tmp_root == tmp_path / "data" / "alerts" / "rules.json"
+    assert rules_store.save_rules([{"id": "probe"}]) is True and rules_store.load_rules() == [{"id": "probe"}]
+    assert [path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_file()] == ["data/alerts/rules.json"]
 
 # Captured from https://endoflife.date/api/v1/products/python (2026-09-10),
 # trimmed to 3 cycles — enough to prove only the 2 newest are kept.
