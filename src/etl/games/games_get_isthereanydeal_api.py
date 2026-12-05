@@ -149,9 +149,16 @@ def build_records(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def collect(api_key: str, previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Read the list once and build the deals; the key goes into the request and into nothing else."""
+    """Read the list once and build the deals; the key goes into the request and into nothing else.
+
+    SourceError when the list holds deals and not one could be recorded: nothing was read then, the way it is the
+    day the API stops naming the link of a deal, and ``finish`` would keep the previous file with the exit code 0
+    over it (T-394). An empty list is an answer.
+    """
     items = fetch_deals(api_key)
     records = build_records(items)
+    if items and not records:
+        raise SourceError(f"{deals_url()}: the list holds {len(items)} deals and none could be recorded")
     left_out = len(items) - len(records)
     logger.info(f"IsThereAnyDeal: {len(records)} deals among {len(items)} listed" + (f", {left_out} left out (a voucher price, no discount, or a field the shape needs)" if left_out else ""))
     return stamp_records(records, "deal_id", previous, now_iso)

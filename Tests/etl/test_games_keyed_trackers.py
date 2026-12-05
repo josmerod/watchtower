@@ -562,6 +562,28 @@ def test_itad_an_empty_list_keeps_the_last_file_and_is_not_a_failure(root: Path,
     assert not list(previous.parent.glob("*.partial"))
 
 
+def test_itad_a_list_whose_deals_none_could_be_recorded_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its list holds deals and not one could be recorded: nothing was read, the way it is the day the API stops naming the link of a deal (T-394).
+
+    The run used to keep the previous file with the exit code 0, and the cycle said SUCCESS over a file nothing had renewed.
+    """
+    items = [listed(0), listed(2)]
+    for item in items:
+        item["deal"]["url"] = None
+    answer(monkeypatch, json.dumps({"nextOffset": None, "hasMore": False, "list": items}))
+    previous = root / "data" / "games" / f"{itad.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        run_itad(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts an answer from which nothing could be read as failed
+    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: the list holds 2 deals and none could be recorded" in caplog.text
+    assert sum("is not recorded" in record.getMessage() for record in caplog.records) == 2  # each deal says why, in its own line
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
 def test_itad_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """Its list holds entries and not one is a deal object: nothing was read. ``[]`` used to end the run with exit 0."""
     answer(monkeypatch, '{"nextOffset": null, "hasMore": false, "list": [1, "two", null]}')
