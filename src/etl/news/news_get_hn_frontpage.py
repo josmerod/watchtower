@@ -3,6 +3,8 @@
 Fetches the current Hacker News front page through the public, keyless
 Algolia Search API — what the community is discussing right now, not just
 what outlets are publishing. Feeds the Tech Radar tab's discussion column.
+The answer counts the stories of the front page and hands one page of them:
+both are read, and a page cut by its size is said in the log (T-397).
 
 Usage:
     uv run python -m src.etl.news.news_get_hn_frontpage
@@ -28,6 +30,28 @@ HN_ALGOLIA_URL = "https://hn.algolia.com/api/v1/search"
 HITS_PER_PAGE = 30
 
 
+def _page_of(answer: Any) -> tuple[list[dict[str, Any]], int | None]:
+    """The stories of the page the API hands, and how many it counts on the front page in all.
+
+    The answer holds both: ``hits``, one page of at most ``hitsPerPage`` stories, and ``nbHits``. Read without the count, a
+    page cut by its size passed for the whole front page (T-397). An answer that names no count still gives its stories:
+    the caller says that the page cannot be told whole.
+
+    Args:
+        answer: The JSON of the answer.
+
+    Returns:
+        The hits of the page, and the count of the API, or ``None`` when the answer names none.
+
+    Raises:
+        ValueError: The answer holds no list of hits: it is not a page of this API.
+    """
+    if not isinstance(answer, dict) or not isinstance(answer.get("hits"), list):
+        raise ValueError("The answer of the API holds no list of hits")
+    in_all = answer.get("nbHits")
+    return answer["hits"], in_all if isinstance(in_all, int) and not isinstance(in_all, bool) else None
+
+
 @with_retry
 def fetch_hn_frontpage() -> list[dict[str, Any]]:
     """Fetch the current HN front page from the Algolia API."""
@@ -42,10 +66,16 @@ def fetch_hn_frontpage() -> list[dict[str, Any]]:
             timeout=30,
         )
         response.raise_for_status()
-        hits = response.json().get("hits", [])
+        answer = response.json()
     except (requests.RequestException, ValueError) as exc:
         logger.error(f"Could not fetch HN front page: {exc}")
         raise
+
+    hits, in_all = _page_of(answer)
+    if in_all is None:
+        logger.warning("The answer names no count of the stories of the front page: whether the page is whole cannot be told")
+    elif len(hits) < in_all:
+        logger.warning(f"The answer holds {len(hits)} of the {in_all} stories the API counts on the front page (page of {HITS_PER_PAGE})")
 
     for hit in hits:
         object_id = hit.get("objectID", "")

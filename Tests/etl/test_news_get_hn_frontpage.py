@@ -4,6 +4,8 @@ A request that failed was logged and replaced by an empty list, and an answer wi
 
 The page is one request, and no story of its answer is dropped (T-381): a hit the module cannot read fails the run, and each hit it reads is saved.
 
+The answer of the API counts the stories of the front page (``nbHits``) and hands one page of them (``hits``), and both are read (T-397): a page cut by its size is said in the log, an answer with no page of hits fails the run, and only an answer that counts no story is a page without stories.
+
 No test touches the network: ``requests.get`` is faked. None reads or writes the real ``data/``: the project root is a ``tmp_path``.
 """
 
@@ -25,19 +27,24 @@ HIT = {"objectID": "42900001", "title": "One story", "url": "https://example.com
 
 
 class _Response:
-    """The parts of a ``requests`` response the ETL reads."""
+    """The parts of a ``requests`` response the ETL reads: the answer of the API, with the stories of one page and the number
+    of stories it counts in all."""
 
-    def __init__(self, hits: list[dict[str, Any]]) -> None:
+    def __init__(self, hits: list[dict[str, Any]], in_all: int | None = None, answer: dict[str, Any] | None = None) -> None:
         self.hits = hits
+        self.in_all = len(hits) if in_all is None else in_all  # what the API counts in all: the page holds all of them unless said
+        self.answer = answer  # an answer of another shape, given as it is
 
     def raise_for_status(self) -> None:
         return None
 
-    def json(self) -> dict[str, list[dict[str, Any]]]:
-        return {"hits": self.hits}
+    def json(self) -> dict[str, Any]:
+        if self.answer is not None:
+            return self.answer
+        return {"hits": self.hits, "nbHits": self.in_all}
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Exception) -> list[str]:
+def _serve(monkeypatch: pytest.MonkeyPatch, answer: _Response | Exception) -> list[str]:
     """Make ``requests.get`` answer with ``answer``; returns the addresses asked."""
     calls: list[str] = []
 
@@ -45,7 +52,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Excep
         calls.append(url)
         if isinstance(answer, Exception):
             raise answer
-        return _Response(answer)
+        return answer
 
     monkeypatch.setattr(etl.requests, "get", fake_get)
     return calls
@@ -82,7 +89,7 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch:
 
 def test_an_answer_without_hits_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     previous = _previous(tmp_path)
-    calls = _serve(monkeypatch, [])
+    calls = _serve(monkeypatch, _Response([]))
 
     with pytest.raises(RuntimeError, match="HN front page ETL read nothing"):
         etl.main()
@@ -93,7 +100,7 @@ def test_an_answer_without_hits_fails_the_run_and_keeps_the_previous_file(monkey
 
 
 def test_an_answer_with_one_hit_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    calls = _serve(monkeypatch, [HIT])
+    calls = _serve(monkeypatch, _Response([HIT]))
 
     etl.main()
 
@@ -126,7 +133,7 @@ def test_a_hit_that_cannot_be_read_fails_the_run_and_keeps_the_previous_file(mon
     The guard for the claim that this module swallows the failure of each story as its sibling does (T-381): there is nothing to swallow here.
     """
     previous = _previous(tmp_path)
-    calls = _serve(monkeypatch, [HIT, "not a hit"])
+    calls = _serve(monkeypatch, _Response([HIT, "not a hit"]))
 
     with pytest.raises(AttributeError):
         etl.main()
@@ -140,10 +147,78 @@ def test_every_hit_of_the_listing_is_saved(monkeypatch: pytest.MonkeyPatch, tmp_
     """No story of the answer is left out: each hit is one entry of the file, in the order of the answer."""
     second = {**HIT, "objectID": "42900002", "title": "Another story"}
     third = {**HIT, "objectID": "42900003", "title": "A third"}
-    calls = _serve(monkeypatch, [HIT, second, third])
+    calls = _serve(monkeypatch, _Response([HIT, second, third]))
 
     etl.main()
 
     assert calls == [etl.HN_ALGOLIA_URL]
     saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
     assert [entry["title"] for entry in saved] == ["One story", "Another story", "A third"]
+
+
+def test_a_page_cut_by_its_size_saves_what_it_got_and_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """The answer counts more stories than it hands (T-397). Until now only ``hits`` was read, and a page cut by its size passed for the whole front page.
+    The stories of the page are saved, and the log names both numbers."""
+    second = {**HIT, "objectID": "42900002", "title": "Another story"}
+    _serve(monkeypatch, _Response([HIT, second], in_all=3))
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        etl.main()
+
+    assert "The answer holds 2 of the 3 stories the API counts on the front page (page of 30)" in caplog.text
+    saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
+    assert [entry["title"] for entry in saved] == ["One story", "Another story"]
+
+
+def test_a_whole_page_is_saved_with_no_word_of_a_cut(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    second = {**HIT, "objectID": "42900002", "title": "Another story"}
+    _serve(monkeypatch, _Response([HIT, second]))
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        etl.main()
+
+    assert "stories the API counts" not in caplog.text
+    saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
+    assert [entry["title"] for entry in saved] == ["One story", "Another story"]
+
+
+def test_an_answer_that_counts_stories_and_holds_none_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """The API counts stories and hands none: not a page without stories. The run reads nothing, fails, and says both numbers."""
+    previous = _previous(tmp_path)
+    calls = _serve(monkeypatch, _Response([], in_all=2))
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match="HN front page ETL read nothing"):
+        etl.main()
+
+    assert len(calls) == 1  # the API answered: nothing to retry
+    assert "The answer holds 0 of the 2 stories the API counts on the front page (page of 30)" in caplog.text
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == [LATEST]
+
+
+@pytest.mark.parametrize("answer", [{"nbHits": 0}, {"hits": "not a list", "nbHits": 0}, []], ids=["no hits", "hits not a list", "a list"])
+def test_an_answer_with_no_page_of_hits_fails_the_run_with_its_cause_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: Any):
+    """Not the answer of this API (T-397): until now such an answer was read as a page without stories, and the run ended with "the ETL read nothing",
+    or on an attribute no list has. It is not that: the run fails on the shape, and the error says so."""
+    previous = _previous(tmp_path)
+    calls = _serve(monkeypatch, _Response([], answer=answer))
+
+    with pytest.raises(ValueError, match="holds no list of hits"):
+        etl.main()
+
+    assert len(calls) == 1  # nothing to try again
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == [LATEST]  # no dated copy of a failure
+
+
+@pytest.mark.parametrize("count", [None, "1"], ids=["no count", "count not a number"])
+def test_an_answer_that_names_no_count_saves_its_page_and_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, count: Any):
+    """The count is what tells a whole page from a cut one. An answer that names none still gives its stories: the run saves them,
+    and the log says that the page cannot be told whole."""
+    _serve(monkeypatch, _Response([], answer={"hits": [HIT]} if count is None else {"hits": [HIT], "nbHits": count}))
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        etl.main()
+
+    assert "The answer names no count of the stories of the front page" in caplog.text
+    assert [entry["title"] for entry in json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))] == ["One story"]
