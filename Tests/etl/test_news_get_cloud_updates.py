@@ -224,3 +224,34 @@ def test_an_entry_whose_feed_gives_no_date_is_saved_without_one(monkeypatch: pyt
         ("cloud_cncc_blog", ""),
         ("cloud_github_blog", "2026-12-05T10:00:00+00:00"),
     ]
+
+
+def _feed_dated(source: str, written: str) -> bytes:
+    """The one-entry feed of ``source`` whose entry carries the date ``written``, as a feed writes it."""
+    return _one_entry(source).replace(b"Sat, 05 Dec 2026 10:00:00 +0000", written.encode("ascii"))
+
+
+@pytest.mark.parametrize(
+    ("written", "stamp"),
+    [
+        ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00+00:00"),
+        ("Sat, 05 Dec 2026 10:00:00 UTC", "2026-12-05T10:00:00+00:00"),
+        ("Sat, 05 Dec 2026 10:00:00 UT", "2026-12-05T10:00:00+00:00"),
+        ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # the shape every fixture wrote until now
+        ("Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 XX"),  # a zone name no reader knows: the text as it was written
+    ],
+)
+def test_a_date_that_names_utc_is_saved_with_its_zone(monkeypatch: pytest.MonkeyPatch, root: Path, written: str, stamp: str) -> None:
+    """A date that names UTC (``GMT``, ``UTC``, ``UT``) is saved as the offset it is.
+
+    Until the change the parser read it through ``%Z``, which drops the zone (and does not know ``UT``, which stayed raw): the
+    stamp came out without one, 100 of the 120 stamps of the file in production (T-390). No entry moves for a reader that takes
+    a stamp without zone as UTC (the loader, the freshness watcher, the search service): UTC is what the feed named. Only the
+    text says the zone, in the file and in the answers of the API.
+    """
+    source, *others = etl.FEEDS
+    _answer(monkeypatch, **{source: _feed_dated(source, written)}, **{other: EMPTY_FEED for other in others})
+
+    etl.main()
+
+    assert [entry["published"] for entry in _saved(root)] == [stamp]

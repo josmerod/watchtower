@@ -17,6 +17,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 
@@ -44,11 +45,16 @@ def _parse_date(date_str: str) -> str:
     An entry without a date is not stamped with the time of the run, an instant at which nothing was published. It carries none:
     every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the
     search service; the public radar; the Tech Radar tab; the weekly digest), so the entry sorts and shows as before.
+
+    A date that names UTC (``GMT``, ``UTC``, ``UT``, ``Z``) is saved as the offset it is. Until T-390 it went through ``%Z``, which
+    drops the zone (and does not know ``UT``, which stayed raw): the stamp came out without one.
     """
     if not date_str:
         return ""
+    # The zone name as the offset it is ("Sat, 05 Dec 2026 10:00:00 GMT" becomes "... +00:00"): strptime reads that with %z, and with its zone
+    text = utc_name_as_offset(date_str)
     try:
-        return datetime.fromisoformat(date_str).isoformat()
+        return datetime.fromisoformat(text).isoformat()
     except ValueError:
         pass
     for fmt in [
@@ -57,7 +63,7 @@ def _parse_date(date_str: str) -> str:
         "%Y-%m-%dT%H:%M:%S%z",
     ]:
         try:
-            return datetime.strptime(date_str, fmt).isoformat()
+            return datetime.strptime(text, fmt).isoformat()
         except ValueError:
             continue
     return date_str
