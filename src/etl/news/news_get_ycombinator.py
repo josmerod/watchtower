@@ -14,7 +14,7 @@ Output:
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -108,7 +108,9 @@ def get_ycombinator_data(max_stories: int = 150) -> list[dict[str, Any]]:
                 if not url:
                     url = f"https://news.ycombinator.com/item?id={story_id}"
 
-                published_at = datetime.fromtimestamp(story_data.get("time", 0)).isoformat()
+                # The instant of the story in UTC, with its zone named: the freshness watcher reads "published_at" as UTC (T-390), and the
+                # API dates a story by a Unix time. Without the zone it was the hour of the clock of the machine.
+                published_at = datetime.fromtimestamp(story_data.get("time", 0), UTC).isoformat()
 
                 article = {
                     "title": title,

@@ -16,7 +16,7 @@ import csv
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -106,6 +106,7 @@ def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[
 
                 # Check if it's an Ask HN post
                 if title.startswith("ask hn:"):
+                    # "created_at" is the instant of the post in UTC, with its zone named: the freshness watcher reads it as UTC (T-390)
                     processed_post = {
                         "id": story_data.get("id"),
                         "title": html_to_text(story_data.get("title")),
@@ -115,10 +116,10 @@ def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[
                         "score": story_data.get("score", 0),
                         "comments_count": story_data.get("descendants", 0),
                         "time": story_data.get("time"),
-                        "created_at": (datetime.fromtimestamp(story_data.get("time", 0)).isoformat() if story_data.get("time") else None),
+                        "created_at": (datetime.fromtimestamp(story_data.get("time", 0), UTC).isoformat() if story_data.get("time") else None),
                         "type": story_data.get("type"),
                         "kids": story_data.get("kids", []),
-                        "fetched_at": datetime.now().isoformat(),
+                        "fetched_at": datetime.now(UTC).isoformat(),
                     }
 
                     posts.append(processed_post)
@@ -162,7 +163,8 @@ def process_ask_hn_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     processed_posts = []
     lost = 0
-    current_time = datetime.now()
+    # Both clocks of the age of a post are UTC: a date without a zone is read as UTC, as every reader takes it (T-390)
+    current_time = datetime.now(UTC)
 
     for post in posts:
         try:
@@ -170,7 +172,9 @@ def process_ask_hn_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
             created_at_str = post.get("created_at")
             if created_at_str:
                 created_at = datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))
-                hours_since_posted = (current_time.replace(tzinfo=created_at.tzinfo) - created_at).total_seconds() / 3600
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=UTC)
+                hours_since_posted = (current_time - created_at).total_seconds() / 3600
             else:
                 hours_since_posted = 0
 

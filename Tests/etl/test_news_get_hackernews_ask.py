@@ -10,13 +10,17 @@ at all could be saved. Until that change each loss was a WARNING and an empty re
 
 No test touches the network: the session is faked. No test reads or writes a real ``data/``: the project root is
 ``tmp_path``.
+
+The freshness watcher reads ``created_at`` as UTC (T-390): the stamp is the instant of the post in UTC, and the age of a
+post is counted on that clock, whatever the clock of the machine. The tests of that hand the module a ``datetime`` whose
+clock is Madrid's (``Tests.etl.clocks``), because the zone of the machine that runs the tests is not decided here.
 """
 
 from __future__ import annotations
 
 import json
 import socket
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +29,7 @@ import requests
 
 from src.etl.news import news_get_hackernews_ask as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 API = "https://hacker-news.firebaseio.com/v0"
 LIST_URL = f"{API}/askstories.json"
@@ -212,7 +217,7 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         "score": 10,
         "comments_count": 5,
         "time": STORY_TIME,
-        "created_at": datetime.fromtimestamp(STORY_TIME).isoformat(),
+        "created_at": datetime.fromtimestamp(STORY_TIME, UTC).isoformat(),  # the instant of the post, in UTC
         "type": "story",
         "kids": [8, 9],
         "engagement_score": 20,  # the score and two points per comment
@@ -229,6 +234,49 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     (dated_json,) = list(folder.glob("hackernews_ask_2*.json"))
     assert dated_json.read_bytes() == latest.read_bytes() and len(list(folder.glob("hackernews_ask_2*.csv"))) == 1
     assert (folder / "hackernews_ask_latest.csv").read_bytes() != PREVIOUS
+
+
+def test_the_creation_date_names_the_instant_of_the_post_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, no_waits: list[float]) -> None:
+    """The API dates a post by a Unix time. Until the change the module wrote the hour of its own clock, without a zone, and the
+    freshness watcher read that hour as UTC."""
+    created = datetime.fromtimestamp(STORY_TIME, UTC)
+    clock = madrid_clock(created + timedelta(days=2))
+    assert clock.fromtimestamp(STORY_TIME).isoformat() != created.isoformat()  # the clock of the test is not UTC's
+    monkeypatch.setattr(etl, "datetime", clock)
+    session = _api(monkeypatch, {LIST_URL: [7], f"{API}/item/7.json": STORY})
+
+    (post,) = etl.fetch_ask_hn_posts(session)
+
+    moment = datetime.fromisoformat(post["created_at"])
+    assert moment.tzinfo is not None and moment.utcoffset() == timedelta(0)  # the string names its zone, and it is UTC
+    assert moment == created  # and it means the instant of the post
+    assert datetime.fromisoformat(post["fetched_at"]) == created + timedelta(days=2)  # the time of the run is written in UTC too
+
+
+def _post(created_at: str) -> dict:
+    return {"id": 7, "title": "Ask HN: How do you test a feed?", "url": "https://news.ycombinator.com/item?id=7", "text": "", "author": "alice", "score": 10, "comments_count": 5, "time": STORY_TIME, "created_at": created_at, "type": "story", "kids": [8, 9]}
+
+
+def test_the_age_of_a_post_is_counted_on_one_clock_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The age of a post decides its freshness. Until the change the post was dated in the local hour and read as UTC against the
+    local hour of now: five hours and a half old came out as six and a half on a Madrid clock."""
+    created = datetime.fromtimestamp(STORY_TIME, UTC)
+    clock = madrid_clock(created + timedelta(hours=5.5))
+    assert clock.now().isoformat() != clock.now(UTC).isoformat()  # the clock of the test is not UTC's
+    monkeypatch.setattr(etl, "datetime", clock)
+
+    (post,) = etl.process_ask_hn_posts([_post(created.isoformat())])
+
+    assert post["hours_since_posted"] == 5.5 and post["freshness"] == "very_fresh"
+
+
+def test_a_creation_date_without_a_zone_is_read_as_utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A date without a zone is UTC everywhere (T-390): a post saved without one is not read in the hour of the machine."""
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime.fromtimestamp(STORY_TIME, UTC) + timedelta(hours=5)))
+
+    (post,) = etl.process_ask_hn_posts([_post(datetime.fromtimestamp(STORY_TIME, UTC).replace(tzinfo=None).isoformat())])
+
+    assert post["hours_since_posted"] == 5.0
 
 
 # What requests says for a story it could not get: the class, and a message that quotes the address of the story.

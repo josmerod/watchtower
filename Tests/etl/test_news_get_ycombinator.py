@@ -6,13 +6,17 @@ SUCCESS.
 
 No test touches the network: the session is faked. No test reads or writes a real ``data/``: the project root is
 ``tmp_path``.
+
+The freshness watcher reads ``published_at`` as UTC (T-390): the stamp is the instant of the story in UTC, whatever the
+clock of the machine. The tests of that hand the module a ``datetime`` whose clock is Madrid's
+(``Tests.etl.clocks``), because the zone of the machine that runs the tests is not decided here.
 """
 
 from __future__ import annotations
 
 import json
 import socket
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +26,7 @@ import tenacity
 
 from src.etl.news import news_get_ycombinator as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 API = "https://hacker-news.firebaseio.com/v0"
 LIST_URL = f"{API}/topstories.json"
@@ -151,7 +156,7 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         "title": "Show HN: A link",
         "url": "https://example.com/a",
         "source": "example.com",  # the domain of the link
-        "published_at": datetime.fromtimestamp(STORY_TIME).isoformat(),
+        "published_at": datetime.fromtimestamp(STORY_TIME, UTC).isoformat(),  # the instant of the story, in UTC
     }
     assert {key: value for key, value in article["metadata"].items() if key != "processed_at"} == {
         "api_source": "hackernews_api",
@@ -163,3 +168,19 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     }
     assert no_waits == [0.05]  # the pause after a story
     assert (folder / "hackernews.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+
+
+def test_the_publication_date_names_the_instant_of_the_story_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, no_waits: list[float]) -> None:
+    """The API dates a story by a Unix time. Until the change the module wrote the hour of its own clock, without a zone, and the
+    freshness watcher read that hour as UTC: a story an hour or two older than it is."""
+    published = datetime.fromtimestamp(STORY_TIME, UTC)
+    clock = madrid_clock(published + timedelta(hours=2))
+    assert clock.fromtimestamp(STORY_TIME).isoformat() != published.isoformat()  # the clock of the test is not UTC's
+    monkeypatch.setattr(etl, "datetime", clock)
+    _api(monkeypatch, {LIST_URL: [1], f"{API}/item/1.json": STORY})
+
+    (article,) = etl.get_ycombinator_data()
+
+    moment = datetime.fromisoformat(article["published_at"])
+    assert moment.tzinfo is not None and moment.utcoffset() == timedelta(0)  # the string names its zone, and it is UTC
+    assert moment == published  # and it means the instant of the story
