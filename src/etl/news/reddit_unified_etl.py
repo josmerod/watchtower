@@ -3,6 +3,8 @@
 Centralized ETL for fetching posts from multiple relevant subreddits.
 With the user's Reddit app (``REDDIT_CLIENT_ID`` and ``REDDIT_CLIENT_SECRET``, T-260) every group is read
 through the JSON API first and through its RSS feed when the API refuses; without the app, through RSS only.
+A run where no feed gave a post ends with an error and saves nothing; one that
+read some feeds saves theirs.
 """
 
 import json
@@ -256,8 +258,8 @@ def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
 
     A run stops early when ``EMPTY_FEEDS_BEFORE_STOPPING`` groups in a row give
     nothing, whichever path was tried: the rest would only wait on Reddit for
-    the same answer. The caller keeps the previous files either way (see
-    ``save_reddit_data``).
+    the same answer. A run that read nothing ends with an error there, and the
+    previous files stay (see ``save_reddit_data``).
     """
     all_posts = {}
     state = load_state()
@@ -321,7 +323,13 @@ def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
 
 
 def save_reddit_data(all_posts: dict[str, list[dict[str, Any]]]) -> None:
-    """Save Reddit data to organized JSON files."""
+    """Save Reddit data to organized JSON files.
+
+    Raises:
+        RuntimeError: no feed gave a post: nothing is saved, and the previous files stay.
+    """
+    if not any(all_posts.values()):
+        raise RuntimeError(f"Reddit unified ETL read nothing: none of the {len(SUBREDDITS_CONFIG)} feeds gave a post ({len(all_posts)} tried); nothing was saved and the previous file is kept")
     project_root = get_project_root()
     output_dir = os.path.join(project_root, "data/reddit_unified")
     ensure_directories(["data/reddit_unified"])
@@ -389,6 +397,7 @@ def main():
         save_reddit_data(all_posts)
     except Exception:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         logger.exception("Fatal error in Reddit Unified ETL")
+        raise
 
     logger.info("Unified Reddit ETL process completed")
 
