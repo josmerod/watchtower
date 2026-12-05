@@ -161,7 +161,7 @@ ETL_SCRIPTS = [
     "src/etl/skills_mcp/artifacta_etl.py",  # artifacta.io MCP leaderboard: Top 100 (JSON)
     # Benchmarks
     "src/etl/benchmarks/bridgebench_etl.py",
-    "src/etl/benchmarks/livebench_etl.py",  # LiveBench leaderboard via browserless (T-069)
+    "src/etl/benchmarks/livebench_etl.py",  # LiveBench leaderboard with the image's Chromium (T-069, T-363)
     "src/etl/benchmarks/model_leaderboard_etl.py",  # OpenRouter x models.dev x LMArena: text and image leaderboards, keyless (T-038)
     "src/etl/benchmarks/openrouter_models_etl.py",  # OpenRouter new-models feed, keyless (T-071)
     "src/etl/rss_feeds/rss_feed_etl.py",

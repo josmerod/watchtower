@@ -1,11 +1,18 @@
-"""Security intelligence ETL — CISA KEV + BleepingComputer + The Hacker News.
+"""Security intelligence ETL — CISA KEV + The Hacker News + SecurityWeek + Krebs on Security.
 
-Three keyless sources merged into one feed (T-050):
+Four keyless sources merged into one feed (T-050), KEV first:
 - CISA Known Exploited Vulnerabilities catalog (official JSON) — the CVEs
   actively exploited in the wild, newest first. Directly relevant to a homelab
   with exposed services.
-- BleepingComputer RSS — security news + breach/malware reporting.
 - The Hacker News RSS — offensive/defensive security research news.
+- SecurityWeek RSS — security news and threat research.
+- Krebs on Security RSS — security and crime reporting.
+(BleepingComputer was evaluated and skipped: Cloudflare challenge, 403.)
+
+A listing that fails is logged and skipped, and the others are still saved. A
+run where nothing at all could be read ends with an error and saves nothing.
+When the KEV listing is the one that failed, the stack-CVE alert rules are
+left as they are until a run reads it again: not read is not "none matches".
 
 Since T-081 the KEV records are also crossed against the self-hosted stack
 (:mod:`src.etl.security.stack_cves`) and the matches mirrored as HIGH alert
