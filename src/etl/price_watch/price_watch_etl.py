@@ -25,13 +25,20 @@ A rule is the user's alert, and resolving one by accident is worse than keeping 
 * a platform of the list no adapter reads (a typo) is an error: its reading is not made, the other platforms of the
   product are read as usual, and the run exits 1;
 * a product the run could not judge on every platform — an unknown one, a reading refused with no previous row,
-  nothing due and no previous row — keeps its alert when it has one and no row under the target: the alert sync is
-  skipped for the run, the store stays as it was, the line says so and the run exits 1. The next run that reads
-  every platform of the list syncs again.
+  nothing due and no previous row — keeps its alert when it has one and no row under the target: its rule is left as it is
+  for the run, neither written over nor resolved (``sync_price_rules(retain=...)``), while the alerts of the other
+  products are synced (T-386 (5)); the line says so and the run exits 1. The next run that reads every platform of
+  the product syncs it again.
 
 A sync of the alerts that raises fails the run too, and so does a store that cannot be read or written (T-386): ``rules_store`` raises
-for it, nothing is written over it, and nothing counts as created before it is on the disk. What was read stays written, and the alerts
-are tried again on the next reading.
+for it, nothing is written over it, and nothing counts as created before it is on the disk. What was read stays written, and the
+alerts are tried again on the next run: they are synced on every run, from the rows the snapshot carries, whether or not something
+was due.
+
+A previous snapshot that cannot be read — not JSON, or unreadable — does not stop the run (T-386 (5)): it is a file the run writes
+again. The run goes on without the rows it held, so the platforms not read this run have no row until their next reading, and a
+product under its target on a platform read this run gets its alert from that platform alone meanwhile. The alerts that could be
+resolved by accident are kept, as above. The log keeps the type of the error, the summary says it, and the run exits 1.
 
 Run it through ``.agents/skills/etl-pipeline/scripts/run_etl_temp_root.py``; it never writes the list.
 """
@@ -98,10 +105,11 @@ class CycleResult:
     refused: list[str] = field(default_factory=list)  # "<product id>/<platform>" of every refused reading
     skipped: list[str] = field(default_factory=list)  # the readings not asked: their platform had answered 403 or 429 earlier in the run
     unknown: list[str] = field(default_factory=list)  # "<product id>/<platform>" of every platform of the list no adapter reads
-    held: list[str] = field(default_factory=list)  # the products whose alert this run did not sync, so that it is kept
-    alerts_failed: bool = False  # whether the alert sync raised: what was read stays written, and the sync waits for the next reading
+    held: list[str] = field(default_factory=list)  # the products whose rule this run left as it was (``retain``), so that the alert is kept
+    alerts_failed: bool = False  # whether the alert sync raised: what was read stays written, and the sync is tried again on the next run
+    previous_unreadable: bool = False  # whether the previous snapshot could not be read: the run went on without the rows it held
     written: bool = False  # whether the snapshot was written
-    failed: bool = False  # whether a reading was refused or not asked, a platform is unknown, an alert was kept, or the alerts were not synced
+    failed: bool = False  # whether a reading was refused or not asked, a platform is unknown, an alert was kept, the previous snapshot could not be read, or the alerts were not synced
     alert_counts: dict[str, int] = field(default_factory=dict)
 
 
@@ -111,7 +119,11 @@ def history_file(data_dir: Path, product_id: str) -> Path:
 
 
 def previous_rows(data_dir: Path) -> dict[tuple[str, str], dict[str, Any]]:
-    """The rows of the last snapshot, by product and platform."""
+    """The rows of the last snapshot, by product and platform; none when there is no snapshot yet.
+
+    Raises:
+        ValueError: The snapshot exists and is not JSON or cannot be read. The caller goes on without it and says so.
+    """
     snapshot = common.read_json(data_dir / common.SNAPSHOT_FILE_NAME)
     rows = snapshot.get("rows") if isinstance(snapshot, dict) else None
     return {(str(row.get("product_id")), str(row.get("platform"))): row for row in rows or [] if isinstance(row, dict)}
@@ -175,7 +187,10 @@ def _count(count: int, noun: str) -> str:
 
 def alerts_at_risk(not_judged: dict[str, list[str]], rows: list[dict[str, Any]], rules_file: Path) -> list[tuple[str, list[str]]]:
     """The products whose alert the sync would resolve while a platform of theirs has no row this run: they have a rule, and no row
-    under the target. Resolving one by accident is worse than keeping it a day longer, so the caller syncs nothing and says so.
+    under the target. Resolving one by accident is worse than keeping it a day longer, so the caller leaves the rule alone and says so.
+
+    Raises:
+        rules_store.RulesStoreError: The store cannot be read.
 
     Args:
         not_judged: Per product of the list, its platforms without a row this run: an unknown one, a reading refused or not asked with
@@ -222,7 +237,14 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
     adapters = ADAPTERS if adapters is None else adapters
     result = CycleResult()
     checks = state.read_state(data_dir / common.STATE_FILE_NAME)
-    carried = previous_rows(data_dir)
+    try:
+        carried = previous_rows(data_dir)
+    except ValueError as exc:  # not JSON, or cannot be read
+        # A file this run writes again when it reads something: the run goes on without the rows it held, and says so. The alerts are
+        # safe: a product with an alert and no row under the target this run is kept, not resolved (alerts_at_risk).
+        logger.error(f"Price watch ETL: the previous snapshot cannot be read ({type(exc.__cause__ or exc).__name__}); the run goes on without the rows it held")  # the type alone: no message, no path
+        carried = {}
+        result.previous_unreadable = result.failed = True
     refusing: set[str] = set()  # the platforms that answered 403 or 429 in this run
     rowed: set[tuple[str, str]] = set()  # the product and platform pairs with a row this run
     not_judged: dict[str, list[str]] = {}  # per product of the list, its platforms without a row this run
@@ -277,43 +299,50 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
         if unread:
             not_judged[product.id] = unread
 
-    result.failed = bool(result.refused or result.skipped or result.unknown)
+    result.failed = result.previous_unreadable or bool(result.refused or result.skipped or result.unknown)
     if result.answered:
         common.write_json(data_dir / common.SNAPSHOT_FILE_NAME, {"generated_at": common.utc_now_iso(now), "products": len(products), "rows": result.rows})
         result.written = True
     if result.asked:
         state.write_state(data_dir / common.STATE_FILE_NAME, checks)
-    if result.written and rules_file is not None:
+    if rules_file is not None:  # on every run, from the rows the snapshot carries: one with nothing due retries a sync that failed (T-386 (5))
         try:
             _sync_alerts(result, not_judged, rules_file)
-        except rules_store.RulesStoreError as exc:  # the store cannot be read or written: nothing is written over it, and the alerts wait for the next reading
+        except rules_store.RulesStoreError as exc:  # the store cannot be read or written: nothing is written over it, and the alerts wait for the next run
             logger.error(f"Price watch ETL: the alerts were not synced ({type(exc).__name__})")
             result.alerts_failed = result.failed = True
     return result
 
 
 def _sync_alerts(result: CycleResult, not_judged: dict[str, list[str]], rules_file: Path) -> None:
-    """Sync the alerts of ``result.rows``, unless one would resolve by accident.
+    """Sync the alerts of ``result.rows``, leaving alone the rule of a product the run could not judge on every platform.
 
     Raises:
         rules_store.RulesStoreError: The store cannot be read, or the write did not reach the disk. The store keeps what it had.
     """
     at_risk = alerts_at_risk(not_judged, result.rows, rules_file)
-    if not at_risk:
-        result.alert_counts = rules_store.sync_price_rules(result.rows, rules_file=rules_file)
-        return
-    # The sync resolves the rule of a product with no row under the target, and a platform without a row says nothing about the
-    # price: the alert is kept and the sync waits for a run that reads every platform of the list.
     result.held = [product_id for product_id, _ in at_risk]
-    who = f"{_count(len(at_risk), 'product')} of the list {'has' if len(at_risk) == 1 else 'have'} an alert"
-    why = _unreads(at_risk, result.unknown)
-    logger.error(f"Price watch ETL: the alerts were not synced: {who} and a platform without a reading this run ({why}); the store stays as it was")
-    result.failed = True
+    # The sync resolves the rule of a product with no row under the target, and a platform without a row says nothing about the
+    # price: that rule is left as it is, neither written over nor resolved, and the alerts of the other products are synced.
+    result.alert_counts = rules_store.sync_price_rules(result.rows, rules_file=rules_file, retain=result.held)
+    if result.held:
+        result.failed = True
+        _say_kept(at_risk, result.unknown)
+
+
+def _say_kept(at_risk: list[tuple[str, list[str]]], unknown: list[str]) -> None:
+    """Say which alerts were kept for the run and why: each product, and its platform without a reading this run."""
+    one = len(at_risk) == 1
+    alert = f"the {'alert' if one else 'alerts'} of {_count(len(at_risk), 'product')} of the list {'was' if one else 'were'} not synced"
+    kept = "it is kept as it was until a run reads every platform of the product" if one else "they are kept as they were until a run reads every platform of each"
+    logger.error(f"Price watch ETL: {alert}: {'it has' if one else 'they have'} a platform without a reading this run ({_unreads(at_risk, unknown)}); {kept}")
 
 
 def _failure_parts(result: CycleResult) -> list[str]:
     """The summary of a failed run, without its prefix: what happened, each part only when it happened, then what was kept."""
     parts = []
+    if result.previous_unreadable:
+        parts.append("the previous snapshot could not be read")
     if result.refused:
         parts.append(f"{len(result.refused)} of {result.asked} readings refused ({', '.join(result.refused)})")
     if result.skipped:
@@ -321,18 +350,24 @@ def _failure_parts(result: CycleResult) -> list[str]:
     if result.unknown:
         parts.append(f"{_count(len(result.unknown), 'platform')} of the list {'is' if len(result.unknown) == 1 else 'are'} unknown ({', '.join(result.unknown)})")
     if result.held:
-        parts.append(f"the alerts of {_count(len(result.held), 'product')} were not synced ({', '.join(result.held)})")
+        one = len(result.held) == 1
+        parts.append(f"the {'alert' if one else 'alerts'} of {_count(len(result.held), 'product')} {'was' if one else 'were'} kept, not synced ({', '.join(result.held)})")
     if result.alerts_failed:
-        parts.append("the alerts were not synced; they are tried again on the next reading")
-    if result.refused or result.skipped or result.unknown or result.held:
-        parts.append("the snapshot keeps the rows of the others" if result.written else "nothing was written")
+        parts.append("the other alerts were not synced either; they are all tried again on the next run" if result.held else "the alerts were not synced; they are tried again on the next run")
+    if result.written:
+        if result.previous_unreadable:
+            parts.append("the new snapshot holds only the rows read this run")
+        elif result.refused or result.skipped or result.unknown or result.held:
+            parts.append("the snapshot keeps the rows of the others")
+        else:
+            parts.append("the prices were read and written")
     else:
-        parts.append("the prices were read and written")
+        parts.append("nothing was written, and the snapshot stays as it is" if result.previous_unreadable else "nothing was written")
     return parts
 
 
 def main() -> int:
-    """Run the cycle against the project root; 0 when it ran or skipped, 1 when the list cannot be read, a platform refused or is unknown, an alert was kept, or the alerts were not synced."""
+    """Run the cycle against the project root; 0 when it ran or skipped, 1 when the list cannot be read, a platform refused or is unknown, an alert was kept, the previous snapshot could not be read, or the alerts were not synced."""
     path = common.products_path()
     if not path.exists():
         logger.info(f"Price watch ETL skipped: no products list at {PRODUCTS_FILE}")

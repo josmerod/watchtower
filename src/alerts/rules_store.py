@@ -54,7 +54,7 @@ import copy
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, TypeVar
@@ -701,7 +701,7 @@ def build_price_rule(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     }
 
 
-def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None) -> dict[str, int]:
+def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None, retain: Iterable[str] = ()) -> dict[str, int]:
     """Sync the price watch's snapshot onto the shared alert-rule store.
 
     Every product with a price at or under its target gets its rule upserted
@@ -711,27 +711,33 @@ def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None)
     untouched — cleanup only touches the ``price_`` namespace, and in it only
     the rules this sync made: a rule made by hand stays as it is, even under
     the id of a rule the sync wanted (it counts as ``unchanged``).
+    A product in ``retain`` is left alone whatever ``rows`` say: its rule is
+    neither written over nor resolved.
     One transaction: the store is written once, under its lock, and the counts
     are of what is on the disk when it answers.
 
     Args:
         rows: The snapshot's ``rows`` (``data/price_watch/price_watch_latest.json``).
         rules_file: Alert-rule store to write (defaults to ``data/alerts/rules.json``).
+        retain: Ids of the products whose rule stays as it is. The price watch names there a product with
+            an alert that it could not judge on every platform this run (T-386 (5)): absent from ``rows``,
+            the sync would take it for a product that left the list and resolve its alert.
 
     Returns:
-        Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``.
+        Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``. A retained rule is in none of them.
 
     Raises:
         RulesStoreError: The store cannot be read or written, or another producer held its lock for the whole
             wait. Nothing counts, and nothing of the store changed by halves.
     """
+    kept_products = {str(product_id) for product_id in retain}
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if isinstance(row, dict) and row.get("product_id"):
             grouped.setdefault(str(row["product_id"]), []).append(row)
 
-    wanted = [rule for rule in (build_price_rule(product_rows) for product_rows in grouped.values()) if rule is not None]
-    keep = {str(rule["id"]) for rule in wanted}
+    wanted = [rule for rule in (build_price_rule(product_rows) for product_id, product_rows in grouped.items() if product_id not in kept_products) if rule is not None]
+    keep = {str(rule["id"]) for rule in wanted} | {price_rule_id(product_id) for product_id in kept_products}
 
     def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
         counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}

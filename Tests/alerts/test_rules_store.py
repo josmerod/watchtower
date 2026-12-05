@@ -791,6 +791,31 @@ class TestSyncPriceRules:
         sync_price_rules([], rules_file=f)
         assert sorted(r["id"] for r in load_rules(f)) == ["data_freshness_t", "manual"]
 
+    def test_a_retained_product_keeps_its_rule_as_it_is_whatever_the_rows_say(self, tmp_path: Path):
+        """T-386 (5): the price watch names in ``retain`` a product it could not judge on every platform this run."""
+        from src.alerts.rules_store import pause_rule, sync_price_rules
+
+        f = tmp_path / "rules.json"
+        keyboard = _price_row("amazon", 29.99)
+        mouse = _price_row("shopmania", 35.0, product_id="m705", target=40.0, name="Logitech M705")
+        sync_price_rules([keyboard, mouse], rules_file=f)
+        pause_rule("price_m705", rules_file=f)
+        before = {rule["id"]: rule for rule in load_rules(f)}
+
+        # Absent from the rows (it would resolve), then back with another price (it would be rewritten): neither happens; the keyboard's rule is unchanged
+        assert sync_price_rules([keyboard], rules_file=f, retain={"m705"}) == {"created": 0, "updated": 0, "unchanged": 1, "resolved": 0}
+        assert sync_price_rules([keyboard, {**mouse, "price": 30.0}], rules_file=f, retain={"m705"}) == {"created": 0, "updated": 0, "unchanged": 1, "resolved": 0}
+        assert load_rules(f) == list(before.values())
+
+        # The keyboard's price moves: its rule is synced as usual, and the retained rule stays as it was, pause included
+        counts = sync_price_rules([{**keyboard, "price": 24.99}, {**mouse, "price": 28.0}], rules_file=f, retain={"m705"})
+
+        assert counts == {"created": 0, "updated": 1, "unchanged": 0, "resolved": 0}
+        assert next(rule for rule in load_rules(f) if rule["id"] == "price_m705") == before["price_m705"]
+        # A retained id that has no rule retains nothing: everything is synced as usual
+        assert sync_price_rules([{**keyboard, "price": 24.99}], rules_file=f, retain={"a-product-without-a-rule", "m705"}) == {"created": 0, "updated": 0, "unchanged": 1, "resolved": 0}
+        assert "price_m705" in {rule["id"] for rule in load_rules(f)}  # still there, though it is absent from the rows
+
 
 class TestPausedRules:
     """A managed rule the user paused stays paused through the producer's updates (T-291)."""
