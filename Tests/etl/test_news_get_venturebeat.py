@@ -4,6 +4,10 @@ The six category feeds are combined into one output, so a failed request of ONE 
 are saved. Until now a run in which every feed failed, or gave no entry, saved nothing and exited 0: the cycle said
 ``SUCCESS``, and nothing said the source was dead until its file was a day old.
 
+A second defect, found by the agents of that PR: the test that sends a date to the ISO branch was ``"T" in published_raw``,
+true for ``Tue`` and ``Thu`` too. An RSS date of those two days took that branch, failed there and stayed raw, with a warning
+per entry, while its siblings got an ISO date.
+
 No test reaches the network: the scraper ``cloudscraper.create_scraper()`` hands back is replaced. No test reads or
 writes a real ``data/``: the project root is ``tmp_path``.
 """
@@ -162,3 +166,52 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeyp
     assert scraper.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
     assert "Could not fetch or parse feed from venturebeat_security: network down" in caplog.text
     assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "venturebeat_security"]
+
+
+TUESDAY, WEDNESDAY, THURSDAY = "Tue, 02 Dec 2026 10:00:00 +0000", "Wed, 02 Dec 2026 10:00:00 +0000", "Thu, 03 Dec 2026 10:00:00 +0000"
+
+
+def _dated_feed(*items: tuple[str, str]) -> bytes:
+    """The main feed holding one entry per ``(title, pubDate)`` given."""
+    entries = "".join(
+        f"""  <item>
+    <title>{title}</title>
+    <link>https://venturebeat.com/main/{title}</link>
+    <guid isPermaLink="false">https://venturebeat.com/main/{title}</guid>
+    <pubDate>{pubdate}</pubDate>
+  </item>
+"""
+        for title, pubdate in items
+    )
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+  <title>VentureBeat main</title>
+{entries}</channel>
+</rss>
+""".encode()
+
+
+def test_an_entry_dated_on_a_tuesday_or_a_thursday_gets_the_published_of_its_wednesday_sibling(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The test that sends a date to the ISO branch was ``"T" in published_raw``, true for ``Tue`` and ``Thu`` too: an RSS date of those two days failed there and stayed raw, with a warning per entry."""
+    main = etl.RSS_FEEDS["venturebeat_main"]
+    _serve(monkeypatch, **{main: _dated_feed(("tuesday", TUESDAY), ("wednesday", WEDNESDAY), ("thursday", THURSDAY), ("wednesday-3", "Wed, 03 Dec 2026 10:00:00 +0000"))})
+    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+
+    etl.main()
+
+    published = {item["title"]: item["published"] for item in _saved(root) if item["source"] == "venturebeat_main"}
+    assert published["tuesday"] == published["wednesday"] == "2026-12-02T10:00:00+00:00"
+    assert published["thursday"] == published["wednesday-3"] == "2026-12-03T10:00:00+00:00"
+    assert "Could not parse publication date" not in caplog.text  # nothing stays raw, so no entry is warned about
+
+
+@pytest.mark.parametrize("pubdate", ["2026-12-02T10:00:00+00:00", "2026-12-02T10:00:00-05:00"])
+def test_an_iso_dated_entry_keeps_its_value(root: Path, monkeypatch: pytest.MonkeyPatch, pubdate: str) -> None:
+    """A date the feed gives in ISO 8601 with an offset keeps its value, by either half of the test that sends it to the ISO branch."""
+    _serve(monkeypatch, **{etl.RSS_FEEDS["venturebeat_main"]: _dated_feed(("iso", pubdate))})
+
+    etl.main()
+
+    (entry,) = [item for item in _saved(root) if item["source"] == "venturebeat_main"]
+    assert entry["published"] == pubdate
