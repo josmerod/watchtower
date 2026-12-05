@@ -25,6 +25,11 @@ FEEDS: dict[str, str] = {
     "aws_whats_new": "https://aws.amazon.com/about-aws/whats-new/recent/feed/",
     # google_cloud_blog removed: blog is JS-rendered and the RSS path serves
     # HTML (probe negative, T-082) — the slot stayed dead for weeks.
+    # "cncc_blog" is a typo (the feed is the CNCF blog) and it stays: the key is the ``source`` of every entry the
+    # feed gives (``cloud_cncc_blog``), and readers take that value as it is. The News tab shows it in the Source
+    # column of its table and of its global search, and that search matches the term against it; the CSV export of
+    # the tab writes it; the search service (src/services/content_search.py) indexes it, ranks a term found in it
+    # and returns it. A rename would change what they show and what a search for "cncc" finds (T-381).
     "cncc_blog": "https://www.cncf.io/feed/",
     "github_blog": "https://github.blog/feed/",
 }

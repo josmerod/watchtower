@@ -147,3 +147,18 @@ def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pyt
     assert {entry["published"] for entry in saved} == {"2026-12-05T10:00:00+00:00"} and all(entry["categories"] == ["Compute"] for entry in saved)
     dated = list((root / "data" / "cloud_updates").glob("cloud_updates_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
+
+
+def test_the_cncf_feed_keeps_its_key_with_the_typo_because_readers_use_its_value(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The key of the CNCF feed carries a typo (``cncc``) and reaches the file as the ``source`` of each of its entries. It stays.
+
+    Readers take that value as it is: the News tab shows it in the Source column of its table and of its global search, and that search
+    matches the term against it; the CSV export of the tab writes it; the search service (``src/services/content_search.py``) indexes
+    it, ranks a term found in it and returns it. A rename would change what they show and what a search for "cncc" finds (T-381).
+    """
+    assert "cncc_blog" in etl.FEEDS and etl.FEEDS["cncc_blog"] == "https://www.cncf.io/feed/"
+    _answer(monkeypatch, cncc_blog=_one_entry("cncc_blog"), aws_whats_new=EMPTY_FEED, github_blog=EMPTY_FEED)
+
+    etl.main()
+
+    assert [entry["source"] for entry in _saved(root)] == ["cloud_cncc_blog"]  # the key, as the readers know it
