@@ -319,6 +319,9 @@ class ClassCentralScraper:
         """Run the scraper asynchronously."""
         logger.info("Starting Class Central Coursera course scraper")
         courses = await self.scrape_courses()
+        if not courses:
+            # No course was read from any page: the run fails here, and the catalog keeps what it had
+            raise RuntimeError("Class Central Coursera courses ETL read nothing: no course was read from the provider catalog; nothing was saved and the previous file is kept")
         self.save_courses(courses)
         logger.info("Class Central Coursera course scraping completed")
 
@@ -340,6 +343,7 @@ async def main_async(max_pages: int | None = None) -> None:
             f"Error during Class Central Coursera course scraping: {e!s}",
             exc_info=True,
         )
+        raise  # the script exits 1: what failed here, a run that read nothing included, is no success
 
 
 def main(max_pages: int | None = None) -> None:
