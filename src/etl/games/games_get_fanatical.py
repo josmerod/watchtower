@@ -57,7 +57,7 @@ def products_url() -> str:
 
 
 def fetch_products(api_key: str) -> list[dict[str, Any]]:
-    """Ask the API once for the products on trend as deals; SourceError when it refused or did not answer.
+    """Ask the API once for the products on trend as deals; SourceError when it refused, did not answer, or answered no product.
 
     The key travels in the query string, as the API documents. No message here repeats the address of a failed
     request or the exception it raised: both would carry the key into the logs.
@@ -76,7 +76,12 @@ def fetch_products(api_key: str) -> list[dict[str, Any]]:
         raise SourceError(f"{products_url()}: the answer is not JSON") from None
     if not isinstance(payload, list):
         raise SourceError(f"{products_url()}: the answer is not a list of products ({type(payload).__name__})")
-    return [product for product in payload if isinstance(product, dict)]
+    products = [product for product in payload if isinstance(product, dict)]
+    if payload and not products:
+        # The list holds entries and not one is a product: nothing was read (an empty list is an answer). ``[]``
+        # used to end the run with exit 0, the way a storefront with nothing on trend does
+        raise SourceError(f"{products_url()}: the list holds {len(payload)} entries and none is an object")
+    return products
 
 
 def platform_of(product: dict[str, Any]) -> str:

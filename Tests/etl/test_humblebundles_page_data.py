@@ -11,6 +11,7 @@ says so. No test launches a browser there: ``async_playwright()`` answers fakes.
 import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,7 @@ class _FakePage:
         self._content = content
         self._scripts = scripts or []
         self.goto_calls = 0
+        self.screenshots: list[str | None] = []  # the path of every screenshot asked
 
     async def goto(self, url, timeout=None):
         self.goto_calls += 1
@@ -69,7 +71,7 @@ class _FakePage:
         return self._content
 
     async def screenshot(self, path=None):
-        pass
+        self.screenshots.append(path)
 
     async def evaluate(self, script):
         return self._scripts.pop(0) if self._scripts else []
@@ -87,6 +89,15 @@ def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 @pytest.fixture
 def scraper(root: Path) -> etl.HumbleBundleScraper:
     return etl.HumbleBundleScraper()
+
+
+@pytest.fixture
+def fresh_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Like ``root``, but data/games/debug is never made beforehand: it appears only if the scraper asks for it."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl, "ensure_directories", lambda dirs: [(tmp_path / name).mkdir(parents=True, exist_ok=True) for name in dirs])
+    (tmp_path / "data" / "games").mkdir(parents=True)
+    return tmp_path
 
 
 def test_each_embedded_bundle_becomes_a_record_with_what_the_page_states() -> None:
@@ -202,11 +213,15 @@ PREVIOUS_CSV = b"title,link,end_date,price,games,type\nyesterday,https://www.hum
 
 
 class _FakeSite(_FakePage):
-    """What the site answers address by address: its content, or an error, which the navigation raises."""
+    """What the site answers address by address: its content, or an error, which the navigation raises.
+
+    ``scripts`` holds, per address, what the page's scripts hold: each ``evaluate`` of a page takes the first entry of its own list.
+    """
 
     def __init__(self, answers: dict[str, str | Exception]) -> None:
         super().__init__("")
-        self.answers, self.visited = answers, []
+        self.answers, self.visited, self.scripts = answers, [], {}
+        self._scripts = []  # the scripts of the page that was opened last
 
     async def goto(self, url, timeout=None):
         self.visited.append(url)
@@ -214,6 +229,7 @@ class _FakeSite(_FakePage):
         if isinstance(answer, Exception):
             raise answer
         self._content = answer
+        self._scripts = self.scripts.get(url, [])
 
 
 class _FakeContext:
@@ -309,9 +325,9 @@ def test_a_run_that_reads_bundles_saves_them_as_before(monkeypatch: pytest.Monke
     [
         (dict.fromkeys(LISTINGS, TIMEOUT), None, [HOME, *LISTINGS]),
         ({}, LAUNCH_ERROR, []),
-        ({HOME: TIMEOUT}, None, [HOME]),  # a failed cookie visit ends the crawl before any listing, as it always did
+        ({HOME: TIMEOUT}, None, [HOME, *LISTINGS]),  # the cookie visit failed and every listing failed after it: nothing was read
     ],
-    ids=["every listing times out", "the browser cannot launch", "the home page times out"],
+    ids=["every listing times out", "the browser cannot launch", "the home page times out, then every listing"],
 )
 def test_a_run_that_fails_everywhere_ends_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, answers: dict, launch_error: Exception | None, visits: list[str]) -> None:
     """A failed request of every listing ends the run: no record takes the place of the last good bundles."""
@@ -373,3 +389,94 @@ def test_the_sync_entry_raises_too_instead_of_returning_a_placeholder(monkeypatc
 
     with pytest.raises(RuntimeError, match="read nothing"):
         etl.get_humblebundle_data()
+
+
+# --- T-377: the start of the run is logged once, the cookie visit is one read among the others, debug files are for a failed read ---
+
+# Until now the script logged "Starting Humble Bundle ETL process" twice per run; a failed visit of the home page (which only
+# establishes cookies) ended the crawl before any listing; and every run, healthy or not, wrote nine files under
+# data/games/debug (four pages as text, four screenshots, one dump of the "all" page's script data).
+
+DEBUG = "data/games/debug"
+
+
+def _debug_files(root: Path) -> list[str]:
+    """The names under data/games/debug, sorted: an empty list when the folder was never made."""
+    debug = root / DEBUG
+    return sorted(path.name for path in debug.iterdir()) if debug.exists() else []
+
+
+def _screenshot(root: Path, kind: str) -> str:
+    """The path the scraper asks for the screenshot of a listing, built as the scraper builds it."""
+    return os.path.join(str(root), DEBUG, f"humble_{kind}_page.png")
+
+
+def test_the_start_of_the_run_is_logged_once(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The script's entry point logged the start of the run twice: once per run now."""
+    caplog.set_level(logging.INFO, logger="HumbleBundleETL")
+    _site(monkeypatch, {LISTINGS[0]: _page(_line(_bundle("survival-fittest", ["Palworld"])))})
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+
+    etl.main()
+
+    starts = [record.getMessage() for record in caplog.records if record.getMessage() == "Starting Humble Bundle ETL process"]
+    assert starts == ["Starting Humble Bundle ETL process"]
+
+
+def test_a_failed_cookie_visit_costs_no_listing(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The visit that establishes cookies was the run's single point of failure: it is logged and the listings are read without them."""
+    caplog.set_level(logging.ERROR, logger="HumbleBundleETL")
+    _previous_run(root)
+    site = _site(monkeypatch, {HOME: TIMEOUT, LISTINGS[0]: _page(_line(_bundle("survival-fittest", ["Palworld"])))})
+
+    run_coroutine(etl.main_async())  # ends normally: exit 0, one listing gave its bundles
+
+    assert [record["title"] for record in json.loads((root / SAVED).read_text(encoding="utf-8"))] == ["Survival Fittest"]
+    assert site.visited == [HOME, *LISTINGS]
+    assert f"Could not open the home page to establish cookies ({type(TIMEOUT).__name__}); reading the listings without them" in [record.getMessage() for record in caplog.records if record.name == "HumbleBundleETL"]
+
+
+def test_a_run_that_reads_every_listing_leaves_no_debug_file_behind(monkeypatch: pytest.MonkeyPatch, fresh_root: Path) -> None:
+    """Debug files are for a listing that could not be read: a healthy run writes none, not even the folder.
+
+    The "all" page is the case of every healthy run: it embeds a bundle that an earlier listing gave, so the run looks at its markup and its script data too, and finds nothing new.
+    """
+    games, books, software = (_bundle("survival-fittest", ["Palworld"]), _bundle("learn-rust", ["The Rust Programming Language"], category="books"), _bundle("a-tool", ["A tool"], category="software"))
+    site = _site(monkeypatch, {LISTINGS[0]: _page(_line(games)), LISTINGS[1]: _page(_line(books)), LISTINGS[2]: _page(_line(software)), LISTINGS[3]: _page(_line(games))})
+    site.scripts[LISTINGS[3]] = [[{"source": "products", "data": []}]]  # the "all" page's script data: something to look at, no bundle
+
+    run_coroutine(etl.main_async())
+
+    assert site.visited == [HOME, *LISTINGS]
+    assert site.screenshots == []  # nothing was wrong: nothing was photographed
+    assert not (fresh_root / DEBUG).exists()  # no file, and no folder: the run never asked for one
+    assert set(_saved(fresh_root)) == {"humblebundles.json", "humblebundles.csv"}
+
+
+def test_only_the_listing_that_could_not_be_read_is_kept_for_a_look(monkeypatch: pytest.MonkeyPatch, fresh_root: Path) -> None:
+    """One listing of four answered a page that embeds no bundle: that one is kept as text and as a screenshot, and nothing else is."""
+    games, books, software = (_page(_line(_bundle("survival-fittest", ["Palworld"]))), CHALLENGE, _page(_line(_bundle("a-tool", ["A tool"], category="software"))))
+    site = _site(monkeypatch, {LISTINGS[0]: games, LISTINGS[1]: books, LISTINGS[2]: software, LISTINGS[3]: games})
+
+    run_coroutine(etl.main_async())  # the run ends normally: three listings gave bundles
+
+    debug = fresh_root / DEBUG
+    assert _debug_files(fresh_root) == ["humble_books_page.html"]
+    assert (debug / "humble_books_page.html").read_text(encoding="utf-8") == CHALLENGE  # what the browser got
+    assert site.screenshots == [_screenshot(fresh_root, "books")]  # one screenshot, of four listings
+
+
+def test_a_run_where_no_listing_could_be_read_keeps_what_the_browser_got(monkeypatch: pytest.MonkeyPatch, fresh_root: Path) -> None:
+    """Every listing answered a page that embeds no bundle: each is kept, with the "all" page's script data; the run fails."""
+    previous = _previous_run(fresh_root)
+    site = _site(monkeypatch, dict.fromkeys(LISTINGS, CHALLENGE))
+    site.scripts[LISTINGS[3]] = [[{"source": "products", "data": []}]]  # the "all" page's script data, as its fallback reads it
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        run_coroutine(etl.get_humblebundle_data_async())
+
+    debug = fresh_root / DEBUG
+    assert _debug_files(fresh_root) == sorted([f"humble_{kind}_page.html" for kind in ("games", "books", "software", "all")] + ["humble_all_js_data.json"])  # the fake takes no screenshot: the paths it was asked for are kept apart
+    assert (debug / "humble_software_page.html").read_text(encoding="utf-8") == CHALLENGE
+    assert site.screenshots == [_screenshot(fresh_root, kind) for kind in ("games", "books", "software", "all")]
+    assert _saved(fresh_root) == previous  # the debug files aside, nothing took the place of the last good bundles

@@ -273,6 +273,31 @@ def test_an_empty_answer_keeps_the_last_file_and_is_not_a_failure(root: Path, ca
     assert not list(previous.parent.glob("*.partial"))
 
 
+def test_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API answered a list in which not one entry is a product: nothing was read. ``[]`` used to end the run with exit 0."""
+    answer(monkeypatch, '[1, "two", null]')
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts an answer that holds no product as a failed run
+    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: the list holds 3 entries and none is an object" in caplog.text
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
+def test_the_products_of_a_mixed_list_are_read_and_what_is_no_object_costs_its_entry_alone(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An entry that is no object among real products is skipped, and the run is not a failure for it."""
+    products = json.loads(fixture("fanatical_products.json"))
+    answer(monkeypatch, json.dumps([products[0], "not a product", None, *products[1:]]))
+
+    run(monkeypatch)
+
+    assert [record["title"] for record in records_of(root)] == ["Cosmic Voyager Bundle", "Train Sim World 4: Special Edition", "Puzzle Quest Collection", "Open Roads", "Football Manager 2023"]
+
+
 def test_first_detected_at_of_a_deal_survives_the_next_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     products = json.loads(fixture("fanatical_products.json"))
     answer(monkeypatch, fixture("fanatical_products.json"))
@@ -480,6 +505,31 @@ def test_itad_an_empty_list_keeps_the_last_file_and_is_not_a_failure(root: Path,
     assert "No IsThereAnyDeal deals to record" in caplog.text  # the exit code is 0
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
     assert not list(previous.parent.glob("*.partial"))
+
+
+def test_itad_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its list holds entries and not one is a deal object: nothing was read. ``[]`` used to end the run with exit 0."""
+    answer(monkeypatch, '{"nextOffset": null, "hasMore": false, "list": [1, "two", null]}')
+    previous = root / "data" / "games" / f"{itad.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        run_itad(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts an answer that holds no deal as a failed run
+    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: the list holds 3 entries and none is an object" in caplog.text
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
+    assert not list(previous.parent.glob("*.partial"))
+
+
+def test_itad_the_objects_of_a_mixed_list_are_read_and_what_is_no_object_costs_its_entry_alone(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An entry that is no object among real deals is skipped, and the run is not a failure for it."""
+    items = json.loads(fixture(ITAD_FIXTURE))["list"]
+    answer(monkeypatch, json.dumps({"nextOffset": None, "hasMore": False, "list": [items[0], "not a deal", None, *items[1:]]}))
+
+    run_itad(monkeypatch)
+
+    assert [record["title"] for record in records_of(root, itad.OUTPUT_NAME)] == ["Shadow of the Tomb Raider: Definitive Edition", "EA Sports FC 25", "Celeste", "Stardew Valley", "Cyberpunk 2077: Phantom Liberty"]
 
 
 def test_itad_a_list_that_goes_on_says_so_in_the_log(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
