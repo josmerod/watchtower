@@ -58,7 +58,7 @@ def deals_url() -> str:
 
 
 def fetch_deals(api_key: str) -> list[dict[str, Any]]:
-    """Ask the API once for the deals on its list; SourceError when it refused or did not answer.
+    """Ask the API once for the deals on its list; SourceError when it refused, did not answer, or answered no deal.
 
     An exception a request raised is not repeated in the message: its class says what happened (a timeout, a
     refused connection) without quoting anything the request carried, the key's header among it.
@@ -78,9 +78,14 @@ def fetch_deals(api_key: str) -> list[dict[str, Any]]:
     listed = payload.get("list") if isinstance(payload, dict) else None
     if not isinstance(listed, list):  # the schema of the API makes ``list`` a required array
         raise SourceError(f"{deals_url()}: the answer holds no list of deals ({type(listed).__name__})")
+    items = [item for item in listed if isinstance(item, dict)]
+    if listed and not items:
+        # The list holds entries and not one is a deal object: nothing was read (an empty list is an answer). ``[]``
+        # used to end the run with exit 0, the way a list with nothing on sale does
+        raise SourceError(f"{deals_url()}: the list holds {len(listed)} entries and none is an object")
     if isinstance(payload, dict) and payload.get("hasMore"):
         logger.info(f"IsThereAnyDeal: its list goes on past these {MAX_DEALS}; the deepest discounts come first")
-    return [item for item in listed if isinstance(item, dict)]
+    return items
 
 
 def platform_of(deal: dict[str, Any]) -> str:

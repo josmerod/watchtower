@@ -644,6 +644,20 @@ def test_itad_alone_still_shows_the_subtab_and_the_credit(tmp_path, monkeypatch)
     assert _links(content[2]) == ["https://isthereanydeal.com"]
 
 
+def test_the_files_that_need_a_key_are_read_by_the_subtab_and_by_nothing_else() -> None:
+    """The standing rule: a keyed file joins the Key Shops table when it is there, and no API answer and no freshness alert depends on a key the user may not have set."""
+    from src.services.data_loader import GAMES_SOURCES_CONFIG
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    keyed = (f"{fanatical.OUTPUT_NAME}.json", f"{itad.OUTPUT_NAME}.json")
+    assert games_tab.GAME_TRACKERS["key_shops"]["more_files"] == keyed  # merged by the subtab, each one only once it is on disk
+    assert set(games_tab.GAME_TRACKERS["key_shops"]["repos"]) == {"key_shop_deals.json", *keyed}
+    api_files = {Path(source["path"]).name for source in GAMES_SOURCES_CONFIG.values()}
+    watched = {Path(source["path"]).name for source in SOURCE_FILES}
+    assert {"key_shop_deals.json"} <= api_files & watched  # the keyless tracker of the same subtab is wired like any other
+    assert not set(keyed) & (api_files | watched)
+
+
 def test_a_source_without_its_key_is_not_missed(root, caplog) -> None:
     """No FANATICAL_API_KEY: games_get_fanatical writes nothing, and the subtab carries on with the shops it has."""
     with caplog.at_level("INFO"):
