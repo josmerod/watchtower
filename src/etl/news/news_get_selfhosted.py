@@ -13,7 +13,6 @@ Output:
     data/selfhosted/selfhosted_latest.json
 """
 
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -24,7 +23,7 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news._feed import utc_name_as_offset
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -126,8 +125,7 @@ def save_selfhosted_entries(entries: list[dict[str, Any]]) -> None:
     json_file = os.path.join(output_dir, f"selfhosted_{timestamp}.json")
     latest_json = os.path.join(output_dir, "selfhosted_latest.json")
     for path in (json_file, latest_json):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, entries)
     logger.info(f"Saved {len(entries)} selfh.st entries to {latest_json}")
 
 

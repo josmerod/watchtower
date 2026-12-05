@@ -20,7 +20,6 @@ Output:
     - CSV file: data/infoq/infoq_news.csv
 """
 
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -31,7 +30,7 @@ import feedparser
 import feedparser.http
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("InfoQETL")
@@ -175,8 +174,7 @@ def main():
             raise RuntimeError("InfoQ ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         output_file = os.path.join(output_dir, "infoq_news.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(articles, f, indent=2, ensure_ascii=False)
+        write_json_whole(output_file, articles)
         logger.info(f"Saved {len(articles)} articles to {output_file}")
 
         csv_file = os.path.join(output_dir, "infoq_news.csv")

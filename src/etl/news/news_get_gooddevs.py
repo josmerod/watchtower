@@ -1,4 +1,3 @@
-import json
 import os
 import re
 import time
@@ -11,7 +10,7 @@ import feedparser.http
 import requests
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 # Initialize logger for this module
@@ -310,14 +309,12 @@ def main():
         # Save to JSON file
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         output_file = os.path.join(output_dir, f"gooddevs_{timestamp}.json")
-        with open(output_file, "w") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(output_file, processed_articles)
         logger.debug(f"Saved JSON data to {output_file}")
 
         # Also save latest version
         latest_file = os.path.join(output_dir, "gooddevs_latest.json")
-        with open(latest_file, "w") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(latest_file, processed_articles)
 
         # Also save as CSV for easier viewing
         csv_file = os.path.join(output_dir, f"gooddevs_{timestamp}.csv")

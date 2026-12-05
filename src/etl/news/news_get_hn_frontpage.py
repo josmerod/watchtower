@@ -11,7 +11,6 @@ Output:
     data/news/hn_frontpage_latest.json (+ timestamped snapshot)
 """
 
-import json
 import os
 from datetime import UTC, datetime
 from typing import Any
@@ -19,7 +18,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -92,8 +91,7 @@ def save_hn_entries(entries: list[dict[str, Any]]) -> None:
     latest = os.path.join(output_dir, "hn_frontpage_latest.json")
     snapshot = os.path.join(output_dir, f"hn_frontpage_{timestamp}.json")
     for path in (snapshot, latest):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, entries)
     logger.info(f"Saved {len(entries)} HN front-page entries to {latest}")
 
 

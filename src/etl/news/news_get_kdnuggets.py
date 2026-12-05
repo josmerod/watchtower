@@ -20,7 +20,6 @@ Output:
     - CSV file: data/kdnuggets/kdnuggets.csv
 """
 
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -32,7 +31,7 @@ import feedparser.http
 import requests
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 # Initialize logger for this module
@@ -250,14 +249,12 @@ def main():
         # Save to JSON file (stable path the dashboard reads + timestamped
         # snapshot so trend analyses have history — spec 13 M5)
         output_file = os.path.join(output_dir, "kdnuggets.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(output_file, processed_articles)
         logger.debug(f"Saved JSON data to {output_file}")
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         snapshot_file = os.path.join(output_dir, f"kdnuggets_{timestamp}.json")
-        with open(snapshot_file, "w", encoding="utf-8") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(snapshot_file, processed_articles)
         logger.debug(f"Saved timestamped snapshot to {snapshot_file}")
 
         # Also save as CSV for easier viewing

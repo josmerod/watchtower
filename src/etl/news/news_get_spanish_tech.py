@@ -6,7 +6,6 @@ Outputs to data/news/ with standard news item format.
 Sources: Xataka, Hipertextual, Genbeta, WWWhat's new
 """
 
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -16,7 +15,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("SpanishTechETL")
@@ -108,8 +107,7 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
     ensure_directories([output_dir])
 
     latest = os.path.join(output_dir, "spanish_tech_latest.json")
-    with open(latest, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    write_json_whole(latest, entries)
 
     logger.info(f"Saved {len(entries)} entries to {latest}")
 

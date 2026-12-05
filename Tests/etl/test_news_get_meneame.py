@@ -485,9 +485,14 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
 
 
 def test_the_json_files_are_written_as_utf8(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """Until now the encoding was the default of the machine (T-381): on a Windows server without UTF-8 as its default these files were written in another character set."""
+    """Until now the encoding was the default of the machine (T-381): on a Windows server without UTF-8 as its default these files were written in another character set.
+
+    Since T-391 the module opens no file itself: the dated file and the latest one, per feed, go through ``write_json_whole``, in UTF-8, with the
+    characters outside ASCII kept as they are (``json.dump`` escaped them: the title below came out with ``\\u00f1``).
+    """
+    title = "Una niña diseña — café"
     links = {feed: f"https://www.meneame.net/story/{feed}" for feed in FEEDS}
-    _serve(monkeypatch, DEFAULT, **{url: _Answer(_rss(_item(f"Link of {feed}", links[feed]))) for feed, url in FEEDS.items()})
+    _serve(monkeypatch, DEFAULT, **{url: _Answer(_rss(_item(title, links[feed]))) for feed, url in FEEDS.items()})
     opened: list[tuple[str, str | None]] = []
     real_open = open
 
@@ -495,12 +500,16 @@ def test_the_json_files_are_written_as_utf8(monkeypatch: pytest.MonkeyPatch, roo
         opened.append((os.path.basename(str(file)), encoding))
         return real_open(file, *args, encoding=encoding, **kwargs)
 
-    monkeypatch.setattr(etl, "open", recording_open, raising=False)  # the ``open`` the module calls is the builtin
+    monkeypatch.setattr(etl, "open", recording_open, raising=False)  # the ``open`` the module would call were it the builtin
 
     etl.main()
 
-    assert len(opened) == 2 * len(FEEDS) and all(name.endswith(".json") for name, _ in opened)  # the dated file and the latest one, per feed
-    assert {encoding for _, encoding in opened} == {"utf-8"}
+    assert opened == []  # nothing is opened by the module: write_json_whole writes each file, and names the encoding itself
+    for feed in FEEDS:
+        latest = root / "data" / "meneame" / f"meneame_{feed}_latest.json"
+        assert title.encode("utf-8") in latest.read_bytes() and "\\u" not in latest.read_text(encoding="utf-8")
+        (dated,) = [path for path in latest.parent.glob(f"meneame_{feed}_2*.json") if path.suffix == ".json"]
+        assert dated.read_bytes() == latest.read_bytes()
 
 
 def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

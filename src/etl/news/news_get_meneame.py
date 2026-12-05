@@ -1,4 +1,3 @@
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -10,7 +9,7 @@ import feedparser.http
 import requests
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 # Initialize logger for this module
@@ -254,11 +253,9 @@ def main():
             # Save processed data as JSON and CSV
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             json_file = os.path.join(output_dir, f"meneame_{feed_type}_{timestamp}.json")
-            with open(json_file, "w", encoding="utf-8") as f:
-                json.dump(processed_articles, f, indent=2)
+            write_json_whole(json_file, processed_articles)
             latest_json = os.path.join(output_dir, f"meneame_{feed_type}_latest.json")
-            with open(latest_json, "w", encoding="utf-8") as f:
-                json.dump(processed_articles, f, indent=2)
+            write_json_whole(latest_json, processed_articles)
 
             # Also save CSV for easier viewing
             csv_file = os.path.join(output_dir, f"meneame_{feed_type}_{timestamp}.csv")

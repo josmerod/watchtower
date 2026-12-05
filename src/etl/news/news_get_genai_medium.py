@@ -16,7 +16,6 @@ that stays unread costs that feed alone: the run ends with an error only when no
 feed gave an article, and then the previous files are kept.
 """
 
-import json
 import os
 import re
 import time
@@ -29,7 +28,7 @@ import feedparser.http
 import requests
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
@@ -283,8 +282,7 @@ def main():
 
         # Save to JSON file
         output_file = os.path.join(output_dir, "medium_genai.json")
-        with open(output_file, "w") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(output_file, processed_articles)
         logger.debug(f"Saved JSON data to {output_file}")
 
         # Also save as CSV for easier viewing

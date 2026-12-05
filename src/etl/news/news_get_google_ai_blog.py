@@ -19,7 +19,6 @@ entry, and then the previous file is kept.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import time
@@ -31,7 +30,7 @@ import feedparser
 import feedparser.http
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("GoogleAIBlogETL")
@@ -234,10 +233,8 @@ def save_google_ai_blog(entries: list[dict[str, Any]]) -> None:
     latest_json = os.path.join(output_dir, "google_ai_blog_latest.json")
     latest_csv = os.path.join(output_dir, "google_ai_blog_latest.csv")
 
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
-    with open(latest_json, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    write_json_whole(json_file, entries)
+    write_json_whole(latest_json, entries)
 
     # Save CSV (flatten lists)
     if entries:

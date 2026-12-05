@@ -16,7 +16,6 @@ apart). Any other 4xx, and an answer that carries a challenge, are not.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import time
@@ -28,7 +27,7 @@ import feedparser
 import feedparser.http
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("ArsTechnicaETL")
@@ -199,10 +198,8 @@ def save_arstechnica(entries: list[dict[str, Any]]) -> None:
     latest_json = os.path.join(output_dir, "arstechnica_latest.json")
     latest_csv = os.path.join(output_dir, "arstechnica_latest.csv")
 
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
-    with open(latest_json, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    for path in (json_file, latest_json):
+        write_json_whole(path, entries)
 
     if entries:
         import csv

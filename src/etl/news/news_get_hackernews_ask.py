@@ -13,7 +13,6 @@ Output:
 """
 
 import csv
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -24,7 +23,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
@@ -358,12 +357,10 @@ def save_data(data: list[dict[str, Any]], output_dir: str) -> dict[str, str]:
     latest_json = os.path.join(output_dir, "hackernews_ask_latest.json")
     latest_csv = os.path.join(output_dir, "hackernews_ask_latest.csv")
 
-    # Save JSON
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False, default=str)
+    # Save JSON, each file whole: until T-391 it was dumped onto the previous one, with ``default=str``, which no record ever needed
+    write_json_whole(json_file, data)
 
-    with open(latest_json, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False, default=str)
+    write_json_whole(latest_json, data)
 
     # Save CSV
     if data:

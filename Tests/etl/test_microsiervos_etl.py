@@ -126,3 +126,35 @@ def test_a_feed_with_posts_is_saved_as_before(monkeypatch: pytest.MonkeyPatch):
     }
     dated = [path for path in etl.output_dir.glob("microsiervos_2*.json")]
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == [post]  # the dated copy of the run
+
+
+def test_the_latest_file_is_written_whole_as_the_helper_writes_it(monkeypatch: pytest.MonkeyPatch):
+    """The latest file, the one the News tab reads, was written onto the previous one with ``write_text`` (T-391); it goes through
+    ``write_json_whole`` now: UTF-8, and the characters outside ASCII kept as they are."""
+    etl, _ = _etl(monkeypatch, _feed(ONE_POST.replace("One post", "Una niña — café")))
+
+    etl.run()
+
+    text = (etl.output_dir / LATEST).read_text(encoding="utf-8")
+    assert text == json.dumps(json.loads(text), indent=2, ensure_ascii=False) and "ñ" in text and "\\u" not in text
+
+
+def test_a_latest_file_whose_dump_fails_halfway_keeps_the_previous_one(monkeypatch: pytest.MonkeyPatch):
+    """The disk gets full once the start of the text is out: the latest file is the previous one, whole, and no temporary file stays.
+
+    The dated copy that ``SimpleETL.load`` writes first is not this module's (``src/etl/base.py``): it is still written in place.
+    """
+    etl, _ = _etl(monkeypatch, _feed(ONE_POST))
+    previous = etl.output_dir / LATEST
+    previous.write_bytes(PREVIOUS)
+
+    def dump(data: object, file: object, **kwargs: object) -> None:
+        file.write("[{")  # type: ignore[attr-defined]
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(json, "dump", dump)
+    with pytest.raises(OSError, match="No space left"):
+        etl.load(etl.extract())
+
+    assert previous.read_bytes() == PREVIOUS
+    assert not list(etl.output_dir.glob("*.tmp"))

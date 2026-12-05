@@ -10,7 +10,6 @@ read some feeds saves theirs.
 import json
 import os
 import re
-import shutil
 import time
 from datetime import UTC, datetime
 from typing import Any, TypedDict
@@ -20,7 +19,7 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news.reddit_oauth import RedditOAuthClient, RedditOAuthError, client_from_env
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
@@ -101,11 +100,14 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
-    """Save the ETL state."""
+    """Save the ETL state, whole or not at all: a write that fails leaves the checkpoint of the last good run in place (T-391).
+
+    The state is not an output: nothing reads it but the next run, which on a file it cannot read starts from an empty checkpoint. A
+    failed save is logged, never raised.
+    """
     try:
         ensure_directories([os.path.dirname(STATE_FILE)])
-        with open(STATE_FILE, "w") as f:
-            json.dump(state, f, indent=2)
+        write_json_whole(STATE_FILE, state)
     except (OSError, TypeError, ValueError) as e:
         logger.error(f"Error saving state file: {e}")
 
@@ -337,14 +339,14 @@ def save_reddit_data(all_posts: dict[str, list[dict[str, Any]]]) -> None:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     # Save individual subreddit files (timestamped + latest so per-subreddit
-    # consumers like the Tech Radar pulse column have a stable path)
+    # consumers like the Tech Radar pulse column have a stable path). Each is written whole (T-391): until then the JSON was
+    # dumped onto the previous file and the latest copy was copied over the previous one.
     for subreddit, posts in all_posts.items():
         if posts:
             subreddit_file = os.path.join(output_dir, f"{subreddit}_{timestamp}.json")
-            with open(subreddit_file, "w", encoding="utf-8") as f:
-                json.dump(posts, f, indent=2)
+            write_json_whole(subreddit_file, posts)
             subreddit_latest = os.path.join(output_dir, f"{subreddit}_latest.json")
-            shutil.copy2(subreddit_file, subreddit_latest)
+            write_json_whole(subreddit_latest, posts)
 
     # Save combined file — but never let a partial run (heavy rate-limiting)
     # replace a fuller previous snapshot: keep the last-good latest instead
@@ -358,12 +360,10 @@ def save_reddit_data(all_posts: dict[str, list[dict[str, Any]]]) -> None:
         combined_posts.extend(posts)
 
     combined_file = os.path.join(output_dir, f"reddit_unified_{timestamp}.json")
-    with open(combined_file, "w", encoding="utf-8") as f:
-        json.dump(combined_posts, f, indent=2)
+    write_json_whole(combined_file, combined_posts)
 
-    # Create latest copy (Windows compatible)
     latest_combined = os.path.join(output_dir, "reddit_unified_latest.json")
-    shutil.copy2(combined_file, latest_combined)
+    write_json_whole(latest_combined, combined_posts)
 
     # Save by category
     categories: dict[str, list[dict[str, Any]]] = {}
@@ -376,12 +376,10 @@ def save_reddit_data(all_posts: dict[str, list[dict[str, Any]]]) -> None:
 
     for category, posts in categories.items():
         category_file = os.path.join(output_dir, f"reddit_{category}_{timestamp}.json")
-        with open(category_file, "w", encoding="utf-8") as f:
-            json.dump(posts, f, indent=2)
+        write_json_whole(category_file, posts)
 
-        # Create latest copy for category (Windows compatible)
         latest_category = os.path.join(output_dir, f"reddit_{category}_latest.json")
-        shutil.copy2(category_file, latest_category)
+        write_json_whole(latest_category, posts)
 
     total_posts = len(combined_posts)
     logger.info(f"Saved {total_posts} total posts across {len(all_posts)} subreddits")

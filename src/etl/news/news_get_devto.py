@@ -12,7 +12,6 @@ Output:
     - CSV file: data/devto/devto.csv
 """
 
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -20,7 +19,7 @@ from typing import Any
 
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
@@ -101,8 +100,7 @@ def main():
             raise RuntimeError("Dev.to ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         output_file = os.path.join(output_dir, "devto.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(articles, f, indent=2, ensure_ascii=False)
+        write_json_whole(output_file, articles)
         logger.info(f"Saved {len(articles)} articles to {output_file}")
 
         csv_file = os.path.join(output_dir, "devto.csv")
