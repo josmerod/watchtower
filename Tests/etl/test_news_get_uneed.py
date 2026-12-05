@@ -22,6 +22,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from src.etl.news import news_get_uneed as etl
 
 ENDPOINT = "ws://browserless.test:3000"  # a fake browserless; nothing listens there
+LAUNCH_ERROR = PlaywrightError("Executable doesn't exist at /nowhere/chrome.exe")  # what a failed launch of the image's browser says
 GOOD = (200, "Daily Product Launches: Discover the Best New Tools | Uneed")
 CHALLENGE = (403, "Just a moment...")
 PAGE_HTML = "<!doctype html><html><body>what the browser got</body></html>"
@@ -234,6 +235,11 @@ def _saved(root: Path) -> list[dict[str, Any]]:
     return json.loads((root / "data" / "uneed" / "uneed_latest.json").read_text(encoding="utf-8"))
 
 
+def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Every line the ETL's logger wrote, whatever its level."""
+    return [record.getMessage() for record in caplog.records if record.name == "UneedETL"]
+
+
 # --- The run ---
 
 
@@ -329,27 +335,48 @@ def test_fails_loudly_when_the_links_are_no_launch_cards(monkeypatch: pytest.Mon
     assert (root / "logs" / etl.DEBUG_HTML_NAME).read_text(encoding="utf-8") == PAGE_HTML
 
 
-def test_falls_back_to_the_remote_browser_when_the_image_browser_cannot_launch(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float]) -> None:
+def test_falls_back_to_the_remote_browser_when_the_image_browser_cannot_launch(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float], caplog: pytest.LogCaptureFixture) -> None:
     """A machine without the image's Chromium: the remote browser, with the context the ETL always gave it."""
     monkeypatch.setenv("BROWSERLESS_ENDPOINT", ENDPOINT)
     page = _FakePage([GOOD], _links())
-    browser = _browser(monkeypatch, page, launch_error=PlaywrightError("Executable doesn't exist"))
+    browser = _browser(monkeypatch, page, launch_error=LAUNCH_ERROR)
 
     etl.main()
 
     assert browser.endpoints == [ENDPOINT] and browser.closed
     assert browser.contexts == [{"viewport": {"width": 1920, "height": 1080}, "user_agent": etl.SCRAPER_DEFAULT_USER_AGENT}]
     assert [item["name"] for item in _saved(root)] == ["Alpha", "Beta"]
+    assert f"Could not launch the local browser (Error: {LAUNCH_ERROR}). Falling back to the remote one." in _lines(caplog)  # the first line of the error: why the run went elsewhere
+    assert ENDPOINT not in caplog.text
 
 
-def test_an_unreachable_remote_browser_ends_the_run_without_its_address(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float]) -> None:
+@pytest.mark.parametrize(("launch_error", "named"), [(PlaywrightError(f"{LAUNCH_ERROR}\nLooks like Playwright was just installed or updated."), f"Error: {LAUNCH_ERROR}"), (PlaywrightError(""), "Error")], ids=["two_lines", "no_message"])
+def test_the_launch_warning_holds_the_first_line_of_the_local_error_and_no_more(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float], caplog: pytest.LogCaptureFixture, launch_error: Exception, named: str) -> None:
+    """What a failed local launch says reaches the log on its first line alone.
+
+    That line names an executable of this machine. The rest of Playwright's message is a box of advice, and nothing is read from a
+    remote browser at that point, whose address is what must not reach the log.
+    """
     monkeypatch.setenv("BROWSERLESS_ENDPOINT", ENDPOINT)
-    _browser(monkeypatch, _FakePage([GOOD], _links()), launch_error=PlaywrightError("Executable doesn't exist"), remote_error=PlaywrightError(f"connect_over_cdp: {ENDPOINT} refused"))
+    browser = _browser(monkeypatch, _FakePage([GOOD], _links()), launch_error=launch_error)
+
+    etl.main()
+
+    assert f"Could not launch the local browser ({named}). Falling back to the remote one." in _lines(caplog)
+    assert "Looks like Playwright" not in caplog.text and ENDPOINT not in caplog.text
+    assert browser.endpoints == [ENDPOINT] and browser.closed
+
+
+def test_an_unreachable_remote_browser_ends_the_run_without_its_address(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setenv("BROWSERLESS_ENDPOINT", ENDPOINT)
+    _browser(monkeypatch, _FakePage([GOOD], _links()), launch_error=LAUNCH_ERROR, remote_error=PlaywrightError(f"connect_over_cdp: {ENDPOINT} refused"))
 
     with pytest.raises(RuntimeError, match="remote browser could not be reached") as caught:
         etl.main()
 
     assert ENDPOINT not in str(caught.value) and caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert f"Could not launch the local browser (Error: {LAUNCH_ERROR}). Falling back to the remote one." in _lines(caplog)  # said before the remote browser was asked
+    assert ENDPOINT not in caplog.text
     assert not (root / "data" / "uneed").exists()
 
 

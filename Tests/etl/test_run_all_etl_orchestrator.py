@@ -84,6 +84,24 @@ def test_uneed_is_listed_and_its_output_is_read() -> None:
     assert 'get_data_path("uneed", "uneed_latest.json")' in tab and '"uneed"' in tab
 
 
+@pytest.mark.parametrize(
+    ("script", "file_name"),
+    [
+        ("src/etl/deals/lifetimo_etl.py", "lifetimo_deals.json"),
+        ("src/etl/news/news_get_producthunt_radar.py", "producthunt_radar_latest.json"),
+        ("src/etl/benchmarks/livebench_etl.py", "livebench_latest.json"),
+    ],
+)
+def test_a_watched_file_is_the_one_its_etl_writes(script: str, file_name: str) -> None:
+    """The freshness watcher dates these three by the age of their file (T-363), so the path has to be the one the ETL writes."""
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    assert script in orch.ETL_SCRIPTS
+    assert f'"{file_name}"' in (REPO_ROOT / script).read_text(encoding="utf-8")
+    watched = [entry["path"] for entry in SOURCE_FILES if Path(entry["path"]).name == file_name]
+    assert len(watched) == 1  # exactly one entry ends in that file: the watcher test pins its folder
+
+
 def test_rapidapi_mock_is_gone() -> None:
     """rapidapi_etl.py answered a fake "Sample API 1/2" every cycle and nothing read it (T-204)."""
     assert not any("rapidapi" in s for s in orch.ETL_SCRIPTS)

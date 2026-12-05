@@ -51,7 +51,11 @@ class UneedScraper:
         try:
             browser = p.chromium.launch(headless=True)
         except Exception as e:  # broad by design: Playwright launch fallback (no local Chromium on this machine)
-            logger.warning(f"Could not launch the local browser ({type(e).__name__}). Falling back to the remote one.")
+            # The first line of Playwright's message says what is missing. It can only name an executable of this machine: the
+            # launch never reaches the remote browser, whose address is what must not reach the log.
+            reason = str(e).partition("\n")[0]
+            named = f"{type(e).__name__}: {reason}" if reason else type(e).__name__
+            logger.warning(f"Could not launch the local browser ({named}). Falling back to the remote one.")
             try:
                 browser = p.chromium.connect_over_cdp(os.getenv("BROWSERLESS_ENDPOINT", "ws://localhost:3000"))
             except Exception as remote_error:  # its message quotes the endpoint: the type is all the log needs

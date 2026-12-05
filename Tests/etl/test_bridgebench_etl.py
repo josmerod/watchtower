@@ -464,14 +464,16 @@ class TestRun:
         assert "BROWSERLESS_ENDPOINT" in caplog.text and "kept" in caplog.text
 
     def test_a_render_that_cannot_connect_keeps_the_files(self, root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """The remote browser cannot be reached: the run fails, and the message of Playwright, which quotes its address, stays out of the log (T-363)."""
         kept = _previous(root)
         _serve(monkeypatch, _FakeResponse(CHALLENGE_PAGE))
-        _render(monkeypatch, _FakePage(_page()), error=PlaywrightError("connect_over_cdp: Target closed"))
+        _render(monkeypatch, _FakePage(_page()), error=PlaywrightError(f"connect_over_cdp: {ENDPOINT} refused"))
 
         assert etl.run([]) == 1
 
         _assert_kept(root, kept)
-        assert "could not start" in caplog.text and "kept" in caplog.text
+        assert "could not start or navigate (Error)" in caplog.text and "kept" in caplog.text  # the type of the error is logged
+        assert ENDPOINT not in caplog.text and "browserless.test" not in caplog.text
 
     def test_a_render_that_times_out_keeps_the_files(self, root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
         kept = _previous(root)
