@@ -7,6 +7,7 @@ import dash
 import pandas as pd
 from dash import dcc
 
+from src.utils.datetime_utils import first_of_year_or_month
 from src.utils.file_system import find_project_root
 
 # What every graph states in its layout, as ``**DARK_FIGURE``. Plotly draws a figure for a white page unless told
@@ -82,13 +83,10 @@ def parse_date_universal(date_str, component_name="Unknown"):
 
     # A date that names a year and no day: "2026-11" is the instant the month began and "2026" the first of January, the oldest the
     # record can be. Until T-398 no month was read (the record sorted last and showed «Sin fecha») and a year alone fell to the
-    # timestamps below: 2026 seconds into 1970. The freshness watcher reads a month the same way.
+    # timestamps below: 2026 seconds into 1970. The freshness watcher reads a month the same way, through the same function.
     year, _, month = date_str.partition("-")
     if len(year) == 4 and year.isdigit() and (not month or (len(month) == 2 and month.isdigit())):
-        try:
-            return datetime(int(year), int(month or 1), 1, tzinfo=UTC)
-        except ValueError:  # "2026-13", "0000": there is no such month, no year zero
-            return None
+        return first_of_year_or_month(date_str)  # "2026-13", "0000": there is no such month, no year zero
 
     # Try ISO format first
     try:

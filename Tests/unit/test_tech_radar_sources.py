@@ -7,12 +7,15 @@ subtab (TR-F4).
 """
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 
 from src.etl.github import stack_releases_etl as stack_etl
 from src.etl.news import news_get_hn_frontpage as hn_etl
+from src.utils import datetime_utils
 from src.web.dashboard.components import tech_radar_tab as tab
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 # ---------------------------------------------------------------------------
 # HN front-page ETL (Algolia)
@@ -87,6 +90,27 @@ def test_sortable_date_orders_newest_first_undated_last():
     ]
     articles.sort(key=tab._sortable_date, reverse=True)
     assert [a["title"] for a in articles] == ["new", "rss", "old", "nodate"]
+
+
+# A moment after every article below: the clock is fixed so that the class behaves.
+AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("clock", [madrid_clock(AFTER), utc_clock(AFTER)], ids=["a machine in Madrid", "a machine in UTC"])
+def test_sortable_date_reads_a_date_without_a_zone_as_utc(monkeypatch, clock):
+    """An article dated ten without a zone is the newer one whatever the zone of the machine (T-390).
+
+    Read as the local time in the container (``Europe/Madrid``) it was an hour older than the article dated half past
+    nine with its offset, and the radar listed it after.
+    """
+    monkeypatch.setattr(datetime_utils, "datetime", clock)
+    articles = [
+        {"title": "half past nine", "published": "2026-12-05T09:30:00+00:00"},
+        {"title": "ten without a zone", "published": "2026-12-05T10:00:00"},
+        {"title": "undated"},
+    ]
+    articles.sort(key=tab._sortable_date, reverse=True)
+    assert [a["title"] for a in articles] == ["ten without a zone", "half past nine", "undated"]
 
 
 def test_normalize_synthesizes_and_strips_summary():

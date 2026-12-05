@@ -501,7 +501,8 @@ def _footnote(records: list[dict[str, Any]], status: dict[str, dict[str, Any]]) 
     updated = [info["updated"] for info in status.values() if isinstance(info.get("updated"), datetime)]
     lines: list[Any] = []
     if updated:
-        lines.append(f"Última actualización: {max(updated):%d/%m/%Y %H:%M}. ")
+        # At the clock of the machine, as the days of the tab: the time comes from the repository with its zone (T-390).
+        lines.append(f"Última actualización: {max(updated).astimezone():%d/%m/%Y %H:%M}. ")
     lines.append("Los ETL de cada portal se ejecutan en cada ciclo (./run_all_etl.sh).")
     children: list[Any] = [html.Div(lines, className="small")]
     if any(record.get("bdns_id") for record in records):

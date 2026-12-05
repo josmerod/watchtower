@@ -438,7 +438,7 @@ def test_a_date_that_names_a_month_is_its_first_instant_for_the_dashboard_too():
 
     record = {"title": "A model", "release_date": "2026-11"}
     assert get_sortable_date(record) == datetime(2026, 11, 1, tzinfo=timezone.utc)
-    assert format_article_date(record) == "2026-11-01 00:00 UTC"
+    assert format_article_date(record) == "2026-11"  # as it came: the first of the month is how it sorts, not a day it named
     assert get_sortable_date({"title": "Undated", "published": "2026-13"}) == datetime.min.replace(tzinfo=timezone.utc)  # still no date: last
 
 
@@ -446,7 +446,7 @@ def test_a_year_alone_is_its_first_of_january_not_half_an_hour_into_1970():
     """T-398: "2026" fell to the branch of the timestamps of the dashboard's reader, 2026 seconds into 1970. A year is now its first of
     January, the oldest the record can be. This watcher reads no year alone: as an alarm it would fire up to a year early.
     """
-    from src.services.data_loader import get_sortable_date
+    from src.services.data_loader import format_article_date, get_sortable_date
     from src.web.dashboard.utils import parse_date_universal
 
     assert parse_date_universal("2026") == datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -454,6 +454,7 @@ def test_a_year_alone_is_its_first_of_january_not_half_an_hour_into_1970():
     assert parse_date_universal("0000") is None  # there is no year zero
 
     assert get_sortable_date({"title": "A year", "published": "2026"}) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert format_article_date({"title": "A year", "published": "2026"}) == "2026"
 
 
 def test_items_without_a_readable_date_are_not_judged(tmp_path):

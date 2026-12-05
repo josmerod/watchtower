@@ -11,7 +11,7 @@ Fixtures only: files written under tmp_path, the clock in the test's hand, nothi
 import json
 import logging
 import os
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -64,6 +64,18 @@ def test_a_rewritten_file_is_read_again_within_the_hour(tmp_path) -> None:
 
     assert repo.get() == [{"title": "Old deal"}, {"title": "New deal"}]
     assert repo.reads == 2
+
+
+def test_the_modification_time_of_a_file_comes_with_its_zone(tmp_path) -> None:
+    """An instant with its zone (UTC): given without one, a reader took it for the local time of the machine, an hour off (T-390)."""
+    path = tmp_path / "deals.json"
+    _write(path, [{"title": "Old deal"}])
+
+    modified = ListRepository(path).get_last_modified()
+
+    assert modified is not None and modified.utcoffset() == timedelta(0)
+    assert modified == datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+    assert ListRepository(tmp_path / "missing.json").get_last_modified() is None
 
 
 def test_an_untouched_file_is_read_once(tmp_path) -> None:
