@@ -15,8 +15,9 @@ record carries the day the page says its figures are of. ``robots.txt`` disallow
 query strings, none of which this reads.
 
 The parser reads the two halves independently and joins them on the server's slug, so a redesign that drops one
-still leaves the other. A refused, empty or changed answer leaves the last good file in place (see ``common``).
-Feeds the "mcp.so" subtab of Skills & MCPs (T-141). One request per run.
+still leaves the other. A refused, empty or changed answer leaves the last good file in place (see ``common``), and
+a run that reads nothing fails instead of exiting 0. Feeds the "mcp.so" subtab of Skills & MCPs (T-141). One
+request per run.
 
 Usage:
     uv run python -m src.etl.skills_mcp.mcpso_etl
@@ -34,7 +35,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup, Tag
 
-from src.etl.skills_mcp.common import Ranking, first_seen_key, int_or_none, report, run_rankings
+from src.etl.skills_mcp.common import Ranking, fail_if_nothing_read, first_seen_key, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import McpSoServerModel
 from src.utils.logging import get_logger
@@ -220,9 +221,14 @@ def run(now: datetime | None = None, output_dir: str | Path | None = None) -> di
     Returns:
         Records written (keyed by file stem). A 0 means the source gave nothing usable, and the previous file
         was left in place.
+
+    Raises:
+        RuntimeError: When the ranking could not be read or holds no server. Nothing was saved, and the previous
+            file is left in place.
     """
     written = run_rankings(RANKINGS, source=SOURCE, now=now, output_dir=output_dir)
     report(SOURCE, written)
+    fail_if_nothing_read(SOURCE, written)
     return written
 
 
