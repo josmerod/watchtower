@@ -10,6 +10,9 @@ newsletter that cannot be read is ONE ERROR line with its cause (the HTTP status
 the address): the run goes on with the others, and fails when none could be read. A connection error, a timeout, a 429
 and a 5xx are tried again, three attempts in all; any other 4xx, and a 4xx or a 5xx that carries Cloudflare's challenge
 header, are not. No title is read for it: a newsletter called «Just a moment» is a newsletter.
+
+A newsletter is a slug, and its feed is the one Substack serves under it; or a dict with the slug and the full address
+of its feed, for a newsletter on its own domain (T-397). Every request carries the descriptive User-Agent of T-336.
 """
 
 import json
@@ -20,26 +23,44 @@ from src.etl.base import BaseETL
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
 from src.utils.text import html_to_text, plain_excerpt
 
-# Newsletter slugs to scrape — add more as needed
-DEFAULT_NEWSLETTERS: list[str] = [
+# Newsletter slugs — add more as needed. A newsletter on its own domain is a dict with its slug and the address of its feed: Substack
+# answers 404 under the slug.
+DEFAULT_NEWSLETTERS: list[str | dict[str, str]] = [
     "aimadesimple0",  # AI Made Simple by Nitin Sharma
     "adhdweasel",  # The ADHD Weasel
-    "interconnects",  # Interconnects (AI research) by Nathan Lambert
+    {"slug": "interconnects", "url": "https://www.interconnects.ai/feed"},  # Interconnects (AI research) by Nathan Lambert
     "thepragmaticengineer",  # The Pragmatic Engineer (redirects to custom domain)
 ]
+
+
+def _feed_address(newsletter: str | dict[str, str]) -> tuple[str, str]:
+    """The slug of a newsletter and the address of its feed (T-397).
+
+    A newsletter given as a dict takes the full address of its feed under ``url``, for one that Substack does not serve under its
+    slug; the address built from the slug stays the default when it is absent.
+
+    Raises:
+        ValueError: A dict that names no slug. The message gives the keys it got, never a value: an address is a value.
+    """
+    if not isinstance(newsletter, dict):
+        return newsletter, f"https://{newsletter}.substack.com/feed"
+    slug = newsletter.get("slug")
+    if not slug:
+        raise ValueError(f"a newsletter given as a dict needs a slug, under 'slug': got the keys {sorted(newsletter)}")
+    return slug, newsletter.get("url") or f"https://{slug}.substack.com/feed"
 
 
 class SubstackETL(BaseETL):
     """ETL pipeline for Substack newsletters.
 
-    Reads Substack's native RSS feeds ({slug}.substack.com/feed) with feedparser, from the
-    bytes ``requests`` fetches, to extract post metadata.
+    Reads Substack's native RSS feeds ({slug}.substack.com/feed), or the feed at the address its configuration gives for
+    a newsletter on its own domain, with feedparser, from the bytes ``requests`` fetches, to extract post metadata.
     """
 
     def __init__(
         self,
         name: str = "substack",
-        newsletters: list[str] | None = None,
+        newsletters: list[str | dict[str, str]] | None = None,
         max_posts_per_newsletter: int = 30,
         **kwargs,
     ):
@@ -47,7 +68,8 @@ class SubstackETL(BaseETL):
 
         Args:
             name: ETL pipeline name (used for output directory).
-            newsletters: List of Substack newsletter slugs.
+            newsletters: Substack newsletter slugs; or dicts with a slug and, for a newsletter on its own domain, the
+                address of its feed under ``url``.
             max_posts_per_newsletter: Max posts to fetch per newsletter.
             **kwargs: Additional BaseETL keyword arguments.
         """
@@ -68,8 +90,9 @@ class SubstackETL(BaseETL):
         all_entries: list[dict] = []
         failed = 0
 
-        for slug in self.newsletters:
-            feed_url = f"https://{slug}.substack.com/feed"
+        # Settled before the first request: a configuration that names no newsletter fails the run before anything is asked
+        addresses = [_feed_address(newsletter) for newsletter in self.newsletters]
+        for slug, feed_url in addresses:
             self.logger.info(f"Fetching RSS feed: {feed_url}")
 
             try:

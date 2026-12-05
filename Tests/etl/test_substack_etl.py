@@ -4,7 +4,7 @@ Until the change ``feedparser.parse`` made the request itself, and it raises for
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with posts or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
 
-Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with RSS Feeds and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first post called «Just a moment», and a 200 that holds a page is a newsletter that answered nothing, like a feed without posts. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's.
+Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with RSS Feeds and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first post called «Just a moment», and a 200 that holds a page is a newsletter that answered nothing, like a feed without posts. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's. Since T-397 a newsletter may give the full address of its feed in its configuration: the one on its own domain does, and the address built from the slug stays the default for the others.
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
@@ -19,11 +19,14 @@ import feedparser
 import pytest
 import requests
 
+import src.etl.substack.substack_etl as substack_etl
 from src.etl.base import ETLError
 from src.etl.substack.substack_etl import SubstackETL
 from src.utils import feed_fetch
 
 NEWSLETTERS = ["alpha", "beta"]  # two feeds, so one can fail while the other answers
+# A newsletter on its own domain: its configuration gives the address of its feed (T-397)
+OWN_DOMAIN = {"slug": "gamma", "url": "https://www.gamma.example/feed"}
 LATEST = "latest.json"
 PREVIOUS = b'[{"title": "the post of yesterday"}]'
 MOVED = 301  # what alpha's address answers to MOVED_TO: a redirect requests follows itself
@@ -173,9 +176,9 @@ def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answ
     return calls
 
 
-def _etl() -> SubstackETL:
-    """An instance on the isolated root over two feeds, with no pause between the retries of the class."""
-    etl = SubstackETL(newsletters=NEWSLETTERS)
+def _etl(newsletters: list[str | dict[str, str]] | None = None) -> SubstackETL:
+    """An instance on the isolated root over the two feeds, with no pause between the retries of the class."""
+    etl = SubstackETL(newsletters=newsletters or NEWSLETTERS)
     etl.retry_delay = 0  # the class waits 5, 10 and 20 s between its attempts in production; nothing here
     return etl
 
@@ -508,6 +511,59 @@ def test_a_feed_behind_a_redirect_is_read_and_a_redirect_to_a_404_names_the_404(
     assert [call["url"] for call in calls] == [_url("alpha"), _url("beta")]  # one request each: following the redirect is not the module's doing
     assert _errors(caplog) == ["  → Error fetching 'beta' after 1 attempt: HTTP 404"]  # the 301 feedparser used to keep is not what the target answered
     assert [post["newsletter"] for post in _saved(etl)] == ["alpha"]
+
+
+# --- A newsletter on its own domain (T-397) ---
+
+
+def test_a_newsletter_on_its_own_domain_is_read_at_the_address_of_its_configuration(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """The module built {slug}.substack.com/feed for every newsletter, and the one on its own domain answered 404 at every cycle. Its
+    configuration gives the address of its feed now: one request, like the others, and its posts saved under its slug."""
+    etl = _etl([NEWSLETTERS[0], OWN_DOMAIN])
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, GOOD)
+
+    assert etl.run().is_successful is True
+
+    assert [call["url"] for call in calls] == [_url("alpha"), OWN_DOMAIN["url"]] and pauses == []  # one request each; the address built from the slug is not asked
+    assert _errors(caplog) == [] and _warnings(caplog) == []
+    assert [(post["title"], post["newsletter"], post["source"]) for post in _saved(etl)] == [("One post", "alpha", "Substack (alpha)"), ("One post", "gamma", "Substack (gamma)")]
+    assert _summary(etl)["status"] == "ok"
+
+
+def test_a_newsletter_configured_as_a_dict_without_an_address_keeps_the_address_of_its_slug(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The address built from the slug stays the default when the configuration gives none."""
+    etl = _etl([{"slug": "gamma"}])
+    calls = _serve(monkeypatch, GOOD)
+
+    assert etl.run().is_successful is True
+
+    assert [call["url"] for call in calls] == [_url("gamma")]
+
+
+def test_the_default_configuration_gives_the_newsletter_on_its_own_domain_the_address_of_its_feed() -> None:
+    """The four newsletters of production: three on Substack, and one on its own domain. Nothing is asked here."""
+    addresses = [substack_etl._feed_address(newsletter) for newsletter in substack_etl.DEFAULT_NEWSLETTERS]
+
+    assert addresses == [
+        ("aimadesimple0", "https://aimadesimple0.substack.com/feed"),
+        ("adhdweasel", "https://adhdweasel.substack.com/feed"),
+        ("interconnects", "https://www.interconnects.ai/feed"),
+        ("thepragmaticengineer", "https://thepragmaticengineer.substack.com/feed"),
+    ]
+
+
+def test_a_newsletter_configured_without_a_slug_fails_the_run_before_any_request_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A configuration that names no newsletter is not read as one: the run fails with its message, nothing is asked, and the previous file stays."""
+    etl = _etl([NEWSLETTERS[0], {"url": OWN_DOMAIN["url"]}])
+    previous = etl.output_dir / LATEST
+    previous.write_bytes(PREVIOUS)
+    calls = _serve(monkeypatch, GOOD)
+
+    with pytest.raises(ETLError, match="needs a slug"):
+        etl.run()
+
+    assert calls == [] and previous.read_bytes() == PREVIOUS
 
 
 # What counts as a refusal is the helper's rule, pinned once for the three modules in ``Tests/unit/test_feed_fetch.py``; the runs above
