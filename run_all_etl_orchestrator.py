@@ -90,8 +90,6 @@ ETL_SCRIPTS = [
     "src/etl/ai_platforms/replicate_models_etl.py",
     "src/etl/ai_platforms/replicate_explore_playwright_etl.py",
     "src/etl/ai_platforms/ollama_library_etl.py",  # T-075: newest ollama.com/library models — Radar "🦙 Ollama"
-    # Watchers
-    "src/watchers/ms_skills_watcher.py",
     # Youtube
     "src/etl/youtube_shorts_ocr_etl.py",
     # Courses
@@ -144,8 +142,6 @@ ETL_SCRIPTS = [
     "src/etl/expanded/stackexchange_etl.py",
     "src/etl/expanded/openalex_etl.py",
     "src/etl/expanded/kaggle_etl.py",
-    # Miners
-    "src/miners/crypto_sentiment_miner.py",
     # Open Source Projects
     "src/etl/opensource/opensource_projects_etl.py",
     "src/etl/github/stack_releases_etl.py",  # TR-F4: GitHub releases of the self-hosted stack — Radar "Mi stack" (T-051)
