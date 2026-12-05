@@ -302,7 +302,7 @@ def main():
 
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            raise RuntimeError("Good Devs ETL read nothing: no entries from any of its 33 feeds; nothing was saved and the previous files are kept")
+            raise RuntimeError(f"Good Devs ETL read nothing: no entries from any of its {len(RSS_URLS)} feeds; nothing was saved and the previous files are kept")
 
         # Process the articles
         processed_articles = process_gooddevs_articles(articles)
