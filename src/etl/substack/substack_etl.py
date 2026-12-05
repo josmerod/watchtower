@@ -8,6 +8,7 @@ unified format, and loads to JSON for Knowledge Garden consumption.
 import json
 import os
 from datetime import datetime
+from typing import Any
 
 import feedparser
 
@@ -21,6 +22,27 @@ DEFAULT_NEWSLETTERS: list[str] = [
     "interconnects",  # Interconnects (AI research) by Nathan Lambert
     "thepragmaticengineer",  # The Pragmatic Engineer (redirects to custom domain)
 ]
+
+
+def _request_failure(feed: Any) -> str | None:
+    """Why the request behind ``feed`` failed, or ``None`` when it was answered, whatever the body held.
+
+    feedparser keeps two kinds of failed request in the feed it returns instead of raising: an HTTP error comes back as
+    the status of the feed, and a connection that could not be made as ``bozo`` with the exception and no status at all.
+    Any other exception of the exchange raises out of ``feedparser.parse()``, into the ``except`` of ``extract()``.
+    A 2xx is a request that was answered. A 3xx is a redirect feedparser followed, and it keeps the status of the first
+    hop whatever the target answered, so there the feed itself says whether one came back.
+    """
+    status = feed.get("status")
+    if isinstance(status, int):
+        if status >= 400:
+            return f"HTTP {status}"
+        if status >= 300 and not (feed.get("version") or feed.entries):
+            return f"HTTP {status} and no feed came back"
+        return None
+    if feed.get("bozo"):
+        return type(feed.bozo_exception).__name__
+    return None
 
 
 class SubstackETL(BaseETL):
@@ -56,6 +78,7 @@ class SubstackETL(BaseETL):
     def extract(self) -> list[dict]:
         """Extract post metadata from Substack RSS feeds."""
         all_entries: list[dict] = []
+        failed = 0
 
         for slug in self.newsletters:
             feed_url = f"https://{slug}.substack.com/feed"
@@ -63,6 +86,13 @@ class SubstackETL(BaseETL):
 
             try:
                 parsed = feedparser.parse(feed_url)
+
+                # A failed request is not a feed without posts: logged as an error, and counted
+                failure = _request_failure(parsed)
+                if failure:
+                    self.logger.error(f"  → Error fetching '{slug}': {failure}")
+                    failed += 1
+                    continue
 
                 if parsed.bozo and not parsed.entries:
                     self.logger.warning(f"Feed for '{slug}' returned errors: {parsed.bozo_exception}")
@@ -76,6 +106,11 @@ class SubstackETL(BaseETL):
 
             except Exception as e:  # broad by design: feedparser network fetch + parse of external feed
                 self.logger.error(f"  → Error fetching '{slug}': {e}")
+                failed += 1
+
+        # Every feed failed: a failed run for BaseETL.run(), not the empty one an empty list would make of it (T-214)
+        if self.newsletters and failed == len(self.newsletters):
+            raise RuntimeError(f"Substack ETL read nothing: none of the {len(self.newsletters)} feeds asked could be read; nothing was saved and the previous file is kept")
 
         self.logger.info(f"Total extracted posts: {len(all_entries)}")
         self.metrics.records_extracted = len(all_entries)
