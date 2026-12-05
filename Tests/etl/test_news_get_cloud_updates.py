@@ -124,6 +124,17 @@ def test_one_failed_feed_costs_only_that_feed(monkeypatch: pytest.MonkeyPatch, r
     assert f"Failed to fetch {failed}: {REFUSED}" in lines  # the failed feed is logged, as before
 
 
+def test_a_run_that_reads_nothing_logs_the_error_before_it_ends(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, REFUSED))
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    # The scheduler learns it from the exit code; the common log learns it from this line, as from the other feeds of the folder
+    errors = [record.getMessage() for record in caplog.records if record.name == "CloudUpdatesETL" and record.levelname == "ERROR"]
+    assert any(line.startswith("Cloud Updates ETL failed: Cloud Updates ETL read nothing") for line in errors)
+
+
 def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     calls = _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
 
