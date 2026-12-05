@@ -65,6 +65,11 @@ RULE_CONFIRM_TYPE = "rule-confirm"
 # What the public page says in place of the introduction: it lists the rules and changes none (T-285).
 INTRO_PUBLIC = "Las reglas de alerta de Watchtower, en solo lectura: en la página pública no se crean ni se cambian."
 
+# What the tab says of a store it cannot read or write (T-386): sentences of its own, the same under every hostname.
+# The type of the error goes to the log; its text never reaches the page.
+STORE_UNREADABLE = "El almacén de reglas de alerta no se puede leer ahora mismo: no se puede abrir o no contiene una lista de reglas. No se ha cambiado nada. El tipo del error está en el registro del panel."
+RULE_NOT_CHANGED = "No se pudo cambiar la regla: el almacén de reglas de alerta no se puede leer ni escribir ahora mismo. No se ha cambiado nada."
+
 
 def visible_rules(rules: list[Any]) -> list[Any]:
     """The rules this request may see: under the public hostname those of the private tabs stay out (T-251)."""
@@ -97,13 +102,21 @@ class NotificationsManager:
     under the project root, so the tab shows the rules the ETLs and the watchers
     write wherever the dashboard was started from (T-255). Nothing is created
     until a rule is written: the store makes its folder then.
+
+    A store that cannot be read or written is the store's error, ``rules_store.RulesStoreError``, and it
+    goes up as it came: the tab catches it where it draws its message (T-386), so that a store that cannot be
+    read never reads as an empty one, nor a rule that was not changed as one that was.
     """
 
     def __init__(self):
         self.rules_file = rules_store.default_rules_file()
 
     def load_rules(self) -> list[dict[str, Any]]:
-        """Load all alert rules from the shared store (empty when absent)."""
+        """Load all alert rules from the shared store (empty when absent).
+
+        Raises:
+            rules_store.RulesStoreError: The store exists and cannot be read, or is not a list of rules.
+        """
         return rules_store.load_rules(self.rules_file)
 
     def save_rule(self, rule: dict[str, Any]) -> bool:
@@ -114,14 +127,13 @@ class NotificationsManager:
                 replaced, otherwise the rule is appended.
 
         Returns:
-            ``True`` on success (including a no-op unchanged payload),
-            ``False`` if the write failed.
+            ``True``: the rule reached the disk (also when it changed nothing).
+
+        Raises:
+            rules_store.RulesStoreError: The store cannot be read or written. Nothing was changed.
         """
-        try:
-            rules_store.upsert_rule(rule, rules_file=self.rules_file)
-            return True
-        except rules_store.RulesStoreError:  # it raises since T-386 instead of logging a store it could not read or write
-            return False
+        rules_store.upsert_rule(rule, rules_file=self.rules_file)
+        return True
 
     def delete_rule(self, rule_id: str) -> bool:
         """Remove a rule by id from the shared store.
@@ -130,26 +142,28 @@ class NotificationsManager:
             rule_id: ID of the rule to remove.
 
         Returns:
-            ``True`` if the rule was present and removed, ``False`` otherwise.
+            ``True`` if the rule was present and removed, ``False`` if it was not there.
+
+        Raises:
+            rules_store.RulesStoreError: The store cannot be read or written. Nothing was changed.
         """
-        try:
-            return rules_store.resolve_rule(rule_id, rules_file=self.rules_file)
-        except rules_store.RulesStoreError:
-            return False
+        return rules_store.resolve_rule(rule_id, rules_file=self.rules_file)
 
     def set_active(self, rule_id: str, active: bool) -> bool:
-        """Deactivate or reactivate a rule made by hand; ``False`` if it is absent or the write failed."""
-        try:
-            return rules_store.set_rule_active(rule_id, active, rules_file=self.rules_file)
-        except rules_store.RulesStoreError:
-            return False
+        """Deactivate or reactivate a rule made by hand; ``False`` if it is absent.
+
+        Raises:
+            rules_store.RulesStoreError: The store cannot be read or written. Nothing was changed.
+        """
+        return rules_store.set_rule_active(rule_id, active, rules_file=self.rules_file)
 
     def set_paused(self, rule_id: str, paused: bool = True) -> bool:
-        """Pause or resume a managed rule (T-291); ``False`` if it is absent or the write failed."""
-        try:
-            return rules_store.pause_rule(rule_id, paused, rules_file=self.rules_file)
-        except rules_store.RulesStoreError:
-            return False
+        """Pause or resume a managed rule (T-291); ``False`` if it is absent.
+
+        Raises:
+            rules_store.RulesStoreError: The store cannot be read or written. Nothing was changed.
+        """
+        return rules_store.pause_rule(rule_id, paused, rules_file=self.rules_file)
 
 
 def render_notifications_tab() -> dbc.Container:
@@ -558,11 +572,16 @@ def rules_list_content() -> Any:
     """The list of alert rules as the tab shows it.
 
     The tab draws it when it is rendered, and the buttons above it ask for it again (T-330). A store
-    that cannot be read is said on the tab and left in the log: the page still renders.
+    that cannot be read is an error state of the tab (T-386): a sentence of the tab's own, never the
+    text of the error and never the empty list that would read as «no rules». The log keeps the type
+    of the error. The page still renders.
     """
     try:
         manager = NotificationsManager()
         return render_rules_list(visible_rules(manager.load_rules()))
+    except rules_store.RulesStoreError as exc:
+        logger.error("The list of alert rules could not be read (%s)", type(exc).__name__)  # the type alone: it is what the log keeps of the failure
+        return dbc.Alert(STORE_UNREADABLE, color="danger", dismissable=True, className="mb-0")
     except Exception as e:
         logger.error("The list of alert rules could not be read: %s", e)
         return dbc.Alert(f"Error al cargar las reglas: {e!s}", color="danger", dismissable=True, className="mb-0")
@@ -612,16 +631,22 @@ def _act_on_rule(ident: dict[str, Any]) -> dbc.Alert:
     rule_id = str(ident.get("rule") or "")
     manager = NotificationsManager()
     action = ident.get("action")
-    if action is None:  # «Eliminar» confirmed
-        return _note("Regla eliminada." if manager.delete_rule(rule_id) else "La regla ya no estaba.")
-    if action == "toggle":
-        rule = next((r for r in manager.load_rules() if r.get("id") == rule_id), None)
-        active = not bool((rule or {}).get("active", True))
-        return _note("Regla activada." if active else "Regla desactivada.", manager.set_active(rule_id, active))
-    if action == "pause":
-        return _note("Regla en pausa: quien la mantiene no la recordará hasta que la reanudes.", manager.set_paused(rule_id))
-    if action == "resume":
-        return _note("Regla reanudada.", manager.set_paused(rule_id, paused=False))
+    try:
+        if action is None:  # «Eliminar» confirmed
+            return _note("Regla eliminada." if manager.delete_rule(rule_id) else "La regla ya no estaba.")
+        if action == "toggle":
+            rule = next((r for r in manager.load_rules() if r.get("id") == rule_id), None)
+            active = not bool((rule or {}).get("active", True))
+            return _note("Regla activada." if active else "Regla desactivada.", manager.set_active(rule_id, active))
+        if action == "pause":
+            return _note("Regla en pausa: quien la mantiene no la recordará hasta que la reanudes.", manager.set_paused(rule_id))
+        if action == "resume":
+            return _note("Regla reanudada.", manager.set_paused(rule_id, paused=False))
+    except rules_store.RulesStoreError as exc:
+        # The store cannot be read or written: nothing reached the disk. The note says that; it must not read as «the rule
+        # was gone» nor as the change asked for, which a ``False`` of the manager would have (T-386).
+        logger.error("A rule of the alert store was not changed (%s)", type(exc).__name__)  # the type alone
+        return dbc.Alert(RULE_NOT_CHANGED, color="danger", dismissable=True, duration=5000, className="mt-3")
     return _note("Acción desconocida.", ok=False)
 
 
@@ -715,22 +740,24 @@ def register_notifications_callbacks(app):
                 "notification_channels": [{"type": "browser", "value": True}],
             }
 
-            if manager.save_rule(new_rule):
-                return dbc.Alert(
-                    "Regla guardada correctamente.",
-                    color="success",
-                    dismissable=True,
-                    duration=3000,
-                    className="mt-3",
-                )
-            else:
-                return dbc.Alert(
-                    "Error al guardar la regla",
-                    color="danger",
-                    dismissable=True,
-                    duration=5000,
-                    className="mt-3",
-                )
+            manager.save_rule(new_rule)
+            return dbc.Alert(
+                "Regla guardada correctamente.",
+                color="success",
+                dismissable=True,
+                duration=3000,
+                className="mt-3",
+            )
+        except rules_store.RulesStoreError as exc:
+            # The store cannot be read or written: the rule was not saved, and the tab says so in a sentence of its own (T-386).
+            logger.error("A rule was not saved (%s)", type(exc).__name__)  # the type alone
+            return dbc.Alert(
+                "Error al guardar la regla",
+                color="danger",
+                dismissable=True,
+                duration=5000,
+                className="mt-3",
+            )
         except Exception as e:
             return dbc.Alert(
                 f"Error al guardar la regla: {e!s}",
