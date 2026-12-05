@@ -276,6 +276,34 @@ def test_manual_rules_are_preserved(tmp_path, monkeypatch):
     assert json.loads(rules_file.read_text(encoding="utf-8")) == [manual]
 
 
+def test_a_damaged_store_fails_the_run_after_the_check_is_saved(tmp_path, monkeypatch, caplog):
+    """T-386: a store that cannot be read ends the run with the error of the store, not with a line of error and exit 0.
+
+    The check itself is not lost: its summary is written and its state saved before the sync, and the store keeps its text.
+    """
+    from src.alerts.rules_store import RulesStoreCorrupt
+    from src.watchers import data_freshness_watcher as dfw
+
+    monkeypatch.setattr(dfw, "SOURCE_FILES", _registry("news/x_latest.json"))
+    data_dir = tmp_path / "data"
+    _touch(data_dir / "news" / "x_latest.json", 200, now=NOW)
+    rules_file = tmp_path / "alerts" / "rules.json"
+    rules_file.parent.mkdir(parents=True)
+    damaged = "{not a list of rules"
+    rules_file.write_text(damaged, encoding="utf-8")
+    watcher = _hermetic_watcher(tmp_path)
+
+    with caplog.at_level("INFO", logger="src.watchers.data_freshness_watcher"):
+        with pytest.raises(RulesStoreCorrupt):
+            watcher.check_freshness(data_dir=data_dir, now=NOW, rules_file=rules_file)
+
+    assert rules_file.read_text(encoding="utf-8") == damaged  # nothing was written over it, and no lock was left
+    assert not (rules_file.parent / "rules.json.lock").exists()
+    assert json.loads(watcher.output_file.read_text(encoding="utf-8"))["counts"]["critical"] == 1  # the summary of this check
+    assert json.loads(watcher.state_file.read_text(encoding="utf-8"))["statuses"] == {"t": "critical"}  # and its state
+    assert [record.message for record in caplog.records if record.levelname == "ERROR"] == ["Failed to sync freshness alert rules: RulesStoreCorrupt"]  # the type alone
+
+
 # --- The age of the content (T-176): a file rewritten every cycle can hold years-old items ---
 
 

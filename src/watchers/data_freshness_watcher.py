@@ -868,6 +868,10 @@ class DataFreshnessWatcher(BaseWatcher):
 
         Returns:
             The freshness summary dict (unchanged schema).
+
+        Raises:
+            RulesStoreError: The alert-rule store could not be read or written. The check itself is not lost:
+                its summary is written and its state saved first, and the run ends with this error (T-386).
         """
         now = time.time() if now is None else now
         summary = assess_freshness(data_dir=data_dir, now=now)
@@ -897,9 +901,13 @@ class DataFreshnessWatcher(BaseWatcher):
 
         try:
             alert_counts = sync_freshness_rules(summary, rules_file=rules_file, now=now)
-            logger.info(f"Freshness alert rules: {alert_counts['created']} created, {alert_counts['updated']} updated, {alert_counts['unchanged']} unchanged, {alert_counts['resolved']} resolved")
-        except Exception as e:  # alert wiring must never break the freshness check
-            logger.error(f"Failed to sync freshness alert rules: {e}")
+        except Exception as exc:
+            # The check itself is not lost: its summary is written and its state saved above. What failed is the sync of
+            # the alert rules, and the run must say so (T-386): it ends with the error of the store, and the scheduler
+            # counts the watcher as failed while the store cannot be read or written. The type alone: never the message.
+            logger.error(f"Failed to sync freshness alert rules: {type(exc).__name__}")
+            raise
+        logger.info(f"Freshness alert rules: {alert_counts['created']} created, {alert_counts['updated']} updated, {alert_counts['unchanged']} unchanged, {alert_counts['resolved']} resolved")
         return summary
 
 
