@@ -17,6 +17,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from Tests.conftest import run_coroutine
 from src.etl.goldigging import goldigging_coursera_courses as etl
+from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
 
 OUTPUT = "data/coursera"  # BASE_OUTPUT_DIR of the module
 TIMEOUT = PlaywrightError("Page.goto: Timeout 60000ms exceeded.")
@@ -255,7 +256,7 @@ def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monke
 
 def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """One page gave its courses and the next one fails: the crawl stops there, the run ends normally, as it always did."""
-    caplog.set_level(logging.ERROR, logger="classcentral_scraper")
+    caplog.set_level(logging.ERROR, logger="CourseraCoursesETL")
     _previous_run(root)
     site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course")), 2: TIMEOUT})
 
@@ -263,7 +264,7 @@ def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.Mon
 
     assert sorted(course["title"] for course in _catalog_as_saved(root)) == ["Alpha Course", "Yesterday Course"]  # merged into the catalog
     assert site.visited == [0, 1, 2]  # the failed page ended the crawl: no third page was asked
-    assert f"Error processing page 2: {TIMEOUT}" in [record.getMessage() for record in caplog.records if record.name == "classcentral_scraper"]
+    assert f"Error processing page 2: {TIMEOUT}" in [record.getMessage() for record in caplog.records if record.name == "CourseraCoursesETL"]
 
 
 def test_the_script_exits_1_and_saves_nothing_when_no_course_was_read(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -294,3 +295,57 @@ def test_a_failed_write_fails_the_run_and_leaves_the_previous_catalog(monkeypatc
         run_coroutine(etl.main_async(max_pages=1))
 
     assert _saved(root) == previous  # the catalog of the last good run, its CSV and its record; no temporary file left
+
+
+# --- The logger ---
+
+
+def test_each_course_scraper_logs_under_its_own_name() -> None:
+    """Until T-378 both course scrapers logged as ``classcentral_scraper``, the site's name: one name for two scripts, and neither said which
+    course catalog it was about. Each has its own now. It is a name written out, not ``__name__``: the orchestrator runs the scripts by
+    path, where ``__name__`` is ``__main__`` for both."""
+    assert etl.logger.name == "CourseraCoursesETL"
+    assert deeplearningai.logger.name == "DeepLearningAICoursesETL"
+
+
+# --- A failed run is logged once ---
+
+
+READ_NOTHING = "Coursera courses ETL read nothing: no course was read from the Class Central catalog; nothing was saved and the previous file is kept"
+
+
+def test_a_failed_run_is_logged_once_with_one_traceback(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Until T-378 a run that read nothing was logged by ``main_async`` with its traceback and again by ``main`` with another: two lines and
+    two tracebacks for one failure. One line, one traceback, and the exit code is 1."""
+    previous = _previous_run(root)
+    _site(monkeypatch, {1: TIMEOUT})
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # main() runs its loop through the helper, in a thread
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(SystemExit) as stopped:
+        etl.main(max_pages=1)
+
+    assert [record.getMessage() for record in caplog.records if record.exc_info] == [f"Coursera courses ETL failed: {READ_NOTHING}"]
+    assert stopped.value.code == 1 and _saved(root) == previous
+
+
+# --- How many pages a run reads ---
+
+
+def test_the_command_line_reads_ten_pages_on_every_run() -> None:
+    """What production does (T-378): the orchestrator runs the script with no argument, ``--max-pages`` defaults to 10, and the scraper's
+    first-run branch (150 pages) is never reached from the command line. Kept as it is: another default would change what a fresh volume
+    reads."""
+    parser = etl._argument_parser()
+    assert parser.parse_args([]).max_pages == 10
+    assert parser.parse_args(["--max-pages", "3"]).max_pages == 3
+
+
+def test_the_scraper_built_without_a_limit_reads_150_pages_on_its_first_run_and_10_after(monkeypatch: pytest.MonkeyPatch, root: Path, tmp_path: Path) -> None:
+    """The first-run branch belongs to the scraper alone: it is reached when nothing records a previous run and no limit is given."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path / "first"))  # no record of a run there
+    assert etl.CourseraScraper(max_pages=10).max_pages == 10  # what the command line gives: ten pages on a first run too
+    assert etl.CourseraScraper().max_pages == etl.MAX_PAGES_FIRST_RUN == 150
+    _previous_run(root)
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(root))
+    assert etl.CourseraScraper().max_pages == etl.MAX_PAGES_SUBSEQUENT_RUN == 10

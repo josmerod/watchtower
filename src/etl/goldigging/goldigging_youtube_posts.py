@@ -24,9 +24,10 @@ writes its part under ``data/youtube/etl_state/parts/<theme>/`` and, once every 
 file from them all, a video two parts hold written once. Until every part exists the previous file stays whole: the
 first shard to finish after a deploy writes only its part.
 
-Exit code (T-326): 0 when the run ended and every theme it attempted counts for the day, or none was attempted; 1 when
-a crash ended the run or no theme it attempted counts. The orchestrator counts the second as a failure; the freshness
-watcher dates the theme by its state file in either case.
+Exit code (T-326): 0 when the run ended and at least one theme it attempted counts for the day, or none was attempted;
+1 when a crash ended the run or no theme it attempted counts. A theme that was attempted and does not count is in the
+log and left undated in the state, and does not fail the run on its own. The orchestrator counts the second as a
+failure; the freshness watcher dates the theme by its state file in either case.
 
 yt-dlp and a JavaScript runtime: the image ships no ``deno`` nor ``node``, and yt-dlp warns «No supported JavaScript
 runtime» when YouTube's player asks for one to solve a signature. That solving is for the URLs of the streams, which
@@ -107,7 +108,6 @@ UNAVAILABLE_VIDEO_MARKERS = ("members-only", "this channel's members", "premiere
 RAW_CHANNEL_ID = re.compile(r"UC[\w-]{22}")
 
 MAX_WORKERS_PER_CHANNEL = 2  # Max concurrent video fetches per channel (reduced from 8 to save memory)
-RATE_LIMIT_DELAY = 0.1  # Delay between API calls in seconds
 CACHE_TTL = 300  # Cache TTL in seconds (5 minutes)
 MAX_CACHE_ENTRIES = 200  # Hard cap per cache: evict oldest beyond this (was unbounded -> leak)
 CHANNEL_CACHE: dict[str, tuple[dict, float]] = {}  # Cache for channel info
@@ -134,14 +134,6 @@ def _cache_put(cache: dict, key: str, value) -> None:
         while len(cache) >= MAX_CACHE_ENTRIES:
             cache.pop(next(iter(cache)))
     cache[key] = (value, time.time())
-
-
-def caches_memory_mb() -> float:
-    """Rough estimate of cache footprint (for logging/monitoring)."""
-    import sys
-
-    total = sum(sys.getsizeof(c) for c in (CHANNEL_CACHE, VIDEO_CACHE))
-    return total / (1024 * 1024)
 
 
 def clear_caches() -> None:
@@ -232,20 +224,6 @@ def youtube_wont_serve(error: str) -> bool:
     """
     lowered = error.lower()
     return any(marker in lowered for marker in UNAVAILABLE_VIDEO_MARKERS)
-
-
-def rate_limited_fetch(url: str, ydl: yt_dlp.YoutubeDL, delay: float = RATE_LIMIT_DELAY) -> dict | None:
-    """Fetch data with rate limiting."""
-    try:
-        result = ydl.extract_info(url, download=False)
-        if delay > 0:
-            time.sleep(delay)
-        return result
-    except Exception as e:  # broad by design: yt-dlp extract_info on external site
-        logger.debug(f"Rate limited fetch failed for {url}: {e!s}")
-        if delay > 0:
-            time.sleep(delay)
-        return None
 
 
 _SERVED, _UNAVAILABLE, _FAILED = "served", "unavailable", "failed"
@@ -894,8 +872,8 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
             ``theme_groups.shard_requests`` gives it (T-327); a theme absent from it is fetched whole.
 
     Returns:
-        0 when the run ended and every theme it attempted counts for the day, or none was attempted; 1 when a crash
-        ended the run or no theme it attempted counts (T-326): the orchestrator counts the script as failed.
+        0 when the run ended and at least one theme it attempted counts for the day, or none was attempted; 1 when a
+        crash ended the run or no theme it attempted counts (T-326): the orchestrator counts the script as failed.
     """
     logger.info("Iniciando proceso ETL de canales de YouTube")
     started = time.monotonic()

@@ -87,17 +87,25 @@ class FeedFetchError(Exception):
 
 
 def _request_failure(feed: Any) -> str | None:
-    """Why the request behind ``feed`` failed, or ``None`` when it was answered (any 2xx, whatever the body held).
+    """Why the request behind ``feed`` failed, or ``None`` when it was answered, whatever the body held.
 
     feedparser keeps two kinds of failed request in the feed it returns instead of raising: an HTTP error comes back
     as the status of the feed (the body is parsed anyway), and a connection that could not be made (refused, unknown
     host, timed out while connecting) as ``bozo`` with the ``URLError`` and no status at all (seen against a local server
     on 2026-12-05). Any other exception of the exchange raises out of ``feedparser.parse``, into the ``except`` of the
     fetch. Until T-362 the two kept ones looked like a malformed feed, and the run exited 0.
+
+    What counts as failed is the rule of the base ETLs (``substack_etl.py``): a status of 400 or more; a 3xx when no
+    feed came back, because feedparser keeps the status of the first hop of a redirect and a redirect that ends in a
+    feed was answered; no status and ``bozo``, which gives the class of the exception.
     """
     status = feed.get("status")
     if isinstance(status, int):
-        return None if 200 <= status < 300 else f"HTTP {status}"
+        if status >= 400:
+            return f"HTTP {status}"
+        if status >= 300 and not (feed.get("version") or feed.entries):
+            return f"HTTP {status} and no feed came back"
+        return None
     if feed.get("bozo"):
         return type(feed.bozo_exception).__name__
     return None

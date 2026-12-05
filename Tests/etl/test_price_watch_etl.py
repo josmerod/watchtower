@@ -50,10 +50,11 @@ class Fetcher:
     A page of ``pages`` is the name of a fixture or the HTML itself (a page built for one assertion).
     """
 
-    def __init__(self, refused: set[str] | None = None, pages: dict[str, str] | None = None) -> None:
+    def __init__(self, refused: set[str] | None = None, pages: dict[str, str] | None = None, status: int = 403) -> None:
         self.calls: list[str] = []
         self.refused = refused or set()
         self.pages = {**PAGES, **(pages or {})}
+        self.status = status  # the status every refused address answers
 
     def reset(self) -> None:
         self.calls.clear()
@@ -61,7 +62,9 @@ class Fetcher:
     def __call__(self, url: str, pause: float = 0) -> str:
         self.calls.append(url)
         if url in self.refused:
-            raise common.SourceRefused(f"{url}: HTTP 403")
+            refusal = common.SourceRefused(f"{url}: HTTP {self.status}")
+            refusal.status = self.status  # set here, not in the constructor: the double works before and after the status was part of it
+            raise refusal
         page = self.pages.get(url, "price_watch_camel_home.html")
         return page if page.lstrip().startswith("<") else fixture(page)
 
@@ -144,6 +147,25 @@ class TestChollometro:
     def test_a_page_without_deals_gives_no_offer(self):
         assert chollometro.ADAPTER.offers("<html><body>Nada por aquí</body></html>", "x", Condition.EITHER) == []
 
+    def test_a_search_without_results_gives_no_offer_however_hot_the_deals_it_shows_are(self):
+        """The page of a search without results keeps the list container and fills it with «Los chollos más votados de hoy»: deals of the
+        whole site (a flight, a cat tree, a TV, a sofa) whose records have the shape of a search result. They sit in ``div`` cards while a
+        result is an ``article``: only the articles are read."""
+        page = fixture("price_watch_chollometro_empty.html")
+        assert chollometro.ADAPTER.offers(page, "zzqxwv7 invented term", Condition.EITHER) == []
+        assert chollometro.ADAPTER.nothing_message(page, "x") == "Sin chollos activos"
+
+    def test_the_search_page_is_the_one_page_the_adapter_reads(self):
+        """A page this adapter reads says ``search`` on its root and, when its deals sit outside the articles, that the search is empty.
+        Another site's page or a bare text served with 200 is not read: it holds no answer about the product."""
+        adapter = chollometro.ADAPTER
+        assert adapter.recognizes(fixture("price_watch_chollometro_search.html")) is True
+        assert adapter.recognizes(fixture("price_watch_chollometro_empty.html")) is True  # a search without results says so
+        assert adapter.recognizes(fixture("price_watch_camel_home.html")) is False
+        assert adapter.recognizes("<html><body>Un instante…</body></html>") is False
+        unmarked = fixture("price_watch_chollometro_empty.html").replace('id="threadListingEmptyPortal"', 'id="something_else"')
+        assert adapter.recognizes(unmarked) is False  # deals on the page, none where a result sits, and no empty search: a markup the adapter does not know
+
 
 # --- Amazon through camelcamelcamel ---
 
@@ -174,6 +196,15 @@ class TestCamel:
     def test_an_asin_camel_does_not_track_lands_on_its_home_page_and_gives_no_offer(self):
         assert camelcamelcamel.ADAPTER.offers(fixture("price_watch_camel_home.html"), "B0...", Condition.EITHER) == []
 
+    def test_the_product_page_is_recognized_by_its_price_table_and_the_home_page_is_not(self):
+        """The page this adapter reads carries the table of the price types. The home page, where an ASIN camel does not track lands, and
+        a block page served with 200 carry none: they say nothing about the product."""
+        adapter = camelcamelcamel.ADAPTER
+        assert adapter.recognizes(fixture("price_watch_camel_product_es.html")) is True
+        assert adapter.recognizes(fixture("price_watch_camel_product_us.html")) is True
+        assert adapter.recognizes(fixture("price_watch_camel_home.html")) is False
+        assert adapter.recognizes("<html><body>Un instante…</body></html>") is False
+
 
 # --- ShopMania ---
 
@@ -202,6 +233,15 @@ class TestShopMania:
 
     def test_a_search_without_results_gives_no_offer(self):
         assert shopmania.ADAPTER.offers(fixture("price_watch_shopmania_empty.html"), "logitech mx keys", Condition.EITHER) == []
+
+    def test_a_product_page_a_listing_and_an_empty_search_are_recognized_and_no_other_page_is(self):
+        """The three pages this adapter reads each carry what it parses: the offer rows, the cards of a listing, the container of the
+        results. Another site's page or a bare text served with 200 says nothing about the product."""
+        adapter = shopmania.ADAPTER
+        for name in ("price_watch_shopmania_product.html", "price_watch_shopmania_listing.html", "price_watch_shopmania_empty.html"):
+            assert adapter.recognizes(fixture(name)) is True
+        assert adapter.recognizes(fixture("price_watch_camel_home.html")) is False
+        assert adapter.recognizes("<html><body>Un instante…</body></html>") is False
 
 
 # --- The HTTP call ---
@@ -235,6 +275,22 @@ def test_fetch_raises_source_error_when_nobody_answers(monkeypatch: pytest.Monke
     monkeypatch.setattr(requests, "get", get)
     with pytest.raises(common.SourceError, match="no answer"):
         common.fetch("https://example.test/x", pause=0)
+
+
+def test_a_refusal_carries_its_status_and_a_silence_carries_none(monkeypatch: pytest.MonkeyPatch):
+    """The run decides by the status whether a platform refused (403, 429) or one address is gone: the exception says which it was."""
+    monkeypatch.setattr(requests, "get", lambda url, headers=None, timeout=None: Answer(429))
+    with pytest.raises(common.SourceRefused) as refused:
+        common.fetch("https://example.test/x", pause=0)
+    assert (refused.value.status, str(refused.value)) == (429, "https://example.test/x: HTTP 429")
+
+    def get(url, headers=None, timeout=None):
+        raise requests.ConnectionError("no route")
+
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(common.SourceError) as silent:
+        common.fetch("https://example.test/x", pause=0)
+    assert silent.value.status is None and not isinstance(silent.value, common.SourceRefused)
 
 
 # --- The once-a-day state ---
@@ -321,13 +377,19 @@ def test_the_id_is_a_slug_a_file_can_be_named_with():
     assert WatchProduct.model_validate({**LIST[0], "id": "b0bjtzklvf"}).condition == "new"  # the base model keeps the value
 
 
-def test_an_unknown_platform_is_logged_and_never_asked(root: Path, caplog: pytest.LogCaptureFixture, fetch: Fetcher) -> None:
+def test_an_unknown_platform_is_an_error_that_fails_the_run_and_the_others_are_read(root: Path, caplog: pytest.LogCaptureFixture, fetch: Fetcher, rules: Path) -> None:
+    """A platform the list names and the ETL does not know (a typo) is logged as an error and fails the run: until T-381 it was a warning
+    and exit 0. The other platforms of the product are read as usual, and what they read gets its alert."""
     entries = [{**LIST[1], "platforms": {"shopmania": "logitech m705", "ebay": "m705"}}]
     with caplog.at_level(logging.WARNING):
-        result = etl.run_cycle(products(entries), now=NOW, fetcher=fetch, data_dir=root / "data" / "price_watch")
-    assert fetch.calls == [SHOPMANIA]
-    assert any("ebay" in r.getMessage() and "unknown" in r.getMessage() for r in caplog.records)
+        result = etl.run_cycle(products(entries), now=NOW, fetcher=fetch, data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert fetch.calls == [SHOPMANIA]  # the known platform alone is asked
+    assert (result.unknown, result.held, result.failed) == (["m705/ebay"], [], True)
     assert [row["platform"] for row in result.rows] == ["shopmania"]
+    assert [r.getMessage() for r in caplog.records] == ["Logitech M705: the platform 'ebay' is unknown (known: chollometro, amazon, shopmania); its reading is not made and the run fails"]
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    assert [rule["id"] for rule in rules_store.load_rules(rules)] == ["price_m705"]  # no alert to protect: the alerts were synced
 
 
 def test_an_offer_in_another_currency_than_the_target_is_not_compared(root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -432,12 +494,60 @@ def fixture_text_with_price(price: float) -> str:
 def test_a_reading_without_an_offer_keeps_the_previous_price_and_appends_nothing(root: Path, fetch: Fetcher, rules: Path) -> None:
     data = root / "data" / "price_watch"
     etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
-    gone = Fetcher(pages={CHOLLOMETRO: "price_watch_camel_home.html"})  # the deals vanished: the page has none
+    gone = Fetcher(pages={CHOLLOMETRO: "price_watch_chollometro_empty.html"})  # the search has no deal any more, and its page says so
     second = etl.run_cycle(products(), now=LATER, fetcher=gone, data_dir=data, rules_file=rules)
     chollo = row_of(second.rows, "mx-keys-s", "chollometro")
     assert (chollo["price"], chollo["previous_price"], chollo["under_target"], chollo["detail"]) == (None, 79.99, False, "Sin chollos activos")
     assert [line["platform"] for line in history_lines(data, "mx-keys-s")] == ["chollometro", "amazon"]
     assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]  # Amazon is still under the target
+
+
+def test_a_page_that_is_not_the_one_the_parser_needs_is_a_reading_refused_and_the_alert_stays(root: Path, fetch: Fetcher, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What a block page or a consent wall looks like to the parser: HTTP 200 and none of the blocks it needs. That is not a page without
+    an offer — the reading did not happen. Until T-381 the price became None and the alert of the product resolved."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]  # of the keyboard only Amazon (29,99 €) is under the target
+    etl.run_cycle(products(entries), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    wall = Fetcher(pages={CAMEL: "<html><body><div class='challenge'><h1>Un instante…</h1></div></body>"})  # 200, and not the product page
+
+    with caplog.at_level(logging.WARNING):
+        second = etl.run_cycle(products(entries), now=TOMORROW, fetcher=wall, data_dir=data, rules_file=rules)
+
+    assert (second.asked, second.answered, second.refused, second.written, second.failed) == (3, 2, ["mx-keys-s/amazon"], True, True)
+    carried = row_of(second.rows, "mx-keys-s", "amazon")
+    assert (carried["price"], carried["under_target"], carried["checked_at"]) == (29.99, True, NOW.isoformat())  # the row of the last reading, as it was
+    assert snapshot(root)["rows"] == second.rows
+    assert rules.read_bytes() == before  # the alert is neither resolved nor changed
+    assert any("mx-keys-s/amazon" in r.getMessage() and "not the page the parser needs" in r.getMessage() for r in caplog.records)
+
+
+def test_an_asin_camel_does_not_track_is_a_reading_refused_not_a_product_without_price(root: Path, rules: Path) -> None:
+    """A wrong ASIN in the list lands on camel's home page, with 200: a reading that did not happen, reported as one, not a price of None
+    and an alert that resolves."""
+    data = root / "data" / "price_watch"
+    untracked = Fetcher(pages={CAMEL: "price_watch_camel_home.html"})
+
+    result = etl.run_cycle(products([{**LIST[0], "target_price": 75.0}]), now=NOW, fetcher=untracked, data_dir=data, rules_file=rules)  # the deal at 79,99 € is above the target
+
+    assert (result.asked, result.answered, result.refused, result.failed) == (2, 1, ["mx-keys-s/amazon"], True)
+    assert [row["platform"] for row in result.rows] == ["chollometro"]  # no row for a reading that did not happen
+    assert [line["platform"] for line in history_lines(data, "mx-keys-s")] == ["chollometro"]
+    assert rules_store.load_rules(rules) == []  # and no alert either: nothing under the target was read
+
+
+def test_a_search_without_deals_gives_no_price_no_history_and_no_alert(root: Path, rules: Path) -> None:
+    """At run level: a product whose Chollometro search has no result gets no price, no history line and no alert. The page shows the hottest
+    deals of the day, and until T-381 the cheapest of them (a flight at 16 €) passed for the product's price and raised its alert."""
+    invented = {"id": "invent-k", "name": "Invented Keyboard", "target_price": 50.0, "currency": "EUR", "platforms": {"chollometro": "logitech mx keys s"}}
+    empty = Fetcher(pages={CHOLLOMETRO: "price_watch_chollometro_empty.html"})
+
+    result = etl.run_cycle(products([invented]), now=NOW, fetcher=empty, data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    row = row_of(result.rows, "invent-k", "chollometro")
+    assert (row["price"], row["under_target"], row["lowest_ever"], row["detail"], row["title"]) == (None, False, None, "Sin chollos activos", None)
+    assert not (root / "data" / "price_watch" / "history" / "invent-k.json").exists()  # no offer was read: nothing to append
+    assert rules_store.load_rules(rules) == []  # no alert for a deal that is not the product's
 
 
 def test_a_refusal_keeps_the_previous_row_of_that_platform_and_fails_the_run(root: Path, fetch: Fetcher, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -451,6 +561,94 @@ def test_a_refusal_keeps_the_previous_row_of_that_platform_and_fails_the_run(roo
     assert snapshot(root)["rows"] == second.rows
     assert state.read_state(data / "etl_state.json")["mx-keys-s/amazon"] == TOMORROW.isoformat()  # asked again tomorrow, not next cycle
     assert any("mx-keys-s/amazon" in r.getMessage() and "HTTP 403" in r.getMessage() for r in caplog.records)
+
+
+# --- A platform that refuses is not asked again in the run ---
+
+
+def on_amazon(number: int) -> dict:
+    """An invented product watched on Amazon alone, at an invented ASIN that camel answers with its Spanish product page."""
+    return {"id": f"invent-{number:02d}", "name": f"Invented {number:02d}", "target_price": 40.0, "currency": "EUR", "platforms": {"amazon": f"B0INVENT{number:02d}"}}
+
+
+def camel_url(number: int) -> str:
+    return f"https://es.camelcamelcamel.com/product/B0INVENT{number:02d}"
+
+
+THREE_ON_AMAZON = [*(on_amazon(number) for number in (1, 2, 3)), LIST[1]]
+CAMEL_PAGES = {camel_url(number): "price_watch_camel_product_es.html" for number in (1, 2, 3)}
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_after_a_403_or_a_429_on_a_platform_its_other_readings_of_the_run_are_not_made(root: Path, status: int) -> None:
+    """What the module promises: three invented products share Amazon, the first reading is refused with 403 or 429 and the other two are
+    not asked — their previous rows stay in the snapshot and the platform is asked again tomorrow, not next cycle — while ShopMania is read."""
+    data = root / "data" / "price_watch"
+    first = etl.run_cycle(products(THREE_ON_AMAZON), now=NOW, fetcher=Fetcher(pages=CAMEL_PAGES), data_dir=data)
+    refusing = Fetcher({camel_url(1)}, pages=CAMEL_PAGES, status=status)
+
+    second = etl.run_cycle(products(THREE_ON_AMAZON), now=TOMORROW, fetcher=refusing, data_dir=data)
+
+    assert refusing.calls == [camel_url(1), SHOPMANIA]  # one request to the platform that refused, not three
+    assert (second.asked, second.answered, second.refused, second.skipped, second.written, second.failed) == (2, 1, ["invent-01/amazon"], ["invent-02/amazon", "invent-03/amazon"], True, True)
+    for number in (1, 2, 3):
+        assert row_of(second.rows, f"invent-{number:02d}", "amazon") == row_of(first.rows, f"invent-{number:02d}", "amazon")  # the previous row stays
+    assert snapshot(root)["rows"] == second.rows
+    assert row_of(second.rows, "m705", "shopmania")["checked_at"] == TOMORROW.isoformat()  # the other platform was read as usual
+    assert [state.read_state(data / "etl_state.json")[f"invent-{number:02d}/amazon"] for number in (1, 2, 3)] == [TOMORROW.isoformat()] * 3
+    assert [line["date"] for line in history_lines(data, "invent-02")] == [DAY]  # nothing was read: nothing was appended
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_any_other_status_is_one_address_and_the_rest_of_the_platform_is_read(root: Path, status: int) -> None:
+    """A 404 is one address the site does not serve and a 5xx may be one page: neither says the platform refuses, so the other readings are
+    made as usual, and the refused one still fails the run."""
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(THREE_ON_AMAZON), now=NOW, fetcher=Fetcher(pages=CAMEL_PAGES), data_dir=data)
+    refusing = Fetcher({camel_url(1)}, pages=CAMEL_PAGES, status=status)
+
+    second = etl.run_cycle(products(THREE_ON_AMAZON), now=TOMORROW, fetcher=refusing, data_dir=data)
+
+    assert refusing.calls == [camel_url(1), camel_url(2), camel_url(3), SHOPMANIA]
+    assert (second.asked, second.answered, second.refused, second.skipped, second.failed) == (4, 3, ["invent-01/amazon"], [], True)
+    assert row_of(second.rows, "invent-02", "amazon")["checked_at"] == TOMORROW.isoformat()
+
+
+def test_a_reading_not_made_on_chollometro_is_asked_again_next_cycle(root: Path) -> None:
+    """Chollometro is read on every cycle and takes no stamp: a reading not made is back next cycle, as a refused one is."""
+    keyboard = {"id": "invent-k", "name": "Invented Keyboard", "target_price": 50.0, "currency": "EUR", "platforms": {"chollometro": "invented keyboard"}}
+    search = "https://www.chollometro.com/search?q=invented+keyboard"
+    data = root / "data" / "price_watch"
+    pages = {search: "price_watch_chollometro_search.html"}
+    etl.run_cycle(products([LIST[0], keyboard]), now=NOW, fetcher=Fetcher(pages=pages), data_dir=data)
+
+    limiting = Fetcher({CHOLLOMETRO}, status=429)
+    second = etl.run_cycle(products([LIST[0], keyboard]), now=LATER, fetcher=limiting, data_dir=data)
+
+    assert limiting.calls == [CHOLLOMETRO]
+    assert (second.asked, second.answered, second.refused, second.skipped, second.written, second.failed) == (1, 0, ["mx-keys-s/chollometro"], ["invent-k/chollometro"], False, True)
+    assert state.read_state(data / "etl_state.json")["invent-k/chollometro"] == NOW.isoformat()  # no new stamp: the reading was not made
+
+    back = Fetcher(pages=pages)
+    third = etl.run_cycle(products([LIST[0], keyboard]), now=LATER + timedelta(hours=1), fetcher=back, data_dir=data)
+
+    assert back.calls == [CHOLLOMETRO, search]
+    assert (third.answered, third.skipped, third.failed) == (2, [], False)
+
+
+def test_the_summary_of_the_run_counts_the_readings_that_were_not_made(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The line the orchestrator keeps: the readings refused, then those not asked because their platform had refused."""
+    write_list(root, [on_amazon(1), on_amazon(2), LIST[1]])
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    state.write_state(root / "data" / "price_watch" / "etl_state.json", {"invent-01/amazon": yesterday, "invent-02/amazon": yesterday, "m705/shopmania": yesterday})  # everything is due
+    monkeypatch.setattr(etl, "fetch", Fetcher({camel_url(1)}, pages=CAMEL_PAGES, status=429))
+
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "Price watch ETL: 1 of 2 readings refused (invent-01/amazon); 1 more not asked, their platform having refused earlier in the run (invent-02/amazon); the snapshot keeps the rows of the others"
+    ]
 
 
 def test_when_everything_that_was_asked_is_refused_nothing_is_written(root: Path, fetch: Fetcher, rules: Path) -> None:
@@ -561,3 +759,172 @@ def test_main_runs_the_cycle_and_exits_zero_or_one_on_a_refusal(root: Path, fetc
     fetch.refused = {CHOLLOMETRO}
     assert etl.main() == 1
     assert len(snapshot(root)["rows"]) == 3  # the other rows stay as they were
+
+
+# --- A product the run could not judge on every platform keeps its alert ---
+
+
+def test_a_typo_in_a_platform_never_resolves_the_alert_of_the_product(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The list names a platform the ETL does not know, and it is the only platform of a product that is under target. Until T-381 the
+    product reached the alert sync without that row, nothing under target was left, and its alert resolved. Now the alerts are not synced,
+    the store stays byte for byte, and the run fails."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]  # of the keyboard only Amazon (29,99 €) is under the target
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert rules_store.pause_rule("price_mx-keys-s", rules_file=rules) is True
+    before = rules.read_bytes()
+    typo = products([{**entries[0], "platforms": {"chollometro": "logitech mx keys s", "amzon": "B0BJTZKLVF"}}, entries[1]])
+
+    with caplog.at_level(logging.ERROR):
+        second = etl.run_cycle(typo, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert rules.read_bytes() == before  # the alert of the keyboard, paused by the user, is neither resolved nor changed; the other neither
+    assert (second.answered, second.refused, second.unknown, second.held, second.written, second.failed) == (2, [], ["mx-keys-s/amzon"], ["mx-keys-s"], True, True)
+    assert [row["platform"] for row in second.rows] == ["chollometro", "shopmania"]  # the platforms that exist were read
+    assert second.alert_counts == {}
+    assert [r.getMessage() for r in caplog.records if "not synced" in r.getMessage()] == [
+        "Price watch ETL: the alerts were not synced: 1 product of the list has an alert and a platform without a reading this run (mx-keys-s: amzon is unknown); the store stays as it was"
+    ]
+
+
+def test_a_product_whose_row_was_lost_keeps_its_alert_while_the_others_are_read(root: Path, rules: Path) -> None:
+    """The snapshot is gone and the state file still dates the day's readings: a product on a daily platform has nothing due, so no row
+    this run, and the sync took it for a product that left the list and resolved its alert. The next day's reading gives it its row back."""
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    (data / "price_watch_latest.json").unlink()
+
+    second = etl.run_cycle(products(), now=LATER, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert rules.read_bytes() == before  # the alert of the mouse is still there, and that of the keyboard as it was
+    assert (second.asked, second.answered, second.written, second.failed) == (1, 1, True, True)  # Chollometro alone is due; the snapshot is written again
+    assert [row["platform"] for row in second.rows] == ["chollometro"]
+    assert second.held == ["m705"]  # the mouse has no row; the keyboard keeps its alert on the deal that was read, 79,99 € under its target
+
+    third = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert (third.held, third.failed) == ([], False)  # everything was read: the alerts are synced again
+    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]
+
+
+def test_a_platform_added_to_a_product_under_target_whose_first_reading_is_refused_holds_nothing(root: Path, rules: Path) -> None:
+    """The alert of the keyboard is Amazon's and Amazon was read; the new platform was refused on its first reading and has no row. Nothing
+    would resolve by accident, so the alerts are synced as usual."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    wider = products([{**entries[0], "platforms": {**entries[0]["platforms"], "shopmania": "logitech mx keys s"}}, entries[1]])
+    refusing = Fetcher({"https://www.shopmania.es/shopping?q=logitech+mx+keys+s"}, status=404)  # one address: the rest of ShopMania is read
+
+    second = etl.run_cycle(wider, now=TOMORROW, fetcher=refusing, data_dir=data, rules_file=rules)
+
+    assert (second.answered, second.refused, second.unknown, second.held) == (3, ["mx-keys-s/shopmania"], [], [])
+    assert second.alert_counts["unchanged"] == 2 and rules.read_bytes() == before  # the sync ran and found nothing to change
+
+
+def test_a_first_reading_refused_of_a_product_without_alert_holds_the_alerts_of_nobody(root: Path, rules: Path) -> None:
+    """A product with no alert has nothing that could resolve by accident: the alerts are synced, and the product gets the alert of what was read."""
+    refusing = Fetcher({CAMEL})
+
+    result = etl.run_cycle(products(), now=NOW, fetcher=refusing, data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert (result.answered, result.refused, result.unknown, result.held) == (2, ["mx-keys-s/amazon"], [], [])
+    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]  # the keyboard's on Chollometro's deal, 79,99 € under 80 €
+
+
+def test_main_fails_the_run_on_an_unknown_platform_and_names_what_it_did_not_sync(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The lines the orchestrator keeps: the unknown platform, the alerts not synced, and the summary of the run; the exit code is 1."""
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]
+    write_list(root, entries)
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+    assert etl.main() == 0  # the alert of the keyboard is Amazon's, 29,99 € under 75 €
+    write_list(root, [{**entries[0], "platforms": {"chollometro": "logitech mx keys s", "amzon": "B0BJTZKLVF"}}, entries[1]])
+    caplog.clear()
+
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        "Logitech MX Keys S: the platform 'amzon' is unknown (known: chollometro, amazon, shopmania); its reading is not made and the run fails",
+        "Price watch ETL: the alerts were not synced: 1 product of the list has an alert and a platform without a reading this run (mx-keys-s: amzon is unknown); the store stays as it was",
+        "Price watch ETL: 1 platform of the list is unknown (mx-keys-s/amzon); the alerts of 1 product were not synced (mx-keys-s); the snapshot keeps the rows of the others",
+    ]
+
+
+# --- A failed alert sync fails the run ---
+
+
+def broken_sync(rows: list[dict], rules_file: Path | None = None) -> dict[str, int]:
+    raise OSError("no space left on the device")
+
+
+def test_a_failed_alert_sync_fails_the_run_though_the_prices_were_read(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The readings were answered and the snapshot written, and then the alert sync raised. Until T-381 the error was logged and
+    swallowed and the run went on to exit 0: the orchestrator counted a success while the user's alert had not been synced. The
+    alerts are half of what the run owes, so the run fails; what was read stays written."""
+    monkeypatch.setattr(etl.rules_store, "sync_price_rules", broken_sync)
+    with caplog.at_level(logging.ERROR):
+        result = etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (OSError: no space left on the device)"]
+    assert (result.answered, result.written, result.failed, result.alert_counts) == (1, True, True, {})
+    assert result.alerts_failed is True and len(snapshot(root)["rows"]) == 1
+
+
+def test_main_exits_one_when_the_alerts_could_not_be_synced(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line the orchestrator keeps: the prices were read, the alerts were not synced."""
+    write_list(root, [LIST[1]])
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+    monkeypatch.setattr(etl.rules_store, "sync_price_rules", broken_sync)
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][-1] == "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written"
+    assert len(snapshot(root)["rows"]) == 1
+
+
+def test_an_alert_store_that_takes_nothing_fails_the_run(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The store cannot be read or written (here: a directory sits where the file should be). ``rules_store`` logs and swallows both, and
+    the sync reports ``created`` for a rule that never reached the disk: until T-381 the run exited 0 with the counts at INFO, and the
+    user's alert was nowhere. The store is read back after the sync: a rule it lacks fails the run."""
+    rules.mkdir(parents=True)
+    write_list(root, [LIST[1]])
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records if r.name == "PriceWatch_ETL"] == [
+        f"Price watch ETL: the alerts were not synced: the store did not take 1 rule ({rules_store.price_rule_id('m705')})",
+        "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written",
+    ]
+    assert len(snapshot(root)["rows"]) == 1
+
+
+def test_a_rule_the_store_kept_as_built_is_not_reported(root: Path, rules: Path) -> None:
+    """The read-back after the sync knows a rule the user paused and a rule the sync left unchanged: both are in the store as built."""
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
+    assert rules_store.pause_rule(rules_store.price_rule_id("mx-keys-s"), rules_file=rules) is True
+    before = rules.read_bytes()
+
+    second = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert (second.alerts_failed, second.failed, second.held) == (False, False, [])
+    assert rules.read_bytes() == before and second.alert_counts["unchanged"] == 2
+
+
+def test_a_rule_the_store_keeps_at_its_old_target_is_reported(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user raised the target and the store could not be written: it still holds the rule built with the old one, while the sync
+    reported ``updated``. The read-back tells the two apart."""
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    monkeypatch.setattr(etl.rules_store, "save_rules", lambda *args, **kwargs: False)  # the write fails, as silently as the real one does
+    raised = products([{**LIST[1], "target_price": 38.0}])
+
+    second = etl.run_cycle(raised, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert rules.read_bytes() == before  # the store did not take it
+    assert second.alert_counts["updated"] == 1
+    assert (second.alerts_failed, second.failed) == (True, True)

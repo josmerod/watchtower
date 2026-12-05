@@ -3,8 +3,16 @@
 Scrapes classcentral.com/provider/coursera (not coursera.org). The dashboard
 Learning tab prefers data/classcentral/coursera_courses.json and falls back to
 this ETL's output.
+
+How many pages a run reads (T-378): 10 on every run, first run included. The orchestrator runs this file with no
+argument, ``--max-pages`` then defaults to 10, and each run merges what it read into the catalog and stamps it. The
+scraper built without ``max_pages`` reads 150 pages when no run is recorded yet and 10 after; that branch is not
+reached from the command line since the argument got a default (5 in April 2025, five days after it was added
+without one; 10 since May 2025). It stays as production runs it: a fresh volume then gets the newest ten pages,
+not 150.
 """
 
+import argparse
 import asyncio
 import json
 import os
@@ -21,8 +29,8 @@ from src.utils.course_deduplication import deduplicate_courses
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
-# Set up logging
-logger = get_logger("classcentral_scraper")
+# The logger's name is written out: the orchestrator runs this file by path, where ``__name__`` is ``__main__`` (T-378).
+logger = get_logger("CourseraCoursesETL")
 
 # Constants
 BASE_OUTPUT_DIR = "data/coursera"
@@ -342,24 +350,22 @@ class CourseraScraper:
 async def main_async(max_pages: int | None = None) -> None:
     """Asynchronous main entry point for the script.
 
+    A failure propagates to ``main``, which logs it once with its traceback and exits 1.
+
     Args:
         max_pages: Optional override for the number of pages to scrape.
     """
     logger.info("Starting Coursera course scraping process")
-
-    try:
-        scraper = CourseraScraper(max_pages=max_pages)
-        await scraper.run()
-        logger.info("Coursera course scraping completed successfully")
-    except Exception as e:  # broad by design: wrapper around Playwright scraper run()
-        logger.error(f"Error during Coursera course scraping: {e!s}", exc_info=True)
-        raise  # the script exits 1: what failed here, a run that read nothing included, is no success
+    scraper = CourseraScraper(max_pages=max_pages)
+    await scraper.run()
+    logger.info("Coursera course scraping completed successfully")
 
 
 def main(max_pages: int | None = None) -> None:
     """Synchronous main entry point for the script.
 
-    This function sets up the event loop and runs the async main function.
+    This function sets up the event loop and runs the async main function. A failure is logged here, once, with its
+    traceback, and the script exits 1.
 
     Args:
         max_pages: Optional override for the number of pages to scrape.
@@ -374,17 +380,18 @@ def main(max_pages: int | None = None) -> None:
         logger.info("Script interrupted by user")
         sys.exit(0)
     except Exception as e:  # broad by design: asyncio entry point incl. event-loop policy setup
-        logger.error(f"Unhandled exception: {e}", exc_info=True)
+        logger.error(f"Coursera courses ETL failed: {e}", exc_info=True)
         sys.exit(1)
 
 
-if __name__ == "__main__":
-    # Parse command line arguments
-    import argparse
-
+def _argument_parser() -> argparse.ArgumentParser:
+    """The command line of the script: ``--max-pages``, 10 pages when it is not given (the module docstring says why)."""
     parser = argparse.ArgumentParser(description="Scrape Coursera courses from classcentral.com provider page")
     parser.add_argument("--max-pages", type=int, help="Maximum number of pages to scrape", default=10)
-    args = parser.parse_args()
+    return parser
 
+
+if __name__ == "__main__":
+    args = _argument_parser().parse_args()
     main(max_pages=args.max_pages)
     logger.info("ClassCentral Coursera scraper script completed")

@@ -1,9 +1,10 @@
 """What a platform adapter of the price watch looks like.
 
 An adapter turns what a site answers to one anonymous request into :class:`Offer` objects. It keeps no state, writes
-no file and never retries: ``src.etl.price_watch/common.fetch`` gets the page and the adapter reads it. Each adapter
-module states the route it reads and what the live investigation saw; its fixture under ``Tests/etl/fixtures/`` is
-a trim of that answer.
+no file and never retries: ``src.etl.price_watch.common.fetch`` gets the page and the adapter reads it. An adapter also
+says whether a page is one it reads (:meth:`Adapter.recognizes`): a 200 that holds another page is a reading refused,
+not an answer without an offer. Each adapter module states the route it reads and what the live investigation saw; its
+fixture under ``Tests/etl/fixtures/`` is a trim of that answer.
 """
 
 from __future__ import annotations
@@ -34,7 +35,11 @@ class Offer:
 
 
 class Adapter(ABC):
-    """A platform: the address of a lookup, and the offers of the page at that address."""
+    """A platform: the address of a lookup, whether a page is the one it reads, and the offers of that page.
+
+    ``offers`` stays a pure read of the page it is given. Whether the page is one the adapter reads at all is
+    :meth:`recognizes`, which the ETL asks before reading an answer.
+    """
 
     key: str  # what the products list says: amazon, chollometro, shopmania
     label: str  # what the tab and the alerts say
@@ -43,6 +48,12 @@ class Adapter(ABC):
     @abstractmethod
     def url_for(self, lookup: str) -> str:
         """The address to read for ``lookup``: an ASIN, a search term or the address of a saved search."""
+
+    @abstractmethod
+    def recognizes(self, page: str) -> bool:
+        """Whether ``page`` is a page this adapter reads — the search of a deals site, the product of a tracked ASIN, a ShopMania
+        result — even one without an offer. A 200 that holds something else (a block page, a consent wall, a home page) is not an
+        answer: the ETL reports the reading as refused instead of reading no offer in it."""
 
     @abstractmethod
     def offers(self, page: str, lookup: str, condition: Condition) -> list[Offer]:

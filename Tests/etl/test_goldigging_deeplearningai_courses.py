@@ -204,7 +204,7 @@ def _titles(root: Path) -> list[str]:
 
 
 def _lines(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.name == "classcentral_scraper" and record.levelno == level]
+    return [record.getMessage() for record in caplog.records if record.name == "DeepLearningAICoursesETL" and record.levelno == level]
 
 
 # --- The run ---
@@ -270,7 +270,7 @@ def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monke
 @pytest.mark.parametrize("second_page", [TIMEOUT, EMPTY_GRID], ids=["the next page fails", "the end of the catalog"])
 def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, second_page: str | Exception) -> None:
     """One page gave its courses and the crawl stops at the next one, on an error or at the end: the run ends normally, as it always did."""
-    caplog.set_level(logging.ERROR, logger="classcentral_scraper")
+    caplog.set_level(logging.ERROR, logger="DeepLearningAICoursesETL")
     _previous_run(root)
     site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course"), _course("zeta", "Zeta Course"), next_page=True), 2: second_page})
 
@@ -311,3 +311,40 @@ def test_a_failed_write_fails_the_run_and_leaves_the_previous_catalog(monkeypatc
         run_coroutine(etl.main_async(max_pages=1))
 
     assert _saved(root) == previous  # the catalog of the last good run, its CSV and its record; no temporary file left
+
+
+# --- A failed run is logged once ---
+
+
+READ_NOTHING = "Class Central Coursera courses ETL read nothing: no course was read from the provider catalog; nothing was saved and the previous file is kept"
+
+
+def test_a_failed_run_is_logged_once_with_one_traceback(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Until T-378 a run that read nothing was logged by ``main_async`` with its traceback and again by ``main`` with another: two lines and
+    two tracebacks for one failure. One line, one traceback, and the exit code is 1."""
+    previous = _previous_run(root)
+    _site(monkeypatch, {1: TIMEOUT})
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # main() runs its loop through the helper, in a thread
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(SystemExit) as stopped:
+        etl.main(max_pages=1)
+
+    assert [record.getMessage() for record in caplog.records if record.exc_info] == [f"Class Central courses ETL failed: {READ_NOTHING}"]
+    assert stopped.value.code == 1 and _saved(root) == previous
+
+
+# --- How many pages a run reads ---
+
+
+def test_the_command_line_leaves_the_number_of_pages_to_the_scraper(monkeypatch: pytest.MonkeyPatch, root: Path, tmp_path: Path) -> None:
+    """What production does (T-378): ``--max-pages`` has no default, so the scraper decides: 50 pages on its first run, when nothing
+    records a previous one, and 10 after. Kept as it is: a default would change what a fresh volume reads."""
+    parser = etl._argument_parser()
+    assert parser.parse_args([]).max_pages is None
+    assert parser.parse_args(["--max-pages", "3"]).max_pages == 3
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path / "first"))  # no record of a run there
+    assert etl.ClassCentralScraper().max_pages == etl.MAX_PAGES_FIRST_RUN == 50
+    _previous_run(root)
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(root))
+    assert etl.ClassCentralScraper().max_pages == etl.MAX_PAGES_SUBSEQUENT_RUN == 10
