@@ -20,34 +20,23 @@ Output:
     - CSV file: data/kdnuggets/kdnuggets.csv
 """
 
-import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
 import feedparser
-import feedparser.http
 import requests
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+# This feed answers 403 to the user agent of the scrapers, so it is asked under the one of feedparser (T-396).
+from src.etl.news._feed import FEEDPARSER_HEADERS as HEADERS
+from src.etl.news._feed import REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 # Initialize logger for this module
 logger = get_logger("KDnuggetsETL")
-
-# The request as feedparser makes it: the user agent and the headers it sent while it fetched the feed itself, so
-# that the answer does not change (``Accept`` is its own).
-HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
-REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
-# Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.
-TRANSIENT_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
-# Cloudflare's interstitial. A plain client never passes it, so such an answer is never tried again.
-CHALLENGE_HEADER = "cf-mitigated"
-CHALLENGE_VALUE = "challenge"
-CHALLENGE_TITLE = "<title>Just a moment"
 
 
 def get_kdnuggets_data(max_retries: int = 3, retry_delay: int = 5) -> list[dict[str, Any]]:
@@ -67,7 +56,7 @@ def get_kdnuggets_data(max_retries: int = 3, retry_delay: int = 5) -> list[dict[
     articles: list[dict[str, Any]] = []
 
     logger.info(f"Fetching RSS feed from {rss_url}")
-    feed = _fetch_feed(rss_url, _host(rss_url), max_retries, retry_delay)
+    feed = _fetch_feed(rss_url, host(rss_url), max_retries, retry_delay)
     logger.debug(f"Found {len(feed.entries)} entries in RSS feed")
 
     for entry in feed.entries:
@@ -118,39 +107,6 @@ class KDnuggetsFeedUnavailable(RuntimeError):
     """The feed could not be read. The message names the host and the cause: never the address."""
 
 
-def _host(url: str) -> str:
-    """The name of the server of ``url``: what a failed request names, never the address."""
-    return urlsplit(url).hostname or "?"
-
-
-def _refusal(response: requests.Response) -> tuple[str, bool] | None:
-    """Why an answer is not the feed asked for, and whether another attempt may get it; ``None`` when it may be the feed.
-
-    The retry policy of the family: a 429 and a 5xx are tried again; any other 4xx is not, nor is a challenge.
-    """
-    status = response.status_code
-    head = response.content[:4000].decode("utf-8", errors="replace")
-    if response.headers.get(CHALLENGE_HEADER, "").lower() == CHALLENGE_VALUE or CHALLENGE_TITLE in head:
-        return f"HTTP {status}, Cloudflare challenge", False
-    if status == 429:
-        return "HTTP 429, rate limited", True
-    if status >= 500:
-        return f"HTTP {status}", True
-    if status >= 400:
-        return f"HTTP {status}", False
-    return None
-
-
-def _parse(response: requests.Response) -> feedparser.FeedParserDict:
-    """The document of ``response`` as a feed, with what feedparser keeps when it makes the request itself.
-
-    The headers of the answer settle the character set, and where the document came from completes a relative link.
-    Given the bytes alone, feedparser leaves a relative link as it is and may read the document in another encoding.
-    """
-    headers = {name.lower(): value for name, value in response.headers.items()}
-    return feedparser.parse(response.content, response_headers=headers | {"content-location": urljoin(response.url, headers.get("content-location", ""))})
-
-
 def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> feedparser.FeedParserDict:
     """The feed at ``url``: one request per attempt, ``retry_delay`` seconds between two, ``max_retries`` attempts at most.
 
@@ -176,10 +132,10 @@ def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> fee
         except requests.RequestException as exc:
             cause, again = type(exc).__name__, False
         else:
-            refusal = _refusal(response)
-            if refusal is None:
-                return _parse(response)
-            cause, again = refusal
+            verdict = refusal(response)
+            if verdict is None:
+                return parse(response)
+            cause, again = verdict
         if not again or attempt == max_retries:
             break
         logger.warning(f"Attempt {attempt}/{max_retries} failed for {label}: {cause}; trying again in {retry_delay} seconds")
@@ -212,7 +168,7 @@ def process_kdnuggets_articles(
                 "published_at": article.get("published_at", ""),
                 "metadata": {
                     "api_source": "kdnuggets_rss",
-                    "processed_at": datetime.now().isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                 },
             }
 
@@ -250,14 +206,12 @@ def main():
         # Save to JSON file (stable path the dashboard reads + timestamped
         # snapshot so trend analyses have history — spec 13 M5)
         output_file = os.path.join(output_dir, "kdnuggets.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(output_file, processed_articles)
         logger.debug(f"Saved JSON data to {output_file}")
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         snapshot_file = os.path.join(output_dir, f"kdnuggets_{timestamp}.json")
-        with open(snapshot_file, "w", encoding="utf-8") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(snapshot_file, processed_articles)
         logger.debug(f"Saved timestamped snapshot to {snapshot_file}")
 
         # Also save as CSV for easier viewing
@@ -269,7 +223,8 @@ def main():
 
         logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in KDnuggets ETL process: {e!s}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in KDnuggets ETL process: {type(e).__name__}")
         raise
 
 

@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 
 # Ensure project root is on path
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("HumbleBundleETL")
@@ -299,8 +299,7 @@ class HumbleBundleScraper:
 
         if js_bundles_data and keep_debug:
             debug_js_path = os.path.join(self.debug_dir, f"humble_{bundle_type}_js_data.json")
-            with open(debug_js_path, "w", encoding="utf-8") as f:
-                json.dump(js_bundles_data, f, indent=2)
+            write_json_whole(debug_js_path, js_bundles_data)
 
         if js_bundles_data:
             for result in js_bundles_data:
@@ -818,8 +817,7 @@ def save_humblebundle_bundles(bundles: list[dict[str, Any]]) -> None:
     json_path = os.path.join(output_dir, "humblebundles.json")
     csv_path = os.path.join(output_dir, "humblebundles.csv")
 
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(bundles, f, indent=2)
+    write_json_whole(json_path, bundles)
 
     import pandas as pd
 

@@ -4,19 +4,27 @@ Until now a page error, a browser that could not launch or a catalog that held n
 ("No courses to save") and exit code 0, so the cycle printed SUCCESS while nothing was read. A crawl that read some
 pages and then failed keeps what it read, as it always did. No test launches a browser: ``async_playwright()``
 answers fakes, and the scraper's files go to tmp_path.
+
+The freshness watcher dates the catalog by ``scraped_at``, read as UTC (T-390): the stamp of a course is the instant of
+the run in UTC, whatever the clock of the machine. The test of that hands the module a ``datetime`` whose clock is
+Madrid's (``Tests.etl.clocks``), because the zone of the machine that runs the tests is not decided here.
 """
 
 import asyncio
 import json
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from bs4 import BeautifulSoup
 from playwright.async_api import Error as PlaywrightError
 
 from Tests.conftest import run_coroutine
 from src.etl.goldigging import goldigging_deeplearningai_courses as etl
+from src.etl.goldigging.goldigging_deeplearningai_courses import ClassCentralScraper
+from Tests.etl.clocks import madrid_clock
 
 HOME = "https://www.classcentral.com/"
 OUTPUT = "data/classcentral"  # BASE_OUTPUT_DIR of the module
@@ -219,9 +227,30 @@ def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch,
     saved = json.loads((root / OUTPUT / "coursera_courses.json").read_text(encoding="utf-8"))
     assert [{key: value for key, value in course.items() if key != "scraped_at"} for course in saved] == [_expected("alpha", "Alpha Course"), _expected("zeta", "Zeta Course")]  # the order of the page
     assert all(course["scraped_at"] for course in saved)
-    assert json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))["courses_count"] == 2
+    last_run = json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))
+    assert last_run["courses_count"] == 2 and datetime.fromisoformat(last_run["timestamp"]).tzinfo is not None  # the time of the run, with its zone
     assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
     assert site.urls == [HOME, f"{etl.ClassCentralScraper.BASE_URL}?sort=created-up&page=1"]  # the cookie visit, then the one page asked for
+
+
+# --- The stamp of a course ---
+
+
+def test_the_stamp_of_a_course_is_the_instant_of_the_run_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The freshness watcher dates the catalog by "scraped_at", read as UTC. Until the change the scraper stamped each course with the hour of
+    its own clock, without a zone: an hour or two later than it is."""
+    seen = datetime(2026, 12, 5, 9, 7, 49, 123456, tzinfo=UTC)
+    clock = madrid_clock(seen)
+    assert clock.now().isoformat() != seen.isoformat()  # the clock of the test is not UTC's
+    monkeypatch.setattr(etl, "datetime", clock)
+    soup = BeautifulSoup(_catalog(_course("alpha", "Alpha Course")), "html.parser")
+
+    course = ClassCentralScraper.__new__(ClassCentralScraper).extract_course_info(soup.find("li", class_="course-list-course"), soup)
+
+    assert {key: value for key, value in course.items() if key != "scraped_at"} == _expected("alpha", "Alpha Course")  # the rest of the record is as before
+    moment = datetime.fromisoformat(course["scraped_at"])
+    assert moment.tzinfo is not None and moment.utcoffset() == timedelta(0)  # the string names its zone, and it is UTC
+    assert moment == seen  # and it means the instant of the run
 
 
 @pytest.mark.parametrize(

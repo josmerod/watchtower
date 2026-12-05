@@ -1,0 +1,52 @@
+"""A ``datetime`` whose clock is Madrid's, for the tests of the stamps an ETL writes (T-390).
+
+The production container runs with ``TZ=Europe/Madrid``; the tests run where the zone is Madrid (a developer's machine)
+or UTC (CI). A test that has to fail wherever it runs cannot count on the zone of the machine, and Windows has no
+``time.tzset``. So the module under test is given one of these classes in place of ``datetime``: its clocks read a
+fixed moment, and a clock or a timestamp read without a zone comes back in the hour of Madrid, as it does in the
+container. A read that names its zone is the real one. A stamp the module writes is then read back with the real
+``datetime``, and has to name the instant whatever the clock was.
+
+The other way round, for a reader: a date the module parses with this class is one of its instances, so the epoch it
+takes from a date without a zone (``timestamp()``) is read in the hour of Madrid as well, as CPython does in the
+container.
+"""
+
+from datetime import datetime, timedelta, timezone
+
+# The container's zone in winter: an hour ahead of UTC, with no change of hour in the middle of a test.
+MADRID = timezone(timedelta(hours=1))
+
+
+def madrid_clock(moment: datetime) -> type[datetime]:
+    """``datetime`` for a module whose clocks read ``moment``, in a process whose zone is Madrid.
+
+    Args:
+        moment: What ``now()`` answers, with or without a zone.
+
+    Returns:
+        A subclass of ``datetime`` to set on the module under test as its ``datetime``. ``now()`` without a zone and
+        ``fromtimestamp()`` without a zone answer the wall clock of Madrid, naive, as CPython does under
+        ``TZ=Europe/Madrid``; with a zone they answer as the real ``datetime`` does. The epoch of one of its instances
+        without a zone (``timestamp()``) is the one CPython takes there: the hour of Madrid read as local time.
+    """
+
+    class MadridClock(datetime):
+        """``datetime`` in a process whose zone is Madrid, whose clock reads one moment."""
+
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz) if tz is not None else moment.astimezone(MADRID).replace(tzinfo=None)
+
+        @classmethod
+        def fromtimestamp(cls, timestamp, tz=None):
+            if tz is None:
+                return datetime.fromtimestamp(timestamp, MADRID).replace(tzinfo=None)
+            return datetime.fromtimestamp(timestamp, tz)
+
+        def timestamp(self):
+            if self.tzinfo is None:
+                return self.replace(tzinfo=MADRID).timestamp()
+            return datetime.timestamp(self)
+
+    return MadridClock

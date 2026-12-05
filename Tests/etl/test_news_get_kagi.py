@@ -28,6 +28,7 @@ import feedparser
 import pytest
 import requests
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_kagi as etl
 from src.utils import file_system
 
@@ -321,15 +322,15 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
     assert sleeps == [1.0] * len(URLS)  # the pause after each feed, and nothing else
 
 
-def test_the_request_is_the_one_feedparser_made(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The same user agent and the same headers as until now, and a timeout on the socket: there was none."""
+def test_the_request_carries_the_user_agent_of_the_scrapers(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The user agent of the scrapers (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
     calls = _serve(monkeypatch, DEFAULT, **DOCUMENTS)
 
     etl.main()
 
     assert [call["url"] for call in calls] == URLS
     for call in calls:
-        assert call["headers"] == {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+        assert call["headers"] == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
         assert call["timeout"] == 30
 
 
@@ -638,6 +639,32 @@ def test_the_json_file_is_written_beside_itself_and_moved_over_it(monkeypatch: p
         assert article["title"] == "One entry"
 
 
+def test_a_reader_holding_the_json_file_makes_the_move_wait_and_try_again(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """The temporary file is moved with ``replace_file`` (T-397). Windows refuses the rename while a reader has the JSON file open, and a
+    reader holds it for milliseconds: the helper tries again. Until the change the module's own ``os.replace`` failed the run at the first
+    refusal, and the file stayed the previous one."""
+    _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]))
+    real_replace = os.replace
+    refusals: list[int] = []
+
+    def refused_once(source: Any, destination: Any) -> None:
+        if not refusals:  # the first move finds a reader with the file open
+            refusals.append(1)
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(etl.os, "replace", refused_once)
+
+    etl.main()
+
+    assert refusals == [1]  # one refusal, and the move went through at the next attempt
+    assert sleeps == [1.0] * len(URLS) + [0.05]  # the pause after each feed, and the pause of the helper before it tries again
+    assert not list((root / "data").rglob("*.tmp"))  # nothing is left beside the files
+    (article,) = json.loads((root / "data" / "kagi_business" / "kagi_business.json").read_text(encoding="utf-8"))
+    assert article["title"] == "One entry"
+
+
 def test_processed_at_is_a_stamp_in_utc(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
     """Until now the local time of the server, without its zone (T-381): an aware stamp says when the article was processed, whatever the clock says."""
     _serve(monkeypatch, _one_entry(URLS[0]))
@@ -664,3 +691,36 @@ def test_a_csv_copy_that_cannot_be_written_because_pandas_is_missing_ends_the_ru
     files = _files(folder)
     assert files["kagi_business/kagi_business.json"] != PREVIOUS  # the JSON of that category is saved
     assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # and nothing else is written
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial: every feed was, and the run read nothing."""
+    _serve(monkeypatch, _Answer(_rss(_item("Just a moment of quiet among the headlines", "https://www.example.com/a/quiet-moment"), _item("A story", "https://www.example.com/a/story"))))
+
+    etl.main()
+
+    assert {record[0] for records in saved(root).values() for record in records} == {"Just a moment of quiet among the headlines", "A story"}
+    assert sleeps == PAUSES_AROUND * len(URLS)  # the pause after each feed, and nothing to try again
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.main()
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Kagi RSS ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in Kagi RSS ETL process: OSError"

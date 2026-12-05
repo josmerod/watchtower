@@ -18,6 +18,11 @@ temporary root, with the real file code, to show that two groups recording at th
 A theme in ``theme_groups.SHARDS`` is fetched by two of those processes, each every second channel of it (T-327): each
 writes its part, and the theme's file is composed from every part once they all exist. The run's exit code (T-326) says
 whether what it attempted counts for the day.
+
+The date of a video is an instant in UTC that names its zone, and the window of a run is counted in UTC, whatever the
+clock of the machine (T-390): until the change the hour of the clock was written behind a "Z". The tests of that hand the
+ETL a ``datetime`` whose clock is Madrid's (``Tests.etl.clocks``), because the zone of the machine that runs the tests is
+not decided here.
 """
 
 import json
@@ -39,6 +44,7 @@ import src.etl.goldigging.goldigging_youtube_posts as etl
 from src.etl.goldigging import channel_topics, theme_groups
 from src.services.content_search import VIDEOS_GLOB
 from src.utils import snapshot_retention
+from Tests.etl.clocks import madrid_clock
 
 REPO_ROOT = Path(etl.__file__).resolve().parents[3]
 
@@ -67,13 +73,13 @@ class _FrozenDatetime(datetime):
 
 
 def _video(title: str, days: int = 1) -> dict:
-    """A record with the keys the ETL writes, published ``days`` ago."""
-    stamp = (NOW - timedelta(days=days)).replace(tzinfo=None).isoformat()
+    """A record with the keys the ETL writes, published ``days`` ago: its two stamps are instants in UTC that name their zone."""
+    stamp = (NOW - timedelta(days=days)).isoformat()
     return {
         "title": title,
         "url": f"https://www.youtube.com/watch?v={md5(title.encode()).hexdigest()[:11]}",
         "channel": "fixture",
-        "published_at": stamp + "Z",
+        "published_at": stamp,
         "description": "",
         "views": 10,
         "length": 120,
@@ -421,7 +427,7 @@ def test_a_theme_file_keeps_the_record_the_etl_writes(project, youtube):
     etl.process_topic("aa-dev", THEMES["aa-dev"]["channels"])
     (first, *_) = json.loads((project / "data" / "youtube" / "aa-dev" / "youtube_videos.json").read_text(encoding="utf-8"))
     assert sorted(first) == sorted(_video("x"))  # same keys as the ETL's record: title, url, channel, published_at, ...
-    assert first["url"].startswith("https://www.youtube.com/watch?v=") and first["published_at"].endswith("Z")
+    assert first["url"].startswith("https://www.youtube.com/watch?v=") and first["published_at"].endswith("+00:00")  # an instant in UTC that names its zone
 
 
 def test_a_handle_listed_twice_in_one_theme_is_one_channel(project, monkeypatch):
@@ -654,6 +660,89 @@ def test_videos_outside_the_window_are_left_out(monkeypatch):
 
     assert [video["title"] for video in result.videos] == ["in"] and result.missing == ()
     assert not any("neverreache" in url for url in ydl.calls)
+
+
+# --- The date of a video: an instant in UTC, whatever the clock of the machine ---
+
+
+def _moment(stamp: str) -> datetime:
+    """A stamp as the ETL writes it, read back with the real ``datetime``."""
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def test_the_date_of_a_video_is_its_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch):
+    """yt-dlp dates a video by a Unix time. Until the change (T-390) the ETL wrote the hour of its own clock behind a "Z": in the container, which
+    runs on Madrid time, a video an hour or two younger than it is. The time of the run in the record is written in UTC as well."""
+    published = NOW - timedelta(days=1)
+    clock = madrid_clock(NOW)
+    assert clock.fromtimestamp(published.timestamp()).isoformat() != published.replace(tzinfo=None).isoformat()  # the clock of the test is not UTC's
+    monkeypatch.setattr(etl, "datetime", clock)
+    monkeypatch.setattr(etl, "get_cached_video_info", lambda video_id, ydl: _details(video_id, "one", 1))
+
+    videos, missing, unavailable, cut = etl.process_video_batch(["aaaaaaaaaaa"], FakeYoutubeDL({}, {}))
+
+    assert (missing, unavailable, cut) == ([], [], False)
+    (video,) = videos
+    moment = _moment(video["published_at"])
+    assert moment.tzinfo is not None and moment.utcoffset() == timedelta(0)  # the string names its zone, and it is UTC
+    assert moment == published  # and it means the instant of the video
+    assert _moment(video["metadata"]["processed_at"]) == NOW  # the time of the run, in UTC too
+
+
+@pytest.mark.parametrize(
+    "details, expected",
+    [
+        ({"upload_date": "20261129"}, datetime(2026, 11, 29, tzinfo=timezone.utc)),  # a day alone is its midnight in UTC: no clock in it
+        ({"upload_date": "2026-99-99"}, datetime(1970, 1, 1, tzinfo=timezone.utc)),  # a day that cannot be read is the epoch
+        ({}, datetime(1970, 1, 1, tzinfo=timezone.utc)),  # so is a video without a date
+    ],
+    ids=["a-day-alone", "a-day-that-cannot-be-read", "no-date"],
+)
+def test_the_fallback_dates_mean_the_instant_they_name_whatever_the_clock_of_the_machine(monkeypatch, details, expected):
+    """A video whose Unix time yt-dlp does not give. Until the change the epoch was read in the hour of Madrid and written behind a "Z": one
+    o'clock on the first of January of 1970 where the record says midnight."""
+    monkeypatch.setattr(etl, "datetime", madrid_clock(NOW))
+    monkeypatch.setattr(etl, "get_cached_video_info", lambda video_id, ydl: {"title": "one", "webpage_url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "timestamp": None, **details})
+
+    (video,), missing, unavailable, cut = etl.process_video_batch(["aaaaaaaaaaa"], FakeYoutubeDL({}, {}))
+
+    assert (missing, unavailable, cut) == ([], [], False)
+    assert _moment(video["published_at"]) == expected
+
+
+def test_a_video_just_inside_the_window_stays_inside_whatever_the_clock_of_the_machine(monkeypatch):
+    """The listing is cut at the window of the run. The stamps are instants in UTC, so the window is UTC too: half an hour inside it stays
+    inside on any clock. A window in the hour of Madrid would give up the first hour or two of every 42 days."""
+    monkeypatch.setattr(etl, "datetime", madrid_clock(NOW))
+    edge = NOW - timedelta(days=etl.DEFAULT_DAYS_LOOKBACK)
+    inside, outside = (edge + timedelta(minutes=30)).timestamp(), (edge - timedelta(minutes=30)).timestamp()
+    ydl = FakeYoutubeDL(
+        listings={"chan": {"entries": [{"id": "aaaaaaaaaaa", "timestamp": inside}, {"id": "bbbbbbbbbbb", "timestamp": outside}]}},
+        details={"aaaaaaaaaaa": {**_details("aaaaaaaaaaa", "in", 0), "timestamp": inside}, "bbbbbbbbbbb": {**_details("bbbbbbbbbbb", "out", 0), "timestamp": outside}},
+    )
+    monkeypatch.setattr(etl.yt_dlp, "YoutubeDL", lambda opts: ydl)
+
+    result = etl.get_channel_videos_by_id("chan")  # the window of the run: default_window()
+
+    assert [video["title"] for video in result.videos] == ["in"]  # the first is kept; the listing stops at the second, half an hour before the window
+    assert not any("bbbbbbbbbbb" in url for url in ydl.calls)
+    assert etl.default_window() == edge.isoformat()
+
+
+def test_the_window_of_a_run_is_counted_in_utc_whatever_the_clock_of_the_machine(project, monkeypatch):
+    """``main()`` hands one window to every channel of the run: the same UTC window as ``default_window()``."""
+    windows = []
+
+    def answer(handle, published_after=None):
+        windows.append(published_after)
+        return etl.ChannelFetch([_video(f"{handle} one")])
+
+    monkeypatch.setattr(etl, "get_channel_videos_by_id", answer)
+    monkeypatch.setattr(etl, "datetime", madrid_clock(NOW))
+
+    assert etl.main(["aa-dev"]) == 0
+
+    assert windows == [(NOW - timedelta(days=etl.DEFAULT_DAYS_LOOKBACK)).isoformat()] * 2  # one per channel of the theme
 
 
 def test_a_video_batch_the_deadline_ends_is_reported_as_cut(monkeypatch):

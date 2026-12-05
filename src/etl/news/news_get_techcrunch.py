@@ -22,6 +22,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news._feed import published_date
 from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -94,36 +95,7 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
         for entry in feed.entries:
             published_raw = entry.get("published", "")
             try:
-                # Try multiple date formats in order of preference
-                # 1. ISO 8601 format (used by modern feeds)
-                # The "T" sits at index 10, after YYYY-MM-DD: "T" in the string was true for "Tue" and "Thu" too
-                if published_raw[10:11] == "T" and ("+" in published_raw or "-" in published_raw[-6:]):
-                    try:
-                        # Handle ISO 8601 with timezone offset
-                        published = datetime.fromisoformat(published_raw).isoformat()
-                    except ValueError:
-                        raise ValueError(f"Could not parse ISO format: {published_raw}") from None
-
-                # 2. RFC 2822 format (traditional RSS format)
-                elif any(day in published_raw for day in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]):
-                    try:
-                        published = datetime.strptime(published_raw, "%a, %d %b %Y %H:%M:%S %z").isoformat()
-                    except ValueError:
-                        published = datetime.strptime(published_raw, "%a, %d %b %Y %H:%M:%S %Z").isoformat()
-
-                # 3. Try other common formats
-                else:
-                    # Try simple ISO format without timezone (a date ending in "Z" takes this branch too: it carries no
-                    # offset, and fromisoformat reads the "Z" itself on Python 3.11+)
-                    try:
-                        published = datetime.fromisoformat(published_raw).isoformat()
-                    except ValueError:
-                        # Try parsing as timestamp
-                        try:
-                            published = datetime.fromtimestamp(float(published_raw)).isoformat()
-                        except (ValueError, TypeError):
-                            raise ValueError(f"Unknown date format: {published_raw}") from None
-
+                published = published_date(published_raw)
             except (ValueError, TypeError, OverflowError, OSError) as e:
                 logger.warning(f"Could not parse publication date '{published_raw}' for entry '{entry.get('title')}' from {source}: {e}. Using raw value.")
                 published = published_raw

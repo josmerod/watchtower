@@ -369,6 +369,41 @@ def test_a_date_without_a_zone_is_utc_for_the_dashboard_as_it_is_here():
     assert parse_date_universal("2026-11-28T10:48:00+01:00") == datetime(2026, 11, 28, 9, 48, tzinfo=timezone.utc)  # a zone is honoured as before
 
 
+def test_a_date_that_names_a_month_is_its_first_instant_for_the_dashboard_too():
+    """T-398: the dashboard read no date out of "2026-11", so the record sorted last and showed «Sin fecha». A month is now the instant it
+    began, as this watcher reads it; a record that carries one sorts and shows by it, through the loader.
+    """
+    from src.services.data_loader import format_article_date, get_sortable_date
+    from src.web.dashboard.utils import parse_date_universal
+
+    assert parse_date_universal("2026-11") == datetime(2026, 11, 1, tzinfo=timezone.utc)
+    assert parse_date_universal("2026-11").timestamp() == _date_epoch("2026-11")  # the same instant as here
+
+    # What such a date is not: an impossible month, and a date with a day, which is read as before.
+    assert parse_date_universal("2026-13") is None and parse_date_universal("0000-11") is None
+    assert parse_date_universal("2026-11-26") == datetime(2026, 11, 26, tzinfo=timezone.utc)
+    assert parse_date_universal("2026-11-26T10:00:00+01:00") == datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
+
+    record = {"title": "A model", "release_date": "2026-11"}
+    assert get_sortable_date(record) == datetime(2026, 11, 1, tzinfo=timezone.utc)
+    assert format_article_date(record) == "2026-11-01 00:00 UTC"
+    assert get_sortable_date({"title": "Undated", "published": "2026-13"}) == datetime.min.replace(tzinfo=timezone.utc)  # still no date: last
+
+
+def test_a_year_alone_is_its_first_of_january_not_half_an_hour_into_1970():
+    """T-398: "2026" fell to the branch of the timestamps of the dashboard's reader, 2026 seconds into 1970. A year is now its first of
+    January, the oldest the record can be. This watcher reads no year alone: as an alarm it would fire up to a year early.
+    """
+    from src.services.data_loader import get_sortable_date
+    from src.web.dashboard.utils import parse_date_universal
+
+    assert parse_date_universal("2026") == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert parse_date_universal("1999") == datetime(1999, 1, 1, tzinfo=timezone.utc)
+    assert parse_date_universal("0000") is None  # there is no year zero
+
+    assert get_sortable_date({"title": "A year", "published": "2026"}) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
 def test_items_without_a_readable_date_are_not_judged(tmp_path):
     rel = "news/undated.json"
     _write_items(tmp_path / rel, ["", "yesterday", None])
@@ -1194,6 +1229,36 @@ def test_the_other_seven_are_watched_by_the_age_of_their_file_alone(tmp_path, ke
         assert (seen["status"], seen["age_hours"]) == (expected, float(age)) and "content_age_hours" not in seen
 
 
+# --- T-393: the two Coursera files are told apart by the script that writes each ---
+
+
+@pytest.mark.parametrize(
+    ("key", "folder", "script"),
+    [
+        ("classcentral", "classcentral", "goldigging_deeplearningai_courses.py"),
+        ("coursera", "coursera", "goldigging_coursera_courses.py"),
+    ],
+)
+def test_the_two_coursera_entries_name_the_script_that_writes_each_file(key, folder, script):
+    """T-393: two files with the same name, ``coursera_courses.json``, come out of two scrapers of the same page of Class Central, and
+    the name of neither module says which: ``goldigging_deeplearningai_courses.py`` has not touched DeepLearning.AI for a long time.
+    Until now both entries said only "catalog", so an alert could not say which of the two had stopped being written.
+
+    Each entry names its script, and that script is the one that writes the entry's path. The guard of T-365 above cannot tell
+    them apart: both scripts name the file.
+    """
+    from src.utils.file_system import get_project_root
+
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
+    assert entry["path"] == f"{folder}/coursera_courses.json"
+    assert script in entry["label"]
+    text = (Path(get_project_root()) / "src" / "etl" / "goldigging" / script).read_text(encoding="utf-8")
+    assert f'BASE_OUTPUT_DIR = "data/{folder}"' in text and "coursera_courses.json" in text  # that script writes this path, and its sibling does not
+
+    (sibling,) = [other for other in SOURCE_FILES if other["path"].endswith("/coursera_courses.json") and other is not entry]
+    assert script not in sibling["label"]  # two files, two scripts: each entry names its own
+
+
 # --- The content date names the key the ETL writes (the audit of the 140 entries of SOURCE_FILES, 2026-12-05) ---
 # A rule that names a key no record carries never fires, and nothing in the suite said so: the fixtures were written by hand,
 # after the rule and not after the file. The files of this section come out of the ETLs' own code.
@@ -1273,6 +1338,40 @@ def test_an_entry_of_valencia_local_without_a_date_is_not_dated_by_the_run(tmp_p
     _valencia_local_file(monkeypatch, path, [None], file_age_hours=30)
     seen = _status_of(entry, tmp_path)
     assert (seen["status"], seen["age_hours"]) == ("stale", 30.0) and "content_age_hours" not in seen
+
+
+def test_valencia_local_is_watched_by_its_file_and_by_its_newest_item(tmp_path, monkeypatch):
+    """T-395: the test per source that Valencia Local lacked. The guard that reads the real files needs a copy of ``data/`` and skips in CI,
+    so only a test per source says there whether the rule reads the date the ETL writes: without one, the misnamed key above lasted
+    from T-234 to PR 121.
+
+    The file is the ETL's own output (``_valencia_local_file``). Its 38 items of 2026-12-01 had a median gap of 2.5 h and a longest
+    one of 74 h, so the file is judged like any feed (a day without a write is stale, a week dead) and its newest item is given five
+    days before stale and two weeks before critical.
+    """
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["valencia_local"]
+    assert (entry["path"], entry["warn_hours"], entry["critical_hours"], entry["content_date"]) == ("valencia_local/valencia_local_latest.json", 26, 168, "published")
+    assert (entry["content_warn_hours"], entry["content_critical_hours"]) == (120, 336) and "requires" not in entry
+    path = tmp_path / entry["path"]
+
+    never = _status_of(entry, tmp_path)
+    assert (never["status"], never["exists"], never["missing"]) == ("critical", False, True)  # never written: before the first run, or every run failed
+
+    # (age of the newest item, age of the file) → status, and the age that decided, which is the one the alert rule shows
+    for newest, file_age, expected, age in (
+        (1, 1, "fresh", 1.0),
+        (74, 1, "fresh", 1.0),  # the longest gap measured between two items: still on time
+        (119, 1, "fresh", 1.0),  # just under five days without news
+        (120, 1, "stale", 120.0),  # five days without news on a file an hour old: the item's age is the one that decided
+        (335, 1, "stale", 335.0),
+        (336, 1, "critical", 336.0),  # two weeks without news
+        (1, 30, "stale", 30.0),  # the file a day and a quarter old: the ETL wrote nothing, whatever its items say
+        (1, 200, "critical", 200.0),
+    ):
+        records = _valencia_local_file(monkeypatch, path, [newest, newest + 2], file_age)  # two items over the two feeds: the older one says nothing
+        assert [record["published"] for record in records] == [_ago(newest), _ago(newest + 2)]
+        seen = _status_of(entry, tmp_path)
+        assert (seen["status"], seen["age_hours"]) == (expected, age), (newest, file_age, seen)
 
 
 def test_a_date_the_source_gives_without_its_day_is_read_as_the_first_of_its_month(tmp_path):

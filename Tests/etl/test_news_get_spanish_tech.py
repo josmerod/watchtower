@@ -7,6 +7,8 @@ until its file was a day old.
 Now the run fails only when no feed could be read: with nothing to save it ends with a ``RuntimeError``. One failed feed is
 still only logged, and the others are saved, as before.
 
+An entry whose feed gives no date is saved without one (T-390): until that change it was stamped with the time of the run.
+
 The tests never touch the network (``requests.get`` is faked) and never read or write a real ``data/``: the project root is
 ``tmp_path``.
 """
@@ -14,12 +16,17 @@ The tests never touch the network (``requests.get`` is faked) and never read or 
 from __future__ import annotations
 
 import json
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import requests
 
 from src.etl.news import news_get_spanish_tech as etl
+from src.services.content_search import ContentSearchIndex
+from src.services.data_loader import format_article_date, get_sortable_date
+from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness, newest_item_epoch
 
 REFUSED = requests.ConnectionError("the feed: connection refused")
 EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -146,3 +153,65 @@ def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pyt
     assert {entry["summary"] for entry in saved} == {"What is new in tech this week."} and {entry["language"] for entry in saved} == {"es"}
     assert {entry["published"] for entry in saved} == {"2026-12-05T10:00:00+00:00"} and all(entry["categories"] == ["Gadgets"] for entry in saved)
     assert [path.name for path in (root / "data" / "news").iterdir()] == ["spanish_tech_latest.json"]  # this ETL writes no timestamped copy
+
+
+PUBLISHED = b"<pubDate>Sat, 05 Dec 2026 10:00:00 +0000</pubDate>"
+UNDATED = _one_entry("xataka").replace(PUBLISHED, b"")  # an entry the feed gives without a date
+DATED = _one_entry("hipertextual")
+FILE = Path("data") / "news" / "spanish_tech_latest.json"
+
+
+def _answer_one_undated(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """One feed gives an entry without a date, another a dated one, the other two stay empty."""
+    return _answer(monkeypatch, xataka=UNDATED, hipertextual=DATED, genbeta=EMPTY_FEED, wwwhatsnew=EMPTY_FEED)
+
+
+def test_an_entry_whose_feed_gives_no_date_is_saved_without_one(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """An entry whose feed gives no date is saved without one: the clock of the run stays in ``fetched_at``. Until the change the entry was
+    stamped with that clock, an instant at which nothing was published (T-390).
+    """
+    _answer_one_undated(monkeypatch)
+
+    etl.main()
+
+    undated, dated = _saved(root)
+    assert (undated["source"], dated["source"]) == ("spanish_tech_xataka", "spanish_tech_hipertextual")
+    assert undated["published"] == "" and dated["published"] == "2026-12-05T10:00:00+00:00"
+    assert undated["fetched_at"] and datetime.fromisoformat(undated["fetched_at"]).tzinfo is not None
+
+
+def test_an_entry_without_a_date_sorts_and_shows_by_the_time_it_was_read_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The News tab sorts each entry by the first date field it finds and shows that one: for an entry without a ``published`` it is
+    ``fetched_at``, the same instant the invented date held, so the entry sits and reads where it did. The search service reads the same
+    fields and finds the entry (T-390).
+    """
+    _answer_one_undated(monkeypatch)
+
+    etl.main()
+
+    undated, _dated = _saved(root)
+    read_at = datetime.fromisoformat(undated["fetched_at"])
+    assert get_sortable_date(undated) == read_at and format_article_date(undated) == read_at.strftime("%Y-%m-%d %H:%M UTC")
+    assert {hit["title"] for hit in ContentSearchIndex(data_dir=root / "data").search("news")} == {"News of xataka", "News of hipertextual"}
+
+
+def test_the_freshness_watcher_does_not_read_the_clock_of_the_run_as_a_publication_date(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """``spanish_tech`` is watched by the age of its newest ``published``. Until the change an entry without a date was dated with the clock
+    of the run, so a feed whose entries came without dates made the file look published at every run, for ever (T-390). Now such an entry
+    dates nothing: the file is dated by its dated entries, and by none when there is none.
+    """
+    path = root / FILE
+    (entry,) = [source for source in SOURCE_FILES if source["key"] == "spanish_tech"]
+    _answer(monkeypatch, **{**dict.fromkeys(etl.FEEDS, EMPTY_FEED), "xataka": UNDATED, "hipertextual": _one_entry("hipertextual").replace(PUBLISHED, b"")})
+
+    etl.main()
+
+    assert newest_item_epoch(path, "published") is None  # entries were read, none dated: the file is judged by its age alone
+    (record,) = assess_freshness([entry], data_dir=root / "data", now=time.time() + 30 * 86400)["sources"]
+    assert "content_age_hours" not in record
+
+    _answer_one_undated(monkeypatch)
+
+    etl.main()
+
+    assert newest_item_epoch(path, "published") == datetime(2026, 12, 5, 10, 0, tzinfo=UTC).timestamp()  # the dated entry: the other brings nothing to "now"

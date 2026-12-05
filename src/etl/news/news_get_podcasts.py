@@ -1,7 +1,6 @@
-import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
@@ -10,7 +9,7 @@ import requests
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
@@ -120,7 +119,7 @@ def process_podcast_episodes(
             "published_at": ep.get("published_at", ""),
             "metadata": {
                 "api_source": "rss",
-                "processed_at": datetime.now().isoformat(),
+                "processed_at": datetime.now(UTC).isoformat(),
                 "episode_id": ep.get("episode_id", ""),
                 "feed_source": ep.get("feed_source", ""),
             },
@@ -147,11 +146,9 @@ def main():
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         json_file = os.path.join(output_dir, f"podcasts_{timestamp}.json")
-        with open(json_file, "w", encoding="utf-8") as f:
-            json.dump(processed, f, indent=2)
+        write_json_whole(json_file, processed)
         latest_json = os.path.join(output_dir, "podcasts_latest.json")
-        with open(latest_json, "w", encoding="utf-8") as f:
-            json.dump(processed, f, indent=2)
+        write_json_whole(latest_json, processed)
 
         # Also save CSV versions
         import pandas as pd
@@ -164,7 +161,8 @@ def main():
 
         logger.info(f"Saved {len(processed)} episodes to {json_file} and {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Podcasts ETL process: {e}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Podcasts ETL process: {type(e).__name__}")
         raise
 
 

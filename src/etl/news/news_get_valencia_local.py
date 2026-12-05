@@ -34,8 +34,11 @@ def _parse_date(date_str: str) -> str:
     """The date in ISO 8601, or ``""`` when the feed gives none.
 
     An entry without a date is not stamped with the time of the run, an instant at which nothing was published. It carries none:
-    every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the
-    search service; the public radar; the Tech Radar tab; the weekly digest), so the entry sorts and shows as before.
+    every reader that shows or sorts the entry takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News
+    tab and the API through it; the search service; the public radar; the Tech Radar tab; the weekly digest), so the entry sorts
+    and shows as before. The freshness watcher is the exception (PR 121): it never takes ``fetched_at`` for a date, so an entry
+    without one dates nothing for it. The dated entries of the file decide, and a file whose entries carry no date is judged by
+    the age of the file alone.
     """
     if not date_str:
         return ""

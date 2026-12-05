@@ -31,7 +31,7 @@ over stale data (T-192).
 import json
 import re
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -353,7 +353,7 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
                 # exporter reads metadata.location / metadata.venue when present.
                 metadata: dict[str, Any] = {
                     "api_source": "valencia_scraper",
-                    "processed_at": datetime.now().isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                 }
                 raw_metadata = event.get("metadata")
                 if isinstance(raw_metadata, dict):

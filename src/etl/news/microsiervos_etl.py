@@ -1,9 +1,9 @@
-import json
 from datetime import UTC
 
 import feedparser
 
 from src.etl.base import SimpleETL
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
@@ -25,7 +25,7 @@ class MicrosiervosETL(SimpleETL):
         """
         super().load(data)
         latest = self.output_dir / f"{self.name}_latest.json"
-        latest.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        write_json_whole(latest, data)  # whole, never onto the previous file (T-391)
         logger.info(f"Latest data saved to {latest}")
 
     def parse_date(self, date_str: str) -> str:

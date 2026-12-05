@@ -26,7 +26,6 @@ Output:
     - data/medium_general/medium_general.csv
 """
 
-import json
 import os
 import re
 import time
@@ -38,7 +37,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 from src.utils.text import html_to_text, plain_excerpt
@@ -253,8 +252,7 @@ def save_medium_articles(articles: list[dict[str, Any]]) -> str:
     ensure_directories(["data/medium_general"])
 
     output_file = os.path.join(output_dir, "medium_general.json")
-    with open(output_file, "w", encoding="utf-8") as f:
-        json.dump(articles, f, indent=2, ensure_ascii=False)
+    write_json_whole(output_file, articles)
     logger.info(f"Saved {len(articles)} Medium articles to {output_file}")
 
     # Also save as CSV for easier viewing

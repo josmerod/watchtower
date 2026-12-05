@@ -18,7 +18,7 @@ import json
 import os
 import random
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 # Add project root to Python path
@@ -188,9 +188,6 @@ class CourseraScraper:
 
     def extract_course_info(self, course_element, soup) -> dict[str, Any] | None:
         """Extract course information from a ClassCentral course listing."""
-        import json
-        from datetime import datetime
-
         course_data: dict[str, Any] = {}
 
         try:
@@ -250,7 +247,9 @@ class CourseraScraper:
                 except json.JSONDecodeError:
                     pass
 
-            course_data["scraped_at"] = datetime.now().isoformat()
+            # When the course was last seen on the site: the instant of the run in UTC, with its zone named. The freshness watcher reads
+            # "scraped_at" as UTC (T-390); without the zone it was the hour of the clock of the machine.
+            course_data["scraped_at"] = datetime.now(UTC).isoformat()
 
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
             logger.error(f"Error extracting course info: {e}")
@@ -308,7 +307,7 @@ class CourseraScraper:
 
             # Update last run information
             last_run_info = {
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "courses_count": len(deduplicated_courses),
                 "new_courses_added": len(courses),
                 "duplicates_removed": removed_count,

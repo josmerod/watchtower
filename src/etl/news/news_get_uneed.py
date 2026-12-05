@@ -3,7 +3,6 @@
 Scrapes the products launching today on Uneed.best (the list under "Best products launching today") using Playwright.
 """
 
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -14,7 +13,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 # Initialize logger
@@ -246,11 +245,8 @@ def main():
         latest_json = os.path.join(output_dir, "uneed_latest.json")
         archive_json = os.path.join(output_dir, f"uneed_{timestamp}.json")
 
-        with open(latest_json, "w", encoding="utf-8") as f:
-            json.dump(processed_data, f, indent=2, ensure_ascii=False)
-
-        with open(archive_json, "w", encoding="utf-8") as f:
-            json.dump(processed_data, f, indent=2, ensure_ascii=False)
+        write_json_whole(latest_json, processed_data)
+        write_json_whole(archive_json, processed_data)
 
         logger.info(f"Saved {len(processed_data)} products to {latest_json}")
 

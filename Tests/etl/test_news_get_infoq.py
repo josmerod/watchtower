@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +24,10 @@ import feedparser
 import pytest
 import requests
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_infoq as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 HOST = "feed.infoq.com"
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
@@ -176,14 +179,14 @@ def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.Monkey
     assert (folder / "infoq_news.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
 
 
-def test_the_request_is_the_one_feedparser_made(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The same user agent and the same headers as until now, and a timeout on the socket: there was none."""
+def test_the_request_carries_the_user_agent_of_the_scrapers(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The user agent of the scrapers (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
     calls = _serve(monkeypatch, _Answer(_rss(_story())))
 
     etl.main()
 
     (call,) = calls
-    assert call["headers"] == {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+    assert call["headers"] == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
     assert call["timeout"] == 30
 
 
@@ -307,3 +310,44 @@ def test_a_feed_without_entries_fails_the_run_and_keeps_the_previous_files(monke
 
     assert [call["url"] for call in calls] == [etl.RSS_URL] and sleeps == []
     _assert_kept(folder)
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    saved = json.loads((root / "data" / "infoq" / "infoq_news.json").read_text(encoding="utf-8"))
+    assert [article["metadata"]["processed_at"] for article in saved] == ["2026-12-05T12:00:00+00:00"] * len(GOLDEN)
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial."""
+    _serve(monkeypatch, _Answer(_rss(_story("Just a moment of quiet among the headlines"), _story("A story", f"{LINK}/again"))))
+
+    assert [record[:2] for record in records()] == [["Just a moment of quiet among the headlines", LINK], ["A story", f"{LINK}/again"]]
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e!s}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.main()
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in InfoQ ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in InfoQ ETL process: OSError"

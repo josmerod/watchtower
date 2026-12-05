@@ -134,9 +134,10 @@ def test_an_entry_whose_feed_gives_no_date_is_saved_without_one(monkeypatch: pyt
     """An entry whose feed gives no date is saved without a date. Until the change it was stamped with the time of the run, an instant at which
     nothing was published.
 
-    Every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the search service; the
-    public radar; the Tech Radar tab; the weekly digest), which is that same instant, so nothing moves for it. Only the CSV export of the News tab
-    changes: an empty date cell where it had the invented time.
+    Every reader that shows or sorts the entry takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API
+    through it; the search service; the public radar; the Tech Radar tab; the weekly digest), which is that same instant, so nothing moves for it. The
+    CSV export of the News tab shows an empty date cell where it had the invented time. The freshness watcher takes ``fetched_at`` for no date
+    (PR 121): the entry is no news of the hour for it, and the dated entries of the file decide (``Tests/unit/test_data_freshness_watcher.py``).
     """
     _answer(monkeypatch, **{"20minutos_cv": UNDATED, "metro_valencia": _one_entry("metro_valencia")})
 

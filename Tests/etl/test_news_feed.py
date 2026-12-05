@@ -1,0 +1,175 @@
+"""The helpers the news feeds share (``src/etl/news/_feed.py``): the date of an entry, and how an answer is told from a feed.
+
+No test reaches the network: an answer is built here as ``requests`` would hand it back.
+"""
+
+from datetime import UTC, datetime
+
+import feedparser
+import feedparser.http
+import pytest
+
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news import _feed
+from src.etl.news import news_get_kdnuggets, news_get_thenewstack
+from src.etl.news._feed import utc_name_as_offset
+
+RFC = "%a, %d %b %Y %H:%M:%S %z"
+FEED = "https://www.example.com/feed"
+RSS = {"Content-Type": "application/rss+xml; charset=utf-8"}
+HTML = {"Content-Type": "text/html; charset=utf-8"}
+CLOUDFLARE = {"cf-mitigated": "challenge", "Content-Type": "text/html"}
+
+# A legitimate feed whose first entry is titled like Cloudflare's interstitial. Until T-392 the modules of the family
+# refused any answer whose first 4,000 bytes held "<title>Just a moment": this feed was never read.
+JUST_A_MOMENT = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Notes of a quiet week</title><link>https://www.example.com/</link><description>news</description>
+<item><title>Just a moment of quiet among the headlines</title><link>https://www.example.com/a/quiet-moment/</link><pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>A story</title><link>https://www.example.com/a/story/</link><pubDate>Fri, 04 Dec 2026 09:00:00 GMT</pubDate></item>
+</channel></rss>"""
+FIRST = ("Just a moment of quiet among the headlines", "https://www.example.com/a/quiet-moment/", "Sat, 05 Dec 2026 10:00:00 GMT")
+
+TEN_UTC = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+
+
+def test_a_date_that_names_utc_is_written_with_its_offset():
+    """``GMT``, ``UT``, ``UTC`` and ``Z`` at the end of a date are the offset ``+00:00``, in any case and with or without a space before.
+
+    Only the name is replaced: the rest of the date stays as the feed wrote it, space included.
+    """
+    for text in ("Sat, 05 Dec 2026 10:00:00 GMT", "Sat, 05 Dec 2026 10:00:00 UT", "Sat, 05 Dec 2026 10:00:00 UTC ", "Sat, 05 Dec 2026 10:00:00 gmt"):
+        assert utc_name_as_offset(text) == "Sat, 05 Dec 2026 10:00:00 +00:00", text
+    assert utc_name_as_offset("Sat, 05 Dec 2026 10:00:00Z") == "Sat, 05 Dec 2026 10:00:00+00:00"
+    assert utc_name_as_offset("2026-12-05T10:00:00Z") == "2026-12-05T10:00:00+00:00"
+
+
+def test_the_offset_is_one_strptime_reads_with_the_zone_it_names():
+    """The point of it: ``%z`` reads the date and keeps its zone, where ``%Z`` read ``GMT`` without it and ``UT`` not at all."""
+    for text in ("Sat, 05 Dec 2026 10:00:00 GMT", "Sat, 05 Dec 2026 10:00:00 UT"):
+        assert datetime.strptime(utc_name_as_offset(text), RFC).isoformat() == "2026-12-05T10:00:00+00:00", text
+
+
+def test_a_date_that_names_no_zone_of_utc_is_untouched():
+    """The offset of another zone, a zone that is not UTC and a word that only ends like one stay as they are."""
+    for text in ("Sat, 05 Dec 2026 10:00:00 -0500", "2026-12-05T10:00:00+00:00", "2026-12-05T10:00:00-05:00", "Sat, 05 Dec 2026 10:00:00 CET", "Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 CUT", "2026-12-05T10:00:00", "", "GMT+1"):
+        assert utc_name_as_offset(text) == text, text
+
+
+SHAPES = [  # (the date on the wire, the stamp it gives; ``None`` when it cannot be read and the caller keeps the raw value)
+    ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # an RSS date with a numeric offset: kept
+    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00+00:00"),  # a named zone: the offset it names (T-390)
+    ("Sat, 05 Dec 2026 10:00:00 UT", "2026-12-05T10:00:00+00:00"),  # a zone strptime does not know: UTC all the same
+    ("Sat, 05 Dec 2026 10:00:00 XX", None),  # a zone nobody reads
+    ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
+    ("2026-12-05T10:00:00-05:00", "2026-12-05T10:00:00-05:00"),
+    ("2026-12-05T10:00:00", "2026-12-05T10:00:00"),  # ISO 8601 without a zone: as it is; every reader takes it as UTC
+    ("2026-12-05T10:00:00-0Z", None),  # takes the ISO branch and cannot be read there
+    (str(int(TEN_UTC.timestamp())), "2026-12-05T10:00:00+00:00"),  # a Unix time: the instant it names, in UTC
+    ("1e400", None),  # a number no date can hold: the one a Unix time gives when it is out of range
+    ("yesterday", None),
+    ("", None),
+]
+
+
+@pytest.mark.parametrize("date_text, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "unknown zone", "ISO", "ISO with another offset", "ISO without a zone", "malformed ISO", "Unix time", "out of range", "a word", "empty"])
+def test_a_date_gives_its_stamp(date_text: str, stamp: str | None) -> None:
+    """The one date block of TechCrunch and VentureBeat (T-392): what each shape of ``pubDate`` gives.
+
+    A Unix time was read with the clock of the machine and written without its zone: one hour off once every reader took
+    the stamp as UTC, on a machine that is not on UTC. It is the instant it names now, with its zone.
+    """
+    if stamp is None:
+        # what the two modules catch to keep the raw value with a warning; which of the four depends on the platform for the
+        # number no date can hold
+        with pytest.raises((ValueError, OverflowError, OSError)):
+            _feed.published_date(date_text)
+        return
+    assert _feed.published_date(date_text) == stamp
+
+
+def test_a_date_that_is_not_text_cannot_be_read():
+    with pytest.raises(TypeError):
+        _feed.published_date(None)  # type: ignore[arg-type]
+
+
+class _Answer:
+    """What ``requests.get`` hands back: a status, the document in bytes, the headers of the answer and the address asked."""
+
+    def __init__(self, content: bytes = b"", status: int = 200, headers: dict[str, str] | None = None, url: str = FEED) -> None:
+        self.status_code = status
+        self.content = content
+        self.headers = dict(headers) if headers is not None else RSS
+        self.url = url
+
+
+# A web page where the feed was expected. Its title is whatever it is: no title is read.
+PAGE = b"<html><head><title>A page, not a feed</title></head><body><p>Nothing to read here.</p></body></html>"
+ATOM = {"Content-Type": "application/atom+xml; charset=utf-8"}
+ANSWERS = [  # (status, headers, body: what ``refusal`` answers, the cause and whether another attempt may get the feed, or nothing)
+    (403, CLOUDFLARE, JUST_A_MOMENT, ("HTTP 403, Cloudflare challenge", False)),  # Cloudflare's header on a 4xx: the body is a feed here, and it changes nothing
+    (503, CLOUDFLARE, b"", ("HTTP 503, Cloudflare challenge", False)),  # on a 5xx, which the status alone would have tried again
+    (429, CLOUDFLARE, b"", ("HTTP 429, Cloudflare challenge", False)),  # on a rate limit, the same
+    (200, HTML, PAGE, ("HTTP 200, Cloudflare challenge", False)),  # a 2xx that says it is an HTML page and holds no entry: the feed answered nothing
+    (403, HTML, PAGE, ("HTTP 403", False)),  # an error page without the header is its status, and nothing more
+    (500, HTML, PAGE, ("HTTP 500", True)),
+    (429, HTML, PAGE, ("HTTP 429, rate limited", True)),
+    (200, ATOM, JUST_A_MOMENT, None),  # a feed
+    (200, {"content-type": "TEXT/HTML; charset=iso-8859-1"}, PAGE, ("HTTP 200, Cloudflare challenge", False)),  # as any server may write the type
+    (304, HTML, PAGE, None),  # a final 3xx may still be the feed (T-399)
+    (200, HTML, JUST_A_MOMENT, None),  # a feed a server labelled as a page: what the parser reads as a feed is one
+    (200, RSS | {"cf-mitigated": "challenge"}, JUST_A_MOMENT, None),  # the header of a challenge counts on an error status alone: a 2xx that is a feed is read
+]
+
+
+@pytest.mark.parametrize("status, headers, body, expected", ANSWERS, ids=["403 with the header", "503 with the header", "429 with the header", "200 HTML page", "403 HTML page", "500 HTML page", "429 HTML page", "200 Atom", "200 HTML as written", "304 HTML", "200 HTML feed", "200 feed with the header"])
+def test_a_challenge_page_is_known_by_its_status_and_its_headers(status: int, headers: dict[str, str], body: bytes, expected: tuple[str, bool] | None) -> None:
+    """The title of the body plays no part (T-392): only the status and the headers are read, and a page is told from a feed by
+    whether the parser finds an entry in it. A challenge is never tried again: no attempt gets a plain client past it."""
+    assert _feed.refusal(_Answer(body, status, headers)) == expected
+
+
+def test_no_title_makes_a_feed_a_challenge_page() -> None:
+    """The first entry of this feed is titled like Cloudflare's interstitial, and the feed is read: title, link and date."""
+    answer = _Answer(JUST_A_MOMENT)
+
+    assert _feed.refusal(answer) is None
+    (first, *_) = _feed.parse(answer).entries
+    assert (first.title, first.link, first.published) == FIRST
+
+
+def test_the_host_is_what_a_failure_names() -> None:
+    """A failed request names the server, never the address."""
+    assert _feed.host(FEED) == "www.example.com"
+    assert _feed.host("not an address") == "?"
+
+
+def test_the_document_is_read_with_what_the_answer_says_of_it() -> None:
+    """As when feedparser makes the request itself: the headers of the answer settle the character set, and where the document came
+    from completes a relative link. Given the bytes alone, feedparser leaves the link as it is."""
+    document = '<?xml version="1.0"?><rss version="2.0"><channel><title>Noticias</title><link>/</link><item><title>Café y niña</title><link>/a/story/</link></item></channel></rss>'.encode("utf-8")
+
+    (entry,) = _feed.parse(_Answer(document, headers=RSS)).entries
+
+    assert (entry.title, entry.link) == ("Café y niña", "https://www.example.com/a/story/")
+
+
+def test_the_request_carries_the_user_agent_of_the_scrapers() -> None:
+    """T-396: the descriptive user agent of T-336, and the other headers as feedparser made them while it fetched the feeds itself.
+
+    ``HEADERS`` carried the user agent of ``feedparser`` until now, left so that the answer would not change in the change
+    that made ``requests`` ask (T-374). Every module of the family sends these headers: the test of each reads them on its request.
+    """
+    assert _feed.HEADERS == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+
+
+def test_two_feeds_keep_the_user_agent_of_feedparser() -> None:
+    """T-396: a feed whose answer changes with the user agent of the scrapers stays as it was.
+
+    Read on 2026-12-06, each feed once under both agents: KDnuggets answers 403 from its nginx to the one of the scrapers and 200
+    with 10 entries to the one of feedparser; The New Stack answers 403 with the header of a challenge of Cloudflare, and 200
+    with 26 entries. The two readers ask under ``FEEDPARSER_HEADERS``; the test of each reads it on its request.
+    """
+    assert _feed.FEEDPARSER_HEADERS == _feed.HEADERS | {"User-Agent": feedparser.USER_AGENT}
+    assert _feed.FEEDPARSER_HEADERS["User-Agent"] == feedparser.USER_AGENT != SCRAPER_DEFAULT_USER_AGENT
+    for module in (news_get_kdnuggets, news_get_thenewstack):
+        assert module.HEADERS is _feed.FEEDPARSER_HEADERS

@@ -13,7 +13,6 @@ Output:
     data/selfhosted/selfhosted_latest.json
 """
 
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -23,7 +22,8 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.etl.news._feed import utc_name_as_offset
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -96,16 +96,20 @@ def _fetch_single_feed(feed_info: dict[str, str]) -> list[dict[str, Any]]:
 
 
 def _parse_date(published_raw: str) -> str:
-    """Parse an RSS date string to ISO format, falling back to the raw value."""
+    """Parse an RSS date string to ISO format, falling back to the raw value.
+
+    A date that names UTC (``GMT``, ``UT``, ``UTC``, ``Z``) keeps its zone, ``+00:00`` (T-390).
+    """
     if not published_raw:
         return ""
+    offset_form = utc_name_as_offset(published_raw)
     for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z"):
         try:
-            return datetime.strptime(published_raw, fmt).isoformat()
+            return datetime.strptime(offset_form, fmt).isoformat()
         except ValueError:
             continue
     try:
-        return datetime.fromisoformat(published_raw.replace("Z", "+00:00")).isoformat()
+        return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()
     except ValueError:
         return published_raw
 
@@ -121,8 +125,7 @@ def save_selfhosted_entries(entries: list[dict[str, Any]]) -> None:
     json_file = os.path.join(output_dir, f"selfhosted_{timestamp}.json")
     latest_json = os.path.join(output_dir, "selfhosted_latest.json")
     for path in (json_file, latest_json):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, entries)
     logger.info(f"Saved {len(entries)} selfh.st entries to {latest_json}")
 
 

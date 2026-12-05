@@ -24,6 +24,7 @@ import feedparser
 import pytest
 import requests
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_arstechnica as etl
 from src.utils import file_system
 
@@ -188,15 +189,15 @@ def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.Monkey
     assert len(list(folder.iterdir())) == 4 and sleeps == []  # two JSON files, two CSV files; a healthy run never waits
 
 
-def test_the_request_is_the_one_feedparser_made(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The same user agent and the same headers as until now, and a timeout on the socket: there was none."""
+def test_the_request_carries_the_user_agent_of_the_scrapers(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The user agent of the scrapers (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
     calls = _serve(monkeypatch, _Answer(_rss(_story())))
 
     etl.main()
 
     (call,) = calls
     assert call["url"] == etl.FEED_URL
-    assert call["headers"] == {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+    assert call["headers"] == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
     assert call["timeout"] == 30
 
 
@@ -320,3 +321,12 @@ def test_a_request_no_attempt_can_mend_is_asked_once_and_ends_the_run(monkeypatc
     assert f"after 1 attempt: {error.__name__}" in caplog.text
     _assert_no_address(caplog.records)
     _assert_kept(folder)
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial."""
+    _serve(monkeypatch, _Answer(_rss(_story("Just a moment of quiet among the headlines"), _story("A story", f"{LINK}/again"))))
+
+    assert [record[:2] for record in records()] == [["Just a moment of quiet among the headlines", LINK], ["A story", f"{LINK}/again"]]

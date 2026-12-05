@@ -7,7 +7,6 @@ Radar tab's Engineering column (T-070).
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -17,7 +16,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -97,10 +96,8 @@ def save_lobsters(entries: list[dict[str, Any]]) -> None:
     latest_json = os.path.join(output_dir, "lobsters_latest.json")
     latest_csv = os.path.join(output_dir, "lobsters_latest.csv")
 
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
-    with open(latest_json, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    write_json_whole(json_file, entries)
+    write_json_whole(latest_json, entries)
 
     if entries:
         import csv

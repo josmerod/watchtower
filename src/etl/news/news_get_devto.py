@@ -12,15 +12,14 @@ Output:
     - CSV file: data/devto/devto.csv
 """
 
-import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
@@ -76,7 +75,7 @@ def get_devto_articles(per_page: int = 50, max_retries: int = 3, retry_delay: in
                     "summary": html_to_text(item.get("description", "")),
                     "metadata": {
                         "api_source": "devto_public_api",
-                        "processed_at": datetime.now().isoformat(),
+                        "processed_at": datetime.now(UTC).isoformat(),
                     },
                 }
             )
@@ -101,8 +100,7 @@ def main():
             raise RuntimeError("Dev.to ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         output_file = os.path.join(output_dir, "devto.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(articles, f, indent=2, ensure_ascii=False)
+        write_json_whole(output_file, articles)
         logger.info(f"Saved {len(articles)} articles to {output_file}")
 
         csv_file = os.path.join(output_dir, "devto.csv")
@@ -111,7 +109,8 @@ def main():
         pd.DataFrame(articles).to_csv(csv_file, index=False)
         logger.info(f"Saved CSV data to {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Dev.to ETL process: {e!s}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Dev.to ETL process: {type(e).__name__}")
         raise
 
 

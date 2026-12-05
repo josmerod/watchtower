@@ -6,13 +6,18 @@ SUCCESS.
 
 No test touches the network: the session is faked. No test reads or writes a real ``data/``: the project root is
 ``tmp_path``.
+
+The freshness watcher reads ``published_at`` as UTC (T-390): the stamp is the instant of the story in UTC, whatever the
+clock of the machine. The tests of that hand the module a ``datetime`` whose clock is Madrid's
+(``Tests.etl.clocks``), because the zone of the machine that runs the tests is not decided here.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import socket
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +27,7 @@ import tenacity
 
 from src.etl.news import news_get_ycombinator as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 API = "https://hacker-news.firebaseio.com/v0"
 LIST_URL = f"{API}/topstories.json"
@@ -151,7 +157,7 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         "title": "Show HN: A link",
         "url": "https://example.com/a",
         "source": "example.com",  # the domain of the link
-        "published_at": datetime.fromtimestamp(STORY_TIME).isoformat(),
+        "published_at": datetime.fromtimestamp(STORY_TIME, UTC).isoformat(),  # the instant of the story, in UTC
     }
     assert {key: value for key, value in article["metadata"].items() if key != "processed_at"} == {
         "api_source": "hackernews_api",
@@ -163,3 +169,69 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     }
     assert no_waits == [0.05]  # the pause after a story
     assert (folder / "hackernews.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+
+
+def test_the_publication_date_names_the_instant_of_the_story_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, no_waits: list[float]) -> None:
+    """The API dates a story by a Unix time. Until the change the module wrote the hour of its own clock, without a zone, and the
+    freshness watcher read that hour as UTC: a story an hour or two older than it is."""
+    published = datetime.fromtimestamp(STORY_TIME, UTC)
+    clock = madrid_clock(published + timedelta(hours=2))
+    assert clock.fromtimestamp(STORY_TIME).isoformat() != published.isoformat()  # the clock of the test is not UTC's
+    monkeypatch.setattr(etl, "datetime", clock)
+    _api(monkeypatch, {LIST_URL: [1], f"{API}/item/1.json": STORY})
+
+    (article,) = etl.get_ycombinator_data()
+
+    moment = datetime.fromisoformat(article["published_at"])
+    assert moment.tzinfo is not None and moment.utcoffset() == timedelta(0)  # the string names its zone, and it is UTC
+    assert moment == published  # and it means the instant of the story
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float]) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _api(monkeypatch, {LIST_URL: [1], f"{API}/item/1.json": STORY})
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    (article,) = json.loads((root / "data" / "hackernews" / "hackernews.json").read_text(encoding="utf-8"))
+    assert article["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00"
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e!s}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    _api(monkeypatch, {LIST_URL: [1], f"{API}/item/1.json": STORY})
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.main()
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Hacker News ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in Hacker News ETL process: OSError"
+
+
+def test_the_wrapper_of_the_fetch_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The fetch has a wrapper of its own, which logged the message of the error with its traceback too (T-397). It wraps every request:
+    the session is asked, and its first answer is the error."""
+
+    class _Lost:
+        def get(self, url: str, timeout: int | None = None) -> None:
+            raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "create_session", lambda: _Lost())
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.get_ycombinator_data()
+
+    lines = [record for record in caplog.records if record.getMessage().startswith("Error fetching data from Hacker News API: ")]
+    assert [logging.Formatter("%(message)s").format(record) for record in lines] == ["Error fetching data from Hacker News API: OSError"]

@@ -88,12 +88,16 @@ def _shown(iso: str) -> str:
 
 
 def build_record(item: dict[str, Any], now_iso: str) -> dict[str, Any] | None:
-    """One offer in the display shape of the tab; None without a title or without the date it ends."""
+    """One offer in the display shape of the tab; None without a title or without the date it ends.
+
+    ``published`` is when the offer became free, or "" when the mirror gives no start: never ``now_iso``, the clock of the run. That
+    clock is ``fetched_at``, where every reader that needs a date finds it; the freshness watcher takes none (T-390).
+    """
     title = html_to_text(item.get("title") if isinstance(item.get("title"), str) else None)
     ends_at = _utc_iso(item.get("endsAt"))
     if not title or not ends_at:
         return None
-    published = _utc_iso(item.get("startsAt")) or _utc_iso(item.get("publishedAt")) or now_iso
+    published = _utc_iso(item.get("startsAt")) or _utc_iso(item.get("publishedAt"))
 
     parts = [f"Epic Games Store: gratis hasta {_shown(ends_at)}"]
     original_price = item.get("originalPrice")

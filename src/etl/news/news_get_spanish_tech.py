@@ -6,7 +6,6 @@ Outputs to data/news/ with standard news item format.
 Sources: Xataka, Hipertextual, Genbeta, WWWhat's new
 """
 
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -16,7 +15,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("SpanishTechETL")
@@ -32,9 +31,15 @@ HEADERS = {"User-Agent": SCRAPER_BRANDED_USER_AGENT}
 
 
 def _parse_date(date_str: str) -> str:
-    """Parse various RSS date formats to ISO."""
+    """The date in ISO 8601, or ``""`` when the feed gives none.
+
+    An entry without a date is not stamped with the time of the run, an instant at which nothing was published. It carries none:
+    every reader that needs a date takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab through it, for
+    the sort and the date it shows; the search service), so the entry sorts and shows as before. The freshness watcher takes no date for
+    it: until T-390 the invented one made the file look published at every run.
+    """
     if not date_str:
-        return datetime.now(UTC).isoformat()
+        return ""
     try:
         return datetime.fromisoformat(date_str).isoformat()
     except ValueError:
@@ -102,8 +107,7 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
     ensure_directories([output_dir])
 
     latest = os.path.join(output_dir, "spanish_tech_latest.json")
-    with open(latest, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    write_json_whole(latest, entries)
 
     logger.info(f"Saved {len(entries)} entries to {latest}")
 

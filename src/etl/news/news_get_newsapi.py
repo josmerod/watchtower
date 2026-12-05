@@ -12,7 +12,7 @@ from urllib3.util.retry import Retry
 from src.config.settings import get_settings
 from src.models.news import ContentLanguage, NewsArticleModel
 from src.utils.datetime_utils import utc_now
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 
 # Add project root to Python path
 from src.utils.logging import get_logger
@@ -223,14 +223,11 @@ def save_data(data: list[dict[str, Any]], output_dir: str, source_name: str = "n
     logger.info(f"Saving data to {output_dir} with source name {source_name}")
 
     try:
-        # Save main JSON file
-        with open(json_file_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
+        # Save main JSON file, and the latest one: each whole (T-391), indented by two as every other file of the news feeds
+        write_json_whole(json_file_path, data)
         logger.info(f"Successfully saved JSON data to {json_file_path}")
 
-        # Save latest JSON file
-        with open(latest_json_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
+        write_json_whole(latest_json_path, data)
         logger.info(f"Successfully saved latest JSON data to {latest_json_path}")
 
         # Save CSV files

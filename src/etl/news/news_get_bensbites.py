@@ -17,7 +17,6 @@ the articles of 2026-04-29 (T-176). A fetch that returns nothing is a failure no
 script exits with 1, the cycle lists it, and the previous file stays where it was.
 """
 
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -27,7 +26,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
@@ -136,8 +135,7 @@ def main() -> bool:
         ensure_directories(["data/bensbites"])
 
         output_file = os.path.join(output_dir, "bensbites_news.json")
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(issues, f, indent=2, ensure_ascii=False)
+        write_json_whole(output_file, issues)
         logger.info(f"Saved {len(issues)} issues to {output_file}")
 
         csv_file = os.path.join(output_dir, "bensbites_news.csv")
@@ -148,7 +146,8 @@ def main() -> bool:
         return True
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Ben's Bites ETL process: {e!s}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Ben's Bites ETL process: {type(e).__name__}")
         return False
 
 

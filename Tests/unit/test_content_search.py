@@ -5,9 +5,14 @@ All tests build the index against ``tmp_path`` fixture files — the real
 """
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
-from src.services.content_search import ContentSearchIndex, build_index
+import pytest
+
+from src.services import content_search
+from src.services.content_search import ContentSearchIndex, _sortable_date, build_index
+from Tests.etl.clocks import madrid_clock
 
 
 def _write(root: Path, rel_path: str, payload) -> None:
@@ -144,3 +149,53 @@ def test_video_without_url_or_title_skipped(tmp_path: Path):
     items = build_index(tmp_path)
     assert [i["title"] for i in items] == ["Ok video"]
     assert items[0]["source"] == "Chan"
+
+
+# A moment after every entry below: the clock is fixed so that the class behaves, the zone is Madrid's (the container's).
+AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+TEN = "2026-12-05T10:00:00+00:00"  # the stamp of an entry the feed dated "Sat, 05 Dec 2026 10:00:00 +0000"
+HALF_PAST_NINE = "2026-12-05T09:30:00+00:00"
+
+
+@pytest.mark.parametrize(
+    "zone_less",
+    [
+        "2026-12-05T10:00:00",  # ISO 8601: what an ETL wrote for a date the feed gave as "GMT"
+        "2026-12-05 10:00:00",
+        "Sat, 05 Dec 2026 10:00:00 GMT",  # a module that keeps the date as the feed wrote it
+        "Sat, 05 Dec 2026 10:00:00 UTC",
+    ],
+    ids=["ISO", "ISO with a space", "GMT", "UTC"],
+)
+def test_a_date_without_a_zone_is_read_as_utc_whatever_the_zone_of_the_machine(monkeypatch: pytest.MonkeyPatch, zone_less: str):
+    """A date without a zone is UTC here, as the loader and the freshness watcher read it (T-390).
+
+    ``timestamp()`` alone takes it as the local time of the process: in the container (``Europe/Madrid``) an entry dated
+    ten read as the entry of nine, an hour before the same instant written with its offset.
+    """
+    monkeypatch.setattr(content_search, "datetime", madrid_clock(AFTER))
+
+    assert _sortable_date(zone_less) == _sortable_date(TEN) == datetime(2026, 12, 5, 10, 0, tzinfo=UTC).timestamp()
+
+
+@pytest.mark.parametrize(
+    "ten",
+    [
+        "2026-12-05T10:00:00",  # the file of a feed that dated GMT: a stamp without a zone next to one with an offset
+        TEN,  # the same file since the ETL keeps the zone
+        "Sat, 05 Dec 2026 10:00:00 GMT",  # a module that keeps the date as the feed wrote it
+    ],
+    ids=["GMT without its zone", "GMT with its zone", "raw GMT"],
+)
+def test_an_entry_dated_ten_is_the_newer_one_whatever_the_zone_of_the_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ten: str):
+    """Two entries of the same rank are ranked by their instants, whatever the zone of the machine and of the text (T-390).
+
+    The entry dated ten sorts after the one dated half past nine, so the search lists it first. Read as local time from
+    the container, it was the older one an hour before it was written.
+    """
+    _write(tmp_path, "news/wired_latest.json", [{"title": "Story dated ten", "link": "https://example.com/ten", "published": ten}, {"title": "Story dated half past nine", "link": "https://example.com/half-past-nine", "published": HALF_PAST_NINE}])
+    monkeypatch.setattr(content_search, "datetime", madrid_clock(AFTER))
+
+    results = ContentSearchIndex(data_dir=tmp_path).search("story")
+
+    assert [result["title"] for result in results] == ["Story dated ten", "Story dated half past nine"]

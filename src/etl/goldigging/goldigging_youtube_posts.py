@@ -254,10 +254,13 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[li
         if not video_info:
             return _FAILED, None
 
+        # The date of a video is an instant in UTC that names its zone (T-390). Until the change each branch wrote the hour of the clock of
+        # the machine behind a "Z": in the container, which runs on Madrid time, a video an hour or two younger than it is. The window of a
+        # run is compared with these stamps as text, so it is written in UTC too (``default_window``).
         # Convert timestamp to ISO format
         timestamp = video_info.get("timestamp")
         if timestamp:
-            published_at = datetime.fromtimestamp(timestamp).isoformat() + "Z"
+            published_at = datetime.fromtimestamp(timestamp, UTC).isoformat()
         else:
             # Fallback to upload_date if timestamp is missing
             upload_date = video_info.get("upload_date")
@@ -265,9 +268,9 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[li
                 try:
                     published_at = datetime.strptime(upload_date, "%Y%m%d").isoformat() + "Z"
                 except ValueError:
-                    published_at = datetime.fromtimestamp(0).isoformat() + "Z"
+                    published_at = datetime.fromtimestamp(0, UTC).isoformat()
             else:
-                published_at = datetime.fromtimestamp(0).isoformat() + "Z"
+                published_at = datetime.fromtimestamp(0, UTC).isoformat()
 
         return _SERVED, {
             "title": video_info.get("title", ""),
@@ -287,7 +290,7 @@ def process_video_batch(video_ids: list[str], ydl: yt_dlp.YoutubeDL) -> tuple[li
             ),
             "metadata": {
                 "api_source": "yt_dlp",
-                "processed_at": datetime.now().isoformat(),
+                "processed_at": datetime.now(UTC).isoformat(),
             },
         }
 
@@ -373,8 +376,11 @@ def claim_channel(entry: str, channel_id) -> str | None:
 
 
 def default_window() -> str:
-    """Where the publish window opens: ``DEFAULT_DAYS_LOOKBACK`` days ago. Videos older than this are left out."""
-    return (datetime.now() - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat()
+    """Where the publish window opens: ``DEFAULT_DAYS_LOOKBACK`` days ago, in UTC like the stamps it is compared with.
+
+    Videos older than this are left out.
+    """
+    return (datetime.now(UTC) - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat()
 
 
 def get_channel_videos_by_id(
@@ -385,7 +391,7 @@ def get_channel_videos_by_id(
 
     Args:
         channel_handle: The channel's handle or raw id, as ``channels.json`` lists it.
-        published_after: Videos older than this ISO date are left out; ``default_window()`` when None.
+        published_after: Videos older than this ISO date in UTC are left out; ``default_window()`` when None.
     """
     published_after = published_after or default_window()
     try:
@@ -420,10 +426,10 @@ def get_channel_videos_by_id(
                 if not entry:
                     continue
 
-                # Convert timestamp to ISO format for comparison
+                # Convert timestamp to ISO format for comparison: in UTC, on the clock of the window it is compared with
                 entry_timestamp = entry.get("timestamp")
                 if entry_timestamp:
-                    published_at = datetime.fromtimestamp(entry_timestamp).isoformat() + "Z"
+                    published_at = datetime.fromtimestamp(entry_timestamp, UTC).isoformat()
 
                     # Skip if video is older than published_after
                     if published_at < published_after:
@@ -885,8 +891,8 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
         # Ensure base output directory exists
         ensure_directories([BASE_OUTPUT_DIR])
 
-        # Define date range for videos
-        published_after = (datetime.now() - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat()
+        # Define date range for videos: in UTC, like the stamps (``default_window``)
+        published_after = (datetime.now(UTC) - timedelta(days=DEFAULT_DAYS_LOOKBACK)).isoformat()
 
         # A theme named by name is asked for, unless the run only wants what is due (a group's run); no name means every theme
         force = bool(topics) and not due_only

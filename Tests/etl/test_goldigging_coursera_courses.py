@@ -4,20 +4,29 @@ Until now a page error, a browser that could not launch or a catalog that held n
 ("No courses to save") and exit code 0, so the cycle printed SUCCESS while nothing was read. A crawl that read some
 pages and then failed keeps what it read, as it always did. No test launches a browser: ``async_playwright()``
 answers fakes, and the scraper's files go to tmp_path.
+
+The freshness watcher dates the catalog by ``scraped_at``, read as UTC (T-390): the stamp of a course is the instant of
+the run in UTC, whatever the clock of the machine. The test of that hands the module a ``datetime`` whose clock is
+Madrid's (``Tests.etl.clocks``), because the zone of the machine that runs the tests is not decided here.
 """
 
 import asyncio
 import json
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from bs4 import BeautifulSoup
 from playwright.async_api import Error as PlaywrightError
 
 from Tests.conftest import run_coroutine
 from src.etl.goldigging import goldigging_coursera_courses as etl
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
+from src.etl.goldigging.goldigging_coursera_courses import CourseraScraper
+from src.watchers.data_freshness_watcher import newest_item_epoch
+from Tests.etl.clocks import madrid_clock
 
 OUTPUT = "data/coursera"  # BASE_OUTPUT_DIR of the module
 TIMEOUT = PlaywrightError("Page.goto: Timeout 60000ms exceeded.")
@@ -214,9 +223,50 @@ def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch,
     saved = _catalog_as_saved(root)
     assert _unstamped(saved) == _lines(_expected("alpha", "Alpha Course"), _expected("zeta", "Zeta Course"))
     assert all(course["scraped_at"] for course in saved)
-    assert json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))["new_courses_added"] == 2
+    last_run = json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))
+    assert last_run["new_courses_added"] == 2 and datetime.fromisoformat(last_run["timestamp"]).tzinfo is not None  # the time of the run, with its zone
     assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
     assert site.visited == [0, 1]  # the cookie visit, then the one page asked for
+
+
+# --- The stamp of a course ---
+
+
+def test_the_stamp_of_a_course_is_the_instant_of_the_run_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The freshness watcher dates the catalog by "scraped_at", read as UTC. Until the change the scraper stamped each course with the hour of
+    its own clock, without a zone: an hour or two later than it is."""
+    seen = datetime(2026, 12, 5, 9, 7, 49, 123456, tzinfo=UTC)
+    clock = madrid_clock(seen)
+    assert clock.now().isoformat() != seen.isoformat()  # the clock of the test is not UTC's
+    monkeypatch.setattr(etl, "datetime", clock)
+    soup = BeautifulSoup(_catalog(_course("alpha", "Alpha Course")), "html.parser")
+
+    course = CourseraScraper.__new__(CourseraScraper).extract_course_info(soup.find("li", class_="course-list-course"), soup)
+
+    assert _unstamped([course]) == _lines(_expected("alpha", "Alpha Course"))  # the rest of the record is as before
+    moment = datetime.fromisoformat(course["scraped_at"])
+    assert moment.tzinfo is not None and moment.utcoffset() == timedelta(0)  # the string names its zone, and it is UTC
+    assert moment == seen  # and it means the instant of the run
+
+
+def test_a_catalog_stamped_before_the_change_takes_the_new_stamps_next_to_its_own(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Production holds a catalog whose courses carry a stamp without a zone: the ETL wrote the hour of its clock until T-390. The runs after the
+    change write stamps with a zone next to them. The merge still ends, a course not seen again keeps its record as it was, and the freshness
+    watcher dates the catalog by the newest instant, whichever of the two forms it has."""
+    seen = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
+    monkeypatch.setattr(etl, "datetime", madrid_clock(seen))
+    catalog = tmp_path / "coursera_courses.json"
+    old = {**_expected("old", "Stamped the day before"), "url": "https://www.classcentral.com/course/old/", "scraped_at": "2026-12-05T23:30:00.000000"}
+    catalog.write_text(json.dumps([old]), encoding="utf-8")
+    scraper = CourseraScraper.__new__(CourseraScraper)
+    scraper.output_dir, scraper.courses_file, scraper.last_run_file = str(tmp_path), str(catalog), str(tmp_path / "last_run_info.json")
+
+    scraper.save_courses([{**_expected("new", "Stamped today"), "url": "https://www.classcentral.com/course/new/", "scraped_at": seen.isoformat()}])
+
+    saved = json.loads(catalog.read_text(encoding="utf-8"))
+    assert [course["title"] for course in saved] == ["Stamped today", "Stamped the day before"]  # newest first
+    assert saved[1] == old  # a course not seen again keeps its record, its stamp without a zone included
+    assert newest_item_epoch(catalog, "scraped_at") == seen.timestamp()  # what the freshness watcher reads
 
 
 @pytest.mark.parametrize(

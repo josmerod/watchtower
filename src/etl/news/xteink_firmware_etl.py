@@ -31,7 +31,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 from src.utils.text import html_to_text, plain_excerpt
@@ -204,8 +204,7 @@ def save_firmware_releases(releases: list[dict[str, Any]]) -> None:
     ensure_directories([OUTPUT_SUBDIR])
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     for file_name in (f"xteink_firmware_{timestamp}.json", "xteink_firmware_latest.json"):
-        with open(os.path.join(output_dir, file_name), "w", encoding="utf-8") as f:
-            json.dump(releases, f, indent=2, ensure_ascii=False)
+        write_json_whole(os.path.join(output_dir, file_name), releases)
     logger.info(f"Saved {len(releases)} firmware releases to {output_dir}")
 
 

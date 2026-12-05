@@ -663,9 +663,13 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # Three course catalogs of the Learning tab: the two scrapers of Class Central's Coursera catalog (the tab prefers one and falls
     # back to the other) and Pluralsight's, read like the LinkedIn Learning file above: each is rewritten only when a run read
     # courses, and "scraped_at" is when a course was last seen on the site.
+    # The two Coursera files have the same name and the name of neither module says which writes which (T-393): each entry names
+    # its script. coursera/coursera_courses.json is the catalog that grows, merged run after run, by goldigging_coursera_courses.py;
+    # classcentral/coursera_courses.json is replaced on every run with what it read (the last ten pages, fifty on a first run) by
+    # goldigging_deeplearningai_courses.py, which has not touched DeepLearning.AI for a long time.
     {
         "key": "coursera",
-        "label": "Coursera catalog (Learning tab)",
+        "label": "Coursera catalog, whole (goldigging_coursera_courses.py)",
         "path": "coursera/coursera_courses.json",
         "warn_hours": 26,
         "critical_hours": 168,
@@ -675,7 +679,7 @@ SOURCE_FILES: list[dict[str, Any]] = [
     },
     {
         "key": "classcentral",
-        "label": "Class Central catalog (Learning tab)",
+        "label": "Coursera catalog, last ten pages (goldigging_deeplearningai_courses.py)",
         "path": "classcentral/coursera_courses.json",
         "warn_hours": 26,
         "critical_hours": 168,

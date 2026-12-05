@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +26,10 @@ import feedparser
 import pytest
 import requests
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_tldr as etl
 from src.utils import file_system
+from Tests.etl.clocks import madrid_clock
 
 FEEDS = {"tldr.tech/tech": "https://tldr.tech/api/rss/tech", "tldr.tech/ai": "https://tldr.tech/api/rss/ai", "tldr.tech/data": "https://tldr.tech/api/rss/data"}  # what the module asks, in its order
 URLS = list(FEEDS.values())
@@ -209,15 +212,15 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
     assert sleeps == []  # a healthy run never waits
 
 
-def test_the_request_is_the_one_feedparser_made(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The same user agent and the same headers as until now, and a timeout on the socket: there was none."""
+def test_the_request_carries_the_user_agent_of_the_scrapers(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The user agent of the scrapers (T-336; T-396), the other headers as feedparser made them, and a timeout on the socket: there was none."""
     calls = _serve(monkeypatch, DEFAULT, **DOCUMENTS)
 
     etl.main()
 
     assert [call["url"] for call in calls] == URLS
     for call in calls:
-        assert call["headers"] == {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+        assert call["headers"] == {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
         assert call["timeout"] == 30
 
 
@@ -434,3 +437,47 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     }
     assert set(first["metadata"]) == {"api_source", "processed_at"} and first["metadata"]["api_source"] == "tldr_rss"
     assert (folder / "tldr_news.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+
+
+def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """``processed_at`` is the instant of the run in UTC (T-390): it was the hour of Madrid, the zone of the container, without a zone."""
+    _serve(monkeypatch, DEFAULT, **{url: _Answer(_rss(_item(f"A story of {edition}", f"https://tldr.tech/{edition}/a-story"))) for edition, url in FEEDS.items()})
+    monkeypatch.setattr(etl, "datetime", madrid_clock(datetime(2026, 12, 5, 12, 0, tzinfo=UTC)))
+
+    etl.main()
+
+    saved = json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))
+    assert [article["metadata"]["processed_at"] for article in saved] == ["2026-12-05T12:00:00+00:00"] * len(FEEDS)
+
+
+def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
+    refused as Cloudflare's interstitial: every edition was, and the run read nothing."""
+    _serve(monkeypatch, _Answer(_rss(_item("Just a moment of quiet among the headlines", "https://www.example.com/a/quiet-moment"), _item("A story", "https://www.example.com/a/story"))))
+
+    etl.main()
+
+    assert {record[0] for record in saved(root)} == {"Just a moment of quiet among the headlines", "A story"}
+    assert sleeps == []  # nothing to try again: every edition was read at the first attempt
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e!s}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.main()
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in tldr.tech ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in tldr.tech ETL process: OSError"

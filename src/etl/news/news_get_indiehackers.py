@@ -36,7 +36,6 @@ Output:
     - CSV file: data/indie_hackers/posts.csv
 """
 
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -47,7 +46,7 @@ import requests
 from bs4 import BeautifulSoup, Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -242,8 +241,7 @@ def save_posts(posts: list[dict[str, Any]]) -> str:
     ensure_directories(["data/indie_hackers"])
 
     output_file = os.path.join(output_dir, "posts.json")
-    with open(output_file, "w", encoding="utf-8") as f:
-        json.dump(posts, f, indent=2, ensure_ascii=False)
+    write_json_whole(output_file, posts)
     logger.info(f"Saved {len(posts)} posts to {output_file}")
 
     csv_file = os.path.join(output_dir, "posts.csv")

@@ -37,7 +37,6 @@ Output:
 """
 
 import csv
-import json
 import os
 import re
 import time
@@ -49,7 +48,7 @@ import requests
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -338,8 +337,7 @@ def save_futuretools_entries(entries: list[dict[str, Any]]) -> None:
     latest_json = os.path.join(output_dir, "futuretoolsnews.json")
 
     for path in (json_file, latest_json):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, entries)
 
     rows = []
     for entry in entries:

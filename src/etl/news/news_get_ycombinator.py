@@ -11,10 +11,9 @@ Output:
     - CSV file: data/hackernews/hackernews.csv
 """
 
-import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -22,7 +21,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 # Add the project root to the path to ensure imports work correctly
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 # Initialize logger for this module
@@ -108,7 +107,9 @@ def get_ycombinator_data(max_stories: int = 150) -> list[dict[str, Any]]:
                 if not url:
                     url = f"https://news.ycombinator.com/item?id={story_id}"
 
-                published_at = datetime.fromtimestamp(story_data.get("time", 0)).isoformat()
+                # The instant of the story in UTC, with its zone named: the freshness watcher reads "published_at" as UTC (T-390), and the
+                # API dates a story by a Unix time. Without the zone it was the hour of the clock of the machine.
+                published_at = datetime.fromtimestamp(story_data.get("time", 0), UTC).isoformat()
 
                 article = {
                     "title": title,
@@ -145,7 +146,8 @@ def get_ycombinator_data(max_stories: int = 150) -> list[dict[str, Any]]:
                 continue
 
     except Exception as e:  # broad by design: whole fetch wrapper incl. network
-        logger.error(f"Error fetching data from Hacker News API: {e}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error fetching data from Hacker News API: {type(e).__name__}")
         raise
 
     logger.info(f"Retrieved {len(articles)} articles from Hacker News")
@@ -170,7 +172,7 @@ def process_ycombinator_articles(articles: list[dict[str, Any]]) -> list[dict[st
                 "published_at": article.get("published_at", ""),
                 "metadata": {
                     "api_source": "hackernews_api",
-                    "processed_at": datetime.now().isoformat(),
+                    "processed_at": datetime.now(UTC).isoformat(),
                     "hn_id": article.get("hn_id", ""),
                     "points": article.get("points", 0),
                     "comments_url": article.get("comments_url", ""),
@@ -208,8 +210,7 @@ def main():
 
         # Save to JSON file
         output_file = os.path.join(output_dir, "hackernews.json")
-        with open(output_file, "w") as f:
-            json.dump(processed_articles, f, indent=2)
+        write_json_whole(output_file, processed_articles)
         logger.debug(f"Saved JSON data to {output_file}")
 
         # Also save as CSV for easier viewing
@@ -236,7 +237,8 @@ def main():
         logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Hacker News ETL process: {e!s}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Hacker News ETL process: {type(e).__name__}")
         raise
 
 
