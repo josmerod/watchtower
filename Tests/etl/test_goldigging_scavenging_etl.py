@@ -223,7 +223,57 @@ def test_one_listing_failing_costs_its_own_files_and_the_other_is_saved(monkeypa
     assert not (output / "audiobooks").exists()
 
 
+def test_a_listing_behind_a_redirect_is_read_when_a_feed_came_back(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """feedparser follows a redirect and keeps the status of the first hop, whatever the target answered: the feed itself says whether one
+    came back. Until now the 301 of the first hop made the run count the listing as failed, and a tracker that moved its feed read nothing."""
+    _with_tokens(monkeypatch)
+    caplog.set_level(logging.INFO, logger="ScavengingETL")
+    asked = _feedparser_answers(monkeypatch, lambda url: _answered(ONE_ENTRY, status=301) if AUDIOBOOKS in url else _no_body(301))
+
+    scavenging_etl.main()
+
+    assert len(asked) == 2  # one request per listing: no retry
+    output = run_root / OUTPUT
+    assert json.loads((output / "audiobooks_rss_entries.json").read_text(encoding="utf-8"))[0]["title"] == "Course one"  # the feed behind the redirect
+    assert not (output / "courses_rss_entries.json").exists()  # the redirect that led to nothing: its own line, and no file
+    assert _lines(caplog).count(f"Failed fetching {TRACKER}: HTTP 301 and no feed came back") == 1
+    assert f"Failed fetching {TRACKER}: HTTP 301" not in _lines(caplog)
+
+
 # --- The request ---
+
+
+def _no_body(status: int) -> Any:
+    """An answer that carried its status and an empty body: ``status`` is set and ``bozo`` is not, so nothing says it failed.
+
+    What an HTTP error with an empty body looks like, and what a redirect to one looks like too (feedparser keeps the status of the first hop).
+    """
+    return _answered(b"", status=status)
+
+
+@pytest.mark.parametrize(
+    ("answer", "failure"),
+    [
+        (partial(_no_body, 404), "HTTP 404"),
+        (partial(_no_body, 429), "HTTP 429"),
+        (partial(_no_body, 500), "HTTP 500"),
+        (_not_answered, "URLError"),
+        (partial(_answered, ONE_ENTRY), None),
+        (partial(_answered, NO_ENTRY), None),
+        (partial(_answered, PAGE), None),  # a 2xx whose body is not a feed: answered, and the warning of the fetch says so
+        (partial(_no_body, 200), None),
+        (partial(_answered, ONE_ENTRY, status=301), None),  # a redirect to a feed: read
+        (partial(_answered, NO_ENTRY, status=302), None),  # a redirect to a feed without entries: answered
+        (partial(_no_body, 301), "HTTP 301 and no feed came back"),  # what a redirect to a 404, a 429 or a 410 with an empty body looks like
+        (partial(_answered, PAGE, status=301), "HTTP 301 and no feed came back"),
+        (partial(_no_body, 304), "HTTP 304 and no feed came back"),
+    ],
+    ids=["HTTP 404", "HTTP 429", "HTTP 500", "no answer", "200 with an entry", "200 without entries", "200 not a feed", "200 empty", "301 to a feed", "302 to a feed without entries", "301 to no feed", "301 to a page", "304"],
+)
+def test_what_counts_as_a_failed_request(answer: Callable[[], Any], failure: str | None) -> None:
+    """The rule every feed of the wave follows: 400 or more is a failed request, a 3xx is one only when no feed came back, no status and
+    ``bozo`` is the class of the error, and anything else was answered."""
+    assert scavenging_etl._request_failure(answer()) == failure
 
 
 @pytest.mark.parametrize(("answer", "why"), [(partial(_answered, PAGE, status=403), "HTTP 403"), (partial(_answered, PAGE, status=429), "HTTP 429"), (_not_answered, "URLError")], ids=["forbidden", "rate-limited", "no answer"])
