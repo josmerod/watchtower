@@ -32,9 +32,15 @@ HEADERS = {"User-Agent": SCRAPER_BRANDED_USER_AGENT}
 
 
 def _parse_date(date_str: str) -> str:
-    """Parse various RSS date formats to ISO."""
+    """The date in ISO 8601, or ``""`` when the feed gives none.
+
+    An entry without a date is not stamped with the time of the run, an instant at which nothing was published. It carries none:
+    every reader that needs a date takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab through it, for
+    the sort and the date it shows; the search service), so the entry sorts and shows as before. The freshness watcher takes no date for
+    it: until T-390 the invented one made the file look published at every run.
+    """
     if not date_str:
-        return datetime.now(UTC).isoformat()
+        return ""
     try:
         return datetime.fromisoformat(date_str).isoformat()
     except ValueError:

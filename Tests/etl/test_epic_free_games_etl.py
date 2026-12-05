@@ -5,15 +5,22 @@ Epic's own storefront answers a Cloudflare challenge to any client without a bro
 community mirror of the free-to-keep offers. The fixture is the real answer of 2026-12-01 to the query the ETL
 makes (``store=epic-pc``): three PC offers with their start and end dates. Fixtures and stubs only: no request
 leaves these tests, and nothing is read from or written to the real ``data/``.
+
+An offer the mirror does not date is saved without a date (T-390): until that change it was dated with the time
+of the run.
 """
 
 import json
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import requests
 
 import src.etl.goldigging.epic_free_games_etl as etl
+from src.services.data_loader import format_article_date, get_sortable_date
+from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness, newest_item_epoch
 
 FIXTURE = Path(__file__).parent / "fixtures" / "freetokeep_epic_pc_offers.json"
 NOW_ISO = "2026-12-01T03:00:00+00:00"
@@ -123,6 +130,59 @@ def test_an_item_without_a_title_or_without_dates_is_left_out():
     records = etl.build_records(payload, now_iso=NOW_ISO)
 
     assert [record["offer_id"] for record in records] == ["epic_pc:983fd49335aa2533", "epic_pc:70beb4010fb349e8", "epic_pc:6233f659ca89c53f"]
+
+
+# --- The date of an offer the mirror does not date ------------------------------------------------
+
+
+def _without_the_dates_of_the_offers(payload: dict) -> dict:
+    """The answer without the two dates the ETL dates an offer by: no ``startsAt``, no ``publishedAt``."""
+    for item in payload["items"]:
+        item.pop("startsAt", None)
+        item.pop("publishedAt", None)
+    return payload
+
+
+def test_an_offer_is_dated_by_when_it_became_free_and_by_nothing_else():
+    """``published`` is ``startsAt``, or ``publishedAt`` when the mirror gives no start: never the clock of the run, which goes to
+    ``fetched_at`` and stays there (T-390).
+    """
+    (bread,) = [item for item in _payload()["items"] if item["title"] == "Bread and Fred"]
+    bread.pop("startsAt")
+
+    (dated,) = etl.build_records({"items": [bread]}, now_iso=NOW_ISO)
+    (undated,) = etl.build_records(_without_the_dates_of_the_offers({"items": [dict(bread)]}), now_iso=NOW_ISO)
+
+    assert datetime.fromisoformat(dated["published"]) == datetime(2026, 11, 26, 16, 5, 5, 649000, tzinfo=UTC)  # publishedAt, in UTC
+    assert undated["published"] == "" and undated["fetched_at"] == NOW_ISO
+
+
+def test_an_offer_the_mirror_does_not_date_sorts_and_shows_by_the_time_it_was_read_as_before():
+    """The Scavenging tab sorts each record by the first date field it finds and shows that one: for a record without a ``published`` it is
+    ``fetched_at``, the same instant the invented date held, so the offer sits and reads where it did (T-390).
+    """
+    (undated, *rest) = etl.build_records(_without_the_dates_of_the_offers(_payload()), now_iso=NOW_ISO)
+
+    assert [record["published"] for record in rest] == ["", ""] and all(record["fetched_at"] == NOW_ISO for record in rest + [undated])
+    assert get_sortable_date(undated) == datetime(2026, 12, 1, 3, 0, tzinfo=UTC)
+    assert format_article_date(undated) == "2026-12-01 03:00 UTC"
+
+
+def test_the_freshness_watcher_does_not_read_the_clock_of_the_run_as_a_publication_date(root, monkeypatch):
+    """``epic_free`` is watched by the age of its newest ``published``: a rotation the ETL missed shows as an offer a week old. Until the
+    change an offer without a start date was dated with the clock of the run, so every run made the file look published then and no
+    rotation could look missed (T-390). Now such an offer dates nothing: the file is judged by its age alone.
+    """
+    path = root / OUTPUT
+    monkeypatch.setattr(etl.requests, "get", _Get(_Response(200, json_data=_without_the_dates_of_the_offers(_payload()))))
+
+    etl.main()
+
+    assert [record["published"] for record in json.loads(path.read_text(encoding="utf-8"))] == ["", "", ""]
+    assert newest_item_epoch(path, "published") is None
+    (entry,) = [source for source in SOURCE_FILES if source["key"] == "epic_free"]
+    (record,) = assess_freshness([entry], data_dir=root / "data", now=time.time() + 10 * 86400)["sources"]
+    assert "content_age_hours" not in record
 
 
 # --- The request ------------------------------------------------------------------------------
