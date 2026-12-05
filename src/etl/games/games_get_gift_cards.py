@@ -14,12 +14,17 @@ date for a card price, so none is recorded.
 
 A record says nothing about the lowest price a card has ever had: this repository keeps no price history, so
 no "historic low" or "lowest price seen" label is recorded or shown.
+
+A shelf that cannot be read costs that shelf: its line is logged as an error, the cards of the other shelves
+are saved, and the run fails only when not one shelf could be read.
 """
 
 import html
 import json
 import re
 import sys
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from src.etl.games.games_tracker_common import (
@@ -161,19 +166,16 @@ def parse_eneba_page(page: str) -> tuple[list[dict[str, Any]], str | None]:
     return cards, html.unescape(href.group(1)) if href else None
 
 
-def collect_eneba() -> list[dict[str, Any]]:
-    """Read the first pages of each shelf until the page has no next one."""
+def read_eneba_shelf(category: str) -> list[dict[str, Any]]:
+    """Read the first pages of one shelf until the page has no next one: the cards it states under their face value."""
     cards: list[dict[str, Any]] = []
-    for category in ENEBA_CATEGORIES:
-        next_url: str | None = f"{ENEBA_BASE}/es/store/{category}"
-        category_cards = 0
-        for _ in range(ENEBA_MAX_PAGES):
-            if next_url is None:
-                break
-            page_cards, next_url = parse_eneba_page(fetch_page(next_url))
-            cards.extend(page_cards)
-            category_cards += len(page_cards)
-        logger.info(f"Eneba {category}: {category_cards} cards under their face value")
+    next_url: str | None = f"{ENEBA_BASE}/es/store/{category}"
+    for _ in range(ENEBA_MAX_PAGES):
+        if next_url is None:
+            break
+        page_cards, next_url = parse_eneba_page(fetch_page(next_url))
+        cards.extend(page_cards)
+    logger.info(f"Eneba {category}: {len(cards)} cards under their face value")
     return cards
 
 
@@ -207,37 +209,57 @@ def build_ig_card(tile: dict[str, Any], product: dict[str, Any], face_value: flo
     }
 
 
-def collect_instant_gaming() -> list[dict[str, Any]]:
-    """Read the gift-card shelf of each platform, then the page of every card with a face value.
+def read_ig_shelf(slug: str, shelf: str) -> list[dict[str, Any]]:
+    """Read one gift-card shelf of Instant Gaming, then the page of every card with a face value.
 
-    SourceError when a shelf holds tiles and not one of them is a card with a price: nothing of it could be
-    read. A shelf without a tile is an answer.
+    SourceError when the shelf holds tiles and not one of them is a card with a price: nothing of it could
+    be read. A shelf without a tile is an answer.
     """
     cards: list[dict[str, Any]] = []
-    for slug, shelf in IG_CATEGORIES:
-        shelf_cards = 0
-        tiles = parse_ig_tiles(fetch_page(f"{IG_BASE}/es/{slug}/tarjetas-regalo/"))
-        # In-game currency and add-ons share the shelf; a tile without a price is out of stock
-        on_the_shelf = [(tile, value) for tile in tiles if (value := face_value_eur(tile["title"])) is not None and tile.get("price") is not None]
-        if tiles and not on_the_shelf:
-            raise SourceError(f"Instant Gaming: the {slug} shelf holds {len(tiles)} tiles and none is a card with a price")
-        for tile, face_value in on_the_shelf:
-            product = parse_ig_product(fetch_page(tile["url"]))
-            if product is None:
-                raise SourceError(f"Instant Gaming: {tile['url']} has no product model")
-            card = build_ig_card(tile, product, face_value, shelf)
-            if card:
-                cards.append(card)
-                shelf_cards += 1
-        logger.info(f"Instant Gaming {slug}: {shelf_cards} cards under their face value")
+    tiles = parse_ig_tiles(fetch_page(f"{IG_BASE}/es/{slug}/tarjetas-regalo/"))
+    # In-game currency and add-ons share the shelf; a tile without a price is out of stock
+    on_the_shelf = [(tile, value) for tile in tiles if (value := face_value_eur(tile["title"])) is not None and tile.get("price") is not None]
+    if tiles and not on_the_shelf:
+        raise SourceError(f"Instant Gaming: the {slug} shelf holds {len(tiles)} tiles and none is a card with a price")
+    for tile, face_value in on_the_shelf:
+        product = parse_ig_product(fetch_page(tile["url"]))
+        if product is None:
+            raise SourceError(f"Instant Gaming: {tile['url']} has no product model")
+        card = build_ig_card(tile, product, face_value, shelf)
+        if card:
+            cards.append(card)
+    logger.info(f"Instant Gaming {slug}: {len(cards)} cards under their face value")
     return cards
 
 
 def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Read both shops once."""
+    """Read every shelf once, each on its own.
+
+    A shelf that cannot be read is logged with an error and costs that shelf alone: the cards of the shelves
+    that answered are saved. SourceError, the first of them, when not one shelf could be read: the run fails
+    and the previous file stays. A shelf that answers that it holds no card was read.
+
+    The shelf is the unit (a category of Eneba, a platform of Instant Gaming), as the feed is the unit of the
+    news ETLs: a refused page of one shop says nothing about the shelves of the other.
+    """
+    shelves: list[tuple[str, Callable[[], list[dict[str, Any]]]]] = [(f"Eneba shelf {category}", partial(read_eneba_shelf, category)) for category in ENEBA_CATEGORIES]
+    shelves += [(f"Instant Gaming shelf {slug}", partial(read_ig_shelf, slug, platform)) for slug, platform in IG_CATEGORIES]
+    cards: list[dict[str, Any]] = []
+    unreadable: list[SourceError] = []
+    for shelf, read in shelves:
+        try:
+            cards.extend(read())
+        except SourceError as e:
+            # One shelf that cannot be read is not the run: the others still state their cards
+            logger.error(f"Could not read the {shelf}: {e}")
+            unreadable.append(e)
+    if shelves and len(unreadable) == len(shelves):
+        raise unreadable[0]
+    if unreadable:
+        logger.warning(f"{len(unreadable)} of {len(shelves)} shelves could not be read; the cards of the others are saved")
     # A card that moves from one page to the next between two requests comes back twice; the first one stays
     unique: dict[str, dict[str, Any]] = {}
-    for card in collect_eneba() + collect_instant_gaming():
+    for card in cards:
         unique.setdefault(str(card["card_id"]), card)
     return stamp_records(list(unique.values()), "card_id", previous, now_iso)
 

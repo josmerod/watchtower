@@ -77,6 +77,11 @@ def _records(root: Path, name: str) -> list[dict]:
     return json.loads((root / "data" / "games" / f"{name}.json").read_text(encoding="utf-8"))
 
 
+def _error_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The lines logged at ERROR, in order, without their header."""
+    return [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+
+
 @pytest.fixture
 def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """A temp project root: every file the trackers read or write goes under it."""
@@ -804,6 +809,18 @@ def test_tiles_that_can_be_read_are_returned_whatever_wraps_them() -> None:
     assert len(common.parse_ig_tiles(ig_tile(SYBERIA, "Syberia 2 - PC & Mac (Steam)", 92, "0.99"))) == 1
 
 
+@pytest.mark.parametrize("name", ["instant_gaming_daily_deals.html", "instant_gaming_gift_cards_shelf.html"], ids=["the daily selection", "a gift-card shelf"])
+def test_both_captured_listings_carry_the_mark_that_tells_a_listing_from_another_page(name: str) -> None:
+    """The parser tells a listing from any other page by one class of its container (``_IG_LISTING``).
+
+    Two captures of the real pages back that mark; this pins that they still do. A false alarm is what a run
+    does the day the shop renames the class while its tiles stay the same: every shelf fails with a clear
+    line ("Instant Gaming: the page holds no listing"), a failed run, never a silent one.
+    """
+    assert common._IG_LISTING.search(fixture(name))
+    assert common.parse_ig_tiles(fixture(name))  # and the tiles inside are the ones the parser reads
+
+
 @pytest.mark.parametrize(
     "page",
     [
@@ -860,10 +877,9 @@ def test_the_page_budget_of_a_shelf_is_a_ceiling(monkeypatch: pytest.MonkeyPatch
     site.pages[eneba("psn-gift-cards", 2)] = fixture("eneba_gift_cards_page.html")  # this one also links to a next page
     site.pages[eneba("psn-gift-cards", 3)] = fixture("eneba_gift_cards_page.html")
     monkeypatch.setattr(cards, "fetch_page", site.fetch)
-    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ("psn-gift-cards",))
     monkeypatch.setattr(cards, "ENEBA_MAX_PAGES", 2)
 
-    collected = cards.collect_eneba()
+    collected = cards.read_eneba_shelf("psn-gift-cards")
 
     assert site.calls == [eneba("psn-gift-cards"), eneba("psn-gift-cards", 2)]
     assert len(collected) == 6
@@ -987,7 +1003,12 @@ def test_an_eneba_shelf_answered_with_another_page_fails_the_run_and_keeps_the_l
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
-def test_a_refused_gift_card_shop_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+def test_a_refused_shelf_costs_only_that_shelf_and_the_others_are_saved(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The first shelf is refused: it is logged, the cards of the other shelves are saved, and the exit code is 0.
+
+    Rewritten on 2026-12-05: it used to pin exit 1, "the first refusal ends the run", as the rule of an
+    aggregator is that it fails only when nothing at all could be read.
+    """
     small_shelves(monkeypatch)
     site = cards_site()
     site.refused = eneba("psn-gift-cards")
@@ -995,12 +1016,88 @@ def test_a_refused_gift_card_shop_fails_the_run_and_keeps_the_last_file(monkeypa
     previous.write_text('[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]', encoding="utf-8")
     wire(monkeypatch, site, NOW)
 
-    with pytest.raises(SystemExit) as excinfo:
+    with caplog.at_level(logging.WARNING):
+        cards.main()  # exit 0: two shelves of three were read
+
+    assert _error_lines(caplog) == [f"Could not read the Eneba shelf psn-gift-cards: {eneba('psn-gift-cards')}: HTTP 403"]
+    assert "1 of 3 shelves could not be read; the cards of the others are saved" in caplog.text
+    assert site.calls == [eneba("psn-gift-cards"), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF, CARD_15, CARD_50]  # every shelf is asked for; the refused one's next page is not
+    assert sorted(r["shop"] for r in _records(root, cards.OUTPUT_NAME)) == ["Eneba"] * 3 + ["Instant Gaming"] * 2  # what the shelves that answered state
+
+
+def test_a_shelf_answered_with_another_page_costs_only_that_shelf(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The Instant Gaming shelf is a maintenance page: it is logged, the Eneba shelves are read and saved, and the exit code is 0."""
+    small_shelves(monkeypatch)
+    site = cards_site()
+    site.pages[IG_NINTENDO_SHELF] = "<html><body>a maintenance page</body></html>"
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING):
+        cards.main()  # exit 0
+
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing"]
+    assert site.calls == [eneba("psn-gift-cards"), eneba("psn-gift-cards", 2), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF]
+    assert {r["shop"] for r in _records(root, cards.OUTPUT_NAME)} == {"Eneba"}
+
+
+def test_a_refused_card_page_costs_only_its_shelf(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The page of one card is refused: its shelf is logged as unreadable, the Eneba shelves are saved, and the exit code is 0."""
+    small_shelves(monkeypatch)
+    site = cards_site()
+    site.refused = CARD_15
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING):
+        cards.main()  # exit 0
+
+    assert _error_lines(caplog) == [f"Could not read the Instant Gaming shelf nintendo: {CARD_15}: HTTP 403"]
+    assert site.calls == [eneba("psn-gift-cards"), eneba("psn-gift-cards", 2), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF, CARD_15]
+    assert {r["shop"] for r in _records(root, cards.OUTPUT_NAME)} == {"Eneba"}
+
+
+def test_an_empty_shelf_next_to_an_unreadable_one_is_an_answer_and_the_run_ends_zero(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Two shelves answer that they hold no card and the third cannot be read: something was read, so the run is not a failure."""
+    small_shelves(monkeypatch)
+    site = cards_site()
+    for category in ("psn-gift-cards", "nintendo-gift-cards"):
+        site.pages[eneba(category)] = apollo_state({"results": {"edges": []}})
+    site.pages[IG_NINTENDO_SHELF] = "<html><body>a maintenance page</body></html>"
+    previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING):
+        cards.main()  # exit 0
+
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing"]
+    assert "No gift cards under their face value to record" in caplog.text  # the two shelves that answered hold no card: the previous file is kept
+    assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
+
+
+def test_when_no_shelf_could_be_read_the_run_fails_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Every shelf fails, each in its own way: each is logged, the run ends with the first failure, and the previous file stays."""
+    small_shelves(monkeypatch)
+    site = cards_site()
+    for category in ("psn-gift-cards", "nintendo-gift-cards"):
+        site.pages[eneba(category)] = "<html><body>a maintenance page</body></html>"
+    site.pages[IG_NINTENDO_SHELF] = "<html><body>a maintenance page</body></html>"
+    previous = root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
         cards.main()
 
     assert excinfo.value.code == 1
-    assert site.calls == [eneba("psn-gift-cards")]  # the first refusal ends the run
-    assert json.loads(previous.read_text(encoding="utf-8")) == [{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]
+    assert _error_lines(caplog) == [
+        "Could not read the Eneba shelf psn-gift-cards: Eneba: no embedded state in the page",
+        "Could not read the Eneba shelf nintendo-gift-cards: Eneba: no embedded state in the page",
+        "Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing",
+        "Gift card deals ETL failed: Eneba: no embedded state in the page",  # nothing was read: the first failure ends the run
+    ]
+    assert site.calls == [eneba("psn-gift-cards"), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF]  # every shelf was asked for
+    assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
 
 
 # --- Key shops ---

@@ -231,7 +231,13 @@ def finish(records: list[dict[str, Any]], name: str, what: str) -> None:
 # microdata and ``window.productModel``. A tile has the price and the discount label but not the regular price.
 IG_BASE = "https://www.instant-gaming.com"
 _IG_ARTICLE = re.compile(r'<article\s+class="\s*item\s*"\s*>(.*?)</article>', re.S)
-_IG_LISTING = re.compile(r'class="[^"]*\blisting-items\b[^"]*"')  # the container the tiles of a shelf or of a selection live in
+# The container the tiles of a shelf or of a selection live in, and the only mark that tells a listing from
+# any other page the shop answers with 200. Two captures of the real pages back it (the fixtures
+# ``instant_gaming_daily_deals.html`` and ``instant_gaming_gift_cards_shelf.html``; a guard test pins that
+# both still carry the class). A false alarm is what a run does the day the shop renames the class while its
+# tiles stay the same: every shelf fails with one clear line ("Instant Gaming: the page holds no listing"),
+# a failed run that keeps the previous file, never a silent one.
+_IG_LISTING = re.compile(r'class="[^"]*\blisting-items\b[^"]*"')
 _IG_PRODUCT_MODEL = re.compile(r"window\.productModel\s*=\s*(\{[^\n]*?\})\s*;")
 
 
