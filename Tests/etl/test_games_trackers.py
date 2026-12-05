@@ -882,12 +882,33 @@ def test_tiles_that_can_be_read_are_returned_whatever_wraps_them() -> None:
 def test_both_captured_listings_carry_the_mark_that_tells_a_listing_from_another_page(name: str) -> None:
     """The parser tells a listing from any other page by one class of its container (``_IG_LISTING``).
 
-    Two captures of the real pages back that mark; this pins that they still do. A false alarm is what a run
-    does the day the shop renames the class while its tiles stay the same: every shelf fails with a clear
-    line ("Instant Gaming: the page holds no listing"), a failed run, never a silent one.
+    Two captures of the real pages back that mark; this pins that they still do. The day the shop renames the
+    class, a shelf that holds no tile it can read fails with a clear line ("Instant Gaming: the page holds no
+    listing"), a failed run that keeps the previous file, never a silent one. One whose tiles it can read is
+    read as before: the parser looks at the mark only when it read no tile (the test after this one).
     """
     assert common._IG_LISTING.search(fixture(name))
     assert common.parse_ig_tiles(fixture(name))  # and the tiles inside are the ones the parser reads
+
+
+@pytest.mark.parametrize("name", ["instant_gaming_daily_deals.html", "instant_gaming_gift_cards_shelf.html"], ids=["the daily selection", "a gift-card shelf"])
+def test_a_captured_page_without_the_mark_is_no_listing_once_its_tiles_are_gone(name: str) -> None:
+    """What the mark is worth on a captured page, and when: the page is another one once no tile is left.
+
+    The capture with its tiles gone is an empty listing while it keeps the mark (a day without an offer), and the
+    page the shop answers instead of a listing once the class is renamed: the run fails with "the page holds no
+    listing". Nothing else in the capture passes for the mark, so the class is the whole of it.
+    """
+    page = fixture(name)
+    bare = common._IG_ARTICLE.sub("", page)  # the capture, its tiles gone
+    renamed = page.replace("listing-items", "listing-renamed")  # the day the shop renames the class
+    assert renamed != page  # the capture carries the class
+    assert common._IG_LISTING.search(bare) and not common._IG_LISTING.search(renamed)  # and nothing else passes for it
+
+    assert common.parse_ig_tiles(bare) == []
+    with pytest.raises(common.SourceError, match="^Instant Gaming: the page holds no listing$"):
+        common.parse_ig_tiles(common._IG_ARTICLE.sub("", renamed))
+    assert common.parse_ig_tiles(renamed) == common.parse_ig_tiles(page)  # a tile that can be read is read, mark or no mark
 
 
 @pytest.mark.parametrize(
