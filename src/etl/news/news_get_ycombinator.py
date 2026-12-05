@@ -146,7 +146,7 @@ def get_ycombinator_data(max_stories: int = 150) -> list[dict[str, Any]]:
 
     except Exception as e:  # broad by design: whole fetch wrapper incl. network
         logger.error(f"Error fetching data from Hacker News API: {e}", exc_info=True)
-        return []
+        raise
 
     logger.info(f"Retrieved {len(articles)} articles from Hacker News")
     return articles
@@ -201,7 +201,7 @@ def main():
 
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            return
+            raise RuntimeError("Hacker News ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         # Process the articles
         processed_articles = process_ycombinator_articles(articles)
@@ -237,6 +237,7 @@ def main():
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in Hacker News ETL process: {e!s}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":
