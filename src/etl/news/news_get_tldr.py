@@ -4,6 +4,21 @@ Fetches the TLDR newsletter RSS feeds (Tech, AI, Data) and merges them into a
 single file so the News tab renders one "tldr.tech" subtab with per-edition
 source tags. No API key required.
 
+The feeds are asked for with ``requests`` and handed to ``feedparser`` as bytes
+(T-374). Until then ``feedparser.parse`` made the request itself, and it raises
+for neither an HTTP error nor a connection never made: a dead feed came back as
+a feed without entries, which the loop asked for again at once, and nothing held
+a timeout on the socket. A failed request is logged with its cause (the HTTP
+status, or the class of the exception: never the address) and is worth another
+attempt when it is a connection error, a timeout, a 429 or a 5xx; any other 4xx,
+and an answer that carries a challenge, are not. An empty feed is an answer, not
+a failure: it is asked for once. A feed that stays unread costs that feed alone:
+the run ends with an error only when no feed gave an article, and then the
+previous files are kept. A feed that came back without entries, whatever the
+matter, was asked for again at once, three times: now only an attempt worth
+making is followed by another, ``retry_delay`` seconds later, and a feed that
+answered, with entries or without, is not asked for again.
+
 Usage:
     uv run python src/etl/news/news_get_tldr.py
 
@@ -17,8 +32,11 @@ import os
 import time
 from datetime import datetime
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import feedparser
+import feedparser.http  # type: ignore[import-untyped]  # the override in pyproject names feedparser, not its submodules
+import requests
 
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
@@ -31,33 +49,112 @@ FEEDS: dict[str, str] = {
     "tldr.tech/data": "https://tldr.tech/api/rss/data",
 }
 
+# The request as feedparser makes it: the user agent and the headers it sent while it fetched the feed itself, so
+# that the answer does not change (``Accept`` is its own).
+HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
+# Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.
+TRANSIENT_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
+# Cloudflare's interstitial. A plain client never passes it, so such an answer is never tried again.
+CHALLENGE_HEADER = "cf-mitigated"
+CHALLENGE_VALUE = "challenge"
+CHALLENGE_TITLE = "<title>Just a moment"
+
+
+class TldrFeedUnavailable(RuntimeError):
+    """The feed could not be read. The message names the host and the cause: never the address."""
+
+
+def _host(url: str) -> str:
+    """The name of the server of ``url``: what a failed request names, never the address."""
+    return urlsplit(url).hostname or "?"
+
+
+def _refusal(response: requests.Response) -> tuple[str, bool] | None:
+    """Why an answer is not the feed asked for, and whether another attempt may get it; ``None`` when it may be the feed.
+
+    The retry policy of the family: a 429 and a 5xx are tried again; any other 4xx is not, nor is a challenge.
+    """
+    status = response.status_code
+    head = response.content[:4000].decode("utf-8", errors="replace")
+    if response.headers.get(CHALLENGE_HEADER, "").lower() == CHALLENGE_VALUE or CHALLENGE_TITLE in head:
+        return f"HTTP {status}, Cloudflare challenge", False
+    if status == 429:
+        return "HTTP 429, rate limited", True
+    if status >= 500:
+        return f"HTTP {status}", True
+    if status >= 400:
+        return f"HTTP {status}", False
+    return None
+
+
+def _parse(response: requests.Response) -> feedparser.FeedParserDict:
+    """The document of ``response`` as a feed, with what feedparser keeps when it makes the request itself.
+
+    The headers of the answer settle the character set, and where the document came from completes a relative link.
+    Given the bytes alone, feedparser leaves a relative link as it is and may read the document in another encoding.
+    """
+    headers = {name.lower(): value for name, value in response.headers.items()}
+    return feedparser.parse(response.content, response_headers=headers | {"content-location": urljoin(response.url, headers.get("content-location", ""))})
+
+
+def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> feedparser.FeedParserDict:
+    """The feed at ``url``: one request per attempt, ``retry_delay`` seconds between two, ``max_retries`` attempts at most.
+
+    Args:
+        url: The address of the feed. It is asked for and never logged.
+        label: What names the feed in the log: its host.
+        max_retries: Attempts at most.
+        retry_delay: Seconds between two attempts.
+
+    Returns:
+        The feed, parsed.
+
+    Raises:
+        TldrFeedUnavailable: When no attempt gave the feed. The message names ``label`` and the cause: an HTTP
+            status, or the class of the exception.
+    """
+    cause = ""
+    for attempt in range(1, max(1, max_retries) + 1):
+        try:
+            response = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        except TRANSIENT_ERRORS as exc:
+            cause, again = type(exc).__name__, True
+        except requests.RequestException as exc:
+            cause, again = type(exc).__name__, False
+        else:
+            refusal = _refusal(response)
+            if refusal is None:
+                return _parse(response)
+            cause, again = refusal
+        if not again or attempt == max_retries:
+            break
+        logger.warning(f"Attempt {attempt}/{max_retries} failed for {label}: {cause}; trying again in {retry_delay} seconds")
+        time.sleep(retry_delay)
+    logger.error(f"Error fetching {label} after {attempt} attempt{'s' if attempt > 1 else ''}: {cause}")
+    # Raised outside the ``except``: the exception of the library quotes the address, and it is not chained to this one
+    raise TldrFeedUnavailable(f"{label}: {cause}")
+
 
 def get_tldr_articles(max_retries: int = 3, retry_delay: int = 5) -> list[dict[str, Any]]:
     """Fetch and merge the TLDR newsletter feeds.
 
     Args:
-        max_retries: Maximum number of retry attempts per feed.
-        retry_delay: Delay in seconds between retry attempts.
+        max_retries: Attempts at most per feed when the request fails in a way worth trying again.
+        retry_delay: Seconds between two attempts.
 
     Returns:
         List of article dictionaries tagged with their edition source.
     """
     articles: list[dict[str, Any]] = []
     for source_name, url in FEEDS.items():
-        feed = None
-        for attempt in range(max_retries):
-            try:
-                logger.info(f"Fetching {url}")
-                feed = feedparser.parse(url)
-                if feed.entries:
-                    break
-                logger.warning(f"No entries in {url}")
-                feed = None
-            except Exception as e:  # broad by design: feedparser network fetch + parse of external feed (retry loop)
-                logger.warning(f"Attempt {attempt + 1}/{max_retries} for {source_name} failed: {e!s}")
-                feed = None
-                time.sleep(retry_delay)
-        if feed is None:
+        logger.info(f"Fetching {url}")
+        try:
+            feed = _fetch_feed(url, source_name, max_retries, retry_delay)
+        except TldrFeedUnavailable:
+            continue  # logged with its cause by ``_fetch_feed``: one dead edition is not a dead source
+        if not feed.entries:
+            logger.warning(f"No entries in {url}")
             continue
 
         for entry in feed.entries:
