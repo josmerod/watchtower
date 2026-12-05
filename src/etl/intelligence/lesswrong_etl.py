@@ -61,7 +61,7 @@ def fetch_lesswrong() -> list[dict[str, Any]]:
 
         if "errors" in data:
             logger.error(f"GraphQL Errors: {data['errors']}")
-            return []
+            raise RuntimeError(f"LessWrong GraphQL answered with errors: {data['errors']}")
 
         posts = data.get("data", {}).get("posts", {}).get("results", [])
         logger.info(f"Retrieved {len(posts)} raw posts from GraphQL")
@@ -123,7 +123,7 @@ def fetch_lesswrong() -> list[dict[str, Any]]:
 
     except Exception as e:  # broad by design: whole GraphQL fetch wrapper incl. network
         logger.error(f"Failed to fetch LessWrong GraphQL: {e}")
-        return []
+        raise
 
 
 def save_lesswrong(entries: list[dict[str, Any]]) -> None:
@@ -153,8 +153,9 @@ def save_lesswrong(entries: list[dict[str, Any]]) -> None:
 def main():
     logger.info("Starting LessWrong RSS ETL")
     entries = fetch_lesswrong()
-    if entries:
-        save_lesswrong(entries)
+    if not entries:
+        raise RuntimeError("LessWrong ETL read nothing: the GraphQL answer held no posts; nothing was saved and the previous file is kept")
+    save_lesswrong(entries)
     logger.info("LessWrong ETL complete")
 
 
