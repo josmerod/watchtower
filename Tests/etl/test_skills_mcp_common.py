@@ -332,7 +332,7 @@ class TestTheRunLoop:
         written = common.run_rankings((_toy("toy_a", URL_A),), source="example.test", now=SNAPSHOT, output_dir=tmp_path)
 
         assert written == {"toy_a": 0}
-        with pytest.raises(RuntimeError, match="example.test ETL read nothing"):
+        with pytest.raises(RuntimeError, match=r"example\.test ETL read nothing"):
             common.fail_if_nothing_read("example.test", written)
         assert previous.read_text(encoding="utf-8") == "[1]"
         assert [path.name for path in tmp_path.iterdir()] == ["toy_a_latest.json"]  # no snapshot of nothing

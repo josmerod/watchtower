@@ -15,7 +15,24 @@ from src.etl.analytics import weekly_digest_etl as wde
 
 NOW = datetime(2026, 8, 28, 10, 0, 0)
 # The fields ``BaseETL.run()`` writes to each of its run summaries.
-RUN_SUMMARY_FIELDS = {"etl_name", "start_time", "end_time", "duration_seconds", "records_extracted", "records_transformed", "records_loaded", "records_failed", "error_count", "errors_detail", "checkpoint_status", "success", "status", "empty_streak", "last_records_at", "output_dir"}
+RUN_SUMMARY_FIELDS = {
+    "etl_name",
+    "start_time",
+    "end_time",
+    "duration_seconds",
+    "records_extracted",
+    "records_transformed",
+    "records_loaded",
+    "records_failed",
+    "error_count",
+    "errors_detail",
+    "checkpoint_status",
+    "success",
+    "status",
+    "empty_streak",
+    "last_records_at",
+    "output_dir",
+}
 
 
 def _write(path: Path, payload) -> None:
@@ -160,7 +177,7 @@ def test_the_run_summary_is_written_where_the_metrics_tab_reads_it_once(tmp_path
     assert len(summaries) == 2 and summaries[0].name.startswith("run_summary_2") and summaries[1].name == "run_summary_latest.json"  # a dated file and its twin
     assert summaries[0].read_bytes() == summaries[1].read_bytes()
     summary = json.loads(summaries[1].read_text(encoding="utf-8"))
-    assert RUN_SUMMARY_FIELDS <= summary.keys() and summary["etl_name"] == "weekly_digest"
+    assert summary.keys() >= RUN_SUMMARY_FIELDS and summary["etl_name"] == "weekly_digest"
     assert (summary["success"], summary["status"], summary["records_loaded"], summary["error_count"]) == (True, "ok", 2 + 3 + 5, 0)
     beside = json.loads((out / "run_summary_latest.json").read_text(encoding="utf-8"))  # the summary beside the digest, still written as before
     assert (beside["sections"], beside["ran_at"], beside["missing_inputs"]) == (summary["sections"], summary["ran_at"], summary["missing_inputs"])
@@ -197,7 +214,7 @@ def test_a_failed_run_leaves_a_summary_that_counts_as_failed_and_no_digest(tmp_p
 
     assert "Weekly digest ETL failed: a changed input" in caplog.text
     summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
-    assert RUN_SUMMARY_FIELDS <= summary.keys() and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
+    assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
     assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("TypeError", "a changed input")]
     assert json.loads((out / "digest_latest.json").read_text(encoding="utf-8")) == {"date": "last good"}  # the previous digest as it was
     assert not list(out.glob("digest_2*.json"))  # nothing stamped with this run
