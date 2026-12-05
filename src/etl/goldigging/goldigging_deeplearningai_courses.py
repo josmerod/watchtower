@@ -283,9 +283,16 @@ class ClassCentralScraper:
             if len(courses) < 3:
                 logger.warning(f"Found only {len(courses)} courses, which is suspiciously low. Check scraping.")
 
-            # Save courses as JSON
-            with open(self.courses_file, "w", encoding="utf-8") as f:
-                json.dump(courses, f, ensure_ascii=False, indent=2)
+            # Save courses as JSON: written beside the catalog and moved over it, so that a failed write cannot empty it
+            temporary_file = f"{self.courses_file}.tmp"
+            try:
+                with open(temporary_file, "w", encoding="utf-8") as f:
+                    json.dump(courses, f, ensure_ascii=False, indent=2)
+                os.replace(temporary_file, self.courses_file)
+            except Exception:
+                if os.path.exists(temporary_file):
+                    os.remove(temporary_file)
+                raise
             logger.info(f"Saved {len(courses)} courses to {self.courses_file}")
 
             # Update last run information
@@ -314,6 +321,7 @@ class ClassCentralScraper:
 
         except Exception as e:  # broad by design: whole save function incl. json + pandas
             logger.error(f"Error saving courses: {e}")
+            raise  # the script exits 1: a run whose catalog could not be written is no success
 
     async def run(self) -> None:
         """Run the scraper asynchronously."""

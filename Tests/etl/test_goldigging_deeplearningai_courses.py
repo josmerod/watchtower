@@ -294,3 +294,20 @@ def test_the_script_exits_1_and_saves_nothing_when_no_course_was_read(monkeypatc
 
     assert stopped.value.code == 1
     assert _saved(root) == previous
+
+
+def test_a_failed_write_fails_the_run_and_leaves_the_previous_catalog(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The catalog cannot be written (the disk is full): the run ends with that error instead of exit 0, and the previous
+    catalog is not emptied (the write used to open the file in place, which truncated it before failing)."""
+    previous = _previous_run(root)
+    _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course"))})
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(etl.json, "dump", refuse)
+
+    with pytest.raises(OSError, match="No space left on device"):
+        run_coroutine(etl.main_async(max_pages=1))
+
+    assert _saved(root) == previous  # the catalog of the last good run, its CSV and its record; no temporary file left
