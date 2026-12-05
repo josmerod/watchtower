@@ -628,7 +628,7 @@ def test_a_silent_feed_is_asked_three_times_in_a_run_never_twelve(monkeypatch: p
     assert pauses == [5, 5] * 4  # the helper's pauses, and none of the class
     assert _errors(caplog) == [f"  → Error fetching '{slug}' after 3 attempts: ReadTimeout" for slug, _ in newsletters]  # one line per feed, not four
     class_errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR" and record.getMessage().startswith("extract failed")]
-    assert len(class_errors) == 1 and class_errors[0].startswith("extract failed after 1 attempts: Substack ETL read nothing")
+    assert len(class_errors) == 1 and class_errors[0].startswith("extract failed after 1 attempt: Substack ETL read nothing")
     assert [line for line in _warnings(caplog) if "Retrying in" in line] == []  # the class does not ask extract again
     summary = _summary(etl)
     assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
