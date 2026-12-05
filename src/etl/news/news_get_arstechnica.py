@@ -21,6 +21,7 @@ logger = get_logger("ArsTechnicaETL")
 
 
 FEED_URL = "https://feeds.arstechnica.com/arstechnica/index"
+NOTHING_READ_MESSAGE = "Ars Technica ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept"
 
 
 def _parse_date(date_str: str | None) -> str | None:
@@ -42,7 +43,7 @@ def fetch_arstechnica() -> list[dict[str, Any]]:
         feed = feedparser.parse(FEED_URL)
     except Exception as e:  # broad by design: feedparser network fetch + parse of external feed
         logger.error(f"Failed to fetch Ars Technica RSS: {e}")
-        return entries
+        raise
 
     for entry in getattr(feed, "entries", []) or []:
         summary = getattr(entry, "summary", "")
@@ -113,8 +114,10 @@ def save_arstechnica(entries: list[dict[str, Any]]) -> None:
 def main():
     logger.info("Starting Ars Technica ETL")
     entries = fetch_arstechnica()
-    if entries:
-        save_arstechnica(entries)
+    if not entries:
+        logger.error(NOTHING_READ_MESSAGE)
+        raise RuntimeError(NOTHING_READ_MESSAGE)
+    save_arstechnica(entries)
     logger.info("Ars Technica ETL complete")
 
 
