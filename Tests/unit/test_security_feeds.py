@@ -1,6 +1,10 @@
 """Unit tests for the Security intelligence ETL + tab (T-050)."""
 
 import json
+import logging
+
+import pytest
+import tenacity
 
 from src.etl.security import security_feeds_etl as etl
 from src.web.dashboard.components import security_tab
@@ -61,6 +65,167 @@ def test_rss_feed_normalization(monkeypatch):
     e = entries[0]
     assert e["title"] == "News A" and e["summary"] == "desc" and e["severity"] == "news"
     assert e["published"].startswith("2026-08-26T10:00:00")
+
+
+# --- T-362 / T-363: only a run that can read nothing at all fails ---------------------------------
+# The feed aggregates four listings (CISA KEV + three RSS feeds): one that fails is logged and skipped so
+# the others are still saved. Nothing here reaches a network: ``requests.get`` is faked by URL, the project
+# root is ``tmp_path``, and the alert store is stubbed because ``rules_store`` resolves
+# ``data/alerts/rules.json`` through its own import of ``get_project_root``.
+
+PREVIOUS = b'{"items": [{"title": "yesterday"}]}\n'  # the file of the last good run, byte for byte
+EMPTY_RSS = '<?xml version="1.0"?><rss version="2.0"><channel><title>Quiet</title><link>https://x/</link><description>Nothing yet</description></channel></rss>'
+KEV = "CISA KEV"
+ROUTES = {KEV: etl.CISA_KEV_URL, **{feed["source"]: feed["url"] for feed in etl.RSS_FEEDS}}  # listing -> the URL it requests
+SAVED_ORDER = ["cisa_kev", "thehackernews", "securityweek", "krebs"]  # KEV first, then RSS_FEEDS order
+ATTEMPTS_WHEN_ALL_FAIL = {KEV: 4, "thehackernews": 1, "securityweek": 1, "krebs": 1}  # 1 + the 3 retries of @with_retry on fetch_kev; no retry policy on the RSS feeds
+
+
+def _refusing(monkeypatch):
+    """Make ``requests.get`` raise on every call; return the list of the attempts."""
+    attempts = []
+
+    def get(url, **kwargs):
+        attempts.append(url)
+        raise etl.requests.ConnectionError("connection refused")
+
+    monkeypatch.setattr(etl.requests, "get", get)
+    return attempts
+
+
+def _get_answering(monkeypatch, refusing=frozenset(), empty=frozenset()):
+    """Make ``requests.get`` answer each listing by URL; return the attempts per listing.
+
+    A listing in ``refusing`` raises ``ConnectionError``, one in ``empty`` answers well-formed with no
+    items, and any other with its items.
+    """
+    attempts: dict[str, int] = {}
+
+    def get(url, **kwargs):
+        listing = next(name for name, route in ROUTES.items() if route == url)
+        attempts[listing] = attempts.get(listing, 0) + 1
+        if listing in refusing:
+            raise etl.requests.ConnectionError(f"connection refused: {url}")
+        if listing == KEV:
+            return _FakeResponse({"vulnerabilities": [] if listing in empty else [_KEV]})
+        return _FakeResponse(None, content=(EMPTY_RSS if listing in empty else RSS).encode())
+
+    monkeypatch.setattr(etl.requests, "get", get)
+    return attempts
+
+
+def _run_hermetic(monkeypatch, tmp_path):
+    """Keep a ``main()`` run inside ``tmp_path``: the data root, no retry waits, and no real alert store."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl.fetch_kev.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+    monkeypatch.setattr(etl, "sync_stack_cve_rules", lambda matches: {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0})
+
+
+def _with_previous_file(root):
+    """The last good run under the temporary root; nothing else was ever written there."""
+    path = root / "data" / "security" / "security_latest.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(PREVIOUS)
+    return path
+
+
+def _files(root):
+    return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+
+
+def _saved(root):
+    return json.loads((root / "data" / "security" / "security_latest.json").read_text(encoding="utf-8"))
+
+
+def test_a_failed_kev_request_is_tried_four_times_and_raises(monkeypatch, caplog):
+    """The request's own exception ends the listing: the error ``@with_retry`` retries is the one it lets through."""
+    monkeypatch.setattr(etl.fetch_kev.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    attempts = _refusing(monkeypatch)
+
+    with pytest.raises(etl.requests.ConnectionError):
+        etl.fetch_kev()
+
+    assert len(attempts) == 4  # 1 + the 3 retries of @with_retry
+    assert "Could not fetch CISA KEV: connection refused" in caplog.text  # today's line, kept
+
+
+def test_a_failed_rss_request_is_raised_after_logging(monkeypatch, caplog):
+    """No retry policy on the RSS feeds: one attempt, today's line, and the error is the caller's."""
+    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    attempts = _refusing(monkeypatch)
+
+    with pytest.raises(etl.requests.ConnectionError):
+        etl._fetch_rss_feed({"url": "https://x/feed", "source": "krebs", "platform": "krebsonsecurity"})
+
+    assert len(attempts) == 1
+    assert "Could not fetch krebs: connection refused" in caplog.text  # today's line, kept
+
+
+@pytest.mark.parametrize(
+    ("refused", "kept", "expected_attempts", "line"),
+    [
+        ({"CISA KEV"}, SAVED_ORDER[1:], ATTEMPTS_WHEN_ALL_FAIL, "Could not fetch CISA KEV: connection refused"),
+        ({"krebs"}, SAVED_ORDER[:-1], {listing: 1 for listing in ROUTES}, "Could not fetch krebs: connection refused"),
+    ],
+    ids=["CISA KEV", "one RSS feed"],
+)
+def test_one_failed_listing_is_skipped_and_the_others_are_saved(monkeypatch, tmp_path, caplog, refused, kept, expected_attempts, line):
+    """One failed listing is logged and skipped: the run saves the rest and ends with exit 0."""
+    _run_hermetic(monkeypatch, tmp_path)
+    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    attempts = _get_answering(monkeypatch, refusing=refused)
+
+    etl.main()  # no error: the other listings are saved
+
+    assert [item["source"] for item in _saved(tmp_path)["items"]] == kept
+    assert attempts == expected_attempts
+    assert line in caplog.text  # today's line, kept
+
+
+def test_when_every_listing_fails_the_run_fails_and_keeps_the_previous_file(monkeypatch, tmp_path):
+    _run_hermetic(monkeypatch, tmp_path)
+    previous = _with_previous_file(tmp_path)
+    before = _files(tmp_path)
+    attempts = _get_answering(monkeypatch, refusing=set(ROUTES))
+
+    with pytest.raises(RuntimeError, match="Security feeds ETL read nothing"):
+        etl.main()
+
+    assert attempts == ATTEMPTS_WHEN_ALL_FAIL
+    assert previous.read_bytes() == PREVIOUS
+    assert _files(tmp_path) == before  # no dated copy of a failure, no empty file
+
+
+def test_when_every_listing_answers_no_items_the_run_fails_and_keeps_the_previous_file(monkeypatch, tmp_path):
+    _run_hermetic(monkeypatch, tmp_path)
+    previous = _with_previous_file(tmp_path)
+    before = _files(tmp_path)
+    attempts = _get_answering(monkeypatch, empty=set(ROUTES))
+
+    with pytest.raises(RuntimeError, match="Security feeds ETL read nothing"):
+        etl.main()
+
+    assert attempts == {listing: 1 for listing in ROUTES}  # a well-formed answer is not retried
+    assert previous.read_bytes() == PREVIOUS
+    assert _files(tmp_path) == before
+
+
+def test_listings_with_items_are_saved_as_before(monkeypatch, tmp_path):
+    _run_hermetic(monkeypatch, tmp_path)
+    attempts = _get_answering(monkeypatch)
+
+    etl.main()
+
+    saved = _saved(tmp_path)
+    assert [item["source"] for item in saved["items"]] == SAVED_ORDER
+    assert saved["items"][0]["cve"] == "CVE-2026-1234" and saved["items"][0]["severity"] == "known-exploited"
+    assert saved["items"][1]["title"] == "News A" and saved["items"][1]["summary"] == "desc"
+    assert set(saved) == {"generated_at", "items", "stack_matches"} and saved["stack_matches"] == []
+    assert attempts == {listing: 1 for listing in ROUTES}
+    folder = tmp_path / "data" / "security"
+    (dated,) = [path for path in folder.glob("security_2*.json")]
+    assert json.loads(dated.read_text(encoding="utf-8")) == saved  # the timestamped copy of the same run
 
 
 def test_tab_renders_sections_with_data(tmp_path, monkeypatch):

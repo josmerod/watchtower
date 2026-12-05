@@ -25,7 +25,9 @@ Output:
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 import feedparser
@@ -62,7 +64,7 @@ def fetch_kev() -> list[dict[str, Any]]:
         vulns = response.json().get("vulnerabilities", [])
     except (requests.RequestException, ValueError) as exc:
         logger.error(f"Could not fetch CISA KEV: {exc}")
-        return records
+        raise
 
     vulns.sort(key=lambda v: v.get("dateAdded", ""), reverse=True)
     for vuln in vulns[:KEV_ITEMS_KEPT]:
@@ -125,7 +127,7 @@ def _fetch_rss_feed(feed: dict[str, str]) -> list[dict[str, Any]]:
             logger.warning(f"Feed parse warning ({feed['source']}): {parsed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch {feed['source']}: {exc}")
-        return entries
+        raise
 
     for entry in parsed.entries:
         summary = ""
@@ -151,11 +153,28 @@ def _fetch_rss_feed(feed: dict[str, str]) -> list[dict[str, Any]]:
     return entries
 
 
+def _read_listing(source: str, listing: Callable[[], list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Read one listing of the merged feed, skipping it when it fails.
+
+    The listing logs its own error before it raises; a failed one costs only
+    itself, the other sources are still merged and saved.
+    """
+    try:
+        return listing()
+    except (requests.RequestException, ValueError):  # what a listing logs before it raises; anything else still fails the whole run, as it always did
+        logger.warning(f"Skipping {source} in the security feed: it could not be read, the other sources are still saved")
+        return []
+
+
 def fetch_security_feed() -> list[dict[str, Any]]:
-    """Fetch every security source and merge into one feed (KEV first)."""
-    entries = fetch_kev()
+    """Fetch every security source and merge into one feed (KEV first).
+
+    A listing that fails is logged and skipped so the others are still saved.
+    An empty answer means nothing at all could be read: ``main`` fails the run.
+    """
+    entries = _read_listing("CISA KEV", fetch_kev)
     for feed in RSS_FEEDS:
-        entries.extend(_fetch_rss_feed(feed))
+        entries.extend(_read_listing(feed["source"], partial(_fetch_rss_feed, feed)))
     logger.info(f"Security feed merged: {len(entries)} items")
     return entries
 
@@ -209,8 +228,7 @@ def main() -> None:
     try:
         entries = fetch_security_feed()
         if not entries:
-            logger.warning("No entries fetched from security sources. Exiting.")
-            return
+            raise RuntimeError("Security feeds ETL read nothing: every source failed or answered with no items (see the errors above); nothing was saved and the previous file is kept")
         kev_entries = [e for e in entries if e.get("source") == "cisa_kev"]
         stack_matches = match_stack_to_kev(kev_entries)
         save_security_entries(entries, stack_matches)
