@@ -885,20 +885,40 @@ def test_main_exits_one_when_the_alerts_could_not_be_synced(root: Path, monkeypa
     assert len(snapshot(root)["rows"]) == 1
 
 
-def test_an_alert_store_that_takes_nothing_fails_the_run(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The store cannot be read or written (here: a directory sits where the file should be). ``rules_store`` logs and swallows both, and
-    the sync reports ``created`` for a rule that never reached the disk: until T-381 the run exited 0 with the counts at INFO, and the
-    user's alert was nowhere. The store is read back after the sync: a rule it lacks fails the run."""
+def test_a_corrupt_alert_store_fails_the_run_and_is_left_as_it_is(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-386: the store is not JSON. ``rules_store`` used to log it, answer an empty store, and let the sync write its rules over the file: every
+    rule of the user was lost and the run exited 0. Nothing is written over a store that cannot be read, and the run fails."""
+    rules.parent.mkdir(parents=True)
+    rules.write_text("{not json", encoding="utf-8")
+    write_list(root, [LIST[1]])
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert rules.read_text(encoding="utf-8") == "{not json" and [path.name for path in rules.parent.iterdir()] == ["rules.json"]
+    assert len(snapshot(root)["rows"]) == 1  # what was read is written
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        "Price watch ETL: the alerts were not synced (RulesStoreCorrupt)",
+        "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written",
+    ]
+    assert not any("{not json" in r.getMessage() or str(root) in r.getMessage() for r in caplog.records)  # the type alone: neither the text of the store nor a path
+
+
+def test_an_alert_store_that_cannot_be_read_fails_the_run(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The store cannot be read (here: a folder sits where the file should be). Until T-381 the run exited 0 with the counts at INFO, and
+    the user's alert was nowhere; until T-386 the store was read back after the sync to know it. The store says it itself now."""
     rules.mkdir(parents=True)
     write_list(root, [LIST[1]])
     monkeypatch.setattr(etl, "fetch", Fetcher())
     with caplog.at_level(logging.ERROR):
         assert etl.main() == 1
 
-    assert [r.getMessage() for r in caplog.records if r.name == "PriceWatch_ETL"] == [
-        f"Price watch ETL: the alerts were not synced: the store did not take 1 rule ({rules_store.price_rule_id('m705')})",
+    assert [r.getMessage() for r in caplog.records if r.name == "PriceWatch_ETL" and r.levelno == logging.ERROR] == [
+        "Price watch ETL: the alerts were not synced (RulesStoreUnreadable)",
         "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written",
     ]
+    assert rules.is_dir() and [path.name for path in rules.parent.iterdir()] == ["rules.json"]  # nothing was written next to it either
     assert len(snapshot(root)["rows"]) == 1
 
 

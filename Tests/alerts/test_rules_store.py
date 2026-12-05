@@ -5,20 +5,30 @@ is never touched.
 """
 
 import json
+import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
+from src.alerts import rules_store
 from src.alerts.rules_store import (
     SEVERITY_BY_FRESHNESS,
     build_freshness_rule,
     build_stack_cve_rule,
     load_rules,
+    pause_rule,
     resolve_rule,
+    set_rule_active,
     stack_cve_rule_id,
     sync_freshness_rules,
+    sync_price_rules,
     sync_stack_cve_rules,
+    sync_stack_eol_rules,
     upsert_rule,
 )
+from src.exceptions.base import WatchtowerError
 
 NOW = 1_800_000_000.0
 
@@ -72,10 +82,92 @@ class TestLoadSave:
         f.write_text(json.dumps({"id": "r1"}), encoding="utf-8")
         assert load_rules(f) == [{"id": "r1"}]
 
-    def test_load_invalid_json_is_empty(self, tmp_path: Path):
+    @pytest.mark.parametrize("text", ["{not json", "", '{"rules": []}', "[1]"], ids=["not-json", "empty", "object", "list-without-objects"])
+    def test_a_store_that_is_not_a_list_of_rules_raises(self, tmp_path: Path, text: str):
         f = tmp_path / "rules.json"
-        f.write_text("{not json", encoding="utf-8")
-        assert load_rules(f) == []
+        f.write_text(text, encoding="utf-8")
+        with pytest.raises(Exception) as failed:
+            load_rules(f)
+        assert type(failed.value) is rules_store.RulesStoreCorrupt
+
+    def test_a_store_that_cannot_be_read_raises(self, tmp_path: Path):
+        f = tmp_path / "rules.json"
+        f.mkdir()  # a folder where the file should be: the read is refused on every platform
+        with pytest.raises(Exception) as failed:
+            load_rules(f)
+        assert type(failed.value) is rules_store.RulesStoreUnreadable
+
+
+CHANGES = ("freshness-sync", "stack-cve-sync", "stack-eol-sync", "price-sync", "upsert", "resolve", "pause", "activate")
+
+
+def _every_change_of(store: Path) -> dict[str, Callable[[], object]]:
+    """Every way a producer changes the store at ``store``, by name: the four syncs, then the calls the Notifications tab makes."""
+    near = [{"product": "debian", "label": "Debian", "tracked": True, "days_to_eol": 30, "nearest_eol": "2026-10-10"}]
+    return {
+        "freshness-sync": lambda: sync_freshness_rules(_summary(_record()), rules_file=store, now=NOW),
+        "stack-cve-sync": lambda: sync_stack_cve_rules([_stack_match()], rules_file=store),
+        "stack-eol-sync": lambda: sync_stack_eol_rules(near, rules_file=store),
+        "price-sync": lambda: sync_price_rules([_price_row("amazon", 29.99)], rules_file=store),
+        "upsert": lambda: upsert_rule({"id": "rule_1", "name": "Hecho a mano"}, rules_file=store),
+        "resolve": lambda: resolve_rule("price_mx-keys-s", rules_file=store),
+        "pause": lambda: pause_rule("price_mx-keys-s", rules_file=store),
+        "activate": lambda: set_rule_active("price_mx-keys-s", False, rules_file=store),
+    }
+
+
+class TestTheStoreFailsLoudly:
+    """T-386 (1): a store that is not there is a first run; one that cannot be read, or that is not a list of rules, is an error, and nothing
+    is written over it. ``load_rules`` used to log the failure and answer an empty store, so the next producer saved its rules over the file
+    and every rule of the user was lost without a run failing."""
+
+    @pytest.mark.parametrize("change", CHANGES)
+    def test_a_corrupt_store_is_never_overwritten(self, tmp_path: Path, change: str):
+        """The first test of the row: every producer reads the store before it changes it, so a file that is not JSON stops them all."""
+        store = tmp_path / "rules.json"
+        store.write_text("{not json", encoding="utf-8")
+
+        with pytest.raises(Exception) as failed:
+            _every_change_of(store)[change]()
+
+        assert type(failed.value) is rules_store.RulesStoreCorrupt
+        assert store.read_text(encoding="utf-8") == "{not json"
+        assert [path.name for path in tmp_path.iterdir()] == ["rules.json"]  # neither a temporary file nor anything else
+
+    @pytest.mark.parametrize("change", CHANGES)
+    def test_a_store_that_cannot_be_read_is_never_overwritten(self, tmp_path: Path, change: str):
+        store = tmp_path / "rules.json"
+        store.mkdir()  # a folder where the file should be
+
+        with pytest.raises(Exception) as failed:
+            _every_change_of(store)[change]()
+
+        assert type(failed.value) is rules_store.RulesStoreUnreadable
+        assert store.is_dir() and [path.name for path in tmp_path.iterdir()] == ["rules.json"]
+
+    def test_nothing_is_logged_in_place_of_the_error(self, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        store = tmp_path / "rules.json"
+        store.write_text("{not json", encoding="utf-8")
+        with pytest.raises(Exception), caplog.at_level(logging.DEBUG):
+            load_rules(store)
+        assert caplog.text == ""
+
+    def test_the_error_is_typed_and_its_message_names_no_file(self, tmp_path: Path):
+        """The type is what the callers log; the message is one sentence naming the type of the cause, never a path: it reaches the tab."""
+        store = tmp_path / "rules.json"
+        store.write_text("{not json", encoding="utf-8")
+        with pytest.raises(Exception) as failed:
+            load_rules(store)
+        assert isinstance(failed.value, WatchtowerError) and type(failed.value) is rules_store.RulesStoreCorrupt
+        assert str(failed.value) == "The alert-rule store does not hold a list of rules (JSONDecodeError)"
+        assert isinstance(failed.value.__cause__, json.JSONDecodeError)  # the failure itself stays for the traceback
+
+        other = tmp_path / "elsewhere" / "rules.json"
+        other.mkdir(parents=True)
+        with pytest.raises(Exception) as refused:
+            load_rules(other)
+        assert type(refused.value) is rules_store.RulesStoreUnreadable and isinstance(refused.value.__cause__, OSError)
+        assert str(tmp_path) not in str(failed.value) + str(refused.value)
 
 
 class TestUpsertRule:

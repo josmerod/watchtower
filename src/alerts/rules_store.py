@@ -29,6 +29,11 @@ Rules managed by the freshness sync are namespaced with
 ``FRESHNESS_RULE_PREFIX``, stack-CVE rules with ``STACK_CVE_RULE_PREFIX`` and
 price-watch rules with ``PRICE_RULE_PREFIX``, so manually-created user rules
 are never touched.
+
+The store fails loudly (T-386). A store that does not exist is a first run: an
+empty list. One that cannot be read, or that does not hold a list of rules,
+raises a :class:`RulesStoreError`: nothing is logged in its place, and nothing
+is written over it either, since every producer reads the store first.
 """
 
 from __future__ import annotations
@@ -40,6 +45,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from src.exceptions.base import WatchtowerError
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
@@ -72,6 +78,22 @@ SEVERITY_BY_FRESHNESS: dict[str, str] = {"stale": "medium", "critical": "high"}
 _PAYLOAD_FIELDS = ("name", "description", "severity", "status", "source_key", "age_hours")
 
 
+class RulesStoreError(WatchtowerError):
+    """The alert-rule store could not be read as the list of rules it holds, or could not be written.
+
+    Nothing of the store was changed. The message says what failed and the type of what caused it, never a path:
+    the callers write the type alone.
+    """
+
+
+class RulesStoreUnreadable(RulesStoreError):
+    """The store exists and its text cannot be read."""
+
+
+class RulesStoreCorrupt(RulesStoreError):
+    """The store does not hold a list of rules: it is not JSON, or it is another kind of document."""
+
+
 def default_rules_file() -> Path:
     """Return the shared rules file path under the project's ``data/`` dir."""
     return Path(get_project_root()) / "data" / "alerts" / "rules.json"
@@ -84,20 +106,32 @@ def load_rules(rules_file: Path | None = None) -> list[dict[str, Any]]:
         rules_file: Explicit store path; defaults to ``data/alerts/rules.json``.
 
     Returns:
-        The list of rule dicts (empty when the store is missing, unreadable, or
-        holds a non-list payload — a lone dict is wrapped).
+        The list of rule dicts. A store that does not exist is a first run: an empty list, and nothing is created.
+        A store holding one lone rule object is read as a list of one.
+
+    Raises:
+        RulesStoreUnreadable: The store exists and its text cannot be read.
+        RulesStoreCorrupt: The store is not JSON, or does not hold a list of rules. Nothing is written over it:
+            every producer reads the store before changing it, so they all stop here.
     """
     path = rules_file or default_rules_file()
-    if not path.exists():
-        return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as e:
-        logger.error(f"Cannot read alert rules from {path}: {e}")
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
-    if isinstance(data, dict):
-        data = [data]
-    return data if isinstance(data, list) else []
+    except UnicodeDecodeError as exc:
+        raise RulesStoreCorrupt(f"The alert-rule store does not hold a list of rules ({type(exc).__name__})") from exc
+    except OSError as exc:
+        raise RulesStoreUnreadable(f"The alert-rule store cannot be read ({type(exc).__name__})") from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:  # json.JSONDecodeError
+        raise RulesStoreCorrupt(f"The alert-rule store does not hold a list of rules ({type(exc).__name__})") from exc
+    if isinstance(data, dict) and "id" in data:
+        return [data]
+    if not isinstance(data, list) or not all(isinstance(rule, dict) for rule in data):
+        raise RulesStoreCorrupt("The alert-rule store does not hold a list of rules")
+    return data
 
 
 def save_rules(rules: list[dict[str, Any]], rules_file: Path | None = None) -> bool:

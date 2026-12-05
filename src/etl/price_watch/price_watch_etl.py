@@ -29,9 +29,9 @@ A rule is the user's alert, and resolving one by accident is worse than keeping 
   skipped for the run, the store stays as it was, the line says so and the run exits 1. The next run that reads
   every platform of the list syncs again.
 
-A sync of the alerts that raises fails the run too, and so does a store that took nothing: ``rules_store`` logs and
-swallows a store it cannot read or write, so the store is read back after the sync, and a rule it lacks fails the
-run. What was read stays written, and the alerts are tried again on the next reading.
+A store the alerts cannot be read fails the run (T-386): ``rules_store`` raises for it and nothing is written over it. A sync of the alerts
+that raises fails the run too, and so does a store that took nothing while it swallows a write: the store is read back after the sync, and
+a rule it lacks fails the run. What was read stays written, and the alerts are tried again on the next reading.
 
 Run it through ``.agents/skills/etl-pipeline/scripts/run_etl_temp_root.py``; it never writes the list.
 """
@@ -316,27 +316,40 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
     if result.asked:
         state.write_state(data_dir / common.STATE_FILE_NAME, checks)
     if result.written and rules_file is not None:
-        at_risk = alerts_at_risk(not_judged, result.rows, rules_file)
-        if at_risk:
-            # The sync resolves the rule of a product with no row under the target, and a platform without a row says nothing about the
-            # price: the alert is kept and the sync waits for a run that reads every platform of the list.
-            result.held = [product_id for product_id, _ in at_risk]
-            who = f"{_count(len(at_risk), 'product')} of the list {'has' if len(at_risk) == 1 else 'have'} an alert"
-            why = _unreads(at_risk, result.unknown)
-            logger.error(f"Price watch ETL: the alerts were not synced: {who} and a platform without a reading this run ({why}); the store stays as it was")
-            result.failed = True
-        else:
-            try:
-                result.alert_counts = rules_store.sync_price_rules(result.rows, rules_file=rules_file)
-            except (OSError, ValueError) as exc:  # what was read stays written; the alerts are tried again on the next reading
-                logger.error(f"Price watch ETL: the alerts were not synced ({type(exc).__name__}: {exc})")
-                result.alerts_failed = result.failed = True
-            else:
-                lost = unsynced_rules(result.rows, rules_file)  # a store rules_store could not write is not an exception of its own
-                if lost:
-                    logger.error(f"Price watch ETL: the alerts were not synced: the store did not take {_count(len(lost), 'rule')} ({', '.join(lost)})")
-                    result.alerts_failed = result.failed = True
+        try:
+            _sync_alerts(result, not_judged, rules_file)
+        except rules_store.RulesStoreError as exc:  # the store cannot be read: nothing is written over it, and the alerts wait for the next reading
+            logger.error(f"Price watch ETL: the alerts were not synced ({type(exc).__name__})")
+            result.alerts_failed = result.failed = True
     return result
+
+
+def _sync_alerts(result: CycleResult, not_judged: dict[str, list[str]], rules_file: Path) -> None:
+    """Sync the alerts of ``result.rows``, unless one would resolve by accident.
+
+    Raises:
+        rules_store.RulesStoreError: The store cannot be read. Nothing is written over it.
+    """
+    at_risk = alerts_at_risk(not_judged, result.rows, rules_file)
+    if at_risk:
+        # The sync resolves the rule of a product with no row under the target, and a platform without a row says nothing about the
+        # price: the alert is kept and the sync waits for a run that reads every platform of the list.
+        result.held = [product_id for product_id, _ in at_risk]
+        who = f"{_count(len(at_risk), 'product')} of the list {'has' if len(at_risk) == 1 else 'have'} an alert"
+        why = _unreads(at_risk, result.unknown)
+        logger.error(f"Price watch ETL: the alerts were not synced: {who} and a platform without a reading this run ({why}); the store stays as it was")
+        result.failed = True
+        return
+    try:
+        result.alert_counts = rules_store.sync_price_rules(result.rows, rules_file=rules_file)
+    except (OSError, ValueError) as exc:  # what was read stays written; the alerts are tried again on the next reading
+        logger.error(f"Price watch ETL: the alerts were not synced ({type(exc).__name__}: {exc})")
+        result.alerts_failed = result.failed = True
+    else:
+        lost = unsynced_rules(result.rows, rules_file)  # a store rules_store could not write is not an exception of its own
+        if lost:
+            logger.error(f"Price watch ETL: the alerts were not synced: the store did not take {_count(len(lost), 'rule')} ({', '.join(lost)})")
+            result.alerts_failed = result.failed = True
 
 
 def _failure_parts(result: CycleResult) -> list[str]:
