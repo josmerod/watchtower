@@ -162,3 +162,43 @@ def test_the_cncf_feed_keeps_its_key_with_the_typo_because_readers_use_its_value
     etl.main()
 
     assert [entry["source"] for entry in _saved(root)] == ["cloud_cncc_blog"]  # the key, as the readers know it
+
+
+def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> None:
+    """Make ``json.dump`` write ``writes_before`` files whole and fail on the next, as a full disk does, once the start of the text is out."""
+    real_dump = json.dump
+    written = 0
+
+    def dump(entries: object, file: object, **kwargs: object) -> None:
+        nonlocal written
+        written += 1
+        if written <= writes_before:
+            real_dump(entries, file, **kwargs)  # type: ignore[arg-type]
+            return
+        file.write("[{")  # type: ignore[attr-defined]
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(etl.json, "dump", dump)
+
+
+@pytest.mark.parametrize("failing", ["the latest file", "the dated copy"])
+def test_a_json_write_that_fails_halfway_leaves_no_half_file(monkeypatch: pytest.MonkeyPatch, root: Path, failing: str) -> None:
+    """The two JSON files were written in place, the latest file first and then the dated copy, and ``open(..., "w")`` empties a file before the
+    first byte of its new text is there: a run that died mid-write (a full disk, here) left the start of the new text in place of the file it
+    was writing, the latest file gone or half a dated copy next to it.
+
+    Each now goes to a temporary file next to it that then replaces it: a file is either the previous one or the whole new one, the run
+    fails with the error of the disk, and the temporary file goes (T-381).
+    """
+    previous = _previous(root)
+    _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+    _run_out_of_space(monkeypatch, writes_before=0 if failing == "the latest file" else 1)
+
+    with pytest.raises(OSError, match="No space left"):
+        etl.main()
+
+    if failing == "the latest file":
+        assert previous.read_bytes() == PREVIOUS  # never opened for writing
+    else:
+        assert [entry["source"] for entry in _saved(root)] == [f"cloud_{source}" for source in etl.FEEDS]  # the latest file was replaced, whole, before the failure
+    assert [path.name for path in previous.parent.iterdir()] == ["cloud_updates_latest.json"]  # nothing half written, no temporary file left
