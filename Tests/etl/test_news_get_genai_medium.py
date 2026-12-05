@@ -666,3 +666,14 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest
     assert expected in caplog.text
     (article,) = _articles(root)
     assert article["title"] == TITLE and article["metadata"]["feed_source"] == URLS[1]
+
+
+def test_the_cause_of_a_run_that_read_nothing_names_the_number_of_feeds_asked(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The number is counted, not typed (T-381): until now the message said twelve feeds, whatever the module held."""
+    _serve(monkeypatch, DEFAULT)
+    monkeypatch.setattr(etl, "RSS_URLS", ["https://a.example/feed", "https://b.example/feed"])
+
+    with pytest.raises(RuntimeError, match=f"{NOTHING}: no entries from any of its 2 feeds") as caught:
+        etl.main()
+
+    assert str(caught.value).endswith("; nothing was saved and the previous files are kept")

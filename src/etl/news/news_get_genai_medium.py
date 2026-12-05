@@ -276,7 +276,7 @@ def main():
 
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            raise RuntimeError("Medium Generative AI ETL read nothing: no entries from any of its 12 feeds; nothing was saved and the previous files are kept")
+            raise RuntimeError(f"Medium Generative AI ETL read nothing: no entries from any of its {len(RSS_URLS)} feeds; nothing was saved and the previous files are kept")
 
         # Process the articles
         processed_articles = process_medium_articles(articles)
