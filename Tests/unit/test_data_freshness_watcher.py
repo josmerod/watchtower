@@ -118,6 +118,30 @@ def test_a_source_that_requires_an_opt_in_file_is_left_out_until_it_exists(tmp_p
     assert assess_freshness([entry], data_dir=tmp_path)["sources"][0]["status"] == "fresh"
 
 
+def test_a_file_written_with_a_key_is_watched_once_it_is_on_disk(tmp_path):
+    """T-394 (1): Fanatical and IsThereAnyDeal write nothing without their key, so nothing alarms while their files are absent.
+
+    A file that stays after its key is gone is watched like any other, by when its items were last seen: before, nothing
+    named it and it grew old inside the table of the key shops.
+    """
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    keyed = {entry["path"]: entry for entry in SOURCE_FILES if entry["path"] in {"games/fanatical_deals.json", "games/isthereanydeal_deals.json"}}
+
+    assert [entry["label"] for entry in keyed.values()] == ["Fanatical deals", "IsThereAnyDeal deals"]
+    for path, entry in keyed.items():
+        assert entry["requires"] == path  # the file itself decides: no key, no file, no entry in the assessment
+        assert entry["content_date"] == "last_seen_at"
+        assert (entry["warn_hours"], entry["content_warn_hours"], entry["critical_hours"], entry["content_critical_hours"]) == (26, 26, 168, 168)
+    assert assess_freshness(list(keyed.values()), data_dir=tmp_path, now=NOW)["sources"] == []
+
+    seen = datetime.fromtimestamp(NOW - 200 * 3600, tz=timezone.utc).isoformat()
+    (tmp_path / "games").mkdir()
+    (tmp_path / "games" / "fanatical_deals.json").write_text(json.dumps([{"title": "A bundle", "last_seen_at": seen}]), encoding="utf-8")
+    assessed = assess_freshness(list(keyed.values()), data_dir=tmp_path, now=NOW)["sources"]
+    assert [(record["key"], record["status"], record["exists"], round(record["content_age_hours"])) for record in assessed] == [("games_fanatical_deals", "critical", True, 200)]
+
+
 def test_the_price_watch_is_registered_and_requires_the_products_list():
     entry = next(source for source in SOURCE_FILES if source["key"] == "price_watch")
     assert entry["path"] == "price_watch/price_watch_latest.json" and entry["requires"] == "price_watch/products.json"

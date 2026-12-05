@@ -21,7 +21,8 @@ anything new is stale, a month is critical.
 
 An entry with ``requires`` names a file under ``data/`` that decides whether the
 source exists at all (the price watch and the user's products list): while that
-file is absent the entry is left out of the assessment.
+file is absent the entry is left out of the assessment. A source that writes
+nothing without a key the user may not have set names its own file.
 
 Usage:
     uv run python -m src.watchers.data_freshness_watcher
@@ -423,6 +424,32 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_date": "last_seen_at",
         "content_warn_hours": 26,
         "content_critical_hours": 168,
+    },
+    # Fanatical and IsThereAnyDeal write only with a key the user may not have set (FANATICAL_API_KEY, API_ITAD_KEY), and a
+    # file they wrote stays after the key is gone: it grew old inside the table of the key shops and nothing named it
+    # (T-394). The file itself decides whether the entry exists: "requires" leaves it out while there is no file, so an
+    # installation without the keys never alarms; once the file is there it is judged as the trackers above.
+    {
+        "key": "games_fanatical_deals",
+        "label": "Fanatical deals",
+        "path": "games/fanatical_deals.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "last_seen_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+        "requires": "games/fanatical_deals.json",
+    },
+    {
+        "key": "games_isthereanydeal_deals",
+        "label": "IsThereAnyDeal deals",
+        "path": "games/isthereanydeal_deals.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "last_seen_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+        "requires": "games/isthereanydeal_deals.json",
     },
     # Epic's free games (Shopping + Scavenging, T-157). The ETL rewrites the file after every run, so its age only
     # says whether the mirror was still read; the offers rotate on Thursdays at 16:00 UTC, so the newest offer

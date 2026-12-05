@@ -655,8 +655,12 @@ def test_itad_alone_still_shows_the_subtab_and_the_credit(tmp_path, monkeypatch)
     assert _links(content[2]) == ["https://isthereanydeal.com"]
 
 
-def test_the_files_that_need_a_key_are_read_by_the_subtab_and_by_nothing_else() -> None:
-    """The standing rule: a keyed file joins the Key Shops table when it is there, and no API answer and no freshness alert depends on a key the user may not have set."""
+def test_the_files_that_need_a_key_are_read_by_the_subtab_and_watched_only_once_they_exist() -> None:
+    """The standing rule: a keyed file joins the Key Shops table when it is there and no API answer depends on a key the user may not have set.
+
+    Its freshness entry needs the file itself (T-394 (1)): a file that stayed after its key was gone grew old inside the table
+    and nothing named it.
+    """
     from src.services.data_loader import GAMES_SOURCES_CONFIG
     from src.watchers.data_freshness_watcher import SOURCE_FILES
 
@@ -664,9 +668,11 @@ def test_the_files_that_need_a_key_are_read_by_the_subtab_and_by_nothing_else() 
     assert games_tab.GAME_TRACKERS["key_shops"]["more_files"] == keyed  # merged by the subtab, each one only once it is on disk
     assert set(games_tab.GAME_TRACKERS["key_shops"]["repos"]) == {"key_shop_deals.json", *keyed}
     api_files = {Path(source["path"]).name for source in GAMES_SOURCES_CONFIG.values()}
-    watched = {Path(source["path"]).name for source in SOURCE_FILES}
-    assert {"key_shop_deals.json"} <= api_files & watched  # the keyless tracker of the same subtab is wired like any other
-    assert not set(keyed) & (api_files | watched)
+    watched = {source["path"]: source for source in SOURCE_FILES}
+    assert "key_shop_deals.json" in api_files and "games/key_shop_deals.json" in watched  # the keyless tracker of the same subtab is wired like any other
+    assert not set(keyed) & api_files  # never in the API: what they hold was read with the user's key
+    for name in keyed:
+        assert watched[f"games/{name}"]["requires"] == f"games/{name}"  # watched, but only while the file is there
 
 
 def test_a_source_without_its_key_is_not_missed(root, caplog) -> None:
