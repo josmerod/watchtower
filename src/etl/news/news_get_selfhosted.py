@@ -35,12 +35,14 @@ RSS_FEEDS: list[dict[str, str]] = [
 ]
 
 
-@with_retry
 def fetch_selfhosted_feed() -> list[dict[str, Any]]:
     """Fetch and parse all self-hosting RSS feeds, merged and date-sorted."""
     all_entries: list[dict[str, Any]] = []
     for feed_info in RSS_FEEDS:
-        entries = _fetch_single_feed(feed_info)
+        try:
+            entries = _fetch_single_feed(feed_info)
+        except requests.RequestException:
+            continue  # logged by the feed: one feed down costs that feed alone, and main() fails the run when nothing at all was read
         all_entries.extend(entries)
 
     # Newest first across feeds; entries without a parseable date sort last.
@@ -49,6 +51,7 @@ def fetch_selfhosted_feed() -> list[dict[str, Any]]:
     return all_entries
 
 
+@with_retry
 def _fetch_single_feed(feed_info: dict[str, str]) -> list[dict[str, Any]]:
     """Fetch one RSS feed and normalize its entries."""
     url, platform, source = feed_info["url"], feed_info["platform"], feed_info["source"]
@@ -62,7 +65,7 @@ def _fetch_single_feed(feed_info: dict[str, str]) -> list[dict[str, Any]]:
             logger.warning(f"{platform} feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch {platform} feed: {exc}")
-        return entries
+        raise
 
     for entry in feed.entries:
         published_raw = entry.get("published", "")
@@ -130,7 +133,7 @@ def main() -> None:
         entries = fetch_selfhosted_feed()
         if not entries:
             logger.warning("No entries fetched from selfh.st. Exiting.")
-            return
+            raise RuntimeError("Self-Hosted ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_selfhosted_entries(entries)
         logger.info(f"Selfh.st ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
