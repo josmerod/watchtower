@@ -155,6 +155,17 @@ class TestChollometro:
         assert chollometro.ADAPTER.offers(page, "zzqxwv7 invented term", Condition.EITHER) == []
         assert chollometro.ADAPTER.nothing_message(page, "x") == "Sin chollos activos"
 
+    def test_the_search_page_is_the_one_page_the_adapter_reads(self):
+        """A page this adapter reads says ``search`` on its root and, when its deals sit outside the articles, that the search is empty.
+        Another site's page or a bare text served with 200 is not read: it holds no answer about the product."""
+        adapter = chollometro.ADAPTER
+        assert adapter.recognizes(fixture("price_watch_chollometro_search.html")) is True
+        assert adapter.recognizes(fixture("price_watch_chollometro_empty.html")) is True  # a search without results says so
+        assert adapter.recognizes(fixture("price_watch_camel_home.html")) is False
+        assert adapter.recognizes("<html><body>Un instante…</body></html>") is False
+        unmarked = fixture("price_watch_chollometro_empty.html").replace('id="threadListingEmptyPortal"', 'id="something_else"')
+        assert adapter.recognizes(unmarked) is False  # deals on the page, none where a result sits, and no empty search: a markup the adapter does not know
+
 
 # --- Amazon through camelcamelcamel ---
 
@@ -185,6 +196,15 @@ class TestCamel:
     def test_an_asin_camel_does_not_track_lands_on_its_home_page_and_gives_no_offer(self):
         assert camelcamelcamel.ADAPTER.offers(fixture("price_watch_camel_home.html"), "B0...", Condition.EITHER) == []
 
+    def test_the_product_page_is_recognized_by_its_price_table_and_the_home_page_is_not(self):
+        """The page this adapter reads carries the table of the price types. The home page, where an ASIN camel does not track lands, and
+        a block page served with 200 carry none: they say nothing about the product."""
+        adapter = camelcamelcamel.ADAPTER
+        assert adapter.recognizes(fixture("price_watch_camel_product_es.html")) is True
+        assert adapter.recognizes(fixture("price_watch_camel_product_us.html")) is True
+        assert adapter.recognizes(fixture("price_watch_camel_home.html")) is False
+        assert adapter.recognizes("<html><body>Un instante…</body></html>") is False
+
 
 # --- ShopMania ---
 
@@ -213,6 +233,15 @@ class TestShopMania:
 
     def test_a_search_without_results_gives_no_offer(self):
         assert shopmania.ADAPTER.offers(fixture("price_watch_shopmania_empty.html"), "logitech mx keys", Condition.EITHER) == []
+
+    def test_a_product_page_a_listing_and_an_empty_search_are_recognized_and_no_other_page_is(self):
+        """The three pages this adapter reads each carry what it parses: the offer rows, the cards of a listing, the container of the
+        results. Another site's page or a bare text served with 200 says nothing about the product."""
+        adapter = shopmania.ADAPTER
+        for name in ("price_watch_shopmania_product.html", "price_watch_shopmania_listing.html", "price_watch_shopmania_empty.html"):
+            assert adapter.recognizes(fixture(name)) is True
+        assert adapter.recognizes(fixture("price_watch_camel_home.html")) is False
+        assert adapter.recognizes("<html><body>Un instante…</body></html>") is False
 
 
 # --- The HTTP call ---
@@ -459,12 +488,46 @@ def fixture_text_with_price(price: float) -> str:
 def test_a_reading_without_an_offer_keeps_the_previous_price_and_appends_nothing(root: Path, fetch: Fetcher, rules: Path) -> None:
     data = root / "data" / "price_watch"
     etl.run_cycle(products(), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
-    gone = Fetcher(pages={CHOLLOMETRO: "price_watch_camel_home.html"})  # the deals vanished: the page has none
+    gone = Fetcher(pages={CHOLLOMETRO: "price_watch_chollometro_empty.html"})  # the search has no deal any more, and its page says so
     second = etl.run_cycle(products(), now=LATER, fetcher=gone, data_dir=data, rules_file=rules)
     chollo = row_of(second.rows, "mx-keys-s", "chollometro")
     assert (chollo["price"], chollo["previous_price"], chollo["under_target"], chollo["detail"]) == (None, 79.99, False, "Sin chollos activos")
     assert [line["platform"] for line in history_lines(data, "mx-keys-s")] == ["chollometro", "amazon"]
     assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]  # Amazon is still under the target
+
+
+def test_a_page_that_is_not_the_one_the_parser_needs_is_a_reading_refused_and_the_alert_stays(root: Path, fetch: Fetcher, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What a block page or a consent wall looks like to the parser: HTTP 200 and none of the blocks it needs. That is not a page without
+    an offer — the reading did not happen. Until T-381 the price became None and the alert of the product resolved."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]  # of the keyboard only Amazon (29,99 €) is under the target
+    etl.run_cycle(products(entries), now=NOW, fetcher=fetch, data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    wall = Fetcher(pages={CAMEL: "<html><body><div class='challenge'><h1>Un instante…</h1></div></body>"})  # 200, and not the product page
+
+    with caplog.at_level(logging.WARNING):
+        second = etl.run_cycle(products(entries), now=TOMORROW, fetcher=wall, data_dir=data, rules_file=rules)
+
+    assert (second.asked, second.answered, second.refused, second.written, second.failed) == (3, 2, ["mx-keys-s/amazon"], True, True)
+    carried = row_of(second.rows, "mx-keys-s", "amazon")
+    assert (carried["price"], carried["under_target"], carried["checked_at"]) == (29.99, True, NOW.isoformat())  # the row of the last reading, as it was
+    assert snapshot(root)["rows"] == second.rows
+    assert rules.read_bytes() == before  # the alert is neither resolved nor changed
+    assert any("mx-keys-s/amazon" in r.getMessage() and "not the page the parser needs" in r.getMessage() for r in caplog.records)
+
+
+def test_an_asin_camel_does_not_track_is_a_reading_refused_not_a_product_without_price(root: Path, rules: Path) -> None:
+    """A wrong ASIN in the list lands on camel's home page, with 200: a reading that did not happen, reported as one, not a price of None
+    and an alert that resolves."""
+    data = root / "data" / "price_watch"
+    untracked = Fetcher(pages={CAMEL: "price_watch_camel_home.html"})
+
+    result = etl.run_cycle(products([{**LIST[0], "target_price": 75.0}]), now=NOW, fetcher=untracked, data_dir=data, rules_file=rules)  # the deal at 79,99 € is above the target
+
+    assert (result.asked, result.answered, result.refused, result.failed) == (2, 1, ["mx-keys-s/amazon"], True)
+    assert [row["platform"] for row in result.rows] == ["chollometro"]  # no row for a reading that did not happen
+    assert [line["platform"] for line in history_lines(data, "mx-keys-s")] == ["chollometro"]
+    assert rules_store.load_rules(rules) == []  # and no alert either: nothing under the target was read
 
 
 def test_a_search_without_deals_gives_no_price_no_history_and_no_alert(root: Path, rules: Path) -> None:

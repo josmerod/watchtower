@@ -16,6 +16,9 @@ previous rows stay in the snapshot and the platform is asked again the next UTC 
 refusal (a 404 of one address, a 5xx, no answer) is one reading, and the rest of the platform is read as usual.
 Every reading refused or not made is reported, the summary line of the run counts both, and the run exits 1 — the
 orchestrator logs it.
+A 200 that is not the page the adapter reads — a block page, a consent wall, a home page — is a reading refused as
+well (``Adapter.recognizes``): an empty answer is the site's own page without an offer, nothing else, so a price
+never becomes None because a wall came back.
 Products under their target get one alert rule each in ``data/alerts/rules.json`` (``rules_store.sync_price_rules``),
 which the Notifications tab shows; the rule is resolved when the price goes back above.
 
@@ -190,8 +193,11 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
                 logger.warning(f"{product.name} on {adapter.label} ({key}) was not asked: {adapter.label} had refused earlier in this run; the previous data stays")
             else:
                 result.asked += 1
+                url = adapter.url_for(lookup)
                 try:
-                    page = fetcher(adapter.url_for(lookup))
+                    page = fetcher(url)
+                    if not adapter.recognizes(page):
+                        raise common.SourceUnreadable(f"{url}: HTTP 200, but not the page the parser needs")
                 except SourceError as exc:
                     page = None
                     result.refused.append(key)

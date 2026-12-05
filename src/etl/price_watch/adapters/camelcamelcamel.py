@@ -7,7 +7,8 @@ the plain request: a table with Lowest Ever, Highest Ever, Current (dated) and A
 (Amazon, third party new, third party used), the canonical link and the title; the chart is an ``<img>`` without
 numbers. An ASIN camel does not track redirects to the home page, where there is no table. So the lookup is an
 ASIN, the page is read once a UTC day (prices there move daily, not hourly) and an unknown ASIN costs a request
-that yields no offer.
+that is a reading refused: the home page is not the product page, so the ETL reports it instead of reading no price
+in it, and a wrong ASIN in the list is seen on the first run.
 
 Fixtures: ``Tests/etl/fixtures/price_watch_camel_product_us.html``, ``price_watch_camel_product_es.html`` (the
 same ASIN on the Spanish site, in euros), ``price_watch_camel_home.html`` (what an unknown ASIN lands on).
@@ -60,6 +61,11 @@ class CamelCamelCamelAdapter(Adapter):
 
     def url_for(self, lookup: str) -> str:
         return f"{BASE}{lookup.strip().upper()}"
+
+    def recognizes(self, page: str) -> bool:
+        """The product page of a tracked ASIN carries the table of its price types, prices or dashes. The home page, where an ASIN camel
+        does not track lands, carries none, and neither does a block page served with 200."""
+        return _ROW.search(page) is not None
 
     def offers(self, page: str, lookup: str, condition: Condition) -> list[Offer]:
         title_match = _TITLE.search(page)

@@ -38,6 +38,7 @@ _ITEM = re.compile(r'<li class="prod-item"[^>]*>(.*?)</li>', re.S)
 _CARD_NAME = re.compile(r'<a class="prod-item-name" href="([^"]+)"[^>]*>(.*?)</a>', re.S)
 _CARD_PRICE = re.compile(r'<span class="prod-price">(.*?)</span>', re.S)
 _OFFERS = re.compile(r'<span class="prod-offers">(.*?)</span>', re.S)
+_RESULTS = 'id="main-shopping-results"'  # the container of what a search found, also when it found nothing
 
 AMBIGUOUS = "Varios productos coinciden en ShopMania: afina la búsqueda"
 
@@ -56,6 +57,11 @@ class ShopManiaAdapter(Adapter):
 
     def url_for(self, lookup: str) -> str:
         return search_url(f"{BASE}/shopping?q=", lookup)
+
+    def recognizes(self, page: str) -> bool:
+        """A product page carries its offer rows and its title, a listing its cards, and a search without results the container of the
+        results. Another page — a block page or a consent wall served with 200 — carries none of them and says nothing about the product."""
+        return bool(_ROW.search(page) or _HEADING.search(page) or _ITEM.search(page) or _RESULTS in page)
 
     def offers(self, page: str, lookup: str, condition: Condition) -> list[Offer]:
         if condition == "used":

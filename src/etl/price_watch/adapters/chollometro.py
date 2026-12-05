@@ -32,6 +32,8 @@ BASE = "https://www.chollometro.com"
 # without results would pass for offers of the search.
 _ARTICLE = re.compile(r"<article\b[^>]*>(.*?)</article>", re.S)
 _RECORD = re.compile(r"data-vue3='(\{\s*\"name\"\s*:\s*\"ThreadMainListItem[^']*)'", re.S)
+_SEARCH_PAGE = re.compile(r"<html\b[^>]*\bdata-page=\"search\"")
+_EMPTY_SEARCH = 'id="threadListingEmptyPortal"'  # what a search without results carries before its list container
 
 
 def _thread(raw: str) -> dict[str, Any] | None:
@@ -62,6 +64,14 @@ class ChollometroAdapter(Adapter):
 
     def url_for(self, lookup: str) -> str:
         return search_url(f"{BASE}/search?q=", lookup)
+
+    def recognizes(self, page: str) -> bool:
+        """The search page: its root says ``search``. When its deal records all lie outside the articles (the widget), the page has to
+        say that the search is empty: records where no result sits, and no empty search, is a markup this adapter does not know."""
+        if not _SEARCH_PAGE.search(page):
+            return False
+        outside = _RECORD.search(_ARTICLE.sub("", page))
+        return outside is None or _EMPTY_SEARCH in page
 
     def offers(self, page: str, lookup: str, condition: Condition) -> list[Offer]:
         if condition == "used":

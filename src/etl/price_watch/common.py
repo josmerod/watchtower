@@ -58,6 +58,11 @@ class SourceRefused(SourceError):
         self.status = status
 
 
+class SourceUnreadable(SourceError):
+    """The site answered 200 with another page: a block page, a consent wall, a home page. Nothing in it is an offer of the lookup, so
+    the reading is refused instead of read as empty: an empty answer is the site's own page without an offer, nothing else."""
+
+
 # --- Paths ---
 
 
