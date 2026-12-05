@@ -2,8 +2,9 @@
 
 T-253 took the blanket rules out of the sheets and left 983 flags behind, comments not counted. T-331 audits them all
 at once in the browser: every rendered element's computed values over the longhands each flagged rule declares, in
-every tab, subtab and open menu at six widths — 390, 520, 600, 900, 1100 and 1366 px, one per interval the sheets'
-media queries tell apart — in the command palette, with hover, focus and active forced, and an element built for every
+every tab, subtab and open menu at six widths — 390, 520, 600, 900, 1100 and 1366 px, each in a different one of the
+nine intervals the sheets' media queries cut 320 to 1400 px into at integer widths (576, 768 and 992 px, the other
+three, were not audited) — in the command palette, with hover, focus and active forced, and an element built for every
 rule that no view renders; then each flag taken off alone, through the CSSOM and by name, and the inventory read again.
 
 A flag goes when taking it off changed no computed value and no rival would beat its declaration without it in any

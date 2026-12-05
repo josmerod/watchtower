@@ -32,14 +32,15 @@ class ADHDPublicationETL(BaseETL):
         esearch_params = {
             "db": "pubmed",
             "term": search_terms,
-            "retmax": "10",  # Keep small for development
+            "retmax": "10",  # The answer lists ten PMIDs; eFetch below reads the history set through the WebEnv, not this list
             "usehistory": "y",
+            "tool": "watchtower",  # NCBI asks every client to name itself; no key is involved
         }
 
         try:
             self.logger.info(f"Searching PubMed with terms: {search_terms}")
-            esearch_response = requests.get(ESEARCH_URL, params=esearch_params)
-            esearch_response.raise_for_status()
+            # fetch_url(): the session of the base class, a 30 s timeout, three attempts on a connection error, and it raises for an error status
+            esearch_response = self.fetch_url(ESEARCH_URL, params=esearch_params)
         except requests.exceptions.RequestException as e:
             self.logger.error(f"Error during eSearch request: {e}")
             return []
@@ -58,7 +59,7 @@ class ADHDPublicationETL(BaseETL):
             self.logger.warning("No PMIDs found or WebEnv/QueryKey missing from eSearch response.")
             return []
 
-        self.logger.info(f"Found {len(pmids)} PMIDs. Fetching details...")
+        self.logger.info(f"PubMed counts {esearch_root.findtext('Count') or '?'} matches; {len(pmids)} PMIDs are in the answer. Fetching the history set...")
 
         efetch_params = {
             "db": "pubmed",
@@ -66,11 +67,11 @@ class ADHDPublicationETL(BaseETL):
             "query_key": query_key,
             "rettype": "abstract",
             "retmode": "xml",
+            "tool": "watchtower",
         }
 
         try:
-            efetch_response = requests.get(EFETCH_URL, params=efetch_params)
-            efetch_response.raise_for_status()
+            efetch_response = self.fetch_url(EFETCH_URL, params=efetch_params)
         except requests.exceptions.RequestException as e:
             self.logger.error(f"Error during eFetch request: {e}")
             return []
@@ -229,10 +230,9 @@ class ADHDPublicationETL(BaseETL):
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         papers_dict_list = [paper.model_dump() for paper in data]
-        latest_json_file_path = ""  # Initialize to prevent reference before assignment in final log
-        latest_csv_file_path = ""  # Initialize to prevent reference before assignment in final log
 
-        # JSON Saving
+        # JSON Saving. Both blocks log a failed write and raise it: BaseETL.run() retries the stage and records a
+        # failed run when it persists. Logged and swallowed, as until T-359, a failed write ended as a successful run.
         try:
             json_file_path = os.path.join(json_dir, f"papers_{timestamp}.json")
             with open(json_file_path, "w", encoding="utf-8") as f:
@@ -245,8 +245,10 @@ class ADHDPublicationETL(BaseETL):
             self.logger.info(f"Successfully updated latest_papers.json at {latest_json_file_path}")
         except OSError as e:
             self.logger.error(f"Error saving JSON file: {e}")
+            raise
         except Exception as e:
             self.logger.error(f"An unexpected error occurred during JSON saving: {e}")
+            raise
 
         # CSV Saving
         try:
@@ -262,41 +264,17 @@ class ADHDPublicationETL(BaseETL):
             df.to_csv(latest_csv_file_path, index=False, encoding="utf-8")
             self.logger.info(f"Successfully updated latest_papers.csv at {latest_csv_file_path}")
         # pandas 3.x removed errors.PandasError; to_csv failures surface as
-        # OSError/ValueError, both handled here (anything else by the clause below)
+        # OSError/ValueError, both logged and raised here (anything else by the clause below)
         except (OSError, ValueError) as e:
             self.logger.error(f"Error saving CSV file: {e}")
+            raise
         except Exception as e:
             self.logger.error(f"An unexpected error occurred during CSV saving: {e}")
+            raise
 
-        if latest_json_file_path and latest_csv_file_path:
-            self.logger.info(f"Load process completed for {len(data)} papers. Latest files are at: {latest_json_file_path} and {latest_csv_file_path}")
-        else:
-            self.logger.warning(f"Load process completed for {len(data)} papers, but one or both latest file paths were not set due to errors.")
-
-    def run(self):
-        self.logger.info(f"Starting ETL pipeline: {self.name}")
-        try:
-            extracted_data = self.extract()
-            if not extracted_data:
-                self.logger.warning("Extraction yielded no data. Skipping transform and load.")
-                return
-
-            transformed_data = self.transform(extracted_data)
-            if not transformed_data:
-                self.logger.warning("Transformation yielded no data. Skipping load.")
-                return
-
-            self.load(transformed_data)
-            self.logger.info(f"ETL pipeline: {self.name} completed successfully.")
-        except Exception as e:
-            self.logger.error(f"Error during ETL pipeline: {self.name}: {e}", exc_info=True)
-            # Depending on desired behavior, you might re-raise or handle specific exceptions differently
-            # For now, just logging and exiting the run method
+        self.logger.info(f"Load process completed for {len(data)} papers. Latest files are at: {latest_json_file_path} and {latest_csv_file_path}")
 
 
 if __name__ == "__main__":
-    # Example: Initialize with default name and settings
-    # This assumes BaseETL and its logger are set up correctly when no args are passed.
-    # For production, you might pass specific configurations.
-    etl_processor = ADHDPublicationETL()
-    etl_processor.run()
+    etl = ADHDPublicationETL()
+    etl.run()
