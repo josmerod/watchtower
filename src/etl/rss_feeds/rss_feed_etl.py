@@ -9,7 +9,8 @@ and it raises for neither an HTTP error nor a connection never made, and nothing
 that cannot be read is ONE ERROR line with its cause (the HTTP status, or the class of the exception: never the
 address): the run goes on with the others, and fails when none could be read. A connection error, a timeout, a 429 and
 a 5xx are tried again, three attempts in all; any other 4xx, and a 4xx or a 5xx that carries Cloudflare's challenge
-header, are not. No title is read for it: a feed called «Just a moment» is a feed.
+header, are not. No title is read for it: a feed called «Just a moment» is a feed. Every request carries the descriptive
+User-Agent of T-336. No line names a feed by its address: its name, or its host when it is configured without one (T-397).
 """
 
 import json
@@ -85,16 +86,17 @@ class RSSFeedETL(BaseETL):
 
         for feed_cfg in self.feeds:
             feed_url = feed_cfg["url"]
+            # What names the feed in the output: its name, or its address when it is configured without one
             feed_name = feed_cfg.get("name", feed_url)
-            # What names the feed in the line of a failure: its name, or its host when it is configured without one
+            # What names the feed in the lines of the log: its name, or its host when it is configured without one (T-397). Never its address
             label = feed_cfg.get("name") or _host(feed_url)
-            self.logger.info(f"Parsing feed: {feed_name} ({feed_url})")
+            self.logger.info(f"Parsing feed: {label}")
 
             try:
                 parsed = fetch_feed(feed_url, label, self.logger)
 
                 if parsed.bozo and not parsed.entries:
-                    self.logger.warning(f"Feed '{feed_name}' returned errors: {parsed.bozo_exception}")
+                    self.logger.warning(f"Feed '{label}' returned errors: {parsed.bozo_exception}")
                     continue
 
                 entries = parsed.entries[: self.max_entries_per_feed]
@@ -102,7 +104,7 @@ class RSSFeedETL(BaseETL):
                     entry["_feed_name"] = feed_name
                     entry["_feed_url"] = feed_url
                 all_entries.extend(entries)
-                self.logger.info(f"  → Got {len(entries)} entries from '{feed_name}'")
+                self.logger.info(f"  → Got {len(entries)} entries from '{label}'")
 
             except FeedUnavailable as exc:
                 # A failed request is not a feed without entries. The helper logged each attempt worth another; this is the one

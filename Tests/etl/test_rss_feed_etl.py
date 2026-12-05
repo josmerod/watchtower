@@ -4,7 +4,7 @@ Until the change ``feedparser.parse`` made the request itself, and it raises for
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with entries or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
 
-Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with Substack and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first entry called «Just a moment», and a 200 that holds a page is a feed that answered nothing, like a feed without entries. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's.
+Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with Substack and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first entry called «Just a moment», and a 200 that holds a page is a feed that answered nothing, like a feed without entries. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's. Since T-397 no line of the module names a feed by its address: its name, or its host when it is configured without one.
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
@@ -24,6 +24,7 @@ from src.etl.rss_feeds.rss_feed_etl import RSSFeedETL
 from src.utils import feed_fetch
 
 FEEDS = [{"url": "https://alpha.example.com/feed", "name": "Alpha"}, {"url": "https://beta.example.com/feed", "name": "Beta"}]  # two feeds, so one can fail while the other answers
+UNNAMED = {"url": "https://gamma.example.com/feed"}  # configured without a name: named by its host in the lines of the log
 LATEST = "latest.json"
 PREVIOUS = b'[{"title": "the entry of yesterday"}]'
 MOVED = 302  # what Alpha's address answers to MOVED_TO: a redirect requests follows itself
@@ -202,10 +203,15 @@ def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
 
 
+def _info(caplog: pytest.LogCaptureFixture, logger: str) -> list[str]:
+    """The INFO lines of ``logger``, in order."""
+    return [record.getMessage() for record in caplog.records if record.levelname == "INFO" and record.name == logger]
+
+
 def _assert_no_address(records: list[logging.LogRecord]) -> None:
-    """No warning and no error of the run names the address: the name of the feed and the cause, never more."""
+    """No warning and no error of the run names the address: the name of the feed, or its host, and the cause, never more."""
     lines = [record.getMessage() for record in records if record.levelname in ("WARNING", "ERROR")]
-    assert lines and all("http" not in line and ".example.com" not in line for line in lines), lines
+    assert lines and all("http" not in line and "/feed" not in line for line in lines), lines
 
 
 @pytest.fixture(autouse=True)
@@ -524,6 +530,37 @@ def test_a_feed_behind_a_redirect_is_read_and_a_redirect_to_a_404_names_the_404(
     assert [call["url"] for call in calls] == [_url("Alpha"), _url("Beta")]  # one request each: following the redirect is not the module's doing
     assert _errors(caplog) == ["  → Error parsing feed 'Beta' after 1 attempt: HTTP 404"]  # the 302 feedparser used to keep is not what the target answered
     assert [entry["source"] for entry in _saved(etl)] == ["RSS (Alpha)"]
+
+
+# --- Names, not addresses (T-397) ---
+
+
+def test_no_line_names_a_feed_by_its_address_even_one_configured_without_a_name(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: the line that said a feed was being parsed gave its name AND its address, and a feed without a name was named by its address in
+    the line of its entries. Every line names a feed by its name now, or by its host when it is configured without one."""
+    etl = _etl(feeds=[FEEDS[0], UNNAMED])
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
+    _serve(monkeypatch, _Answer(_feed(ONE_ENTRY)))
+
+    assert etl.run().is_successful is True
+
+    lines = _info(caplog, etl.logger.name)
+    assert [line for line in lines if line.startswith("Parsing feed:")] == ["Parsing feed: Alpha", "Parsing feed: gamma.example.com"]
+    assert [line for line in lines if "entries from" in line] == ["  → Got 1 entries from 'Alpha'", "  → Got 1 entries from 'gamma.example.com'"]
+    assert all("http" not in line and "/feed" not in line for line in lines), lines
+
+
+def test_the_warning_of_a_feed_without_entries_names_an_unnamed_feed_by_its_host(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: the warning of a malformed body named a feed without a name by its address. Its host names it, as in the line of a failure."""
+    etl = _etl(feeds=[FEEDS[0], UNNAMED])
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, GOOD, **{UNNAMED["url"]: _Answer(b"not a feed at all")})
+
+    assert etl.run().is_successful is True
+
+    (warning,) = [line for line in _warnings(caplog) if "returned errors" in line]
+    assert warning.startswith("Feed 'gamma.example.com' returned errors: ") and warning.endswith("syntax error")  # the host, and what feedparser says of the body
+    _assert_no_address(caplog.records)
 
 
 # What counts as a refusal is the helper's rule, pinned once for the three modules in ``Tests/unit/test_feed_fetch.py``; the runs above

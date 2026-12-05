@@ -13,6 +13,7 @@ header, are not. No title is read for it: a newsletter called «Just a moment» 
 
 A newsletter is a slug, and its feed is the one Substack serves under it; or a dict with the slug and the full address
 of its feed, for a newsletter on its own domain (T-397). Every request carries the descriptive User-Agent of T-336.
+No line names a newsletter by the address of its feed: by its slug (T-397).
 """
 
 import json
@@ -93,7 +94,7 @@ class SubstackETL(BaseETL):
         # Settled before the first request: a configuration that names no newsletter fails the run before anything is asked
         addresses = [_feed_address(newsletter) for newsletter in self.newsletters]
         for slug, feed_url in addresses:
-            self.logger.info(f"Fetching RSS feed: {feed_url}")
+            self.logger.info(f"Fetching RSS feed: {slug}")
 
             try:
                 parsed = fetch_feed(feed_url, slug, self.logger)

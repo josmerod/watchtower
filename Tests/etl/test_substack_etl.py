@@ -4,7 +4,7 @@ Until the change ``feedparser.parse`` made the request itself, and it raises for
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with posts or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
 
-Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with RSS Feeds and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first post called «Just a moment», and a 200 that holds a page is a newsletter that answered nothing, like a feed without posts. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's. Since T-397 a newsletter may give the full address of its feed in its configuration: the one on its own domain does, and the address built from the slug stays the default for the others.
+Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with RSS Feeds and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first post called «Just a moment», and a 200 that holds a page is a newsletter that answered nothing, like a feed without posts. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's. Since T-397 a newsletter may give the full address of its feed in its configuration: the one on its own domain does, and the address built from the slug stays the default for the others. And no line of the module names a newsletter by the address of its feed: by its slug.
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
@@ -564,6 +564,28 @@ def test_a_newsletter_configured_without_a_slug_fails_the_run_before_any_request
         etl.run()
 
     assert calls == [] and previous.read_bytes() == PREVIOUS
+
+
+# --- Names, not addresses (T-397) ---
+
+
+def _info(caplog: pytest.LogCaptureFixture, logger: str) -> list[str]:
+    """The INFO lines of ``logger``, in order."""
+    return [record.getMessage() for record in caplog.records if record.levelname == "INFO" and record.name == logger]
+
+
+def test_no_line_names_a_newsletter_by_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: the line that said a newsletter was being fetched named it by the address of its feed. Every line names it by its slug now, be the
+    newsletter on Substack or on its own domain."""
+    etl = _etl([NEWSLETTERS[0], OWN_DOMAIN])
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
+    _serve(monkeypatch, GOOD)
+
+    assert etl.run().is_successful is True
+
+    lines = _info(caplog, etl.logger.name)
+    assert [line for line in lines if "Fetching RSS feed" in line] == ["Fetching RSS feed: alpha", "Fetching RSS feed: gamma"]
+    assert all("http" not in line and ".substack.com" not in line and ".example.com" not in line for line in lines), lines
 
 
 # What counts as a refusal is the helper's rule, pinned once for the three modules in ``Tests/unit/test_feed_fetch.py``; the runs above
