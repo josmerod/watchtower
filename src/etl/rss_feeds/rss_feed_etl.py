@@ -103,7 +103,7 @@ def _fetch_feed(url: str, label: str, logger: logging.Logger) -> feedparser.Feed
     """The feed at ``url``: one request per attempt, ``RETRY_DELAY`` seconds between two, ``MAX_ATTEMPTS`` at most.
 
     Args:
-        url: The address of the feed. It is asked for and never logged.
+        url: The address of the feed. It is asked for, and never named in the lines this helper logs.
         label: What names the feed in the log: its name, or its host when it is configured without one.
         logger: Where the attempts worth another and the failure are logged.
 
