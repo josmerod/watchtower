@@ -1229,6 +1229,36 @@ def test_the_other_seven_are_watched_by_the_age_of_their_file_alone(tmp_path, ke
         assert (seen["status"], seen["age_hours"]) == (expected, float(age)) and "content_age_hours" not in seen
 
 
+# --- T-393: the two Coursera files are told apart by the script that writes each ---
+
+
+@pytest.mark.parametrize(
+    ("key", "folder", "script"),
+    [
+        ("classcentral", "classcentral", "goldigging_deeplearningai_courses.py"),
+        ("coursera", "coursera", "goldigging_coursera_courses.py"),
+    ],
+)
+def test_the_two_coursera_entries_name_the_script_that_writes_each_file(key, folder, script):
+    """T-393: two files with the same name, ``coursera_courses.json``, come out of two scrapers of the same page of Class Central, and
+    the name of neither module says which: ``goldigging_deeplearningai_courses.py`` has not touched DeepLearning.AI for a long time.
+    Until now both entries said only "catalog", so an alert could not say which of the two had stopped being written.
+
+    Each entry names its script, and that script is the one that writes the entry's path. The guard of T-365 above cannot tell
+    them apart: both scripts name the file.
+    """
+    from src.utils.file_system import get_project_root
+
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
+    assert entry["path"] == f"{folder}/coursera_courses.json"
+    assert script in entry["label"]
+    text = (Path(get_project_root()) / "src" / "etl" / "goldigging" / script).read_text(encoding="utf-8")
+    assert f'BASE_OUTPUT_DIR = "data/{folder}"' in text and "coursera_courses.json" in text  # that script writes this path, and its sibling does not
+
+    (sibling,) = [other for other in SOURCE_FILES if other["path"].endswith("/coursera_courses.json") and other is not entry]
+    assert script not in sibling["label"]  # two files, two scripts: each entry names its own
+
+
 # --- The content date names the key the ETL writes (the audit of the 140 entries of SOURCE_FILES, 2026-12-05) ---
 # A rule that names a key no record carries never fires, and nothing in the suite said so: the fixtures were written by hand,
 # after the rule and not after the file. The files of this section come out of the ETLs' own code.
