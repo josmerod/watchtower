@@ -322,6 +322,10 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # overall ranking's thresholds.
     {"key": "bridgebench_security", "label": "BridgeBench (seguridad)", "path": "benchmarks/bridgebench_security.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "bridgebench_reasoning", "label": "BridgeBench (razonamiento)", "path": "benchmarks/bridgebench_reasoning.json", "warn_hours": 26, "critical_hours": 168},
+    # LiveBench (Ranking de modelos tab, T-363), read through a browser. The ETL writes its file only when a run read the
+    # leaderboard and keeps the previous one otherwise, so the age of the file says whether the page is still read. "fetched_at"
+    # is the time of the run, and a leaderboard changes with each release: the file alone is judged, like Replicate below.
+    {"key": "livebench", "label": "LiveBench (Ranking de modelos tab)", "path": "benchmarks/livebench_latest.json", "warn_hours": 26, "critical_hours": 168},
     # T-234: the five sources of /api/v1/expanded, none of which had an entry. Measured on 2026-12-01. GitHub Trending, the
     # package registries and Kaggle rewrite their file on every run, so 26/168 says whether the run wrote; the dates in their
     # items are a repository's creation or a release's, which age with the source and not with the ETL, so no "content_date".
@@ -608,6 +612,12 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # age of the file is the time since the page was last read: a day without a write is stale and a week dead. Judged by that age alone:
     # the ETL dates a record with the time of its own run ("created_at"), the age of the file told again, not a launch date that ages by itself.
     {"key": "uneed", "label": "Uneed (Shopping + Scavenging tab)", "path": "uneed/uneed_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # Lifetimo's deals and the Product Hunt radar, the two other subtabs of Shopping + Scavenging that had no entry (seen on
+    # 2026-12-05, T-363). Each writes its file only when a run brings items, so a failed fetch keeps the previous file: the radar
+    # ends at exit code 0, and Lifetimo, a BaseETL, fails only on a streak of empty runs. Their items carry a date of their own
+    # (a deal's, a launch's) that ages with the listing and not with the ETL, so the file alone is judged, like Uneed above.
+    {"key": "lifetimo", "label": "Lifetimo (Shopping + Scavenging tab)", "path": "deals/lifetimo_deals.json", "warn_hours": 26, "critical_hours": 168},
+    {"key": "producthunt_radar", "label": "Product Hunt (Shopping + Scavenging tab)", "path": "news/producthunt_radar_latest.json", "warn_hours": 26, "critical_hours": 168},
 ]
 
 

@@ -494,14 +494,13 @@ def test_linkedin_learning_is_watched_by_its_file_and_by_when_its_courses_were_l
     assert restored["status"] == "critical" and restored["age_hours"] == 200
 
 
-def test_uneed_is_watched_by_the_age_of_its_file(tmp_path):
-    """T-362: the ETL of uneed.best ran in the cycle since February 2026 with nothing reading its file, so nobody saw whether it still wrote.
+def _assert_watched_by_the_age_of_its_file(tmp_path, key: str, path: str, run_date: str) -> None:
+    """The entry ``key`` watches ``path`` by the age of its file alone: never written is critical, a day missed stale, a week dead.
 
-    It dates every record with the time of its own run ("created_at"): the age of the file told again, and not a launch date that
-    could age on its own. So the file alone is judged: a day without a write is stale, a week dead.
+    ``run_date`` is the field the ETL stamps every record with: the time of its own run, so the age of the file told again.
     """
-    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == "uneed"]
-    assert entry["path"] == "uneed/uneed_latest.json"
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
+    assert entry["path"] == path
     assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)
     assert "content_date" not in entry and "requires" not in entry
 
@@ -513,9 +512,37 @@ def test_uneed_is_watched_by_the_age_of_its_file(tmp_path):
         assert (seen["status"], seen["age_hours"]) == (expected, float(age))
 
     # What "the age of the file alone" costs: a file restored from a backup is an hour old on disk with records dated a month ago.
-    _write_items(tmp_path / entry["path"], [_ago(30 * 24)], age_hours=1, field="created_at")
+    _write_items(tmp_path / entry["path"], [_ago(30 * 24)], age_hours=1, field=run_date)
     restored = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
     assert restored["status"] == "fresh" and restored["age_hours"] == 1.0 and "content_age_hours" not in restored
+
+
+def test_uneed_is_watched_by_the_age_of_its_file(tmp_path):
+    """T-362: the ETL of uneed.best ran in the cycle since February 2026 with nothing reading its file, so nobody saw whether it still wrote.
+
+    It dates every record with the time of its own run ("created_at"): the age of the file told again, and not a launch date that
+    could age on its own. So the file alone is judged: a day without a write is stale, a week dead.
+    """
+    _assert_watched_by_the_age_of_its_file(tmp_path, "uneed", "uneed/uneed_latest.json", "created_at")
+
+
+@pytest.mark.parametrize(
+    ("key", "path", "run_date"),
+    [
+        ("lifetimo", "deals/lifetimo_deals.json", "last_checked_at"),
+        ("producthunt_radar", "news/producthunt_radar_latest.json", "fetched_at"),
+        ("livebench", "benchmarks/livebench_latest.json", "fetched_at"),
+    ],
+)
+def test_a_source_that_writes_only_what_it_reads_is_watched_by_the_age_of_its_file(tmp_path, key, path, run_date):
+    """Lifetimo, the Product Hunt radar and LiveBench had no entry here, seen on 2026-12-05 (T-363).
+
+    Each writes its file only when a run reads something and keeps the previous one otherwise: the Product Hunt radar ends a failed
+    fetch at exit code 0, and LiveBench kept a run empty on 2026-12-03 the same way. Their tabs show the items, so the file going
+    stale shows as old rows, with nothing that says so. Each stamps every record with the time of its own run (``run_date``), so
+    the age of the file is the one measure: a day without a write is stale, a week dead.
+    """
+    _assert_watched_by_the_age_of_its_file(tmp_path, key, path, run_date)
 
 
 def test_a_source_with_old_items_gets_a_high_rule_that_names_the_date(tmp_path, monkeypatch):
