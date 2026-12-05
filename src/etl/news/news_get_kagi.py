@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -235,7 +235,7 @@ def process_kagi_articles(
                     "description": plain_excerpt(article.get("description", ""), 500),
                     "metadata": {
                         "api_source": "kagi_rss",
-                        "processed_at": datetime.now().isoformat(),
+                        "processed_at": datetime.now(UTC).isoformat(),  # aware: the zone of the server does not matter
                         "feed_category": category,
                         "author": article.get("author", ""),
                         "tags": article.get("tags", []),

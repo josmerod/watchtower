@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import socket
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -631,3 +632,15 @@ def test_the_json_file_is_written_beside_itself_and_moved_over_it(monkeypatch: p
     for category in FEEDS:  # and every file says what the run read
         (article,) = json.loads((root / "data" / f"kagi_{category}" / f"kagi_{category}.json").read_text(encoding="utf-8"))
         assert article["title"] == "One entry"
+
+
+def test_processed_at_is_a_stamp_in_utc(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """Until now the local time of the server, without its zone (T-381): an aware stamp says when the article was processed, whatever the clock says."""
+    _serve(monkeypatch, _one_entry(URLS[0]))
+
+    etl.main()
+
+    for category in FEEDS:
+        (article,) = json.loads((root / "data" / f"kagi_{category}" / f"kagi_{category}.json").read_text(encoding="utf-8"))
+        moment = datetime.fromisoformat(article["metadata"]["processed_at"])
+        assert moment.utcoffset() == timedelta(0), f"{category}: {article['metadata']['processed_at']}"
