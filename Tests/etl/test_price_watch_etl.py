@@ -851,3 +851,35 @@ def test_main_fails_the_run_on_an_unknown_platform_and_names_what_it_did_not_syn
         "Price watch ETL: the alerts were not synced: 1 product of the list has an alert and a platform without a reading this run (mx-keys-s: amzon is unknown); the store stays as it was",
         "Price watch ETL: 1 platform of the list is unknown (mx-keys-s/amzon); the alerts of 1 product were not synced (mx-keys-s); the snapshot keeps the rows of the others",
     ]
+
+
+# --- A failed alert sync fails the run ---
+
+
+def broken_sync(rows: list[dict], rules_file: Path | None = None) -> dict[str, int]:
+    raise OSError("no space left on the device")
+
+
+def test_a_failed_alert_sync_fails_the_run_though_the_prices_were_read(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The readings were answered and the snapshot written, and then the alert sync raised. Until T-381 the error was logged and
+    swallowed and the run went on to exit 0: the orchestrator counted a success while the user's alert had not been synced. The
+    alerts are half of what the run owes, so the run fails; what was read stays written."""
+    monkeypatch.setattr(etl.rules_store, "sync_price_rules", broken_sync)
+    with caplog.at_level(logging.ERROR):
+        result = etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (OSError: no space left on the device)"]
+    assert (result.answered, result.written, result.failed, result.alert_counts) == (1, True, True, {})
+    assert result.alerts_failed is True and len(snapshot(root)["rows"]) == 1
+
+
+def test_main_exits_one_when_the_alerts_could_not_be_synced(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line the orchestrator keeps: the prices were read, the alerts were not synced."""
+    write_list(root, [LIST[1]])
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+    monkeypatch.setattr(etl.rules_store, "sync_price_rules", broken_sync)
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][-1] == "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written"
+    assert len(snapshot(root)["rows"]) == 1
