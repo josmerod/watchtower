@@ -342,24 +342,22 @@ class CourseraScraper:
 async def main_async(max_pages: int | None = None) -> None:
     """Asynchronous main entry point for the script.
 
+    A failure propagates to ``main``, which logs it once with its traceback and exits 1.
+
     Args:
         max_pages: Optional override for the number of pages to scrape.
     """
     logger.info("Starting Coursera course scraping process")
-
-    try:
-        scraper = CourseraScraper(max_pages=max_pages)
-        await scraper.run()
-        logger.info("Coursera course scraping completed successfully")
-    except Exception as e:  # broad by design: wrapper around Playwright scraper run()
-        logger.error(f"Error during Coursera course scraping: {e!s}", exc_info=True)
-        raise  # the script exits 1: what failed here, a run that read nothing included, is no success
+    scraper = CourseraScraper(max_pages=max_pages)
+    await scraper.run()
+    logger.info("Coursera course scraping completed successfully")
 
 
 def main(max_pages: int | None = None) -> None:
     """Synchronous main entry point for the script.
 
-    This function sets up the event loop and runs the async main function.
+    This function sets up the event loop and runs the async main function. A failure is logged here, once, with its
+    traceback, and the script exits 1.
 
     Args:
         max_pages: Optional override for the number of pages to scrape.
@@ -374,7 +372,7 @@ def main(max_pages: int | None = None) -> None:
         logger.info("Script interrupted by user")
         sys.exit(0)
     except Exception as e:  # broad by design: asyncio entry point incl. event-loop policy setup
-        logger.error(f"Unhandled exception: {e}", exc_info=True)
+        logger.error(f"Coursera courses ETL failed: {e}", exc_info=True)
         sys.exit(1)
 
 
