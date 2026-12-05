@@ -203,7 +203,7 @@ def test_extract_successful_fetch_and_parse(mock_get, adhd_etl_instance):
     esearch_call_args = mock_get.call_args_list[0][1]  # kwargs of the first call
     assert esearch_call_args["params"]["db"] == "pubmed"
     assert 'ADHD OR "Attention Deficit Hyperactivity Disorder"' in esearch_call_args["params"]["term"]
-    assert esearch_call_args["timeout"] == 30  # Set by fetch_url(): until T-359 neither request had one
+    assert esearch_call_args["timeout"] == (10, 30)  # Set by fetch_url(): until T-359 neither request had one; ten to connect and thirty to read since T-401
     assert esearch_call_args["params"]["tool"] == "watchtower"
 
     # Verify call arguments for EFETCH_URL (assuming it's the second call)
@@ -211,7 +211,7 @@ def test_extract_successful_fetch_and_parse(mock_get, adhd_etl_instance):
     assert efetch_call_args["params"]["db"] == "pubmed"
     assert efetch_call_args["params"]["WebEnv"] == "NCID_1_123456789_130.14.22.107_9001_1604016997_1727487202_0MetA0_S_MegaStore_F_1"
     assert efetch_call_args["params"]["query_key"] == "1"
-    assert efetch_call_args["timeout"] == 30
+    assert efetch_call_args["timeout"] == (10, 30)
 
     assert isinstance(extracted_data, list)
     assert len(extracted_data) == 2  # Based on SAMPLE_EFETCH_XML
@@ -771,8 +771,8 @@ def _unreachable() -> requests.exceptions.ConnectionError:
 @pytest.mark.parametrize(
     ("esearch", "efetch", "gets", "pauses", "message"),
     [
-        (lambda: _unreachable(), _never_asked, 12, 11, "PubMed unreachable"),
-        (lambda: _answered(ESEARCH_OK), lambda: _unreachable(), 16, 11, "PubMed unreachable"),
+        (lambda: _unreachable(), _never_asked, 3, 2, "PubMed unreachable"),
+        (lambda: _answered(ESEARCH_OK), lambda: _unreachable(), 4, 2, "PubMed unreachable"),
         (lambda: _answered(MALFORMED), _never_asked, 4, 3, _parse_error_of(MALFORMED)),
         (lambda: _answered(ESEARCH_OK), lambda: _answered(MALFORMED), 8, 3, _parse_error_of(MALFORMED)),
     ],
@@ -791,10 +791,11 @@ def test_run_fails_when_pubmed_cannot_be_read(mock_get, mock_sleep, adhd_etl_ins
     with pytest.raises(ETLError, match="ETL process 'test_adhd_etl' failed"):
         adhd_etl_instance.run()
 
-    # 4 attempts of extract (1 + max_retries of the class). On a request error each attempt makes the three requests
-    # of the base's fetch; when the error is in the body it makes one; and each eFetch follows an eSearch that worked.
+    # A request that fails is made three times by the base's fetch and the stage is not started again (T-401: it
+    # used to be four attempts of extract, twelve requests). When the error is in the body the stage keeps its four
+    # attempts, one request each; and each eFetch follows an eSearch that worked.
     assert mock_get.call_count == gets
-    assert mock_sleep.call_count == pauses  # a pause before every retry, patched so nobody waits: two per failed request, and the three of the class
+    assert mock_sleep.call_count == pauses  # a pause before every retry, patched so nobody waits: two per request that fails, and three per stage that starts again
     _assert_recorded_as_failed(adhd_etl_instance, message)
     _assert_nothing_was_written(previous)
 

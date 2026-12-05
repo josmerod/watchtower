@@ -6,6 +6,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 import pytest
+import requests
+import urllib3
 
 from src.config.settings import get_settings
 from src.etl.base import BaseETL, ETLCheckpoint, ETLError
@@ -951,3 +953,107 @@ def test_with_proxies_every_access_still_gets_a_new_session(monkeypatch):
 def test_closing_when_no_session_was_kept_is_nothing():
     """T-353: the circuit breaker skips a run before any request; ``close_http_session`` must still be safe to call."""
     SimpleTestETL(name="unfetched_etl", retry_delay=0).close_http_session()
+
+
+class FetchingETL(SimpleTestETL):
+    """An ETL whose extract asks one address through the base's ``fetch_url`` (T-401)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(name="fetching_etl", retry_delay=0, **kwargs)
+        self.stages = 0
+
+    def extract(self) -> list[dict]:
+        self.stages += 1
+        self.fetch_url("https://source.invalid/feed")
+        return self.extract_data_payload
+
+
+def _no_proxies(etl, monkeypatch) -> None:
+    """What production has: no proxy reaches the container, so the sessions are kept."""
+    monkeypatch.setattr(etl.proxy_manager, "proxies", [])
+
+
+def _source_that_never_answers(monkeypatch) -> MagicMock:
+    """Refuse every connection to the source below ``requests``, where the transport decides whether to ask again.
+
+    ``_new_conn`` is the one call that opens the socket, so counting it counts the connections, whichever level
+    asked for them. Nothing waits: the pauses of the transport, of ``fetch_url`` and of the stage are all ``time.sleep``.
+    """
+    new_conn = MagicMock(side_effect=urllib3.exceptions.NewConnectionError(None, "connection refused"))
+    monkeypatch.setattr(urllib3.connection.HTTPSConnection, "_new_conn", new_conn)
+    monkeypatch.setattr(time, "sleep", MagicMock())
+    return new_conn
+
+
+def test_fetch_url_asks_a_source_that_never_answers_three_times(monkeypatch):
+    """T-401: three attempts by ``fetch_url``, and no fourth connection for each of them by the transport underneath.
+
+    In production on 2026-12-05 a site that did not answer cost twelve connections per address here.
+    """
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    new_conn = _source_that_never_answers(monkeypatch)
+
+    with pytest.raises(requests.exceptions.ConnectionError):
+        etl.fetch_url("https://source.invalid/feed")
+
+    assert new_conn.call_count == 3
+    assert time.sleep.call_count == 2  # two seconds and four: before the second attempt and before the third
+
+
+def test_a_stage_whose_request_gave_up_is_not_started_again(monkeypatch, caplog):
+    """T-401: a request that used its three attempts fails the stage at once; the base class does not run it three more times.
+
+    Every request of the new attempt would fail the same way. With the three levels, ``opensource_projects_etl``
+    spent the 1,800 s of the orchestrator's limit on a site that was down, and was killed instead of failing.
+    """
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    new_conn = _source_that_never_answers(monkeypatch)
+
+    with pytest.raises(ETLError, match="ETL process 'fetching_etl' failed"):
+        etl.run()
+
+    assert (etl.stages, new_conn.call_count) == (1, 3)
+    assert "extract failed, its request gave up" in caplog.text
+
+
+def test_a_stage_that_fails_for_another_reason_is_still_tried_again(monkeypatch):
+    """T-401 changes only a stage left by a request: any other failure keeps the three retries of the base class."""
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    etl.extract = MagicMock(side_effect=ETLError("the parser lost the feed"))
+
+    with pytest.raises(ETLError):
+        etl.run()
+
+    assert etl.extract.call_count == 4
+
+
+def test_fetch_url_gives_ten_seconds_to_connect_and_thirty_to_read(monkeypatch):
+    """T-401: a connection nobody establishes in ten seconds will not be; a slow body keeps its thirty seconds."""
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    get = MagicMock(return_value=MagicMock())
+    monkeypatch.setattr(requests.Session, "get", get)
+
+    etl.fetch_url("https://source.invalid/slow-body")
+    etl.fetch_url("https://source.invalid/explicit", timeout=5)
+
+    assert [called.kwargs["timeout"] for called in get.call_args_list] == [(10, 30), 5]
+
+
+def test_a_run_closes_the_session_fetch_url_asks_through_too(monkeypatch):
+    """The session without transport retries is kept like ``http_session`` (T-353) and closed the same way."""
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    monkeypatch.setattr(requests.Session, "get", MagicMock(return_value=MagicMock()))
+    first = etl._request_session
+
+    assert etl._request_session is first and first is not etl.http_session
+    close = MagicMock()
+    monkeypatch.setattr(first, "close", close)
+    etl.run()
+
+    close.assert_called_once()
+    assert etl._request_session is not first
