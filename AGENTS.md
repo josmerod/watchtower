@@ -71,7 +71,7 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-03, after PR #93; re-check before quoting them.
+Counts were measured on 2026-12-05, after PR #113; re-check before quoting them.
 
 - **ETL** (`src/etl/`, 26 subpackages, 203 modules). Two styles coexist:
   - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 122 ETL scripts). The
@@ -79,14 +79,16 @@ Counts were measured on 2026-12-03, after PR #93; re-check before quoting them.
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
     breaker skips the run silently (exit code 0); any other failure raises
-    `ETLError`.
+    `ETLError`. Let a failed request propagate out of `extract()`: caught
+    there and turned into an empty list, it counts as an empty run, and only
+    the third in a row fails.
   - **Plain module with `main()`** (the other 87 ETL scripts, the majority).
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (125 entries: 122 ETLs, 2 watchers and
-    1 miner; 5 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 126 scripts. The launcher (`src/launcher/`) reads
+    `run_all_etl_orchestrator.py` (123 entries: 122 ETLs and
+    1 watcher; 5 workers). The data-freshness watcher runs on its own after
+    the pool, so a cycle is 124 scripts. The launcher (`src/launcher/`) reads
     the same list at every cycle.
 - **Data models** (`src/models/`, 23 modules): Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
@@ -177,6 +179,13 @@ the tab's source list, and `SOURCE_FILES` in
    is an invisible source (that is why `linkedin_learning_etl.py` stayed out
    of the cycle until T-124 wired its consumer).
 5. Add a test under `Tests/etl/`.
+
+**Fail loudly.** A failed request propagates; a run that reads nothing
+ends non-zero and keeps the previous file; an aggregator fails only when
+nothing at all could be read; a legitimately empty answer keeps exit 0.
+Never catch a request error and return an empty list: the orchestrator
+prints `SUCCESS` and the source goes stale unseen. Test the refusal too (a
+failed request ends non-zero and writes nothing).
 
 The `etl-pipeline` skill has the full procedure.
 
@@ -333,7 +342,7 @@ Phrases the user uses to raise or lower the bar:
   last line is `REHEARSAL OK` or `REHEARSAL FAILED: …`, and it never touches the
   running container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (126 scripts,
+- Every deploy or container restart starts a **full ETL cycle** (124 scripts,
   5 workers) before the scheduler settles into its 2-hour rhythm. Do not
   restart casually, and deploy between cycles: one takes about 15–17 minutes
   (21 on the day the daily YouTube themes are due), and up to 46 the first
