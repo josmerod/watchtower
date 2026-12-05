@@ -286,8 +286,25 @@ def test_falls_back_to_the_remote_browser_when_the_image_browser_cannot_launch(m
     assert browser.launches == [True] and browser.endpoints == [ENDPOINT] and browser.contexts == [{}] and browser.closed
     assert page.events == [GOTO, WAIT, *SCROLLS, QUERY]
     assert _names(root) == ["minimax/h3-lite", "minimax/h3-highspeed"]
-    assert f"Could not launch the local browser ({type(LAUNCH_ERROR).__name__})" in _lines(caplog)  # the type of the error, not its text
+    assert f"Could not launch the local browser (Error: {LAUNCH_ERROR})" in _lines(caplog)  # the first line of the error: why the run went elsewhere
     assert ENDPOINT not in caplog.text
+
+
+@pytest.mark.parametrize(("launch_error", "named"), [(PlaywrightError(f"{LAUNCH_ERROR}\nLooks like Playwright was just installed or updated."), f"Error: {LAUNCH_ERROR}"), (PlaywrightError(""), "Error")], ids=["two_lines", "no_message"])
+def test_the_launch_warning_holds_the_first_line_of_the_local_error_and_no_more(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, launch_error: Exception, named: str) -> None:
+    """What a failed local launch says reaches the log on its first line alone.
+
+    That line names an executable of this machine. The rest of Playwright's message is a box of advice, and nothing is read from a
+    remote browser at that point, whose address is what must not reach the log.
+    """
+    monkeypatch.setenv("BROWSERLESS_ENDPOINT", ENDPOINT)
+    browser = _browser(monkeypatch, _FakePage([_model("minimax/h3-lite")]), launch_error=launch_error)
+
+    etl.main()
+
+    assert f"Could not launch the local browser ({named})" in _lines(caplog)
+    assert "Looks like Playwright" not in caplog.text and ENDPOINT not in caplog.text
+    assert browser.endpoints == [ENDPOINT] and browser.closed
 
 
 def test_an_unreachable_remote_browser_ends_the_run_without_its_address(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -306,7 +323,7 @@ def test_an_unreachable_remote_browser_ends_the_run_without_its_address(monkeypa
     assert not (root / "data").exists()
 
 
-def test_without_a_remote_browser_a_launch_that_fails_ends_the_run_naming_the_error(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+def test_without_a_remote_browser_a_launch_that_fails_ends_the_run_naming_the_error(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """No browserless configured and no Chromium to launch: the run ends, and it says which error it was."""
     browser = _browser(monkeypatch, _FakePage([_model("minimax/h3-lite")]), launch_error=LAUNCH_ERROR)
 
@@ -315,6 +332,7 @@ def test_without_a_remote_browser_a_launch_that_fails_ends_the_run_naming_the_er
 
     assert str(caught.value) == f"The local browser could not be launched ({type(LAUNCH_ERROR).__name__}) and BROWSERLESS_ENDPOINT is not set: no remote browser to fall back to"
     assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert f"Could not launch the local browser (Error: {LAUNCH_ERROR})" in _lines(caplog)  # the warning said what is missing before the run ended
     assert browser.launches == [True] and browser.endpoints == [] and not browser.closed
     assert not (root / "data").exists()
 

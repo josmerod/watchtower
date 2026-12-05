@@ -67,7 +67,11 @@ def _open_browser(p: Playwright) -> tuple[Browser, BrowserContext]:
     try:
         browser = p.chromium.launch(headless=True)
     except Exception as e:  # broad by design: Playwright launch fallback (no local Chromium on this machine)
-        logger.warning(f"Could not launch the local browser ({type(e).__name__})")
+        # The first line of Playwright's message says what is missing. It can only name an executable of this machine: the launch
+        # never reaches the remote browser, whose address is what must not reach the log.
+        reason = str(e).partition("\n")[0]
+        named = f"{type(e).__name__}: {reason}" if reason else type(e).__name__
+        logger.warning(f"Could not launch the local browser ({named})")
         endpoint = os.getenv("BROWSERLESS_ENDPOINT")
         if not endpoint:
             raise RuntimeError(f"The local browser could not be launched ({type(e).__name__}) and BROWSERLESS_ENDPOINT is not set: no remote browser to fall back to") from None
