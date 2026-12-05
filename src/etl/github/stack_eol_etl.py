@@ -11,7 +11,9 @@ product to a no-cycles record and the run goes on. With fewer than half of
 the tracked products answering, the previous files stay and the run ends as
 a partial one; when not one of them answers with a cycle, the run fails
 instead of exiting 0: a dead source is not a quiet day, and the alert rules
-are left alone.
+are left alone. In a partial run a product that could not be read keeps its
+alert rule until a run reads it again (its record carries ``error``): not
+read is not "back in the clear".
 
 API note (probed live 2026-09-10): the canonical v1 endpoint is
 ``GET https://endoflife.date/api/v1/products/{slug}`` (plural, no extension).

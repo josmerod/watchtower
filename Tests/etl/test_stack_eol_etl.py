@@ -41,6 +41,10 @@ from src.etl.github.stack_eol_etl import (
 
 NOW = date(2026, 9, 10)
 
+# The real alert-rule sync, taken once at import: the fixture below replaces the module's attribute, and this test
+# file must never let a run reach the real rule store (it resolves ``data/alerts/rules.json`` on its own).
+_REAL_SYNC = rules_store.sync_stack_eol_rules
+
 # Captured from https://endoflife.date/api/v1/products/python (2026-09-10),
 # trimmed to 3 cycles — enough to prove only the 2 newest are kept.
 PYTHON_V1 = {
@@ -557,3 +561,19 @@ class TestTheEndOfTheRun:
 
         adjacent = [p for p in self._latest(tmp_path)["products"] if p["role"] == "adjacent"]
         assert [(p["product"], p["tracked"], p["nearest_eol"]) for p in adjacent] == [("debian", True, "2029-10-31"), ("ubuntu", True, "2031-05-29"), ("python", True, None)]
+
+    def test_a_partial_run_leaves_the_rules_of_the_products_it_could_not_read(self, tmp_path, last_good, monkeypatch):
+        """The chain end to end, with the real sync over a rule store under the tmp root: a product that answered decides its rule,
+        and one that was refused keeps the rule of its last good run (it used to be resolved, as if back in the clear)."""
+        _synced, _pauses = last_good
+        rules_file = tmp_path / "alerts" / "rules.json"
+        rules_file.parent.mkdir()
+        near = [{"product": product, "label": product, "tracked": True, "days_to_eol": 30, "nearest_eol": "2027-01-04"} for product in self.FETCHABLE]
+        assert _REAL_SYNC(near, rules_file=rules_file)["created"] == len(self.FETCHABLE)  # what a good run leaves
+        monkeypatch.setattr(rules_store, "sync_stack_eol_rules", lambda products: _REAL_SYNC(products, rules_file=rules_file))
+        _serve(monkeypatch, {"debian": _response(self.ANSWERING["debian"])}, _response(status=403))  # debian answers with a far date; the other two are refused
+
+        etl.main()
+
+        left = sorted(rule["id"] for rule in rules_store.load_rules(rules_file))
+        assert left == sorted(f"stack_eol_{product}" for product in self.FETCHABLE[1:])  # debian's is resolved: it answered

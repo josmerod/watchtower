@@ -288,6 +288,26 @@ class TestStackEolRules:
         assert len(rules) == 1  # only the past-EOL product rules; untracked never
         assert "ya sin soporte" in rules[0]["description"]
 
+    def test_a_product_that_could_not_be_read_keeps_its_rule(self, tmp_path: Path):
+        """A failed read is not «back in the clear»: the ETL hands the sync a tracked record with an ``error`` and no date, and the
+        sync used to resolve the rule of that product until a run read it again."""
+        from datetime import date as _date
+
+        from src.alerts.rules_store import sync_stack_eol_rules
+
+        f = tmp_path / "rules.json"
+        today = _date(2026, 9, 10)
+        near = [{"product": "debian", "label": "Debian", "tracked": True, "days_to_eol": 30, "nearest_eol": "2026-10-10"}]
+        unread = [{"product": "debian", "label": "Debian", "tracked": True, "days_to_eol": None, "nearest_eol": None, "error": "HTTP 503"}]
+        sync_stack_eol_rules(near, rules_file=f, today=today)
+        before = load_rules(f)
+
+        assert sync_stack_eol_rules(unread, rules_file=f, today=today) == {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+        assert load_rules(f) == before  # the rule stays as the last good run left it
+
+        later = [{**near[0], "days_to_eol": 600, "nearest_eol": "2028-05-01"}]
+        assert sync_stack_eol_rules(later, rules_file=f, today=today)["resolved"] == 1 and load_rules(f) == []  # a real answer still decides
+
 
 def _price_row(platform, price, under=True, product_id="mx-keys-s", target=80.0, name="Logitech MX Keys S"):
     labels = {"amazon": "Amazon (camelcamelcamel)", "chollometro": "Chollometro", "shopmania": "ShopMania"}
