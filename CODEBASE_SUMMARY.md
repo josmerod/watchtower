@@ -1,6 +1,6 @@
 # Watchtower (MEGALITH) — Codebase Map
 
-Snapshot of the repository on 2026-11-26; the counts of the ETL family, the cycle, the tests and the routes were re-measured on 2026-12-05 (after PR #113), the rest date from that day. It maps what exists today: where each layer lives, how it is started, tested and deployed, and which conventions the code follows. `AGENTS.md` is the source of truth for commands and conventions.
+Snapshot of the repository on 2026-11-26; the counts of the ETL family, the cycle, the tests and the routes were re-measured on 2026-12-06 (after PR #129), the rest date from that day. It maps what exists today: where each layer lives, how it is started, tested and deployed, and which conventions the code follows. `AGENTS.md` is the source of truth for commands and conventions.
 
 ## What the platform is
 
@@ -58,7 +58,7 @@ The orchestrator runs the 123 entries of `ETL_SCRIPTS` (122 ETLs, 1 watcher), ea
 
 ## Testing
 
-- 278 test files under `Tests/`, 98 of them in `Tests/unit/` (2026-12-05). The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
+- 289 test files under `Tests/`, 105 of them in `Tests/unit/` (2026-12-06). The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
 - `uv run pytest` runs everything; `uv run pytest --cov=src --cov-report=html` adds coverage.
 - The only registered markers are `e2e` and `slow`, and `--strict-markers` is on, so any other marker fails.
 - Unit tests must not call real services: use fixtures and stubs.

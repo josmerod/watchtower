@@ -71,9 +71,13 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-05, after PR #113; re-check before quoting them.
+Counts were measured on 2026-12-06, after PR #129; re-check before quoting them.
 
-- **ETL** (`src/etl/`, 26 subpackages, 203 modules). Two styles coexist:
+- **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 205
+  modules, every `.py` file under it, `__init__.py` included). Of the
+  modules, 122 are the ETL scripts of the cycle; helpers that are not
+  scripts, such as `news/_feed.py` and `run_summary.py`, count as modules.
+  Two styles coexist:
   - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 122 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
@@ -90,7 +94,8 @@ Counts were measured on 2026-12-05, after PR #113; re-check before quoting them.
     1 watcher; 5 workers). The data-freshness watcher runs on its own after
     the pool, so a cycle is 124 scripts. The launcher (`src/launcher/`) reads
     the same list at every cycle.
-- **Data models** (`src/models/`, 23 modules): Pydantic, built on the bases
+- **Data models** (`src/models/`, 23 modules besides its `__init__.py`):
+  Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
   Nothing forces an ETL to use them (the base class validates nothing:
   `BaseETL.validate_data()` went on 2026-12-02, only its test called it),
