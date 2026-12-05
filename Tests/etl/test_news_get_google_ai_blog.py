@@ -1,13 +1,14 @@
 """Google AI Blog (``news_get_google_ai_blog``): the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374).
 
-The module reads a primary feed and, when that one gives nothing, a fallback. Until the change ``feedparser.parse`` made the
-request itself, and it raises for neither an HTTP error nor a connection never made: a dead feed came back as a feed without
-entries, a run whose two addresses were dead ended with "the ETL read nothing" without a word of the cause, and nothing held
-a timeout on the socket. Neither fetch had a retry loop; each has the one of the family now (three attempts, five seconds
-apart), because a connection error and a timeout are worth another attempt. A failed request is logged with its cause (the
-HTTP status, or the class of the exception: never the address). One address failing is still not a failed run: the other is
-read, as before; the run ends with an error only when neither gives an entry, and then the previous file is kept. A 429 and
-a 5xx are tried again too; any other 4xx, and an answer that carries a challenge, are not (T-362 / T-363).
+The module reads one feed, at the address of the blog. Until T-389 it asked first the feed that Blogger served and then, when that
+one gave nothing, the one of the blog: the first answered 404 at every cycle, so the second was read every time, after a request
+that could not succeed. Until T-374 ``feedparser.parse`` made the request itself, and it raises for neither an HTTP error nor a
+connection never made: a dead feed came back as a feed without entries, a run whose address was dead ended with "the ETL read
+nothing" without a word of the cause, and nothing held a timeout on the socket. The fetch had no retry loop; it has the one of the
+family now (three attempts, five seconds apart), because a connection error and a timeout are worth another attempt. A failed
+request is logged with its cause (the HTTP status, or the class of the exception: never the address). The run ends with an error
+when the feed gives no entry, and then the previous file is kept. A 429 and a 5xx are tried again too; any other 4xx, and an answer
+that carries a challenge, are not (T-362 / T-363).
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test
 reads or writes a real ``data/``: the project root is ``tmp_path``.
@@ -29,13 +30,13 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_google_ai_blog as etl
 from src.utils import file_system
 
-HOST = "ai.googleblog.com"
-FALLBACK_HOST = "blog.google"
+FEED = "https://blog.google/technology/ai/rss/"  # the address the module asks (T-389): written here as a literal, so that a test pins it
+DEAD_ADDRESS = "https://ai.googleblog.com/feeds/posts/default?alt=rss"  # the feed Blogger served: it answers 404, and the module asks it no more
+HOST = "blog.google"
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 LINK = "https://blog.google/technology/ai/a-story/"
 PREVIOUS = b'[{"title": "yesterday"}]'
 LATEST = "google_ai_blog_latest.json"
-BOTH = [etl.FEED_URL, etl.FALLBACK_FEED_URL]  # what the module asks for, in that order, when the first address gives nothing
 CHALLENGE_HEADERS = {"cf-mitigated": "challenge", "Content-Type": "text/html"}
 CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></body></html>"
 # What the connection does when it fails: refused, cut while the answer is read, never answered. Each one raises its own class.
@@ -70,9 +71,9 @@ def _post(title: str = "A story", link: str = LINK, updated: str = "2026-12-05T0
     return f'  <entry><title>{title}</title><link rel="alternate" href="{link}"/><id>tag:blogger.com,1999:blog-123.post-1</id><updated>{updated}</updated><category term="ai"/><content type="html">&lt;p&gt;A summary&lt;/p&gt;</content></entry>\n'
 
 
-# The document of the golden test: three posts in a known order, dated three ways (RFC 822 with an offset, RFC 822 with the
-# offset of the other side, ISO 8601), summaries in HTML that the module strips. It declares no encoding, so the character set
-# comes from the answer's Content-Type; its first link is relative, so it is completed from where the document came from.
+# A document with three posts in a known order, dated three ways (RFC 822 with an offset, RFC 822 with the offset of the other side,
+# ISO 8601), summaries in HTML that the module strips. It declares no encoding, so the character set comes from the answer's
+# Content-Type; its first link is relative, so it is completed from where the document came from.
 DOCUMENT = (
     '<?xml version="1.0"?>\n<rss version="2.0">\n<channel>\n  <title>Google AI Blog</title>\n  <link>https://blog.google/technology/ai/</link>\n  <description>posts</description>\n'
     '  <item><title>Third: café &amp; code</title><link>/technology/ai/third/</link><guid isPermaLink="false">tag:blogger.com,1999:blog-123.post-3</guid><pubDate>Fri, 04 Dec 2026 17:30:00 +0000</pubDate><category>ai</category><category>research</category><description>&lt;p&gt;Body &lt;b&gt;three&lt;/b&gt;.&lt;/p&gt;</description></item>\n'
@@ -81,7 +82,8 @@ DOCUMENT = (
     "</channel>\n</rss>\n"
 ).encode()
 
-# The same three posts in the fallback's format, Atom: the link is an attribute there, and the date is the updated one.
+# The same three posts in the other format a feed has, Atom: the link is an attribute there, and an entry may carry a date of change besides its
+# date of publication.
 ATOM_SECOND = '  <entry><title>Second: una ni&#241;a</title><link rel="alternate" href="https://blog.google/technology/ai/second/"/><id>tag:blogger.com,1999:blog-123.post-2</id><updated>2026-12-03T09:00:00-05:00</updated><category term="products"/><content type="html">&lt;p&gt;Body two&lt;/p&gt;</content></entry>\n'
 ATOM = (
     '<?xml version="1.0"?>\n<feed xmlns="http://www.w3.org/2005/Atom">\n  <title>Google AI Blog</title>\n  <link rel="alternate" href="https://blog.google/technology/ai/"/>\n  <id>tag:blogger.com,1999:blog-123</id>\n  <updated>2026-12-05T09:00:00Z</updated>\n'
@@ -89,6 +91,34 @@ ATOM = (
     + ATOM_SECOND
     + '  <entry><title>First</title><link rel="alternate" href="/technology/ai/first/"/><id>tag:blogger.com,1999:blog-123.post-1</id><published>2026-12-02T23:15:00+01:00</published><updated>2026-12-02T23:15:00+01:00</updated><content type="html">&lt;p&gt;Body one&lt;/p&gt;</content></entry>\n'
     "</feed>\n"
+).encode()
+
+# The feed of the blog in the shape its parser reads, written by hand (T-389) and not fetched: no test reaches the network. RSS 2.0, with what
+# the module reads of an item: its title, link, guid, pubDate, description, dc:creator and category. Three posts, dated as RSS writes a date.
+BLOG_FEED = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">\n'
+    '<channel>\n  <title>Google AI Blog</title>\n  <link>https://blog.google/technology/ai/</link>\n  <description>The latest news from Google AI.</description>\n'
+    '  <item>\n    <title>Third: a model for the weekend</title>\n'
+    '    <link>https://blog.google/technology/ai/a-model-for-the-weekend/</link>\n'
+    '    <dc:creator><![CDATA[Ada Lovelace]]></dc:creator>\n'
+    '    <pubDate>Fri, 04 Dec 2026 17:30:00 +0000</pubDate>\n'
+    '    <category><![CDATA[AI]]></category>\n    <category><![CDATA[Research]]></category>\n'
+    '    <guid isPermaLink="false">https://blog.google/technology/ai/a-model-for-the-weekend/</guid>\n'
+    '    <description><![CDATA[<p>Body <b>three</b>.</p>]]></description>\n'
+    '    <content:encoded><![CDATA[<p>Body <b>three</b>, and more of it.</p>]]></content:encoded>\n  </item>\n'
+    '  <item>\n    <title>Second: una niña builds a robot</title>\n'
+    '    <link>https://blog.google/technology/ai/una-nina-builds-a-robot/</link>\n'
+    '    <pubDate>Thu, 03 Dec 2026 09:00:00 GMT</pubDate>\n'
+    '    <category><![CDATA[Products]]></category>\n'
+    '    <guid isPermaLink="false">https://blog.google/technology/ai/una-nina-builds-a-robot/</guid>\n'
+    '    <description><![CDATA[<p>Body two &amp; a half</p>]]></description>\n  </item>\n'
+    '  <item>\n    <title>First</title>\n'
+    '    <link>https://blog.google/technology/ai/first/</link>\n'
+    '    <pubDate>2026-12-02T23:15:00+01:00</pubDate>\n'
+    '    <guid isPermaLink="false">https://blog.google/technology/ai/first/</guid>\n'
+    '    <description><![CDATA[<p>Body one</p>]]></description>\n  </item>\n'
+    "</channel>\n</rss>\n"
 ).encode()
 
 
@@ -102,7 +132,7 @@ class _Answer:
         self.url = ""  # the address asked, as requests fills it
 
 
-DOCUMENTS = {etl.FEED_URL: _Answer(DOCUMENT), etl.FALLBACK_FEED_URL: _Answer(ATOM)}  # for ``capture.py``: what each address answers
+DOCUMENTS = {etl.FEED_URL: _Answer(DOCUMENT)}  # for ``capture.py``: what the address answers
 DEFAULT = _Answer(_rss(_story()))  # for ``capture.py``: what any other address answers
 DEAD: set[str] = set()  # for ``capture.py``: the addresses its fake server refuses
 
@@ -113,40 +143,45 @@ def _post_records() -> list[list[Any]]:
 
 
 def records() -> list[list[Any]]:
-    """What the primary feed gives."""
-    return _post_records()
-
-
-def records_fallback() -> list[list[Any]]:
-    """What the fallback feed gives while the primary one is dead (``capture.py`` refuses the addresses in ``DEAD``)."""
+    """What the feed gives."""
     return _post_records()
 
 
 GOLDEN = [
-    ["Third: café & code", "https://ai.googleblog.com/technology/ai/third/", "2026-12-04T17:30:00+00:00", "Body three.", ["ai", "research"], "", "tag:blogger.com,1999:blog-123.post-3"],
+    ["Third: café & code", "https://blog.google/technology/ai/third/", "2026-12-04T17:30:00+00:00", "Body three.", ["ai", "research"], "", "tag:blogger.com,1999:blog-123.post-3"],
     ["Second: una niña", "https://blog.google/technology/ai/second/", "2026-12-03T09:00:00-05:00", "Body two", ["products"], "", "tag:blogger.com,1999:blog-123.post-2"],
     ["First", "https://blog.google/technology/ai/first/", "2026-12-02T23:15:00+01:00", "Body one", [], "", "tag:blogger.com,1999:blog-123.post-1"],
-]  # captured on the unchanged module, through feedparser's own fetch, before T-374: the primary feed
+]  # captured on the unchanged module, through feedparser's own fetch, before T-374. The first link of the document is relative, and is completed from
+# the address it came from: Blogger's in the capture, the blog's since T-389 (read at that address on the unchanged module of T-389).
 
-GOLDEN_FALLBACK = [
+GOLDEN_ATOM = [
     ["Third: café & code", "https://blog.google/technology/ai/third/", "2026-12-04T17:30:00+00:00", "Body three.", ["ai", "research"], "Ada Lovelace", "tag:blogger.com,1999:blog-123.post-3"],
     ["Second: una niña", "https://blog.google/technology/ai/second/", "2026-12-03T09:00:00-05:00", "Body two", ["products"], "", "tag:blogger.com,1999:blog-123.post-2"],
     ["First", "https://blog.google/technology/ai/first/", "2026-12-02T23:15:00+01:00", "Body one", [], "", "tag:blogger.com,1999:blog-123.post-1"],
-]  # captured the same way: the fallback feed while the primary one is dead. The third post carries a date of publication and a
-# date of change that are the same instant written two ways: until T-397 (8) the module kept the second, and now it keeps the first.
+]  # captured the same way, while the module read this document as its fallback. The third post carries a date of publication and a date of change that
+# are the same instant written two ways: until T-397 (8) the module kept the second, and now it keeps the first.
+
+GOLDEN_BLOG = [
+    ["Third: a model for the weekend", "https://blog.google/technology/ai/a-model-for-the-weekend/", "2026-12-04T17:30:00+00:00", "Body three.", ["AI", "Research"], "Ada Lovelace", "https://blog.google/technology/ai/a-model-for-the-weekend/"],
+    ["Second: una niña builds a robot", "https://blog.google/technology/ai/una-nina-builds-a-robot/", "2026-12-03T09:00:00", "Body two &amp; a half", ["Products"], "", "https://blog.google/technology/ai/una-nina-builds-a-robot/"],
+    ["First", "https://blog.google/technology/ai/first/", "2026-12-02T23:15:00+01:00", "Body one", [], "", "https://blog.google/technology/ai/first/"],
+]  # captured on the unchanged module of T-389, while it read this document as its fallback.
+# The second post is dated ``GMT``: the module reads such a date through ``%Z``, which drops the zone, and every reader takes the stamp as UTC
+# (T-390 (2) named five other modules; this one keeps its copy). The summary of that post keeps the ``&amp;`` the document wrote inside CDATA.
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answers: Any) -> list[dict[str, Any]]:
-    """Make ``requests.get`` answer every address with ``default``, except the addresses in ``answers``.
+    """Make ``requests.get`` answer every address with ``default``, except the addresses in ``answers`` and the dead address.
 
     An answer is a status with its document (``_Answer``) or an exception to raise; a list of them is used one per call, the
-    last one repeating. Returns the calls, in order: an address the retry loop tries again appears once per attempt.
+    last one repeating. The dead address of Blogger answers 404, as the real one does (T-389, T-402), and the call is recorded
+    like any other. Returns the calls, in order: an address the retry loop tries again appears once per attempt.
     """
     calls: list[dict[str, Any]] = []
 
     def get(url: str, **kwargs: Any) -> _Answer:
         calls.append({"url": url, **kwargs})
-        answer = answers.get(url, default)
+        answer = _dead(404) if url == DEAD_ADDRESS else answers.get(url, default)
         if isinstance(answer, list):
             answer = answer[min(len([call for call in calls if call["url"] == url]), len(answer)) - 1]
         if isinstance(answer, Exception):
@@ -210,24 +245,71 @@ def _saved(root: Path) -> list[dict[str, Any]]:
     return json.loads((root / "data" / "news" / LATEST).read_text(encoding="utf-8"))
 
 
+def test_the_module_asks_one_address_and_it_is_the_feed_of_the_blog(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """T-389: until now two, the dead one first. The address is pinned here by its text, and a healthy run asks it once and no other."""
+    assert etl.FEED_URL == FEED and not hasattr(etl, "FALLBACK_FEED_URL")
+    calls = _serve(monkeypatch, _Answer(BLOG_FEED))
+
+    etl.main()
+
+    assert [call["url"] for call in calls] == [FEED]
+    (post, *_) = _saved(root)
+    assert post["title"] == "Third: a model for the weekend" and sleeps == []
+
+
+def test_the_feed_of_the_blog_gives_the_records_of_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Same titles, links, dates, summaries, categories, authors, ids and order for the feed of the blog as before its address was the only one
+    asked (T-389). The records were captured on the unchanged module, while it read this document as its fallback."""
+    calls = _serve(monkeypatch, _Answer(BLOG_FEED))
+
+    assert records() == GOLDEN_BLOG
+    assert [call["url"] for call in calls] == [FEED]
+
+
+NEVER_ANSWERS = {
+    "a healthy feed": _Answer(BLOG_FEED),
+    "a refusal": _dead(404),
+    "a server error": _dead(503),
+    "a challenge page": _Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}),
+    "a feed without entries": _Answer(_rss()),
+    "a connection that fails": requests.exceptions.ConnectionError("the wire was cut"),
+}
+
+
+@pytest.mark.parametrize("answer", list(NEVER_ANSWERS.values()), ids=list(NEVER_ANSWERS))
+def test_the_dead_address_of_blogger_is_never_asked_whatever_the_feed_answers(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], answer: Any) -> None:
+    """Until now the module asked it first at every cycle, and it answered 404 (T-389, T-402). The fake server answers 404 there, as the real one
+    does, and records the call: a run that reads the feed, and one that fails, ask the address of the blog alone."""
+    _previous(root)
+    calls = _serve(monkeypatch, answer)
+
+    if answer is NEVER_ANSWERS["a healthy feed"]:
+        etl.main()
+    else:
+        with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
+            etl.main()
+
+    assert calls and all(call["url"] == FEED for call in calls)
+
+
 def test_a_good_feed_gives_the_records_of_before(monkeypatch: pytest.MonkeyPatch) -> None:
     """Same titles, links, dates, summaries, categories, authors, ids and order as the module produced while feedparser fetched the feed itself (T-374)."""
-    calls = _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+    calls = _serve(monkeypatch, _Answer(DOCUMENT))
 
     assert records() == GOLDEN
-    assert [call["url"] for call in calls] == [etl.FEED_URL]  # the fallback is not asked once the primary feed has entries
+    assert [call["url"] for call in calls] == [etl.FEED_URL]
 
 
-def test_the_fallback_feed_gives_the_records_of_before_when_the_primary_one_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The fallback is an Atom feed: its link is an attribute and its date is the updated one, read from bytes as feedparser read it while it fetched the feed itself."""
-    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {etl.FEED_URL: _dead(403)}))
+def test_an_atom_document_at_the_address_gives_the_records_of_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The address may answer an Atom document: its link is an attribute, and it is read from bytes as feedparser read it while it fetched the feed itself."""
+    calls = _serve(monkeypatch, _Answer(ATOM))
 
-    assert records() == GOLDEN_FALLBACK
-    assert [call["url"] for call in calls] == BOTH  # a refusal is not tried again; the fallback is read
+    assert records() == GOLDEN_ATOM
+    assert [call["url"] for call in calls] == [etl.FEED_URL]
 
 
 def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
-    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+    _serve(monkeypatch, _Answer(DOCUMENT))
 
     etl.main()
 
@@ -258,10 +340,8 @@ def test_the_request_carries_the_user_agent_of_the_scrapers(monkeypatch: pytest.
 
 
 @pytest.mark.parametrize("error", CONNECTION_FAILURES)
-def test_a_connection_failure_on_both_addresses_is_tried_three_times_each_and_ends_the_run(
-    monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], error: type[Exception]
-) -> None:
-    """Refused, cut or never answered on both addresses: three attempts each, the class of the failure in the log, and the run fails."""
+def test_a_connection_failure_is_tried_three_times_and_ends_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], error: type[Exception]) -> None:
+    """Refused, cut or never answered: three attempts, the class of the failure in the log, and the run fails with the previous file kept."""
     folder = _previous(root)
     calls = _serve(monkeypatch, error(f"HTTPSConnectionPool(host='{HOST}', port=443): Max retries exceeded with url: /rss"))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
@@ -269,18 +349,16 @@ def test_a_connection_failure_on_both_addresses_is_tried_three_times_each_and_en
     with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
         etl.main()
 
-    assert [call["url"] for call in calls] == [etl.FEED_URL] * 3 + [etl.FALLBACK_FEED_URL] * 3  # three attempts on each address
-    assert sleeps == [5, 5, 5, 5]  # the pause before the second and the third attempt of each address
-    assert (
-        f"Error fetching {HOST} after 3 attempts: {error.__name__}" in caplog.text and f"Error fetching {FALLBACK_HOST} after 3 attempts: {error.__name__}" in caplog.text
-    )  # the cause: the class, never the message, which quotes the address
+    assert [call["url"] for call in calls] == [etl.FEED_URL] * 3  # one attempt and two retries
+    assert sleeps == [5, 5]  # the pause before the second and the third attempt
+    assert f"Error fetching {HOST} after 3 attempts: {error.__name__}" in caplog.text  # the cause: the class, never the message, which quotes the address
     _assert_no_address(caplog.records)
     _assert_kept(folder)
 
 
-def test_a_connection_failure_once_on_the_primary_feed_is_tried_again_and_the_feed_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+def test_a_connection_failure_once_is_tried_again_and_the_feed_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
     """The first attempt fails and the second gives the feed: one pause, the cause in the log, and the run saves the posts."""
-    calls = _serve(monkeypatch, DEFAULT, **{etl.FEED_URL: [requests.exceptions.ConnectionError("the wire was cut"), _Answer(_rss(_story()))]})
+    calls = _serve(monkeypatch, _Answer(_rss(_story())), **{etl.FEED_URL: [requests.exceptions.ConnectionError("the wire was cut"), _Answer(_rss(_story()))]})
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
@@ -291,22 +369,9 @@ def test_a_connection_failure_once_on_the_primary_feed_is_tried_again_and_the_fe
     assert post["title"] == "A story"
 
 
-def test_a_primary_feed_that_stays_unreachable_leads_to_the_fallback_feed(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
-    """The primary feed fails three times: the cause is in the log, the fallback is read, and the run saves its posts."""
-    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {etl.FEED_URL: requests.exceptions.ConnectTimeout("never answered")}))
-    caplog.set_level(logging.WARNING, logger=etl.logger.name)
-
-    etl.main()
-
-    assert [call["url"] for call in calls] == [etl.FEED_URL] * 3 + [etl.FALLBACK_FEED_URL] and sleeps == [5, 5]
-    assert f"Error fetching {HOST} after 3 attempts: ConnectTimeout" in caplog.text
-    _assert_no_address(caplog.records)
-    assert [[post["title"], post["link"], post["published"]] for post in _saved(root)] == [record[:3] for record in GOLDEN_FALLBACK]
-
-
 @pytest.mark.parametrize("status", [403, 404])
-def test_a_refusal_on_both_addresses_ends_the_run_with_the_cause_in_the_log(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
-    """HTTP 403 or 404: each address once, both causes in the log, the run ends with an error and the previous file is kept."""
+def test_a_refusal_ends_the_run_with_the_cause_in_the_log(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
+    """HTTP 403 or 404: the address once, the cause in the log, the run ends with an error and the previous file is kept."""
     folder = _previous(root)
     calls = _serve(monkeypatch, _dead(status))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
@@ -314,17 +379,15 @@ def test_a_refusal_on_both_addresses_ends_the_run_with_the_cause_in_the_log(monk
     with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
         etl.main()
 
-    assert [call["url"] for call in calls] == BOTH  # each address once: any other 4xx is not tried again
+    assert [call["url"] for call in calls] == [etl.FEED_URL]  # once: any other 4xx is not tried again
     assert sleeps == []
-    assert f"Error fetching {HOST} after 1 attempt: HTTP {status}" in caplog.text and f"Error fetching {FALLBACK_HOST} after 1 attempt: HTTP {status}" in caplog.text
+    assert f"Error fetching {HOST} after 1 attempt: HTTP {status}" in caplog.text
     _assert_no_address(caplog.records)
     _assert_kept(folder)
 
 
 @pytest.mark.parametrize("status", [500, 429])
-def test_a_server_error_or_a_rate_limit_on_both_addresses_is_tried_three_times_each_and_ends_the_run(
-    monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int
-) -> None:
+def test_a_server_error_or_a_rate_limit_is_tried_three_times_and_ends_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
     folder = _previous(root)
     calls = _serve(monkeypatch, _dead(status))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
@@ -332,9 +395,9 @@ def test_a_server_error_or_a_rate_limit_on_both_addresses_is_tried_three_times_e
     with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
         etl.main()
 
-    assert [call["url"] for call in calls] == [etl.FEED_URL] * 3 + [etl.FALLBACK_FEED_URL] * 3  # a 5xx and a 429 are tried again
-    assert sleeps == [5, 5, 5, 5]
-    assert f"Error fetching {HOST} after 3 attempts: HTTP {status}" in caplog.text and f"Error fetching {FALLBACK_HOST} after 3 attempts: HTTP {status}" in caplog.text
+    assert [call["url"] for call in calls] == [etl.FEED_URL] * 3  # a 5xx and a 429 are tried again
+    assert sleeps == [5, 5]
+    assert f"Error fetching {HOST} after 3 attempts: HTTP {status}" in caplog.text
     _assert_no_address(caplog.records)
     _assert_kept(folder)
 
@@ -342,19 +405,19 @@ def test_a_server_error_or_a_rate_limit_on_both_addresses_is_tried_three_times_e
 @pytest.mark.parametrize("status", [429, 503])
 def test_a_rate_limit_or_an_error_behind_a_challenge_is_not_tried_again(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
     """The status alone would be tried again; Cloudflare's header says a plain client will never pass."""
-    _previous(root)  # the previous files must survive this too
+    _previous(root)  # the previous file must survive this too
     calls = _serve(monkeypatch, _Answer(b"", status, CHALLENGE_HEADERS))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
         etl.main()
 
-    assert [call["url"] for call in calls] == BOTH and sleeps == []
-    assert f"Error fetching {HOST} after 1 attempt: HTTP {status}, Cloudflare challenge" in caplog.text and f"Error fetching {FALLBACK_HOST} after 1 attempt: HTTP {status}, Cloudflare challenge" in caplog.text
+    assert [call["url"] for call in calls] == [etl.FEED_URL] and sleeps == []
+    assert f"Error fetching {HOST} after 1 attempt: HTTP {status}, Cloudflare challenge" in caplog.text
 
 
 def test_a_challenge_page_with_status_200_ends_the_run_and_names_the_cause(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
-    """Until the change such a page was a feed without entries: "the ETL read nothing" said nothing of the challenge."""
+    """Until T-362 such a page was a feed without entries: "the ETL read nothing" said nothing of the challenge."""
     folder = _previous(root)
     calls = _serve(monkeypatch, _Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
@@ -362,29 +425,14 @@ def test_a_challenge_page_with_status_200_ends_the_run_and_names_the_cause(monke
     with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
         etl.main()
 
-    assert [call["url"] for call in calls] == BOTH and sleeps == []
-    assert f"Error fetching {HOST} after 1 attempt: HTTP 200, Cloudflare challenge" in caplog.text and f"Error fetching {FALLBACK_HOST} after 1 attempt: HTTP 200, Cloudflare challenge" in caplog.text
+    assert [call["url"] for call in calls] == [etl.FEED_URL] and sleeps == []
+    assert f"Error fetching {HOST} after 1 attempt: HTTP 200, Cloudflare challenge" in caplog.text
     _assert_no_address(caplog.records)
     _assert_kept(folder)
 
 
-def test_a_challenge_page_on_the_primary_feed_leads_to_the_fallback_feed(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
-    """A challenge is never tried again, and one address behind a challenge is no reason to give the run up while the other can be read."""
-    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {etl.FEED_URL: _Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"})}))
-    caplog.set_level(logging.WARNING, logger=etl.logger.name)
-
-    etl.main()
-
-    assert [call["url"] for call in calls] == BOTH and sleeps == []
-    assert f"Error fetching {HOST} after 1 attempt: HTTP 200, Cloudflare challenge" in caplog.text
-    _assert_no_address(caplog.records)
-    assert [post["title"] for post in _saved(root)] == [record[0] for record in GOLDEN_FALLBACK]
-
-
 @pytest.mark.parametrize("error", HOPELESS_REQUESTS)
-def test_a_request_no_attempt_can_mend_is_asked_once_on_each_address_and_ends_the_run(
-    monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], error: type[Exception]
-) -> None:
+def test_a_request_no_attempt_can_mend_is_asked_once_and_ends_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], error: type[Exception]) -> None:
     folder = _previous(root)
     calls = _serve(monkeypatch, error("the address leads in circles"))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
@@ -392,41 +440,32 @@ def test_a_request_no_attempt_can_mend_is_asked_once_on_each_address_and_ends_th
     with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
         etl.main()
 
-    assert [call["url"] for call in calls] == BOTH and sleeps == []
-    assert f"Error fetching {HOST} after 1 attempt: {error.__name__}" in caplog.text and f"Error fetching {FALLBACK_HOST} after 1 attempt: {error.__name__}" in caplog.text
+    assert [call["url"] for call in calls] == [etl.FEED_URL] and sleeps == []
+    assert f"Error fetching {HOST} after 1 attempt: {error.__name__}" in caplog.text
     _assert_no_address(caplog.records)
     _assert_kept(folder)
 
 
-def test_a_primary_feed_without_entries_is_asked_once_and_the_fallback_is_read(monkeypatch: pytest.MonkeyPatch, sleeps: list[float]) -> None:
-    """An empty feed is an answer, not a failure: there is nothing to try again, and the fallback is read as before."""
-    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {etl.FEED_URL: _Answer(_rss())}))
-
-    assert records() == GOLDEN_FALLBACK
-    assert [call["url"] for call in calls] == BOTH and sleeps == []
-
-
-def test_a_feed_without_entries_on_either_address_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
-    """Both feeds answered, with nothing in them: a run that reads nothing is no success."""
+def test_a_feed_without_entries_is_asked_once_and_fails_the_run_keeping_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """An empty feed is an answer, not a failure: there is nothing to try again. It gives no entry, and a run that reads nothing is no success."""
     folder = _previous(root)
-    calls = _serve(monkeypatch, _Answer(_rss()), **{etl.FALLBACK_FEED_URL: _Answer(_atom())})
-    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, _Answer(_rss()))
 
     with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
         etl.main()
 
-    assert [call["url"] for call in calls] == BOTH and sleeps == []
+    assert [call["url"] for call in calls] == [etl.FEED_URL] and sleeps == []
     _assert_kept(folder)
 
 
 def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, sleeps: list[float]) -> None:
-    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
+    """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until T-392 the first
     4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
-    refused as Cloudflare's interstitial: both addresses were, and the run read nothing."""
+    refused as Cloudflare's interstitial: the module read nothing."""
     calls = _serve(monkeypatch, _Answer(_rss(_story("Just a moment of quiet among the headlines"), _story("A story", f"{LINK}/again"))))
 
     assert [record[:2] for record in records()] == [["Just a moment of quiet among the headlines", LINK], ["A story", f"{LINK}/again"]]
-    assert [call["url"] for call in calls] == [etl.FEED_URL]  # the primary feed gave entries: the fallback is not asked
+    assert [call["url"] for call in calls] == [etl.FEED_URL]
 
 
 CORRECTED_LATER = (
@@ -438,7 +477,7 @@ CORRECTED_LATER = (
 def test_the_date_of_publication_is_kept_over_the_date_of_the_last_change(monkeypatch: pytest.MonkeyPatch) -> None:
     """T-397 (8): until now the module preferred ``updated``, the date of the last change. A post corrected a day after it went out
     was dated by the correction, and sorted and showed as published that day."""
-    _serve(monkeypatch, DEFAULT, **{etl.FEED_URL: _dead(404), etl.FALLBACK_FEED_URL: _Answer(_atom(CORRECTED_LATER))})
+    _serve(monkeypatch, _Answer(_atom(CORRECTED_LATER)))
 
     (post,) = etl.fetch_google_ai_blog()
 
@@ -446,8 +485,8 @@ def test_the_date_of_publication_is_kept_over_the_date_of_the_last_change(monkey
 
 
 def test_an_entry_with_no_date_of_publication_keeps_the_date_of_its_last_change(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The second post of the fallback's fixture carries ``updated`` alone: it is its date, as before."""
-    _serve(monkeypatch, DEFAULT, **{etl.FEED_URL: _dead(404), etl.FALLBACK_FEED_URL: _Answer(_atom(ATOM_SECOND))})
+    """The second post of the Atom fixture carries ``updated`` alone: it is its date, as before."""
+    _serve(monkeypatch, _Answer(_atom(ATOM_SECOND)))
 
     (post,) = etl.fetch_google_ai_blog()
 
