@@ -46,7 +46,7 @@ dependencies = [
     # Natural Language Processing
     "nltk>=3.10.3",
     # Configuration and utilities
-    "python-dotenv>=1.2.3",
+    "python-dotenv>=1.2.4",
     # System monitoring
     "psutil>=7.2.2",
     "watchdog>=6.0.0",
