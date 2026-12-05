@@ -20,9 +20,11 @@ Output (under ``data/benchmarks/``):
 - ``openrouter_models_<timestamp>.json`` — timestamped copy.
 - ``openrouter_seen_models.json`` — id -> first_seen map (diff state).
 
-Failure policy: when the fetch fails after retries the existing files are left
-untouched (last-good data wins), and the seen-map is only upserted after the
-snapshot has been persisted successfully.
+Failure policy: when the fetch fails after retries, or answers nothing usable,
+the existing files are left untouched (last-good data wins) and the run ends
+with ``RuntimeError``; the seen-map is only upserted after the snapshot has
+been persisted successfully. A catalog that was read but holds no new model is
+not a failure: the snapshot is saved with an empty ``new_models``.
 
 Runnable standalone: ``uv run python -m src.etl.benchmarks.openrouter_models_etl``
 """
@@ -210,20 +212,20 @@ def save_json(data: dict[str, Any], filename: str) -> Path:
 def run() -> None:
     """Fetch the OpenRouter catalog and persist snapshot + new-model diff.
 
-    On failure the previous outputs are kept untouched (last-good wins) and
-    the seen-map is not modified.
+    On failure the previous outputs are kept untouched (last-good wins), the
+    seen-map is not modified and the run raises ``RuntimeError``: when the
+    catalog could not be fetched, or when it parsed to zero models. A catalog
+    with no new model is saved as usual.
     """
     logger.info("Starting OpenRouter models catalog fetch...")
     raw = fetch_models_catalog()
     if not raw:
-        logger.warning("No OpenRouter catalog fetched — keeping existing files untouched.")
-        return
+        raise RuntimeError("OpenRouter models ETL read nothing: the catalog could not be fetched (reason logged above); nothing was saved and the previous files are kept")
 
     now_iso = datetime.now(UTC).isoformat()
     models = sorted((parsed for parsed in (parse_model(r) for r in raw) if parsed), key=lambda m: m.get("created") or 0, reverse=True)
     if not models:
-        logger.warning("OpenRouter catalog parsed to zero models — keeping existing files untouched.")
-        return
+        raise RuntimeError("OpenRouter models ETL read nothing: the catalog parsed to zero models; nothing was saved and the previous files are kept")
 
     diff = diff_new_models(models, load_seen_map(), now_iso)
 

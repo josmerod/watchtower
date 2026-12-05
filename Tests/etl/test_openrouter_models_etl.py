@@ -7,6 +7,7 @@ no live network access.
 import json
 
 import pytest
+import tenacity
 
 from src.etl.benchmarks.openrouter_models_etl import (
     NEW_MODELS_CAP,
@@ -194,20 +195,97 @@ class TestFetchModelsCatalog:
 
 
 class TestRun:
-    """File persistence and last-good behaviour."""
+    """File persistence and last-good behaviour.
 
-    def test_run_failure_keeps_last_good(self, tmp_path, monkeypatch):
+    Since T-362 / T-363 a run that reads nothing ends with ``RuntimeError`` instead of exiting 0. The fetch seam
+    (``fetch_models_catalog``) keeps its contract and never raises: it answers ``None``, and the run decides.
+    """
+
+    def _last_good(self, tmp_path, monkeypatch):
+        """The outputs of the last good run under ``tmp_path``, which ``get_data_dir`` now answers: their bytes by name."""
         from src.etl.benchmarks import openrouter_models_etl as etl
 
         monkeypatch.setattr(etl, "get_data_dir", lambda: tmp_path)
-        sentinel = tmp_path / "openrouter_models_latest.json"
-        sentinel.write_text('{"total_models": 42}', encoding="utf-8")
-        seen_sentinel = tmp_path / "openrouter_seen_models.json"
-        seen_sentinel.write_text('{"a/b": "2026-08-01"}', encoding="utf-8")
+        (tmp_path / "openrouter_models_latest.json").write_text('{"total_models": 42}', encoding="utf-8")
+        (tmp_path / "openrouter_seen_models.json").write_text('{"a/b": "2026-08-01"}', encoding="utf-8")
+        return self._files(tmp_path)
+
+    @staticmethod
+    def _files(tmp_path):
+        return {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    def test_run_failure_keeps_last_good(self, tmp_path, monkeypatch):
+        """The seam answers ``None``: the run fails, and nothing is written over the snapshot or the seen-map."""
+        from src.etl.benchmarks import openrouter_models_etl as etl
+
+        before = self._last_good(tmp_path, monkeypatch)
         monkeypatch.setattr(etl, "fetch_models_catalog", lambda: None)
-        run()
-        assert json.loads(sentinel.read_text(encoding="utf-8"))["total_models"] == 42
-        assert json.loads(seen_sentinel.read_text(encoding="utf-8")) == {"a/b": "2026-08-01"}
+
+        with pytest.raises(RuntimeError, match="OpenRouter models ETL read nothing"):
+            run()
+
+        assert json.loads((tmp_path / "openrouter_models_latest.json").read_text(encoding="utf-8"))["total_models"] == 42
+        assert json.loads((tmp_path / "openrouter_seen_models.json").read_text(encoding="utf-8")) == {"a/b": "2026-08-01"}
+        assert self._files(tmp_path) == before  # byte for byte, and no dated copy of a failure
+
+    def test_run_a_failed_request_is_tried_four_times_and_fails_the_run(self, tmp_path, monkeypatch):
+        """The request's own retries happen in ``_fetch_raw``; the seam answers ``None`` and the run ends with it."""
+        from src.etl.benchmarks import openrouter_models_etl as etl
+
+        before = self._last_good(tmp_path, monkeypatch)
+        attempts = []
+
+        def refusing(url, **kwargs):
+            attempts.append(url)
+            raise etl.requests.ConnectionError("connection refused")
+
+        monkeypatch.setattr(etl.requests, "get", refusing)
+        monkeypatch.setattr(etl._fetch_raw.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+
+        with pytest.raises(RuntimeError, match="OpenRouter models ETL read nothing"):
+            run()
+
+        assert len(attempts) == 4  # 1 + the 3 retries of @with_retry on _fetch_raw
+        assert self._files(tmp_path) == before
+
+    @pytest.mark.parametrize("body", [{"data": []}, {"detail": "not found"}], ids=["no model", "no data key"])
+    def test_run_an_answer_without_models_fails_the_run(self, tmp_path, monkeypatch, body):
+        """The request succeeded and gave nothing usable: nothing to save, and the run says so."""
+        from src.etl.benchmarks import openrouter_models_etl as etl
+
+        before = self._last_good(tmp_path, monkeypatch)
+        monkeypatch.setattr(etl, "_fetch_raw", lambda: body)
+
+        with pytest.raises(RuntimeError, match="OpenRouter models ETL read nothing"):
+            run()
+
+        assert self._files(tmp_path) == before
+
+    def test_run_a_catalog_that_parses_to_zero_models_fails_the_run(self, tmp_path, monkeypatch):
+        """Records came, but not one has a usable id: nothing to save, and the run says so instead of exiting 0."""
+        from src.etl.benchmarks import openrouter_models_etl as etl
+
+        before = self._last_good(tmp_path, monkeypatch)
+        monkeypatch.setattr(etl, "fetch_models_catalog", lambda: [{"id": "", "name": "No id model"}])
+
+        with pytest.raises(RuntimeError, match="OpenRouter models ETL read nothing: the catalog parsed to zero models"):
+            run()
+
+        assert self._files(tmp_path) == before
+
+    def test_run_a_later_run_with_no_new_model_saves_the_catalog(self, tmp_path, monkeypatch):
+        """Nothing new between two runs is a normal outcome, not a failure: the snapshot is saved, ``new_models`` is empty."""
+        from src.etl.benchmarks import openrouter_models_etl as etl
+
+        monkeypatch.setattr(etl, "get_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(etl, "fetch_models_catalog", lambda: list(RAW_CATALOG["data"]))
+        run()  # the baseline
+        run()  # the same catalog again
+
+        latest = json.loads((tmp_path / "openrouter_models_latest.json").read_text(encoding="utf-8"))
+        assert latest["is_baseline_run"] is False and latest["new_models"] == [] and latest["new_models_count"] == 0
+        assert latest["total_models"] == 4  # the whole catalog is saved, new or not
+        assert len(json.loads((tmp_path / "openrouter_seen_models.json").read_text(encoding="utf-8"))) == 4
 
     def test_run_baseline_writes_snapshot_and_seen_map(self, tmp_path, monkeypatch):
         from src.etl.benchmarks import openrouter_models_etl as etl
