@@ -283,3 +283,35 @@ def test_a_date_that_takes_the_iso_branch_and_cannot_be_read_there_stays_raw(roo
     (entry,) = [item for item in _saved(root) if item["source"] == "venturebeat_main"]
     assert entry["published"] == malformed
     assert f"Could not parse publication date '{malformed}' for entry 'malformed' from venturebeat_main" in caplog.text
+
+
+SHAPES = [  # (the pubDate on the wire, the "published" it gives today)
+    ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # a numeric offset: kept
+    ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00"),  # a named zone: parsed, without its offset
+    ("Sat, 05 Dec 2026 10:00:00 UT", "Sat, 05 Dec 2026 10:00:00 UT"),  # a zone strptime does not know: the raw value
+    ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
+]
+
+
+@pytest.mark.parametrize("pubdate, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "ISO"])
+def test_a_date_keeps_the_stamp_of_today_while_the_zone_stays_lost(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pubdate: str, stamp: str) -> None:
+    """The four shapes of ``pubDate`` and the ``published`` each gives today (T-381).
+
+    The feeds date most of their entries ``GMT``. Giving those dates their ``+00:00``, which the entries dated with a numeric
+    offset already carry, would change what two readers return. The search service (``src/services/content_search.py``,
+    ``_sortable_date``) calls ``timestamp()`` on the parsed stamp, which takes one without offset as the local time of the
+    process (``Europe/Madrid`` in the container): an entry dated ``GMT`` would move one hour forward (two in summer) against
+    an entry dated with an offset in the order of its answers, and the ``published`` string of each answer would change. The
+    CSV export of the News tab writes the raw value in its date column. The loader (the News tab and the API through it) and
+    the freshness watcher take a stamp without offset as UTC and would show the same time.
+
+    A date that stays raw is the one ``strptime`` cannot read, and it is warned about.
+    """
+    _serve(monkeypatch, **{etl.RSS_FEEDS["venturebeat_main"]: _dated_feed(("dated", pubdate))})
+    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+
+    etl.main()
+
+    (entry,) = [item for item in _saved(root) if item["source"] == "venturebeat_main"]
+    assert entry["published"] == stamp
+    assert ("Could not parse publication date" in caplog.text) == (stamp == pubdate)  # said for the raw date alone
