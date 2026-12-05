@@ -92,10 +92,15 @@ def _yen(value: Any) -> int | None:
 
 
 def parse_prices(payload: Any) -> dict[str, dict[str, Any]]:
-    """The price API answer as ``nsuid -> prices and sale window``; a title without a sale price stays out."""
+    """The price API answer as ``nsuid -> prices and sale window``; a title without a sale price stays out.
+
+    SourceError when the answer holds no list of prices: it is not the answer of the API.
+    """
     prices: dict[str, dict[str, Any]] = {}
     entries = payload.get("prices") if isinstance(payload, dict) else None
-    for entry in entries if isinstance(entries, list) else []:
+    if not isinstance(entries, list):
+        raise SourceError(f"price API: no list of prices in the answer ({type(entries).__name__})")
+    for entry in entries:
         discount = entry.get("discount_price") if isinstance(entry, dict) else None
         regular = entry.get("regular_price") if isinstance(entry, dict) else None
         if not isinstance(discount, dict) or not isinstance(regular, dict):

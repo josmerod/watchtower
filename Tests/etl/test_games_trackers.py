@@ -270,6 +270,26 @@ def test_a_title_the_price_api_does_not_put_on_sale_stays_out() -> None:
     assert eshop.build_records([{"id": 70010000000003, "name": "Full price"}], prices) == []
 
 
+def test_a_price_answer_that_lists_nothing_gives_no_record() -> None:
+    assert eshop.parse_prices({"prices": []}) == {}  # the list is there, empty: not an error of the parser
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"error": {"code": "0001", "message": "Over ids limit number"}},
+        {},
+        [],
+        {"prices": None},
+        {"prices": {}},
+    ],
+    ids=["an error", "an empty object", "a list", "no prices", "prices that are no list"],
+)
+def test_a_price_answer_without_its_list_is_an_error(payload) -> None:
+    with pytest.raises(common.SourceError, match="price API: no list of prices in the answer"):
+        eshop.parse_prices(payload)
+
+
 def test_a_label_that_disagrees_by_more_than_a_point_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     prices = eshop.parse_prices(json.loads(fixture("eshop_jp_price_api.json")))
     tiles = eshop.parse_listing_page(fixture("eshop_jp_sale_listing.html"))
@@ -357,6 +377,26 @@ def test_a_refused_store_fails_the_run_and_keeps_the_last_file(monkeypatch: pyte
     assert excinfo.value.code == 1  # the scheduler counts a refused store as failed
     assert site.calls == [listing(1)]  # it stops there: no second page, no retry, no rate either
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"nsuid": "70010000038868", "title": "the previous file"}]
+
+
+@pytest.mark.parametrize("body", ['{"error": {"code": "0001", "message": "Over ids limit number"}}', "{}", "[]"], ids=["an error", "an empty object", "a list"])
+def test_a_price_api_answer_without_its_list_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, body: str) -> None:
+    """The API answers 200 with something that is not its prices: a failed run, not a store without a sale."""
+    monkeypatch.setattr(eshop, "LISTING_PAGES", 1)
+    site = eshop_site()
+    site.pages[price_call(IDS)] = body
+    previous = root / "data" / "games" / f"{eshop.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"nsuid": "70010000038868", "title": "the previous file"}]')
+    wire(monkeypatch, site, NOW)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        eshop.main()
+
+    assert excinfo.value.code == 1
+    assert "eShop JP sales ETL failed: price API: no list of prices in the answer" in caplog.text
+    assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
+    assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
 
 
 # --- My Nintendo Store JP: the euros next to the yen ---
