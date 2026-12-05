@@ -1,5 +1,6 @@
 """Unit tests for file system utilities."""
 
+import json
 import os
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from src.utils.file_system import (
     ensure_directories,
     get_project_root,
     replace_file,
+    write_json_whole,
 )
 
 
@@ -186,6 +188,69 @@ class TestReplaceFile(unittest.TestCase):
 
         self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
         self.assertGreaterEqual(time.monotonic() - started, 0.25)
+
+
+class TestWriteJsonWhole(unittest.TestCase):
+    """``write_json_whole``: a JSON file is written whole or not at all (T-391)."""
+
+    def setUp(self):
+        """A JSON file that already holds data, as the previous run left it, under a folder of its own."""
+        self.test_dir = Path(tempfile.mkdtemp())
+        self.path = self.test_dir / "news" / "kagi_latest.json"
+        self.path.parent.mkdir()
+        self.temporary = Path(f"{self.path}.tmp")
+        self.previous = '{"old": "Entrada anterior: año y 木"}'.encode()
+        self.path.write_bytes(self.previous)
+
+    def tearDown(self):
+        """Clean up test environment."""
+        import shutil
+
+        shutil.rmtree(self.test_dir, ignore_errors=True)
+
+    def test_writes_the_file_whole(self):
+        """The file takes the data as JSON, indented by two, in UTF-8 and with the non-ASCII kept; no temporary file stays."""
+        data = {"records": [{"title": "El año de ñu y 木"}], "count": 1}
+
+        write_json_whole(self.path, data)
+
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), data)
+        written = self.path.read_bytes()
+        self.assertIn("ñ".encode(), written)
+        self.assertIn(b'\n  "records": [', written)
+        self.assertFalse(self.temporary.exists())
+
+    def test_accepts_a_path_given_as_text(self):
+        """A path given as text is written like one given as a ``Path``."""
+        write_json_whole(str(self.path), {"a": 1})
+
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), {"a": 1})
+
+    def test_a_failure_in_the_middle_keeps_the_previous_file(self):
+        """Data that cannot be encoded after its first records were written: the previous file stays byte for byte, the half-written temporary file goes and the error is raised as it was."""
+        data = {"records": [{"title": "long " * 200}] * 3, "broken": {1, 2}}
+
+        with self.assertRaises(TypeError):
+            write_json_whole(self.path, data)
+
+        self.assertEqual(self.path.read_bytes(), self.previous)
+        self.assertFalse(self.temporary.exists())
+
+    def test_a_refused_rename_loses_nothing(self):
+        """A rename refused to its last attempt raises its ``PermissionError``; the previous file and the complete temporary one are both still there."""
+        attempts = []
+
+        def always_refused(source, target):
+            attempts.append(source)
+            raise PermissionError(13, "Access is denied")
+
+        with mock.patch.object(file_system.os, "replace", always_refused), mock.patch.object(file_system.time, "sleep", lambda seconds: None):
+            with self.assertRaises(PermissionError):
+                write_json_whole(self.path, {"a": 1})
+
+        self.assertEqual(len(attempts), file_system.REPLACE_ATTEMPTS)
+        self.assertEqual(self.path.read_bytes(), self.previous)
+        self.assertEqual(json.loads(self.temporary.read_text(encoding="utf-8")), {"a": 1})
 
 
 if __name__ == "__main__":
