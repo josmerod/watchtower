@@ -87,15 +87,16 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "tldr", "label": "tldr.tech (Tech/AI/Data)", "path": "tldr/tldr_news.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     # Valencia local news (the News tab's Valencia local subtab and /api/v1/valencia-local, T-234). The ETL saves only when a run
     # brings entries, so the age of the file says whether it wrote. Its 38 items on 2026-12-01 (through the public API) had a
-    # median gap of 2.5 h between them and a longest one of 74 h: the newest "published_at" is stale after five days without news
-    # and critical after two weeks.
+    # median gap of 2.5 h between them and a longest one of 74 h: the newest "published" is stale after five days without news
+    # and critical after two weeks. "published" is the ETL's key, like its siblings'; until the audit of 2026-12-05 this rule
+    # named "published_at", which no record of the file carries, and it never fired.
     {
         "key": "valencia_local",
         "label": "Valencia local (20minutos CV, Metro VLC)",
         "path": "valencia_local/valencia_local_latest.json",
         "warn_hours": 26,
         "critical_hours": 168,
-        "content_date": "published_at",
+        "content_date": "published",
         "content_warn_hours": 120,
         "content_critical_hours": 336,
     },
@@ -745,7 +746,9 @@ def newest_item_epoch(path: Path, field: str) -> float | None:
 
     The file holds a list of records, or an object with one list among its
     values. Returns ``None`` when the file cannot be read, holds no item or no
-    date is understood.
+    date is understood. An item saved without a date ("" or null: its ETL
+    leaves it to ``fetched_at``) dates nothing: ``fetched_at`` is the clock of
+    the run, not of a publication, and is never taken for a date here.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
