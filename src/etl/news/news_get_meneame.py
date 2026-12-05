@@ -148,6 +148,10 @@ def main():
         # Get articles for each feed type
         articles_by_feed = get_meneame_articles()
 
+        # Neither feed gave an article: nothing is saved, the previous files are kept and the run ends with an error
+        if not any(articles_by_feed.values()):
+            raise RuntimeError("Meneame ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
+
         for feed_type, articles in articles_by_feed.items():
             if not articles:
                 logger.warning(f"No articles retrieved for Meneame {feed_type}, skipping ETL for this feed")
@@ -177,6 +181,7 @@ def main():
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in Meneame ETL process: {e}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

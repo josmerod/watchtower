@@ -42,7 +42,7 @@ def fetch_wired() -> list[dict[str, Any]]:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch the Wired feed: {exc}")
-        return entries
+        raise
 
     for entry in feed.entries:
         published = _parse_date(entry.get("published", ""))
@@ -114,7 +114,7 @@ def main() -> None:
         entries = fetch_wired()
         if not entries:
             logger.warning("No entries fetched from Wired. Exiting.")
-            return
+            raise RuntimeError("Wired ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_wired_entries(entries)
         logger.info(f"Wired ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)

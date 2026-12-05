@@ -42,7 +42,7 @@ def fetch_mit_techreview() -> list[dict[str, Any]]:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch the MIT Tech Review feed: {exc}")
-        return entries
+        raise
 
     for entry in feed.entries:
         published = _parse_date(entry.get("published", ""))
@@ -114,7 +114,7 @@ def main() -> None:
         entries = fetch_mit_techreview()
         if not entries:
             logger.warning("No entries fetched from MIT Tech Review. Exiting.")
-            return
+            raise RuntimeError("MIT Tech Review ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_mit_techreview_entries(entries)
         logger.info(f"MIT Tech Review ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)

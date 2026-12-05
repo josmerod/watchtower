@@ -134,7 +134,7 @@ def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[
 
     except Exception as e:  # broad by design: whole per-story fetch wrapper incl. network
         logger.error(f"Error fetching Ask HN posts: {e}")
-        return []
+        raise
 
 
 def process_ask_hn_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -392,7 +392,7 @@ def main():
 
         if not posts:
             logger.warning("No Ask HN posts fetched. Exiting.")
-            return
+            raise RuntimeError("Hacker News Ask ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         # Process data
         logger.info("Processing and enriching Ask HN data")

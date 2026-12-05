@@ -43,6 +43,7 @@ def get_infoq_articles(max_retries: int = 3, retry_delay: int = 5) -> list[dict[
                 time.sleep(retry_delay)
             else:
                 logger.error(f"Error fetching InfoQ after {max_retries} attempts: {e!s}")
+                raise
 
     articles: list[dict[str, Any]] = []
     for entry in entries:
@@ -75,7 +76,7 @@ def main():
         articles = get_infoq_articles()
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            return
+            raise RuntimeError("InfoQ ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         output_file = os.path.join(output_dir, "infoq_news.json")
         with open(output_file, "w", encoding="utf-8") as f:
@@ -89,6 +90,7 @@ def main():
         logger.info(f"Saved CSV data to {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in InfoQ ETL process: {e!s}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

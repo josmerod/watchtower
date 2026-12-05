@@ -89,6 +89,7 @@ def get_kdnuggets_data(max_retries: int = 3, retry_delay: int = 5) -> list[dict[
                 time.sleep(retry_delay)
             else:
                 logger.error(f"Error fetching data from RSS feed after {max_retries} attempts: {e!s}")
+                raise
 
     # Deduplicate articles by id or title
     unique_articles: dict[str, dict[str, Any]] = {}
@@ -158,7 +159,7 @@ def main():
         articles = get_kdnuggets_data()
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            return
+            raise RuntimeError("KDnuggets ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         processed_articles = process_kdnuggets_articles(articles)
 
@@ -185,6 +186,7 @@ def main():
         logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in KDnuggets ETL process: {e!s}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

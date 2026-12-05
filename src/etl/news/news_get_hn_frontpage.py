@@ -46,7 +46,7 @@ def fetch_hn_frontpage() -> list[dict[str, Any]]:
         hits = response.json().get("hits", [])
     except (requests.RequestException, ValueError) as exc:
         logger.error(f"Could not fetch HN front page: {exc}")
-        return entries
+        raise
 
     for hit in hits:
         object_id = hit.get("objectID", "")
@@ -104,7 +104,7 @@ def main() -> None:
         entries = fetch_hn_frontpage()
         if not entries:
             logger.warning("No entries fetched from HN front page. Exiting.")
-            return
+            raise RuntimeError("HN front page ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_hn_entries(entries)
         logger.info(f"HN front-page ETL complete: {len(entries)} stories.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)

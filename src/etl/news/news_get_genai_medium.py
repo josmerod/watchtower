@@ -181,7 +181,7 @@ def main():
 
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            return
+            raise RuntimeError("Medium Generative AI ETL read nothing: no entries from any of its 12 feeds; nothing was saved and the previous files are kept")
 
         # Process the articles
         processed_articles = process_medium_articles(articles)
@@ -203,6 +203,7 @@ def main():
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in Medium Generative AI ETL process: {e!s}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

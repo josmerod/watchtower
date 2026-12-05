@@ -117,9 +117,15 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
 
 def main():
     logger.info("Starting Cloud Updates RSS ETL")
-    entries = fetch_feeds()
-    save_entries(entries)
-    logger.info(f"Done. {len(entries)} items.")
+    try:
+        entries = fetch_feeds()
+        if not entries:
+            raise RuntimeError("Cloud Updates ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
+        save_entries(entries)
+        logger.info(f"Done. {len(entries)} items.")
+    except Exception as e:  # broad by design: whole-pipeline wrapper (feeds fetch + parse + save)
+        logger.error(f"Cloud Updates ETL failed: {e}")
+        raise
 
 
 if __name__ == "__main__":

@@ -479,7 +479,7 @@ def main():
 
         if not entries:
             logger.warning("No entries fetched from VentureBeat. Exiting.")
-            return
+            raise RuntimeError("VentureBeat ETL read nothing: no entries from any of its 6 feeds; nothing was saved and the previous file is kept")
 
         # Save the entries
         save_venturebeat_entries(entries)

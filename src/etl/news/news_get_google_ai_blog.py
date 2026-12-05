@@ -24,6 +24,7 @@ logger = get_logger("GoogleAIBlogETL")
 # Use RSS variant to avoid occasional Atom bozo parse errors
 FEED_URL = "https://ai.googleblog.com/feeds/posts/default?alt=rss"
 FALLBACK_FEED_URL = "https://blog.google/technology/ai/rss/"
+NOTHING_READ_MESSAGE = "Google AI Blog ETL read nothing: no entries from the feed or from its fallback; nothing was saved and the previous file is kept"
 
 
 def _parse_date(date_str: str | None) -> str | None:
@@ -151,8 +152,10 @@ def save_google_ai_blog(entries: list[dict[str, Any]]) -> None:
 def main():
     logger.info("Starting Google AI Blog ETL")
     entries = fetch_google_ai_blog()
-    if entries:
-        save_google_ai_blog(entries)
+    if not entries:
+        logger.error(NOTHING_READ_MESSAGE)
+        raise RuntimeError(NOTHING_READ_MESSAGE)
+    save_google_ai_blog(entries)
     logger.info("Google AI Blog ETL complete")
 
 

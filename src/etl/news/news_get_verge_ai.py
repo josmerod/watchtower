@@ -43,7 +43,7 @@ def fetch_verge_ai() -> list[dict[str, Any]]:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch The Verge AI feed: {exc}")
-        return entries
+        raise
 
     for entry in feed.entries:
         published_raw = entry.get("published", "")
@@ -116,7 +116,7 @@ def main() -> None:
         entries = fetch_verge_ai()
         if not entries:
             logger.warning("No entries fetched from The Verge AI. Exiting.")
-            return
+            raise RuntimeError("The Verge AI ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_verge_ai_entries(entries)
         logger.info(f"The Verge AI ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)

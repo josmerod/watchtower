@@ -57,7 +57,7 @@ def get_devto_articles(per_page: int = 50, max_retries: int = 3, retry_delay: in
                 time.sleep(retry_delay)
             else:
                 logger.error(f"Error fetching Dev.to data after {max_retries} attempts: {e!s}")
-                return []
+                raise
 
     articles: list[dict[str, Any]] = []
     for item in raw_articles:
@@ -98,7 +98,7 @@ def main():
         articles = get_devto_articles()
         if not articles:
             logger.warning("No articles retrieved, ETL process cannot continue")
-            return
+            raise RuntimeError("Dev.to ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         output_file = os.path.join(output_dir, "devto.json")
         with open(output_file, "w", encoding="utf-8") as f:
@@ -112,6 +112,7 @@ def main():
         logger.info(f"Saved CSV data to {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in Dev.to ETL process: {e!s}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

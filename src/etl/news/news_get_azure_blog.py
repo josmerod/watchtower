@@ -48,7 +48,7 @@ def fetch_azure_blog() -> list[dict[str, Any]]:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch the Azure blog feed: {exc}")
-        return entries
+        raise
 
     for entry in feed.entries[:MAX_ITEMS]:
         published = _parse_date(entry.get("published", ""))
@@ -126,8 +126,7 @@ def main() -> None:
     try:
         entries = fetch_azure_blog()
         if not entries:
-            logger.warning("No entries fetched from the Azure blog. Exiting.")
-            return
+            raise RuntimeError("Azure blog ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_azure_blog_entries(entries)
         logger.info(f"Azure blog ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)

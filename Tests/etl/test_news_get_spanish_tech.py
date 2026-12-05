@@ -1,0 +1,148 @@
+"""Spanish Tech: a run that reads nothing fails and keeps the previous file (the T-362 / T-363 rule); one failed feed still saves the others.
+
+Four feeds are merged into one file. A failed feed was logged and skipped, as it still is; but when every feed had failed or come
+back empty, ``main()`` wrote nothing and ended normally: the cycle printed ``SUCCESS``, and nothing said the source was dead
+until its file was a day old.
+
+Now the run fails only when no feed could be read: with nothing to save it ends with a ``RuntimeError``. One failed feed is
+still only logged, and the others are saved, as before.
+
+The tests never touch the network (``requests.get`` is faked) and never read or write a real ``data/``: the project root is
+``tmp_path``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import requests
+
+from src.etl.news import news_get_spanish_tech as etl
+
+REFUSED = requests.ConnectionError("the feed: connection refused")
+EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>A blog</title><link>https://example.test</link><description>Technology news in Spanish</description></channel></rss>
+"""
+ONE_ENTRY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>A blog</title><link>https://example.test</link><description>Technology news in Spanish</description>
+<item>
+    <title>News of SOURCE</title>
+    <link>https://example.test/SOURCE/1</link>
+    <guid isPermaLink="false">https://example.test/SOURCE/1</guid>
+    <pubDate>Sat, 05 Dec 2026 10:00:00 +0000</pubDate>
+    <description>What is new in &lt;b&gt;tech&lt;/b&gt; this week.</description>
+    <category>Gadgets</category>
+</item>
+</channel></rss>
+"""
+PREVIOUS = b'[{"title": "yesterday"}]'
+
+
+class _Response:
+    """What ``requests.get`` answers: the bytes of one feed."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+@pytest.fixture
+def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    return tmp_path
+
+
+def _answer(monkeypatch: pytest.MonkeyPatch, **answers: bytes | Exception) -> list[str]:
+    """Make ``requests.get`` answer each feed as given by its source name (the bytes of a feed, or the error to raise); return the URLs asked, in order."""
+    by_url = {etl.FEEDS[source]: answer for source, answer in answers.items()}
+    calls: list[str] = []
+
+    def fake_get(url: str, **kwargs: object) -> _Response:
+        calls.append(url)
+        answer = by_url[url]
+        if isinstance(answer, Exception):
+            raise answer
+        return _Response(answer)
+
+    monkeypatch.setattr(etl.requests, "get", fake_get)
+    return calls
+
+
+def _one_entry(source: str) -> bytes:
+    return ONE_ENTRY_FEED.replace(b"SOURCE", source.encode("ascii"))
+
+
+def _previous(root: Path) -> Path:
+    """The file of the last good run, as production has it before a failed one."""
+    path = root / "data" / "news" / "spanish_tech_latest.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(PREVIOUS)
+    return path
+
+
+def _saved(root: Path) -> list[dict[str, object]]:
+    return json.loads((root / "data" / "news" / "spanish_tech_latest.json").read_text(encoding="utf-8"))
+
+
+def test_a_failed_request_of_every_feed_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    previous = _previous(root)
+    calls = _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, REFUSED))
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    assert calls == list(etl.FEEDS.values())  # no @with_retry here: each feed is asked once, its failure logged
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == ["spanish_tech_latest.json"]  # nothing written
+
+
+def test_feeds_without_entries_in_every_feed_fail_the_run_and_keep_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    previous = _previous(root)
+    calls = _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, EMPTY_FEED))
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    assert calls == list(etl.FEEDS.values())
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == ["spanish_tech_latest.json"]
+
+
+def test_one_failed_feed_costs_only_that_feed(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    failed, *others = etl.FEEDS
+    calls = _answer(monkeypatch, **{source: _one_entry(source) for source in others}, **{failed: REFUSED})
+
+    etl.main()
+
+    assert calls == list(etl.FEEDS.values())
+    assert [entry["source"] for entry in _saved(root)] == [f"spanish_tech_{source}" for source in others]  # the others are saved, as before
+    lines = [record.getMessage() for record in caplog.records if record.name == "SpanishTechETL"]
+    assert f"Failed to fetch {failed}: {REFUSED}" in lines  # the failed feed is logged, as before
+
+
+def test_a_run_that_reads_nothing_logs_the_error_before_it_ends(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, REFUSED))
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    # The scheduler learns it from the exit code; the common log learns it from this line, as from the other feeds of the folder
+    errors = [record.getMessage() for record in caplog.records if record.name == "SpanishTechETL" and record.levelname == "ERROR"]
+    assert any(line.startswith("Spanish Tech ETL failed: Spanish Tech ETL read nothing") for line in errors)
+
+
+def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    calls = _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+
+    etl.main()
+
+    assert calls == list(etl.FEEDS.values())
+    saved = _saved(root)
+    assert [(entry["source"], entry["title"], entry["link"]) for entry in saved] == [(f"spanish_tech_{source}", f"News of {source}", f"https://example.test/{source}/1") for source in etl.FEEDS]
+    assert {entry["summary"] for entry in saved} == {"What is new in tech this week."} and {entry["language"] for entry in saved} == {"es"}
+    assert {entry["published"] for entry in saved} == {"2026-12-05T10:00:00+00:00"} and all(entry["categories"] == ["Gadgets"] for entry in saved)
+    assert [path.name for path in (root / "data" / "news").iterdir()] == ["spanish_tech_latest.json"]  # this ETL writes no timestamped copy

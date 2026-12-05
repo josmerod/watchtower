@@ -10,7 +10,9 @@ All feeds are exercised through fixture XML/HTML + monkeypatched
 import json
 
 import feedparser
+import pytest
 import requests
+import tenacity
 
 from src.etl.github import github_trending_etl as trending_etl
 from src.etl.news import news_get_azure_blog as azure_etl
@@ -74,12 +76,15 @@ def test_phoronix_caps_items_at_25(monkeypatch):
     assert entries[0]["title"] == "story 0"  # feed order kept (newest first upstream)
 
 
-def test_phoronix_fetch_failure_returns_empty(monkeypatch):
+def test_phoronix_fetch_failure_raises(monkeypatch):
+    # A failed request propagates after the retries of @with_retry; it used to return [] and the cycle printed SUCCESS.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(phoronix_etl.requests, "get", _boom)
-    assert phoronix_etl.fetch_phoronix() == []
+    monkeypatch.setattr(phoronix_etl.fetch_phoronix.retry, "wait", tenacity.wait_none())
+    with pytest.raises(requests.ConnectionError):
+        phoronix_etl.fetch_phoronix()
 
 
 def test_phoronix_save_writes_latest_and_snapshot(tmp_path, monkeypatch):
@@ -168,12 +173,15 @@ def test_unraid_caps_items_at_25(monkeypatch):
     assert len(unraid_etl.fetch_unraid_forums()) == unraid_etl.MAX_ITEMS == 25
 
 
-def test_unraid_fetch_failure_returns_empty(monkeypatch):
+def test_unraid_fetch_failure_raises(monkeypatch):
+    # Both feeds refused: the second request propagates after the retries of @with_retry; it used to return [] and the cycle printed SUCCESS.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(unraid_etl.requests, "get", _boom)
-    assert unraid_etl.fetch_unraid_forums() == []
+    monkeypatch.setattr(unraid_etl.fetch_unraid_forums.retry, "wait", tenacity.wait_none())
+    with pytest.raises(requests.ConnectionError):
+        unraid_etl.fetch_unraid_forums()
 
 
 def test_unraid_save_keeps_last_good_on_empty(tmp_path, monkeypatch):
@@ -207,12 +215,15 @@ def test_lobsters_hardened_fetch_parses_fixture(monkeypatch):
     assert entry["source"] == "lobsters" and entry["source_category"] == "developer_community"
 
 
-def test_lobsters_fetch_failure_returns_empty(monkeypatch):
+def test_lobsters_fetch_failure_raises(monkeypatch):
+    # Until the rule of T-362 / T-363 the fetch answered [] here: nothing reached with_retry, so it never retried.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(lobsters_etl.requests, "get", _boom)
-    assert lobsters_etl.fetch_lobsters() == []
+    monkeypatch.setattr(lobsters_etl.fetch_lobsters.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+    with pytest.raises(requests.ConnectionError):
+        lobsters_etl.fetch_lobsters()
 
 
 # ---------------------------------------------------------------------------
@@ -338,12 +349,15 @@ def test_sth_caps_items_at_25(monkeypatch):
     assert len(sth_etl.fetch_servethehome()) == sth_etl.MAX_ITEMS == 25
 
 
-def test_sth_fetch_failure_returns_empty(monkeypatch):
+def test_sth_fetch_failure_raises(monkeypatch):
+    # A failed request propagates after the retries of @with_retry; it used to return [] and the cycle printed SUCCESS.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(sth_etl.requests, "get", _boom)
-    assert sth_etl.fetch_servethehome() == []
+    monkeypatch.setattr(sth_etl.fetch_servethehome.retry, "wait", tenacity.wait_none())
+    with pytest.raises(requests.ConnectionError):
+        sth_etl.fetch_servethehome()
 
 
 def test_sth_save_writes_latest_and_snapshot(tmp_path, monkeypatch):
@@ -394,12 +408,15 @@ def test_xataka_caps_items_at_25(monkeypatch):
     assert len(xataka_etl.fetch_xataka()) == xataka_etl.MAX_ITEMS == 25
 
 
-def test_xataka_fetch_failure_returns_empty(monkeypatch):
+def test_xataka_fetch_failure_raises(monkeypatch):
+    # A failed request propagates after the retries of @with_retry; it used to return [] and the cycle printed SUCCESS.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(xataka_etl.requests, "get", _boom)
-    assert xataka_etl.fetch_xataka() == []
+    monkeypatch.setattr(xataka_etl.fetch_xataka.retry, "wait", tenacity.wait_none())
+    with pytest.raises(requests.ConnectionError):
+        xataka_etl.fetch_xataka()
 
 
 def test_xataka_save_keeps_last_good_on_empty(tmp_path, monkeypatch):
@@ -592,12 +609,15 @@ def test_ph_caps_items_at_25(monkeypatch):
     assert entries[0]["title"] == "launch 0"  # feed order kept
 
 
-def test_ph_fetch_failure_returns_empty(monkeypatch):
+def test_ph_fetch_failure_raises(monkeypatch):
+    # A failed request propagates after the retries of @with_retry; it used to return [] and the cycle printed SUCCESS.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(ph_etl.requests, "get", _boom)
-    assert ph_etl.fetch_producthunt() == []
+    monkeypatch.setattr(ph_etl.fetch_producthunt.retry, "wait", tenacity.wait_none())
+    with pytest.raises(requests.ConnectionError):
+        ph_etl.fetch_producthunt()
 
 
 def test_ph_save_writes_latest_and_keeps_last_good(tmp_path, monkeypatch):
@@ -650,12 +670,15 @@ def test_azure_parses_fixture_feed(monkeypatch):
     assert first["platform"] == "azure.microsoft.com" and first["content_type"] == "news_article"
 
 
-def test_azure_fetch_failure_returns_empty(monkeypatch):
+def test_azure_fetch_failure_raises(monkeypatch):
+    # A failed request propagates after the retries of @with_retry; it used to return [] and the cycle printed SUCCESS.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(azure_etl.requests, "get", _boom)
-    assert azure_etl.fetch_azure_blog() == []
+    monkeypatch.setattr(azure_etl.fetch_azure_blog.retry, "wait", tenacity.wait_none())
+    with pytest.raises(requests.ConnectionError):
+        azure_etl.fetch_azure_blog()
 
 
 def test_azure_save_writes_latest_and_keeps_last_good(tmp_path, monkeypatch):
