@@ -507,6 +507,41 @@ def test_an_alert_with_one_platform_under_target_names_that_one_alone(root: Path
     assert (rule["platform"], rule["price"], rule["target_price"], rule["date"], rule["currency"]) == ("amazon", 29.99, 75.0, DAY, "EUR")
 
 
+def test_the_alert_of_a_product_survives_the_refusal_of_its_reading_under_target(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Amazon is the only platform under the target and it refuses the next day while the others answer: the snapshot is
+    written again with the row of the last reading carried, and the alert, paused by the user, is neither resolved nor rewritten."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]  # of the keyboard only Amazon (29,99 €) is under the target
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert rules_store.pause_rule("price_mx-keys-s", rules_file=rules) is True
+    rule_before = next(rule for rule in rules_store.load_rules(rules) if rule["id"] == "price_mx-keys-s")
+    assert (rule_before["platform"], rule_before["price"], rule_before["paused"]) == ("amazon", 29.99, True)
+
+    with caplog.at_level(logging.WARNING):
+        second = etl.run_cycle(products(entries), now=TOMORROW, fetcher=Fetcher({CAMEL}), data_dir=data, rules_file=rules)
+
+    assert (second.asked, second.answered, second.refused, second.written, second.failed) == (3, 2, ["mx-keys-s/amazon"], True, True)
+    rows = snapshot(root)["rows"]
+    carried = row_of(rows, "mx-keys-s", "amazon")
+    assert (carried["price"], carried["under_target"], carried["checked_at"], carried["date"]) == (29.99, True, NOW.isoformat(), DAY)  # the row of the last snapshot, as it was
+    assert row_of(rows, "mx-keys-s", "chollometro")["under_target"] is False  # the only price under the target is the carried one
+    rule_after = next(rule for rule in rules_store.load_rules(rules) if rule["id"] == "price_mx-keys-s")
+    assert rule_after == rule_before  # neither resolved nor rewritten, and still paused
+    assert (second.alert_counts["created"], second.alert_counts["resolved"]) == (0, 0)
+
+
+def test_when_everything_is_refused_the_alert_store_is_not_touched(root: Path, rules: Path) -> None:
+    """Nothing answered, nothing written, and the alerts are not synced either: the store stays byte for byte."""
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+
+    second = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher({CHOLLOMETRO, CAMEL, SHOPMANIA}), data_dir=data, rules_file=rules)
+
+    assert (second.asked, second.answered, second.written, second.failed) == (3, 0, False, True)
+    assert second.alert_counts == {} and rules.read_bytes() == before
+
+
 def test_price_rules_never_touch_the_other_namespaces(root: Path, rules: Path) -> None:
     rules_store.sync_freshness_rules({"sources": [{"key": "t", "label": "Test", "status": "stale", "age_hours": 30.0}]}, rules_file=rules)
     rules_store.save_rules([*rules_store.load_rules(rules), {"id": "manual", "name": "Manual", "active": True}], rules)
