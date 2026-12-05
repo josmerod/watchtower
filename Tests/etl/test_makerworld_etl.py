@@ -189,6 +189,21 @@ def _latest(tmp_path: Path, listing: str) -> Path:
     return tmp_path / f"makerworld_{listing}_latest.json"
 
 
+READ_NOTHING = "MakerWorld ETL read nothing: "
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, with its bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def _previous_listings(folder: Path) -> None:
+    """A previous ``_latest`` file per listing, as a run that read nothing must leave them."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for listing in LISTINGS:
+        _latest(folder, listing).write_text(f"[the previous {listing} listing]", encoding="utf-8")
+
+
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(*args: Any, **kwargs: Any) -> None:
@@ -541,6 +556,60 @@ class TestRun:
         assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"popular": 0, "newest": 6}
         assert _latest(tmp_path, "popular").read_text(encoding="utf-8") == "[the previous popular listing]"
 
+    def test_a_refused_page_on_every_listing_fails_the_run_and_keeps_the_previous_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """Every listing refused: nothing is written, no detail is asked, and the run ends with an error, not with exit 0."""
+        browser = _fake_browser(monkeypatch, _FakePage(status=403, title="Attention Required! | Cloudflare"))
+        calls = _serve_details(monkeypatch)
+        _previous_listings(tmp_path)
+        before = _tree(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match=READ_NOTHING) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == "MakerWorld ETL read nothing: none of the 2 listings asked (most popular, newest) gave a design; nothing was saved and the previous file is kept"
+        assert len(browser.contexts) == 2 and browser.closed and all(context.closed for context in browser.contexts)
+        assert calls == []  # no design was read: no detail is asked
+        assert "MakerWorld did not serve the hotScore listing (HTTP 403, 'Attention Required! | Cloudflare'); not retrying this run" in caplog.text
+        assert _tree(tmp_path) == before
+
+    def test_a_navigation_that_fails_on_every_listing_fails_the_run_without_writing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        browser = _fake_browser(monkeypatch, _listing_page("popular", error=PlaywrightError("net::ERR_NAME_NOT_RESOLVED")))
+        _previous_listings(tmp_path)
+        before = _tree(tmp_path)
+
+        with pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert len(browser.contexts) == 2 and browser.closed and all(context.closed for context in browser.contexts)
+        assert _tree(tmp_path) == before
+
+    def test_a_listing_page_without_designs_on_every_listing_fails_the_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """The site served both listings, and neither held a design: nothing was read, and the run says so."""
+        browser = _fake_browser(monkeypatch, _FakePage(next_data=json.dumps({"props": {"pageProps": {"designs": []}}})))
+        _previous_listings(tmp_path)
+        before = _tree(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert len(browser.contexts) == 2 and browser.closed
+        assert "The MakerWorld hotScore listing page carries no list of designs: the page changed or is blocked" in caplog.text
+        assert _tree(tmp_path) == before
+
+    def test_listings_that_only_hold_excluded_designs_were_read_and_end_the_run_as_usual(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """The site served both listings: the blocklist, not a dead source, left nothing to store."""
+        pages = []
+        for listing in LISTINGS:
+            payload = _payload(listing)
+            for design in payload["props"]["pageProps"]["designs"]:
+                design["nsfw"] = True
+            pages.append(_FakePage(next_data=json.dumps(payload)))
+        _fake_browser(monkeypatch, *pages)
+        _serve_details(monkeypatch)
+
+        assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"popular": 0, "newest": 0}
+        assert list(tmp_path.iterdir()) == []
+
     def test_the_latest_path_of_a_listing(self, tmp_path: Path):
         assert etl.latest_path(tmp_path, "newest") == tmp_path / "makerworld_newest_latest.json"
 
@@ -559,6 +628,17 @@ class TestRun:
         monkeypatch.setattr(etl, "run", broken)
         with pytest.raises(RuntimeError, match="disk full"):
             etl.main()
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
+        _fake_browser(monkeypatch, _FakePage(status=429))
+        _previous_listings(tmp_path / "data" / "stl")
+        before = _tree(tmp_path)
+
+        with pytest.raises(RuntimeError, match=READ_NOTHING):
+            etl.main()
+
+        assert _tree(tmp_path) == before
 
 
 class TestWiring:

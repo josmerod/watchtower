@@ -27,11 +27,12 @@ What it does not give:
 
 A refused page (403, 429, Cloudflare's interstitial or block page), a
 navigation that fails or a document that is not the listing asked for leaves
-the last good file in place: the run logs a warning and exits 0, and the
-freshness watcher reports the file as stale after a day without a rewrite.
-The detail pass is best effort: at its first refusal or network error it
-stops asking, the models not asked are stored without a summary, and the
-listings are stored all the same. Adult content stays out of the garden on
+the last good file in place: the run logs a warning, and the freshness
+watcher reports the file as stale after a day without a rewrite. When not one
+listing can be read, the run fails instead of exiting 0: a dead source is not
+a quiet day. The detail pass is best effort: at its first refusal or network
+error it stops asking, the models not asked are stored without a summary, and
+the listings are stored all the same. Adult content stays out of the garden on
 the rule of ``common``.
 
 One run loads two pages and asks up to forty details, a second apart (about
@@ -314,6 +315,10 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
         Models written per listing. A 0 means the source gave nothing usable,
         or nothing that is not adult content, and the previous file was left
         in place.
+
+    Raises:
+        RuntimeError: When not one listing gave a design. Nothing was saved,
+        and the previous files are left in place.
     """
     folder = Path(output_dir) if output_dir is not None else common.data_folder()
     snapshot_at = now or datetime.now(UTC)
@@ -324,13 +329,19 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
     fetched = fetch_makerworld_listings(listings, pacer)
     summaries = fetch_summaries(fetched, pacer)
     written: dict[str, int] = {}
+    # The listings the site served, before the adult blocklist: a run without one read nothing.
+    read: list[StlList] = []
     for listing in listings:
         designs = fetched.get(listing)
         if not designs:
             logger.warning(f"No usable {common.LISTING_LABELS[listing]} listing from MakerWorld: {latest_path(folder, listing).name} is left as it was")
             written[listing] = 0
             continue
+        read.append(listing)
         written[listing] = common.store_list(normalize_designs(designs, summaries), "makerworld", listing, snapshot_at=snapshot_at, stamps=stamps, folder=folder)
+    if not read:
+        asked = ", ".join(common.LISTING_LABELS[name] for name in listings)
+        raise RuntimeError(f"MakerWorld ETL read nothing: none of the {len(listings)} listings asked ({asked}) gave a design; nothing was saved and the previous file is kept")
     return written
 
 
