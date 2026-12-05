@@ -29,12 +29,12 @@ Answer = Mock | Exception
 
 
 def _response(body: bytes = b"", status: int = 200) -> Mock:
-    """A fake ``requests.Response``: ``raise_for_status`` raises on an error status, as the real one does."""
+    """A fake ``requests.Response``: ``raise_for_status`` raises on an error status, as the real one does, carrying the response."""
     result: Mock = Mock()
     result.status_code = status
     result.content = body
     if status >= 400:
-        result.raise_for_status.side_effect = requests.HTTPError(f"{status} {'Server' if status >= 500 else 'Client'} Error")
+        result.raise_for_status.side_effect = requests.HTTPError(f"{status} {'Server' if status >= 500 else 'Client'} Error", response=result)
     else:
         result.raise_for_status.return_value = None
     return result
@@ -100,8 +100,7 @@ def test_every_feed_refused_fails_the_run_and_keeps_the_previous_files(tmp_path:
 
     assert str(failed.value) == READ_NOTHING
     assert f"Mi-stack ETL failed: {READ_NOTHING}" in caplog.text
-    assert asked[::4] == REPOS  # every repository is asked, in order
-    assert len(asked) == len(REPOS) * 4  # a refused feed is asked four times: the retry's one attempt and three retries
+    assert list(dict.fromkeys(asked)) == REPOS  # every repository is asked, in order; how many times is the shared retry's policy, pinned in Tests/unit/test_retry.py
     assert last_good == [etl.FEED_DELAY_SECONDS] * (len(REPOS) - 1)  # the pause between two repositories stays
     assert _tree(tmp_path) == before  # nothing written, nothing stamped with this run
 
@@ -114,7 +113,7 @@ def test_a_network_error_on_every_feed_fails_the_run_without_writing(tmp_path: P
         etl.main()
 
     assert str(failed.value) == READ_NOTHING
-    assert len(asked) == len(REPOS) * 4 and _tree(tmp_path) == before
+    assert list(dict.fromkeys(asked)) == REPOS and _tree(tmp_path) == before  # every repository is asked; the attempts per feed are the retry's, not this module's
 
 
 def test_a_feed_without_a_release_on_every_repository_fails_the_run(tmp_path: Path, last_good: list[float], monkeypatch: pytest.MonkeyPatch):

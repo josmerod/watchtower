@@ -497,7 +497,7 @@ class TestTheEndOfTheRun:
 
         assert str(failed.value) == self.READ_NOTHING
         assert f"Mi-stack EOL ETL failed: {self.READ_NOTHING}" in caplog.text
-        assert asked[::4] == self.FETCHABLE and len(asked) == len(self.FETCHABLE) * 4  # every tracked product, four attempts each
+        assert list(dict.fromkeys(asked)) == self.FETCHABLE  # every tracked product, in order; how many times is the shared retry's policy (Tests/unit/test_retry.py)
         assert pauses == self.PAUSES  # the pause between two tracked products stays
         assert _tree(tmp_path) == before  # nothing written, nothing stamped with this run
         assert synced == []  # a run that read nothing leaves the alert rules alone
@@ -511,7 +511,7 @@ class TestTheEndOfTheRun:
             etl.main()
 
         assert str(failed.value) == self.READ_NOTHING
-        assert len(asked) == len(self.FETCHABLE) * 4 and _tree(tmp_path) == before
+        assert list(dict.fromkeys(asked)) == self.FETCHABLE and _tree(tmp_path) == before  # every tracked product is asked; the attempts per product are the retry's, not this module's
         assert synced == []
 
     def test_a_product_without_a_cycle_on_every_product_fails_the_run(self, tmp_path, last_good, monkeypatch):
