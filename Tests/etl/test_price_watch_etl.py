@@ -147,6 +147,14 @@ class TestChollometro:
     def test_a_page_without_deals_gives_no_offer(self):
         assert chollometro.ADAPTER.offers("<html><body>Nada por aquí</body></html>", "x", Condition.EITHER) == []
 
+    def test_a_search_without_results_gives_no_offer_however_hot_the_deals_it_shows_are(self):
+        """The page of a search without results keeps the list container and fills it with «Los chollos más votados de hoy»: deals of the
+        whole site (a flight, a cat tree, a TV, a sofa) whose records have the shape of a search result. They sit in ``div`` cards while a
+        result is an ``article``: only the articles are read."""
+        page = fixture("price_watch_chollometro_empty.html")
+        assert chollometro.ADAPTER.offers(page, "zzqxwv7 invented term", Condition.EITHER) == []
+        assert chollometro.ADAPTER.nothing_message(page, "x") == "Sin chollos activos"
+
 
 # --- Amazon through camelcamelcamel ---
 
@@ -457,6 +465,20 @@ def test_a_reading_without_an_offer_keeps_the_previous_price_and_appends_nothing
     assert (chollo["price"], chollo["previous_price"], chollo["under_target"], chollo["detail"]) == (None, 79.99, False, "Sin chollos activos")
     assert [line["platform"] for line in history_lines(data, "mx-keys-s")] == ["chollometro", "amazon"]
     assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]  # Amazon is still under the target
+
+
+def test_a_search_without_deals_gives_no_price_no_history_and_no_alert(root: Path, rules: Path) -> None:
+    """At run level: a product whose Chollometro search has no result gets no price, no history line and no alert. The page shows the hottest
+    deals of the day, and until T-381 the cheapest of them (a flight at 16 €) passed for the product's price and raised its alert."""
+    invented = {"id": "invent-k", "name": "Invented Keyboard", "target_price": 50.0, "currency": "EUR", "platforms": {"chollometro": "logitech mx keys s"}}
+    empty = Fetcher(pages={CHOLLOMETRO: "price_watch_chollometro_empty.html"})
+
+    result = etl.run_cycle(products([invented]), now=NOW, fetcher=empty, data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    row = row_of(result.rows, "invent-k", "chollometro")
+    assert (row["price"], row["under_target"], row["lowest_ever"], row["detail"], row["title"]) == (None, False, None, "Sin chollos activos", None)
+    assert not (root / "data" / "price_watch" / "history" / "invent-k.json").exists()  # no offer was read: nothing to append
+    assert rules_store.load_rules(rules) == []  # no alert for a deal that is not the product's
 
 
 def test_a_refusal_keeps_the_previous_row_of_that_platform_and_fails_the_run(root: Path, fetch: Fetcher, rules: Path, caplog: pytest.LogCaptureFixture) -> None:

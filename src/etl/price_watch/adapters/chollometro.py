@@ -6,7 +6,13 @@ deal of the site rather than of a search; ``/search?q=<term>`` answers 200 with 
 inside the ``data-vue3`` attribute of each ``article``: price, temperature, merchant, title slug, expiry. One
 request is enough, so the page is read on every cycle (``state.EVERY_CYCLE``): its deals last hours.
 
-Fixture: ``Tests/etl/fixtures/price_watch_chollometro_search.html``.
+A search without results answers 200 too (seen on 2026-12-05): the same page, an empty list container and, before
+it, ``#threadListingEmptyPortal``. The container then holds the widget «Los chollos más votados de hoy» — the
+hottest deals of the whole site, in ``div`` cards whose ``data-vue3`` records have the shape of a search result.
+A result is an ``article``: only what sits inside one is read, and a search without results gives no offer.
+
+Fixtures: ``Tests/etl/fixtures/price_watch_chollometro_search.html`` (five results, three of them expired or gone),
+``price_watch_chollometro_empty.html`` (a search without results and the widget, its four records shortened).
 """
 
 from __future__ import annotations
@@ -20,9 +26,12 @@ from src.models.price_watch import Condition
 
 BASE = "https://www.chollometro.com"
 
-# The attribute is single-quoted on the wire and its JSON holds no apostrophe (it comes as &#039;), so the
-# value runs to the next single quote.
-_BLOCK = re.compile(r"data-vue3='(\{\s*\"name\"\s*:\s*\"ThreadMainListItem[^']*)'", re.S)
+# A deal of the search is an ``article`` (``id="thread_<id>"``) that holds its record: a ``ThreadMainListItem`` JSON in a
+# ``data-vue3`` attribute. The attribute is single-quoted on the wire and its JSON holds no apostrophe (it comes as
+# &#039;), so the value runs to the next single quote. Read outside the articles, the records of the widget of a search
+# without results would pass for offers of the search.
+_ARTICLE = re.compile(r"<article\b[^>]*>(.*?)</article>", re.S)
+_RECORD = re.compile(r"data-vue3='(\{\s*\"name\"\s*:\s*\"ThreadMainListItem[^']*)'", re.S)
 
 
 def _thread(raw: str) -> dict[str, Any] | None:
@@ -58,14 +67,15 @@ class ChollometroAdapter(Adapter):
         if condition == "used":
             return []
         offers = []
-        for match in _BLOCK.finditer(page):
-            thread = _thread(match.group(1))
-            if thread is None or thread.get("isExpired") or thread.get("isGone") or thread.get("status", "Activated") != "Activated":
-                continue
-            price = to_amount(thread.get("price"))
-            if price is None or price <= 0 or not thread.get("titleSlug") or not thread.get("threadId"):
-                continue
-            offers.append(Offer(price=price, detail=_detail(thread), title=str(thread.get("title") or ""), url=f"{BASE}/ofertas/{thread['titleSlug']}-{thread['threadId']}"))
+        for article in _ARTICLE.finditer(page):
+            for match in _RECORD.finditer(article.group(1)):
+                thread = _thread(match.group(1))
+                if thread is None or thread.get("isExpired") or thread.get("isGone") or thread.get("status", "Activated") != "Activated":
+                    continue
+                price = to_amount(thread.get("price"))
+                if price is None or price <= 0 or not thread.get("titleSlug") or not thread.get("threadId"):
+                    continue
+                offers.append(Offer(price=price, detail=_detail(thread), title=str(thread.get("title") or ""), url=f"{BASE}/ofertas/{thread['titleSlug']}-{thread['threadId']}"))
         return sorted(offers, key=lambda offer: offer.price)
 
 
