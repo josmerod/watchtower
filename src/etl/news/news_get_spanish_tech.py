@@ -111,6 +111,8 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
 def main():
     logger.info("Starting Spanish Tech RSS ETL")
     entries = fetch_feeds()
+    if not entries:
+        raise RuntimeError("Spanish Tech ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
     save_entries(entries)
     logger.info(f"Done. {len(entries)} items.")
 
