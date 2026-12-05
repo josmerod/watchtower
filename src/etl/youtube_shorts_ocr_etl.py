@@ -5,16 +5,27 @@ It replaces the previous OCR-heavy implementation with a lightweight version tha
 only fetches titles, thumbnails, and metadata, as the dashboard does not use OCR data.
 
 Usage:
-    python src/etl/youtube_shorts_ocr_etl.py
+    python src/etl/youtube_shorts_ocr_etl.py [--limit N]
 
 Output:
     - JSON file: data/youtube/{channel_name}/youtube_videos.json
+
+The channel's shorts tab is listed flat, in one read: each short comes with its id, its title and its
+address, and without its upload date. yt-dlp applies a date window only to an entry that states that date,
+so no window can be honoured on this read and the module asks for none: a run lists the newest ``limit``
+shorts, whatever their age. (Until 2026-12-05 the module took a ``--days`` option and passed it to yt-dlp
+under a name the library reads on its command line alone: it was never applied.)
+
+A run that reads nothing (yt-dlp answered nothing, raised before the first short, or listed entries of which
+none is a video) fails and keeps the previous file. Its error line says which, by the class of the exception
+and never by its message: yt-dlp's quote the address of the channel.
 """
 
 import argparse
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
+from typing import Any
 from urllib.parse import urlparse
 
 import yt_dlp
@@ -22,16 +33,14 @@ import yt_dlp
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
-# Set up logging
-logger = get_logger("youtube_shorts_etl")
+logger = get_logger(__name__)
 
 # Configuration
 # Default target channel (can be overridden or expanded in variables)
 TARGET_CHANNEL_URL = "https://youtube.com/@setupsaitony/shorts"
 
 MAX_SHORTS_TO_PROCESS = 50
-DEFAULT_DAYS_LOOKBACK = 30
-MAX_RETRIES = 3
+NOTHING_READ = "the channel's shorts could not be read; nothing was saved and the previous file is kept"
 
 
 def get_channel_name(channel_url: str) -> str:
@@ -58,49 +67,65 @@ def get_channel_name(channel_url: str) -> str:
                 return path_parts[idx + 1]
 
         return "unknown_channel"
-    except Exception:
+    except Exception:  # broad by design: a malformed address names no channel
         return "unknown_channel"
 
 
-def get_video_metadata(channel_url: str, limit: int, lookback_days: int) -> list[dict] | None:
-    """Fetches metadata for videos from a given YouTube channel URL.
+def extractor_options(limit: int) -> dict[str, Any]:
+    """What yt-dlp is asked for: the channel's tab listed flat, and its first ``limit`` entries.
 
-    Answers ``None`` when yt-dlp returned no result (a failed read, or a
-    channel without a shorts tab): the caller fails the run on it.
+    No date window is among the options: the module docstring says why.
     """
-
-    logger.info(f"Fetching video metadata from {channel_url}...")
-
-    ydl_opts = {
+    return {
         "quiet": True,
         "no_warnings": True,
         "ignoreerrors": True,
         "extract_flat": True,  # Don't download, just list
-        "dateafter": (datetime.now() - timedelta(days=lookback_days)).strftime("%Y%m%d"),
         "playlistend": limit,
     }
 
-    videos = []
+
+def get_video_metadata(channel_url: str, limit: int) -> list[dict[str, Any]] | None:
+    """Read the first ``limit`` shorts of the channel's shorts tab, flat: an id, a title and an address each.
+
+    Args:
+        channel_url: The address of the channel's shorts tab.
+        limit: How many shorts to list at most.
+
+    Returns:
+        The shorts that were read; ``[]`` for a tab that holds none (an answer); ``None`` when nothing could
+        be read: yt-dlp answered nothing, raised before the first short was read, or listed entries of which
+        none is a video. The caller fails the run on ``None`` and keeps the previous file.
+
+    Raises:
+        Nothing of yt-dlp's: an exception raised while the tab is read is logged by its class and ends the
+        read; the shorts read before it are kept.
+    """
+    logger.info(f"Fetching video metadata from {channel_url}...")
+
+    videos: list[dict[str, Any]] = []
+    listed = 0  # what the tab listed, read or not
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(extractor_options(limit)) as ydl:
             result = ydl.extract_info(channel_url, download=False)
 
             if not result:
                 logger.warning("No result from yt-dlp")
                 return None
 
-            entries = result.get("entries", [])
-            if not entries:
-                entries = [result] if "id" in result else []
-
-            logger.info(f"Found {len(entries)} entries")
+            if "entries" in result:
+                # A tab that holds no short comes with no entries to go through; the tab itself is not one
+                entries = result["entries"] if result["entries"] is not None else []
+            else:
+                entries = [result] if "id" in result else []  # the address was that of one video
 
             for entry in entries:
-                if not entry:
-                    continue
+                listed += 1
+                if not isinstance(entry, dict) or not entry.get("id"):
+                    continue  # no video: what yt-dlp lists for an entry it could not read under ignoreerrors
 
-                video_id = entry.get("id")
+                video_id = entry["id"]
                 title = entry.get("title", "No Title")
                 url = entry.get("url") or f"https://www.youtube.com/watch?v={video_id}"
 
@@ -133,14 +158,22 @@ def get_video_metadata(channel_url: str, limit: int, lookback_days: int) -> list
 
                 videos.append(video_data)
 
-    except Exception as e:
-        logger.error(f"Error fetching metadata: {e}")
+        logger.info(f"Found {listed} entries and {len(videos)} short(s)")
 
+    except Exception as e:  # broad by design: yt-dlp answers a failed read with exceptions of its own
+        # The class says what happened; the message is not repeated: it quotes the address that was being read
+        logger.error(f"Error fetching metadata: {type(e).__name__}")
+        if not videos:
+            return None
+
+    if listed and not videos:
+        logger.error(f"The shorts tab listed {listed} entries and none could be read")
+        return None
     return videos
 
 
-def main(args):
-    """Main function to run the ETL."""
+def main(args: argparse.Namespace) -> None:
+    """Read the channel's shorts once; the exit code tells the scheduler whether the file is fresh."""
     logger.info("Starting YouTube Shorts Metadata ETL")
 
     project_root = get_project_root()
@@ -151,17 +184,20 @@ def main(args):
     output_dir = os.path.join(base_output_dir, channel_name)
 
     # Fetch videos
-    videos = get_video_metadata(TARGET_CHANNEL_URL, args.limit, args.days)
+    videos = get_video_metadata(TARGET_CHANNEL_URL, args.limit)
 
     if videos is None:
-        raise RuntimeError("YouTube Shorts Metadata ETL read nothing: the channel's shorts could not be read; nothing was saved and the previous file is kept")
-
-    # Made only once the channel could be read: a run that reads nothing leaves nothing behind
-    ensure_directories([output_dir])
+        # A failed read leaves its line in the common log, not in the traceback alone; nothing is written
+        logger.error(f"YouTube Shorts Metadata ETL failed: {NOTHING_READ}")
+        raise RuntimeError(f"YouTube Shorts Metadata ETL read nothing: {NOTHING_READ}")
 
     if not videos:
+        # A tab that holds no short is an answer: there is nothing to record and no folder to make
         logger.warning("No videos found.")
         return
+
+    # Made only once there is something to save
+    ensure_directories([output_dir])
 
     # Save to JSON
     output_file = os.path.join(output_dir, "youtube_videos.json")
@@ -175,7 +211,7 @@ def main(args):
         try:
             with open(output_file, encoding="utf-8") as f:
                 existing_videos = json.load(f)
-        except Exception:
+        except Exception:  # broad by design: an unreadable previous file is replaced, as it always was
             pass
 
     # Create dict by ID
@@ -196,10 +232,15 @@ def main(args):
     logger.info(f"Saved {len(final_list)} videos to {output_file}")
 
 
-if __name__ == "__main__":
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """The command line of the script: ``--limit`` alone.
+
+    ``--days`` was removed on 2026-12-05: it was never applied, and this read cannot apply a window.
+    """
     parser = argparse.ArgumentParser(description="YouTube Shorts Metadata ETL")
     parser.add_argument("--limit", type=int, default=MAX_SHORTS_TO_PROCESS, help="Max videos to fetch")
-    parser.add_argument("--days", type=int, default=DEFAULT_DAYS_LOOKBACK, help="Lookback days")
+    return parser.parse_args(argv)
 
-    args = parser.parse_args()
-    main(args)
+
+if __name__ == "__main__":
+    main(parse_args())
