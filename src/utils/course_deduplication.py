@@ -63,11 +63,9 @@ def deduplicate_courses(courses: list[dict[str, Any]], key_field: str = "url", p
 
         if key in unique_courses:
             duplicate_count += 1
-            # If we prefer older entries, skip this one
-            if not prefer_newer:
-                continue
+            # The copy already kept is the one that wins: the newest (they are sorted newest first) or, unsorted, the first given
+            continue
 
-        # Add/replace in the unique courses dictionary
         unique_courses[key] = course
 
     logger.info(f"Removed {duplicate_count} duplicate courses based on {key_field}")
