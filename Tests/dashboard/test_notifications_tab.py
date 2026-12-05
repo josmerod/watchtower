@@ -53,6 +53,28 @@ def isolated_events_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(watcher_events, "get_project_root", lambda: str(tmp_path))
 
 
+# What the tab says of a store it cannot read (T-386): sentences of its own, the same under every hostname.
+STORE_UNREADABLE = "El almacén de reglas de alerta no se puede leer ahora mismo: no se puede abrir o no contiene una lista de reglas. No se ha cambiado nada. El tipo del error está en el registro del panel."
+RULE_NOT_CHANGED = "No se pudo cambiar la regla: el almacén de reglas de alerta no se puede leer ni escribir ahora mismo. No se ha cambiado nada."
+CORRUPT_STORE = "{not json"  # a store cut before its first rule: neither JSON nor a list of rules
+
+
+def _a_store_that_cannot_be_read(root: Path, wrecked: str) -> Path:
+    """A store under ``root`` that no reader can read: ``not_json`` is the file cut, ``a_folder`` a folder where the file should be."""
+    path = root / "data" / "alerts" / "rules.json"
+    path.parent.mkdir(parents=True)
+    if wrecked == "a_folder":
+        path.mkdir()
+    else:
+        path.write_text(CORRUPT_STORE, encoding="utf-8")
+    return path
+
+
+def _what_is_in_the_store_folder(store: Path) -> dict[str, str | None]:
+    """The entries of the store's folder with the text of each file (``None`` for a folder): what a reader left behind is seen here."""
+    return {entry.name: entry.read_text(encoding="utf-8") if entry.is_file() else None for entry in store.parent.iterdir()}
+
+
 def _app() -> dash.Dash:
     """A bare Dash app with the tab's callbacks registered, to call them the way the browser does."""
     app = dash.Dash("test-notifications", external_stylesheets=[dbc.themes.BOOTSTRAP], suppress_callback_exceptions=True)
@@ -297,17 +319,21 @@ class TestRenderFunctions:
         """T-330: a callback firing on mount asked for the list it had just drawn, one request per opening."""
         assert all(entry["prevent_initial_call"] is True for entry in _app()._callback_list)
 
-    def test_the_tab_still_renders_when_the_store_cannot_be_read(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-        def broken(*_: Any, **__: Any) -> list[dict[str, Any]]:
-            raise OSError("sin almacén")
-
-        monkeypatch.setattr(rules_store, "load_rules", broken)
+    @pytest.mark.parametrize(("wrecked", "error_type"), [("not_json", "RulesStoreCorrupt"), ("a_folder", "RulesStoreUnreadable")])
+    def test_the_tab_still_renders_when_the_store_cannot_be_read(self, isolated_data_root: Path, caplog: pytest.LogCaptureFixture, wrecked: str, error_type: str) -> None:
+        """T-386: a store that cannot be read is an error state of the tab, one sentence of the tab's own; the rest of the tab is drawn."""
+        store = _a_store_that_cannot_be_read(isolated_data_root, wrecked)
 
         with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.notifications_tab"):
             texts = list(_iter_text(render_notifications_tab()))
 
-        assert "Error al cargar las reglas: sin almacén" in texts
-        assert "sin almacén" in caplog.text
+        assert "🔔 Reglas de alerta" in texts  # the tab is drawn
+        assert any(text.startswith("Sin eventos en las últimas 24 h") for text in texts)
+        assert STORE_UNREADABLE in texts
+        assert not any(text.startswith("Todavía no hay reglas") for text in texts)  # a store that cannot be read does not read as «no rules»
+        assert not any("alert-rule store" in text or "JSONDecodeError" in text or "PermissionError" in text for text in texts)  # and never carries the text of the error
+        assert error_type in caplog.text  # the log keeps the type of the error
+        assert _what_is_in_the_store_folder(store) == {"rules.json": None if wrecked == "a_folder" else CORRUPT_STORE}  # nothing was written over it nor next to it
 
     def test_the_resumen_still_renders_when_the_events_cannot_be_read(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         def broken(*_: Any, **__: Any) -> WatcherEventsSummary:
@@ -569,6 +595,21 @@ class TestTheButtonsAct:
         assert (status, answer) == (204, None)
         assert rules_store.load_rules() == before
 
+    @pytest.mark.parametrize(("action", "rule_id", "prop"), [(None, "rule_1", "submit_n_clicks"), ("toggle", "rule_1", "n_clicks"), ("pause", "price_watch_x", "n_clicks"), ("resume", "price_watch_x", "n_clicks")])
+    def test_an_action_meets_a_store_that_cannot_be_read(self, isolated_data_root: Path, caplog: pytest.LogCaptureFixture, action: str | None, rule_id: str, prop: str) -> None:
+        """T-386: nothing reaches the disk, and the answer says so: never that the rule was gone, nor that it was changed."""
+        store = _a_store_that_cannot_be_read(isolated_data_root, "not_json")
+        ident = _confirm(rule_id) if action is None else _action(action, rule_id)
+
+        with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.notifications_tab"):
+            status, (listed, note) = _ask_list(_app(), [f"{_sid(ident)}.{prop}"], [(ident, prop, 1)])
+
+        assert status == 200
+        assert list(_json_texts(note)) == [RULE_NOT_CHANGED]
+        assert STORE_UNREADABLE in list(_json_texts(listed))  # the list drawn after the action is the error state too
+        assert "RulesStoreCorrupt" in caplog.text
+        assert _what_is_in_the_store_folder(store) == {"rules.json": CORRUPT_STORE}
+
 # What the tab said before T-248. None of it may come back on the tab, on a card, on the form or in a message.
 ENGLISH_LEFT = (
     "Alert Rules",
@@ -762,13 +803,24 @@ class TestSpanishCopy:
 
     def test_message_when_the_store_refuses_the_write(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         def refuse(*args: Any, **kwargs: Any) -> None:
-            raise OSError("no space left")
+            raise rules_store.RulesStoreWriteError("The alert-rule store could not be written (OSError)")  # what the store raises
 
         monkeypatch.setattr(rules_store, "upsert_rule", refuse)
 
         status = self._save()
 
+        assert list(_json_texts(status)) == ["Error al guardar la regla"]  # a sentence; the message of the error stays in the log
+
+    def test_message_when_the_store_cannot_be_read(self, isolated_data_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+        """T-386: a rule is not saved over a store that cannot be read; the tab says so and the log keeps the type of the error."""
+        store = _a_store_that_cannot_be_read(isolated_data_root, "not_json")
+
+        with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.notifications_tab"):
+            status = self._save(**{"rule-name-input": "Cursos de Go"})
+
         assert list(_json_texts(status)) == ["Error al guardar la regla"]
+        assert "RulesStoreCorrupt" in caplog.text
+        assert _what_is_in_the_store_folder(store) == {"rules.json": CORRUPT_STORE}
 
     def test_message_when_saving_raises(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         class Broken:

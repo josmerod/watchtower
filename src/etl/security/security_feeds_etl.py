@@ -17,7 +17,9 @@ left as they are until a run reads it again: not read is not "none matches".
 Since T-081 the KEV records are also crossed against the self-hosted stack
 (:mod:`src.etl.security.stack_cves`) and the matches mirrored as HIGH alert
 rules (:mod:`src.alerts.rules_store`) — CVEs actively exploited that hit one
-of the homelab's own services.
+of the homelab's own services. The rules are half of what the run owes
+(T-386): they are synced before the feeds are saved, and a store that cannot
+be read or written ends the run with its error, the previous feeds kept.
 
 Usage:
     uv run python -m src.etl.security.security_feeds_etl
@@ -40,6 +42,7 @@ from typing import Any
 import feedparser
 import requests
 
+from src.alerts import rules_store
 from src.alerts.rules_store import sync_stack_cve_rules
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.security.stack_cves import match_stack_to_kev, total_stack_matches
@@ -217,38 +220,45 @@ def save_security_entries(entries: list[dict[str, Any]], stack_matches: list[dic
 
 
 def _sync_stack_cve_alerts(stack_matches: list[dict[str, Any]]) -> None:
-    """Mirror stack-matching KEV CVEs into the shared alert store (best effort).
+    """Mirror stack-matching KEV CVEs into the shared alert store, before the feeds are saved.
 
-    Wrapped in try/except so a broken rules store (locked file, bad JSON…)
-    never takes the whole security ETL down — same contract as the data
-    freshness watcher's alert wiring.
+    The rules are half of what the run owes (T-386): a store that cannot be
+    read or written raises here and the run ends with that error, the previous
+    feeds kept. Only the store's own error is caught, to log its type; nothing
+    else is taken from the caller.
     """
     try:
         counts = sync_stack_cve_rules(stack_matches)
-        logger.info(
-            f"Stack CVE alert rules: {counts['created']} created, {counts['updated']} updated, "
-            f"{counts['unchanged']} unchanged, {counts['resolved']} resolved ({total_stack_matches(stack_matches)} active matches)"
-        )
-    except Exception as exc:  # alert wiring must never break the ETL
-        logger.error(f"Failed to sync stack CVE alert rules: {exc}")
+    except rules_store.RulesStoreError as exc:  # the type alone: it is what the common log keeps of the failure
+        logger.error(f"Security feeds ETL: the stack-CVE alert rules were not synced ({type(exc).__name__}); the store stays as it was")
+        raise
+    logger.info(
+        f"Stack CVE alert rules: {counts['created']} created, {counts['updated']} updated, {counts['unchanged']} unchanged, {counts['resolved']} resolved ({total_stack_matches(stack_matches)} active matches)"
+    )
 
 
 def main() -> None:
-    """Run the security feeds ETL."""
+    """Run the security feeds ETL.
+
+    Raises:
+        RuntimeError: When not one listing could be read. Nothing was saved and the previous file is kept.
+        rules_store.RulesStoreError: When the alert-rule store cannot be read or written. Nothing was saved
+            either: the rules are synced before the feeds.
+    """
     logger.info("Starting security feeds ETL")
     try:
         entries, kev_read = fetch_security_feed()
         if not entries:
             raise RuntimeError("Security feeds ETL read nothing: every source failed or answered with no items (see the errors above); nothing was saved and the previous file is kept")
         stack_matches = match_stack_to_kev([e for e in entries if e.get("source") == "cisa_kev"])
-        save_security_entries(entries, stack_matches)
         if kev_read:
-            _sync_stack_cve_alerts(stack_matches)
+            _sync_stack_cve_alerts(stack_matches)  # before the save: a store that fails ends the run with the previous feeds kept
         else:
             # No KEV entry because the listing failed, not because none matches: syncing would retire every stack-CVE alert rule
             logger.warning("CISA KEV could not be read: the stack-CVE alert rules are left as they are until it is")
+        save_security_entries(entries, stack_matches)
         logger.info(f"Security feeds ETL complete: {len(entries)} items, {total_stack_matches(stack_matches)} stack matches.")
-    except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
+    except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + alert sync + save)
         logger.error(f"Security feeds ETL failed: {exc}")
         raise
 

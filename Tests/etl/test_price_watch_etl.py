@@ -728,8 +728,9 @@ def test_the_alert_of_a_product_survives_the_refusal_of_its_reading_under_target
     assert (second.alert_counts["created"], second.alert_counts["resolved"]) == (0, 0)
 
 
-def test_when_everything_is_refused_the_alert_store_is_not_touched(root: Path, rules: Path) -> None:
-    """Nothing answered, nothing written, and the alerts are not synced either: the store stays byte for byte."""
+def test_when_everything_is_refused_the_alerts_stay_and_the_store_is_not_written(root: Path, rules: Path) -> None:
+    """Nothing answered, nothing written. T-386 (5): the alerts are synced all the same, from the rows the snapshot carries, so that a
+    sync that failed before is tried again; nothing changed in them, and the store is not written: byte for byte."""
     data = root / "data" / "price_watch"
     etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
     before = rules.read_bytes()
@@ -737,7 +738,7 @@ def test_when_everything_is_refused_the_alert_store_is_not_touched(root: Path, r
     second = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher({CHOLLOMETRO, CAMEL, SHOPMANIA}), data_dir=data, rules_file=rules)
 
     assert (second.asked, second.answered, second.written, second.failed) == (3, 0, False, True)
-    assert second.alert_counts == {} and rules.read_bytes() == before
+    assert second.alert_counts == {"created": 0, "updated": 0, "unchanged": 2, "resolved": 0} and rules.read_bytes() == before
 
 
 def test_price_rules_never_touch_the_other_namespaces(root: Path, rules: Path) -> None:
@@ -766,8 +767,9 @@ def test_main_runs_the_cycle_and_exits_zero_or_one_on_a_refusal(root: Path, fetc
 
 def test_a_typo_in_a_platform_never_resolves_the_alert_of_the_product(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The list names a platform the ETL does not know, and it is the only platform of a product that is under target. Until T-381 the
-    product reached the alert sync without that row, nothing under target was left, and its alert resolved. Now the alerts are not synced,
-    the store stays byte for byte, and the run fails."""
+    product reached the alert sync without that row, nothing under target was left, and its alert resolved. Its rule is left alone for
+    the run (T-386 (5): ``retain``, where the whole sync used to be skipped), the store stays byte for byte because the other alert
+    changed nothing, and the run fails."""
     data = root / "data" / "price_watch"
     entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]  # of the keyboard only Amazon (29,99 €) is under the target
     etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
@@ -781,31 +783,54 @@ def test_a_typo_in_a_platform_never_resolves_the_alert_of_the_product(root: Path
     assert rules.read_bytes() == before  # the alert of the keyboard, paused by the user, is neither resolved nor changed; the other neither
     assert (second.answered, second.refused, second.unknown, second.held, second.written, second.failed) == (2, [], ["mx-keys-s/amzon"], ["mx-keys-s"], True, True)
     assert [row["platform"] for row in second.rows] == ["chollometro", "shopmania"]  # the platforms that exist were read
-    assert second.alert_counts == {}
+    assert second.alert_counts == {"created": 0, "updated": 0, "unchanged": 1, "resolved": 0}  # the mouse's alert was synced; the keyboard's was not touched
     assert [r.getMessage() for r in caplog.records if "not synced" in r.getMessage()] == [
-        "Price watch ETL: the alerts were not synced: 1 product of the list has an alert and a platform without a reading this run (mx-keys-s: amzon is unknown); the store stays as it was"
+        "Price watch ETL: the alert of 1 product of the list was not synced: it has a platform without a reading this run (mx-keys-s: amzon is unknown); it is kept as it was until a run reads every platform of the product"
     ]
+
+
+def test_the_alerts_of_the_other_products_are_synced_while_the_alert_of_one_is_kept(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-386 (5): until now a product whose alert had to be kept held the whole sync, and the alert of another product — its target
+    moved that very run — waited for a run that read every platform of the first. The kept rule is left alone; the others are synced."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert rules_store.pause_rule("price_mx-keys-s", rules_file=rules) is True
+    keyboard = next(rule for rule in rules_store.load_rules(rules) if rule["id"] == "price_mx-keys-s")
+    typo_and_moved = products([{**entries[0], "platforms": {"chollometro": "logitech mx keys s", "amzon": "B0BJTZKLVF"}}, {**entries[1], "target_price": 38.0}])  # the mouse stays under its new target, 35 €
+
+    with caplog.at_level(logging.ERROR):
+        second = etl.run_cycle(typo_and_moved, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    after = {rule["id"]: rule for rule in rules_store.load_rules(rules)}
+    assert after["price_mx-keys-s"] == keyboard  # kept: neither resolved nor written over, and still paused
+    assert after["price_m705"]["target_price"] == 38.0  # the other alert was synced in the same run
+    assert (second.held, second.alert_counts, second.failed) == (["mx-keys-s"], {"created": 0, "updated": 1, "unchanged": 0, "resolved": 0}, True)
 
 
 def test_a_product_whose_row_was_lost_keeps_its_alert_while_the_others_are_read(root: Path, rules: Path) -> None:
     """The snapshot is gone and the state file still dates the day's readings: a product on a daily platform has nothing due, so no row
-    this run, and the sync took it for a product that left the list and resolved its alert. The next day's reading gives it its row back."""
+    this run, and the sync took it for a product that left the list and resolved its alert. Its rule is left alone instead (T-386 (5)),
+    and the other alerts are synced: that of the keyboard now stands on the deal that was read, Amazon's row being gone with the
+    snapshot. The next day's readings give every product its rows, and the alerts are synced from them."""
     data = root / "data" / "price_watch"
     etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
-    before = rules.read_bytes()
+    before = {rule["id"]: rule for rule in rules_store.load_rules(rules)}
     (data / "price_watch_latest.json").unlink()
 
     second = etl.run_cycle(products(), now=LATER, fetcher=Fetcher(), data_dir=data, rules_file=rules)
 
-    assert rules.read_bytes() == before  # the alert of the mouse is still there, and that of the keyboard as it was
+    after = {rule["id"]: rule for rule in rules_store.load_rules(rules)}
+    assert after["price_m705"] == before["price_m705"]  # the mouse has no row: its rule is left alone, not resolved as that of a product that left
+    assert (after["price_mx-keys-s"]["platform"], after["price_mx-keys-s"]["price"]) == ("chollometro", 79.99)  # the keyboard's alert stands on the deal that was read, 79,99 € under its target
     assert (second.asked, second.answered, second.written, second.failed) == (1, 1, True, True)  # Chollometro alone is due; the snapshot is written again
     assert [row["platform"] for row in second.rows] == ["chollometro"]
-    assert second.held == ["m705"]  # the mouse has no row; the keyboard keeps its alert on the deal that was read, 79,99 € under its target
+    assert (second.held, second.alert_counts) == (["m705"], {"created": 0, "updated": 1, "unchanged": 0, "resolved": 0})
 
     third = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
 
     assert (third.held, third.failed) == ([], False)  # everything was read: the alerts are synced again
-    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]
+    assert {rule["id"]: (rule["platform"], rule["price"]) for rule in rules_store.load_rules(rules)} == {"price_m705": ("shopmania", 35.0), "price_mx-keys-s": ("amazon", 29.99)}
 
 
 def test_a_platform_added_to_a_product_under_target_whose_first_reading_is_refused_holds_nothing(root: Path, rules: Path) -> None:
@@ -848,16 +873,16 @@ def test_main_fails_the_run_on_an_unknown_platform_and_names_what_it_did_not_syn
 
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
         "Logitech MX Keys S: the platform 'amzon' is unknown (known: chollometro, amazon, shopmania); its reading is not made and the run fails",
-        "Price watch ETL: the alerts were not synced: 1 product of the list has an alert and a platform without a reading this run (mx-keys-s: amzon is unknown); the store stays as it was",
-        "Price watch ETL: 1 platform of the list is unknown (mx-keys-s/amzon); the alerts of 1 product were not synced (mx-keys-s); the snapshot keeps the rows of the others",
+        "Price watch ETL: the alert of 1 product of the list was not synced: it has a platform without a reading this run (mx-keys-s: amzon is unknown); it is kept as it was until a run reads every platform of the product",
+        "Price watch ETL: 1 platform of the list is unknown (mx-keys-s/amzon); the alert of 1 product was kept, not synced (mx-keys-s); the snapshot keeps the rows of the others",
     ]
 
 
 # --- A failed alert sync fails the run ---
 
 
-def broken_sync(rows: list[dict], rules_file: Path | None = None) -> dict[str, int]:
-    raise OSError("no space left on the device")
+def broken_sync(rows: list[dict], rules_file: Path | None = None, retain: tuple[str, ...] = ()) -> dict[str, int]:
+    raise rules_store.RulesStoreWriteError("The alert-rule store could not be written (OSError)")  # what the store raises; its message is not for the log
 
 
 def test_a_failed_alert_sync_fails_the_run_though_the_prices_were_read(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -868,7 +893,7 @@ def test_a_failed_alert_sync_fails_the_run_though_the_prices_were_read(root: Pat
     with caplog.at_level(logging.ERROR):
         result = etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
 
-    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (OSError: no space left on the device)"]
+    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (RulesStoreWriteError)"]  # the type alone
     assert (result.answered, result.written, result.failed, result.alert_counts) == (1, True, True, {})
     assert result.alerts_failed is True and len(snapshot(root)["rows"]) == 1
 
@@ -881,29 +906,67 @@ def test_main_exits_one_when_the_alerts_could_not_be_synced(root: Path, monkeypa
     with caplog.at_level(logging.ERROR):
         assert etl.main() == 1
 
-    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][-1] == "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written"
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][-1] == "Price watch ETL: the alerts were not synced; they are tried again on the next run; the prices were read and written"
     assert len(snapshot(root)["rows"]) == 1
 
 
-def test_an_alert_store_that_takes_nothing_fails_the_run(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The store cannot be read or written (here: a directory sits where the file should be). ``rules_store`` logs and swallows both, and
-    the sync reports ``created`` for a rule that never reached the disk: until T-381 the run exited 0 with the counts at INFO, and the
-    user's alert was nowhere. The store is read back after the sync: a rule it lacks fails the run."""
+def test_a_run_with_nothing_due_syncs_the_alerts_a_failed_sync_left_behind(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-386 (5): the sync ran only when something had been read, so a sync that failed waited for the next reading — a day, on a
+    daily platform — while nothing else was due. The alerts are synced on every run now, from the rows the snapshot carries."""
+    data = root / "data" / "price_watch"
+    real_sync = rules_store.sync_price_rules
+    monkeypatch.setattr(etl.rules_store, "sync_price_rules", broken_sync)
+    first = etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert (first.written, first.failed, first.alerts_failed) == (True, True, True)
+    monkeypatch.setattr(etl.rules_store, "sync_price_rules", real_sync)  # the store answers again
+
+    second = etl.run_cycle(products([LIST[1]]), now=LATER, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert (second.asked, second.answered, second.written, second.failed) == (0, 0, False, False)
+    assert second.alert_counts == {"created": 1, "updated": 0, "unchanged": 0, "resolved": 0}
+    assert [r["id"] for r in rules_store.load_rules(rules)] == ["price_m705"]  # the alert that was not synced is there now
+
+
+def test_a_corrupt_alert_store_fails_the_run_and_is_left_as_it_is(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-386: the store is not JSON. ``rules_store`` used to log it, answer an empty store, and let the sync write its rules over the file: every
+    rule of the user was lost and the run exited 0. Nothing is written over a store that cannot be read, and the run fails."""
+    rules.parent.mkdir(parents=True)
+    rules.write_text("{not json", encoding="utf-8")
+    write_list(root, [LIST[1]])
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert rules.read_text(encoding="utf-8") == "{not json" and [path.name for path in rules.parent.iterdir()] == ["rules.json"]
+    assert len(snapshot(root)["rows"]) == 1  # what was read is written
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        "Price watch ETL: the alerts were not synced (RulesStoreCorrupt)",
+        "Price watch ETL: the alerts were not synced; they are tried again on the next run; the prices were read and written",
+    ]
+    assert not any("{not json" in r.getMessage() or str(root) in r.getMessage() for r in caplog.records)  # the type alone: neither the text of the store nor a path
+
+
+def test_an_alert_store_that_cannot_be_read_fails_the_run(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The store cannot be read (here: a folder sits where the file should be). Until T-381 the run exited 0 with the counts at INFO, and
+    the user's alert was nowhere; until T-386 the store was read back after the sync to know it. The store says it itself now."""
     rules.mkdir(parents=True)
     write_list(root, [LIST[1]])
     monkeypatch.setattr(etl, "fetch", Fetcher())
     with caplog.at_level(logging.ERROR):
         assert etl.main() == 1
 
-    assert [r.getMessage() for r in caplog.records if r.name == "PriceWatch_ETL"] == [
-        f"Price watch ETL: the alerts were not synced: the store did not take 1 rule ({rules_store.price_rule_id('m705')})",
-        "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written",
+    assert [r.getMessage() for r in caplog.records if r.name == "PriceWatch_ETL" and r.levelno == logging.ERROR] == [
+        "Price watch ETL: the alerts were not synced (RulesStoreUnreadable)",
+        "Price watch ETL: the alerts were not synced; they are tried again on the next run; the prices were read and written",
     ]
+    assert rules.is_dir() and [path.name for path in rules.parent.iterdir()] == ["rules.json"]  # nothing was written next to it either
     assert len(snapshot(root)["rows"]) == 1
 
 
 def test_a_rule_the_store_kept_as_built_is_not_reported(root: Path, rules: Path) -> None:
-    """The read-back after the sync knows a rule the user paused and a rule the sync left unchanged: both are in the store as built."""
+    """A rule the user paused and a rule the sync left unchanged are both in the store as the rows built them: the second run reports nothing
+    and writes nothing."""
     etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
     assert rules_store.pause_rule(rules_store.price_rule_id("mx-keys-s"), rules_file=rules) is True
     before = rules.read_bytes()
@@ -914,17 +977,67 @@ def test_a_rule_the_store_kept_as_built_is_not_reported(root: Path, rules: Path)
     assert rules.read_bytes() == before and second.alert_counts["unchanged"] == 2
 
 
-def test_a_rule_the_store_keeps_at_its_old_target_is_reported(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The user raised the target and the store could not be written: it still holds the rule built with the old one, while the sync
-    reported ``updated``. The read-back tells the two apart."""
+def test_a_store_that_cannot_be_written_fails_the_run_and_keeps_its_rules(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The user raised the target and the store cannot be written (a folder sits where its temporary file goes). Until T-381 the run exited 0
+    and the sync reported ``updated`` for a rule that never reached the disk; until T-386 (1) the store was read back after the sync to know
+    it. The store raises now: the run fails, and the rules it had stay byte for byte."""
     data = root / "data" / "price_watch"
     etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
     before = rules.read_bytes()
-    monkeypatch.setattr(etl.rules_store, "save_rules", lambda *args, **kwargs: False)  # the write fails, as silently as the real one does
+    (rules.parent / f"{rules.name}.tmp").mkdir()
     raised = products([{**LIST[1], "target_price": 38.0}])
 
-    second = etl.run_cycle(raised, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    with caplog.at_level(logging.ERROR):
+        second = etl.run_cycle(raised, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
 
+    assert (second.answered, second.written, second.failed, second.alerts_failed, second.alert_counts) == (1, True, True, True, {})
     assert rules.read_bytes() == before  # the store did not take it
-    assert second.alert_counts["updated"] == 1
-    assert (second.alerts_failed, second.failed) == (True, True)
+    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (RulesStoreWriteError)"]  # the type alone: no message, no path
+
+
+# --- The previous snapshot cannot be read ---
+
+
+def test_a_previous_snapshot_that_is_not_json_does_not_stop_the_run(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-386 (5): until now the error came out of ``previous_rows`` as a traceback, and nothing was read for as long as the file stayed
+    so. The snapshot is a file the run writes again: the run goes on without the rows it held, keeps the alerts it cannot judge, logs
+    the type of the error and exits 1."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]  # the keyboard's alert is Amazon's; without that row nothing of it is under the target
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = {rule["id"]: rule for rule in rules_store.load_rules(rules)}
+    (data / "price_watch_latest.json").write_text('{"rows": [', encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR):
+        second = etl.run_cycle(products(entries), now=LATER, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert (second.asked, second.answered, second.written, second.failed) == (1, 1, True, True)  # Chollometro alone is due, and it is read
+    assert second.previous_unreadable is True and second.alert_counts == {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        "Price watch ETL: the previous snapshot cannot be read (JSONDecodeError); the run goes on without the rows it held",
+        "Price watch ETL: the alerts of 2 products of the list were not synced: they have a platform without a reading this run (mx-keys-s: amazon without a reading this run; m705: shopmania without a reading this run); they are kept as they were until a run reads every platform of each",
+    ]
+    assert "; ".join(etl._failure_parts(second)) == "the previous snapshot could not be read; the alerts of 2 products were kept, not synced (mx-keys-s, m705); the new snapshot holds only the rows read this run"
+    assert {rule["id"]: rule for rule in rules_store.load_rules(rules)} == before  # neither alert resolved nor changed
+    assert [row["platform"] for row in second.rows] == ["chollometro"] and snapshot(root)["rows"] == second.rows  # a snapshot that can be read again
+    assert not any(str(root) in r.getMessage() for r in caplog.records)  # the type of the error, and no path
+
+
+def test_a_corrupt_previous_snapshot_and_nothing_due_leave_the_file_and_the_alerts_as_they_are(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Nothing is due on the mouse's daily platform, so the corrupt snapshot is not written again: it stays as it is, the alert of the
+    mouse is kept, and the run exits 1 until a reading comes. The line the orchestrator keeps names the snapshot and the alert."""
+    data = root / "data" / "price_watch"
+    write_list(root, [LIST[1]])
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+    assert etl.main() == 0  # the mouse is read and its alert made
+    before = rules.read_bytes()
+    (data / "price_watch_latest.json").write_text("{not json", encoding="utf-8")
+    caplog.clear()
+
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert (data / "price_watch_latest.json").read_text(encoding="utf-8") == "{not json" and rules.read_bytes() == before
+    summary = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][-1]
+    assert summary.startswith("Price watch ETL: the previous snapshot could not be read")
+    assert "the alert of 1 product was kept, not synced (m705)" in summary or "the prices were read and written" in summary  # nothing due, or due because the UTC day changed between the two runs

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from src.etl.analytics.trends_etl import tokenize_title
+from src.etl.run_summary import build_run_summary, note_failed_run, previous_run_summary, the_error_itself, write_run_summaries
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
@@ -39,7 +40,6 @@ from src.utils.logging import get_logger
 logger = get_logger("WeeklyDigestETL")
 
 ETL_NAME = "weekly_digest"
-SUMMARY_SUBDIR = "output"  # under the digest's folder: where the Metrics tab reads the run summaries of every ETL
 LOOKBACK_DAYS = 7
 MAX_TERMS = 10
 MAX_RADAR_ITEMS = 10
@@ -257,15 +257,6 @@ def _digest_items(digest: dict[str, Any]) -> int:
     return len(digest["top_terms"]) + len(digest["radar_best"]) + len(movers["gainers"]) + len(movers["losers"])
 
 
-def _previous_summary(folder: Path) -> dict[str, Any]:
-    """The summary of the run before this one under ``folder``, or ``{}`` when there is none or it cannot be read."""
-    try:
-        previous = json.loads((folder / "run_summary_latest.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return previous if isinstance(previous, dict) else {}
-
-
 def _run_summary(out: Path, started: datetime, items: int, digest_summary: dict[str, Any]) -> dict[str, Any]:
     """The run summary in the shape ``BaseETL.run()`` writes, around the digest's own figures (``digest_summary``).
 
@@ -274,7 +265,7 @@ def _run_summary(out: Path, started: datetime, items: int, digest_summary: dict[
     as in every summary under ``output/``: the orchestrator compares them with its own clock.
     """
     ended = utc_now()
-    previous = _previous_summary(out / SUMMARY_SUBDIR)
+    previous = previous_run_summary(out)
     status: str
     streak: int
     last_records_at: str | None
@@ -284,33 +275,20 @@ def _run_summary(out: Path, started: datetime, items: int, digest_summary: dict[
         before = previous.get("empty_streak")
         status, streak, last_records_at = "empty", (before if isinstance(before, int) else 0) + 1, previous.get("last_records_at")
     return {
-        "etl_name": ETL_NAME,
-        "start_time": started.isoformat(),
-        "end_time": ended.isoformat(),
-        "duration_seconds": (ended - started).total_seconds(),
-        "records_extracted": items,
-        "records_transformed": items,
-        "records_loaded": items,
-        "records_failed": 0,
-        "error_count": 0,
-        "errors_detail": [],
-        "checkpoint_status": None,
-        "success": status == "ok",
-        "status": status,
-        "empty_streak": streak,
-        "last_records_at": last_records_at,
+        **build_run_summary(
+            etl_name=ETL_NAME,
+            started=started,
+            ended=ended,
+            status=status,
+            records=items,
+            records_failed=0,
+            errors=[],
+            last_records_at=last_records_at,
+            empty_streak=streak,
+        ),
         "output_dir": str(out),
         **digest_summary,
     }
-
-
-def _write_run_summaries(out: Path, run_summary: dict[str, Any]) -> None:
-    """Write the run summary where the Metrics tab reads it: a dated file and its ``run_summary_latest.json`` twin, the same bytes."""
-    folder = out / SUMMARY_SUBDIR
-    folder.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(run_summary, ensure_ascii=False, indent=2)
-    for path in (folder / f"run_summary_{utc_now().strftime('%Y%m%d_%H%M%S')}.json", folder / "run_summary_latest.json"):
-        path.write_text(text, encoding="utf-8")
 
 
 def _note_failed_run(started: datetime, exc: Exception) -> None:
@@ -320,29 +298,23 @@ def _note_failed_run(started: datetime, exc: Exception) -> None:
     """
     ended = utc_now()
     out = Path(get_project_root()) / "data" / "insights"
-    previous = _previous_summary(out / SUMMARY_SUBDIR)
-    run_summary = {
-        "etl_name": ETL_NAME,
-        "start_time": started.isoformat(),
-        "end_time": ended.isoformat(),
-        "duration_seconds": (ended - started).total_seconds(),
-        "records_extracted": 0,
-        "records_transformed": 0,
-        "records_loaded": 0,
-        "records_failed": 0,
-        "error_count": 1,
-        "errors_detail": [{"timestamp": ended.isoformat(), "message": str(exc), "type": type(exc).__name__}],
-        "checkpoint_status": None,
-        "success": False,
-        "status": "failed",
-        "empty_streak": 0,
-        "last_records_at": previous.get("last_records_at"),
-        "output_dir": str(out),
-    }
-    try:
-        _write_run_summaries(out, run_summary)
-    except OSError as failure:
-        logger.error(f"Could not write the run summary of the failed run: {failure}")
+    note_failed_run(
+        logger,
+        out,
+        {
+            **build_run_summary(
+                etl_name=ETL_NAME,
+                started=started,
+                ended=ended,
+                status="failed",
+                records=0,
+                records_failed=0,
+                errors=[the_error_itself(exc, ended)],
+                last_records_at=previous_run_summary(out).get("last_records_at"),
+            ),
+            "output_dir": str(out),
+        },
+    )
 
 
 def save_digest(digest: dict[str, Any], output_dir: Path | None = None, start_time: datetime | None = None) -> list[Path]:
@@ -382,7 +354,7 @@ def save_digest(digest: dict[str, Any], output_dir: Path | None = None, start_ti
     summary_path = out / "run_summary_latest.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     paths.append(summary_path)
-    _write_run_summaries(out, _run_summary(out, started, _digest_items(digest), summary))
+    write_run_summaries(out, _run_summary(out, started, _digest_items(digest), summary))
     return paths
 
 

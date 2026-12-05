@@ -25,25 +25,43 @@ dependency-free API against that shared file:
   it is resumed or resolves.
 * :func:`set_rule_active` — deactivate or reactivate a rule made by hand.
 
-Rules managed by the freshness sync are namespaced with
-``FRESHNESS_RULE_PREFIX``, stack-CVE rules with ``STACK_CVE_RULE_PREFIX`` and
-price-watch rules with ``PRICE_RULE_PREFIX``, so manually-created user rules
-are never touched.
+A sync makes its rules under ids of its own (``FRESHNESS_RULE_PREFIX``,
+``STACK_CVE_RULE_PREFIX``, ``STACK_EOL_RULE_PREFIX``, ``PRICE_RULE_PREFIX``)
+and marks them ``auto_managed``. It upserts a rule only when its id is free or
+the rule holding it is one it made, and it retires only those: a rule made by
+hand is never written over nor deleted, not even under the id of a rule the
+sync wanted (it then counts as ``unchanged``).
+
+The store fails loudly (T-386). A store that does not exist is a first run: an
+empty list. One that cannot be read, or that does not hold a list of rules,
+raises a :class:`RulesStoreError`: nothing is logged in its place, and nothing
+is written over it either, since every producer reads the store first. It is
+written whole or not at all, and a write that fails raises too: nothing counts
+as created or resolved before it is on the disk.
+
+Every change is one transaction under a lock next to the store
+(:mod:`src.alerts.file_lock`): the producers work at once (the workers of an
+ETL cycle, the dashboard), so each of them reads the store again once it holds
+the lock and changes what is there at that moment. A sync is one transaction:
+its rules are put in step and the ones it no longer justifies are resolved in
+a single write. A change that has nothing to write takes no lock and creates
+nothing.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import time
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
-from src.utils.file_system import get_project_root
-from src.utils.logging import get_logger
-
-logger = get_logger("AlertRulesStore")
+from src.alerts.file_lock import LockBusy, file_lock
+from src.exceptions.base import WatchtowerError
+from src.utils.file_system import get_project_root, write_json_whole
 
 # Stable id prefix for watcher-managed freshness rules (never collide with user rules).
 FRESHNESS_RULE_PREFIX = "data_freshness_"
@@ -67,9 +85,42 @@ EOL_ALERT_DAYS = 90
 # Freshness status -> alert severity (warn-level "stale" -> medium, "critical" -> high).
 SEVERITY_BY_FRESHNESS: dict[str, str] = {"stale": "medium", "critical": "high"}
 
+# The lock of the store (T-386.4): how long a producer waits for another one, how often it looks, and after how
+# many seconds a lock is taken for the remains of a process that died holding it. A producer holds it for the
+# time of one read and one write.
+LOCK_TIMEOUT_SECONDS = 10.0
+LOCK_POLL_SECONDS = 0.05
+LOCK_STALE_SECONDS = 120.0
+
 # Fields whose change turns an upsert into an update (bookkeeping fields excluded
 # so repeated checks with unchanged freshness leave the rule byte-identical).
 _PAYLOAD_FIELDS = ("name", "description", "severity", "status", "source_key", "age_hours")
+
+T = TypeVar("T")
+
+
+class RulesStoreError(WatchtowerError):
+    """The alert-rule store could not be read as the list of rules it holds, or could not be written.
+
+    Nothing of the store was changed. The message says what failed and the type of what caused it, never a path:
+    the callers write the type alone.
+    """
+
+
+class RulesStoreUnreadable(RulesStoreError):
+    """The store exists and its text cannot be read."""
+
+
+class RulesStoreCorrupt(RulesStoreError):
+    """The store does not hold a list of rules: it is not JSON, or it is another kind of document."""
+
+
+class RulesStoreWriteError(RulesStoreError):
+    """The store could not be written, or its lock could not be made. The file it had stays as it was."""
+
+
+class RulesStoreLocked(RulesStoreError):
+    """Another producer held the lock of the store for the whole wait. Nothing of the store was changed."""
 
 
 def default_rules_file() -> Path:
@@ -84,40 +135,55 @@ def load_rules(rules_file: Path | None = None) -> list[dict[str, Any]]:
         rules_file: Explicit store path; defaults to ``data/alerts/rules.json``.
 
     Returns:
-        The list of rule dicts (empty when the store is missing, unreadable, or
-        holds a non-list payload — a lone dict is wrapped).
+        The list of rule dicts. A store that does not exist is a first run: an empty list, and nothing is created.
+        A store holding one lone rule object is read as a list of one.
+
+    Raises:
+        RulesStoreUnreadable: The store exists and its text cannot be read.
+        RulesStoreCorrupt: The store is not JSON, or does not hold a list of rules. Nothing is written over it:
+            every producer reads the store before changing it, so they all stop here.
     """
     path = rules_file or default_rules_file()
-    if not path.exists():
-        return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as e:
-        logger.error(f"Cannot read alert rules from {path}: {e}")
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
-    if isinstance(data, dict):
-        data = [data]
-    return data if isinstance(data, list) else []
+    except UnicodeDecodeError as exc:
+        raise RulesStoreCorrupt(f"The alert-rule store does not hold a list of rules ({type(exc).__name__})") from exc
+    except OSError as exc:
+        raise RulesStoreUnreadable(f"The alert-rule store cannot be read ({type(exc).__name__})") from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:  # json.JSONDecodeError
+        raise RulesStoreCorrupt(f"The alert-rule store does not hold a list of rules ({type(exc).__name__})") from exc
+    if isinstance(data, dict) and "id" in data:
+        return [data]
+    if not isinstance(data, list) or not all(isinstance(rule, dict) for rule in data):
+        raise RulesStoreCorrupt("The alert-rule store does not hold a list of rules")
+    return data
 
 
-def save_rules(rules: list[dict[str, Any]], rules_file: Path | None = None) -> bool:
-    """Persist the full rule list back to the shared store.
+def save_rules(rules: list[dict[str, Any]], rules_file: Path | None = None) -> None:
+    """Persist the full rule list back to the shared store, whole or not at all.
+
+    The text goes to a temporary file next to the store and replaces it in one step
+    (:func:`src.utils.file_system.write_json_whole`), so a write that fails leaves the
+    previous store where it was.
 
     Args:
         rules: Complete list of rule dicts to write.
         rules_file: Explicit store path; defaults to ``data/alerts/rules.json``.
 
-    Returns:
-        ``True`` on success, ``False`` if the write failed.
+    Raises:
+        RulesStoreWriteError: The store could not be written, or ``rules`` hold a value JSON
+            cannot encode. The store keeps what it had.
     """
     path = rules_file or default_rules_file()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(rules, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
-        return True
-    except OSError as e:
-        logger.error(f"Cannot write alert rules to {path}: {e}")
-        return False
+        path.parent.mkdir(parents=True, exist_ok=True)  # the folder comes with the first rule (T-255): write_json_whole makes none
+        write_json_whole(path, rules)
+    except (OSError, TypeError, ValueError) as exc:
+        raise RulesStoreWriteError(f"The alert-rule store could not be written ({type(exc).__name__})") from exc
 
 
 def freshness_rule_id(source_key: str) -> str:
@@ -160,6 +226,67 @@ def build_freshness_rule(record: dict[str, Any], now: float | None = None) -> di
     }
 
 
+def _commit(rules_file: Path | None, plan: Callable[[list[dict[str, Any]]], T]) -> T:
+    """Change the store as one transaction, under its lock, as ``plan`` says; return what ``plan`` answers once it is written.
+
+    ``plan`` is given the rules read, changes them in place and returns its answer (the counts of a sync, ``created``
+    or ``False``...). It is applied first to a copy: when it changes nothing, nothing is written and no lock is taken,
+    so a store with nothing to change ends as it began, with no folder or file (T-255). Otherwise the lock is taken,
+    the store is read again (another producer may have written in between) and ``plan`` is applied to what is there
+    at that moment: two producers at once write in turn, and each one changes what the other left (T-386.4). The
+    answer is that of the second application, the only one that reached the disk. ``plan`` depends on the rules it is
+    given and on nothing it changes.
+
+    Raises:
+        RulesStoreUnreadable: The store exists and its text cannot be read.
+        RulesStoreCorrupt: The store is not a list of rules. Nothing is written over it.
+        RulesStoreLocked: Another producer held the lock for the whole wait. Nothing was changed.
+        RulesStoreWriteError: The store could not be written, or its lock could not be made. The store keeps what it had.
+    """
+    path = rules_file or default_rules_file()
+    before = load_rules(path)
+    rules = copy.deepcopy(before)
+    outcome = plan(rules)
+    if rules == before:
+        return outcome
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)  # the folder comes with the first rule (T-255): the lock is a file in it
+        with file_lock(path, timeout=LOCK_TIMEOUT_SECONDS, poll=LOCK_POLL_SECONDS, stale_after=LOCK_STALE_SECONDS):
+            before = load_rules(path)  # read again under the lock: another producer may have written since the first read
+            rules = copy.deepcopy(before)
+            outcome = plan(rules)
+            if rules != before:  # another producer may have written the very same change
+                save_rules(rules, path)
+    except LockBusy as exc:
+        raise RulesStoreLocked(f"The alert-rule store is taken by another writer ({type(exc).__name__})") from exc
+    except OSError as exc:  # the lock could not be made or removed: its folder, its disk
+        raise RulesStoreWriteError(f"The alert-rule store could not be written ({type(exc).__name__})") from exc
+    return outcome
+
+
+def _place_of(rules: list[dict[str, Any]], rule_id: Any) -> int | None:
+    """The position of the rule whose ``id`` is ``rule_id`` in ``rules``; ``None`` when there is none."""
+    return next((position for position, rule in enumerate(rules) if isinstance(rule, dict) and rule.get("id") == rule_id), None)
+
+
+def _upsert(rules: list[dict[str, Any]], rule: dict[str, Any]) -> str:
+    """Insert or update ``rule`` in ``rules`` by ``id``; return ``created``, ``updated`` or ``unchanged``. See :func:`upsert_rule`."""
+    position = _place_of(rules, rule.get("id"))
+    now_iso = datetime.now(UTC).isoformat()
+    if position is None:
+        rules.append({**rule, "created_at": now_iso, "updated_at": now_iso})
+        return "created"
+
+    existing = rules[position]
+    if all(existing.get(field) == rule.get(field) for field in _PAYLOAD_FIELDS):
+        return "unchanged"
+
+    # The producer refreshes the message, not the user's decision: a paused rule stays paused (T-291).
+    pause = {key: existing[key] for key in ("paused", "paused_at") if existing.get("paused")}
+    rules[position] = {**rule, **pause, "created_at": existing.get("created_at", now_iso), "updated_at": now_iso}
+    return "updated"
+
+
 def upsert_rule(rule: dict[str, Any], rules_file: Path | None = None) -> str:
     """Insert or update a rule by ``id`` — never duplicates.
 
@@ -171,25 +298,12 @@ def upsert_rule(rule: dict[str, Any], rules_file: Path | None = None) -> str:
         One of ``"created"``, ``"updated"`` (payload changed), or
         ``"unchanged"`` (identical payload — file left untouched, keeping the
         operation idempotent across repeated checks).
+
+    Raises:
+        RulesStoreError: The store cannot be read, another producer held its lock for the whole wait, or the rule
+            did not reach the disk.
     """
-    rules = load_rules(rules_file)
-    now_iso = datetime.now(UTC).isoformat()
-    index = next((i for i, r in enumerate(rules) if isinstance(r, dict) and r.get("id") == rule.get("id")), None)
-
-    if index is None:
-        rules.append({**rule, "created_at": now_iso, "updated_at": now_iso})
-        save_rules(rules, rules_file)
-        return "created"
-
-    existing = rules[index]
-    if all(existing.get(field) == rule.get(field) for field in _PAYLOAD_FIELDS):
-        return "unchanged"
-
-    # The producer refreshes the message, not the user's decision: a paused rule stays paused (T-291).
-    pause = {key: existing[key] for key in ("paused", "paused_at") if existing.get("paused")}
-    rules[index] = {**rule, **pause, "created_at": existing.get("created_at", now_iso), "updated_at": now_iso}
-    save_rules(rules, rules_file)
-    return "updated"
+    return _commit(rules_file, lambda rules: _upsert(rules, rule))
 
 
 def resolve_rule(rule_id: str, rules_file: Path | None = None) -> bool:
@@ -201,32 +315,46 @@ def resolve_rule(rule_id: str, rules_file: Path | None = None) -> bool:
 
     Returns:
         ``True`` if the rule was present and removed, ``False`` otherwise.
+
+    Raises:
+        RulesStoreError: The store cannot be read, another producer held its lock for the whole wait, or the
+            removal did not reach the disk.
     """
-    rules = load_rules(rules_file)
-    remaining = [r for r in rules if not (isinstance(r, dict) and r.get("id") == rule_id)]
-    if len(remaining) == len(rules):
-        return False
-    save_rules(remaining, rules_file)
-    return True
+
+    def plan(rules: list[dict[str, Any]]) -> bool:
+        kept = [rule for rule in rules if not (isinstance(rule, dict) and rule.get("id") == rule_id)]
+        removed = len(rules) != len(kept)
+        rules[:] = kept
+        return removed
+
+    return _commit(rules_file, plan)
 
 
-def _change_rule(rule_id: str, changes: dict[str, Any], rules_file: Path | None = None) -> bool:
-    """Write ``changes`` and a fresh ``updated_at`` into the rule ``rule_id``; ``None`` removes a field.
+def _change_rule(rule_id: str, changes_of: Callable[[dict[str, Any]], dict[str, Any]], rules_file: Path | None = None) -> bool:
+    """Write into the rule ``rule_id`` the changes ``changes_of`` asks for, and a fresh ``updated_at``; ``None`` removes a field.
 
     Returns:
-        ``True`` if the rule was found and changed, ``False`` if it is absent, already as asked, or the write failed.
+        ``True`` if the rule was found and changed, ``False`` if it is absent or already as asked. A store that cannot be read
+        or written raises, as :func:`upsert_rule` does.
     """
-    rules = load_rules(rules_file)
-    rule = next((r for r in rules if isinstance(r, dict) and r.get("id") == rule_id), None)
-    if rule is None or all(rule.get(field) == value for field, value in changes.items()):
-        return False
-    for field, value in changes.items():
-        if value is None:
-            rule.pop(field, None)
-        else:
-            rule[field] = value
-    rule["updated_at"] = datetime.now(UTC).isoformat()
-    return save_rules(rules, rules_file)
+
+    def plan(rules: list[dict[str, Any]]) -> bool:
+        position = _place_of(rules, rule_id)
+        if position is None:
+            return False
+        rule = rules[position]
+        changes = changes_of(rule)
+        if all(rule.get(field) == value for field, value in changes.items()):
+            return False
+        for field, value in changes.items():
+            if value is None:
+                rule.pop(field, None)
+            else:
+                rule[field] = value
+        rule["updated_at"] = datetime.now(UTC).isoformat()
+        return True
+
+    return _commit(rules_file, plan)
 
 
 def pause_rule(rule_id: str, paused: bool = True, rules_file: Path | None = None) -> bool:
@@ -246,10 +374,12 @@ def pause_rule(rule_id: str, paused: bool = True, rules_file: Path | None = None
         ``True`` if the rule was found and changed; ``False`` if it is absent or already as asked.
     """
     if not paused:
-        return _change_rule(rule_id, {"paused": None, "paused_at": None}, rules_file)  # the shape of a rule never paused
-    if any(isinstance(r, dict) and r.get("id") == rule_id and r.get("paused") for r in load_rules(rules_file)):
-        return False  # already paused: the date of its pause stays
-    return _change_rule(rule_id, {"paused": True, "paused_at": datetime.now(UTC).isoformat()}, rules_file)
+        return _change_rule(rule_id, lambda rule: {"paused": None, "paused_at": None}, rules_file)  # the shape of a rule never paused
+
+    def pausing(rule: dict[str, Any]) -> dict[str, Any]:
+        return {} if rule.get("paused") else {"paused": True, "paused_at": datetime.now(UTC).isoformat()}  # already paused: the date of its pause stays
+
+    return _change_rule(rule_id, pausing, rules_file)
 
 
 def set_rule_active(rule_id: str, active: bool, rules_file: Path | None = None) -> bool:
@@ -265,7 +395,28 @@ def set_rule_active(rule_id: str, active: bool, rules_file: Path | None = None) 
     Returns:
         ``True`` if the rule was found and changed; ``False`` if it is absent or already as asked.
     """
-    return _change_rule(rule_id, {"active": active}, rules_file)
+    return _change_rule(rule_id, lambda rule: {"active": active}, rules_file)
+
+
+def _made_by_a_sync(rule: dict[str, Any]) -> bool:
+    """Whether a sync made ``rule``: every rule a sync writes carries ``auto_managed``, and a rule made by hand does not."""
+    return rule.get("auto_managed") is True
+
+
+def _upsert_of_a_sync(rules: list[dict[str, Any]], rule: dict[str, Any]) -> str:
+    """A sync's upsert: :func:`_upsert`, unless a rule made by hand holds the id; that one is left as it is and counts as ``unchanged``."""
+    position = _place_of(rules, rule.get("id"))
+    if position is not None and not _made_by_a_sync(rules[position]):
+        return "unchanged"
+    return _upsert(rules, rule)
+
+
+def _retire(rules: list[dict[str, Any]], prefix: str, keep: set[str]) -> int:
+    """Remove in place the rules a sync made under ``prefix`` whose id is not in ``keep``; return how many were there."""
+    kept = [rule for rule in rules if not (isinstance(rule, dict) and _made_by_a_sync(rule) and str(rule.get("id", "")).startswith(prefix) and rule.get("id") not in keep)]
+    removed = len(rules) - len(kept)
+    rules[:] = kept
+    return removed
 
 
 def sync_freshness_rules(summary: dict[str, Any], rules_file: Path | None = None, now: float | None = None) -> dict[str, int]:
@@ -274,7 +425,11 @@ def sync_freshness_rules(summary: dict[str, Any], rules_file: Path | None = None
     For every source in the summary: ``stale``/``critical`` sources get their
     rule upserted (idempotent, keyed by ``data_freshness_{key}``); sources back
     to ``fresh`` get their rule resolved (removed). Rules for sources no longer
-    in the registry are also cleaned up. Manually-created rules are untouched.
+    in the registry are also cleaned up. Only the rules this sync made are
+    written over or retired: a rule made by hand stays as it is, even under
+    the id of a rule the sync wanted (it counts as ``unchanged``).
+    One transaction: the store is written once, under its lock, and the counts
+    are of what is on the disk when it answers.
 
     Args:
         summary: Freshness summary dict (``sources`` list of records).
@@ -283,26 +438,25 @@ def sync_freshness_rules(summary: dict[str, Any], rules_file: Path | None = None
 
     Returns:
         Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``.
+
+    Raises:
+        RulesStoreError: The store cannot be read or written, or another producer held its lock for the whole
+            wait. Nothing counts, and nothing of the store changed by halves.
     """
-    counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
-    managed_ids = {freshness_rule_id(str(r["key"])) for r in summary.get("sources", []) if "key" in r}
+    records = [record for record in summary.get("sources", []) if isinstance(record, dict) and "key" in record]
+    moment = time.time() if now is None else now
+    wanted = [build_freshness_rule(record, now=moment) for record in records if record.get("status") in SEVERITY_BY_FRESHNESS]
+    keep = {str(rule["id"]) for rule in wanted}
 
-    for record in summary.get("sources", []):
-        if "key" not in record:
-            continue
-        rule_id = freshness_rule_id(str(record["key"]))
-        if record.get("status") in SEVERITY_BY_FRESHNESS:
-            counts[upsert_rule(build_freshness_rule(record, now=now), rules_file=rules_file)] += 1
-        elif resolve_rule(rule_id, rules_file=rules_file):
-            counts["resolved"] += 1
+    def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
+        counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+        for rule in wanted:
+            counts[_upsert_of_a_sync(rules, rule)] += 1
+        # Sources back to fresh, and sources removed from the registry (their keys vanish from SOURCE_FILES).
+        counts["resolved"] = _retire(rules, FRESHNESS_RULE_PREFIX, keep)
+        return counts
 
-    # Drop rules for sources removed from the registry (keys vanish from SOURCE_FILES).
-    for rule in load_rules(rules_file):
-        if isinstance(rule, dict) and str(rule.get("id", "")).startswith(FRESHNESS_RULE_PREFIX) and rule.get("id") not in managed_ids:
-            if resolve_rule(str(rule["id"]), rules_file=rules_file):
-                counts["resolved"] += 1
-
-    return counts
+    return _commit(rules_file, plan)
 
 
 def stack_cve_rule_id(repo_key: str, cve: str) -> str:
@@ -356,7 +510,10 @@ def sync_stack_cve_rules(stack_matches: list[dict[str, Any]], rules_file: Path |
     (idempotent, keyed by ``stack_cve_{repo}_{cve}``); matches that dropped
     out of the KEV window get their rule resolved (removed). Manually-created
     and freshness rules are untouched — cleanup only touches the
-    ``stack_cve_`` namespace.
+    ``stack_cve_`` namespace, and in it only the rules this sync made: a rule
+    made by hand stays as it is, even under the id of a rule the sync wanted
+    (it counts as ``unchanged``). One transaction: the store is written once,
+    under its lock, and the counts are of what is on the disk when it answers.
 
     Args:
         stack_matches: Match groups from
@@ -366,10 +523,12 @@ def sync_stack_cve_rules(stack_matches: list[dict[str, Any]], rules_file: Path |
 
     Returns:
         Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``.
-    """
-    counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
-    managed_ids: set[str] = set()
 
+    Raises:
+        RulesStoreError: The store cannot be read or written, or another producer held its lock for the whole
+            wait. Nothing counts, and nothing of the store changed by halves.
+    """
+    wanted: list[dict[str, Any]] = []
     for group in stack_matches:
         repo_key = str(group.get("repo") or "")
         label = str(group.get("service_label") or repo_key)
@@ -380,24 +539,26 @@ def sync_stack_cve_rules(stack_matches: list[dict[str, Any]], rules_file: Path |
             cve = str(cve_entry.get("cve") or "") if isinstance(cve_entry, dict) else ""
             if not cve:
                 continue
-            rule = build_stack_cve_rule(
-                repo_key,
-                label,
-                cve,
-                product=str(cve_entry.get("product") or ""),
-                date_added=str(cve_entry.get("dateAdded") or ""),
-                ransomware=str(cve_entry.get("ransomware") or ""),
+            wanted.append(
+                build_stack_cve_rule(
+                    repo_key,
+                    label,
+                    cve,
+                    product=str(cve_entry.get("product") or ""),
+                    date_added=str(cve_entry.get("dateAdded") or ""),
+                    ransomware=str(cve_entry.get("ransomware") or ""),
+                )
             )
-            managed_ids.add(str(rule["id"]))
-            counts[upsert_rule(rule, rules_file=rules_file)] += 1
+    keep = {str(rule["id"]) for rule in wanted}
 
-    # CVEs aged out of the KEV window (no longer matched) get their rule resolved.
-    for rule in load_rules(rules_file):
-        if isinstance(rule, dict) and str(rule.get("id", "")).startswith(STACK_CVE_RULE_PREFIX) and rule.get("id") not in managed_ids:
-            if resolve_rule(str(rule["id"]), rules_file=rules_file):
-                counts["resolved"] += 1
+    def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
+        counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+        for rule in wanted:
+            counts[_upsert_of_a_sync(rules, rule)] += 1
+        counts["resolved"] = _retire(rules, STACK_CVE_RULE_PREFIX, keep)  # CVEs aged out of the KEV window (no longer matched)
+        return counts
 
-    return counts
+    return _commit(rules_file, plan)
 
 
 def stack_eol_rule_id(product: str) -> str:
@@ -415,7 +576,11 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
     get their rule resolved. Untracked products are never touched, and neither
     is the rule of a tracked product that carries an ``error``: it could not be
     read in that run, so whether it is near its end is unknown, and unknown
-    must not pass for "back in the clear".
+    must not pass for "back in the clear". Only the rules this sync made are
+    written over or retired: a rule made by hand stays as it is, even under
+    the id of a rule the sync wanted (it counts as ``unchanged``).
+    One transaction: the store is written once, under its lock, and the counts
+    are of what is on the disk when it answers.
 
     Args:
         products: Product records from
@@ -428,10 +593,14 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
 
     Returns:
         Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``.
+
+    Raises:
+        RulesStoreError: The store cannot be read or written, or another producer held its lock for the whole
+            wait. Nothing counts, and nothing of the store changed by halves.
     """
-    counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
     today = today or date.today()
-    managed_ids: set[str] = set()
+    wanted: list[dict[str, Any]] = []
+    keep: set[str] = set()
 
     for record in products:
         if not isinstance(record, dict) or not record.get("tracked"):
@@ -442,35 +611,37 @@ def sync_stack_eol_rules(products: list[dict[str, Any]], rules_file: Path | None
             continue
         rule_id = stack_eol_rule_id(product)
         if record.get("error"):
-            # Not read in this run: its rule stays as the last good run left it (it counts as managed, so nothing resolves it below)
-            managed_ids.add(rule_id)
+            # Not read in this run: its rule stays as the last good run left it (it counts as wanted, so nothing resolves it below)
+            keep.add(rule_id)
             continue
         days = record.get("days_to_eol")
         if isinstance(days, (int, float)) and days <= EOL_ALERT_DAYS:
             state = "ya sin soporte" if days <= 0 else f"en {days:g} días"
-            rule = {
-                "id": rule_id,
-                "name": f"Fin de soporte: {label}",
-                "description": f"{label} queda sin soporte {state} ({record.get('nearest_eol') or 'fecha desconocida'})",
-                "severity": "high",
-                "status": "eol-approaching",
-                "source": "stack_eol",
-                "source_key": product,
-                "nearest_eol": record.get("nearest_eol"),
-                "days_to_eol": days,
-                "active": True,
-                "auto_managed": True,
-            }
-            managed_ids.add(rule_id)
-            counts[upsert_rule(rule, rules_file=rules_file)] += 1
+            wanted.append(
+                {
+                    "id": rule_id,
+                    "name": f"Fin de soporte: {label}",
+                    "description": f"{label} queda sin soporte {state} ({record.get('nearest_eol') or 'fecha desconocida'})",
+                    "severity": "high",
+                    "status": "eol-approaching",
+                    "source": "stack_eol",
+                    "source_key": product,
+                    "nearest_eol": record.get("nearest_eol"),
+                    "days_to_eol": days,
+                    "active": True,
+                    "auto_managed": True,
+                }
+            )
+            keep.add(rule_id)
 
-    # Products back inside the support window (or no longer emitting days) resolve.
-    for rule in load_rules(rules_file):
-        if isinstance(rule, dict) and str(rule.get("id", "")).startswith(STACK_EOL_RULE_PREFIX) and rule.get("id") not in managed_ids:
-            if resolve_rule(str(rule["id"]), rules_file=rules_file):
-                counts["resolved"] += 1
+    def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
+        counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+        for rule in wanted:
+            counts[_upsert_of_a_sync(rules, rule)] += 1
+        counts["resolved"] = _retire(rules, STACK_EOL_RULE_PREFIX, keep)  # products back inside the support window, or no longer emitting days
+        return counts
 
-    return counts
+    return _commit(rules_file, plan)
 
 
 def price_rule_id(product_id: str) -> str:
@@ -530,42 +701,49 @@ def build_price_rule(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     }
 
 
-def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None) -> dict[str, int]:
+def sync_price_rules(rows: list[dict[str, Any]], rules_file: Path | None = None, retain: Iterable[str] = ()) -> dict[str, int]:
     """Sync the price watch's snapshot onto the shared alert-rule store.
 
     Every product with a price at or under its target gets its rule upserted
     (idempotent, keyed by ``price_<product id>``); a product back above its
     target, or absent from ``rows`` because it left the user's list, gets its
     rule resolved (removed). Manually-created, freshness and stack rules are
-    untouched — cleanup only touches the ``price_`` namespace.
+    untouched — cleanup only touches the ``price_`` namespace, and in it only
+    the rules this sync made: a rule made by hand stays as it is, even under
+    the id of a rule the sync wanted (it counts as ``unchanged``).
+    A product in ``retain`` is left alone whatever ``rows`` say: its rule is
+    neither written over nor resolved.
+    One transaction: the store is written once, under its lock, and the counts
+    are of what is on the disk when it answers.
 
     Args:
         rows: The snapshot's ``rows`` (``data/price_watch/price_watch_latest.json``).
         rules_file: Alert-rule store to write (defaults to ``data/alerts/rules.json``).
+        retain: Ids of the products whose rule stays as it is. The price watch names there a product with
+            an alert that it could not judge on every platform this run (T-386 (5)): absent from ``rows``,
+            the sync would take it for a product that left the list and resolve its alert.
 
     Returns:
-        Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``.
+        Counts dict: ``created`` / ``updated`` / ``unchanged`` / ``resolved``. A retained rule is in none of them.
+
+    Raises:
+        RulesStoreError: The store cannot be read or written, or another producer held its lock for the whole
+            wait. Nothing counts, and nothing of the store changed by halves.
     """
-    counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
-    managed_ids: set[str] = set()
+    kept_products = {str(product_id) for product_id in retain}
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         if isinstance(row, dict) and row.get("product_id"):
             grouped.setdefault(str(row["product_id"]), []).append(row)
 
-    for product_id, product_rows in grouped.items():
-        rule = build_price_rule(product_rows)
-        if rule is None:
-            if resolve_rule(price_rule_id(product_id), rules_file=rules_file):
-                counts["resolved"] += 1
-            continue
-        managed_ids.add(str(rule["id"]))
-        counts[upsert_rule(rule, rules_file=rules_file)] += 1
+    wanted = [rule for rule in (build_price_rule(product_rows) for product_id, product_rows in grouped.items() if product_id not in kept_products) if rule is not None]
+    keep = {str(rule["id"]) for rule in wanted} | {price_rule_id(product_id) for product_id in kept_products}
 
-    # Products that left the list resolve their rule (their history file stays).
-    for rule in load_rules(rules_file):
-        if isinstance(rule, dict) and str(rule.get("id", "")).startswith(PRICE_RULE_PREFIX) and rule.get("id") not in managed_ids:
-            if resolve_rule(str(rule["id"]), rules_file=rules_file):
-                counts["resolved"] += 1
+    def plan(rules: list[dict[str, Any]]) -> dict[str, int]:
+        counts = {"created": 0, "updated": 0, "unchanged": 0, "resolved": 0}
+        for rule in wanted:
+            counts[_upsert_of_a_sync(rules, rule)] += 1
+        counts["resolved"] = _retire(rules, PRICE_RULE_PREFIX, keep)  # back above the target, or gone from the user's list (the history file stays)
+        return counts
 
-    return counts
+    return _commit(rules_file, plan)

@@ -15,6 +15,10 @@ are left alone. In a partial run a product that could not be read keeps its
 alert rule until a run reads it again (its record carries ``error``): not
 read is not "back in the clear".
 
+The alert rules are half of what the run owes (T-386): they are synced before
+the snapshot is saved, and a store that cannot be read or written fails the
+run as a dead source does, with nothing saved and the previous files kept.
+
 API note (probed live 2026-09-10): the canonical v1 endpoint is
 ``GET https://endoflife.date/api/v1/products/{slug}`` (plural, no extension).
 The ``api/v1/product/{slug}.json`` shape 404s for every slug; the legacy
@@ -53,7 +57,9 @@ from typing import Any
 
 import requests
 
+from src.alerts import rules_store
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.run_summary import build_run_summary, note_failed_run, the_error_itself, write_run_summaries
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
@@ -63,7 +69,6 @@ logger = get_logger("StackEolETL")
 
 OUTPUT_SUBDIR = "data/stack"
 ETL_NAME = "stack_eol"
-SUMMARY_SUBDIR = "output"  # under OUTPUT_SUBDIR: where the Metrics tab reads the run summaries of every ETL
 API_BASE = "https://endoflife.date/api/v1/products"
 MAX_CYCLES_PER_PRODUCT = 2  # the 2 newest cycles carry the support story
 REQUEST_TIMEOUT = 30
@@ -323,36 +328,20 @@ def _run_summary(status: str, started: datetime, records: int, errors: list[dict
     only a run that read nothing fails.
     """
     ended = utc_now()
-    begin = started.replace(tzinfo=None) if started.tzinfo else started
     return {
-        "etl_name": ETL_NAME,
-        "start_time": begin.isoformat(),
-        "end_time": ended.isoformat(),
-        "duration_seconds": (ended - begin).total_seconds(),
-        "records_extracted": records,
-        "records_transformed": records,
-        "records_loaded": records,
-        "records_failed": len(errors),
-        "error_count": len(errors),
-        "errors_detail": errors,
-        "checkpoint_status": None,
-        "success": status == "ok",
-        "status": status,
-        "empty_streak": 0,
-        "last_records_at": ended.isoformat() if records else None,
+        **build_run_summary(
+            etl_name=ETL_NAME,
+            started=started,
+            ended=ended,
+            status=status,
+            records=records,
+            records_failed=len(errors),
+            errors=errors,
+            last_records_at=ended.isoformat() if records else None,
+        ),
         **counts,
         "output_dir": output_dir,
     }
-
-
-def _write_run_summaries(output_dir: str, run_summary: dict[str, Any]) -> None:
-    """Write the run summary where the Metrics tab reads it: a dated file and its ``run_summary_latest.json`` twin, the same bytes."""
-    folder = os.path.join(output_dir, SUMMARY_SUBDIR)
-    ensure_directories([folder])
-    text = json.dumps(run_summary, indent=2, ensure_ascii=False)
-    for name in (f"run_summary_{utc_now().strftime('%Y%m%d_%H%M%S')}.json", "run_summary_latest.json"):
-        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
-            f.write(text)
 
 
 def _note_failed_run(start_time: datetime, stats: dict[str, Any], errors: list[dict[str, Any]], exc: Exception) -> None:
@@ -361,12 +350,9 @@ def _note_failed_run(start_time: datetime, stats: dict[str, Any], errors: list[d
     Best-effort: a summary that cannot be written is logged, and never replaces the error of the run.
     """
     if not errors:
-        errors = [{"timestamp": utc_now().isoformat(), "message": str(exc), "type": type(exc).__name__}]
+        errors = [the_error_itself(exc, utc_now())]
     output_dir = os.path.join(get_project_root(), OUTPUT_SUBDIR)
-    try:
-        _write_run_summaries(output_dir, _run_summary("failed", start_time, 0, errors, _counts(stats), output_dir))
-    except OSError as failure:
-        logger.error(f"Could not write the run summary of the failed run: {failure}")
+    note_failed_run(logger, output_dir, _run_summary("failed", start_time, 0, errors, _counts(stats), output_dir))
 
 
 def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_time: datetime | None = None) -> bool:
@@ -417,10 +403,26 @@ def save_stack_eol(products: list[dict[str, Any]], stats: dict[str, Any], start_
     }
     with open(os.path.join(output_dir, "run_summary_latest.json"), "w", encoding="utf-8") as f:
         json.dump(run_summary, f, indent=2, ensure_ascii=False)
-    _write_run_summaries(output_dir, _run_summary("ok", started, len(products), errors, _counts(stats), output_dir))
+    write_run_summaries(output_dir, _run_summary("ok", started, len(products), errors, _counts(stats), output_dir))
 
     logger.info(f"Saved {len(products)} product EOL records to {latest_file}")
     return True
+
+
+def _sync_alert_rules(products: list[dict[str, Any]]) -> None:
+    """Mirror the products EOL-ing within the alert horizon into the shared alert store (T-092), before the snapshot is saved.
+
+    The rules are half of what the run owes (T-386): a store that cannot be read or written raises here and the run
+    fails as any other does, with nothing saved. Only the store's own error is caught, to log its type; nothing else
+    is taken from the caller.
+    """
+    try:
+        counts = rules_store.sync_stack_eol_rules(products)
+    except rules_store.RulesStoreError as exc:  # the type alone: it is what the common log keeps of the failure
+        logger.error(f"Mi-stack EOL ETL: the alert rules were not synced ({type(exc).__name__}); the store stays as it was")
+        raise
+    if counts["created"] or counts["updated"] or counts["resolved"]:
+        logger.info(f"Stack EOL alert rules synced: {counts}")
 
 
 def main() -> None:
@@ -430,6 +432,8 @@ def main() -> None:
         RuntimeError: When not one tracked product answers with a cycle. Nothing was saved, the previous files
             are left in place and the alert rules are not synced. A partial run (fewer than half of them) ends
             as it always did.
+        rules_store.RulesStoreError: When the alert-rule store cannot be read or written. Nothing was saved
+            either: the rules are synced before the snapshot.
     """
     logger.info("Starting mi-stack EOL cycles ETL")
     start_time = datetime.now(UTC)
@@ -441,25 +445,15 @@ def main() -> None:
         if not stats["products_ok"]:
             answered = f"{stats['products_ok']}/{stats['products_tracked_expected']}"
             raise RuntimeError(f"Mi-stack EOL ETL read nothing: {answered} tracked products answered with a cycle; nothing was saved and the previous file is kept")
+        _sync_alert_rules(products)  # before the save: a store that fails ends the run with the previous files kept
         if save_stack_eol(products, stats, start_time=start_time):
             logger.info(f"Mi-stack EOL ETL complete: {stats['products_ok']}/{stats['products_tracked_expected']} tracked products answered.")
         else:
             logger.warning("Mi-stack EOL ETL produced no usable data; previous outputs kept.")
-    except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
+    except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + alert sync + save)
         logger.error(f"Mi-stack EOL ETL failed: {exc}")
         _note_failed_run(start_time, stats, errors, exc)
         raise
-
-    # Notifications rules: products EOL-ing within the alert horizon (T-092).
-    # Best-effort — alert wiring must never fail the data pipeline.
-    try:
-        from src.alerts.rules_store import sync_stack_eol_rules
-
-        counts = sync_stack_eol_rules(products)
-        if counts["created"] or counts["updated"] or counts["resolved"]:
-            logger.info(f"Stack EOL alert rules synced: {counts}")
-    except Exception as exc:  # broad by design: alert wiring must never fail the ETL
-        logger.warning(f"Could not sync stack EOL alert rules: {exc}")
 
 
 if __name__ == "__main__":

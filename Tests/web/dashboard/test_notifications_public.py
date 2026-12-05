@@ -220,3 +220,50 @@ class TestThePublicPageChangesNothing:
         assert sorted(_pattern_buttons(network)) == [("delete", "rule-hand-made"), ("pause", "data_freshness_infoq"), ("pause", "price_p-1"), ("toggle", "rule-hand-made")]
         (create,) = [node for node in _nodes(network) if getattr(node, "id", None) == "create-rule-btn"]
         assert getattr(create, "style", None) is None
+
+
+CORRUPT_STORE = "{not json"  # a store cut before its first rule: neither JSON nor a list of rules
+STORE_UNREADABLE = "El almacén de reglas de alerta no se puede leer ahora mismo: no se puede abrir o no contiene una lista de reglas. No se ha cambiado nada. El tipo del error está en el registro del panel."
+
+
+class TestAStoreThatCannotBeRead:
+    """T-386: a store that cannot be read is an error state of the tab under both names: one sentence, never the text of the error."""
+
+    def _corrupt(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        path = tmp_path / "data" / "alerts" / "rules.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(CORRUPT_STORE, encoding="utf-8")
+        monkeypatch.setattr(rules_store, "default_rules_file", lambda: path)
+        return path
+
+    def _untouched(self, path: Path) -> bool:
+        return sorted(entry.name for entry in path.parent.iterdir()) == ["rules.json"] and path.read_text(encoding="utf-8") == CORRUPT_STORE
+
+    @pytest.mark.parametrize("host", [PUBLIC_HOST, NETWORK_HOST])
+    def test_the_page_shows_the_error_state_and_never_the_text_of_the_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+        path = self._corrupt(tmp_path, monkeypatch)
+
+        with dashboard_app.app.server.test_request_context("/", headers={"Host": host}):
+            rendered = str(tab.render_notifications_tab())
+
+        assert STORE_UNREADABLE in rendered
+        assert "JSONDecodeError" not in rendered and "alert-rule store" not in rendered  # the page carries no text of the error, under the public name either
+        assert "Todavía no hay reglas" not in rendered  # a store that cannot be read does not read as «no rules»
+        assert self._untouched(path)
+
+    @pytest.mark.parametrize("host", [PUBLIC_HOST, NETWORK_HOST])
+    def test_the_list_asked_again_shows_the_error_state(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str) -> None:
+        path = self._corrupt(tmp_path, monkeypatch)
+        app = dash.Dash("test-notifications-public-corrupt", external_stylesheets=[dbc.themes.BOOTSTRAP])
+        app.layout = tab.render_notifications_tab()
+        tab.register_notifications_callbacks(app)
+        callback = next(cb for cb in app._callback_list if "rules-list-container.children" in cb["output"])
+        inputs = [{"id": ident, "property": "n_clicks", "value": 1 if ident == "reload-rules-btn" else 0} for ident in ("reload-rules-btn", "create-rule-btn", "rule-modal-save", "rule-modal-cancel")]
+        body = {"output": callback["output"], "outputs": [{"id": ident, "property": "children"} for ident in ("rules-list-container", "rule-save-status")], "inputs": [*inputs, [], []], "changedPropIds": ["reload-rules-btn.n_clicks"], "state": []}
+
+        response = app.server.test_client().post("/_dash-update-component", json=body, headers={"Host": host})
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        answer = json.dumps(json.loads(response.get_data(as_text=True)), ensure_ascii=False)  # as the browser reads it whatever the escaping on the wire
+        assert STORE_UNREADABLE in answer and "JSONDecodeError" not in answer and "alert-rule store" not in answer
+        assert self._untouched(path)
