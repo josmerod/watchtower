@@ -66,9 +66,8 @@ class NVDEtl(BaseETL):
             res = session.get(self.endpoints["cves"], headers=headers, timeout=30)
 
             if res.status_code == 404:
-                self.logger.warning("NVD API returned 404 — service may be temporarily unavailable. Skipping this run.")
-                self.metrics.records_failed += 1
-                return []
+                # A failed request like any other error status: raise_for_status() below raises it, and the run fails
+                self.logger.warning("NVD API returned 404 — service may be temporarily unavailable.")
 
             res.raise_for_status()
 
@@ -111,6 +110,9 @@ class NVDEtl(BaseETL):
         except Exception as e:  # broad by design: proxied session fetch via proxy_manager infra + NVD API
             self.logger.error(f"Extraction failed: {e}")
             self.metrics.records_failed += 1
+            # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
+            # a failed request counted as an empty run (T-214) and only the third cycle in a row failed
+            raise
 
         return extracted_data
 

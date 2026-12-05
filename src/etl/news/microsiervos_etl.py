@@ -53,8 +53,10 @@ class MicrosiervosETL(SimpleETL):
             response.raise_for_status()
             content = response.content
         except Exception as e:  # broad by design: proxied session fetch via BaseETL infra (transport/proxy failures)
+            # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
+            # a failed request counted as an empty run (T-214) and only the third cycle in a row failed
             logger.error(f"Failed to fetch feed: {e}")
-            return []
+            raise
 
         feed = feedparser.parse(content)
 

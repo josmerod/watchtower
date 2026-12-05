@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import (
     MagicMock,
@@ -248,6 +249,10 @@ def test_extract_asks_pubmed_through_the_base_fetch(adhd_etl_instance):
 @patch("time.sleep")
 @patch("requests.Session.get")
 def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instance):
+    """A failed eSearch request raises out of extract(), for the base class to retry the stage and to fail the run.
+
+    It used to return [] there, and the base class counted the run as an empty one (T-214) for two more cycles.
+    """
     mock_response_esearch_error = MagicMock()
     mock_response_esearch_error.status_code = 500
     mock_response_esearch_error.raise_for_status.side_effect = requests.exceptions.HTTPError("API Error")
@@ -264,11 +269,10 @@ def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instan
     mock_get.side_effect = esearch_error_side_effect
 
     # Patch the logger to check if errors are logged
-    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error:
-        extracted_data = adhd_etl_instance.extract()
-        assert extracted_data == []
-        mock_logger_error.assert_called_once()  # Check that an error was logged
-        assert "Error during eSearch request" in mock_logger_error.call_args[0][0]
+    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(requests.exceptions.HTTPError, match="API Error"):
+        adhd_etl_instance.extract()
+    mock_logger_error.assert_called_once()  # Check that an error was logged
+    assert "Error during eSearch request" in mock_logger_error.call_args[0][0]
 
     assert mock_get.call_count == 3  # The base's fetch makes three attempts on an error status before extract() gives up
     assert mock_sleep.call_count == 2  # With a pause before each retry (patched, so nobody waits)
@@ -277,6 +281,7 @@ def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instan
 @patch("time.sleep")
 @patch("requests.Session.get")
 def test_extract_handles_efetch_api_error(mock_get, mock_sleep, adhd_etl_instance):
+    """A failed eFetch request raises out of extract() too: eSearch answered, but nothing was read of the papers."""
     mock_response_efetch_error = MagicMock()
     mock_response_efetch_error.status_code = 500
     mock_response_efetch_error.raise_for_status.side_effect = requests.exceptions.HTTPError("API Error")
@@ -295,11 +300,10 @@ def test_extract_handles_efetch_api_error(mock_get, mock_sleep, adhd_etl_instanc
 
     mock_get.side_effect = efetch_error_side_effect
 
-    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error:
-        extracted_data = adhd_etl_instance.extract()
-        assert extracted_data == []
-        mock_logger_error.assert_called_once()
-        assert "Error during eFetch request" in mock_logger_error.call_args[0][0]
+    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(requests.exceptions.HTTPError, match="API Error"):
+        adhd_etl_instance.extract()
+    mock_logger_error.assert_called_once()
+    assert "Error during eFetch request" in mock_logger_error.call_args[0][0]
 
     assert mock_get.call_count == 4  # The esearch that worked, then three attempts at eFetch
     assert mock_sleep.call_count == 2
@@ -349,23 +353,24 @@ import requests
 @patch("requests.Session.get")
 @patch("xml.etree.ElementTree.fromstring")
 def test_extract_handles_esearch_xml_parse_error(mock_fromstring, mock_get, adhd_etl_instance):
+    """An eSearch body the parser cannot read raises out of extract(): it is not a source without papers."""
     mock_fromstring.side_effect = ET.ParseError("malformed esearch xml")
     mock_esearch_response = MagicMock()
     mock_esearch_response.status_code = 200
     mock_esearch_response.content = b"<malformed_xml>"
     mock_get.return_value = mock_esearch_response
 
-    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error:
-        extracted_data = adhd_etl_instance.extract()
-        assert extracted_data == []
-        mock_logger_error.assert_called_once()
-        assert "Error parsing eSearch XML response" in mock_logger_error.call_args[0][0]
+    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(ET.ParseError):
+        adhd_etl_instance.extract()
+    mock_logger_error.assert_called_once()
+    assert "Error parsing eSearch XML response" in mock_logger_error.call_args[0][0]
 
 
 # Test for parsing errors during eFetch
 @patch("requests.Session.get")
 @patch("xml.etree.ElementTree.fromstring")
 def test_extract_handles_efetch_xml_parse_error(mock_fromstring, mock_get, adhd_etl_instance):
+    """An eFetch body the parser cannot read raises out of extract() too, like the same error on eSearch."""
     # This needs two different behaviors for fromstring: success for esearch, failure for efetch
     # And two different behaviors for the session's get: success for esearch, success for efetch (content-wise)
 
@@ -394,11 +399,10 @@ def test_extract_handles_efetch_xml_parse_error(mock_fromstring, mock_get, adhd_
 
     mock_get.side_effect = [mock_esearch_response, mock_efetch_response]
 
-    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error:
-        extracted_data = adhd_etl_instance.extract()
-        assert extracted_data == []
-        mock_logger_error.assert_called()
-        assert any("Error parsing eFetch XML response" in str(c[0][0]) for c in mock_logger_error.call_args_list)
+    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(ET.ParseError):
+        adhd_etl_instance.extract()
+    mock_logger_error.assert_called()
+    assert any("Error parsing eFetch XML response" in str(c[0][0]) for c in mock_logger_error.call_args_list)
 
 
 # --- Tests for transform method ---
@@ -688,16 +692,154 @@ def test_run_counts_an_empty_extract_as_an_empty_run(m_extract, m_transform, m_l
     m_load.assert_not_called()
 
 
-@patch("time.sleep")
-@patch("requests.Session.get", side_effect=requests.exceptions.ConnectionError("PubMed unreachable"))
-def test_run_counts_a_failed_pubmed_request_as_an_empty_run(mock_get, mock_sleep, adhd_etl_instance):
-    """extract() returns [] on a request error; through the base that is an empty run (T-214), no longer a silent success."""
-    assert adhd_etl_instance.run().is_successful is False
+# A request that failed, or a 200 whose body the parser cannot read: the run fails in this cycle. Until here extract()
+# returned [] on all four, and the base class counted the run as an empty one (T-214) for two more cycles.
 
-    assert mock_get.call_count == 3  # Three attempts inside the base's fetch, then extract() gives up
-    assert mock_sleep.call_count == 2
+ESEARCH_OK = SAMPLE_ESEARCH_XML.encode("utf-8")
+EFETCH_OK = SAMPLE_EFETCH_XML.encode("utf-8")
+MALFORMED = b"<not xml"  # a 200 whose body is not XML: ET.fromstring() raises on it
+ESEARCH_XML_WITHOUT_PMIDS = """<?xml version="1.0" encoding="UTF-8" ?>
+<eSearchResult>
+    <Count>0</Count>
+    <RetMax>0</RetMax>
+    <RetStart>0</RetStart>
+    <QueryKey>1</QueryKey>
+    <WebEnv>NCID_1_000000000_000.000.000.000_9001_0000000000_0000000000_0NoMatch_S_MegaStore_F_1</WebEnv>
+    <IdList/>
+</eSearchResult>
+"""
+EFETCH_XML_WITHOUT_ARTICLES = """<?xml version="1.0" encoding="UTF-8" ?>
+<PubmedArticleSet/>
+"""
+PREVIOUS_JSON = '[{"title": "The paper of yesterday"}]'
+PREVIOUS_CSV = "title,authors\nThe paper of yesterday,Author\n"
+
+
+def _answered(body: bytes) -> MagicMock:
+    """A request that was answered with ``body``."""
+    response = MagicMock()
+    response.status_code = 200
+    response.content = body
+    return response
+
+
+def _parse_error_of(body: bytes) -> str:
+    """What ElementTree says of a body that is not XML: the message the run records."""
+    with pytest.raises(ET.ParseError) as raised:
+        ET.fromstring(body)
+    return str(raised.value)
+
+
+def _never_asked() -> MagicMock:
+    raise AssertionError("eFetch was asked although eSearch failed")
+
+
+def _serve_pubmed(mock_get, answers: dict[str, Callable[[], MagicMock | Exception]]) -> None:
+    """Make the session's get() answer each request as told: a response, or the exception the request raises."""
+
+    def get(url: str, **kwargs) -> MagicMock:
+        answer = answers[url]()
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    mock_get.side_effect = get
+
+
+def _write_the_previous_outputs(etl) -> dict[str, Path]:
+    """The files the run before left, as production holds them; returned to be compared byte for byte afterwards."""
+    previous = {}
+    for kind, name, content in (("json", "latest_papers.json", PREVIOUS_JSON), ("csv", "latest_papers.csv", PREVIOUS_CSV)):
+        folder = Path(etl.output_dir) / kind
+        folder.mkdir(parents=True, exist_ok=True)
+        previous[kind] = folder / name
+        previous[kind].write_bytes(content.encode("utf-8"))
+    return previous
+
+
+def _assert_nothing_was_written(previous: dict[str, Path]) -> None:
+    """The previous files are byte for byte what they were, and the failed run left no dated copy next to them."""
+    for kind, path in previous.items():
+        assert path.read_bytes() == (PREVIOUS_JSON if kind == "json" else PREVIOUS_CSV).encode("utf-8")
+        assert [dated.name for dated in path.parent.glob("papers_2*")] == []
+
+
+def _unreachable() -> requests.exceptions.ConnectionError:
+    return requests.exceptions.ConnectionError("PubMed unreachable")
+
+
+@pytest.mark.parametrize(
+    ("esearch", "efetch", "gets", "pauses", "message"),
+    [
+        (lambda: _unreachable(), _never_asked, 12, 11, "PubMed unreachable"),
+        (lambda: _answered(ESEARCH_OK), lambda: _unreachable(), 16, 11, "PubMed unreachable"),
+        (lambda: _answered(MALFORMED), _never_asked, 4, 3, _parse_error_of(MALFORMED)),
+        (lambda: _answered(ESEARCH_OK), lambda: _answered(MALFORMED), 8, 3, _parse_error_of(MALFORMED)),
+    ],
+    ids=["esearch request", "efetch request", "esearch body", "efetch body"],
+)
+@patch("time.sleep")
+@patch("requests.Session.get")
+def test_run_fails_when_pubmed_cannot_be_read(mock_get, mock_sleep, adhd_etl_instance, esearch, efetch, gets, pauses, message):
+    """A failed request, or a body the parser cannot read: extract() raises, and through the base that is a failed run.
+
+    It used to return [] there, so the run was counted as an empty one (T-214) and only the third cycle in a row failed.
+    """
+    _serve_pubmed(mock_get, {ESEARCH_URL: esearch, EFETCH_URL: efetch})
+    previous = _write_the_previous_outputs(adhd_etl_instance)
+
+    with pytest.raises(ETLError, match="ETL process 'test_adhd_etl' failed"):
+        adhd_etl_instance.run()
+
+    # 4 attempts of extract (1 + max_retries of the class). On a request error each attempt makes the three requests
+    # of the base's fetch; when the error is in the body it makes one; and each eFetch follows an eSearch that worked.
+    assert mock_get.call_count == gets
+    assert mock_sleep.call_count == pauses  # a pause before every retry, patched so nobody waits: two per failed request, and the three of the class
+    _assert_recorded_as_failed(adhd_etl_instance, message)
+    _assert_nothing_was_written(previous)
+
+
+@pytest.mark.parametrize(
+    ("esearch_body", "efetch_body", "requests_made"),
+    [
+        (ESEARCH_XML_WITHOUT_PMIDS.encode("utf-8"), None, 1),  # eSearch answers a history with no PMID: eFetch is not asked
+        (ESEARCH_OK, EFETCH_XML_WITHOUT_ARTICLES.encode("utf-8"), 2),  # eFetch answers a set without an article
+    ],
+    ids=["esearch lists no pmid", "efetch answers no article"],
+)
+@patch("time.sleep")
+@patch("requests.Session.get")
+def test_run_counts_a_pubmed_answer_without_papers_as_an_empty_run(mock_get, mock_sleep, adhd_etl_instance, esearch_body, efetch_body, requests_made):
+    """The requests succeed and the answers are well-formed, but hold no paper: an empty run (T-214), not a failure."""
+    _serve_pubmed(mock_get, {ESEARCH_URL: lambda: _answered(esearch_body), EFETCH_URL: (lambda: _answered(efetch_body)) if efetch_body else _never_asked})
+
+    metrics = adhd_etl_instance.run()  # returns: the first of three empty runs in a row is not a failure (T-214)
+
+    assert metrics.is_successful is False
+    assert mock_get.call_count == requests_made  # answered on the first attempt: nothing to retry
+    mock_sleep.assert_not_called()
     summary = _latest_summary(adhd_etl_instance)
-    assert (summary["status"], summary["empty_streak"], summary["records_extracted"]) == ("empty", 1, 0)
+    assert (summary["status"], summary["empty_streak"], summary["success"], summary["error_count"]) == ("empty", 1, False, 0)
+    assert adhd_etl_instance.circuit_breaker.state.failure_count == 0
+
+
+@patch("time.sleep")
+@patch("requests.Session.get")
+def test_run_saves_the_papers_pubmed_answers_as_before(mock_get, mock_sleep, adhd_etl_instance):
+    _serve_pubmed(mock_get, {ESEARCH_URL: lambda: _answered(ESEARCH_OK), EFETCH_URL: lambda: _answered(EFETCH_OK)})
+
+    metrics = adhd_etl_instance.run()
+
+    assert metrics.is_successful is True
+    assert mock_get.call_count == 2 and mock_sleep.call_count == 0
+    summary = _latest_summary(adhd_etl_instance)
+    assert (summary["status"], summary["records_extracted"], summary["records_transformed"], summary["records_loaded"]) == ("ok", 2, 2, 2)
+    saved = json.loads((Path(adhd_etl_instance.output_dir) / "json" / "latest_papers.json").read_text(encoding="utf-8"))
+    assert [paper["title"] for paper in saved] == ["A Study on ADHD Interventions.", "Exploring Genetic Markers in ADHD."]
+    for kind, name in (("json", "latest_papers.json"), ("csv", "latest_papers.csv")):
+        folder = Path(adhd_etl_instance.output_dir) / kind
+        assert (folder / name).is_file() and len(list(folder.glob("papers_2*"))) == 1  # the latest file and the dated copy of the run
+    assert _runs_row(adhd_etl_instance)["success"] is True
 
 
 @patch.object(ADHDPublicationETL, "load")

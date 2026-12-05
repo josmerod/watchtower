@@ -7,6 +7,7 @@ into a unified format, and loads to JSON for Knowledge Garden consumption.
 import json
 import os
 from datetime import datetime
+from typing import Any
 
 import feedparser
 
@@ -32,6 +33,27 @@ DEFAULT_FEEDS: list[dict[str, str]] = [
         "name": "Meta Engineering",
     },
 ]
+
+
+def _request_failure(feed: Any) -> str | None:
+    """Why the request behind ``feed`` failed, or ``None`` when it was answered, whatever the body held.
+
+    feedparser keeps two kinds of failed request in the feed it returns instead of raising: an HTTP error comes back as
+    the status of the feed, and a connection that could not be made as ``bozo`` with the exception and no status at all.
+    Any other exception of the exchange raises out of ``feedparser.parse()``, into the ``except`` of ``extract()``.
+    A 2xx is a request that was answered. A 3xx is a redirect feedparser followed, and it keeps the status of the first
+    hop whatever the target answered, so there the feed itself says whether one came back.
+    """
+    status = feed.get("status")
+    if isinstance(status, int):
+        if status >= 400:
+            return f"HTTP {status}"
+        if status >= 300 and not (feed.get("version") or feed.entries):
+            return f"HTTP {status} and no feed came back"
+        return None
+    if feed.get("bozo"):
+        return type(feed.bozo_exception).__name__
+    return None
 
 
 class RSSFeedETL(BaseETL):
@@ -63,6 +85,7 @@ class RSSFeedETL(BaseETL):
     def extract(self) -> list[dict]:
         """Fetch and parse all configured RSS/Atom feeds."""
         all_entries: list[dict] = []
+        failed = 0
 
         for feed_cfg in self.feeds:
             feed_url = feed_cfg["url"]
@@ -71,6 +94,13 @@ class RSSFeedETL(BaseETL):
 
             try:
                 parsed = feedparser.parse(feed_url)
+
+                # A failed request is not a feed without entries: logged as an error, and counted
+                failure = _request_failure(parsed)
+                if failure:
+                    self.logger.error(f"  → Error parsing feed '{feed_name}': {failure}")
+                    failed += 1
+                    continue
 
                 if parsed.bozo and not parsed.entries:
                     self.logger.warning(f"Feed '{feed_name}' returned errors: {parsed.bozo_exception}")
@@ -85,6 +115,11 @@ class RSSFeedETL(BaseETL):
 
             except Exception as e:
                 self.logger.error(f"  → Error parsing feed '{feed_name}': {e}")
+                failed += 1
+
+        # Every feed failed: a failed run for BaseETL.run(), not the empty one an empty list would make of it (T-214)
+        if self.feeds and failed == len(self.feeds):
+            raise RuntimeError(f"RSS feeds ETL read nothing: none of the {len(self.feeds)} feeds asked could be read; nothing was saved and the previous file is kept")
 
         self.logger.info(f"Total extracted entries: {len(all_entries)}")
         self.metrics.records_extracted = len(all_entries)

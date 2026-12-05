@@ -64,6 +64,7 @@ class FourChanGeneralsETL(SimpleETL):
         """Retrieve raw thread data from each board's catalog."""
         self.logger.info("Extracting catalog data from 4chan API …")
         extracted: list[dict[str, Any]] = []
+        failed = 0
 
         for board in self.boards:
             url = self.CATALOG_URL.format(board=board)
@@ -73,6 +74,7 @@ class FourChanGeneralsETL(SimpleETL):
                 pages = resp.json()
             except Exception as exc:  # Broad catch -> logged & continue
                 self.logger.error(f"Failed to fetch {url}: {exc}")
+                failed += 1
                 continue
 
             for page in pages:
@@ -80,6 +82,10 @@ class FourChanGeneralsETL(SimpleETL):
                     # Attach board identifier early - useful downstream
                     thread["board"] = board
                     extracted.append(thread)
+
+        # Every catalog failed: a failed run for BaseETL.run(), not the empty one an empty list would make of it (T-214)
+        if self.boards and failed == len(self.boards):
+            raise RuntimeError(f"4chan Generals ETL read nothing: none of the {len(self.boards)} catalogs asked could be read; nothing was saved and the previous file is kept")
 
         return extracted
 
