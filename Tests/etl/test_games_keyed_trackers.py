@@ -97,6 +97,31 @@ def test_without_the_key_the_run_skips_with_one_line_and_writes_nothing(root: Pa
     assert not list((root / "data" / "games").iterdir())
 
 
+def test_without_the_key_and_with_the_file_of_an_earlier_run_the_line_warns_that_the_file_outlived_its_key(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key is gone and ``fanatical_deals.json`` is still there (T-394).
+
+    Nothing rewrites that file and no freshness alert names it, so the run says in one WARNING what the situation is:
+    the file has outlived its key. One line, the exit code 0 all the same (a user who took the key out has no failed
+    run to look at), the file untouched, and no address in the line: the file is named by its name, not by its path.
+    """
+    calls = answer(monkeypatch, fixture("fanatical_products.json"))
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "fanatical:football-manager-2023", "title": "the file of an earlier run"}]')
+
+    with caplog.at_level(logging.INFO):
+        fanatical.main()  # no SystemExit
+
+    assert calls == []  # there is no key to send
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", f"Fanatical deals ETL skipped: FANATICAL_API_KEY is not set, and the file an earlier run wrote with it ({fanatical.OUTPUT_NAME}.json) is still on disk: the file has outlived its key and nothing renews it")
+    ]
+    assert all(record.exc_info is None for record in caplog.records)  # one line: nothing is printed as a traceback
+    line = caplog.records[0].getMessage()
+    assert str(root) not in line and "/" not in line and "\\" not in line and "http" not in line  # no path, no address
+    assert previous.read_bytes() == b'[{"deal_id": "fanatical:football-manager-2023", "title": "the file of an earlier run"}]'  # nothing is deleted in production
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{fanatical.OUTPUT_NAME}.json"]  # and nothing is added next to it
+
+
 # --- With the key ---
 def test_the_run_asks_the_documented_address_once_and_writes_key_shop_deals(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = answer(monkeypatch, fixture("fanatical_products.json"))
@@ -331,6 +356,26 @@ def test_itad_without_the_key_the_run_skips_with_one_line_and_writes_nothing(roo
     assert calls == []
     assert [record.getMessage() for record in caplog.records] == ["IsThereAnyDeal ETL skipped: API_ITAD_KEY is not set"]
     assert not list((root / "data" / "games").iterdir())
+
+
+def test_itad_without_the_key_and_with_the_file_of_an_earlier_run_the_line_warns_that_the_file_outlived_its_key(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As for Fanatical (T-394): the file of a run that had the key stays, and the run without it says so in one WARNING."""
+    calls = answer(monkeypatch, fixture(ITAD_FIXTURE))
+    previous = root / "data" / "games" / f"{itad.OUTPUT_NAME}.json"
+    previous.write_bytes(b'[{"deal_id": "isthereanydeal:x:61", "title": "the file of an earlier run"}]')
+
+    with caplog.at_level(logging.INFO):
+        itad.main()  # no SystemExit
+
+    assert calls == []
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", f"IsThereAnyDeal ETL skipped: API_ITAD_KEY is not set, and the file an earlier run wrote with it ({itad.OUTPUT_NAME}.json) is still on disk: the file has outlived its key and nothing renews it")
+    ]
+    assert all(record.exc_info is None for record in caplog.records)
+    line = caplog.records[0].getMessage()
+    assert str(root) not in line and "/" not in line and "\\" not in line and "http" not in line
+    assert previous.read_bytes() == b'[{"deal_id": "isthereanydeal:x:61", "title": "the file of an earlier run"}]'
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{itad.OUTPUT_NAME}.json"]
 
 
 # --- With the key ---

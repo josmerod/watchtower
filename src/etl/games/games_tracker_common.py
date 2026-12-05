@@ -7,6 +7,8 @@ that is not the one a parser reads ends the run the same way (``SourceError``): 
 and holds no offer is an empty run, which keeps the previous file too.
 
 A key-shop deal has one shape whoever sells it (``key_shop_record``): this shop, Fanatical, IsThereAnyDeal.
+Fanatical and IsThereAnyDeal need a key the user opts into; without it their run skips, and
+``note_run_without_key`` says so in one line.
 """
 
 from __future__ import annotations
@@ -170,6 +172,20 @@ def previous_records(name: str) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         return []
     return [row for row in data if isinstance(row, dict)]
+
+
+def note_run_without_key(what: str, env_key: str, output_name: str) -> None:
+    """Say in one line that a run went without its key: an information, or a warning once a file is there.
+
+    While the source never wrote a file, the line is an information: a user who has not opted in has no failed
+    run to look at. When the file of a run that had the key is still under data/games/, it is a warning: that
+    file has outlived its key, nothing rewrites it, and the line is the only place that says so (T-394). The
+    file is named by its name: no path and no address goes into the log.
+    """
+    if os.path.exists(tracker_paths(output_name)[0]):
+        logger.warning(f"{what} ETL skipped: {env_key} is not set, and the file an earlier run wrote with it ({output_name}.json) is still on disk: the file has outlived its key and nothing renews it")
+    else:
+        logger.info(f"{what} ETL skipped: {env_key} is not set")
 
 
 def stamp_records(records: list[dict[str, Any]], key_field: str, previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
