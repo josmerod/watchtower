@@ -639,6 +639,32 @@ def test_the_json_file_is_written_beside_itself_and_moved_over_it(monkeypatch: p
         assert article["title"] == "One entry"
 
 
+def test_a_reader_holding_the_json_file_makes_the_move_wait_and_try_again(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """The temporary file is moved with ``replace_file`` (T-397). Windows refuses the rename while a reader has the JSON file open, and a
+    reader holds it for milliseconds: the helper tries again. Until the change the module's own ``os.replace`` failed the run at the first
+    refusal, and the file stayed the previous one."""
+    _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]))
+    real_replace = os.replace
+    refusals: list[int] = []
+
+    def refused_once(source: Any, destination: Any) -> None:
+        if not refusals:  # the first move finds a reader with the file open
+            refusals.append(1)
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(etl.os, "replace", refused_once)
+
+    etl.main()
+
+    assert refusals == [1]  # one refusal, and the move went through at the next attempt
+    assert sleeps == [1.0] * len(URLS) + [0.05]  # the pause after each feed, and the pause of the helper before it tries again
+    assert not list((root / "data").rglob("*.tmp"))  # nothing is left beside the files
+    (article,) = json.loads((root / "data" / "kagi_business" / "kagi_business.json").read_text(encoding="utf-8"))
+    assert article["title"] == "One entry"
+
+
 def test_processed_at_is_a_stamp_in_utc(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
     """Until now the local time of the server, without its zone (T-381): an aware stamp says when the article was processed, whatever the clock says."""
     _serve(monkeypatch, _one_entry(URLS[0]))

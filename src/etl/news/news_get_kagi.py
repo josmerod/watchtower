@@ -9,7 +9,7 @@ import requests
 
 # Add the project root to the path to ensure imports work correctly
 from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, parse, refusal
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
@@ -231,13 +231,14 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
         output_dir = os.path.join(project_root, f"data/kagi_{category}")
         ensure_directories([f"data/kagi_{category}"])
 
-        # Save to JSON: written beside the file and moved over it, so that a write that fails cannot leave it half written
+        # Save to JSON: written beside the file and moved over it, so that a write that fails cannot leave it half written. The move is
+        # the one of the family (``replace_file``): it tries again while a reader holds the file open (T-397).
         output_file = os.path.join(output_dir, f"kagi_{category}.json")
         temporary_file = f"{output_file}.tmp"
         try:
             with open(temporary_file, "w", encoding="utf-8") as f:
                 json.dump(articles, f, indent=2, ensure_ascii=False)
-            os.replace(temporary_file, output_file)
+            replace_file(temporary_file, output_file)
             logger.info(f"Saved {len(articles)} Kagi {category} articles to {output_file}")
         except (OSError, TypeError, ValueError) as e:
             if os.path.exists(temporary_file):

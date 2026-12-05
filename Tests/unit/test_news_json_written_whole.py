@@ -114,8 +114,9 @@ def _dumps(tree: ast.AST) -> list[tuple[int, str | None, str]]:
 
 
 def _swaps_in(tree: ast.AST) -> bool:
-    """Whether a temporary file is swapped over another one in ``tree``: ``replace_file(...)``, or the ``os.replace`` of Kagi."""
-    return any(isinstance(node, ast.Call) and (isinstance(node.func, ast.Name) and node.func.id == "replace_file" or _is_call(node, "os", "replace")) for node in ast.walk(tree))
+    """Whether a temporary file is swapped over another one in ``tree`` through ``replace_file(...)``: the one move of the family, which
+    tries again while a reader holds the file (T-397). A module's own ``os.replace`` is not one: it fails the run at the first refusal."""
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "replace_file" for node in ast.walk(tree))
 
 
 def _imports_write_json_whole(tree: ast.AST) -> bool:
@@ -136,7 +137,7 @@ def test_no_module_of_news_writes_json_onto_the_file_it_opens(path: Path):
     """A ``json.dump`` onto a file the module opens itself, or a ``json.dumps`` handed to ``write_text``, is a half file waiting to happen.
 
     The five that already wrote whole keep their own copy (T-392 gathers it): there the dump goes to a temporary file, and the
-    function that dumps is the one that swaps it in.
+    function that dumps is the one that swaps it in, through ``replace_file``.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     allowed = WHOLE_ALREADY.get(path.name, set())
@@ -145,7 +146,7 @@ def test_no_module_of_news_writes_json_onto_the_file_it_opens(path: Path):
         if holder in allowed:
             (function,) = [function for function in ast.walk(tree) if isinstance(function, FUNCTIONS) and function.name == holder]
             if not _swaps_in(function):
-                offenders.append(f"{path.name}:{line}: {holder} dumps in place and swaps nothing (T-391)")
+                offenders.append(f"{path.name}:{line}: {holder} dumps in place and swaps nothing through replace_file (T-391, T-397)")
         else:
             offenders.append(f"{path.name}:{line}: {how}; write_json_whole(path, data) writes whole (T-391)")
 
@@ -161,7 +162,7 @@ def test_an_exception_still_dumps_and_swaps(name: str, functions: set[str]):
     tree = ast.parse((NEWS / name).read_text(encoding="utf-8"))
     assert {holder for _, holder, _ in _dumps(tree)} == functions
     for function in (node for node in ast.walk(tree) if isinstance(node, FUNCTIONS) and node.name in functions):
-        assert _swaps_in(function), f"{name}: {function.name} dumps onto a temporary file and never swaps it in"
+        assert _swaps_in(function), f"{name}: {function.name} dumps onto a temporary file and never swaps it in through replace_file"
 
 
 @pytest.mark.parametrize("name", WRITTEN_WHOLE)
