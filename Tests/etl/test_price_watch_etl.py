@@ -857,7 +857,7 @@ def test_main_fails_the_run_on_an_unknown_platform_and_names_what_it_did_not_syn
 
 
 def broken_sync(rows: list[dict], rules_file: Path | None = None) -> dict[str, int]:
-    raise OSError("no space left on the device")
+    raise rules_store.RulesStoreWriteError("The alert-rule store could not be written (OSError)")  # what the store raises; its message is not for the log
 
 
 def test_a_failed_alert_sync_fails_the_run_though_the_prices_were_read(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -868,7 +868,7 @@ def test_a_failed_alert_sync_fails_the_run_though_the_prices_were_read(root: Pat
     with caplog.at_level(logging.ERROR):
         result = etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
 
-    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (OSError: no space left on the device)"]
+    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (RulesStoreWriteError)"]  # the type alone
     assert (result.answered, result.written, result.failed, result.alert_counts) == (1, True, True, {})
     assert result.alerts_failed is True and len(snapshot(root)["rows"]) == 1
 
@@ -923,7 +923,8 @@ def test_an_alert_store_that_cannot_be_read_fails_the_run(root: Path, rules: Pat
 
 
 def test_a_rule_the_store_kept_as_built_is_not_reported(root: Path, rules: Path) -> None:
-    """The read-back after the sync knows a rule the user paused and a rule the sync left unchanged: both are in the store as built."""
+    """A rule the user paused and a rule the sync left unchanged are both in the store as the rows built them: the second run reports nothing
+    and writes nothing."""
     etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
     assert rules_store.pause_rule(rules_store.price_rule_id("mx-keys-s"), rules_file=rules) is True
     before = rules.read_bytes()
@@ -934,17 +935,19 @@ def test_a_rule_the_store_kept_as_built_is_not_reported(root: Path, rules: Path)
     assert rules.read_bytes() == before and second.alert_counts["unchanged"] == 2
 
 
-def test_a_rule_the_store_keeps_at_its_old_target_is_reported(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The user raised the target and the store could not be written: it still holds the rule built with the old one, while the sync
-    reported ``updated``. The read-back tells the two apart."""
+def test_a_store_that_cannot_be_written_fails_the_run_and_keeps_its_rules(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The user raised the target and the store cannot be written (a folder sits where its temporary file goes). Until T-381 the run exited 0
+    and the sync reported ``updated`` for a rule that never reached the disk; until T-386 (1) the store was read back after the sync to know
+    it. The store raises now: the run fails, and the rules it had stay byte for byte."""
     data = root / "data" / "price_watch"
     etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
     before = rules.read_bytes()
-    monkeypatch.setattr(etl.rules_store, "save_rules", lambda *args, **kwargs: False)  # the write fails, as silently as the real one does
+    (rules.parent / f"{rules.name}.tmp").mkdir()
     raised = products([{**LIST[1], "target_price": 38.0}])
 
-    second = etl.run_cycle(raised, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    with caplog.at_level(logging.ERROR):
+        second = etl.run_cycle(raised, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
 
+    assert (second.answered, second.written, second.failed, second.alerts_failed, second.alert_counts) == (1, True, True, True, {})
     assert rules.read_bytes() == before  # the store did not take it
-    assert second.alert_counts["updated"] == 1
-    assert (second.alerts_failed, second.failed) == (True, True)
+    assert [r.getMessage() for r in caplog.records] == ["Price watch ETL: the alerts were not synced (RulesStoreWriteError)"]  # the type alone: no message, no path

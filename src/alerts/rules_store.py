@@ -33,7 +33,9 @@ are never touched.
 The store fails loudly (T-386). A store that does not exist is a first run: an
 empty list. One that cannot be read, or that does not hold a list of rules,
 raises a :class:`RulesStoreError`: nothing is logged in its place, and nothing
-is written over it either, since every producer reads the store first.
+is written over it either, since every producer reads the store first. It is
+written whole or not at all, and a write that fails raises too: nothing counts
+as created or resolved before it is on the disk.
 """
 
 from __future__ import annotations
@@ -46,10 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from src.exceptions.base import WatchtowerError
-from src.utils.file_system import get_project_root
-from src.utils.logging import get_logger
-
-logger = get_logger("AlertRulesStore")
+from src.utils.file_system import get_project_root, write_json_whole
 
 # Stable id prefix for watcher-managed freshness rules (never collide with user rules).
 FRESHNESS_RULE_PREFIX = "data_freshness_"
@@ -94,6 +93,10 @@ class RulesStoreCorrupt(RulesStoreError):
     """The store does not hold a list of rules: it is not JSON, or it is another kind of document."""
 
 
+class RulesStoreWriteError(RulesStoreError):
+    """The store could not be written. The file it had stays as it was."""
+
+
 def default_rules_file() -> Path:
     """Return the shared rules file path under the project's ``data/`` dir."""
     return Path(get_project_root()) / "data" / "alerts" / "rules.json"
@@ -134,24 +137,27 @@ def load_rules(rules_file: Path | None = None) -> list[dict[str, Any]]:
     return data
 
 
-def save_rules(rules: list[dict[str, Any]], rules_file: Path | None = None) -> bool:
-    """Persist the full rule list back to the shared store.
+def save_rules(rules: list[dict[str, Any]], rules_file: Path | None = None) -> None:
+    """Persist the full rule list back to the shared store, whole or not at all.
+
+    The text goes to a temporary file next to the store and replaces it in one step
+    (:func:`src.utils.file_system.write_json_whole`), so a write that fails leaves the
+    previous store where it was.
 
     Args:
         rules: Complete list of rule dicts to write.
         rules_file: Explicit store path; defaults to ``data/alerts/rules.json``.
 
-    Returns:
-        ``True`` on success, ``False`` if the write failed.
+    Raises:
+        RulesStoreWriteError: The store could not be written, or ``rules`` hold a value JSON
+            cannot encode. The store keeps what it had.
     """
     path = rules_file or default_rules_file()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(rules, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
-        return True
-    except OSError as e:
-        logger.error(f"Cannot write alert rules to {path}: {e}")
-        return False
+        path.parent.mkdir(parents=True, exist_ok=True)  # the folder comes with the first rule (T-255): write_json_whole makes none
+        write_json_whole(path, rules)
+    except (OSError, TypeError, ValueError) as exc:
+        raise RulesStoreWriteError(f"The alert-rule store could not be written ({type(exc).__name__})") from exc
 
 
 def freshness_rule_id(source_key: str) -> str:
@@ -205,6 +211,9 @@ def upsert_rule(rule: dict[str, Any], rules_file: Path | None = None) -> str:
         One of ``"created"``, ``"updated"`` (payload changed), or
         ``"unchanged"`` (identical payload — file left untouched, keeping the
         operation idempotent across repeated checks).
+
+    Raises:
+        RulesStoreError: The store cannot be read, or the rule did not reach the disk.
     """
     rules = load_rules(rules_file)
     now_iso = datetime.now(UTC).isoformat()
@@ -235,6 +244,9 @@ def resolve_rule(rule_id: str, rules_file: Path | None = None) -> bool:
 
     Returns:
         ``True`` if the rule was present and removed, ``False`` otherwise.
+
+    Raises:
+        RulesStoreError: The store cannot be read, or the removal did not reach the disk.
     """
     rules = load_rules(rules_file)
     remaining = [r for r in rules if not (isinstance(r, dict) and r.get("id") == rule_id)]
@@ -248,7 +260,8 @@ def _change_rule(rule_id: str, changes: dict[str, Any], rules_file: Path | None 
     """Write ``changes`` and a fresh ``updated_at`` into the rule ``rule_id``; ``None`` removes a field.
 
     Returns:
-        ``True`` if the rule was found and changed, ``False`` if it is absent, already as asked, or the write failed.
+        ``True`` if the rule was found and changed, ``False`` if it is absent or already as asked. A store that cannot be read
+        or written raises, as :func:`upsert_rule` does.
     """
     rules = load_rules(rules_file)
     rule = next((r for r in rules if isinstance(r, dict) and r.get("id") == rule_id), None)
@@ -260,7 +273,8 @@ def _change_rule(rule_id: str, changes: dict[str, Any], rules_file: Path | None 
         else:
             rule[field] = value
     rule["updated_at"] = datetime.now(UTC).isoformat()
-    return save_rules(rules, rules_file)
+    save_rules(rules, rules_file)
+    return True
 
 
 def pause_rule(rule_id: str, paused: bool = True, rules_file: Path | None = None) -> bool:

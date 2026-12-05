@@ -80,7 +80,8 @@ def alert_rules_under_the_tmp_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 def test_the_alert_rules_of_every_test_are_under_the_tmp_root(alert_rules_under_the_tmp_root: Path, tmp_path: Path):
     """The guard above, checked: the file the store takes by default is under ``tmp_path``, and so is where a write lands."""
     assert rules_store.default_rules_file() == alert_rules_under_the_tmp_root == tmp_path / "data" / "alerts" / "rules.json"
-    assert rules_store.save_rules([{"id": "probe"}]) is True and rules_store.load_rules() == [{"id": "probe"}]
+    rules_store.save_rules([{"id": "probe"}])  # it raises when the write fails; it answers nothing
+    assert rules_store.load_rules() == [{"id": "probe"}]
     assert [path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_file()] == ["data/alerts/rules.json"]
 
 

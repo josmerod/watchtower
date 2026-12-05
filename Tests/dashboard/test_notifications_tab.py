@@ -762,13 +762,13 @@ class TestSpanishCopy:
 
     def test_message_when_the_store_refuses_the_write(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         def refuse(*args: Any, **kwargs: Any) -> None:
-            raise OSError("no space left")
+            raise rules_store.RulesStoreWriteError("The alert-rule store could not be written (OSError)")  # what the store raises
 
         monkeypatch.setattr(rules_store, "upsert_rule", refuse)
 
         status = self._save()
 
-        assert list(_json_texts(status)) == ["Error al guardar la regla"]
+        assert list(_json_texts(status)) == ["Error al guardar la regla"]  # a sentence; the message of the error stays in the log
 
     def test_message_when_saving_raises(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         class Broken:

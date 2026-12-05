@@ -7,7 +7,7 @@ is never touched.
 import json
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -29,6 +29,7 @@ from src.alerts.rules_store import (
     upsert_rule,
 )
 from src.exceptions.base import WatchtowerError
+from src.utils.file_system import write_json_whole
 
 NOW = 1_800_000_000.0
 
@@ -168,6 +169,66 @@ class TestTheStoreFailsLoudly:
             load_rules(other)
         assert type(refused.value) is rules_store.RulesStoreUnreadable and isinstance(refused.value.__cause__, OSError)
         assert str(tmp_path) not in str(failed.value) + str(refused.value)
+
+
+THE_RULE_OF_THE_KEYBOARD = {"id": "price_mx-keys-s", "name": "Precio antiguo", "active": True}  # every change of CHANGES has something to write over it
+
+
+def _a_store_whose_write_is_refused(store: Path) -> bytes:
+    """A store with one rule, where the write is refused: a folder sits where ``write_json_whole`` puts its temporary file.
+
+    Returns the bytes of the store, to check that they stay.
+    """
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(json.dumps([THE_RULE_OF_THE_KEYBOARD]), encoding="utf-8")
+    (store.parent / f"{store.name}.tmp").mkdir()
+    return store.read_bytes()
+
+
+class TestTheStoreIsWrittenWhole:
+    """T-386 (2): the store is written whole or not at all, through ``write_json_whole``, and a write that fails is an error. ``save_rules``
+    wrote onto the file itself and answered ``False``: a failure in the middle left half a file, and ``upsert_rule`` went on to answer
+    ``created`` for a rule that never reached the disk."""
+
+    @pytest.mark.parametrize("change", CHANGES)
+    def test_a_write_that_fails_is_an_error_and_the_store_stays(self, tmp_path: Path, change: str):
+        store = tmp_path / "rules.json"
+        before = _a_store_whose_write_is_refused(store)
+
+        with pytest.raises(Exception) as failed:
+            _every_change_of(store)[change]()
+
+        assert type(failed.value) is rules_store.RulesStoreWriteError
+        assert store.read_bytes() == before
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["rules.json", "rules.json.tmp"]  # nothing else is left behind
+
+    def test_the_store_is_written_as_write_json_whole_writes_it(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        store = tmp_path / "rules.json"
+        written: list[tuple[Path, object]] = []
+
+        def spy(path: Path, data: object) -> None:
+            written.append((Path(path), data))
+            write_json_whole(path, data)
+
+        monkeypatch.setattr(rules_store, "write_json_whole", spy, raising=False)
+        rule = {"id": "rule_1", "name": "Cursos de Python", "description": "Avisa de un curso de Python básico", "active": True}
+
+        rules_store.save_rules([rule], store)
+
+        assert written == [(store, [rule])] and store.parent.is_dir()  # the folder comes with the first rule (T-255): write_json_whole makes none
+        assert store.read_text(encoding="utf-8") == json.dumps([rule], indent=2, ensure_ascii=False)  # two-space indent, the non-ASCII kept: the text of before
+
+    def test_a_value_json_cannot_hold_fails_the_write_and_the_store_stays(self, tmp_path: Path):
+        """``default=str`` used to write such a value as its text. The write fails now, and the store keeps what it had."""
+        store = tmp_path / "rules.json"
+        store.write_text(json.dumps([{"id": "rule_1", "name": "Antes"}]), encoding="utf-8")
+        before = store.read_bytes()
+
+        with pytest.raises(Exception) as failed:
+            rules_store.save_rules([{"id": "rule_1", "name": "Antes", "until": date(2027, 1, 1)}], store)
+
+        assert type(failed.value) is rules_store.RulesStoreWriteError and store.read_bytes() == before
+        assert [path.name for path in tmp_path.iterdir()] == ["rules.json"]  # the half-written temporary file is removed
 
 
 class TestUpsertRule:

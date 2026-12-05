@@ -120,7 +120,7 @@ class NotificationsManager:
         try:
             rules_store.upsert_rule(rule, rules_file=self.rules_file)
             return True
-        except OSError:
+        except rules_store.RulesStoreError:  # it raises since T-386 instead of logging a store it could not read or write
             return False
 
     def delete_rule(self, rule_id: str) -> bool:
@@ -134,21 +134,21 @@ class NotificationsManager:
         """
         try:
             return rules_store.resolve_rule(rule_id, rules_file=self.rules_file)
-        except OSError:
+        except rules_store.RulesStoreError:
             return False
 
     def set_active(self, rule_id: str, active: bool) -> bool:
         """Deactivate or reactivate a rule made by hand; ``False`` if it is absent or the write failed."""
         try:
             return rules_store.set_rule_active(rule_id, active, rules_file=self.rules_file)
-        except OSError:
+        except rules_store.RulesStoreError:
             return False
 
     def set_paused(self, rule_id: str, paused: bool = True) -> bool:
         """Pause or resume a managed rule (T-291); ``False`` if it is absent or the write failed."""
         try:
             return rules_store.pause_rule(rule_id, paused, rules_file=self.rules_file)
-        except OSError:
+        except rules_store.RulesStoreError:
             return False
 
 
