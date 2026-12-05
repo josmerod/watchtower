@@ -5,6 +5,12 @@ Assistant, Immich, Jellyfin, ArchiSteamFarm, Tdarr) through GitHub's keyless
 ``releases.atom`` feeds, feeding the Tech Radar tab's "Mi stack" subtab
 (spec 13 TR-F4).
 
+A feed that cannot be read, or that holds no release, leaves its repository
+out and the run goes on. With fewer than half of the repositories read the
+previous files stay, and the run ends as a partial one; when not one
+repository gives a release, the run fails instead of exiting 0: a dead
+source is not a quiet day.
+
 Usage:
     uv run python -m src.etl.github.stack_releases_etl
 
@@ -248,11 +254,18 @@ def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], s
 
 
 def main() -> None:
-    """Run the mi-stack GitHub releases ETL."""
+    """Run the mi-stack GitHub releases ETL.
+
+    Raises:
+        RuntimeError: When not one repository gives a release. Nothing was saved, and the previous files are
+            left in place. A partial run (some repositories, fewer than half) ends as it always did.
+    """
     logger.info("Starting mi-stack GitHub releases ETL")
     start_time = datetime.now(UTC)
     try:
         releases, stats = fetch_stack_releases()
+        if not stats["repos_ok"]:
+            raise RuntimeError(f"Mi-stack releases ETL read nothing: {stats['repos_ok']}/{stats['repos_total']} stack repos gave a release; nothing was saved and the previous file is kept")
         if save_stack_releases(releases, stats, start_time=start_time):
             logger.info(f"Mi-stack ETL complete: {len(releases)} releases from {stats['repos_ok']}/{stats['repos_total']} repos.")
         else:
