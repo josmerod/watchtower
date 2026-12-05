@@ -1,0 +1,147 @@
+"""Unraid Forums: a run that reads nothing fails and keeps the previous file (the T-362 / T-363 rule); one feed failing still saves the other.
+
+The announcements feed is read first; when it fails or comes back empty the ETL falls back to the all-topics feed. Until then the
+fetch returned an empty list when that one failed too, so the retries of its ``@with_retry`` never happened, and ``main()`` logged
+a warning and returned when nothing came: the cycle printed ``SUCCESS`` while nothing was written.
+
+Now the run fails only when both feeds could not be read: a failed request of the second feed propagates after the retries, and
+two feeds without entries end the run with a ``RuntimeError``. An announcements feed that fails or comes back empty still costs
+only that feed: the all-topics feed is saved, as before.
+
+The tests never touch the network (``requests.get`` is faked) and never read or write a real ``data/``: the project root is
+``tmp_path``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import requests
+import tenacity
+
+from src.etl.news import news_get_unraid_forums as etl
+
+REFUSED = requests.ConnectionError("the Unraid feed: connection refused")
+EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Unraid Forum</title><link>https://example.test</link><description>Forum topics</description></channel></rss>
+"""
+ONE_ENTRY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Unraid Forum</title><link>https://example.test</link><description>Forum topics</description>
+<item>
+    <title>Unraid 7 released</title>
+    <link>https://example.test/unraid-7-released</link>
+    <guid isPermaLink="false">https://example.test/unraid-7-released</guid>
+    <pubDate>Sat, 05 Dec 2026 10:00:00 +0000</pubDate>
+    <description>Release notes of the new version on &lt;b&gt;the blog&lt;/b&gt;.</description>
+    <dc:creator>Admin</dc:creator>
+</item>
+</channel></rss>
+"""
+PREVIOUS = b'[{"title": "yesterday"}]'
+# The two ways the announcements feed is not read, each of which sends the ETL to the all-topics feed.
+UNREACHABLE_OR_EMPTY = [pytest.param(REFUSED, id="unreachable"), pytest.param(EMPTY_FEED, id="empty")]
+
+
+class _Response:
+    """What ``requests.get`` answers: the bytes of one feed."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The retries of the fetch do not wait: the shared policy pauses about 1, 2 and 4 s between attempts."""
+    monkeypatch.setattr(etl.fetch_unraid_forums.retry, "wait", tenacity.wait_none())
+
+
+@pytest.fixture
+def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    return tmp_path
+
+
+def _answer(monkeypatch: pytest.MonkeyPatch, announcements: bytes | Exception, all_topics: bytes | Exception) -> list[str]:
+    """Make ``requests.get`` answer each feed as given (the bytes of a feed, or the error to raise); return the URLs asked, in order."""
+    by_url = {etl.NEWS_FEED_URL: announcements, etl.ALL_TOPICS_FEED_URL: all_topics}
+    calls: list[str] = []
+
+    def fake_get(url: str, **kwargs: object) -> _Response:
+        calls.append(url)
+        answer = by_url[url]
+        if isinstance(answer, Exception):
+            raise answer
+        return _Response(answer)
+
+    monkeypatch.setattr(etl.requests, "get", fake_get)
+    return calls
+
+
+def _previous(root: Path) -> Path:
+    """The file of the last good run, as production has it before a failed one."""
+    path = root / "data" / "news" / "unraid_forums_latest.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(PREVIOUS)
+    return path
+
+
+def _saved(root: Path) -> list[dict[str, object]]:
+    return json.loads((root / "data" / "news" / "unraid_forums_latest.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("announcements", UNREACHABLE_OR_EMPTY)
+def test_a_failed_request_of_the_last_feed_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, announcements: bytes | Exception) -> None:
+    previous = _previous(root)
+    calls = _answer(monkeypatch, announcements, REFUSED)
+
+    with pytest.raises(requests.ConnectionError):
+        etl.main()
+
+    assert calls == [etl.NEWS_FEED_URL, etl.ALL_TOPICS_FEED_URL] * 4  # @with_retry: both feeds asked on each of the four attempts
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == ["unraid_forums_latest.json"]  # no timestamped copy of a failure
+
+
+@pytest.mark.parametrize("announcements", UNREACHABLE_OR_EMPTY)
+def test_two_feeds_without_entries_fail_the_run_and_keep_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, announcements: bytes | Exception) -> None:
+    previous = _previous(root)
+    calls = _answer(monkeypatch, announcements, EMPTY_FEED)
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    assert calls == [etl.NEWS_FEED_URL, etl.ALL_TOPICS_FEED_URL]  # both requests succeeded: nothing to retry
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == ["unraid_forums_latest.json"]
+
+
+@pytest.mark.parametrize("announcements", UNREACHABLE_OR_EMPTY)
+def test_an_announcements_feed_that_is_not_read_still_saves_the_fallback(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, announcements: bytes | Exception) -> None:
+    calls = _answer(monkeypatch, announcements, ONE_ENTRY_FEED)
+
+    etl.main()
+
+    assert calls == [etl.NEWS_FEED_URL, etl.ALL_TOPICS_FEED_URL]  # the fallback, asked once: nothing propagated, nothing to retry
+    assert [(entry["title"], entry["feed"]) for entry in _saved(root)] == [("Unraid 7 released", "all_topics")]
+    lines = [record.getMessage() for record in caplog.records if record.name == "UnraidForumsETL"]
+    assert "Announcements feed empty or unreachable — falling back to the all-topics feed." in lines
+    errors = [line for line in lines if line.startswith("Could not fetch the Unraid announcements feed: ")]
+    assert len(errors) == (1 if isinstance(announcements, Exception) else 0)  # a failed request is logged as before; an empty feed is not an error
+
+
+def test_the_announcements_feed_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    calls = _answer(monkeypatch, ONE_ENTRY_FEED, REFUSED)  # the all-topics feed refuses, but it is never asked
+
+    etl.main()
+
+    assert calls == [etl.NEWS_FEED_URL]  # a feed with entries: the fallback is not read
+    (entry,) = _saved(root)
+    assert (entry["title"], entry["link"], entry["source"], entry["feed"]) == ("Unraid 7 released", "https://example.test/unraid-7-released", "unraid_forums", "announcements")
+    assert entry["published"] == "2026-12-05T10:00:00+00:00" and entry["summary"] == "Release notes of the new version on the blog."
+    dated = list((root / "data" / "news").glob("unraid_forums_2*.json"))
+    assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == _saved(root)

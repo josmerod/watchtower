@@ -98,7 +98,7 @@ def fetch_unraid_forums() -> list[dict[str, Any]]:
             raw_entries = _fetch_feed(feed_url)
         except requests.RequestException as exc:
             logger.error(f"Could not fetch the Unraid all-topics feed either: {exc}")
-            return entries
+            raise
 
     for entry in raw_entries[:MAX_ITEMS]:
         entries.append(_to_entry(entry, feed_name))
@@ -143,8 +143,7 @@ def main() -> None:
     try:
         entries = fetch_unraid_forums()
         if not entries:
-            logger.warning("No entries fetched from the Unraid forums. Exiting.")
-            return
+            raise RuntimeError("Unraid Forums ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_unraid_forums_entries(entries)
         logger.info(f"Unraid forums ETL complete: {len(entries)} threads.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
