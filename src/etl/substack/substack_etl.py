@@ -3,26 +3,20 @@
 Extracts post metadata from configured Substack newsletters from their native RSS feeds, transforms it into a unified
 format, and loads it to JSON for Knowledge Garden consumption.
 
-The feed is asked for with ``requests`` and handed to ``feedparser`` as bytes (T-374). Until then ``feedparser.parse``
-made the request itself, and it raises for neither an HTTP error nor a connection never made, and nothing held a timeout
-on the socket. A newsletter that cannot be read is ONE ERROR line with its cause (the HTTP status, or the class of the
-exception: never the address): the run goes on with the others, and fails when none could be read. A connection error, a
-timeout, a 429 and a 5xx are tried again, three attempts in all; any other 4xx, and an answer that carries a challenge,
-are not.
+The feed is read through ``src/utils/feed_fetch.py``, the helper the feed modules of the family share (T-392): asked for
+with ``requests`` and handed to ``feedparser`` as bytes (T-374). Until then ``feedparser.parse`` made the request itself,
+and it raises for neither an HTTP error nor a connection never made, and nothing held a timeout on the socket. A
+newsletter that cannot be read is ONE ERROR line with its cause (the HTTP status, or the class of the exception: never
+the address): the run goes on with the others, and fails when none could be read. A connection error, a timeout, a 429
+and a 5xx are tried again, three attempts in all; any other 4xx, and an answer that carries a challenge, are not.
 """
 
 import json
-import logging
 import os
-import time
 from datetime import datetime
-from urllib.parse import urljoin
-
-import feedparser
-import feedparser.http
-import requests
 
 from src.etl.base import BaseETL
+from src.utils.feed_fetch import FeedUnavailable, fetch_feed
 from src.utils.text import html_to_text, plain_excerpt
 
 # Newsletter slugs to scrape — add more as needed
@@ -32,91 +26,6 @@ DEFAULT_NEWSLETTERS: list[str] = [
     "interconnects",  # Interconnects (AI research) by Nathan Lambert
     "thepragmaticengineer",  # The Pragmatic Engineer (redirects to custom domain)
 ]
-
-# The request as feedparser makes it: the user agent and the headers it sent while it fetched the feed itself, so
-# that the answer does not change (``Accept`` is its own).
-HEADERS = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
-REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
-MAX_ATTEMPTS = 3  # a connection error, a timeout, a 429 and a 5xx are worth another attempt: three at most
-RETRY_DELAY = 5  # seconds between two attempts
-# Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.
-TRANSIENT_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
-# Cloudflare's interstitial. A plain client never passes it, so such an answer is never tried again.
-CHALLENGE_HEADER = "cf-mitigated"
-CHALLENGE_VALUE = "challenge"
-CHALLENGE_TITLE = "<title>Just a moment"
-
-
-class FeedUnavailable(RuntimeError):
-    """A feed could not be read. The message names the feed and the cause: never the address."""
-
-
-def _refusal(response: requests.Response) -> tuple[str, bool] | None:
-    """Why an answer is not the feed asked for, and whether another attempt may get it; ``None`` when it may be the feed.
-
-    The retry policy of the family (T-375): a 429 and a 5xx are tried again; any other 4xx is not, nor is a challenge.
-    The status is the one of the final answer: ``requests`` follows a redirect itself, where feedparser kept the status of
-    the first hop. A 3xx that is still the final answer therefore led nowhere, and is a failed request like a 4xx.
-    """
-    status = response.status_code
-    head = response.content[:4000].decode("utf-8", errors="replace")
-    if response.headers.get(CHALLENGE_HEADER, "").lower() == CHALLENGE_VALUE or CHALLENGE_TITLE in head:
-        return f"HTTP {status}, Cloudflare challenge", False
-    if status == 429:
-        return "HTTP 429, rate limited", True
-    if status >= 500:
-        return f"HTTP {status}", True
-    if status >= 300:
-        return f"HTTP {status}", False
-    return None
-
-
-def _parse(response: requests.Response) -> feedparser.FeedParserDict:
-    """The document of ``response`` as a feed, with what feedparser keeps when it makes the request itself.
-
-    The headers of the answer settle the character set, and where the document came from completes a relative link.
-    Given the bytes alone, feedparser leaves a relative link as it is and may read the document in another encoding.
-    """
-    headers = {name.lower(): value for name, value in response.headers.items()}
-    return feedparser.parse(response.content, response_headers=headers | {"content-location": urljoin(response.url, headers.get("content-location", ""))})
-
-
-def _fetch_feed(url: str, slug: str, logger: logging.Logger) -> feedparser.FeedParserDict:
-    """The feed at ``url``: one request per attempt, ``RETRY_DELAY`` seconds between two, ``MAX_ATTEMPTS`` at most.
-
-    Args:
-        url: The address of the feed. It is asked for, and never named in the lines this helper logs.
-        slug: The newsletter the feed belongs to: what names it in the log.
-        logger: Where the attempts worth another and the failure are logged.
-
-    Returns:
-        The feed, parsed.
-
-    Raises:
-        FeedUnavailable: When no attempt gave the feed. The failure is logged first, as one ERROR line that names the
-            newsletter and the cause: an HTTP status, or the class of the exception.
-    """
-    cause, again = "", False
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        try:
-            response = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        except TRANSIENT_ERRORS as exc:
-            cause, again = type(exc).__name__, True
-        except requests.RequestException as exc:
-            cause, again = type(exc).__name__, False
-        else:
-            refusal = _refusal(response)
-            if refusal is None:
-                return _parse(response)
-            cause, again = refusal
-        if not again:
-            break
-        if attempt < MAX_ATTEMPTS:
-            logger.warning(f"  → Attempt {attempt}/{MAX_ATTEMPTS} for '{slug}' failed: {cause}; trying again in {RETRY_DELAY} seconds")
-            time.sleep(RETRY_DELAY)
-    logger.error(f"  → Error fetching '{slug}' after {attempt} attempt{'s' if attempt > 1 else ''}: {cause}")
-    # Raised outside the ``except``: the exception of the library quotes the address, and it is not chained to this one
-    raise FeedUnavailable(f"{slug}: {cause} after {attempt} attempt{'s' if attempt > 1 else ''}")
 
 
 class SubstackETL(BaseETL):
@@ -163,7 +72,7 @@ class SubstackETL(BaseETL):
             self.logger.info(f"Fetching RSS feed: {feed_url}")
 
             try:
-                parsed = _fetch_feed(feed_url, slug, self.logger)
+                parsed = fetch_feed(feed_url, slug, self.logger)
 
                 if parsed.bozo and not parsed.entries:
                     self.logger.warning(f"Feed for '{slug}' returned errors: {parsed.bozo_exception}")
@@ -175,8 +84,10 @@ class SubstackETL(BaseETL):
                 all_entries.extend(entries)
                 self.logger.info(f"  → Got {len(entries)} posts from '{slug}'")
 
-            except FeedUnavailable:
-                # A failed request is not a feed without posts: the helper said why, once. Counted, and the run goes on
+            except FeedUnavailable as exc:
+                # A failed request is not a feed without posts. The helper logged each attempt worth another; this is the one
+                # line of the failure, with its cause. Counted, and the run goes on
+                self.logger.error(f"  → Error fetching '{slug}' after {exc.attempts} attempt{'s' if exc.attempts > 1 else ''}: {exc.cause}")
                 failed += 1
             except Exception as e:  # broad by design: what reading an external feed raises outside the request. The class of the exception is the cause, never its message
                 self.logger.error(f"  → Error fetching '{slug}': {type(e).__name__}")

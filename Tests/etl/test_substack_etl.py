@@ -1,8 +1,10 @@
-"""Substack ETL: the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374).
+"""Substack ETL: the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374), through the one helper of the family (T-392).
 
 Until the change ``feedparser.parse`` made the request itself, and it raises for neither an HTTP error nor a connection never made: nothing held a timeout on the socket, and a request that failed could not be tried again on purpose. The rule of PR 113 stays as it was: a newsletter that cannot be read leaves ONE ERROR line with its cause (the HTTP status, or the class of the exception: never the address), the run goes on with the others, and when every feed failed the error reaches the base class, which tries ``extract`` four times, records the failure in the circuit breaker and raises ``ETLError`` in that same cycle. A feed that answers with no post is an empty run as before: that is the rule of T-214 and it is right.
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with posts or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
+
+Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with RSS Feeds and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read.
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
@@ -18,8 +20,8 @@ import pytest
 import requests
 
 from src.etl.base import ETLError
-from src.etl.substack import substack_etl
 from src.etl.substack.substack_etl import SubstackETL
+from src.utils import feed_fetch
 
 NEWSLETTERS = ["alpha", "beta"]  # two feeds, so one can fail while the other answers
 LATEST = "latest.json"
@@ -204,9 +206,9 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Collect every pause of the module instead of waiting. The class waits nothing here: ``retry_delay`` is 0."""
+    """Collect every pause of the helper instead of waiting. The class waits nothing here: ``retry_delay`` is 0."""
     waited: list[float] = []
-    monkeypatch.setattr(substack_etl, "time", SimpleNamespace(sleep=waited.append), raising=False)
+    monkeypatch.setattr(feed_fetch, "time", SimpleNamespace(sleep=waited.append))
     return waited
 
 
@@ -379,7 +381,7 @@ def test_what_the_reading_of_the_document_raises_leaves_one_error_line_with_its_
             raise ValueError("the document broke the parser")
         return parse(source, **kwargs)
 
-    monkeypatch.setattr(substack_etl.feedparser, "parse", raising)
+    monkeypatch.setattr(feedparser, "parse", raising)
 
     assert etl.run().is_successful is True
 
@@ -467,25 +469,5 @@ def test_a_feed_behind_a_redirect_is_read_and_a_redirect_to_a_404_names_the_404(
     assert [post["newsletter"] for post in _saved(etl)] == ["alpha"]
 
 
-@pytest.mark.parametrize(
-    ("answer", "refusal"),
-    [
-        (_Answer(_feed(ONE_POST)), None),
-        (_Answer(_feed()), None),
-        (_Answer(b"not a feed at all"), None),  # answered, whatever the body held: today's warning says the body is no feed
-        (_Answer(b""), None),
-        (_Answer(_feed(ONE_POST), 204), None),
-        (_Answer(b"", 304), ("HTTP 304", False)),  # a 3xx that is still the final answer led nowhere: never retried
-        (_Answer(b"", 400), ("HTTP 400", False)),
-        (_Answer(b"", 403), ("HTTP 403", False)),
-        (_Answer(b"", 404), ("HTTP 404", False)),
-        (_Answer(b"", 429), ("HTTP 429, rate limited", True)),
-        (_Answer(b"", 500), ("HTTP 500", True)),
-        (_Answer(b"", 503), ("HTTP 503", True)),
-        (_Answer(b"", 429, CHALLENGE_HEADERS), ("HTTP 429, Cloudflare challenge", False)),  # the status alone would be tried again
-        (_Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}), ("HTTP 200, Cloudflare challenge", False)),
-    ],
-    ids=["200 with posts", "200 without posts", "200 malformed", "200 empty", "204", "304", "400", "403", "404", "429", "500", "503", "429 with the header", "200 with the page"],
-)
-def test_what_counts_as_a_refusal(answer: _Answer, refusal: tuple[str, bool] | None) -> None:
-    assert substack_etl._refusal(answer) == refusal
+# What counts as a refusal is the helper's rule, pinned once for the three modules in ``Tests/unit/test_feed_fetch.py``; the runs above
+# are the same rule seen from this module: a 404 and a 403 once, a 429, a 5xx and a connection failure three times, a challenge once.

@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import feedparser
 import pandas as pd
 from dateutil import parser as date_parser
 
+from src.utils.feed_fetch import FeedUnavailable, fetch_feed
 from src.utils.file_system import ensure_directories, get_project_root
 
 # Local utilities
@@ -82,48 +82,21 @@ def parse_published(date_str: str) -> str:
         return date_str  # Fallback to raw string
 
 
-class FeedFetchError(Exception):
-    """The request behind a feed failed. Its message is the HTTP status or the class of the failure: never the address, which is the account."""
-
-
-def _request_failure(feed: Any) -> str | None:
-    """Why the request behind ``feed`` failed, or ``None`` when it was answered, whatever the body held.
-
-    feedparser keeps two kinds of failed request in the feed it returns instead of raising: an HTTP error comes back
-    as the status of the feed (the body is parsed anyway), and a connection that could not be made (refused, unknown
-    host, timed out while connecting) as ``bozo`` with the ``URLError`` and no status at all (seen against a local server
-    on 2026-12-05). Any other exception of the exchange raises out of ``feedparser.parse``, into the ``except`` of the
-    fetch. Until T-362 the two kept ones looked like a malformed feed, and the run exited 0.
-
-    What counts as failed is the rule of the base ETLs (``substack_etl.py``): a status of 400 or more; a 3xx when no
-    feed came back, because feedparser keeps the status of the first hop of a redirect and a redirect that ends in a
-    feed was answered; no status and ``bozo``, which gives the class of the exception.
-    """
-    status = feed.get("status")
-    if isinstance(status, int):
-        if status >= 400:
-            return f"HTTP {status}"
-        if status >= 300 and not (feed.get("version") or feed.entries):
-            return f"HTTP {status} and no feed came back"
-        return None
-    if feed.get("bozo"):
-        return type(feed.bozo_exception).__name__
-    return None
-
-
 def fetch_rss_entries(url: str) -> list[dict[str, Any]]:
-    """Fetch entries from an RSS/Atom feed URL.
+    """Fetch entries from an RSS/Atom feed URL, through ``fetch_feed`` like the feeds of Substack and RSS Feeds (T-392).
+
+    ``requests`` makes the request, with 30 s on the socket: a connection error, a timeout, a 429 and a 5xx are asked three
+    times, any other 4xx and a challenge once. Until T-392 ``feedparser.parse`` made the request itself, with neither. It
+    follows a redirect itself too, so the listing is read from where its document came.
 
     Raises:
-        FeedFetchError: the request failed. Nothing is logged or chained with the address, which is the account.
+        FeedUnavailable: the feed could not be read: every attempt of its request failed, or reading its document raised.
+            ONE ERROR line names the listing by its host and path and says the cause, the status or the class of the
+            error. Never the address, which is the account; nothing is chained to the error for the same reason.
     """
     items: list[dict[str, Any]] = []
     try:
-        feed = feedparser.parse(url)
-        failure = _request_failure(feed)
-        if failure:
-            logger.error(f"Failed fetching {_public_url(url)}: {failure}")
-            raise FeedFetchError(failure)
+        feed = fetch_feed(url, _public_url(url), logger)
         if feed.bozo:
             logger.warning(f"Malformed feed at {_public_url(url)}: {feed.bozo_exception}")
         for entry in feed.entries:
@@ -135,13 +108,15 @@ def fetch_rss_entries(url: str) -> list[dict[str, Any]]:
                     "summary": entry.get("summary", entry.get("description", "")),
                 }
             )
-    except FeedFetchError:
+    except FeedUnavailable as exc:
+        # The helper logged each attempt worth another, without the address. This is the line of the failure
+        logger.error(f"Failed fetching {_public_url(url)}: {exc.cause}")
         raise
-    except Exception as e:  # broad by design: feedparser network fetch + parse of external feed
+    except Exception as e:  # broad by design: the parse of an external feed, outside the request
         # The class only: the message of a network error quotes the address it was given.
         logger.error(f"Failed fetching {_public_url(url)}: {type(e).__name__}")
         # Chained to nothing for the same reason: the traceback of the run would print that message.
-        raise FeedFetchError(type(e).__name__) from None
+        raise FeedUnavailable(type(e).__name__, 1) from None
     return items
 
 
@@ -170,7 +145,7 @@ def process_category(category: str, sources: dict[str, dict[str, str]]) -> tuple
         asked += 1
         try:
             entries = fetch_rss_entries(url)
-        except FeedFetchError:
+        except FeedUnavailable:
             # Its line is logged by the fetch. The previous files of this listing stay, and the others are still read.
             failed += 1
             continue
