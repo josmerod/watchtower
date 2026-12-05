@@ -115,6 +115,19 @@ def parse_prices(payload: Any) -> dict[str, dict[str, Any]]:
     return prices
 
 
+def parse_price_answer(body: str) -> dict[str, dict[str, Any]]:
+    """The body of a price API answer as ``parse_prices`` reads it.
+
+    SourceError when the body is not JSON: an error page served with 200 is not an answer of the API, and
+    the run reports the class of the fault in one line instead of ending on a traceback.
+    """
+    try:
+        payload = json.loads(body)
+    except ValueError as exc:
+        raise SourceError(f"price API: the answer is not JSON ({type(exc).__name__})") from exc
+    return parse_prices(payload)
+
+
 def build_records(tiles: list[dict[str, Any]], prices: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """One record per title that the price API reports on sale; the discount is computed, the label kept beside it."""
     records: list[dict[str, Any]] = []
@@ -171,7 +184,7 @@ def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]
     prices: dict[str, dict[str, Any]] = {}
     for start in range(0, len(ids), PRICE_BATCH):
         batch = ",".join(ids[start : start + PRICE_BATCH])
-        prices.update(parse_prices(json.loads(fetch_page(f"{PRICE_URL}?country=JP&lang=ja&ids={batch}"))))
+        prices.update(parse_price_answer(fetch_page(f"{PRICE_URL}?country=JP&lang=ja&ids={batch}")))
     records = build_records(list(tiles.values()), prices)
     logger.info(f"price API: {len(prices)} titles with a sale price, {len(records)} with a discount")
     return stamp_records(records, "nsuid", previous, now_iso)
