@@ -2,6 +2,9 @@
 
 Fixture-based: nothing touches the network. ``Tests/etl/fixtures/github_mcp_registry.html`` is the embedded data
 block of the page of 2026-12-01, with its first three servers and its metadata (922 listed, 31 pages).
+
+A run whose ranking could not be read, or that holds no server, ends with a ``RuntimeError`` and writes nothing:
+the previous file stays, as after a refusal. The helper that ends such a run is tested in ``test_skills_mcp_common.py``.
 """
 
 import json
@@ -9,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import requests
 
 from Tests.etl.skills_mcp_support import SNAPSHOT, SNAPSHOT_TEXT, fixture_text, isolated_project_root, no_network, no_polite_wait, retry_without_waiting
 from Tests.etl.skills_mcp_support import response as _response
@@ -18,7 +22,14 @@ from src.etl.skills_mcp import github_mcp_etl as etl
 from src.models.skills_mcp import GithubMcpServerModel
 
 URL = "https://github.com/mcp"
+STEM = "github_mcp_registry"
 NAMES = ["io.github.microsoft/markitdown", "io.github.netdata/mcp-server", "io.github.upstash/context7"]
+READ_NOTHING = f"GitHub MCP ETL read nothing: no record from {STEM}; nothing was saved and the previous file is kept"
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, by name and byte for byte."""
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
 
 
 def _block(payload: object) -> str:
@@ -152,16 +163,66 @@ class TestTheRun:
         assert calls[0]["headers"]["User-Agent"] == SCRAPER_BRANDED_USER_AGENT
         assert sorted(path.name for path in tmp_path.iterdir()) == ["github_mcp_registry_20261201_060000.json", "github_mcp_registry_latest.json"]
 
-    def test_a_refusal_keeps_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
-        previous = tmp_path / "github_mcp_registry_latest.json"
+    def test_a_refusal_keeps_the_previous_file_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        previous = tmp_path / f"{STEM}_latest.json"
         previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
-        _serve(monkeypatch, _response("", 429))
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response("", 429))
 
-        written = etl.run(now=SNAPSHOT, output_dir=tmp_path)
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
-        assert written == {"github_mcp_registry": 0}
-        assert previous.read_text(encoding="utf-8") == '[{"title": "the old file"}]'
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before  # a refusal is not retried, and no snapshot of nothing
         assert "rate limited" in caplog.text
+
+    def test_a_network_error_is_retried_four_times_and_then_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text("[1]", encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, requests.ConnectionError("name or service not known"))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 4 and _tree(tmp_path) == before  # one attempt and three retries
+
+    @pytest.mark.parametrize(
+        "page",
+        [
+            '<html><body><h1>MCP Registry</h1><div id="root"></div></body></html>',  # a page without the block: the page changed
+            _block(_servers_payload([])),  # a well-formed block that lists no server
+            _block(_servers_payload([{"display_name": "No name"}])),
+        ],
+        ids=["page-without-the-block", "no-server", "no-usable-server"],
+    )
+    def test_a_page_without_a_server_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, page: str):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response(page))
+
+        with pytest.raises(RuntimeError) as failed:
+            etl.run(now=SNAPSHOT, output_dir=tmp_path)
+
+        assert str(failed.value) == READ_NOTHING
+        assert len(calls) == 1 and _tree(tmp_path) == before
+
+    def test_main_fails_when_nothing_was_read_and_keeps_the_previous_file(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        previous = tmp_path / f"{STEM}_latest.json"
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
+        before = _tree(tmp_path)
+        real = etl.run
+        monkeypatch.setattr(etl, "run", lambda *args, **kwargs: real(*args, output_dir=str(tmp_path), **kwargs))
+        _serve(monkeypatch, _response("", 403))
+
+        with caplog.at_level("ERROR", logger=etl.logger.name), pytest.raises(RuntimeError) as failed:
+            etl.main()
+
+        assert str(failed.value) == READ_NOTHING
+        assert f"GitHub MCP Registry ETL failed: {READ_NOTHING}" in caplog.text
+        assert _tree(tmp_path) == before
 
     def test_main_runs_the_ranking(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         real = etl.run
