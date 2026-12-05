@@ -48,7 +48,7 @@ def fetch_xataka() -> list[dict[str, Any]]:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch the Xataka feed: {exc}")
-        return entries
+        raise
 
     for entry in feed.entries[:MAX_ITEMS]:
         published = _parse_date(entry.get("published", ""))
@@ -122,8 +122,7 @@ def main() -> None:
     try:
         entries = fetch_xataka()
         if not entries:
-            logger.warning("No entries fetched from Xataka. Exiting.")
-            return
+            raise RuntimeError("Xataka ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_xataka_entries(entries)
         logger.info(f"Xataka ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
