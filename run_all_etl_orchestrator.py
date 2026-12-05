@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -201,9 +202,20 @@ def kill_process_tree(process: subprocess.Popen) -> None:
     process.kill()
 
 
+def row(text: str) -> None:
+    """Write one line of the cycle's log in one piece.
+
+    The workers of the pool print at once, and with ``PYTHONUNBUFFERED`` ``print`` writes a line in two pieces, the
+    text and then its newline: two rows that end at the same instant come out glued on one line, and a reader of
+    the log loses one of them (T-403). The lines of the main thread go on with ``print``: they are written while
+    no worker is running.
+    """
+    sys.stdout.write(f"{text}\n")
+
+
 def run_script(script_path):
     if not os.path.exists(script_path):
-        print(f"[{datetime.now()}] Warning: Script {script_path} does not exist. Skipping.")
+        row(f"[{datetime.now()}] Warning: Script {script_path} does not exist. Skipping.")
         return False, script_path, 0.0
 
     name = os.path.basename(script_path).replace(".py", "")
@@ -214,7 +226,7 @@ def run_script(script_path):
     start_time = time.time()
 
     cmd = ["uv", "run", "python", script_path]
-    print(f"[{datetime.now()}] Starting {script_path}")
+    row(f"[{datetime.now()}] Starting {script_path}")
 
     try:
         with open(log_file, "w", encoding="utf-8") as f:
@@ -236,19 +248,19 @@ def run_script(script_path):
 
         duration = time.time() - start_time
         if process.returncode == 0:
-            print(f"[{datetime.now()}] SUCCESS: {script_path} (took {duration:.1f}s)")
+            row(f"[{datetime.now()}] SUCCESS: {script_path} (took {duration:.1f}s)")
             return True, script_path, duration
         else:
-            print(f"[{datetime.now()}] ERROR: {script_path} failed with code {process.returncode} (took {duration:.1f}s). Check {log_file}")
+            row(f"[{datetime.now()}] ERROR: {script_path} failed with code {process.returncode} (took {duration:.1f}s). Check {log_file}")
             return False, script_path, duration
 
     except subprocess.TimeoutExpired:
         kill_process_tree(process)
         duration = time.time() - start_time
-        print(f"[{datetime.now()}] TIMEOUT: {script_path} took longer than the per-script limit.")
+        row(f"[{datetime.now()}] TIMEOUT: {script_path} took longer than the per-script limit.")
         return False, script_path, duration
     except Exception as e:
-        print(f"[{datetime.now()}] EXCEPTION running {script_path}: {e}")
+        row(f"[{datetime.now()}] EXCEPTION running {script_path}: {e}")
         return False, script_path, 0.0
 
 

@@ -445,6 +445,10 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
         for url in (FEED_URL, RSS_URL):
             try:
                 items = parse_feed(self._get(url))
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
+                # The site does not answer, and its other feed lives on the same host: asking it is the same three
+                # attempts again (T-401).
+                raise ETLError(f"opensourceprojects.dev gave no feed entry: {url}: {error}", etl_name=self.name, phase="extract") from error
             except requests.RequestException as error:
                 failures.append(f"{url}: {error}")
                 continue

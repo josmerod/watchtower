@@ -465,6 +465,17 @@ class TestExtractFeedAndListing:
 
         with pytest.raises(ETLError, match="did not answer"):
             etl.extract()
+        assert web.requests == [FEED_URL]  # the RSS feed lives on the same host: not asked (T-401)
+
+    def test_rss_is_still_asked_when_the_atom_feed_is_refused(self, etl, monkeypatch):
+        """A feed that answers with an error is another matter from a site that does not answer: the fallback keeps its turn (T-401)."""
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = requests.exceptions.HTTPError("404 Client Error")
+        web.pages[RSS_URL] = fixture("opensource_rss.xml")
+
+        etl.extract()
+        assert web.requests[:2] == [FEED_URL, RSS_URL]
 
     def test_rss_is_the_fallback_when_the_atom_feed_has_no_entry(self, etl, monkeypatch):
         checked = checked_now()

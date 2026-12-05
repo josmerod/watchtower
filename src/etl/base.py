@@ -35,6 +35,9 @@ _RETRYABLE_ERRORS = (
     ConnectionError,
     urllib.error.URLError,
 )
+# T-401: ten seconds to establish a connection, thirty for the body. Each address of a name is tried in turn with
+# the whole connect timeout, and a site that was down answered nothing for a minute per request with thirty.
+_FETCH_TIMEOUT = (10, 30)
 
 
 def _before_sleep_log_retry(retry_state: Any) -> None:
@@ -222,6 +225,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         self.proxy_manager = ProxyManager()
         # T-353: the session `http_session` returns while no proxy is configured; None until the first request
         self._http_session: requests.Session | None = None
+        # T-401: the one `fetch_url` asks through, without the transport's retries
+        self._fetch_session: requests.Session | None = None
+        self._request_gave_up = False
 
         self._ensure_directories()
 
@@ -340,10 +346,26 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             self._http_session = self.proxy_manager.get_session(retries=self.max_retries)
         return self._http_session
 
+    @property
+    def _request_session(self) -> Any:  # requests.Session
+        """The session ``fetch_url`` asks through: ``http_session`` without the transport's own retries (T-401).
+
+        ``fetch_url`` asks a failed request again twice; on a session whose adapter retried each of those too, one
+        address cost twelve connections. The users of ``http_session`` keep its retries: that adapter is the only
+        level they have.
+        """
+        if self.proxy_manager.proxies:
+            return self.proxy_manager.get_session(retries=0)
+        if self._fetch_session is None:
+            self._fetch_session = self.proxy_manager.get_session(retries=0)
+        return self._fetch_session
+
     def close_http_session(self) -> None:
-        """Close the session ``http_session`` kept, if it kept one; the next access opens another."""
-        session, self._http_session = self._http_session, None
-        if session is not None:
+        """Close the sessions kept, if any was kept; the next access opens others."""
+        kept, self._http_session, self._fetch_session = (self._http_session, self._fetch_session), None, None
+        for session in kept:
+            if session is None:
+                continue
             try:
                 session.close()
             except Exception as e:  # closing a connection must never fail the run
@@ -356,31 +378,40 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         before_sleep=_before_sleep_log_retry,
         reraise=True,
     )
-    def fetch_url(self, url: str, **kwargs: Any) -> requests.Response:
-        """Fetch a URL with tenacity retry logic and a 30-second timeout.
+    def _request(self, url: str, **kwargs: Any) -> requests.Response:
+        kwargs.setdefault("timeout", _FETCH_TIMEOUT)
+        response = self._request_session.get(url, **kwargs)
+        response.raise_for_status()
+        return response
 
-        This is the recommended method for all HTTP GET requests in ETL
-        subclasses.  It applies exponential-backoff retries for transient
-        network / timeout errors and enforces a 30-second connection timeout.
+    def fetch_url(self, url: str, **kwargs: Any) -> requests.Response:
+        """Fetch a URL, asking again the requests that fail in a way worth it.
+
+        This is the recommended method for all HTTP GET requests in ETL subclasses. A connection error, a timeout,
+        a 429 and a 5xx are asked again, three attempts in all, two and four seconds apart; it is the only level of
+        retries of the request (T-401). A connection has ten seconds to be established and a body thirty to arrive
+        unless the caller says otherwise: each address of a name is tried in turn with the whole connect timeout, and
+        a site that was down answered nothing for a minute per request with thirty.
+
+        When the third attempt fails the request has given up, and the stage that asked (``extract``, ``transform``,
+        ``load``) is not started again by the base class: every request of a new attempt would fail the same way.
 
         Args:
             url: The URL to fetch.
             **kwargs: Additional keyword arguments forwarded to
-                ``requests.Session.get()`` (e.g. *headers*, *params*).
+                ``requests.Session.get()`` (e.g. *headers*, *params*, *timeout*).
 
         Returns:
             A ``requests.Response`` object.
 
         Raises:
-            requests.exceptions.RetryError: After all retry attempts are
-                exhausted.
+            requests.exceptions.RequestException: The error of the third attempt, as it was raised.
         """
-        # Ensure a 30-second timeout unless the caller explicitly overrides it
-        kwargs.setdefault("timeout", 30)
-        session = self.http_session
-        response = session.get(url, **kwargs)
-        response.raise_for_status()
-        return response
+        try:
+            return self._request(url, **kwargs)
+        except _RETRYABLE_ERRORS:
+            self._request_gave_up = True
+            raise
 
     def fetch_json(self, url: str, **kwargs: Any) -> Any:
         """Fetch a URL and return the parsed JSON response.
@@ -413,16 +444,23 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
     def _retry_operation(self, operation_name: str, operation_func) -> Any:
         last_exception = None
         for attempt in range(self.max_retries + 1):
+            self._request_gave_up = False
             try:
                 return operation_func()
             except Exception as e:
                 last_exception = e
+                if self._request_gave_up:
+                    # A request used its three attempts (T-401): every request of a new attempt would fail the same
+                    # way, each after its connect timeout.
+                    self.logger.error(f"{operation_name} failed, its request gave up: {e}")
+                    raise
                 if attempt < self.max_retries:
                     delay = self.retry_delay * (2**attempt)
                     self.logger.warning(f"{operation_name} failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. Retrying in {delay}s...")
                     time.sleep(delay)
                 else:
-                    self.logger.error(f"{operation_name} failed after {self.max_retries + 1} attempts: {e}")
+                    attempts = self.max_retries + 1
+                    self.logger.error(f"{operation_name} failed after {attempts} attempt{'s' if attempts != 1 else ''}: {e}")
         if last_exception:
             raise last_exception
 
