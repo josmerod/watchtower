@@ -170,6 +170,9 @@ def process_kagi_articles(
 def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
     """Save processed Kagi articles to JSON files by category.
 
+    The JSON file is the one every reader opens: a write that fails ends the run. The CSV copy next to it has no reader,
+    so a write that fails there is logged and the run goes on.
+
     Args:
         processed_data: Dictionary mapping category names to lists of processed article dictionaries
     """
@@ -192,6 +195,7 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
             logger.info(f"Saved {len(articles)} Kagi {category} articles to {output_file}")
         except (OSError, TypeError, ValueError) as e:
             logger.error(f"Error saving Kagi {category} articles to JSON: {e}")
+            raise  # nothing reads a Kagi category without this file: the run has failed, and main() re-raises
 
         # Also save as CSV for easier viewing
         csv_file = os.path.join(output_dir, f"kagi_{category}.csv")
