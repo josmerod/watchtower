@@ -174,8 +174,7 @@ def main() -> None:
     try:
         entries = fetch_lemmy()
         if not entries:
-            logger.warning("No entries fetched from Lemmy. Exiting.")
-            return
+            raise RuntimeError("Lemmy ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_lemmy_entries(entries)
         logger.info(f"Lemmy ETL complete: {len(entries)} posts.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
