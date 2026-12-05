@@ -883,3 +883,48 @@ def test_main_exits_one_when_the_alerts_could_not_be_synced(root: Path, monkeypa
 
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][-1] == "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written"
     assert len(snapshot(root)["rows"]) == 1
+
+
+def test_an_alert_store_that_takes_nothing_fails_the_run(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The store cannot be read or written (here: a directory sits where the file should be). ``rules_store`` logs and swallows both, and
+    the sync reports ``created`` for a rule that never reached the disk: until T-381 the run exited 0 with the counts at INFO, and the
+    user's alert was nowhere. The store is read back after the sync: a rule it lacks fails the run."""
+    rules.mkdir(parents=True)
+    write_list(root, [LIST[1]])
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records if r.name == "PriceWatch_ETL"] == [
+        f"Price watch ETL: the alerts were not synced: the store did not take 1 rule ({rules_store.price_rule_id('m705')})",
+        "Price watch ETL: the alerts were not synced; they are tried again on the next reading; the prices were read and written",
+    ]
+    assert len(snapshot(root)["rows"]) == 1
+
+
+def test_a_rule_the_store_kept_as_built_is_not_reported(root: Path, rules: Path) -> None:
+    """The read-back after the sync knows a rule the user paused and a rule the sync left unchanged: both are in the store as built."""
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
+    assert rules_store.pause_rule(rules_store.price_rule_id("mx-keys-s"), rules_file=rules) is True
+    before = rules.read_bytes()
+
+    second = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher(), data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert (second.alerts_failed, second.failed, second.held) == (False, False, [])
+    assert rules.read_bytes() == before and second.alert_counts["unchanged"] == 2
+
+
+def test_a_rule_the_store_keeps_at_its_old_target_is_reported(root: Path, rules: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user raised the target and the store could not be written: it still holds the rule built with the old one, while the sync
+    reported ``updated``. The read-back tells the two apart."""
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products([LIST[1]]), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    monkeypatch.setattr(etl.rules_store, "save_rules", lambda *args, **kwargs: False)  # the write fails, as silently as the real one does
+    raised = products([{**LIST[1], "target_price": 38.0}])
+
+    second = etl.run_cycle(raised, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert rules.read_bytes() == before  # the store did not take it
+    assert second.alert_counts["updated"] == 1
+    assert (second.alerts_failed, second.failed) == (True, True)

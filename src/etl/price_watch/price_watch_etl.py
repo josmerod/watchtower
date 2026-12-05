@@ -29,8 +29,9 @@ A rule is the user's alert, and resolving one by accident is worse than keeping 
   skipped for the run, the store stays as it was, the line says so and the run exits 1. The next run that reads
   every platform of the list syncs again.
 
-A sync of the alerts that raises fails the run too: what was read stays written, and the alerts are tried again on
-the next reading.
+A sync of the alerts that raises fails the run too, and so does a store that took nothing: ``rules_store`` logs and
+swallows a store it cannot read or write, so the store is read back after the sync, and a rule it lacks fails the
+run. What was read stays written, and the alerts are tried again on the next reading.
 
 Run it through ``.agents/skills/etl-pipeline/scripts/run_etl_temp_root.py``; it never writes the list.
 """
@@ -207,6 +208,38 @@ def _unreads(at_risk: list[tuple[str, list[str]]], unknown: list[str]) -> str:
     return "; ".join(parts)
 
 
+_AS_BUILT = ("description", "price", "platform", "target_price")  # what makes the alert what it is; the user's pause and the stamps are the store's
+
+
+def unsynced_rules(rows: list[dict[str, Any]], rules_file: Path) -> list[str]:
+    """The rules the store lacks after a sync: per product of ``rows``, its rule when the store does not hold it as the rows built it.
+
+    ``rules_store`` logs and swallows a store it cannot read or write, so ``sync_price_rules`` reports ``created`` for a rule that never
+    reached the disk. Reading the store back is the only way to know.
+
+    Args:
+        rows: The rows the sync received.
+        rules_file: The shared alert store.
+
+    Returns:
+        The ids of the rules missing or different, in the order of ``rows``.
+    """
+    stored = {str(rule.get("id")): rule for rule in rules_store.load_rules(rules_file) if isinstance(rule, dict)}
+    lost, seen = [], set()
+    for row in rows:
+        product_id = str(row.get("product_id") or "")
+        if not product_id or product_id in seen:
+            continue
+        seen.add(product_id)
+        rule = rules_store.build_price_rule([other for other in rows if str(other.get("product_id")) == product_id])
+        if rule is None:
+            continue  # nothing under the target, nothing to alert
+        kept = stored.get(str(rule["id"]))
+        if kept is None or any(kept.get(field) != rule[field] for field in _AS_BUILT):
+            lost.append(str(rule["id"]))
+    return lost
+
+
 def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, data_dir: Path, rules_file: Path | None = None, adapters: dict[str, Adapter] | None = None) -> CycleResult:
     """Read what is due, write the snapshot and the state, and sync the alerts.
 
@@ -298,6 +331,11 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
             except (OSError, ValueError) as exc:  # what was read stays written; the alerts are tried again on the next reading
                 logger.error(f"Price watch ETL: the alerts were not synced ({type(exc).__name__}: {exc})")
                 result.alerts_failed = result.failed = True
+            else:
+                lost = unsynced_rules(result.rows, rules_file)  # a store rules_store could not write is not an exception of its own
+                if lost:
+                    logger.error(f"Price watch ETL: the alerts were not synced: the store did not take {_count(len(lost), 'rule')} ({', '.join(lost)})")
+                    result.alerts_failed = result.failed = True
     return result
 
 
