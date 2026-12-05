@@ -416,7 +416,7 @@ def _render_news_results(source_keys: list[str], search_term: str | None = None)
 
     table_body_rows = []
     for article in shown:
-        # Match by id, url, source or trending term in the title
+        # Match by id, by url or by a trending term in the title
         trend_record = match_item_trend(article, trending_map)
 
         # Title fallbacks: common across news sources

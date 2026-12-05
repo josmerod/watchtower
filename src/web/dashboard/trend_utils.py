@@ -56,9 +56,14 @@ def render_trend_badge(trend_data: dict | None) -> html.Span | None:
 def match_item_trend(item: dict, trending_map: dict[str, dict]) -> dict | None:
     """Return the trend record matching an item, or None.
 
-    Match order: item id, item url, category/source, then trending term in
-    the title (word boundary). The term fallback covers sources whose items
-    carry no stable id (most RSS-shaped news files).
+    Match order: item id, item url, then trending term in the title (word
+    boundary). The term fallback covers sources whose items carry no stable
+    id (most RSS-shaped news files).
+
+    Nothing is matched by source: a record describes one item, and the map is
+    keyed by the item's id (``get_trending_items_map``). A lookup by source
+    would badge every item of a source that has one trending item with that
+    item's term.
     """
     if not trending_map:
         return None
@@ -72,10 +77,6 @@ def match_item_trend(item: dict, trending_map: dict[str, dict]) -> dict | None:
         for record in trending_map.values():
             if record.get("url") and record["url"] == item_url:
                 return record
-
-    source = item.get("source")
-    if source and f"category:{source}" in trending_map:
-        return trending_map[f"category:{source}"]
 
     title = str(item.get("title") or item.get("name") or "")
     if title:
