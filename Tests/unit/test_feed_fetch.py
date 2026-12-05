@@ -13,6 +13,12 @@ kept the one of the first hop.
 The bytes are given to ``feedparser`` with the headers of the answer, as when feedparser made the request itself: they
 settle the character set, and where the document came from completes a relative link.
 
+A challenge is recognised by the status and the headers, never by a title (T-392): a 4xx or a 5xx that carries
+Cloudflare's header of a challenge is asked no more, and a feed whose channel, or whose first entry, is called «Just a
+moment» is a feed. Until then the first 4000 bytes were searched for Cloudflare's title, and such a feed was refused. A
+200 is an answer whatever its body holds: a page there is a feed that answered nothing, which feedparser marks ``bozo``
+and the module reports in its warning of a feed without entries.
+
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake.
 """
 
@@ -39,7 +45,8 @@ URL = "https://alpha.example.com/feed"
 LABEL = "Alpha"
 MOVED_TO = "https://blog.alpha.example.com/posts/atom.xml"  # where the document came from: a redirect led there
 RSS_HEADERS = {"Content-Type": "application/rss+xml; charset=utf-8"}
-CHALLENGE_HEADERS = {"cf-mitigated": "challenge", "Content-Type": "text/html"}
+CHALLENGE_HEADERS = {"cf-mitigated": "challenge", "Content-Type": "text/html"}  # what Cloudflare answers a challenge with
+HTML_HEADERS = {"Content-Type": "text/html"}
 CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></body></html>"
 # What the connection does when it fails: refused, cut while the answer is read, never answered. Each one raises its own class.
 CONNECTION_FAILURES = [requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout, requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError]
@@ -59,6 +66,9 @@ def _feed(*entries: str) -> bytes:
 ONE_ENTRY = (
     "<item><title>One entry</title><link>https://example.com/one</link><guid>https://example.com/one</guid><pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><description><p>A summary</p></description></item>"
 )
+# Two feeds nobody would refuse: their first entry, or their channel, is called the way Cloudflare calls its page.
+JUST_A_MOMENT_FIRST_ENTRY = _feed("<item><title>Just a moment, please</title><link>https://example.com/wait</link></item>", ONE_ENTRY)
+JUST_A_MOMENT_CHANNEL = _feed(ONE_ENTRY).replace(b"<title>A blog</title>", b"<title>Just a moment: notes on waiting</title>")
 
 # A document written in ISO-8859-2 that says so nowhere but the Content-Type of its answer (read as anything else, feedparser
 # guesses windows-1252 and the title changes), in a channel that declares no address of its own and whose entry link is relative
@@ -274,19 +284,43 @@ def test_a_connection_failure_is_asked_three_times(monkeypatch: pytest.MonkeyPat
     _assert_no_address(caplog)
 
 
-@pytest.mark.parametrize(
-    ("answer", "status"),
-    [(_Answer(b"", 503, CHALLENGE_HEADERS), 503), (_Answer(b"", 429, CHALLENGE_HEADERS), 429), (_Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}), 200)],
-    ids=["header with a 503", "header with a 429", "page with a 200"],
-)
+@pytest.mark.parametrize(("answer", "status"), [(_Answer(b"", 503, CHALLENGE_HEADERS), 503), (_Answer(b"", 429, CHALLENGE_HEADERS), 429)], ids=["header with a 503", "header with a 429"])
 def test_a_challenge_is_asked_once_even_behind_a_status_worth_another_attempt(monkeypatch: pytest.MonkeyPatch, pauses: list[float], answer: _Answer, status: int) -> None:
-    """The status alone would be tried again; Cloudflare's header, or its page, says a plain client will never pass."""
+    """The status alone would be tried again; Cloudflare's header says a plain client will never pass."""
     calls = _serve(monkeypatch, answer)
 
     with pytest.raises(FeedUnavailable, match=f"^HTTP {status}, Cloudflare challenge$"):
         fetch_feed(URL, LABEL, _logger())
 
     assert [call["url"] for call in calls] == [URL] and pauses == []
+
+
+def test_a_page_answered_with_a_200_is_a_feed_that_answered_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """Its title used to make it a challenge, refused after one request. A 200 is an answer whatever its body holds (T-392): the feed comes
+    back bozo and without entries, and the module that asked says so in its own warning. The helper writes no line."""
+    calls = _serve(monkeypatch, _Answer(CHALLENGE_PAGE, 200, HTML_HEADERS))
+
+    feed = fetch_feed(URL, LABEL, _logger())
+
+    assert [call["url"] for call in calls] == [URL] and pauses == []
+    assert feed.bozo and feed.entries == []
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize(
+    ("document", "channel", "titles"),
+    [(JUST_A_MOMENT_FIRST_ENTRY, "A blog", ["Just a moment, please", "One entry"]), (JUST_A_MOMENT_CHANNEL, "Just a moment: notes on waiting", ["One entry"])],
+    ids=["first entry", "channel"],
+)
+def test_a_feed_called_just_a_moment_is_a_feed_and_is_read(monkeypatch: pytest.MonkeyPatch, document: bytes, channel: str, titles: list[str]) -> None:
+    """The title rule of T-375 refused this feed as Cloudflare's page (T-392). A challenge is an answer with its header, never a title."""
+    calls = _serve(monkeypatch, _Answer(document))
+
+    feed = fetch_feed(URL, LABEL, _logger())
+
+    assert [call["url"] for call in calls] == [URL]  # asked once, like any feed that answered
+    assert feed.bozo is False and feed.feed.title == channel
+    assert [entry.title for entry in feed.entries] == titles
 
 
 @pytest.mark.parametrize("error", HOPELESS_REQUESTS)
@@ -330,9 +364,36 @@ def test_what_reading_the_document_raises_leaves_the_helper_as_it_is(monkeypatch
         (_Answer(b"", 500), ("HTTP 500", True)),
         (_Answer(b"", 503), ("HTTP 503", True)),
         (_Answer(b"", 429, CHALLENGE_HEADERS), ("HTTP 429, Cloudflare challenge", False)),  # the status alone would be tried again
-        (_Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}), ("HTTP 200, Cloudflare challenge", False)),
+        (_Answer(b"", 503, CHALLENGE_HEADERS), ("HTTP 503, Cloudflare challenge", False)),
+        (_Answer(b"", 404, CHALLENGE_HEADERS), ("HTTP 404, Cloudflare challenge", False)),
+        (_Answer(CHALLENGE_PAGE, 200, HTML_HEADERS), None),  # answered, with a page: a feed that answered nothing, whatever its title says
+        (_Answer(CHALLENGE_PAGE, 200, CHALLENGE_HEADERS), None),  # the status decides: the header on a 200 does not make a challenge
+        (_Answer(CHALLENGE_PAGE, 404, HTML_HEADERS), ("HTTP 404", False)),  # a page of error is a 4xx, not a challenge
+        (_Answer(b"", 429, HTML_HEADERS), ("HTTP 429, rate limited", True)),  # a 429 that comes as HTML is still a rate limit: worth another attempt
+        (_Answer(b"", 503, HTML_HEADERS), ("HTTP 503", True)),  # and a 5xx that comes as HTML a server error
     ],
-    ids=["200 with entries", "200 without entries", "200 malformed", "200 empty", "204", "304", "400", "403", "404", "429", "500", "503", "429 with the header", "200 with the page"],
+    ids=[
+        "200 with entries",
+        "200 without entries",
+        "200 malformed",
+        "200 empty",
+        "204",
+        "304",
+        "400",
+        "403",
+        "404",
+        "429",
+        "500",
+        "503",
+        "429 with the header",
+        "503 with the header",
+        "404 with the header",
+        "200 with the page",
+        "200 with the page and the header",
+        "404 with the page",
+        "429 in HTML",
+        "503 in HTML",
+    ],
 )
 def test_what_counts_as_a_refusal(answer: _Answer, refusal: tuple[str, bool] | None) -> None:
     """The rule every feed of the family follows: why an answer is not the feed asked for, and whether another attempt may get it."""

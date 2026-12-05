@@ -8,7 +8,8 @@ with ``requests`` and handed to ``feedparser`` as bytes (T-374). Until then ``fe
 and it raises for neither an HTTP error nor a connection never made, and nothing held a timeout on the socket. A feed
 that cannot be read is ONE ERROR line with its cause (the HTTP status, or the class of the exception: never the
 address): the run goes on with the others, and fails when none could be read. A connection error, a timeout, a 429 and
-a 5xx are tried again, three attempts in all; any other 4xx, and an answer that carries a challenge, are not.
+a 5xx are tried again, three attempts in all; any other 4xx, and a 4xx or a 5xx that carries Cloudflare's challenge
+header, are not. No title is read for it: a feed called «Just a moment» is a feed.
 """
 
 import json

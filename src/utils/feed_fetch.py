@@ -11,6 +11,9 @@ that answered is not asked again. The status read is the one of the final answer
 itself, where feedparser kept the status of the first hop. A 3xx that is still the final answer therefore led
 nowhere, and is a failed request like a 4xx.
 
+A challenge is a 4xx or a 5xx that carries Cloudflare's header of one (T-392): no title is read for it, so a feed
+called «Just a moment» is a feed, and a 200 that holds a page is a feed that answered nothing.
+
 The bytes are given to ``feedparser`` with the headers of the answer, as when feedparser made the request itself:
 they settle the character set, and where the document came from completes a relative link.
 
@@ -37,10 +40,9 @@ MAX_ATTEMPTS = 3  # a connection error, a timeout, a 429 and a 5xx are worth ano
 RETRY_DELAY = 5  # seconds between two attempts
 # Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.
 TRANSIENT_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError)
-# Cloudflare's interstitial. A plain client never passes it, so such an answer is never tried again.
+# Cloudflare's interstitial: the header it answers a challenge with. A plain client never passes it, so such an answer is never tried again.
 CHALLENGE_HEADER = "cf-mitigated"
 CHALLENGE_VALUE = "challenge"
-CHALLENGE_TITLE = "<title>Just a moment"
 
 
 class FeedUnavailable(RuntimeError):
@@ -66,10 +68,14 @@ def _refusal(response: requests.Response) -> tuple[str, bool] | None:
     The retry policy of the family (T-375): a 429 and a 5xx are tried again; any other 4xx is not, nor is a challenge.
     The status is the one of the final answer: ``requests`` follows a redirect itself, where feedparser kept the status of
     the first hop. A 3xx that is still the final answer therefore led nowhere, and is a failed request like a 4xx.
+
+    A challenge is read in the status and the headers alone (T-392): a 4xx or a 5xx that carries Cloudflare's header of one.
+    The body is never read for it. Until T-392 its first 4000 bytes were searched for Cloudflare's title, «Just a moment»,
+    and a feed whose channel, or whose first entry, is called that way was refused. A 200 is an answer whatever its body
+    holds: a page there is a feed that answered nothing, ``bozo`` and without entries, and the module says so.
     """
     status = response.status_code
-    head = response.content[:4000].decode("utf-8", errors="replace")
-    if response.headers.get(CHALLENGE_HEADER, "").lower() == CHALLENGE_VALUE or CHALLENGE_TITLE in head:
+    if status >= 400 and response.headers.get(CHALLENGE_HEADER, "").lower() == CHALLENGE_VALUE:
         return f"HTTP {status}, Cloudflare challenge", False
     if status == 429:
         return "HTTP 429, rate limited", True

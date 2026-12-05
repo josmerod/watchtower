@@ -86,8 +86,9 @@ def fetch_rss_entries(url: str) -> list[dict[str, Any]]:
     """Fetch entries from an RSS/Atom feed URL, through ``fetch_feed`` like the feeds of Substack and RSS Feeds (T-392).
 
     ``requests`` makes the request, with 30 s on the socket: a connection error, a timeout, a 429 and a 5xx are asked three
-    times, any other 4xx and a challenge once. Until T-392 ``feedparser.parse`` made the request itself, with neither. It
-    follows a redirect itself too, so the listing is read from where its document came.
+    times, any other 4xx and a challenge (a 4xx or a 5xx with Cloudflare's header; no title is read) once. Until T-392
+    ``feedparser.parse`` made the request itself, with neither. It follows a redirect itself too, so the listing is read
+    from where its document came.
 
     Raises:
         FeedUnavailable: the feed could not be read: every attempt of its request failed, or reading its document raised.

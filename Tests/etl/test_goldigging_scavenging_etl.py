@@ -10,7 +10,9 @@ socket, no retry, and the status of the first hop of a redirect. It reads throug
 Substack and RSS Feeds: ``requests`` asks (30 s on the socket), a connection error, a timeout, a 429 and a 5xx are asked
 three times with a pause between two, any other 4xx and a challenge once, and a feed that cannot be read raises
 ``FeedUnavailable`` after ONE ERROR line. ``requests`` follows a redirect itself, so a listing behind one is read from
-where its document came. (What the library raises over bytes is covered in ``Tests/unit/test_audit_quick_wins.py``.)
+where its document came. A challenge is a 4xx or a 5xx that carries Cloudflare's header, never a title: a listing whose
+first torrent is called «Just a moment» is a listing. (What the library raises over bytes is covered in
+``Tests/unit/test_audit_quick_wins.py``.)
 
 No network and no real credential here. ``requests.get`` is replaced with what a tracker answers for each kind of answer
 (shapes taken from feedparser on 2026-12-05, against a local server), and the two variables hold made-up values.
@@ -66,6 +68,8 @@ NO_ENTRY = b"""<?xml version="1.0" encoding="UTF-8"?>
 """
 # What a tracker answers to an address it does not serve: a page, not a feed.
 PAGE = b"<!doctype html><html><body>Just a moment...</body></html>"
+# A listing nobody would refuse: its first torrent is called the way Cloudflare calls its challenge page.
+JUST_A_MOMENT_ENTRY = ONE_ENTRY.replace(b"<title>Course one</title>", b"<title>Just a moment, please</title>")
 # A feed address as the configuration expands it: the query is the account, so neither the log nor an error may carry it.
 FEED_URL = "https://tracker.example/t.rss?u=not-a-real-user;tp=not-a-real-key"
 PUBLIC_URL = "https://tracker.example/t.rss"
@@ -209,6 +213,23 @@ def test_a_keyed_run_that_reads_the_listings_saves_their_entries(monkeypatch: py
         records = json.loads((output / f"{category}_rss_entries.json").read_text(encoding="utf-8"))
         assert [(record["title"], record["link"], record["category"], record["source"]) for record in records] == [("Course one", "https://tracker.example/t/1", category, "ipt")]
         assert (output / f"{category}_rss_entries.csv").is_file() and (output / category / "ipt_entries.json").is_file()
+
+
+def test_a_listing_whose_first_entry_is_called_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The rule of the titles, which the family had until T-392, took this listing for Cloudflare's page and refused it. A challenge is an answer
+    with its header, never a title: the torrent is saved as in any good run, with neither a warning nor an error."""
+    _with_tokens(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="ScavengingETL")
+    calls = _serve(monkeypatch, lambda url, attempt: _Answer(JUST_A_MOMENT_ENTRY))
+
+    scavenging_etl.main()
+
+    assert len(calls) == 2  # one request per listing: a listing that answered is not asked again
+    output = run_root / OUTPUT
+    for category in CATEGORIES:
+        records = json.loads((output / f"{category}_rss_entries.json").read_text(encoding="utf-8"))
+        assert [(record["title"], record["link"]) for record in records] == [("Just a moment, please", "https://tracker.example/t/1")]
+    assert _lines(caplog) == []
 
 
 # What a listing answers when it cannot be read, and what the ETL makes of it: the cause it names, and how many attempts that cause is worth.

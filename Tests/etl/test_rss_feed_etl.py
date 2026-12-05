@@ -4,7 +4,7 @@ Until the change ``feedparser.parse`` made the request itself, and it raises for
 
 What the change adds, under the retry policy of the family (T-375): every request carries a timeout and the headers feedparser sent while it fetched the feeds itself; a connection error, a timeout, a 429 and a 5xx are asked three times at most, with a pause between two; any other 4xx, and an answer that carries a challenge, once; and a feed that answered, with entries or without, is not asked again. ``requests`` follows a redirect itself, so the module reads the status of the final answer, where feedparser kept the one of the first hop.
 
-Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with Substack and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read.
+Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with Substack and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first entry called «Just a moment», and a 200 that holds a page is a feed that answered nothing, like a feed without entries.
 
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
@@ -53,6 +53,10 @@ def _feed(*entries: str) -> bytes:
 ONE_ENTRY = (
     "<item><title>One entry</title><link>https://example.com/one</link><guid>https://example.com/one</guid><pubDate>Fri, 04 Dec 2026 10:00:00 +0000</pubDate><description><p>A summary</p></description></item>"
 )
+JUST_A_MOMENT_ENTRY = "<item><title>Just a moment, please</title><link>https://example.com/wait</link><guid>https://example.com/wait</guid><pubDate>Fri, 04 Dec 2026 09:00:00 +0000</pubDate><description><p>An entry about waiting</p></description></item>"
+# Two feeds nobody would refuse: their first entry, or their channel, is called the way Cloudflare calls its challenge page.
+JUST_A_MOMENT_FIRST_ENTRY = _feed(JUST_A_MOMENT_ENTRY, ONE_ENTRY)
+JUST_A_MOMENT_CHANNEL = _feed(ONE_ENTRY).replace(b"<title>A blog</title>", b"<title>Just a moment: notes on waiting</title>")
 
 
 def _item(title: str, link: str, pub_date: str, author: str = "", body: str = "Body") -> str:
@@ -193,6 +197,10 @@ def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [record.getMessage() for record in caplog.records if record.levelname == "ERROR" and "Error parsing feed" in record.getMessage()]
 
 
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+
+
 def _assert_no_address(records: list[logging.LogRecord]) -> None:
     """No warning and no error of the run names the address: the name of the feed and the cause, never more."""
     lines = [record.getMessage() for record in records if record.levelname in ("WARNING", "ERROR")]
@@ -320,13 +328,9 @@ def test_a_connection_failure_is_asked_three_times(monkeypatch: pytest.MonkeyPat
     _assert_no_address(caplog.records)
 
 
-@pytest.mark.parametrize(
-    ("answer", "status"),
-    [(_Answer(b"", 503, CHALLENGE_HEADERS), 503), (_Answer(b"", 429, CHALLENGE_HEADERS), 429), (_Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"}), 200)],
-    ids=["header with a 503", "header with a 429", "page with a 200"],
-)
+@pytest.mark.parametrize(("answer", "status"), [(_Answer(b"", 503, CHALLENGE_HEADERS), 503), (_Answer(b"", 429, CHALLENGE_HEADERS), 429)], ids=["header with a 503", "header with a 429"])
 def test_a_challenge_is_asked_once_even_behind_a_status_worth_another_attempt(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float], answer: _Answer, status: int) -> None:
-    """The status alone would be tried again; Cloudflare's header, or its page, says a plain client will never pass."""
+    """The status alone would be tried again; Cloudflare's header says a plain client will never pass."""
     etl = _etl()
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
     calls = _serve(monkeypatch, GOOD, **{_url("Alpha"): answer})
@@ -337,6 +341,42 @@ def test_a_challenge_is_asked_once_even_behind_a_status_worth_another_attempt(mo
     assert _errors(caplog) == [f"  → Error parsing feed 'Alpha' after 1 attempt: HTTP {status}, Cloudflare challenge"]
     assert [entry["source"] for entry in _saved(etl)] == ["RSS (Beta)"]
     _assert_no_address(caplog.records)
+
+
+def test_a_page_answered_with_a_200_is_a_feed_that_answered_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """Its title used to make it a challenge: an ERROR line that counted as a failure. A 200 is an answer whatever its body holds (T-392): the
+    warning of a feed without entries, the feed is not counted as failed, and the others are saved."""
+    etl = _etl()
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, GOOD, **{_url("Alpha"): _Answer(CHALLENGE_PAGE, 200, {"Content-Type": "text/html"})})
+
+    assert etl.run().is_successful is True
+
+    assert [call["url"] for call in calls] == [_url("Alpha"), _url("Beta")] and pauses == []  # answered: not asked again
+    assert _errors(caplog) == []
+    assert [line for line in _warnings(caplog) if "returned errors" in line] == ["Feed 'Alpha' returned errors: text/html is not an XML media type"]
+    assert [entry["source"] for entry in _saved(etl)] == ["RSS (Beta)"]
+    assert _summary(etl)["status"] == "ok"
+    _assert_no_address(caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("document", "titles"),
+    [(JUST_A_MOMENT_FIRST_ENTRY, ["Just a moment, please", "One entry"]), (JUST_A_MOMENT_CHANNEL, ["One entry"])],
+    ids=["first entry", "channel"],
+)
+def test_a_feed_called_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float], document: bytes, titles: list[str]) -> None:
+    """The title rule of T-375 took this feed for Cloudflare's page and refused it (T-392). Its entries are saved, and it is asked once."""
+    etl = _etl()
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    calls = _serve(monkeypatch, GOOD, **{_url("Alpha"): _Answer(document)})
+
+    assert etl.run().is_successful is True
+
+    assert [call["url"] for call in calls] == [_url("Alpha"), _url("Beta")] and pauses == []
+    assert _errors(caplog) == [] and _warnings(caplog) == []
+    assert [(entry["title"], entry["source"]) for entry in _saved(etl)] == [(title, "RSS (Alpha)") for title in titles] + [("One entry", "RSS (Beta)")]
+    assert _summary(etl)["status"] == "ok"
 
 
 @pytest.mark.parametrize("error", HOPELESS_REQUESTS)
