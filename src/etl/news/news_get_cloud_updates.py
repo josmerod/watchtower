@@ -39,8 +39,14 @@ HEADERS = {"User-Agent": SCRAPER_BRANDED_USER_AGENT}
 
 
 def _parse_date(date_str: str) -> str:
+    """The date in ISO 8601, or ``""`` when the feed gives none.
+
+    An entry without a date is not stamped with the time of the run, an instant at which nothing was published. It carries none:
+    every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the
+    search service; the public radar; the Tech Radar tab; the weekly digest), so the entry sorts and shows as before.
+    """
     if not date_str:
-        return datetime.now(UTC).isoformat()
+        return ""
     try:
         return datetime.fromisoformat(date_str).isoformat()
     except ValueError:

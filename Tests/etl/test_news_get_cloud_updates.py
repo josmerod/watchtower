@@ -202,3 +202,25 @@ def test_a_json_write_that_fails_halfway_leaves_no_half_file(monkeypatch: pytest
     else:
         assert [entry["source"] for entry in _saved(root)] == [f"cloud_{source}" for source in etl.FEEDS]  # the latest file was replaced, whole, before the failure
     assert [path.name for path in previous.parent.iterdir()] == ["cloud_updates_latest.json"]  # nothing half written, no temporary file left
+
+
+UNDATED = _one_entry("cncc_blog").replace(b"<pubDate>Sat, 05 Dec 2026 10:00:00 +0000</pubDate>", b"")
+
+
+def test_an_entry_whose_feed_gives_no_date_is_saved_without_one(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """An entry whose feed gives no date is saved without a date. Until the change it was stamped with the time of the run, an instant at which
+    nothing was published.
+
+    Every reader takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab and the API through it; the search service; the
+    public radar; the Tech Radar tab; the weekly digest), which is that same instant, so nothing moves for it. Only the CSV export of the News tab
+    changes: an empty date cell where it had the invented time.
+    """
+    _answer(monkeypatch, cncc_blog=UNDATED, aws_whats_new=_one_entry("aws_whats_new"), github_blog=_one_entry("github_blog"))
+
+    etl.main()
+
+    assert [(entry["source"], entry["published"]) for entry in _saved(root)] == [
+        ("cloud_aws_whats_new", "2026-12-05T10:00:00+00:00"),
+        ("cloud_cncc_blog", ""),
+        ("cloud_github_blog", "2026-12-05T10:00:00+00:00"),
+    ]
