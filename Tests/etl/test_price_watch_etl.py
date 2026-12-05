@@ -377,13 +377,19 @@ def test_the_id_is_a_slug_a_file_can_be_named_with():
     assert WatchProduct.model_validate({**LIST[0], "id": "b0bjtzklvf"}).condition == "new"  # the base model keeps the value
 
 
-def test_an_unknown_platform_is_logged_and_never_asked(root: Path, caplog: pytest.LogCaptureFixture, fetch: Fetcher) -> None:
+def test_an_unknown_platform_is_an_error_that_fails_the_run_and_the_others_are_read(root: Path, caplog: pytest.LogCaptureFixture, fetch: Fetcher, rules: Path) -> None:
+    """A platform the list names and the ETL does not know (a typo) is logged as an error and fails the run: until T-381 it was a warning
+    and exit 0. The other platforms of the product are read as usual, and what they read gets its alert."""
     entries = [{**LIST[1], "platforms": {"shopmania": "logitech m705", "ebay": "m705"}}]
     with caplog.at_level(logging.WARNING):
-        result = etl.run_cycle(products(entries), now=NOW, fetcher=fetch, data_dir=root / "data" / "price_watch")
-    assert fetch.calls == [SHOPMANIA]
-    assert any("ebay" in r.getMessage() and "unknown" in r.getMessage() for r in caplog.records)
+        result = etl.run_cycle(products(entries), now=NOW, fetcher=fetch, data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert fetch.calls == [SHOPMANIA]  # the known platform alone is asked
+    assert (result.unknown, result.held, result.failed) == (["m705/ebay"], [], True)
     assert [row["platform"] for row in result.rows] == ["shopmania"]
+    assert [r.getMessage() for r in caplog.records] == ["Logitech M705: the platform 'ebay' is unknown (known: chollometro, amazon, shopmania); its reading is not made and the run fails"]
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    assert [rule["id"] for rule in rules_store.load_rules(rules)] == ["price_m705"]  # no alert to protect: the alerts were synced
 
 
 def test_an_offer_in_another_currency_than_the_target_is_not_compared(root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -753,3 +759,95 @@ def test_main_runs_the_cycle_and_exits_zero_or_one_on_a_refusal(root: Path, fetc
     fetch.refused = {CHOLLOMETRO}
     assert etl.main() == 1
     assert len(snapshot(root)["rows"]) == 3  # the other rows stay as they were
+
+
+# --- A product the run could not judge on every platform keeps its alert ---
+
+
+def test_a_typo_in_a_platform_never_resolves_the_alert_of_the_product(root: Path, rules: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The list names a platform the ETL does not know, and it is the only platform of a product that is under target. Until T-381 the
+    product reached the alert sync without that row, nothing under target was left, and its alert resolved. Now the alerts are not synced,
+    the store stays byte for byte, and the run fails."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]  # of the keyboard only Amazon (29,99 €) is under the target
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    assert rules_store.pause_rule("price_mx-keys-s", rules_file=rules) is True
+    before = rules.read_bytes()
+    typo = products([{**entries[0], "platforms": {"chollometro": "logitech mx keys s", "amzon": "B0BJTZKLVF"}}, entries[1]])
+
+    with caplog.at_level(logging.ERROR):
+        second = etl.run_cycle(typo, now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert rules.read_bytes() == before  # the alert of the keyboard, paused by the user, is neither resolved nor changed; the other neither
+    assert (second.answered, second.refused, second.unknown, second.held, second.written, second.failed) == (2, [], ["mx-keys-s/amzon"], ["mx-keys-s"], True, True)
+    assert [row["platform"] for row in second.rows] == ["chollometro", "shopmania"]  # the platforms that exist were read
+    assert second.alert_counts == {}
+    assert [r.getMessage() for r in caplog.records if "not synced" in r.getMessage()] == [
+        "Price watch ETL: the alerts were not synced: 1 product of the list has an alert and a platform without a reading this run (mx-keys-s: amzon is unknown); the store stays as it was"
+    ]
+
+
+def test_a_product_whose_row_was_lost_keeps_its_alert_while_the_others_are_read(root: Path, rules: Path) -> None:
+    """The snapshot is gone and the state file still dates the day's readings: a product on a daily platform has nothing due, so no row
+    this run, and the sync took it for a product that left the list and resolved its alert. The next day's reading gives it its row back."""
+    data = root / "data" / "price_watch"
+    etl.run_cycle(products(), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    (data / "price_watch_latest.json").unlink()
+
+    second = etl.run_cycle(products(), now=LATER, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert rules.read_bytes() == before  # the alert of the mouse is still there, and that of the keyboard as it was
+    assert (second.asked, second.answered, second.written, second.failed) == (1, 1, True, True)  # Chollometro alone is due; the snapshot is written again
+    assert [row["platform"] for row in second.rows] == ["chollometro"]
+    assert second.held == ["m705"]  # the mouse has no row; the keyboard keeps its alert on the deal that was read, 79,99 € under its target
+
+    third = etl.run_cycle(products(), now=TOMORROW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+
+    assert (third.held, third.failed) == ([], False)  # everything was read: the alerts are synced again
+    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]
+
+
+def test_a_platform_added_to_a_product_under_target_whose_first_reading_is_refused_holds_nothing(root: Path, rules: Path) -> None:
+    """The alert of the keyboard is Amazon's and Amazon was read; the new platform was refused on its first reading and has no row. Nothing
+    would resolve by accident, so the alerts are synced as usual."""
+    data = root / "data" / "price_watch"
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]
+    etl.run_cycle(products(entries), now=NOW, fetcher=Fetcher(), data_dir=data, rules_file=rules)
+    before = rules.read_bytes()
+    wider = products([{**entries[0], "platforms": {**entries[0]["platforms"], "shopmania": "logitech mx keys s"}}, entries[1]])
+    refusing = Fetcher({"https://www.shopmania.es/shopping?q=logitech+mx+keys+s"}, status=404)  # one address: the rest of ShopMania is read
+
+    second = etl.run_cycle(wider, now=TOMORROW, fetcher=refusing, data_dir=data, rules_file=rules)
+
+    assert (second.answered, second.refused, second.unknown, second.held) == (3, ["mx-keys-s/shopmania"], [], [])
+    assert second.alert_counts["unchanged"] == 2 and rules.read_bytes() == before  # the sync ran and found nothing to change
+
+
+def test_a_first_reading_refused_of_a_product_without_alert_holds_the_alerts_of_nobody(root: Path, rules: Path) -> None:
+    """A product with no alert has nothing that could resolve by accident: the alerts are synced, and the product gets the alert of what was read."""
+    refusing = Fetcher({CAMEL})
+
+    result = etl.run_cycle(products(), now=NOW, fetcher=refusing, data_dir=root / "data" / "price_watch", rules_file=rules)
+
+    assert (result.answered, result.refused, result.unknown, result.held) == (2, ["mx-keys-s/amazon"], [], [])
+    assert sorted(r["id"] for r in rules_store.load_rules(rules)) == ["price_m705", "price_mx-keys-s"]  # the keyboard's on Chollometro's deal, 79,99 € under 80 €
+
+
+def test_main_fails_the_run_on_an_unknown_platform_and_names_what_it_did_not_sync(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The lines the orchestrator keeps: the unknown platform, the alerts not synced, and the summary of the run; the exit code is 1."""
+    entries = [{**LIST[0], "target_price": 75.0}, LIST[1]]
+    write_list(root, entries)
+    monkeypatch.setattr(etl, "fetch", Fetcher())
+    assert etl.main() == 0  # the alert of the keyboard is Amazon's, 29,99 € under 75 €
+    write_list(root, [{**entries[0], "platforms": {"chollometro": "logitech mx keys s", "amzon": "B0BJTZKLVF"}}, entries[1]])
+    caplog.clear()
+
+    with caplog.at_level(logging.ERROR):
+        assert etl.main() == 1
+
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR] == [
+        "Logitech MX Keys S: the platform 'amzon' is unknown (known: chollometro, amazon, shopmania); its reading is not made and the run fails",
+        "Price watch ETL: the alerts were not synced: 1 product of the list has an alert and a platform without a reading this run (mx-keys-s: amzon is unknown); the store stays as it was",
+        "Price watch ETL: 1 platform of the list is unknown (mx-keys-s/amzon); the alerts of 1 product were not synced (mx-keys-s); the snapshot keeps the rows of the others",
+    ]
