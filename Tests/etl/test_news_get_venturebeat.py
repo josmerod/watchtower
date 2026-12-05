@@ -256,3 +256,30 @@ def test_a_json_write_that_fails_halfway_leaves_no_half_file(root: Path, monkeyp
         (dated, *_) = [path for path in previous.parent.iterdir() if path.name.startswith("venturebeat_2") and path.suffix == ".json"]
         assert [item["source"] for item in json.loads(dated.read_text(encoding="utf-8"))] == FEEDS  # written whole first
     assert not list(previous.parent.glob("*.tmp"))  # the temporary file goes with the failure
+
+
+def test_an_iso_date_ending_in_z_gives_the_published_of_its_offset_spelling(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A date in ISO 8601 ending in ``Z`` is the same instant as its ``+00:00`` spelling, and it gives the same ``published``.
+
+    The ``Z`` case the ISO branch carried was never reached by such a date: ``Z`` is not an offset, so the date takes the third branch, where
+    ``fromisoformat`` reads the ``Z`` itself (Python 3.11+). The case is gone; the instant stays (T-381).
+    """
+    _serve(monkeypatch, **{etl.RSS_FEEDS["venturebeat_main"]: _dated_feed(("zulu", "2026-12-02T10:00:00Z"), ("offset", "2026-12-02T10:00:00+00:00"))})
+
+    etl.main()
+
+    published = {item["title"]: item["published"] for item in _saved(root) if item["source"] == "venturebeat_main"}
+    assert published["zulu"] == published["offset"] == "2026-12-02T10:00:00+00:00"
+
+
+def test_a_date_that_takes_the_iso_branch_and_cannot_be_read_there_stays_raw(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The only strings that reached the dead ``Z`` case were dates that could not be read anyway: they stay as the feed gave them, with a warning per entry."""
+    malformed = "2026-12-02T10:00:00-0Z"  # the test of the ISO branch sees a "T" and an offset; fromisoformat does not read that offset
+    _serve(monkeypatch, **{etl.RSS_FEEDS["venturebeat_main"]: _dated_feed(("malformed", malformed))})
+    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+
+    etl.main()
+
+    (entry,) = [item for item in _saved(root) if item["source"] == "venturebeat_main"]
+    assert entry["published"] == malformed
+    assert f"Could not parse publication date '{malformed}' for entry 'malformed' from venturebeat_main" in caplog.text
