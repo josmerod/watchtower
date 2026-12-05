@@ -33,7 +33,7 @@ from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import ArtifactaServerModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.skills_mcp.artifacta_etl")
 
 SOURCE = "Artifacta"
 DATA_URL = "https://artifacta.io/mcp-leaderboard/data.json"

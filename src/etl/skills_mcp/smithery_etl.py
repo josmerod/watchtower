@@ -37,7 +37,7 @@ from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import SmitheryServerModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.skills_mcp.smithery_etl")
 
 SOURCE = "Smithery"
 REGISTRY_URL = "https://registry.smithery.ai/servers?page=1&pageSize=100"

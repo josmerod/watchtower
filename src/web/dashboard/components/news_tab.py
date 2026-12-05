@@ -176,6 +176,26 @@ _TOP_TECH_DEF = next(tab_def for tab_def in NEWS_TAB_DEFINITIONS if tab_def["id"
 TOP_TECH_SEARCH_ID = _search_id_for_tab(_TOP_TECH_DEF)
 
 
+# What the Fuente column shows for a ``source`` that is a key rather than a name. The three feeds of Cloud
+# Updates give their entries one each (``cloud_`` and the key of the feed), and one of the keys is misspelled.
+# The key is the ``source`` of every entry the feed gives, which the search, the CSV export and the search
+# service read as it is, so it stays (T-398); the column shows the name of the feed.
+_SOURCE_NAMES = {
+    "cloud_aws_whats_new": "AWS What's New",
+    "cloud_cncc_blog": "CNCF Blog",
+    "cloud_github_blog": "GitHub Blog",
+}
+
+
+def _display_source(article: dict[str, Any], key: str) -> str:
+    """What the Fuente column shows for an entry: its own ``source``, else the name of its source key.
+
+    A ``source`` that is a key rather than a name (``_SOURCE_NAMES``) shows the name it stands for.
+    """
+    source = article.get("source", _ALL_NEWS_SOURCES.get(key, {}).get("name", key))
+    return _SOURCE_NAMES.get(source, source) if isinstance(source, str) else source
+
+
 def _aggregate_source_articles(source_keys: list[str], all_news_data: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Aggregate sources into one date-descending list of copies.
 
@@ -186,7 +206,7 @@ def _aggregate_source_articles(source_keys: list[str], all_news_data: dict[str, 
     for key in source_keys:
         for article in all_news_data.get(key, []):
             item = dict(article)
-            item["source_display_name"] = article.get("source", _ALL_NEWS_SOURCES.get(key, {}).get("name", key))
+            item["source_display_name"] = _display_source(article, key)
             articles.append(item)
     articles.sort(key=get_sortable_date, reverse=True)
     return articles
@@ -416,7 +436,7 @@ def _render_news_results(source_keys: list[str], search_term: str | None = None)
 
     table_body_rows = []
     for article in shown:
-        # Match by id, url, source or trending term in the title
+        # Match by id, by url or by a trending term in the title
         trend_record = match_item_trend(article, trending_map)
 
         # Title fallbacks: common across news sources
@@ -516,7 +536,7 @@ def create_news_source_tab_content(source_keys, combined_name=None, with_paginat
             # Add source name to each article for display in the table
             for article in get_all_news_data().get(key, []):
                 # Use 'source_display' to ensure we have a consistent field for the table
-                article["source_display_name"] = article.get("source", _ALL_NEWS_SOURCES[key]["name"])
+                article["source_display_name"] = _display_source(article, key)
                 all_articles_for_tab.append(article)
 
         # Sort all articles by date (descending)
@@ -734,7 +754,7 @@ def register_news_search_callbacks(app):
                     continue
                 for article in items:
                     article = dict(article)
-                    article["source_display_name"] = article.get("source", cfg.get("name", key))
+                    article["source_display_name"] = _display_source(article, key)
                     if range_seconds:
                         dt = get_sortable_date(article)
                         if dt is None:

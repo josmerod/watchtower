@@ -16,7 +16,7 @@ from src.etl.base import BaseETL
 from src.models.course import AwsSkillBuilderModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.courses.aws_skill_builder_etl")
 
 BASE_URL = "https://www.classcentral.com"
 PROVIDER_PATH = "/provider/aws-skill-builder"

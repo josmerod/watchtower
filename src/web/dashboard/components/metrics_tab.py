@@ -268,7 +268,6 @@ class MetricsManager:
             dead = dead_rows(records, registered_scripts(Path(get_project_root())), now)
             latest_by_name = {name: rec for name, rec in records.items() if isinstance(rec, dict) and name not in set(dead)}
             logger.info(f"Latest-run records from orchestrator summary: {len(latest_by_name)}" + (f"; {len(dead)} left out, no registered script" if dead else ""))
-        logger.info(f"Latest-run records from orchestrator summary: {len(latest_by_name)}")
 
         # 2) Recent run history (bounded by mtime window) for trends and error counts
         history = self._load_recent_history(summaries, now)

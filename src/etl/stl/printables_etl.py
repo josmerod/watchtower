@@ -57,7 +57,7 @@ from src.models.stl import StlList
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.stl.printables_etl")
 
 PRINTABLES_BASE_URL = "https://www.printables.com"
 PRINTABLES_API_URL = "https://api.printables.com/graphql/"

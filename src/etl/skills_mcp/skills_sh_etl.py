@@ -40,7 +40,7 @@ from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import SkillsShPeriod, SkillsShSkillModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.skills_mcp.skills_sh_etl")
 
 SOURCE = "skills.sh"
 BASE_URL = "https://www.skills.sh"

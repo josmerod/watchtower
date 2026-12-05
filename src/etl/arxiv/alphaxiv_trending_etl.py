@@ -34,7 +34,7 @@ from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.arxiv.alphaxiv_trending_etl")
 
 ETL_NAME = "alphaxiv_trending"
 ALPHAXIV_HOME_URL = "https://www.alphaxiv.org/"

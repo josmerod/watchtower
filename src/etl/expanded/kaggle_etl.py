@@ -34,7 +34,7 @@ from src.models.kaggle import KaggleDatasetModel, KaggleMetricsModel
 from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.expanded.kaggle_etl")
 
 LIST_URL = "https://www.kaggle.com/api/v1/datasets/list"
 # The listings read, ``sort_by`` and how many pages of each (20 datasets a page): the hottest, and the newest published.

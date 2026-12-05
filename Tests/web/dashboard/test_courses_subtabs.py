@@ -19,6 +19,8 @@ import pandas as pd
 import pytest
 from dash import Dash, html
 
+from src.repositories.repository_manager import create_courses_repository_manager
+from src.web.dashboard import utils as dashboard_utils
 from src.web.dashboard.components import courses_tab
 
 EXPECTED_SUBTABS = ["🔎 Todos", "Coursera", "Udemy", "LinkedIn Learning", "MS Certificaciones", "MS Applied Skills", "AWS Skill Builder", "GCP Skills Boost"]
@@ -515,3 +517,69 @@ def test_cloud_table_callbacks_read_the_search_box_and_the_language_filter():
         inputs = {spec["id"] for spec in app.callback_map[owners[0]]["inputs"]}
         assert dropdown_id in inputs, table_id
     assert not [key for key in app.callback_map if _writes_to(key, "aws-skills-language-dropdown") or _writes_to(key, "gcp-skills-language-dropdown")]  # the dropdown is only ever an Input
+
+
+# --- Which Coursera file is read first (T-393) ---
+# Two registered ETLs scrape Class Central's Coursera provider page. goldigging_coursera_courses.py adds what each
+# run reads to a catalog (data/coursera/coursera_courses.json); goldigging_deeplearningai_courses.py, a module of
+# historical name, replaces its own file with the last pages of the site on every run
+# (data/classcentral/coursera_courses.json). The subtab shows the catalog and reads the other file only when the
+# catalog is missing.
+COURSERA_CATALOG = ("coursera", "coursera_courses.json")
+COURSERA_LAST_PAGES = ("classcentral", "coursera_courses.json")
+
+
+def _coursera_root(tmp_path, *present):
+    """A data root with one one-course file for each entry of ``present``; returns (catalog, last pages), paths under it."""
+    files = []
+    for parts, title in ((COURSERA_CATALOG, "Course of the catalog"), (COURSERA_LAST_PAGES, "Course of the last pages")):
+        path = tmp_path.joinpath("data", *parts)
+        if parts in present:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps([{"title": title, "url": "https://example.invalid/course"}]), encoding="utf-8")
+        files.append(path)
+    return files
+
+
+@pytest.mark.parametrize(
+    ("present", "titles"),
+    [
+        ((COURSERA_CATALOG, COURSERA_LAST_PAGES), ["Course of the catalog"]),
+        ((COURSERA_LAST_PAGES,), ["Course of the last pages"]),
+        ((COURSERA_CATALOG,), ["Course of the catalog"]),
+        ((), []),
+    ],
+    ids=["both files: the catalog", "only the last pages: they stand in", "only the catalog", "no file: nothing loaded, and no reload loop"],
+)
+def test_coursera_loader_reads_the_first_path_that_exists(monkeypatch, tmp_path, present, titles):
+    """The tab's own loader: the first path of the list that exists; a missing file still counts as loaded."""
+    catalog, last_pages = _coursera_root(tmp_path, *present)
+    monkeypatch.setattr(courses_tab, "COURSERA_DATA_PATHS", [catalog, last_pages])
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", {})
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {})
+
+    courses_tab.load_coursera_data()
+
+    frame = courses_tab.ALL_COURSES_DATA["coursera"]
+    assert (frame["title"].tolist() if "title" in frame.columns else []) == titles
+    assert courses_tab.COURSES_DATA_LOADED["coursera"] is True
+
+
+def test_coursera_names_the_catalog_first():
+    """The order of the default list: the catalog, then the last pages as the fallback (T-393 reversed it)."""
+    assert courses_tab.COURSERA_DATA_PATHS == [dashboard_utils.get_data_path(*COURSERA_CATALOG), dashboard_utils.get_data_path(*COURSERA_LAST_PAGES)]
+    assert courses_tab.COURSERA_DATA_PATH == dashboard_utils.get_data_path(*COURSERA_CATALOG)
+
+
+def test_coursera_repository_reads_the_catalog_and_the_last_pages_only_without_it(monkeypatch, tmp_path):
+    """The courses repository manager reads the same file first as the tab, and stands on the fallback only without the catalog."""
+    catalog, last_pages = _coursera_root(tmp_path, COURSERA_CATALOG, COURSERA_LAST_PAGES)
+    monkeypatch.setattr(dashboard_utils, "get_data_path", lambda *parts: str(tmp_path.joinpath("data", *parts)))
+
+    assert create_courses_repository_manager().get("coursera")["title"].tolist() == ["Course of the catalog"]
+
+    catalog.unlink()
+    assert create_courses_repository_manager().get("coursera")["title"].tolist() == ["Course of the last pages"]
+
+    last_pages.unlink()
+    assert create_courses_repository_manager().is_available("coursera") is False

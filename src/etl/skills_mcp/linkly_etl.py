@@ -38,7 +38,7 @@ from src.etl.skills_mcp.common import text as _text
 from src.models.skills_mcp import LinklyRepoModel, LinklySkillModel
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.skills_mcp.linkly_etl")
 
 SOURCE = "Linkly"
 BASE_URL = "https://raw.githubusercontent.com/LinklyAI/best-skills/main/data/latest/rankings"

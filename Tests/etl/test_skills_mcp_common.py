@@ -11,10 +11,12 @@ from typing import Any
 
 import pytest
 import requests
+import tenacity
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.skills_mcp import common
 from src.models.skills_mcp import RankedItemModel
+from src.utils.retry import with_retry
 from Tests.etl.skills_mcp_support import SNAPSHOT
 from Tests.etl.skills_mcp_support import isolated_project_root as _isolated_project_root
 from Tests.etl.skills_mcp_support import no_network as _no_network
@@ -69,6 +71,41 @@ class TestTheRequest:
             common.http_get(URL_A)
 
         assert len(calls) == 4
+
+    @pytest.mark.parametrize("status", [403, 429, 500, 503])
+    def test_the_error_a_fake_raises_carries_its_answer(self, status):
+        """``raise_for_status()`` of a fake raises like the real one for every error status, and the error carries the answer.
+
+        The shared retry policy reads the status on that answer to tell a refusal from a server error; an error raised
+        without one counts as a failure without a status and is asked again (T-395).
+        """
+        answer = _response("", status)
+
+        with pytest.raises(requests.HTTPError) as raised:
+            answer.raise_for_status()
+
+        assert raised.value.response is answer
+
+    def test_a_refusal_raised_is_asked_once_and_a_server_error_four_times(self, monkeypatch: pytest.MonkeyPatch):
+        """A client that raises on an error status, under the shared retry policy, as these ETLs are wrapped (``with_retry``).
+
+        A 403 asked four times is what a fake whose error carries no answer used to make of a refusal (T-395).
+        """
+
+        @with_retry
+        def client(url):
+            answer = requests.get(url, timeout=5)
+            answer.raise_for_status()
+            return answer
+
+        monkeypatch.setattr(client.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+        for status, asked in ((403, 1), (503, 4)):
+            calls = _serve(monkeypatch, _response("", status))
+
+            with pytest.raises(requests.HTTPError):
+                client(URL_A)
+
+            assert (status, len(calls)) == (status, asked)
 
     def test_a_refusal_is_returned_as_it_is_without_a_retry(self, monkeypatch: pytest.MonkeyPatch):
         for status in (403, 429, 404):

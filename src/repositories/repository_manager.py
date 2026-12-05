@@ -238,10 +238,15 @@ def create_courses_repository_manager() -> RepositoryManager:
     manager = RepositoryManager("courses")
 
     # Register course repositories
+    # Coursera has two files, one per registered ETL: the catalog under data/coursera, which the Learning tab
+    # shows, and the last pages of the site under data/classcentral, which stand in when the catalog is
+    # missing (T-393). The file is chosen here, when the manager is built.
+    coursera_files = (get_data_path("coursera", "coursera_courses.json"), get_data_path("classcentral", "coursera_courses.json"))
+    coursera_file = next((path for path in coursera_files if Path(path).is_file()), coursera_files[0])
     manager.register(
         "coursera",
         DataFrameRepository(
-            get_data_path("classcentral", "coursera_courses.json"),
+            Path(coursera_file),
             default_columns=["title", "url", "rating"],
         ),
     )

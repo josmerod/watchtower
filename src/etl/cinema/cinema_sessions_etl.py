@@ -17,7 +17,6 @@ date any other way; the rule and its reason are in ``CinemaSession``.
 
 import json
 import logging
-import os
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -29,6 +28,7 @@ from src.etl.base import BaseETL
 from src.etl.cinema import babel, exhicine, filmaffinity, filmoteca
 from src.etl.cinema.common import ListingResult, PageFetcher, drop_past_days, today
 from src.models.cinema import CinemaSession, session_id, sessions_key_of
+from src.utils.file_system import write_json_whole
 
 OUTPUT_FILE = "cinema_sessions_latest.json"
 STATUS_FILE = "cinema_sources_latest.json"
@@ -176,9 +176,7 @@ class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
 
 def _write_json(path: Path, payload: Any) -> None:
     """Write ``payload`` as JSON, replacing ``path`` only once the file is complete."""
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    write_json_whole(path, payload)
 
 
 if __name__ == "__main__":

@@ -33,7 +33,7 @@ import yt_dlp
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.youtube_shorts_ocr_etl")
 
 # Configuration
 # Default target channel (can be overridden or expanded in variables)

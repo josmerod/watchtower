@@ -72,8 +72,14 @@ class TestMatchItemTrend:
         record = {"url": "http://x/1"}
         assert match_item_trend(record, self.MAP)["term"] == "docker"
 
-    def test_match_by_category(self):
-        assert match_item_trend({"source": "techcrunch"}, self.MAP)["term"] == "kubernetes"
+    def test_an_item_is_not_trending_for_its_source_alone(self):
+        """No key by source is looked up, even when the map holds one: a record describes one item.
+
+        The producer keys its records by the item's id, url or link. A lookup by source would badge every item
+        of a source that has one trending item with that item's term.
+        """
+        assert match_item_trend({"source": "techcrunch"}, self.MAP) is None
+        assert match_item_trend({"id": "u2", "source": "techcrunch", "title": "Unrelated"}, self.MAP) is None
 
     def test_match_by_title_term(self):
         assert match_item_trend({"title": "Why Docker wins"}, self.MAP)["term"] == "docker"

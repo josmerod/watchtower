@@ -29,7 +29,6 @@ Runnable standalone: ``uv run python -m src.etl.benchmarks.bridgebench_etl``.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -45,10 +44,10 @@ from playwright.sync_api import Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
-from src.utils.file_system import get_project_root
+from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.benchmarks.bridgebench_etl")
 
 BASE_URL = "https://www.bridgebench.ai"
 LEADERBOARD_URL = f"{BASE_URL}/leaderboard"
@@ -274,7 +273,8 @@ def build_files(models: list[dict[str, Any]], *, generated_at: str, prices_check
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    """Write ``payload`` as JSON to ``path``, whole or not at all."""
+    write_json_whole(path, payload)
 
 
 def write_files(files: dict[str, dict[str, Any]], folder: Path) -> list[Path]:

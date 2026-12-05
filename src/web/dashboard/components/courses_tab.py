@@ -25,11 +25,14 @@ logger = get_logger(__name__)
 
 # --- Constants ---
 # Two registered ETLs scrape Class Central's Coursera provider page and write
-# different output dirs (data/classcentral and data/coursera). Try both so the
-# tab shows data regardless of which one ran last.
+# different output dirs. The subtab shows the catalog that every run of
+# goldigging_coursera_courses.py adds to (data/coursera), and reads the other
+# file only when that one is missing: the one that
+# goldigging_deeplearningai_courses.py replaces with the last pages of the site
+# on every run (data/classcentral).
 COURSERA_DATA_PATHS = [
-    get_data_path("classcentral", "coursera_courses.json"),
     get_data_path("coursera", "coursera_courses.json"),
+    get_data_path("classcentral", "coursera_courses.json"),
 ]
 COURSERA_DATA_PATH = COURSERA_DATA_PATHS[0]
 UDEMY_DATA_PATH = get_data_path("udemy", "udemy_courses.json")

@@ -53,7 +53,6 @@ Output:
 """
 
 import json
-import os
 import re
 import time
 from collections.abc import Iterable
@@ -65,11 +64,11 @@ import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.models.github import TrendshiftPeriod, TrendshiftRepoModel
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger(__name__)
+logger = get_logger("src.etl.github.trendshift_etl")
 
 TRENDSHIFT_BASE_URL = "https://trendshift.io"
 GITHUB_BASE_URL = "https://github.com"
@@ -415,9 +414,7 @@ def load_first_seen(paths: list[Path]) -> dict[str, datetime]:
 
 def _write_json(path: Path, data: Any) -> None:
     """Write JSON so a reader never sees half a file: a sibling temporary file, then replaced."""
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, path)
+    write_json_whole(path, data)
 
 
 def save_trendshift(records: list[dict[str, Any]], period: TrendshiftPeriod, output_dir: str | Path | None = None, now: datetime | None = None) -> Path:
