@@ -7,11 +7,12 @@ instruction following) refreshed roughly every six months.
 Transport note: the leaderboard data files (``table_<release>.csv`` etc.) are
 served keyless, but the origin 404s plain ``requests`` clients (TLS/HTTP2
 fingerprint filtering) while real browsers always succeed. The ETL therefore
-renders the site in the shared browserless Chrome instance (same pattern as
-``src.etl.news.news_get_uneed`` / ``src.etl.opensource.opensource_projects_etl``:
-``BROWSERLESS_ENDPOINT`` env var with localhost fallback) and reads the
-leaderboard straight from the rendered DOM. The raw CSV observed on the wire is
-persisted alongside the output for provenance when available.
+renders the site in a browser and reads the leaderboard straight from the
+rendered DOM. The browser is the Chromium of the image, as Playwright configures
+it; the shared browserless Chrome instance (``BROWSERLESS_ENDPOINT`` env var,
+as in ``src.etl.news.news_get_uneed``) comes only when that one cannot launch
+(T-363). The raw CSV observed on the wire is persisted alongside the output for
+provenance when available.
 
 Output (under ``data/benchmarks/``):
 - ``livebench_latest.json`` — parsed leaderboard (per-model category scores).
@@ -22,8 +23,10 @@ Output (under ``data/benchmarks/``):
   folder of its ``table.csv`` says it too (T-306).
 - ``livebench_scores.csv`` — raw scores CSV captured from the page load.
 
-Failure policy: when scraping fails after retries the existing files are left
-untouched (last-good data wins).
+Failure policy: when scraping fails after retries nothing is written, the
+existing files are left untouched (last-good data wins) and ``run()`` raises,
+so the cycle fails instead of saying ``SUCCESS`` (until T-363 it logged a
+warning and exited 0).
 
 Runnable standalone: ``uv run python -m src.etl.benchmarks.livebench_etl``
 """
@@ -36,11 +39,14 @@ import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
+
+if TYPE_CHECKING:  # Playwright is imported when the ETL scrapes, as it always was; the names are for the type checker
+    from playwright.sync_api import Browser, BrowserContext, Playwright
 
 logger = get_logger(__name__)
 
@@ -50,6 +56,7 @@ RAW_CSV_NAME = "livebench_scores.csv"
 REQUEST_TIMEOUT = 90
 RETRY_DELAYS: tuple[int, ...] = (5, 15)
 COST_KEY = "cost_per_successful_task"
+NO_DATA_MESSAGE = "No LiveBench data fetched: nothing was saved and the previous files are kept"
 
 # JS executed in the page: grab the release shown in the header plus the rows
 # of the largest table (the leaderboard). Kept as a module constant so tests
@@ -186,12 +193,41 @@ def _wait_for_table(page, timeout_s: int = 30) -> None:
         time.sleep(1)
 
 
+def _open_browser(p: Playwright) -> tuple[Browser, BrowserContext]:
+    """Launch the Chromium of the image; the remote browser only when that launch fails.
+
+    The image's browser gets the context Playwright gives it by default: no user agent, no viewport. That is the
+    configuration that loaded the page in under a second, where the remote browser (an old Chromium, 121) timed out in
+    two loads of five and left one run in twenty empty with exit code 0 (T-363). The remote one comes only when
+    ``BROWSERLESS_ENDPOINT`` names one, with the context it always had.
+
+    Raises:
+        Whatever Playwright raised when neither browser could be opened. The caller logs the type alone: a Playwright
+            message quotes the address of the remote browser.
+    """
+    try:
+        browser = p.chromium.launch(headless=True)
+    except Exception as e:  # broad by design: Playwright launch fallback (no local Chromium on this machine)
+        # The first line of Playwright's message says what is missing. It can only name an executable of this machine:
+        # the launch never reaches the remote browser, whose address is what must not reach the log.
+        reason = str(e).partition("\n")[0]
+        named = f"{type(e).__name__}: {reason}" if reason else type(e).__name__
+        endpoint = os.getenv("BROWSERLESS_ENDPOINT")
+        if not endpoint:
+            logger.warning(f"Could not launch the local browser ({named}). BROWSERLESS_ENDPOINT is not set: no remote browser to fall back to.")
+            raise
+        logger.warning(f"Could not launch the local browser ({named}). Falling back to the remote one.")
+        browser = p.chromium.connect_over_cdp(endpoint)  # raises with the endpoint in its message: the caller logs the type alone
+        return browser, browser.new_context(viewport={"width": 1920, "height": 1080}, user_agent=SCRAPER_DEFAULT_USER_AGENT)
+    return browser, browser.new_context()
+
+
 def scrape_leaderboard() -> dict[str, Any] | None:
-    """Render livebench.ai in browserless and extract the leaderboard.
+    """Render livebench.ai in the Chromium of the image (else in the remote browser) and extract the leaderboard.
 
     Returns:
         ``{"release": ..., "rows": ..., "raw_csv": ...}`` on success, ``None``
-        on any failure (logged, never raised).
+        on any failure (logged with the type of the error alone, never raised).
     """
     from playwright.sync_api import sync_playwright
 
@@ -215,16 +251,7 @@ def scrape_leaderboard() -> dict[str, Any] | None:
 
     try:
         with sync_playwright() as p:
-            browserless_ws = os.getenv("BROWSERLESS_ENDPOINT", "ws://localhost:3000")
-            try:
-                logger.info(f"Connecting to remote browser at {browserless_ws}")
-                browser = p.chromium.connect_over_cdp(browserless_ws)
-                context = browser.new_context(viewport={"width": 1920, "height": 1080}, user_agent=SCRAPER_DEFAULT_USER_AGENT)
-            except Exception as e:  # broad by design: Playwright remote-browser connection fallback
-                logger.warning(f"Could not connect to remote browser: {e}. Falling back to local launch.")
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context(viewport={"width": 1920, "height": 1080}, user_agent=SCRAPER_DEFAULT_USER_AGENT)
-
+            browser, context = _open_browser(p)
             page = context.new_page()
             page.on("response", _capture_csv)
             try:
@@ -236,7 +263,7 @@ def scrape_leaderboard() -> dict[str, Any] | None:
                 context.close()
                 browser.close()
     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-        logger.error(f"LiveBench scrape failed: {type(e).__name__}: {e}")
+        logger.error(f"LiveBench scrape failed: {type(e).__name__}")  # the type alone: a Playwright message may quote the remote browser's address
         return None
 
     if not payload or not payload.get("rows"):
@@ -281,14 +308,18 @@ def save_json(data: dict[str, Any], filename: str) -> Path:
 def run() -> None:
     """Scrape LiveBench and persist latest + timestamped outputs.
 
-    On failure the previous outputs are kept untouched (last-good wins).
+    Raises:
+        RuntimeError: When the three attempts fetched nothing usable. Nothing is written and the previous outputs stay
+            as they were (last-good wins). Until T-363 the run logged a warning and exited 0 here, and the cycle said
+            ``SUCCESS``.
     """
     logger.info("Starting LiveBench leaderboard fetch...")
     payload = fetch_livebench_data()
     data = parse_leaderboard(payload) if payload else None
     if data is None:
-        logger.warning("No LiveBench data fetched — keeping existing files untouched.")
-        return
+        # Until T-363 the run returned here with exit code 0; the previous files are kept.
+        logger.error(NO_DATA_MESSAGE)
+        raise RuntimeError(NO_DATA_MESSAGE)
 
     save_json(data, OUTPUT_LATEST)
     # One copy per release; a run whose release the page did not say keeps a timestamped copy, which the snapshot retention prunes.
