@@ -215,12 +215,15 @@ def test_lobsters_hardened_fetch_parses_fixture(monkeypatch):
     assert entry["source"] == "lobsters" and entry["source_category"] == "developer_community"
 
 
-def test_lobsters_fetch_failure_returns_empty(monkeypatch):
+def test_lobsters_fetch_failure_raises(monkeypatch):
+    # Until the rule of T-362 / T-363 the fetch answered [] here: nothing reached with_retry, so it never retried.
     def _boom(*a, **kw):
         raise requests.ConnectionError("network down")
 
     monkeypatch.setattr(lobsters_etl.requests, "get", _boom)
-    assert lobsters_etl.fetch_lobsters() == []
+    monkeypatch.setattr(lobsters_etl.fetch_lobsters.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
+    with pytest.raises(requests.ConnectionError):
+        lobsters_etl.fetch_lobsters()
 
 
 # ---------------------------------------------------------------------------

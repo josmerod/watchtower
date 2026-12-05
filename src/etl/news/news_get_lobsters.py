@@ -25,6 +25,7 @@ logger = get_logger("LobstersETL")
 
 
 FEED_URL = "https://lobste.rs/rss"
+NOTHING_READ_MESSAGE = "Lobsters ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept"
 
 
 def _parse_date(date_str: str | None) -> str | None:
@@ -52,7 +53,7 @@ def fetch_lobsters() -> list[dict[str, Any]]:
             logger.warning(f"Lobsters feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as e:
         logger.error(f"Failed to fetch Lobsters RSS: {e}")
-        return entries
+        raise
 
     for entry in getattr(feed, "entries", []) or []:
         summary = getattr(entry, "summary", "")
@@ -123,8 +124,10 @@ def save_lobsters(entries: list[dict[str, Any]]) -> None:
 def main():
     logger.info("Starting Lobsters ETL")
     entries = fetch_lobsters()
-    if entries:
-        save_lobsters(entries)
+    if not entries:
+        logger.error(NOTHING_READ_MESSAGE)
+        raise RuntimeError(NOTHING_READ_MESSAGE)
+    save_lobsters(entries)
     logger.info("Lobsters ETL complete")
 
 
