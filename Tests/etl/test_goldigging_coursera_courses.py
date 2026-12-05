@@ -327,3 +327,25 @@ def test_a_failed_run_is_logged_once_with_one_traceback(monkeypatch: pytest.Monk
 
     assert [record.getMessage() for record in caplog.records if record.exc_info] == [f"Coursera courses ETL failed: {READ_NOTHING}"]
     assert stopped.value.code == 1 and _saved(root) == previous
+
+
+# --- How many pages a run reads ---
+
+
+def test_the_command_line_reads_ten_pages_on_every_run() -> None:
+    """What production does (T-378): the orchestrator runs the script with no argument, ``--max-pages`` defaults to 10, and the scraper's
+    first-run branch (150 pages) is never reached from the command line. Kept as it is: another default would change what a fresh volume
+    reads."""
+    parser = etl._argument_parser()
+    assert parser.parse_args([]).max_pages == 10
+    assert parser.parse_args(["--max-pages", "3"]).max_pages == 3
+
+
+def test_the_scraper_built_without_a_limit_reads_150_pages_on_its_first_run_and_10_after(monkeypatch: pytest.MonkeyPatch, root: Path, tmp_path: Path) -> None:
+    """The first-run branch belongs to the scraper alone: it is reached when nothing records a previous run and no limit is given."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path / "first"))  # no record of a run there
+    assert etl.CourseraScraper(max_pages=10).max_pages == 10  # what the command line gives: ten pages on a first run too
+    assert etl.CourseraScraper().max_pages == etl.MAX_PAGES_FIRST_RUN == 150
+    _previous_run(root)
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(root))
+    assert etl.CourseraScraper().max_pages == etl.MAX_PAGES_SUBSEQUENT_RUN == 10

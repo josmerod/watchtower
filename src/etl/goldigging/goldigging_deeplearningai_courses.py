@@ -3,8 +3,13 @@
 Despite the historical filename, this ETL does NOT touch deeplearning.ai; it
 scrapes classcentral.com/provider/coursera. Its output feeds the dashboard
 Learning tab (Coursera subtab).
+
+How many pages a run reads (T-378): the scraper decides, because ``--max-pages`` has no default: 50 pages when no
+run is recorded yet, 10 on every run after. Each run replaces the catalog with what it read. It stays as
+production runs it; a default on the argument would change what a fresh volume reads.
 """
 
+import argparse
 import asyncio
 import json
 import os
@@ -371,13 +376,14 @@ def main(max_pages: int | None = None) -> None:
         sys.exit(1)
 
 
-if __name__ == "__main__":
-    # Parse command line arguments
-    import argparse
-
+def _argument_parser() -> argparse.ArgumentParser:
+    """The command line of the script: ``--max-pages``, with no default, so that the scraper chooses by whether a run is recorded."""
     parser = argparse.ArgumentParser(description="Scrape Coursera courses from classcentral.com")
     parser.add_argument("--max-pages", type=int, help="Maximum number of pages to scrape")
-    args = parser.parse_args()
+    return parser
 
+
+if __name__ == "__main__":
+    args = _argument_parser().parse_args()
     main(max_pages=args.max_pages)
     logger.info("Script completed")

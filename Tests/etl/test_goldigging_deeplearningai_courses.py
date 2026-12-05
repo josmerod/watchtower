@@ -332,3 +332,19 @@ def test_a_failed_run_is_logged_once_with_one_traceback(monkeypatch: pytest.Monk
 
     assert [record.getMessage() for record in caplog.records if record.exc_info] == [f"Class Central courses ETL failed: {READ_NOTHING}"]
     assert stopped.value.code == 1 and _saved(root) == previous
+
+
+# --- How many pages a run reads ---
+
+
+def test_the_command_line_leaves_the_number_of_pages_to_the_scraper(monkeypatch: pytest.MonkeyPatch, root: Path, tmp_path: Path) -> None:
+    """What production does (T-378): ``--max-pages`` has no default, so the scraper decides: 50 pages on its first run, when nothing
+    records a previous one, and 10 after. Kept as it is: a default would change what a fresh volume reads."""
+    parser = etl._argument_parser()
+    assert parser.parse_args([]).max_pages is None
+    assert parser.parse_args(["--max-pages", "3"]).max_pages == 3
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path / "first"))  # no record of a run there
+    assert etl.ClassCentralScraper().max_pages == etl.MAX_PAGES_FIRST_RUN == 50
+    _previous_run(root)
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(root))
+    assert etl.ClassCentralScraper().max_pages == etl.MAX_PAGES_SUBSEQUENT_RUN == 10

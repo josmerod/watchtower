@@ -3,8 +3,16 @@
 Scrapes classcentral.com/provider/coursera (not coursera.org). The dashboard
 Learning tab prefers data/classcentral/coursera_courses.json and falls back to
 this ETL's output.
+
+How many pages a run reads (T-378): 10 on every run, first run included. The orchestrator runs this file with no
+argument, ``--max-pages`` then defaults to 10, and each run merges what it read into the catalog and stamps it. The
+scraper built without ``max_pages`` reads 150 pages when no run is recorded yet and 10 after; that branch is not
+reached from the command line since the argument got a default (5 in April 2025, five days after it was added
+without one; 10 since May 2025). It stays as production runs it: a fresh volume then gets the newest ten pages,
+not 150.
 """
 
+import argparse
 import asyncio
 import json
 import os
@@ -376,13 +384,14 @@ def main(max_pages: int | None = None) -> None:
         sys.exit(1)
 
 
-if __name__ == "__main__":
-    # Parse command line arguments
-    import argparse
-
+def _argument_parser() -> argparse.ArgumentParser:
+    """The command line of the script: ``--max-pages``, 10 pages when it is not given (the module docstring says why)."""
     parser = argparse.ArgumentParser(description="Scrape Coursera courses from classcentral.com provider page")
     parser.add_argument("--max-pages", type=int, help="Maximum number of pages to scrape", default=10)
-    args = parser.parse_args()
+    return parser
 
+
+if __name__ == "__main__":
+    args = _argument_parser().parse_args()
     main(max_pages=args.max_pages)
     logger.info("ClassCentral Coursera scraper script completed")
