@@ -935,7 +935,7 @@ def test_the_research_and_listing_sources_are_watched_on_their_measured_gaps(tmp
         _touch(tmp_path / entries["openalex"]["path"], age, now=NOW)
         assert assess_freshness([entries["openalex"]], data_dir=tmp_path, now=NOW)["sources"][0]["status"] == expected_status
 
-    # Valencia local: the newest item four days old is on time, five days is stale, two weeks critical; the file itself a month old, critical.
+    # Valencia local: the newest item four days old is on time, five days is stale, two weeks critical; the file itself 30 h old, stale (a day missed).
     # Until the audit of 2026-12-05 this fixture wrote "published_at", the key the rule named and the ETL never writes, so it proved nothing.
     # The file is the ETL's own output now (``_valencia_local_file``, in the last section of this file).
     for newest, expected_status in ((4 * 24, "fresh"), (5 * 24 + 1, "stale"), (14 * 24 + 1, "critical")):
