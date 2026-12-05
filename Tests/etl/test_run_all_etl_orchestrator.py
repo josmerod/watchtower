@@ -307,7 +307,10 @@ def test_a_log_with_bytes_that_are_not_utf_8_is_still_read(tmp_path: Path, monke
 
 
 def test_a_script_log_holds_one_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``run_script`` opens a script's log with ``w``: what the previous cycle left is gone when the script starts, so the ERROR lines in it are this run's."""
+    """``run_script`` opens a script's log with ``w``: what the previous cycle left is gone when the script starts, so the ERROR lines in it are this run's.
+
+    It is also where ``script_log`` says: the report reads the file ``run_script`` really wrote, not one it guesses.
+    """
     monkeypatch.chdir(tmp_path)  # run_script writes its logs under the working directory
     script = tmp_path / "quiet_etl.py"
     script.write_text("", encoding="utf-8")
@@ -316,7 +319,9 @@ def test_a_script_log_holds_one_run(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     assert orch.run_script(str(script))[0] is True
 
-    assert (tmp_path / "logs" / "quiet_etl.log").read_text(encoding="utf-8") == ""
+    log = orch.script_log(str(script))
+    assert log == Path("logs") / "quiet_etl.log"  # relative to the working directory, as run_script names it
+    assert log.read_text(encoding="utf-8") == ""
 
 
 @pytest.mark.parametrize("with_error_lines", [True, False])

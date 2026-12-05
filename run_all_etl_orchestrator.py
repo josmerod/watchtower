@@ -214,21 +214,15 @@ def row(text: str) -> None:
     sys.stdout.write(f"{text}\n")
 
 
-def script_log(script_path: str) -> Path:
-    """The log of a script under ``logs/``, named after it.
-
-    ``run_script`` truncates it at the start of every run, so it holds one run: this cycle's.
-    """
-    return Path("logs") / f"{os.path.basename(script_path).replace('.py', '')}.log"
-
-
 def run_script(script_path):
     if not os.path.exists(script_path):
         row(f"[{datetime.now()}] Warning: Script {script_path} does not exist. Skipping.")
         return False, script_path, 0.0
 
-    log_file = script_log(script_path)
-    os.makedirs(log_file.parent, exist_ok=True)
+    name = os.path.basename(script_path).replace(".py", "")
+    log_dir = "logs"
+    os.makedirs(log_dir, exist_ok=True)
+    log_file = os.path.join(log_dir, f"{name}.log")
 
     start_time = time.time()
 
@@ -300,6 +294,14 @@ def report_empty_runs(cycle_start: datetime) -> list[tuple[str, int]]:
     if empty:
         print(f"[{datetime.now()}] No records this cycle (a third empty run in a row counts as failed): " + ", ".join(f"{name} ({streak})" for name, streak in empty))
     return empty
+
+
+def script_log(script_path: str) -> Path:
+    """The log ``run_script`` writes for a script: ``logs/<name>.log``, named after the script without ``.py``.
+
+    ``run_script`` truncates it at the start of every run, so it holds one run: this cycle's.
+    """
+    return Path("logs") / f"{os.path.basename(script_path).replace('.py', '')}.log"
 
 
 def _is_error_record(line: str) -> bool:
