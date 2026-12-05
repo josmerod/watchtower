@@ -331,7 +331,8 @@ def run(argv: list[str] | None = None) -> int:
             logger.error("The BridgeBench render timed out after %s s (%s); the last good files are kept", REQUEST_TIMEOUT, exc)
             return 1
         except Exception as exc:  # broad by design: a browser may refuse, disconnect or crash in many ways
-            logger.error("The BridgeBench render could not start or navigate (%s: %s); the last good files are kept", type(exc).__name__, exc)
+            # The message of a connection that failed quotes the browser's address: the type is all the log gets (T-363).
+            logger.error("The BridgeBench render could not start or navigate (%s); the last good files are kept", type(exc).__name__)
             return 1
         models = parse_leaderboard(html)
         read_via = "browserless"
