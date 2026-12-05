@@ -604,6 +604,10 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 26,
         "content_critical_hours": 168,
     },
+    # Uneed (Shopping + Scavenging tab, T-362): the launches of uneed.best. A run that reads nothing fails and keeps the previous file, so the
+    # age of the file is the time since the page was last read: a day without a write is stale and a week dead. Judged by that age alone:
+    # the ETL dates a record with the time of its own run ("created_at"), the age of the file told again, not a launch date that ages by itself.
+    {"key": "uneed", "label": "Uneed (Shopping + Scavenging tab)", "path": "uneed/uneed_latest.json", "warn_hours": 26, "critical_hours": 168},
 ]
 
 

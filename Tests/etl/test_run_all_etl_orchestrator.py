@@ -67,6 +67,23 @@ def test_linkedin_learning_runs_now_that_its_output_is_read() -> None:
     assert 'get_data_path("linkedin_learning", "linkedin_learning_courses.json")' in tab and '"linkedin_learning"' in tab
 
 
+UNEED = "src/etl/news/news_get_uneed.py"
+
+
+def test_uneed_is_listed_and_its_output_is_read() -> None:
+    """It had run in every cycle since 2026-02 with nothing reading its file (T-362).
+
+    Since T-362 the Shopping + Scavenging tab shows it and the freshness watcher dates it.
+    """
+    assert UNEED in orch.ETL_SCRIPTS
+    # The consumers the entry depends on (the tab is read as text: importing it loads every catalog).
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    assert any(entry["key"] == "uneed" and entry["path"] == "uneed/uneed_latest.json" for entry in SOURCE_FILES)
+    tab = (REPO_ROOT / "src/web/dashboard/components/scavenging_tab.py").read_text(encoding="utf-8")
+    assert 'get_data_path("uneed", "uneed_latest.json")' in tab and '"uneed"' in tab
+
+
 def test_rapidapi_mock_is_gone() -> None:
     """rapidapi_etl.py answered a fake "Sample API 1/2" every cycle and nothing read it (T-204)."""
     assert not any("rapidapi" in s for s in orch.ETL_SCRIPTS)
