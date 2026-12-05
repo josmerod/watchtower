@@ -141,7 +141,7 @@ def main():
         episodes = get_podcast_episodes()
         if not episodes:
             logger.warning("No podcast episodes retrieved, ETL process will exit")
-            return
+            raise RuntimeError("Podcasts ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         processed = process_podcast_episodes(episodes)
 
@@ -165,6 +165,7 @@ def main():
         logger.info(f"Saved {len(processed)} episodes to {json_file} and {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
         logger.error(f"Error in Podcasts ETL process: {e}", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":
