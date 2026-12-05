@@ -87,7 +87,9 @@ def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]
 
     SourceError when the selection holds tiles and not one of them states a discount and a price: the page
     is then not the daily selection this module reads, and a run that saved ``[]`` over the last good file
-    would say that the shop has no deal today. A selection without a tile is an answer (``finish`` says so).
+    would say that the shop has no deal today. SourceError too when every page of a discounted tile was read
+    and not one states a deal: nothing was read then, the way a request that failed read nothing. A selection
+    without a tile is an answer (``finish`` says so).
     """
     listed = parse_ig_tiles(fetch_page(DAILY_DEALS_URL))
     tiles = [tile for tile in listed if tile["discount_label"] is not None and tile["price"] is not None]
@@ -105,6 +107,10 @@ def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]
         record = build_record(tile, product)
         if record:
             records.append(record)
+    if tiles and not records:
+        # The tiles say there is a discount and not one page states the two prices: the product model of the pages
+        # moved. Nothing was read, and a run that ended with exit 0 here said "no deal to record" over it (T-394)
+        raise SourceError(f"Instant Gaming: the selection holds {len(tiles)} discounted tiles and not one of their pages states a deal")
     logger.info(f"daily selection: {len(records)} deals with a regular price and a sale price")
     return stamp_records(records, "deal_id", previous, now_iso)
 
