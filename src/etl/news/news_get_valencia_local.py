@@ -58,9 +58,7 @@ def fetch_feeds() -> list[dict[str, Any]]:
     for source, url in FEEDS.items():
         logger.info(f"Fetching {source} from {url}")
         try:
-            # Some local sites (e.g. metrovalencia.es) have broken SSL certs
-            verify_ssl = "metrovalencia" not in source
-            resp = requests.get(url, headers=HEADERS, timeout=30, verify=verify_ssl)
+            resp = requests.get(url, headers=HEADERS, timeout=30)
             resp.raise_for_status()
             feed = feedparser.parse(resp.content)
 
