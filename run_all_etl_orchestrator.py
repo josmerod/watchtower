@@ -221,6 +221,8 @@ def run_script(script_path):
             process = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, text=True)
             # Slower-than-average ETLs (Reddit RSS 429 backoffs, goldigging's
             # many channels) can legitimately exceed 30m solo — give them room.
+            # The six, and why 4500 s: reddit_unified backs off 60 s on every 429 and paces its feeds; the goldigging five are the group entry scripts of
+            # theme_groups.GROUPS, each on a run deadline of 45 min (RUN_DEADLINE_SECONDS, goldigging_youtube_posts): 1800 s would cut it short, 4500 s leaves 30 min to write.
             slow_etls = {
                 "reddit_unified_etl.py",
                 "goldigging_youtube_main_0.py",
