@@ -60,7 +60,7 @@ dependencies = [
     # Additional UI components
     "dash>=2.0.0",
     "dash-bootstrap-components>=1.0.0",
-    "openai>=2.11.0",
+    "openai>=3.60.0",
     # API dependencies
     "fastapi>=0.136.3",
     "uvicorn>=0.52.4",
