@@ -85,7 +85,7 @@ def fetch_daily_papers() -> list[dict[str, Any]]:
         items = response.json()
     except (requests.RequestException, ValueError) as exc:
         logger.error(f"Could not fetch HF daily papers: {exc}")
-        return records
+        raise
 
     for item in items:
         paper = item.get("paper", {})
@@ -451,8 +451,7 @@ def main() -> None:
     try:
         records = fetch_daily_papers()
         if not records:
-            logger.warning("No records fetched from HF daily papers. Exiting.")
-            return
+            raise RuntimeError("HF daily papers ETL read nothing: the API answered with no papers; nothing was saved and the previous file is kept")
         try:
             cache = enrich_with_citations(records)
             save_citation_cache(cache)
