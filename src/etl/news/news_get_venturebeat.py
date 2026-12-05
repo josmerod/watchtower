@@ -10,16 +10,24 @@ Usage:
 Output:
     - JSON file: data/news/venturebeat_latest.json
     - CSV file: data/news/venturebeat_latest.csv
+
+The feeds are asked for with ``requests`` and the User-Agent of the project, one request each and a second apart.
+Until 2026-12-05 they went through ``cloudscraper``, and the gaming feed, the one behind Cloudflare, answered 403
+to it in most runs (T-381 (27)). A feed that is not read is said at ERROR and the run goes on with the others; a run
+that reads none of them fails and keeps the previous file.
 """
 
 import json
 import os
+import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
+import requests
 
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 
@@ -34,33 +42,57 @@ RSS_FEEDS: dict[str, str] = {
     "venturebeat_security": "https://venturebeat.com/category/security/feed/",
     "venturebeat_mobile": "https://venturebeat.com/category/mobile/feed/",
 }
+REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
+FEED_PAUSE_SECONDS = 1.0  # between two feeds: the site answers 429 to a burst of requests from one address (eleven in fifteen seconds, read on 2026-12-05)
+
+
+def fetch_venturebeat_feed(source: str, url: str) -> feedparser.FeedParserDict:
+    """Fetches and parses ONE feed of VentureBeat, with ``requests`` and the User-Agent of the project.
+
+    One request, and none again in the run: a refusal stands until the next cycle. Until T-381 (27) the six feeds went
+    through ``cloudscraper``, and the one of them behind Cloudflare, the gaming feed, answered 403 to it in most runs
+    (22 of 35 from 2026-12-03 to 2026-12-05) while a plain request got the same feed.
+
+    Args:
+        source: The name of the feed in the log.
+        url: The address of the feed.
+
+    Returns:
+        The feed, parsed.
+
+    Raises:
+        requests.RequestException: The feed did not answer, did not answer in time, or answered with an error status.
+    """
+    headers = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}
+    response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    return feedparser.parse(response.content)
 
 
 def fetch_venturebeat_feeds() -> list[dict[str, Any]]:
     """Fetches and parses RSS feeds from VentureBeat.
+
+    A feed that is not read is said at ERROR and the run goes on with the others; the run ends with an error only when
+    none could be read (see ``main``).
 
     Returns:
         List of news entries with metadata from VentureBeat RSS feeds.
     """
     entries: list[dict[str, Any]] = []
 
-    for source, url in RSS_FEEDS.items():
+    for position, (source, url) in enumerate(RSS_FEEDS.items()):
+        if position:
+            time.sleep(FEED_PAUSE_SECONDS)
         logger.info(f"Fetching VentureBeat RSS feed from {source} at {url}")
         try:
-            import cloudscraper
-
-            scraper = cloudscraper.create_scraper()
-            response = scraper.get(url, timeout=30)
-            response.raise_for_status()
-
-            feed = feedparser.parse(response.content)
-
-            if feed.bozo:
-                logger.warning(f"Error parsing feed from {source}: {feed.bozo_exception}")
-                # Continue if we have entries despite bozo error
-        except Exception as e:  # broad by design: cloudscraper JS-challenge fetch of bot-protected site
+            feed = fetch_venturebeat_feed(source, url)
+        except requests.RequestException as e:
             logger.error(f"Could not fetch or parse feed from {source}: {e}")
             continue
+
+        if feed.bozo:
+            logger.warning(f"Error parsing feed from {source}: {feed.bozo_exception}")
+            # Continue if we have entries despite bozo error
 
         for entry in feed.entries:
             published_raw = entry.get("published", "")
