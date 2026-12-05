@@ -370,6 +370,37 @@ class TestGetGitHubRepoInfoWithLimiter:
         assert "Skipped GitHub repo test/repo" in caplog.text
 
 
+def _refused(status_code: int) -> MagicMock:
+    """A mock response that ``raise_for_status`` turns into the error ``requests`` raises: one that carries the response."""
+    resp = _make_mock_response(status_code=status_code)
+    response = requests.Response()
+    response.status_code = status_code
+    resp.raise_for_status.side_effect = requests.exceptions.HTTPError(f"{status_code} Client Error", response=response)
+    return resp
+
+
+class TestARepoThatAnswers404:
+    """What the log says when a repository a paper cites is gone (T-381 (28))."""
+
+    def test_a_404_is_a_warning_and_none(self, caplog) -> None:
+        """A repository that answers 404 is gone, private or misspelt: a datum of the paper, not a failed lookup. It is skipped with a warning."""
+        with patch("src.utils.github_utils.requests.get", return_value=_refused(404)), caplog.at_level(logging.WARNING, logger="src.utils.github_utils"):
+            assert get_github_repo_info("https://github.com/gone/repo") is None
+
+        assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
+        assert [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING] == ["GitHub repo gone/repo answers 404: gone, private or misspelt; skipped"]
+
+    @pytest.mark.parametrize("status_code", [403, 429, 500])
+    def test_any_other_error_status_stays_an_error(self, caplog, status_code: int) -> None:
+        """A block, a rate limit or a server error is a failed lookup: said at ERROR, as before, and the result is None."""
+        with patch("src.utils.github_utils.requests.get", return_value=_refused(status_code)), caplog.at_level(logging.WARNING, logger="src.utils.github_utils"):
+            assert get_github_repo_info("https://github.com/test/repo") is None
+
+        errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+        assert len(errors) == 1 and errors[0] == f"HTTP error fetching GitHub repo test/repo: {status_code} Client Error"
+        assert [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING] == []
+
+
 # ---------------------------------------------------------------------------
 # find_github_links_in_text
 # ---------------------------------------------------------------------------
