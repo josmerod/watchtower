@@ -144,6 +144,7 @@ def test_a_refused_feed_is_a_failed_run_that_neither_retries_nor_touches_the_fil
 
     assert len(get.calls) == 1  # a refusal is not asked again
     assert (root / OUTPUT).read_bytes() == before
+    assert [path.name for path in (root / OUTPUT).parent.iterdir()] == [OUTPUT.name]  # nothing new, no partial
     assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: {HOST}: HTTP {status}"]
 
 
@@ -157,6 +158,7 @@ def test_an_unreachable_feed_is_a_failed_run_and_the_address_stays_out_of_the_lo
 
     assert len(get.calls) == 1
     assert (root / OUTPUT).read_bytes() == before
+    assert [path.name for path in (root / OUTPUT).parent.iterdir()] == [OUTPUT.name]  # nothing new, no partial
     assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: {HOST}: no answer (ConnectionError)"]
     assert PASSKEY not in caplog.text and FEED_URL not in caplog.text
     assert not any(record.exc_info for record in caplog.records)  # no traceback: one would quote the library's exception
@@ -192,6 +194,7 @@ def test_anything_but_a_feed_is_a_failed_run(root, monkeypatch, caplog, answer, 
 
     assert len(get.calls) == 1  # no retry either: the next cycle asks again
     assert (root / OUTPUT).read_bytes() == before
+    assert [path.name for path in (root / OUTPUT).parent.iterdir()] == [OUTPUT.name]  # nothing new, no partial
     assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: {HOST}: {reason}"]
 
 
@@ -370,6 +373,7 @@ def test_a_credential_in_the_user_info_of_the_address_is_taken_out_too(root, mon
 
 
 def test_a_feed_with_no_entry_writes_an_empty_list_and_says_so(root, monkeypatch, caplog):
+    """A feed that is read and lists nothing is an answer: nothing new in the window, not a failed read."""
     _previous(root)
     answer = _feed_of('<?xml version="1.0"?><rss version="2.0"><channel><title>ABTorrents</title><link>https://abtorrents.example/</link><description>empty</description></channel></rss>')
 
@@ -377,6 +381,31 @@ def test_a_feed_with_no_entry_writes_an_empty_list_and_says_so(root, monkeypatch
 
     assert _records(root) == []
     assert _lines(caplog) == ["Starting ABTorrents ETL", f"ABTorrents: the feed lists no entry; an empty list is written to {root / OUTPUT}", f"Saved 0 ABTorrents entries to {root / OUTPUT}"]
+
+
+def test_a_feed_whose_entries_have_no_title_writes_an_empty_list_too(root, monkeypatch):
+    """What is shown is the records: entries without a title give none, and none is an empty answer as well."""
+    answer = _feed_of(f'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item><link>https://{HOST}/torrents.php?id=7</link></item></channel></rss>')
+
+    assert _run(monkeypatch, _Get(answer)) is None
+
+    assert _records(root) == []
+
+
+def test_a_feed_that_stops_before_its_first_entry_is_a_failed_run(root, monkeypatch, caplog):
+    """Its header names a feed and then the body ends: nothing was read. Not the empty answer of a feed that lists nothing."""
+    before = _previous(root)
+    answer = _feed_of('<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>')
+    get = _Get(answer)
+    message = f"ABTorrents ETL failed: {HOST}: the feed is not well formed and no entry could be read"
+
+    assert _run(monkeypatch, get) == 1
+
+    assert len(get.calls) == 1  # no retry either: the next cycle asks again
+    assert (root / OUTPUT).read_bytes() == before  # the previous file stays, byte for byte
+    assert [path.name for path in (root / OUTPUT).parent.iterdir()] == [OUTPUT.name]  # nothing new, no partial
+    assert _lines(caplog, logging.ERROR) == [message]
+    assert PASSKEY not in caplog.text and FEED_URL not in caplog.text
 
 
 def test_a_feed_that_is_not_well_formed_is_read_as_far_as_it_goes_with_a_warning(root, monkeypatch, caplog):

@@ -13,7 +13,9 @@ and is handled as the secret it is:
 
 Without the variable the run skips, like the opt-in game trackers: one line in the log, exit code 0, nothing
 written, and the previous file stays. With it, one request a run and no retry: a tracker that refuses (4xx), does
-not answer, or answers something that is not a feed is a failed run (exit 1), and the previous file stays too.
+not answer, answers something that is not a feed, or a feed that stops before its first entry is a failed run (exit
+1), and the previous file stays too. A feed that is read and lists no entry is an answer: an empty list is written,
+and the exit code is 0.
 
 Usage:
     uv run python src/etl/goldigging/abtorrents_etl.py
@@ -184,7 +186,7 @@ def build_records(parsed: Any, url: str) -> list[dict[str, Any]]:
 
 
 def fetch_feed(url: str) -> Any:
-    """One request, no retry. ABTorrentsError when the tracker refused, did not answer or answered something that is not a feed.
+    """One request, no retry. ABTorrentsError when the tracker refused, did not answer, answered something that is not a feed or a feed that stops before its first entry.
 
     The error is raised outside the ``except``: the exception of the library, which quotes the address, is not kept
     in the chain of ours, not even hidden there.
@@ -211,6 +213,8 @@ def _parse(response: requests.Response, url: str, host: str) -> Any:
     )
     if not parsed.get("version"):  # a login or error page: feedparser recognized no feed
         raise ABTorrentsError(f"{host}: the answer is not a feed")
+    if parsed.get("bozo") and not parsed.entries:  # the header names a feed and the body ends before any entry: nothing was read
+        raise ABTorrentsError(f"{host}: the feed is not well formed and no entry could be read")
     if parsed.get("bozo"):
         logger.warning(f"ABTorrents: {host}: the feed is not well formed; {len(parsed.entries)} of its entries could be read")
     return parsed
