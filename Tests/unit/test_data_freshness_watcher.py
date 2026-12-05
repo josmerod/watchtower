@@ -369,6 +369,41 @@ def test_a_date_without_a_zone_is_utc_for_the_dashboard_as_it_is_here():
     assert parse_date_universal("2026-11-28T10:48:00+01:00") == datetime(2026, 11, 28, 9, 48, tzinfo=timezone.utc)  # a zone is honoured as before
 
 
+def test_a_date_that_names_a_month_is_its_first_instant_for_the_dashboard_too():
+    """T-398: the dashboard read no date out of "2026-11", so the record sorted last and showed «Sin fecha». A month is now the instant it
+    began, as this watcher reads it; a record that carries one sorts and shows by it, through the loader.
+    """
+    from src.services.data_loader import format_article_date, get_sortable_date
+    from src.web.dashboard.utils import parse_date_universal
+
+    assert parse_date_universal("2026-11") == datetime(2026, 11, 1, tzinfo=timezone.utc)
+    assert parse_date_universal("2026-11").timestamp() == _date_epoch("2026-11")  # the same instant as here
+
+    # What such a date is not: an impossible month, and a date with a day, which is read as before.
+    assert parse_date_universal("2026-13") is None and parse_date_universal("0000-11") is None
+    assert parse_date_universal("2026-11-26") == datetime(2026, 11, 26, tzinfo=timezone.utc)
+    assert parse_date_universal("2026-11-26T10:00:00+01:00") == datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
+
+    record = {"title": "A model", "release_date": "2026-11"}
+    assert get_sortable_date(record) == datetime(2026, 11, 1, tzinfo=timezone.utc)
+    assert format_article_date(record) == "2026-11-01 00:00 UTC"
+    assert get_sortable_date({"title": "Undated", "published": "2026-13"}) == datetime.min.replace(tzinfo=timezone.utc)  # still no date: last
+
+
+def test_a_year_alone_is_its_first_of_january_not_half_an_hour_into_1970():
+    """T-398: "2026" fell to the branch of the timestamps of the dashboard's reader, 2026 seconds into 1970. A year is now its first of
+    January, the oldest the record can be. This watcher reads no year alone: as an alarm it would fire up to a year early.
+    """
+    from src.services.data_loader import get_sortable_date
+    from src.web.dashboard.utils import parse_date_universal
+
+    assert parse_date_universal("2026") == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert parse_date_universal("1999") == datetime(1999, 1, 1, tzinfo=timezone.utc)
+    assert parse_date_universal("0000") is None  # there is no year zero
+
+    assert get_sortable_date({"title": "A year", "published": "2026"}) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
 def test_items_without_a_readable_date_are_not_judged(tmp_path):
     rel = "news/undated.json"
     _write_items(tmp_path / rel, ["", "yesterday", None])
