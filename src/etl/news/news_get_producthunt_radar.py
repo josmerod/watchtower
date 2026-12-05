@@ -53,7 +53,7 @@ def fetch_producthunt() -> list[dict[str, Any]]:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch the Product Hunt feed: {exc}")
-        return entries
+        raise
 
     for entry in feed.entries[:MAX_ITEMS]:
         published = _parse_date(entry.get("published", "") or entry.get("updated", ""))
@@ -136,8 +136,7 @@ def main() -> None:
     try:
         entries = fetch_producthunt()
         if not entries:
-            logger.warning("No entries fetched from Product Hunt. Exiting.")
-            return
+            raise RuntimeError("Product Hunt radar ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
         save_producthunt_entries(entries)
         logger.info(f"Product Hunt radar ETL complete: {len(entries)} launches.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
