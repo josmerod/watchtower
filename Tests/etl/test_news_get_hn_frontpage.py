@@ -2,6 +2,8 @@
 
 A request that failed was logged and replaced by an empty list, and an answer without hits ended the run with exit code 0, so the cycle said ``SUCCESS`` while the previous file grew old. Both end the run with an error now, and the previous file is kept.
 
+The page is one request, and no story of its answer is dropped (T-381): a hit the module cannot read fails the run, and each hit it reads is saved.
+
 No test touches the network: ``requests.get`` is faked. None reads or writes the real ``data/``: the project root is a ``tmp_path``.
 """
 
@@ -116,3 +118,32 @@ def test_an_answer_with_one_hit_is_saved_as_before(monkeypatch: pytest.MonkeyPat
     }
     dated = [path for path in folder.iterdir() if path.name != LATEST]
     assert len(dated) == 1 and dated[0].name.startswith("hn_frontpage_2") and json.loads(dated[0].read_text(encoding="utf-8")) == [entry]  # the dated copy of the run
+
+
+def test_a_hit_that_cannot_be_read_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """The page is one request and the module has no handler around a hit: a hit of an unexpected shape is not dropped in silence, the run fails on it and the previous file stays.
+
+    The guard for the claim that this module swallows the failure of each story as its sibling does (T-381): there is nothing to swallow here.
+    """
+    previous = _previous(tmp_path)
+    calls = _serve(monkeypatch, [HIT, "not a hit"])
+
+    with pytest.raises(AttributeError):
+        etl.main()
+
+    assert calls == [etl.HN_ALGOLIA_URL]  # the error is not one the shared policy retries
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in previous.parent.iterdir()] == [LATEST]  # no dated copy of a failure
+
+
+def test_every_hit_of_the_listing_is_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """No story of the answer is left out: each hit is one entry of the file, in the order of the answer."""
+    second = {**HIT, "objectID": "42900002", "title": "Another story"}
+    third = {**HIT, "objectID": "42900003", "title": "A third"}
+    calls = _serve(monkeypatch, [HIT, second, third])
+
+    etl.main()
+
+    assert calls == [etl.HN_ALGOLIA_URL]
+    saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
+    assert [entry["title"] for entry in saved] == ["One story", "Another story", "A third"]
