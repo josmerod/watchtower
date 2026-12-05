@@ -14,12 +14,13 @@ Output:
 
 import json
 import os
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
 import feedparser
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 
 logger = get_logger("VentureBeatETL")
@@ -411,6 +412,27 @@ def _check_enterprise_relevance(text: str) -> bool:
     return any(keyword in text_lower for keyword in enterprise_keywords)
 
 
+def _write_json(path: str, entries: list[dict[str, Any]]) -> None:
+    """Write ``entries`` to ``path`` whole: the text goes to a temporary file next to it that then replaces it.
+
+    ``open(path, "w")`` empties the file before the first byte of the new text is there, so a run that dies mid-write
+    (a full disk) leaves the start of the new text in place of the previous file, and a reader can read it half written.
+    The temporary file goes when the write fails.
+
+    Raises:
+        OSError: The file or its directory cannot be written.
+    """
+    temporary = f"{path}.tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as f:
+            json.dump(entries, f, indent=2, ensure_ascii=False)
+        replace_file(temporary, path)
+    except BaseException:
+        with suppress(OSError):
+            os.remove(temporary)
+        raise
+
+
 def save_venturebeat_entries(entries: list[dict[str, Any]]) -> None:
     """Saves VentureBeat RSS feed entries to JSON and CSV in the data/news directory.
 
@@ -437,11 +459,9 @@ def save_venturebeat_entries(entries: list[dict[str, Any]]) -> None:
     latest_csv = os.path.join(output_dir, "venturebeat_latest.csv")
 
     # Save JSON files
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    _write_json(json_file, entries)
 
-    with open(latest_json, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    _write_json(latest_json, entries)
 
     # Save CSV files
     if entries:

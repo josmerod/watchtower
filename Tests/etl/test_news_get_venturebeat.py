@@ -215,3 +215,44 @@ def test_an_iso_dated_entry_keeps_its_value(root: Path, monkeypatch: pytest.Monk
 
     (entry,) = [item for item in _saved(root) if item["source"] == "venturebeat_main"]
     assert entry["published"] == pubdate
+
+
+def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> None:
+    """Make ``json.dump`` write ``writes_before`` files whole and fail on the next, as a full disk does, once the start of the text is out."""
+    real_dump = json.dump
+    written = 0
+
+    def dump(entries: object, file: object, **kwargs: object) -> None:
+        nonlocal written
+        written += 1
+        if written <= writes_before:
+            real_dump(entries, file, **kwargs)  # type: ignore[arg-type]
+            return
+        file.write("[{")  # type: ignore[attr-defined]
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(etl.json, "dump", dump)
+
+
+@pytest.mark.parametrize("failing", ["the dated copy", "the latest file"])
+def test_a_json_write_that_fails_halfway_leaves_no_half_file(root: Path, monkeypatch: pytest.MonkeyPatch, previous: Path, failing: str) -> None:
+    """The two JSON files were written in place, the dated copy first and then the latest file, and ``open(..., "w")`` empties a file before the
+    first byte of its new text is there: a run that died mid-write (a full disk, here) left the start of the new text in place of the file it
+    was writing, half a dated copy or the latest file gone.
+
+    Each now goes to a temporary file next to it that then replaces it: a file is either the previous one or the whole new one, the run
+    fails with the error of the disk, and the temporary file goes (T-381). The CSV copies are still written in place.
+    """
+    _serve(monkeypatch)
+    _run_out_of_space(monkeypatch, writes_before=0 if failing == "the dated copy" else 1)
+
+    with pytest.raises(OSError, match="No space left"):
+        etl.main()
+
+    if failing == "the dated copy":
+        _kept(previous)  # the latest file was never opened for writing
+    else:
+        assert previous.read_bytes() == PREVIOUS  # the latest file is the previous one, whole: the run failed before anything replaced it
+        (dated, *_) = [path for path in previous.parent.iterdir() if path.name.startswith("venturebeat_2") and path.suffix == ".json"]
+        assert [item["source"] for item in json.loads(dated.read_text(encoding="utf-8"))] == FEEDS  # written whole first
+    assert not list(previous.parent.glob("*.tmp"))  # the temporary file goes with the failure
