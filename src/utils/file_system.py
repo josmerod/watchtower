@@ -1,5 +1,7 @@
 """Enhanced file system utilities for Watchtower."""
 
+import contextlib
+import json
 import os
 import shutil
 import time
@@ -286,3 +288,30 @@ def replace_file(temporary: Path | str, path: Path | str) -> None:
             if attempt == REPLACE_ATTEMPTS - 1:
                 raise
             time.sleep(0.05 * (attempt + 1))
+
+
+def write_json_whole(path: Path | str, data: Any) -> None:
+    """Write ``data`` to ``path`` as JSON, whole or not at all.
+
+    The text goes first to ``path`` with ``.tmp`` appended, in UTF-8, and ``replace_file`` then swaps it in. A dump
+    straight onto ``path`` truncates it first: a failure in the middle (data that cannot be encoded, a disk full, a
+    power cut) leaves half a file where the previous one was (T-391). The parent folder is not created.
+
+    Args:
+        path: The file to write, as the consumer reads it.
+        data: What ``json.dump`` writes: two-space indent, the non-ASCII kept as it is.
+
+    Raises:
+        TypeError: When ``data`` cannot be encoded; the previous file stays and the half-written temporary one is removed.
+        OSError: When the file cannot be written, or the rename is refused to its last attempt; as with ``replace_file``,
+            the complete temporary file then stays next to the previous one.
+    """
+    temporary = f"{path}.tmp"
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(temporary)
+        raise
+    replace_file(temporary, path)
