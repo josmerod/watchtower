@@ -160,3 +160,12 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     (dated,) = list(folder.glob("podcasts_2*.json"))
     assert dated.read_bytes() == latest.read_bytes()
     assert (folder / "podcasts_latest.csv").read_bytes() != PREVIOUS and len(list(folder.glob("podcasts_2*.csv"))) == 1
+
+
+def test_every_feed_is_asked_over_tls() -> None:
+    """No feed of the list is plain ``http://``: what a request carries in the clear can be read and changed on the way (T-381).
+
+    The ADHD Experts feed was the last one. Its address answers over TLS, so the module asks it over ``https://``.
+    """
+    assert [source for source, url in etl.PODCAST_FEEDS.items() if not url.startswith("https://")] == []
+    assert etl.PODCAST_FEEDS["ADHDExperts"] == "https://feeds.libsyn.com/44408/rss"
