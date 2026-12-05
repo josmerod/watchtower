@@ -14,6 +14,7 @@ written, and the files the loader opens are counted by patching ``open`` in the 
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -261,6 +262,31 @@ class TestBounds:
         manager.load_data(force_refresh=True)
 
         assert root.runs in root.opened
+
+
+class TestWhatIsLogged:
+    """One line per load for the count of latest-run records: it came out twice when the runs file existed (T-385)."""
+
+    PREFIX = "Latest-run records from orchestrator summary"
+
+    def _lines(self, caplog) -> list[str]:
+        return [record.getMessage() for record in caplog.records if record.getMessage().startswith(self.PREFIX)]
+
+    def test_the_count_of_latest_run_records_is_logged_once(self, root, caplog):
+        with caplog.at_level(logging.INFO, logger=tab.logger.name):
+            tab.MetricsManager().load_data()
+
+        assert self._lines(caplog) == [f"{self.PREFIX}: 2"]
+
+    def test_the_rows_left_out_are_counted_in_that_one_line(self, root, caplog):
+        """The line kept is the one that says what was left out (T-303): the other said the count and nothing more."""
+        gone = {**_record("gone", _iso(_now())), "script": "src/etl/gone/gone_etl.py"}  # a row whose script left the cycle
+        root.write_runs({"alpha": _record("alpha", _iso(_now() - timedelta(hours=2))), "gone": gone})
+
+        with caplog.at_level(logging.INFO, logger=tab.logger.name):
+            tab.MetricsManager().load_data()
+
+        assert self._lines(caplog) == [f"{self.PREFIX}: 1; 1 left out, no registered script"]
 
 
 class TestFailures:
