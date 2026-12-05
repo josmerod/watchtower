@@ -27,13 +27,19 @@ def fixture_text(name: str) -> str:
 
 
 def response(body: str = "", status: int = 200, headers: dict[str, str] | None = None) -> Mock:
-    """A fake ``requests.Response`` carrying a body."""
+    """A fake ``requests.Response`` carrying a body.
+
+    ``raise_for_status()`` does what the real one does: it raises ``requests.HTTPError`` for every error status, and the
+    error carries this answer as its ``response``. The shared retry policy reads the status on it, so a refusal (a 4xx
+    other than 429) is asked once and a 5xx is asked again; an error raised without an answer is one without a status,
+    which the policy asks again (T-395).
+    """
     result: Mock = Mock()
     result.status_code = status
     result.content = body.encode("utf-8")
     result.headers = headers or {}
-    if status >= 500:
-        result.raise_for_status.side_effect = requests.HTTPError(f"{status} Server Error")
+    if status >= 400:
+        result.raise_for_status.side_effect = requests.HTTPError(f"{status} Error", response=result)
     else:
         result.raise_for_status.return_value = None
     return result
