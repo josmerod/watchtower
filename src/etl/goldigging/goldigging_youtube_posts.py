@@ -24,9 +24,10 @@ writes its part under ``data/youtube/etl_state/parts/<theme>/`` and, once every 
 file from them all, a video two parts hold written once. Until every part exists the previous file stays whole: the
 first shard to finish after a deploy writes only its part.
 
-Exit code (T-326): 0 when the run ended and every theme it attempted counts for the day, or none was attempted; 1 when
-a crash ended the run or no theme it attempted counts. The orchestrator counts the second as a failure; the freshness
-watcher dates the theme by its state file in either case.
+Exit code (T-326): 0 when the run ended and at least one theme it attempted counts for the day, or none was attempted;
+1 when a crash ended the run or no theme it attempted counts. A theme that was attempted and does not count is in the
+log and left undated in the state, and does not fail the run on its own. The orchestrator counts the second as a
+failure; the freshness watcher dates the theme by its state file in either case.
 
 yt-dlp and a JavaScript runtime: the image ships no ``deno`` nor ``node``, and yt-dlp warns «No supported JavaScript
 runtime» when YouTube's player asks for one to solve a signature. That solving is for the URLs of the streams, which
@@ -894,8 +895,8 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
             ``theme_groups.shard_requests`` gives it (T-327); a theme absent from it is fetched whole.
 
     Returns:
-        0 when the run ended and every theme it attempted counts for the day, or none was attempted; 1 when a crash
-        ended the run or no theme it attempted counts (T-326): the orchestrator counts the script as failed.
+        0 when the run ended and at least one theme it attempted counts for the day, or none was attempted; 1 when a
+        crash ended the run or no theme it attempted counts (T-326): the orchestrator counts the script as failed.
     """
     logger.info("Iniciando proceso ETL de canales de YouTube")
     started = time.monotonic()
