@@ -24,7 +24,7 @@ reads is invisible, and an untested one rots.
 | A news site or feed that gets its own subtab in News | `src/etl/news/news_get_<source>.py`, a plain module | Steps 1–5 plus two News-specific edits |
 | Anything else: an API, a page, a site that needs Playwright | A new script under `src/etl/<domain>/`, in either style | Steps 1–5 |
 
-Counts were measured on 2026-11-28; re-count before quoting them:
+Counts were measured on 2026-12-05; re-count before quoting them:
 
 ```bash
 grep -vE '^\s*#' run_all_etl_orchestrator.py | sed -n '/^ETL_SCRIPTS = \[/,/^\]/p' | grep -cE '"[^"]+\.py"'
@@ -82,10 +82,10 @@ Steps 1–5, plus:
 | You write | `__init__` passing `name`; `extract`, `transform`, `load` | functions and `main()` |
 | You get | stage retries, circuit breaker, checkpointing, dedup, run metrics | nothing you did not write |
 | Output | `data/<name>/output/` (`self.output_dir`) | `data/<domain>/<name>_latest.json` and a timestamped snapshot |
-| Failure | a stage raises `ETLError` after its retries, so the script exits 1 | whatever `main()` does — often exit 0 |
+| Failure | a stage raises `ETLError` after its retries, so the script exits 1 | a failed request propagates and a run that read nothing raises before writing, so the script exits 1 (PR 108 and PR 109); an aggregator fails only when nothing at all could be read |
 | Fits when | the source is flaky or heavy and you want that machinery | fetch → normalize → write the files a tab reads |
 
-Of the 125 entries on 2026-12-03 — two watchers and one miner among them —
+Of the 123 entries on 2026-12-05 — one watcher among them —
 the 122 ETLs split into 35 in the `BaseETL` family and 87 plain. Copy a
 sibling of the subpackage you are editing: its style, output path and file
 name are the convention there.
@@ -139,7 +139,11 @@ What `run()` does (`src/etl/base.py`):
   on construction.
 - `extract` → `transform` → dedup → `load`, each stage attempted up to 4 times
   (5, 10, 20 s apart). Empty output from `extract` or `transform` ends the run
-  without loading.
+  without loading; three empty runs in a row end with `ETLError` (the streak
+  rule).
+- Let a failed request propagate out of `extract()`: `run()` then records it in
+  the circuit breaker and raises `ETLError` in the same cycle. An empty list is
+  for an answer that is empty.
 - A stage that still fails records a breaker failure and raises `ETLError` —
   the script exits non-zero. Failed or not, the run leaves
   `run_summary_latest.json` in `output_dir` and merges into
@@ -174,10 +178,14 @@ What `run()` does (`src/etl/base.py`):
   546,787 to 76,960 bytes), shows tags in the cards and makes the search match
   markup instead of words. One limit to know: anything shaped like a tag is
   removed, including a literal `<Suspense>` in a title.
-- **Fail loudly.** This is where plain modules are weak: most catch the network
-  error inside the fetch and return what they have, then exit 0, and the
-  orchestrator prints SUCCESS although nothing was written. When the fetch
-  fails entirely, log and `raise`.
+- **Fail loudly** (the rule of PR 108 and PR 109, in `AGENTS.md`). A failed
+  request propagates — inside a `@with_retry` function that is what makes the
+  retries real; a run that reads nothing raises before writing, so the script
+  exits 1 and the previous file stays; an aggregator (several feeds or listings)
+  fails only when nothing at all could be read, and a failed one is logged and
+  skipped; a legitimately empty answer (a day with no free game, a feed that
+  lists nothing) keeps exit 0. Never catch a request error and return an empty
+  list: the orchestrator would print SUCCESS although nothing was written.
 - **Pydantic**: plain modules emit dicts. Validate with a `src/models/` model
   when the shape is new.
 
@@ -186,7 +194,7 @@ What `run()` does (`src/etl/base.py`):
 - **File name**: lowercase snake_case under `src/etl/<domain>/`. `<source>_etl.py`
   is the default; `news/` uses `news_get_<source>.py` and `games/`
   `games_get_<source>.py`. The suffix does not indicate the style.
-- **Subpackage**: 22 domain folders under `src/etl/` hold code. Add one (with
+- **Subpackage**: 26 domain folders under `src/etl/` hold code. Add one (with
   an `__init__.py`) only for a genuinely new domain.
 - **HTTP**: `requests` for APIs, `feedparser` for RSS, Playwright only for
   JS-rendered pages — it is heavy.
@@ -249,7 +257,7 @@ What the orchestrator then does (`run_all_etl_orchestrator.py`):
 | Command | `uv run python <script>` from the repo root; stdout + stderr go to `logs/<name>.log` (`coingecko_etl.py` → `logs/coingecko_etl.log`), overwritten each run. No flag runs a single entry — run the script itself (step 2) |
 | Concurrency | `--workers N`, default 5 (`run_all_etl.sh` passes 5). List order is only the start order |
 | `--exclude NAME` | repeatable; matches the basename or any substring of the path — `--exclude news` skips all of `news/` |
-| Timeout | 1800 s per script; 4500 s for `reddit_unified_etl.py` and `goldigging_youtube_posts.py`. On timeout the process tree is killed, `TIMEOUT:` is printed and the script counts as failed |
+| Timeout | 1800 s per script; 4500 s for `reddit_unified_etl.py` and the five `goldigging_youtube_*` groups. On timeout the process tree is killed, `TIMEOUT:` is printed and the script counts as failed |
 | Result lines | `SUCCESS:` · `ERROR: ... failed with code N` · `Warning: Script ... does not exist. Skipping.` (a missing file counts as failed) |
 | Exit code | always 0 — read the `Successful:` and `Failed:` counts in its output |
 | After the pool | The data-freshness watcher runs alone and counts in the summary. Then `src.utils.snapshot_retention --keep-last 30 --apply` keeps the newest 30 timestamped files per name (`*latest*`, state files and `data/watchers/` are never touched). Then `run_backup.py --max-age-hours 20`: one verified archive of `data/` and `logs/` a day, 7 kept (`unraid-deploy` skill) |
@@ -318,7 +326,9 @@ same change as the registration:
 1. Not in `ETL_SCRIPTS` → add it.
 2. `Warning: Script ... does not exist. Skipping.` → wrong or renamed path.
 3. `SUCCESS:` but no new file → a swallowed exception (plain module) or an open
-   circuit breaker (`data/<name>/circuit_breaker.json`).
+   circuit breaker (`data/<name>/circuit_breaker.json`). Since PR 108 and PR 109
+   a plain module that read nothing exits 1, so what remains is a defect to fix
+   in that module.
 4. `ERROR:` or `TIMEOUT:` → the detail is in `logs/<name>.log`
    (`/mnt/user/appdata/watchtower/logs/` on the server — `unraid-deploy` skill).
 5. The file is new but the tab shows old data → the tab reads another path, or

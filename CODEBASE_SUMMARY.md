@@ -1,6 +1,6 @@
 # Watchtower (MEGALITH) — Codebase Map
 
-Snapshot of the repository on 2026-11-26, counts re-measured that day. It maps what exists today: where each layer lives, how it is started, tested and deployed, and which conventions the code follows. `AGENTS.md` is the source of truth for commands and conventions.
+Snapshot of the repository on 2026-11-26; the counts of the ETL family, the cycle, the tests and the routes were re-measured on 2026-12-05 (after PR #113), the rest date from that day. It maps what exists today: where each layer lives, how it is started, tested and deployed, and which conventions the code follows. `AGENTS.md` is the source of truth for commands and conventions.
 
 ## What the platform is
 
@@ -17,7 +17,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 
 | Path | Contents |
 | :-- | :-- |
-| `src/etl/` | 26 domain packages; 120 of their scripts are in the ETL cycle. Shared modules: `base.py` (`BaseETL`), `circuit_breaker.py`, `proxy_manager.py` |
+| `src/etl/` | 26 domain packages; 122 of their scripts are in the ETL cycle. Shared modules: `base.py` (`BaseETL`), `circuit_breaker.py`, `proxy_manager.py` |
 | `src/models/` | 23 Pydantic modules; the bases (`TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`) are in `base.py` |
 | `src/watchers/` | `base_watcher.py` (`BaseWatcher`), four watchers, the `run_watcher.py` runner |
 | `src/web/dashboard/` | `app.py` (layout and tab registry), `components/` (22 tab modules and shared helpers), `assets/` (CSS and JS) |
@@ -31,7 +31,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `src/exceptions/` | `WatchtowerError` and the ETL, scraping and watcher errors |
 | `src/utils/` | `file_system.py` (`get_project_root()`), logging, retry, snapshot retention, backup helpers |
 | `src/constants/` | `etl.py`, constants shared by many ETLs |
-| `src/miners/` | `crypto_sentiment_miner.py` (in the ETL cycle); the vendored `udemy-universal/` subproject was removed on 2026-12-02 |
+| `src/miners/` | `crypto_sentiment_miner.py` (out of the ETL cycle since PR #107; no reader — board T-373); the vendored `udemy-universal/` subproject was removed on 2026-12-02 |
 | `src/launcher/` | The launcher (`uv run python src/launcher/cli.py`) and its health monitor; used by the files in `services/`. Its ETL step imports `ETL_SCRIPTS` from `run_all_etl_orchestrator.py` at each cycle |
 
 ## Entry points
@@ -45,11 +45,11 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `uv run python src/launcher/cli.py dev` | Starts the launcher on a developer machine: the dashboard and the ETL cycle (`ETL_SCRIPTS`, five at a time) in one process tree. Also `prod`, `etl`, `dashboard`, `podman-prod`, `podman-stop`, `service`, `status` |
 | `uv run --with paramiko python deployment/deploy.py` | Deploys to the Unraid server |
 
-The orchestrator runs the 125 entries of `ETL_SCRIPTS` (122 ETLs, 2 watchers, 1 miner), each as `uv run python <script>` in a pool of 5 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
+The orchestrator runs the 123 entries of `ETL_SCRIPTS` (122 ETLs, 1 watcher), each as `uv run python <script>` in a pool of 5 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
 
 ## Contracts to build on
 
-- **ETL**: subclass `BaseETL[I, O]` and implement `extract()`, `transform()` and `load()`. `run()` is the template method and returns `ETLMetrics`. The base class brings the circuit breaker, proxy rotation, tenacity retries, checkpointing, deduplication and optional LLM enrichment. 35 of the 121 ETL scripts use it (25 directly, 2 through `SimpleETL`, 8 through the `PortalAidETL` base of the public-aid portals); the other 86 are plain scripts.
+- **ETL**: subclass `BaseETL[I, O]` and implement `extract()`, `transform()` and `load()`. `run()` is the template method and returns `ETLMetrics`. The base class brings the circuit breaker, proxy rotation, tenacity retries, checkpointing, deduplication and optional LLM enrichment. 35 of the 122 ETL scripts in the cycle use it (25 directly, 2 through `SimpleETL`, 8 through the `PortalAidETL` base of the public-aid portals); the other 87 are plain scripts.
 - **Watcher**: subclass `BaseWatcher` and implement `extract_value(html_content)` and `has_changed(old_value, new_value)`. State is written to `data/watchers/<name>/state.json` and events to `data/watchers/<name>/events/`. `MSAppliedSkillsWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` are entries of the ETL cycle, and `ArxivWatcher` is a component of the ArXiv ETL.
 - **Dashboard tab**: one module under `components/` exposing a `render_*_tab()` function, registered in `_TAB_RENDERERS` in `app.py`; only the active tab is rendered. Callbacks follow the Single Callback Pattern: one callback per output component, with `prevent_initial_call=True`. 21 tabs are registered, out of 22 tab modules: the tab of `shortcuts_tab.py` is hidden, but `app.py` still calls `register_shortcuts_callbacks`.
 - **API**: three routers (`router`, `public_router`, `search_router`) mounted under `/api/v1`. GET only, with Pydantic response models.
@@ -58,7 +58,7 @@ The orchestrator runs the 125 entries of `ETL_SCRIPTS` (122 ETLs, 2 watchers, 1 
 
 ## Testing
 
-- 200 test files under `Tests/`, 79 of them in `Tests/unit/`. The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
+- 278 test files under `Tests/`, 98 of them in `Tests/unit/` (2026-12-05). The rest sit beside it, grouped by layer (`etl`, `api`, `dashboard`, `models`, `alerts`, `data_quality`, `web`) and by kind (`e2e`, `integration`, `performance`), plus one file at the root of `Tests/`.
 - `uv run pytest` runs everything; `uv run pytest --cov=src --cov-report=html` adds coverage.
 - The only registered markers are `e2e` and `slow`, and `--strict-markers` is on, so any other marker fails.
 - Unit tests must not call real services: use fixtures and stubs.
