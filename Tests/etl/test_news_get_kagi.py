@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import socket
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -572,24 +573,27 @@ def test_a_json_file_that_cannot_be_written_fails_the_run_and_keeps_the_previous
     _assert_kept(folder)  # nothing was written: the run stopped at its first file
 
 
-def test_a_csv_file_that_cannot_be_written_is_still_only_logged(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
-    """Nothing in the repository reads the CSV copy, so a CSV write that fails costs the copy alone: it is logged, the six JSON files are saved and the run ends well, as before."""
+def test_a_csv_file_that_cannot_be_written_ends_the_run_after_the_json_was_saved(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """Nothing in the repository reads the CSV copy, but its JSON is written by then: a run that leaves it unwritten is half done and ends with the cause (T-381). Until now the failure was logged and the run ended well."""
     import pandas as pd
 
     def refusing_to_csv(self, *args, **kwargs):
         raise OSError("disk full")
 
+    folder = _previous(root)
     _serve(monkeypatch, _one_entry(URLS[0]))
     monkeypatch.setattr(pd.DataFrame, "to_csv", refusing_to_csv)
     caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
-    etl.main()
+    with pytest.raises(OSError, match="disk full"):
+        etl.main()
 
-    errors = sorted(record.getMessage() for record in caplog.records if record.levelname == "ERROR")
-    assert errors == sorted(f"Error saving Kagi {category} articles to CSV: disk full" for category in FEEDS)  # one per category, and nothing else: the run did not fail
-    files = _files(root / "data")
-    assert sorted(files) == sorted(f"kagi_{category}/kagi_{category}.json" for category in FEEDS)  # no CSV was written
-    assert all(json.loads(files[f"kagi_{category}/kagi_{category}.json"])[0]["title"] == "One entry" for category in FEEDS)
+    assert [record.getMessage() for record in caplog.records if "articles to CSV" in record.getMessage()] == [
+        "Error saving Kagi business articles to CSV: disk full"
+    ]  # the first category that cannot be saved ends the run
+    files = _files(folder)
+    assert json.loads(files["kagi_business/kagi_business.json"])[0]["title"] == "One entry"  # the JSON of that category is saved
+    assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # its CSV, and every file of the other categories, stay as they were
 
 
 def test_a_json_write_that_fails_midway_keeps_the_previous_file_and_leaves_no_temporary_file(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
@@ -644,3 +648,19 @@ def test_processed_at_is_a_stamp_in_utc(monkeypatch: pytest.MonkeyPatch, root: P
         (article,) = json.loads((root / "data" / f"kagi_{category}" / f"kagi_{category}.json").read_text(encoding="utf-8"))
         moment = datetime.fromisoformat(article["metadata"]["processed_at"])
         assert moment.utcoffset() == timedelta(0), f"{category}: {article['metadata']['processed_at']}"
+
+
+def test_a_csv_copy_that_cannot_be_written_because_pandas_is_missing_ends_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """pandas is a declared dependency: without it the environment is broken. Until now a warning said so and the run ended well, its JSON written and its copies not."""
+    folder = _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]))
+    monkeypatch.setitem(sys.modules, "pandas", None)  # from now on ``import pandas`` raises ImportError
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(ImportError):
+        etl.main()
+
+    assert "Error saving Kagi business articles to CSV: import of pandas halted" in caplog.text
+    files = _files(folder)
+    assert files["kagi_business/kagi_business.json"] != PREVIOUS  # the JSON of that category is saved
+    assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # and nothing else is written

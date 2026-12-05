@@ -259,7 +259,8 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
 
     The JSON file is the one every reader opens: it is written beside itself and moved over it, so that no reader sees
     half of it and a write that fails leaves the previous file; the run ends with it. The CSV copy next to it has no
-    reader, so a write that fails there is logged and the run goes on.
+    reader either, but by then its JSON is written: a run that cannot write the copy is half done, so the cause is
+    logged and the run ends with it too.
 
     Args:
         processed_data: Dictionary mapping category names to lists of processed article dictionaries
@@ -289,7 +290,8 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
             logger.error(f"Error saving Kagi {category} articles to JSON: {e}")
             raise  # nothing reads a Kagi category without this file: the run has failed, and main() re-raises
 
-        # Also save as CSV for easier viewing
+        # Also save as CSV for easier viewing. No reader opens it, but its JSON is written by then: a copy that stays
+        # unwritten is half a save, so the run ends with the cause instead of going on as if nothing happened.
         csv_file = os.path.join(output_dir, f"kagi_{category}.csv")
         try:
             import pandas as pd
@@ -297,10 +299,9 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
             df = pd.DataFrame(articles)
             df.to_csv(csv_file, index=False, encoding="utf-8")
             logger.info(f"Saved Kagi {category} articles to {csv_file}")
-        except ImportError:
-            logger.warning("pandas library not found. Skipping CSV generation for Kagi articles.")
-        except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
+        except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data, and its import
             logger.error(f"Error saving Kagi {category} articles to CSV: {e}")
+            raise  # the JSON is written and this copy is not: the run has failed, and main() re-raises
 
 
 def main():
