@@ -83,11 +83,12 @@ def no_polite_wait(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 def isolated_project_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Send the default output folder (``data/skills_mcp/`` of the project) to pytest's ``tmp_path``.
 
-    These ETLs are plain modules: they resolve ``data/`` through ``get_project_root()``, which since T-323 reads
-    ``WATCHTOWER_PROJECT_ROOT`` on every call and otherwise answers with the folder of the package's own tree, the
-    checkout. Without this fixture a call without ``output_dir`` would write wherever that root points: into the
-    checkout's ``data/`` when the variable is unset (T-218). The tests pass ``output_dir`` anyway; this is the belt
-    to that brace.
+    These ETLs are plain modules: they resolve ``data/`` through ``get_project_root()``, which answers with the
+    root of the global file-system manager. That manager is made once per process (T-323) with the root
+    ``WATCHTOWER_PROJECT_ROOT`` names, or else the folder of the package's own tree, the checkout; in this process
+    it may have been made before any test, so the variable alone redirects nothing here. Without this fixture a
+    call without ``output_dir`` would write wherever that root points: into the checkout's ``data/`` when it is the
+    checkout (T-218). The tests pass ``output_dir`` anyway; this is the belt to that brace.
     """
     monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
     return tmp_path
