@@ -146,7 +146,8 @@ def get_ycombinator_data(max_stories: int = 150) -> list[dict[str, Any]]:
                 continue
 
     except Exception as e:  # broad by design: whole fetch wrapper incl. network
-        logger.error(f"Error fetching data from Hacker News API: {e}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error fetching data from Hacker News API: {type(e).__name__}")
         raise
 
     logger.info(f"Retrieved {len(articles)} articles from Hacker News")
@@ -236,7 +237,8 @@ def main():
         logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Hacker News ETL process: {e!s}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Hacker News ETL process: {type(e).__name__}")
         raise
 
 

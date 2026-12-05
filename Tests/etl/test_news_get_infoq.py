@@ -330,3 +330,24 @@ def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: p
     _serve(monkeypatch, _Answer(_rss(_story("Just a moment of quiet among the headlines"), _story("A story", f"{LINK}/again"))))
 
     assert [record[:2] for record in records()] == [["Just a moment of quiet among the headlines", LINK], ["A story", f"{LINK}/again"]]
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e!s}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.main()
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in InfoQ ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in InfoQ ETL process: OSError"

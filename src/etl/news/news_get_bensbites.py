@@ -146,7 +146,8 @@ def main() -> bool:
         return True
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Ben's Bites ETL process: {e!s}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Ben's Bites ETL process: {type(e).__name__}")
         return False
 
 

@@ -170,7 +170,8 @@ def main():
         pd.DataFrame(articles).to_csv(csv_file, index=False)
         logger.info(f"Saved CSV data to {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in tldr.tech ETL process: {e!s}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in tldr.tech ETL process: {type(e).__name__}")
         raise
 
 

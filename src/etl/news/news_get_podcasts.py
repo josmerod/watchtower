@@ -161,7 +161,8 @@ def main():
 
         logger.info(f"Saved {len(processed)} episodes to {json_file} and {csv_file}")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Podcasts ETL process: {e}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Podcasts ETL process: {type(e).__name__}")
         raise
 
 

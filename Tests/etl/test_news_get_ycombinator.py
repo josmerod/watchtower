@@ -15,6 +15,7 @@ clock of the machine. The tests of that hand the module a ``datetime`` whose clo
 from __future__ import annotations
 
 import json
+import logging
 import socket
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -195,3 +196,42 @@ def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the
 
     (article,) = json.loads((root / "data" / "hackernews" / "hackernews.json").read_text(encoding="utf-8"))
     assert article["metadata"]["processed_at"] == "2026-12-05T12:00:00+00:00"
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e!s}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    _api(monkeypatch, {LIST_URL: [1], f"{API}/item/1.json": STORY})
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.main()
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Hacker News ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in Hacker News ETL process: OSError"
+
+
+def test_the_wrapper_of_the_fetch_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The fetch has a wrapper of its own, which logged the message of the error with its traceback too (T-397). It wraps every request:
+    the session is asked, and its first answer is the error."""
+
+    class _Lost:
+        def get(self, url: str, timeout: int | None = None) -> None:
+            raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "create_session", lambda: _Lost())
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.get_ycombinator_data()
+
+    lines = [record for record in caplog.records if record.getMessage().startswith("Error fetching data from Hacker News API: ")]
+    assert [logging.Formatter("%(message)s").format(record) for record in lines] == ["Error fetching data from Hacker News API: OSError"]

@@ -280,7 +280,8 @@ def main():
         logger.info(f"Kagi RSS ETL process completed successfully. Total articles processed: {total_articles}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
-        logger.error(f"Error in Kagi RSS ETL process: {e}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error in Kagi RSS ETL process: {type(e).__name__}")
         raise
 
 

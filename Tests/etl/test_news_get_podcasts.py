@@ -10,6 +10,7 @@ No test touches the network: ``requests.get`` is faked. No test reads or writes 
 from __future__ import annotations
 
 import json
+import logging
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
@@ -182,3 +183,24 @@ def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the
 
     saved = json.loads(root.joinpath(*FOLDERS, "podcasts_latest.json").read_text(encoding="utf-8"))
     assert {episode["metadata"]["processed_at"] for episode in saved} == {"2026-12-05T12:00:00+00:00"} and len(saved) == len(etl.PODCAST_FEEDS)
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    _answer(monkeypatch, _healthy({}))
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(etl, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError, match="No such file or directory"):
+        etl.main()
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Podcasts ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in Podcasts ETL process: OSError"

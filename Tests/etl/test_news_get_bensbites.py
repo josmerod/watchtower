@@ -6,6 +6,7 @@ the orchestrator reads.
 """
 
 import json
+import logging
 import runpy
 import time
 from pathlib import Path
@@ -183,3 +184,23 @@ def test_script_exits_with_0_and_writes_json_and_csv(monkeypatch: pytest.MonkeyP
     csv_text = (folder / "bensbites_news.csv").read_text(encoding="utf-8")
     assert csv_text.startswith("title,url,source,published_at,description,metadata")
     assert "It’s not me, it’s you" in csv_text
+
+
+MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-397: until now the wrapper logged ``{e!s}`` with ``exc_info=True``, which is the message of the exception and then a traceback
+    that ends with it. The message may quote an address. The line names the type alone, and no traceback follows."""
+    monkeypatch.setattr(bensbites.requests, "get", lambda url, **kwargs: _Response(BENSBITES_FEED.encode("utf-8")))
+
+    def lost() -> str:
+        raise OSError(f"[Errno 2] No such file or directory: {MARK}")
+
+    monkeypatch.setattr(bensbites, "get_project_root", lost)
+    caplog.set_level(logging.ERROR, logger=bensbites.logger.name)
+
+    assert bensbites.main() is False
+
+    (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Ben's Bites ETL process: ")]
+    assert logging.Formatter("%(message)s").format(line) == "Error in Ben's Bites ETL process: OSError"
