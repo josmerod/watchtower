@@ -62,7 +62,7 @@ def parse(html: str | bytes, listing: Listing, reference: date) -> list[dict[str
     soup = BeautifulSoup(html, "html.parser")
     posts = soup.select("div.pelicula-post")
     if not posts and "babel" not in text_of(soup.title).lower():
-        raise SourceUnavailable(f"{listing.url}: not the Babel cartelera")
+        raise SourceUnavailable("not the Babel cartelera")
     cinema = _cinema_of(soup, listing.name)
 
     sessions: list[dict[str, Any]] = []

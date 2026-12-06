@@ -80,7 +80,7 @@ def parse(html: str | bytes, listing: Listing, reference: date) -> list[dict[str
     """
     soup = BeautifulSoup(html, "html.parser")
     if "cartelera" not in text_of(soup.find("h1")).lower() and not soup.select("div.sesiones-pelicula"):
-        raise SourceUnavailable(f"{listing.url}: not a cartelera page")
+        raise SourceUnavailable("not a cartelera page")
     cinema = _cinema_of(soup, listing.name)
     street, city = _where_of(soup)
     city = city or listing.city

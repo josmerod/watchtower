@@ -45,6 +45,7 @@ from urllib.parse import parse_qs, urlparse
 from bs4 import BeautifulSoup, Tag
 
 from src.etl.cinema.common import Listing, ListingResult, SourceUnavailable, attr_of, clock_time, http_url, make_session, read_listings, spanish_month, split_title, text_of
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -151,7 +152,7 @@ def parse_releases(html: str | bytes, reference: date) -> Releases:
     soup = BeautifulSoup(html, "html.parser")
     entries = soup.select("div.col[data-movie-id]")
     if not entries or "filmaffinity" not in text_of(soup.title).lower():
-        raise SourceUnavailable(f"{RELEASES.url}: not the list of the films on release")
+        raise SourceUnavailable("not the list of the films on release")
     by_id: dict[str, str] = {}
     dates_under_title: dict[str, set[str]] = {}
     for entry in entries:
@@ -161,7 +162,7 @@ def parse_releases(html: str | bytes, reference: date) -> Releases:
             by_id[attr_of(entry, "data-movie-id")] = day
             dates_under_title.setdefault(title.casefold(), set()).add(day)
     if not by_id:
-        raise SourceUnavailable(f"{RELEASES.url}: no release date on the list")
+        raise SourceUnavailable("no release date on the list")
     return Releases(by_id, {title: next(iter(days)) for title, days in dates_under_title.items() if len(days) == 1})
 
 
@@ -176,9 +177,9 @@ def read_releases(fetcher: Any, reference: date) -> tuple[Releases, ListingResul
     try:
         return parse_releases(fetcher.get(RELEASES.url), reference), result
     except SourceUnavailable as exc:
-        result.error = str(exc).removeprefix(RELEASES.url).strip(": ")
+        result.error = error_text(exc)
     except Exception as exc:  # broad by design: reported like any page that is not the one expected, and the run goes on
-        logger.warning("filmaffinity: the list of the films on release could not be parsed: %s: %s", type(exc).__name__, exc)
+        logger.warning("filmaffinity: the list of the films on release could not be parsed: %s", error_text(exc))
         result.error = f"parse error ({type(exc).__name__})"
     return Releases(), result
 
@@ -206,7 +207,7 @@ def parse_index(html: str | bytes, city: str = CITY) -> list[Listing]:
     """
     soup = BeautifulSoup(html, "html.parser")
     if not soup.select("div.city-group div.row[data-theater-id]") or "filmaffinity" not in text_of(soup.title).lower():
-        raise SourceUnavailable(f"{INDEX.url}: not the index of the cinemas")
+        raise SourceUnavailable("not the index of the cinemas")
     listings: list[Listing] = []
     for group in soup.select("div.city-group"):
         heading = group.select_one(".card-header")
@@ -219,7 +220,7 @@ def parse_index(html: str | bytes, city: str = CITY) -> list[Listing]:
                 continue
             listings.append(Listing(url=url, key=attr_of(row, "data-theater-id"), name=text_of(link) or attr_of(link, "title"), city=city.strip(), address=text_of(row.select_one("em"))))
     if not listings:
-        raise SourceUnavailable(f"{INDEX.url}: no cinema listed for {city}")
+        raise SourceUnavailable(f"no cinema listed for {city}")
     return listings
 
 
@@ -295,7 +296,7 @@ def parse(html: str | bytes, listing: Listing, reference: date) -> list[dict[str
     soup = BeautifulSoup(html, "html.parser")
     heading = soup.select_one("h1#main-title")
     if heading is None or "filmaffinity" not in text_of(soup.title).lower():
-        raise SourceUnavailable(f"{listing.url}: not a cinema cartelera page")
+        raise SourceUnavailable("not a cinema cartelera page")
     cinema = text_of(heading) or listing.name
     street, city = _where_of(soup, listing)
     films = _films_of(soup)
@@ -346,15 +347,15 @@ def fetch(fetcher: Any, reference: date) -> list[ListingResult]:
 
     Returns:
         The index as a result of its own, then one result per cinema page in the order they were read.
-        When the index could not be read its ``error`` says why and the city is ``CITY_LISTINGS``.
+        When the index could not be read its ``error`` says what happened and the city is ``CITY_LISTINGS``.
     """
     index = ListingResult(listing=INDEX, cinema=INDEX.name)
     try:
         city = parse_index(fetcher.get(INDEX.url))
     except SourceUnavailable as exc:
-        index.error = str(exc).removeprefix(INDEX.url).strip(": ")
+        index.error = error_text(exc)
     except Exception as exc:  # broad by design: reported like any page that is not the one expected, and the run goes on
-        logger.warning("filmaffinity: the index of the cinemas could not be parsed: %s: %s", type(exc).__name__, exc)
+        logger.warning("filmaffinity: the index of the cinemas could not be parsed: %s", error_text(exc))
         index.error = f"parse error ({type(exc).__name__})"
     if index.error:
         logger.warning("filmaffinity: the index of the cinemas could not be read (%s); the cinemas of %s are the ones it listed on 2026-11-30", index.error, CITY)

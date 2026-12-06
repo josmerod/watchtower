@@ -114,7 +114,7 @@ def parse(html: str | bytes, listing: Listing, reference: date) -> list[dict[str
     soup = BeautifulSoup(html, "html.parser")
     items = soup.select("div.actividad")
     if not items:
-        raise SourceUnavailable(f"{listing.url}: not the programme page")
+        raise SourceUnavailable("not the programme page")
 
     sessions: list[dict[str, Any]] = []
     for item in items:
