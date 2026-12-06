@@ -119,6 +119,8 @@ WRITTEN_WHOLE = [
     "spanish_public_aid/_portal_base.py",
     "substack/substack_etl.py",
     "youtube_shorts_ocr_etl.py",
+    # the GG.deals ETL (T-405), written whole from its first commit
+    "games/games_get_ggdeals_bundles.py",
 ]
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
