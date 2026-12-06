@@ -431,6 +431,7 @@ class _ListingPage(_FakePage):
 def test_the_run_writes_the_stamps_of_ours_with_their_zone_whatever_the_clock_of_the_machine(monkeypatch, clock) -> None:
     """``scraped_at`` of the course and ``timestamp`` of the last run end with ``+00:00`` and name the instant of the frozen clock."""
     monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _FakePlaywright(_ListingPage(ONE_COURSE_PAGE)))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper: the browser specs leave the running-loop marker set (T-321)
     monkeypatch.setattr(linkedin_learning_etl, "datetime", clock(FROZEN))
     monkeypatch.setattr(linkedin_learning_etl, "utc_now", lambda: FROZEN.replace(tzinfo=None))
     etl = LinkedInLearningETL(max_pages=1)

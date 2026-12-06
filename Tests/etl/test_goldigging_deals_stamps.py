@@ -21,6 +21,7 @@ from src.config.settings import get_settings
 from src.etl.goldigging import gumroad_scraper_etl as gumroad
 from src.etl.goldigging import viajeros_piratas_etl as viajeros
 from src.services.data_loader import get_sortable_date
+from Tests.conftest import run_coroutine
 from Tests.etl.clocks import madrid_clock, utc_clock
 
 FROZEN = datetime(2026, 12, 6, 17, 5, tzinfo=UTC)  # what the clocks read: 18:05 in Madrid in December
@@ -95,6 +96,7 @@ def test_gumroad_writes_every_stamp_of_its_file_with_its_zone_whatever_the_clock
     etl.max_retries = 0
     _gumroad_file(etl, ("spaced", SPACED), ("zoned", ZONED), ("zulu", ZULU), ("plain", PLAIN))
     etl.extract = lambda: asyncio.run(etl._extract_product_data(_Page(_product("new")), 0))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper: the browser specs leave the running-loop marker set (T-321)
 
     etl.run()
 
@@ -169,6 +171,7 @@ def test_viajeros_writes_every_date_it_computes_with_its_zone_whatever_the_clock
     etl.max_retries = 0
     etl.base_url = "https://example.invalid/"  # a made-up address: no site is asked
     etl.extract = lambda: asyncio.run(_read_cards(etl, _Card("Hotel en la playa", "Desde 99€", "hace 21 horas", href="/vacaciones/hotel"), _Card("Vuelo a Roma", "Desde 39€", "1/12/2026", href="/vuelos/roma"), _Card("Tren a Sevilla", "Desde 19€", href="/trenes/sevilla")))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper: the browser specs leave the running-loop marker set (T-321)
 
     etl.run()
 
