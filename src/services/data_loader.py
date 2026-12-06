@@ -182,8 +182,12 @@ KNOWLEDGE_SOURCES_CONFIG = {
     "podcasts": {
         "path": get_data_path("podcasts", "podcasts_latest.json"),
         "name": "Podcasts",
-        # Its subtab is in the Feeds tab since T-131 (2026-11-30). The entry stays for the API, which serves
-        # the episodes under /api/v1/knowledge-garden?source=podcasts.
+        # Its subtab is in the Feeds tab since T-131 (2026-11-30) and reads this entry; the API serves the
+        # episodes under /api/v1/knowledge-garden?source=podcasts from it too.
+        # A program gives many of its episodes one address: with the common rule the subtab showed 7,101 of the
+        # 7,876 episodes the ETL saved (AWS Podcast 1 of 622, Syntax 905 of 1,057, This Week in AI 801 of 804; read
+        # in production on 2026-12-07). The ETL has already kept one episode per id and per title.
+        "dedupe": False,
     },
     # Product Hunt left on 2026-11-30 (T-132): its subtab is in Shopping + Scavenging now and reads the
     # keyless front-page feed; the file this entry read held mock records from May.
@@ -509,7 +513,8 @@ def get_item_dedupe_key(item: dict[str, Any], keep_query: bool = False) -> tuple
 #   False         -> no dedupe at all, the records as written, for the sources whose identity is not their address:
 #                    BDNS concessions kept 1 of 100 and Godella 5 of 543 (a call's page is the address of every grant
 #                    it funded; each record has an id of its own), the Skills rankings 96 of 100 (a registry lists
-#                    servers, not addresses)
+#                    servers, not addresses), Podcasts 7,101 of 7,876 (a program's episodes share its address; each
+#                    one has an episode id of its own; read on 2026-12-07)
 DedupeRule = bool | str | None  # None: the common rule; True: the common rule whatever the registry says
 
 

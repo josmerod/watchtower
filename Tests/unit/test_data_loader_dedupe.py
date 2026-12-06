@@ -136,14 +136,45 @@ def test_the_api_still_dedupes_across_two_sources_that_share_an_address(tmp_path
     assert [(item.source, item.title) for item in routers._load_and_process_items(config)] == [("One", "One"), ("Two", "Three")]
 
 
+def test_two_episodes_of_one_program_survive_through_the_registered_option(tmp_path, monkeypatch):
+    """Read in production on 2026-12-07: the subtab showed 7,101 of the 7,876 episodes the ETL saved. Three programs give
+    every episode the address of the program: AWS Podcast kept 1 of 622, Syntax 905 of 1,057 and This Week in AI 801 of 804."""
+    path = tmp_path / "data" / "podcasts" / "podcasts_latest.json"
+    episodes = [
+        {"title": "Episode 1", "link": "https://shows.example/aws/", "episode_id": "1"},
+        {"title": "Episode 2", "link": "https://shows.example/aws/", "episode_id": "2"},
+        {"title": "Episode 3", "link": "https://shows.example/other/3", "episode_id": "3"},
+    ]
+    _write(path, episodes)
+    without = {"podcasts": {"path": str(path), "name": "Podcasts"}}
+    with_option = {"podcasts": {"path": str(path), "name": "Podcasts", "dedupe": False}}
+    assert load_data_from_file(str(path), dedupe=True) == [episodes[0], episodes[2]]  # the common rule keeps one record per address
+    monkeypatch.setattr(data_loader, "KNOWLEDGE_SOURCES_CONFIG", without)
+    assert load_data_from_file(str(path)) == [episodes[0], episodes[2]]  # the entry as it was until 2026-12-07: what the subtab showed
+    monkeypatch.setattr(data_loader, "KNOWLEDGE_SOURCES_CONFIG", with_option)
+    assert load_data_from_file(str(path)) == episodes  # the subtab and the API pass the path alone: the registry keeps every episode
+    assert [item.title for item in routers._load_and_process_items(with_option)] == ["Episode 1", "Episode 2", "Episode 3"]
+
+
+def test_the_podcasts_entry_carries_the_option_for_the_subtab_and_the_api():
+    """The Feeds tab and the API read one and the same entry."""
+    entry = data_loader.KNOWLEDGE_SOURCES_CONFIG["podcasts"]
+    assert source_dedupe_rule(entry) is False
+    assert data_loader.FEEDS_SOURCES_CONFIG["podcasts"] is entry
+    assert registered_dedupe_rule(entry["path"]) is False  # by the path the tab hands over
+
+
 def test_the_sources_that_need_the_option_carry_it_and_the_others_do_not():
     """Set from the production copy of 2026-12-01: HN Ask kept 1 of 22 records, HN 148 of 150, Good Devs lost 13 to ``?access_token=``
     links; BDNS concessions kept 1 of 100, GVA Oberta 1 of 696, Godella 5 of 543, València 133 of 181, Burjassot 52 of 100, each
-    record with an id of its own; the Skills registries list servers, not addresses (Smithery kept 96 of 100)."""
+    record with an id of its own; the Skills registries list servers, not addresses (Smithery kept 96 of 100); Podcasts, read on
+    2026-12-07 (7,101 of 7,876 kept)."""
     with_option = {config_name + ":" + key for config_name, config in _registries().items() for key, source in config.items() if source_dedupe_rule(source) is not None}
     assert with_option == {
         "KNOWLEDGE_SOURCES_CONFIG:hackernews_ask",
         "KNOWLEDGE_SOURCES_CONFIG:gooddevs",
+        "KNOWLEDGE_SOURCES_CONFIG:podcasts",
+        "FEEDS_SOURCES_CONFIG:podcasts",  # the Feeds tab's Podcasts entry is the Knowledge one itself
         "NEWS_SOURCES_CONFIG:hackernews",
         "FEEDS_SOURCES_CONFIG:hackernews",  # the Feeds tab's HN feed is the News entry itself
         "SPANISH_AID_SOURCES_CONFIG:espana_concesiones",
