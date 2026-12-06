@@ -27,6 +27,7 @@ from yt_dlp.utils import DownloadError
 
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from src.etl.goldigging import abtorrents_etl as abtorrents
 from src.etl.goldigging import epic_free_games_etl as epic
 from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
@@ -584,3 +585,70 @@ def test_epic_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_on
         assert "requests.exceptions.ConnectionError: ConnectionError" in below  # its class, never its message
     assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
     says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+# --- ABTorrents: the feed of a private tracker, whose address carries the passkey of the account ---#
+
+ABTORRENTS = abtorrents.logger.name
+ABTORRENTS_FAILED = "ABTorrents ETL failed"
+ABTORRENTS_OUTPUT = Path("data") / "goldigging_scavenging" / "output" / "abtorrents_rss_entries.json"
+FEED_ADDRESS = f"https://{HOST}/rss.php?cat=14&key={KEY}"  # the feed address the environment holds: the key in its query string
+NOT_A_FEED = b"<!DOCTYPE html><html><head><title>Login</title></head><body><h1>Please log in.</h1></body></html>"
+FEED_THAT_STOPS = b'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>'  # its header names a feed, and the body ends before any entry
+
+
+class Feed:
+    """What ``requests.get`` answers to the address of a feed: a status, a body and its type."""
+
+    def __init__(self, status: int, body: bytes = b"", content_type: str | None = "application/rss+xml; charset=UTF-8") -> None:
+        self.status_code = status
+        self.content = body
+        self.headers = {} if content_type is None else {"Content-Type": content_type}
+
+
+def tracker_that(monkeypatch: pytest.MonkeyPatch, answer: Feed | BaseException) -> None:
+    """Make ``requests.get`` answer ``answer`` to the one request a run makes, or raise it."""
+
+    def asking(url: str, **options: object) -> Feed:
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(abtorrents.requests, "get", asking)
+
+
+# What a tracker that cannot be read answers, and what the error of the module says of it. The host of the tracker stays in the
+# line: a bare host carries neither the key nor the path, and it tells which tracker failed. The address never is in it.
+TRACKER_ANSWERS = [
+    pytest.param(lambda: Feed(403, b"<html>denied</html>", "text/html"), "HTTP 403", id="refused"),
+    pytest.param(lambda: no_answer(FEED_ADDRESS), "no answer (ConnectionError)", id="no-answer"),
+    pytest.param(lambda: Feed(200, NOT_A_FEED, "text/html; charset=utf-8"), "the answer is not a feed", id="login-page"),
+    pytest.param(lambda: Feed(200, FEED_THAT_STOPS), "the feed is not well formed and no entry could be read", id="feed-that-stops"),
+]
+
+
+@pytest.fixture()
+def abtorrents_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path``, with the file of the previous run in place: a failed run must leave it as it is."""
+    monkeypatch.setattr(abtorrents, "get_project_root", lambda: str(tmp_path))
+    previous = tmp_path / ABTORRENTS_OUTPUT
+    previous.parent.mkdir(parents=True)
+    previous.write_text(PREVIOUS, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(("answer", "reason"), TRACKER_ANSWERS)
+def test_abtorrents_a_feed_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(abtorrents_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer: Callable[[], Feed | BaseException], reason: str) -> None:
+    """The line that ends a failed run quoted the message of the error of the module, which names the host of the tracker and what it answered. The line says the class of that error now; the address of the feed, whose query carries the key, is in no line. The run exits 1 and leaves the previous file, as before."""
+    monkeypatch.setenv(abtorrents.ENV_KEY, FEED_ADDRESS)
+    tracker_that(monkeypatch, answer())
+
+    with caplog.at_level(logging.WARNING, logger=ABTORRENTS):
+        with pytest.raises(SystemExit) as stopped:
+            abtorrents.main()
+
+    assert stopped.value.code == 1
+    assert (abtorrents_root / ABTORRENTS_OUTPUT).read_text(encoding="utf-8") == PREVIOUS  # the file of the previous run stays as it was
+    assert [line.message for line in s.loud(caplog, ABTORRENTS)] == [f"{ABTORRENTS_FAILED}: ABTorrentsError: {HOST}: {reason}"]  # the class of the error, the host alone, and what the tracker answered
+    for text in (caplog.text, *as_logged(caplog)):
+        assert KEY not in text and "://" not in text and "/rss.php" not in text, text  # the address never: its query carries the key
