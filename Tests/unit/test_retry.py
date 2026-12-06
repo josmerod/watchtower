@@ -20,6 +20,8 @@ from src.utils import retry
 from src.utils.retry import fetch_with_retry, with_retry
 
 URL = "https://example.invalid/feed"
+HOST = "example.invalid"
+KEY = "NOT-A-REAL-KEY"  # made up, as the host is: nothing real is written in this file
 
 
 @pytest.fixture(autouse=True)
@@ -167,6 +169,47 @@ def test_a_refusal_logs_no_retry_line(caplog: pytest.LogCaptureFixture) -> None:
     assert len(retry_lines) == 3  # the three retries of the 503
 
 
+# --- what the notice of a retry says (T-410) ---
+
+
+def _connection_refused() -> requests.exceptions.ConnectionError:
+    """What ``requests`` raises when nobody answers: the message repeats the address asked for, the key of its query string included."""
+    return requests.exceptions.ConnectionError(f"HTTPSConnectionPool(host='{HOST}', port=443): Max retries exceeded with url: /v1/items?key={KEY} (Caused by NewConnectionError('refused'))")
+
+
+def test_the_notice_of_a_retry_names_the_function_the_attempt_and_the_type_of_the_error_and_never_the_address(caplog: pytest.LogCaptureFixture) -> None:
+    """One WARNING line before each retry. Until T-410 it was tenacity's ``before_sleep_log``, which quotes the message of the error."""
+    calls = 0
+
+    @with_retry
+    def fetch() -> str:
+        """Refuse the first call as a connection does, then answer."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise _connection_refused()
+        return "answer"
+
+    with caplog.at_level(logging.WARNING, logger=retry.logger.name):
+        assert fetch() == "answer"
+
+    assert calls == 2
+    notices = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(notices) == 1 and not notices[0].exc_info  # no traceback either: it would quote the message
+    said = notices[0].getMessage()
+    assert HOST not in said and KEY not in said, said
+    assert said == "Retrying fetch (attempt 1), waiting 1.0s: ConnectionError"
+
+
+def test_a_local_error_keeps_its_message_in_the_notice(caplog: pytest.LogCaptureFixture) -> None:
+    """The rule is about addresses: a built-in connection error, which the policy asks again, names none. One notice before each of the three retries."""
+    with caplog.at_level(logging.WARNING, logger=retry.logger.name):
+        assert _attempts(_always(ConnectionError("connection reset by peer")), ConnectionError) == 4
+
+    notices = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert notices == ["Retrying fetch (attempt 1), waiting 1.0s: ConnectionError: connection reset by peer", "Retrying fetch (attempt 2), waiting 2.0s: ConnectionError: connection reset by peer", "Retrying fetch (attempt 3), waiting 4.0s: ConnectionError: connection reset by peer"]
+
+
 # --- fetch_with_retry ---
 
 
@@ -231,3 +274,15 @@ def test_the_fetch_passes_its_headers_and_timeout_to_urlopen(monkeypatch: pytest
     assert len(server.asked) == 1
     request, timeout = server.asked[0]
     assert request.full_url == URL and timeout == 17 and request.get_header("Accept") == "application/atom+xml"
+
+
+def test_the_one_liner_says_the_same_notice_of_its_own_request(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """``fetch_with_retry`` asks through ``_do_fetch``: its INFO line may still name the address, the notice of a retry may not."""
+    server = _Server(_http_error(503), b"<feed/>")
+    monkeypatch.setattr(urllib.request, "urlopen", server)
+    with caplog.at_level(logging.INFO, logger=retry.logger.name):
+        assert fetch_with_retry(URL) == b"<feed/>"
+
+    assert URL in caplog.text  # the INFO line, as before
+    notices = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert notices == ["Retrying _do_fetch (attempt 1), waiting 1.0s: HTTPError 503"]
