@@ -2,6 +2,8 @@
 
 A feed that could not be read was logged and replaced by nothing, and a run that read nothing at all ended with exit code 0, so the cycle said ``SUCCESS`` while the previous file grew old. Two feeds go into one file: one feed that cannot be read costs that feed alone, and only a run that reads nothing at all is a failed one.
 
+Since T-413 the file of a run where a feed could not be read keeps the entries that feed had in the previous file, with their dates as they were, and a warning says so: until then the run ended well with the entries of the dead feed gone from the file until it answered again.
+
 No test touches the network: ``requests.get`` is faked. None reads or writes the real ``data/``: the project root is a ``tmp_path``.
 """
 
@@ -132,6 +134,197 @@ def test_one_feed_that_cannot_be_read_costs_that_feed_alone(monkeypatch: pytest.
     assert calls.count(SELFHST) == 4 and calls.count(LINUXSERVER) == 1
     saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
     assert [entry["title"] for entry in saved] == ["A LinuxServer image"]
+
+
+# ---- T-413: the entries of a feed that could not be read stay in the file ----
+
+SELFHST_PLATFORM, LINUXSERVER_PLATFORM = (feed["platform"] for feed in etl.RSS_FEEDS)  # how an entry names its feed
+KEPT_DAY, READ_DAY, OLDER_KEPT_DAY = "2026-12-05T10:00:00+00:00", "2026-12-04T10:00:00+00:00", "2026-11-01T10:00:00+00:00"
+
+
+def _entry(platform: str, title: str, published: str) -> dict[str, Any]:
+    """An entry as the module writes it (``test_the_feeds_are_merged_newest_first_and_saved_as_before`` pins the whole shape)."""
+    link = f"https://example.invalid/{title.replace(' ', '-')}"  # a made-up address: nothing is asked for it
+    return {
+        "source": next(feed["source"] for feed in etl.RSS_FEEDS if feed["platform"] == platform),
+        "source_category": "self_hosting",
+        "title": title,
+        "link": link,
+        "published": published,
+        "summary": "A summary",
+        "author": "",
+        "categories": [],
+        "guid": link,
+        "fetched_at": "2026-12-05T18:06:00+00:00",  # the time of the run that read it
+        "platform": platform,
+        "content_type": "news_article",
+        "language": "en",
+        "region": "global",
+    }
+
+
+# What the run before left: three entries of selfh.st (the newest of the file, an older one, one without a date) and one of LinuxServer.io.
+BOTH_FEEDS = [_entry(SELFHST_PLATFORM, "Kept, the newest", KEPT_DAY), _entry(LINUXSERVER_PLATFORM, "An image of the run before", READ_DAY), _entry(SELFHST_PLATFORM, "Kept, older", OLDER_KEPT_DAY), _entry(SELFHST_PLATFORM, "Kept, without a date", "")]
+DOWN = requests.ConnectionError("the wire was cut")
+
+
+def _write_previous(root: Path, entries: list[dict[str, Any]] | bytes) -> bytes:
+    """The ``latest`` file of the run before. Returns its bytes: a run that fails must leave them as they are."""
+    path = root / FOLDER / LATEST
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(entries if isinstance(entries, bytes) else json.dumps(entries, indent=2, ensure_ascii=False).encode("utf-8"))
+    return path.read_bytes()
+
+
+def _saved(root: Path) -> list[dict[str, Any]]:
+    return json.loads((root / FOLDER / LATEST).read_text(encoding="utf-8"))
+
+
+def _lines(caplog: pytest.LogCaptureFixture, level: str, start: str = "") -> list[str]:
+    """The lines of the module's logger at ``level`` that begin with ``start``."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == level and record.getMessage().startswith(start)]
+
+
+def _kept_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return _lines(caplog, "WARNING", "Kept ")
+
+
+def test_a_feed_that_cannot_be_read_keeps_its_entries_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """T-413, as seen in production on 2026-12-06: selfh.st was down, the run wrote the ten entries of LinuxServer.io alone, ended well, and the
+    25 of selfh.st were gone from the file until the feed answered again. They are kept now, as the previous file holds them, among the entries
+    that were read; the entries of the feed that answered are replaced by what it answered.
+
+    The order is that of every run: newest first by the date of the entry, an entry without a date last. The dated copy and the latest file are
+    the same bytes. One warning names the feed and the count; no warning and no error names an address.
+    """
+    previous = _write_previous(tmp_path, BOTH_FEEDS)
+    _serve(monkeypatch, {SELFHST: DOWN, LINUXSERVER: _rss(_dated("A LinuxServer image", "Fri, 04 Dec 2026 10:00:00 +0000"))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = _saved(tmp_path)
+    assert [entry["title"] for entry in saved] == ["Kept, the newest", "A LinuxServer image", "Kept, older", "Kept, without a date"]
+    assert [entry for entry in saved if entry["platform"] == SELFHST_PLATFORM] == [entry for entry in BOTH_FEEDS if entry["platform"] == SELFHST_PLATFORM]  # as they were, dates and all
+    latest = tmp_path / FOLDER / LATEST
+    assert latest.read_bytes() != previous
+    (dated,) = [path for path in latest.parent.iterdir() if path.name != LATEST]
+    assert dated.read_bytes() == latest.read_bytes()
+    assert _kept_lines(caplog) == [f"Kept 3 entries of {SELFHST_PLATFORM} from the previous file: the feed could not be read in this run"]
+    assert _lines(caplog, "ERROR") == [f"Could not fetch {SELFHST_PLATFORM} feed: ConnectionError"] * 4  # the line that says the feed failed, as it was
+    assert not any("http" in record.getMessage() for record in caplog.records if record.levelname in ("WARNING", "ERROR"))
+
+
+def test_a_run_where_no_feed_can_be_read_fails_and_the_previous_file_stays_however_much_it_could_give(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """A run that reads nothing is a failed one, as before (T-362 / T-363). The previous file holds entries of both feeds here, enough to write a
+    file from: they are not written as a run of their own. The run ends with an error, the previous file stays as it was, there is no dated copy,
+    and no line says that entries were kept."""
+    previous = _write_previous(tmp_path, BOTH_FEEDS)
+    calls = _serve(monkeypatch, {url: DOWN for url in (SELFHST, LINUXSERVER)})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match="Self-Hosted ETL read nothing"):
+        etl.main()
+
+    assert calls.count(SELFHST) == 4 and calls.count(LINUXSERVER) == 4
+    assert (tmp_path / FOLDER / LATEST).read_bytes() == previous
+    assert [path.name for path in (tmp_path / FOLDER).iterdir()] == [LATEST]
+    assert _kept_lines(caplog) == []
+
+
+def test_a_first_run_with_a_feed_that_cannot_be_read_writes_what_it_read_and_says_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says how much was kept: nothing."""
+    _serve(monkeypatch, {SELFHST: DOWN, LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image"]
+    assert _kept_lines(caplog) == [f"Kept 0 entries of {SELFHST_PLATFORM} from the previous file: the feed could not be read in this run"]
+
+
+def test_a_run_where_every_feed_answers_writes_what_it_read_without_a_line_of_warning(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """The previous file holds entries of both feeds, older ones among them: the file of this run is what the feeds answered, each entry once."""
+    _write_previous(tmp_path, BOTH_FEEDS)
+    _serve(monkeypatch, {SELFHST: _rss(_item("A self-hosted app", 0)), LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image", "A self-hosted app"]
+    assert _lines(caplog, "WARNING") == []
+
+
+def test_a_feed_that_answers_with_no_entry_is_an_answer_and_nothing_of_it_is_kept(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """An empty feed is an answer, not a failure, as in every reader of the family since T-374: asked once, and nothing of the run before is kept
+    for it. Only a feed whose request fails has its entries kept."""
+    _write_previous(tmp_path, BOTH_FEEDS)
+    _serve(monkeypatch, {SELFHST: _rss(), LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image"]
+    assert _kept_lines(caplog) == []
+
+
+def test_the_entries_kept_by_a_run_are_in_the_next_one_once_and_are_gone_when_the_feed_answers_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """Run after run while a feed is down, and the run when it answers again. Its entries are in every file once, with the dates they had: nothing is
+    carried from a file into the next one twice, and what the feed answers replaces what was kept for it."""
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, {SELFHST: _rss(_item("Kept one", 3), _item("Kept two", 2)), LINUXSERVER: _rss(_item("Linux one", 1))})
+    etl.main()
+    its_entries = [entry for entry in _saved(tmp_path) if entry["platform"] == SELFHST_PLATFORM]
+
+    for _ in range(2):  # selfh.st is down in two runs one after the other
+        _serve(monkeypatch, {SELFHST: DOWN, LINUXSERVER: _rss(_item("Linux two", 1))})
+        etl.main()
+        saved = _saved(tmp_path)
+        assert [entry["title"] for entry in saved] == ["Kept one", "Kept two", "Linux two"]
+        assert [entry for entry in saved if entry["platform"] == SELFHST_PLATFORM] == its_entries
+
+    assert _kept_lines(caplog) == [f"Kept 2 entries of {SELFHST_PLATFORM} from the previous file: the feed could not be read in this run"] * 2  # one line per run
+    _serve(monkeypatch, {SELFHST: _rss(_item("Back", 4)), LINUXSERVER: _rss(_item("Linux three", 1))})
+    etl.main()
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["Back", "Linux three"]  # what selfh.st answers replaces what was kept for it
+    assert len(_kept_lines(caplog)) == 2  # the run where every feed answers says nothing of kept entries
+
+
+@pytest.mark.parametrize(
+    ("previous", "why"),
+    [
+        (b'[{"title": "half of an entry"', "JSONDecodeError"),  # the file of a write that failed before T-391, or of a restore cut short
+        (b'{"entries": []}', "the file holds no list of entries"),  # JSON, and not the shape of the file
+    ],
+    ids=["not JSON", "not a list"],
+)
+def test_a_previous_file_that_cannot_be_read_keeps_nothing_and_says_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture, previous: bytes, why: str):
+    """The previous file is read to keep entries from it: one that cannot be read gives none. The run goes on with what it read, as a first run
+    would, and a warning says so by its cause; the type of the error alone, as everywhere since T-410."""
+    _write_previous(tmp_path, previous)
+    _serve(monkeypatch, {SELFHST: DOWN, LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image"]
+    assert _lines(caplog, "WARNING") == [
+        f"Could not read the previous file to keep the entries of a feed that is down: {why}",
+        f"Kept 0 entries of {SELFHST_PLATFORM} from the previous file: the feed could not be read in this run",
+    ]
+
+
+def test_what_is_not_an_entry_in_the_previous_file_is_left_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """Only the entries of the previous file that are entries count: anything else in it gives nothing, and keeps the run from failing. One entry
+    kept, and the warning says one."""
+    _write_previous(tmp_path, [_entry(SELFHST_PLATFORM, "Kept, alone", KEPT_DAY), "a line of text", None, 3])
+    _serve(monkeypatch, {SELFHST: DOWN, LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image", "Kept, alone"]  # the entry read is dated a second after the kept one
+    assert _kept_lines(caplog) == [f"Kept 1 entry of {SELFHST_PLATFORM} from the previous file: the feed could not be read in this run"]
 
 
 def test_the_feeds_are_merged_newest_first_and_saved_as_before(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

@@ -6,6 +6,12 @@ column:
 - selfh.st (curated self-hosted app news)
 - LinuxServer.io blog (the docker images that power most homelabs)
 
+Two feeds go into one file. A feed whose request fails costs that feed alone:
+the file of the run keeps the entries that feed had in the previous
+``selfhosted_latest.json``, with their dates as they are, and a warning says
+how many (T-413). A run where no feed could be read fails and keeps the
+previous file.
+
 Usage:
     uv run python -m src.etl.news.news_get_selfhosted
 
@@ -13,6 +19,7 @@ Output:
     data/selfhosted/selfhosted_latest.json
 """
 
+import json
 import os
 import re
 from datetime import UTC, datetime
@@ -33,16 +40,29 @@ RSS_FEEDS: list[dict[str, str]] = [
     {"url": "https://selfh.st/rss/", "platform": "selfh.st", "source": "selfhosted"},
     {"url": "https://www.linuxserver.io/blog.rss", "platform": "linuxserver.io", "source": "linuxserver"},
 ]
+OUTPUT_DIR = os.path.join("data", "selfhosted")
+LATEST_FILE = "selfhosted_latest.json"
 
 
-def fetch_selfhosted_feed() -> list[dict[str, Any]]:
-    """Fetch and parse all self-hosting RSS feeds, merged and date-sorted."""
+def fetch_selfhosted_feed(missing: list[str] | None = None) -> list[dict[str, Any]]:
+    """Fetch and parse all self-hosting RSS feeds, merged and date-sorted.
+
+    Args:
+        missing: A list the caller owns. The platform of each feed whose request failed is appended to it, for
+            ``keep_missing_feeds`` (T-413). Nothing is appended when it is None.
+
+    Returns:
+        The entries that were read, newest first.
+    """
     all_entries: list[dict[str, Any]] = []
     for feed_info in RSS_FEEDS:
         try:
             entries = _fetch_single_feed(feed_info)
         except requests.RequestException:
-            continue  # logged by the feed: one feed down costs that feed alone, and main() fails the run when nothing at all was read
+            # logged by the feed: one feed down costs that feed alone, and main() fails the run when nothing at all was read
+            if missing is not None:
+                missing.append(feed_info["platform"])
+            continue
         all_entries.extend(entries)
 
     # Newest first across feeds; entries without a parseable date sort last.
@@ -115,16 +135,67 @@ def _parse_date(published_raw: str) -> str:
         return published_raw
 
 
+def keep_missing_feeds(entries: list[dict[str, Any]], missing: list[str]) -> list[dict[str, Any]]:
+    """The entries of the run with those of the feeds that could not be read, kept from the previous file (T-413).
+
+    A feed that was down took its entries out of the file until it answered again, and the run ended well. Each platform
+    of ``missing`` now gives the entries it has in the previous ``selfhosted_latest.json``, as they are there, dates and
+    all. One warning per feed names it and says how many were kept: never the address of the feed. The previous file is
+    not read while ``missing`` is empty.
+
+    Args:
+        entries: The entries that were read.
+        missing: The platforms of the feeds whose request failed in this run.
+
+    Returns:
+        ``entries`` with the kept ones, newest first: an entry without a readable date sorts last.
+    """
+    if not missing:
+        return entries
+    previous = _previous_entries()
+    kept: list[dict[str, Any]] = []
+    for platform in missing:
+        its = [entry for entry in previous if entry.get("platform") == platform]
+        logger.warning(f"Kept {len(its)} {'entry' if len(its) == 1 else 'entries'} of {platform} from the previous file: the feed could not be read in this run")
+        kept.extend(its)
+    entries = entries + kept
+    # Newest first across feeds; entries without a parseable date sort last.
+    entries.sort(key=lambda e: e.get("published") or "", reverse=True)
+    return entries
+
+
+def _previous_entries() -> list[dict[str, Any]]:
+    """The entries of the previous ``selfhosted_latest.json``.
+
+    An empty list when there is no file, and one when it cannot be read, which is said: a run that could read a feed
+    does not fail for it, and rewrites the file with what it read.
+    """
+    path = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            previous = json.load(handle)
+    except FileNotFoundError:
+        return []  # the first run: nothing to keep
+    except (OSError, ValueError) as exc:
+        # The type of the error alone (T-397).
+        logger.warning(f"Could not read the previous file to keep the entries of a feed that is down: {type(exc).__name__}")
+        return []
+    if not isinstance(previous, list):
+        logger.warning("Could not read the previous file to keep the entries of a feed that is down: the file holds no list of entries")
+        return []
+    return [entry for entry in previous if isinstance(entry, dict)]
+
+
 def save_selfhosted_entries(entries: list[dict[str, Any]]) -> None:
     """Persist selfh.st entries to JSON under ``data/selfhosted/``."""
     if not entries:
         logger.info("No selfh.st entries to save. Skipping.")
         return
-    output_dir = os.path.join(get_project_root(), "data", "selfhosted")
+    output_dir = os.path.join(get_project_root(), OUTPUT_DIR)
     ensure_directories([output_dir])
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_file = os.path.join(output_dir, f"selfhosted_{timestamp}.json")
-    latest_json = os.path.join(output_dir, "selfhosted_latest.json")
+    latest_json = os.path.join(output_dir, LATEST_FILE)
     for path in (json_file, latest_json):
         write_json_whole(path, entries)
     logger.info(f"Saved {len(entries)} selfh.st entries to {latest_json}")
@@ -134,10 +205,12 @@ def main() -> None:
     """Run the selfh.st ETL."""
     logger.info("Starting selfh.st RSS ETL")
     try:
-        entries = fetch_selfhosted_feed()
+        missing: list[str] = []  # the feeds whose request failed: their entries of the previous file are kept (T-413)
+        entries = fetch_selfhosted_feed(missing)
         if not entries:
             logger.warning("No entries fetched from selfh.st. Exiting.")
             raise RuntimeError("Self-Hosted ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
+        entries = keep_missing_feeds(entries, missing)  # what was read alone decides whether the run fails: a kept entry never saves it
         save_selfhosted_entries(entries)
         logger.info(f"Selfh.st ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
