@@ -13,7 +13,7 @@ from dash.exceptions import PreventUpdate
 from src.alerts import rules_store
 from src.exceptions.base import error_text
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.visibility import is_public_request
 
@@ -29,8 +29,9 @@ _MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct",
 def _format_created(value: Any) -> str:
     """A rule's ``created_at`` as the dashboard writes dates: «25 nov 2026 06:10 UTC».
 
-    The tab stamps naive UTC; the producers stamp an offset. A value that is not an
-    ISO date is shown as it comes, and a rule without one reads «sin fecha».
+    A stamp that carries another offset is converted, and one without its zone is
+    UTC. A value that is not an ISO date is shown as it comes, and a rule without
+    one reads «sin fecha».
     """
     text = str(value or "").strip()
     if not text:
@@ -735,8 +736,8 @@ def register_notifications_callbacks(app):
                 "name": name or "Nueva regla de alerta",
                 "description": description or "",
                 "active": bool(is_active and is_active),
-                "created_at": utc_now().isoformat(),
-                "updated_at": utc_now().isoformat(),
+                "created_at": utc_stamp(utc_now()),
+                "updated_at": utc_stamp(utc_now()),
                 "conditions": [],
                 "notification_channels": [{"type": "browser", "value": True}],
             }

@@ -72,7 +72,8 @@ def _fmt_pct(value: float, digits: int = 1) -> str:
 def _format_datetime(value) -> str:
     """A moment as the dashboard writes it: «25 nov 2026 06:10 UTC».
 
-    Takes a datetime or an ISO stamp as a file holds it (naive means UTC, as the ETLs write it).
+    Takes a datetime or an ISO stamp as a file holds it: a stamp without its zone
+    is UTC (T-409), one that carries another offset is converted.
     A text that is no date is shown as it comes; nothing reads «—».
     """
     moment = None

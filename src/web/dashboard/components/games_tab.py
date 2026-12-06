@@ -13,6 +13,7 @@ from src.exceptions.base import error_text
 
 # Import repository pattern (NEW)
 from src.repositories import BaseRepository
+from src.utils.datetime_utils import in_utc
 
 # Import shared utilities
 from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
@@ -682,9 +683,8 @@ def _tracker_money(amount, currency=None) -> str:
 def format_display_date(dt_obj):
     if pd.isna(dt_obj) or dt_obj is None:
         return "N/A"
-    if dt_obj.tzinfo is not None:  # the dates come in UTC; the day to show is the one in Spain
-        dt_obj = dt_obj.astimezone(ZoneInfo("Europe/Madrid"))
-    return dt_obj.strftime("%Y-%m-%d")  # Simpler date format for tables
+    # The dates come in UTC, with their zone or without it (T-409); the day to show is the one in Spain
+    return in_utc(dt_obj).astimezone(ZoneInfo("Europe/Madrid")).strftime("%Y-%m-%d")  # Simpler date format for tables
 
 
 def _bundle_price(row) -> str:

@@ -30,6 +30,7 @@ from dash import Input, Output, State, dcc, html
 
 from src.exceptions.base import error_text
 from src.services.data_loader import SKILLS_MCP_SOURCES_CONFIG
+from src.utils.datetime_utils import in_utc
 from src.utils.logging import get_logger
 from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import saved_items
@@ -211,8 +212,8 @@ def _format_date(value: Any) -> str:
 
 
 def _format_stamp(stamp: datetime | None) -> str:
-    """A datetime as ``2026-12-01 03:50 UTC``; ``—`` without one."""
-    return stamp.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC") if stamp else EMPTY
+    """A datetime as ``2026-12-01 03:50 UTC``, one without its zone being UTC; ``—`` without one."""
+    return in_utc(stamp).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC") if stamp else EMPTY
 
 
 def _signed(value: Any, words: str) -> str:

@@ -10,7 +10,6 @@ the unified saved list stays coherent across sources.
 import hashlib
 import json
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +18,7 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output
 
 from src.exceptions.base import error_frames, error_text
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
 
@@ -108,7 +108,7 @@ def toggle_saved(item: dict[str, Any]) -> bool:
                 "title": str(item.get("title") or item.get("name") or ""),
                 "url": item.get("url") or item.get("link"),
                 "source": item.get("source_display_name") or item.get("source") or "",
-                "saved_at": datetime.now().isoformat(timespec="seconds"),
+                "saved_at": utc_stamp(utc_now().replace(microsecond=0)),  # to the second, in UTC with its zone (T-409)
                 "tab": str(item.get("tab") or ""),
             }
             saved.insert(0, record)

@@ -34,4 +34,9 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "NAKED_READ",
         '"id": f"rule_{int(utc_now().timestamp())}",',
     ): "An identifier built from the epoch: it only has to be unique, and nothing reads it as an instant.",
+    (
+        "web/dashboard/components/valencia_events_new_tab.py",
+        "NAIVE",
+        '"last_visit": last_visit,',
+    ): "A keyword argument that _filters() gathers for apply_filters(): the value is the aware instant _visit_stamp() answers from the request, or None, compared with the first_detected_at of the events and written nowhere, so nothing of this line reaches a file.",
 }
