@@ -574,7 +574,7 @@ class TestCallback:
         with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.cinema_tab"):
             shown = call(app)
 
-        assert "No se pudo actualizar la lista: file locked" in shown
+        assert "No se pudo actualizar la lista: RuntimeError: file locked" in shown  # the type before the message (T-410)
         assert "Cine: could not update the list" in caplog.text
 
 

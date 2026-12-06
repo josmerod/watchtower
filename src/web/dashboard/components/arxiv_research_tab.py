@@ -17,6 +17,7 @@ from dash import Input, Output, State, html
 # Ensure path compatibility
 sys.path.append(str(Path(__file__).parent.parent.parent))
 
+from src.exceptions.base import error_text
 from src.services.data_loader import (
     ARXIV_SOURCES_CONFIG,
     get_sortable_date,
@@ -398,8 +399,8 @@ def _arxiv_category_update(triggered_id, active_tab, search_term) -> tuple[Any, 
     try:
         content = create_arxiv_category_tab_content(source_key, "" if switched else (search_term or "").strip())
     except Exception as e:
-        logger.error(f"Error showing the ArXiv category {source_key}: {e}")
-        content = dbc.Alert(f"Error al filtrar los artículos: {e}", color="danger")
+        logger.error(f"Error showing the ArXiv category {source_key}: {error_text(e)}")
+        content = dbc.Alert(f"Error al filtrar los artículos: {error_text(e)}", color="danger")
     if switched:
         return content, "" if search_term else dash.no_update, _arxiv_placeholder(source_key)
     return content, dash.no_update, dash.no_update

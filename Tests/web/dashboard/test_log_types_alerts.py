@@ -16,6 +16,7 @@ that was made up for these tests.
 import logging
 import types
 from collections.abc import Callable
+from pathlib import Path
 
 import dash_bootstrap_components as dbc
 import pytest
@@ -28,10 +29,10 @@ from Tests.web.dashboard import log_types_support as say
 # --- Notifications: the three handlers that quote the error ---
 
 
-def a_manager_whose(method: str) -> Callable[[pytest.MonkeyPatch, BaseException], None]:
+def a_manager_whose(method: str) -> Callable[[pytest.MonkeyPatch, BaseException, Path | None], None]:
     """Replace the manager of the tab by one whose ``method`` raises the failure from its own frame."""
 
-    def fail(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+    def fail(monkeypatch: pytest.MonkeyPatch, error: BaseException, workdir: Path | None) -> None:
         class Broken:
             pass
 
@@ -52,7 +53,7 @@ NOTIFICATIONS = [
 # --- Knowledge Garden: the star, the three controllers and the global search ---
 
 
-def a_star_that_cannot_be_looked_up(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+def a_star_that_cannot_be_looked_up(monkeypatch: pytest.MonkeyPatch, error: BaseException, workdir: Path | None) -> None:
     monkeypatch.setattr(saved_items, "lookup_candidate", say.refuse(error))
     monkeypatch.setattr(saved_items, "is_saved", lambda record: False)  # the handler asks the disk again after the failure
     monkeypatch.setattr(garden, "_render_saved_subtab", lambda: html.Div("Guardados"))  # the list of the saved reads the disk too
@@ -116,8 +117,8 @@ CASES = [*NOTIFICATIONS, *KNOWLEDGE_GARDEN, *SCAVENGING, *FEEDS]
 
 @pytest.mark.parametrize("kind", say.KINDS)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_the_line_names_the_type_and_never_the_address(case: say.Case, kind: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
-    say.check(case, kind, monkeypatch, caplog, capsys)
+def test_the_line_names_the_type_and_never_the_address(case: say.Case, kind: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    say.check(case, kind, monkeypatch, caplog, capsys, tmp_path)
 
 
 def test_the_check_sees_a_handler_that_still_quotes_the_error(caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:

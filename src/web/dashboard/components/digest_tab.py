@@ -22,6 +22,7 @@ from dash import ALL, Dash, Input, Output, html
 from dash.development.base_component import Component
 from dash.exceptions import PreventUpdate
 
+from src.exceptions.base import error_text
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
@@ -47,7 +48,7 @@ def _load_digest() -> dict[str, Any]:
         data = json.loads(read_text(path))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError) as e:
-        logger.warning(f"Unreadable digest file {path}: {e}")
+        logger.warning(f"Unreadable digest file {path}: {error_text(e)}")
         return {}
 
 
@@ -345,5 +346,5 @@ def register_digest_callbacks(app: Dash) -> None:
         try:
             return _render_content(_load_digest())
         except Exception as e:  # surface errors in the UI
-            logger.error(f"Error refreshing digest: {e}")
-            return [dbc.Alert(f"Error refreshing digest: {e}", color="danger")]
+            logger.error(f"Error refreshing digest: {error_text(e)}")
+            return [dbc.Alert(f"Error refreshing digest: {error_text(e)}", color="danger")]

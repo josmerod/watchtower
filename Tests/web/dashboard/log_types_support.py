@@ -4,14 +4,20 @@ A handler of the dashboard says of an error its TYPE, never the message of a fai
 the whole address that was asked for, and an address can carry a key. A local error keeps its message. The tests
 raise one failure of each kind, read what the handler logged and what it returned, and check both.
 
-Nothing here reads or writes the real ``data/``: the callbacks are called with their loaders replaced, and the
-address below is built from a host that resolves to nothing and a key that was made up for these tests.
+Nothing here reads or writes the real ``data/``: the callbacks are called with their loaders replaced, or under
+the directory of the test, and the address below is built from a host that resolves to nothing and a key that was
+made up for these tests.
+
+A handler that catches only a class of its own (``except RepositoryError``, ``except (OSError, ValueError)``) is
+met with a failure of that class: a failed request does not reach it bare, but wrapped, as ``BaseRepository.get``
+wraps what its read raised, in an error of the class whose message is the whole message of the request.
 """
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
 
@@ -29,6 +35,8 @@ ADDRESS = f"https://{HOST}/feed?key={KEY}"
 KINDS = ("request", "local")
 REQUEST_TYPE = "ConnectionError"
 LOCAL_TEXT = "KeyError: 'title'"
+# What a failure of a class of the handler's own keeps of a local error: a message about a file, not about a request.
+WRAPPED_LOCAL_MESSAGE = "the file could not be read whole"
 
 # What ``error_frames`` writes: the heading of a traceback and the frame the error is raised from.
 FRAMES = "Traceback (most recent call last):"
@@ -45,14 +53,33 @@ def local_error() -> KeyError:
     return KeyError("title")
 
 
-def failure_of(kind: str) -> Exception:
-    """A new failure of the ``kind`` the tests are parametrized with."""
-    return request_error() if kind == "request" else local_error()
+def failure_of(kind: str, as_type: type[Exception] | None = None) -> Exception:
+    """A new failure of the ``kind`` the tests are parametrized with.
+
+    ``as_type`` is the only class a handler catches: the failure is of that class, and carries the message of the
+    failure of the ``kind`` (see the module).
+    """
+    if as_type is None:
+        return request_error() if kind == "request" else local_error()
+    return as_type(str(request_error()) if kind == "request" else WRAPPED_LOCAL_MESSAGE)
 
 
-def what_must_be_named(kind: str) -> str:
+def what_must_be_named(kind: str, as_type: type[Exception] | None = None) -> str:
     """What a line must hold of a failure of this ``kind``: the type alone, or the type with the message."""
+    if as_type is not None:
+        return as_type.__name__ if kind == "request" else f"{as_type.__name__}: {WRAPPED_LOCAL_MESSAGE}"
     return REQUEST_TYPE if kind == "request" else LOCAL_TEXT
+
+
+class Broken:
+    """A collaborator of a tab (a repository, a service, a manager) whose every method raises the failure."""
+
+    def __init__(self, error: BaseException) -> None:
+        self._error = error
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        return refuse(self._error)
+
 
 
 def refuse(error: BaseException) -> Callable[..., Any]:
@@ -172,14 +199,14 @@ def what_was_said(module: ModuleType, invoke: Callable[[], Any], caplog, capsys)
     return said, returned
 
 
-def assert_named(said: Said, kind: str, *, log: bool = False, page: bool = False, printed: bool = False, frames: bool = False, level: int = logging.ERROR) -> None:
+def assert_named(said: Said, kind: str, *, as_type: type[Exception] | None = None, log: bool = False, page: bool = False, printed: bool = False, frames: bool = False, level: int = logging.ERROR) -> None:
     """What a handler must say of a failure of this ``kind``, wherever it speaks of it.
 
     The type is named, the address of the request never appears, and no record carries a traceback of its own. A
     local error keeps its message. The level of the line does not change. A line that printed a traceback keeps
     its frames, as text of that line.
     """
-    named = what_must_be_named(kind)
+    named = what_must_be_named(kind, as_type)
     assert said.tracebacks == 0, f"a record carries a traceback of its own: {said.log}"
     for text in said.every:
         assert not leaks(text), f"the {leaks(text)[0]} of the request is in: {text[:300]}"
@@ -200,48 +227,55 @@ class Case:
 
     ``log``: it writes a line that quotes the error. ``page``: it returns something whose text quotes it.
     ``printed``: it prints the error to the console. ``frames``: the line printed a traceback and now carries the
-    frames. ``level``: the level of the line, which does not change.
+    frames. ``level``: the level of the line, which does not change. ``as_type``: the only class the handler
+    catches, when it does not catch them all.
     """
 
     id: str
     module: ModuleType
-    fail: Callable[[Any, BaseException], None]
+    fail: Callable[[Any, BaseException, Path | None], None]
     call: Callable[[], Any]
     log: bool = False
     page: bool = False
     printed: bool = False
     frames: bool = False
     level: int = logging.ERROR
+    as_type: type[Exception] | None = None
 
 
-def refusing(module: ModuleType, *names: str) -> Callable[[Any, BaseException], None]:
-    """Replace each name of the module by a callable that raises the failure: the handler's ``try`` meets it there."""
+def failing(module: ModuleType, names: Iterable[str] = (), broken: Iterable[str] = ()) -> Callable[[Any, BaseException, Path | None], None]:
+    """Make the module fail: each name of ``names`` becomes a callable that raises the failure, and each collaborator of ``broken`` a ``Broken``.
 
-    def fail(monkeypatch: Any, error: BaseException) -> None:
+    The handler's ``try`` meets the failure there. ``workdir`` is the directory of the test, for the failures that need one.
+    """
+
+    def fail(monkeypatch: Any, error: BaseException, workdir: Path | None) -> None:
         for name in names:
             monkeypatch.setattr(module, name, refuse(error))
+        for name in broken:
+            monkeypatch.setattr(module, name, Broken(error))
 
     return fail
 
 
-def direct(case_id: str, module: ModuleType, function: Callable[[], Any], names: tuple[str, ...] = (), fail: Callable[[Any, BaseException], None] | None = None, **speaks: Any) -> Case:
-    """A function of the module, called as it is, once ``names`` of the module (or ``fail``) raise the failure."""
-    return Case(case_id, module, fail or refusing(module, *names), function, **speaks)
+def direct(case_id: str, module: ModuleType, function: Callable[[], Any], names: Iterable[str] = (), broken: Iterable[str] = (), fail: Callable[[Any, BaseException, Path | None], None] | None = None, **speaks: Any) -> Case:
+    """A function of the module, called as it is, once ``names`` (or ``broken``, or ``fail``) raise the failure."""
+    return Case(case_id, module, fail or failing(module, names, broken), function, **speaks)
 
 
-def fired(case_id: str, module: ModuleType, register: Callable[[dash.Dash], Any], marker: str, values: dict[str, Any] | None = None, changed: str | None = None, inputs: list[dict[str, Any]] | None = None, through: str | None = None, exact: bool = False, names: tuple[str, ...] = (), fail: Callable[[Any, BaseException], None] | None = None, **speaks: Any) -> Case:
+def fired(case_id: str, module: ModuleType, register: Callable[[dash.Dash], Any], marker: str, values: dict[str, Any] | None = None, changed: str | None = None, inputs: list[dict[str, Any]] | None = None, through: str | None = None, exact: bool = False, names: Iterable[str] = (), broken: Iterable[str] = (), fail: Callable[[Any, BaseException, Path | None], None] | None = None, **speaks: Any) -> Case:
     """A callback of the module, called through the endpoint of a bare app (so ``dash.ctx`` is Dash's own)."""
 
     def call() -> Any:
         return fire(bare_app(register), marker, values, changed, inputs, through, exact)
 
-    return Case(case_id, module, fail or refusing(module, *names), call, **speaks)
+    return Case(case_id, module, fail or failing(module, names, broken), call, **speaks)
 
 
-def check(case: Case, kind: str, monkeypatch: Any, caplog: Any, capsys: Any) -> tuple[Said, Any]:
+def check(case: Case, kind: str, monkeypatch: Any, caplog: Any, capsys: Any, workdir: Path | None = None) -> tuple[Said, Any]:
     """Raise a failure of this ``kind`` in the handler and read what it said of it, on both sides."""
-    error = failure_of(kind)
-    case.fail(monkeypatch, error)
+    error = failure_of(kind, case.as_type)
+    case.fail(monkeypatch, error, workdir)
     said, returned = what_was_said(case.module, case.call, caplog, capsys)
-    assert_named(said, kind, log=case.log, page=case.page, printed=case.printed, frames=case.frames, level=case.level)
+    assert_named(said, kind, as_type=case.as_type, log=case.log, page=case.page, printed=case.printed, frames=case.frames, level=case.level)
     return said, returned

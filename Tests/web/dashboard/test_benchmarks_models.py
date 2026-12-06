@@ -584,4 +584,4 @@ class TestTheCallback:
             answer = update("", "intelligence_index", "all")
             assert "sin datos" in _text(answer) and _command(answer) == ETL_COMMAND
             monkeypatch.setattr(tab, "_load_json_file", lambda name: (_ for _ in ()).throw(RuntimeError("boom")))
-            assert _text(update("", "intelligence_index", "all")) == "Error al actualizar el ranking: boom"
+            assert _text(update("", "intelligence_index", "all")) == "Error al actualizar el ranking: RuntimeError: boom"  # the type before the message (T-410)

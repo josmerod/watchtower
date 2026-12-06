@@ -388,7 +388,7 @@ class TestMessages:
         response = app.server.test_client().post("/_dash-update-component", json=body)
 
         assert response.status_code == 200
-        assert response.get_json()["response"]["metrics-table-container"]["children"]["props"]["children"] == "Error al cargar las métricas: no hay disco"
+        assert response.get_json()["response"]["metrics-table-container"]["children"]["props"]["children"] == "Error al cargar las métricas: RuntimeError: no hay disco"  # the type before the message (T-410)
 
     def test_dates_and_the_empty_date(self, data_root):
         assert tab._format_datetime(NOW) == f"{NOW.day} {tab._MONTHS[NOW.month - 1]} {NOW.year} {NOW:%H:%M} UTC"

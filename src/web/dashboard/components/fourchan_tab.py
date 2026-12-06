@@ -15,6 +15,7 @@ from dash.dash_table.Format import Format, Group, Scheme
 
 # Import repository pattern (NEW)
 from src.etl.fourchan.fourchan_generals_etl import DEFAULT_BOARDS
+from src.exceptions.base import error_text
 from src.repositories import BaseRepository
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.table import render_items_table
@@ -90,7 +91,7 @@ def load_4chan_data() -> list[dict[str, Any]]:
         logger.info(f"Loaded {len(data)} 4chan general threads")
         return data
     except Exception as e:
-        logger.error(f"Error loading 4chan data: {e}")
+        logger.error(f"Error loading 4chan data: {error_text(e)}")
         return []
 
 
@@ -331,9 +332,9 @@ def create_board_table(board: str, threads: list[dict[str, Any]]) -> html.Div:
         )
 
     except Exception as e:
-        logger.error(f"Error creating board table for {board}: {e}")
+        logger.error(f"Error creating board table for {board}: {error_text(e)}")
         return dbc.Alert(
-            f"Error al crear la tabla del board /{board}/: {e!s}",
+            f"Error al crear la tabla del board /{board}/: {error_text(e)}",
             color="danger",
             className="alert-danger",
         )
@@ -438,11 +439,11 @@ def render_fourchan_tab() -> html.Div:
         )
 
     except Exception as e:
-        logger.error(f"Error rendering 4chan tab: {e}")
+        logger.error(f"Error rendering 4chan tab: {error_text(e)}")
         return html.Div(
             [
                 dbc.Alert(
-                    f"Error al cargar la pestaña de 4chan: {e!s}",
+                    f"Error al cargar la pestaña de 4chan: {error_text(e)}",
                     color="danger",
                     className="alert-danger",
                 )
@@ -496,5 +497,5 @@ def register_fourchan_callbacks(app):
                 ]
             )
         except Exception as e:
-            logger.error(f"Error in 4chan global search: {e}")
-            return dbc.Alert(f"Error en la búsqueda: {e}", color="danger")
+            logger.error(f"Error in 4chan global search: {error_text(e)}")
+            return dbc.Alert(f"Error en la búsqueda: {error_text(e)}", color="danger")
