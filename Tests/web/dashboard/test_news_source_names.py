@@ -1,8 +1,9 @@
 """What the Fuente column of the News tab shows for an entry whose ``source`` is a key (T-398).
 
-The three feeds of Cloud Updates give their entries a ``source`` that is a key (``cloud_`` and the key of the
-feed), and one of the keys is misspelt. The key is data, which the search, the CSV export and the search
-service read as it is, so it stays; the column shows the name of the feed instead.
+Most readers behind the tab give their entries a ``source`` that is a key: ``arstechnica``, ``techcrunch_main``, and the
+feeds of Cloud Updates with ``cloud_`` and the key of the feed (one of them misspelt). The key is data, which the search, the
+CSV export and the search service read as it is, so it stays; the column shows the name instead
+(``src/web/dashboard/source_names.py``, whose keys ``Tests/unit/test_source_names.py`` checks against the readers).
 Fixtures only: the tab's data loader, the trend map and the saved-items file are replaced; no file is read.
 """
 
@@ -10,6 +11,7 @@ import dash
 import pytest
 from dash import html
 
+from src.web.dashboard import source_names
 from src.web.dashboard.components import news_tab as tab
 from src.web.dashboard.components import saved_items
 
@@ -20,16 +22,24 @@ _CLOUD = [
 ]
 _MAGAZINE = {"title": "Release note of a magazine", "url": "https://example.com/magazine", "source": "techcrunch", "published": "2026-12-01T10:00:00Z"}
 _FEED_NAMES = ["CNCF Blog", "AWS What's New", "GitHub Blog"]
+# The two the column showed raw in production, newest first.
+_CHIP = {"title": "A chip reviewed", "url": "https://example.test/chip", "source": "arstechnica", "published": "2026-12-05T10:00:00Z"}
+_STARTUP = {"title": "A startup raises", "url": "https://example.test/startup", "source": "techcrunch_main", "published": "2026-12-04T10:00:00Z"}
+
+
+def _serve(monkeypatch, tmp_path, **sources):
+    """Serve the entries given, by source key; every other source is empty."""
+    empty = {source: [] for source in tab._ALL_NEWS_SOURCES}
+    monkeypatch.setattr(tab, "get_all_news_data", lambda: empty | sources)
+    monkeypatch.setattr(tab, "get_trending_items_map", lambda: {})
+    monkeypatch.setattr(saved_items, "SAVED_FILE", tmp_path / "saved_items.json")
+    saved_items.SAVE_CANDIDATES.clear()
 
 
 @pytest.fixture
 def served(monkeypatch, tmp_path):
     """Serve the Cloud Updates entries and one of another source; every other source is empty."""
-    empty = {source: [] for source in tab._ALL_NEWS_SOURCES}
-    monkeypatch.setattr(tab, "get_all_news_data", lambda: empty | {"cloud_updates": _CLOUD, "techcrunch": [_MAGAZINE]})
-    monkeypatch.setattr(tab, "get_trending_items_map", lambda: {})
-    monkeypatch.setattr(saved_items, "SAVED_FILE", tmp_path / "saved_items.json")
-    saved_items.SAVE_CANDIDATES.clear()
+    _serve(monkeypatch, tmp_path, cloud_updates=_CLOUD, techcrunch=[_MAGAZINE])
 
 
 def _walk(node):
@@ -47,10 +57,47 @@ def _global_search():
     return app.callback_map["news-global-results.children"]["callback"].__wrapped__
 
 
+def _fuente(results, column):
+    """What the Fuente column shows in the table of ``results``, row by row; the table of a global search has the star column first."""
+    rows = [node for node in _walk(results) if isinstance(node, html.Tr) and node.children and all(isinstance(cell, html.Td) for cell in node.children)]
+    return ["".join(text for text in _walk(row.children[column]) if isinstance(text, str)) for row in rows]
+
+
 def _sources(results):
     """What the Fuente column shows in the table of a global search, row by row."""
-    rows = [node for node in _walk(results) if isinstance(node, html.Tr) and node.children and all(isinstance(cell, html.Td) for cell in node.children)]
-    return ["".join(text for text in _walk(row.children[2]) if isinstance(text, str)) for row in rows]
+    return _fuente(results, 2)
+
+
+def _top_tech(*keys):
+    """The Top Tech layout over the sources ``keys``, as the tab draws it on load."""
+    return tab.create_news_source_tab_content(list(keys), combined_name="Top Tech", with_pagination=True)
+
+
+def test_top_tech_shows_the_site_of_the_two_keys_it_showed_raw(monkeypatch, tmp_path):
+    """Top Tech is born with its table, and its Fuente column showed «arstechnica» and «techcrunch_main» in production."""
+    _serve(monkeypatch, tmp_path, arstechnica=[_CHIP], techcrunch=[_STARTUP])
+
+    assert _fuente(_top_tech("techcrunch", "arstechnica"), 1) == ["Ars Technica", "TechCrunch"]
+
+
+@pytest.mark.parametrize(("raw", "name"), sorted(source_names.SOURCE_NAMES.items()))
+def test_the_cell_shows_the_name_of_every_key(raw, name, monkeypatch, tmp_path):
+    """One entry carrying each key of the map: in the table Top Tech is born with, in what its controller aggregates, and in the table of a global search."""
+    entry = {"title": "Not mapped by anyone", "url": "https://example.test/entry", "source": raw, "published": "2026-12-05T10:00:00Z"}
+    _serve(monkeypatch, tmp_path, tldr=[entry])
+
+    assert _fuente(_top_tech("tldr"), 1) == [name]
+    assert tab._aggregate_source_articles(["tldr"], tab.get_all_news_data())[0]["source_display_name"] == name
+    assert _sources(_global_search()("mapped", "all")) == [name]
+
+
+def test_a_key_with_no_name_shows_as_it_comes(monkeypatch, tmp_path):
+    """A key the map does not know is shown as it comes, where a known one shows its name."""
+    entry = {"title": "Not mapped by anyone", "url": "https://example.test/unmapped", "source": "a_key_no_reader_wrote", "published": "2026-12-05T10:00:00Z"}
+    _serve(monkeypatch, tmp_path, tldr=[entry])
+
+    assert _fuente(_top_tech("tldr"), 1) == ["a_key_no_reader_wrote"]
+    assert _sources(_global_search()("mapped", "all")) == ["a_key_no_reader_wrote"]
 
 
 def test_the_source_column_shows_the_name_of_the_feed_not_its_key(served):

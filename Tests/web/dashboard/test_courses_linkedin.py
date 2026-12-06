@@ -6,18 +6,23 @@ Fixtures only: the loader reads a file written under tmp_path, never data/; the 
 """
 
 import json
+import re
 import time
+from datetime import datetime
 
 import dash_bootstrap_components as dbc
 import pandas as pd
 import pytest
 from dash import Dash
 
+from src.config.settings import get_settings
+from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
+from src.models.course import LinkedInLearningCourseModel
 from src.web.dashboard.components import courses_tab
 
 PREFIX = "linkedin-learning"
 TAB_ID = "tab-linkedin-learning"
-# The ETL writes ``scraped_at`` as str(datetime.utcnow()): a space between date and time, microseconds, no zone.
+# The ETL writes ``scraped_at`` as str(utc_now()): a space between date and time, microseconds, no zone.
 NEWER = "2026-12-01 12:41:17.543910"
 MIDDAY = "2026-12-01 12:38:02.1"
 OLDER = "2026-12-01 12:36:33.663927"
@@ -136,6 +141,73 @@ def test_a_catalog_written_before_a_column_existed_still_loads(monkeypatch, tmp_
     assert frame["title"].tolist() == ["Only a title"]
     assert frame["rating_stars"].tolist() == ["N/A"] and frame["duration_es"].tolist() == ["N/A"]
     assert frame["is_free"].tolist() == [False]
+
+
+# --- The order of the catalog, by the stamp of when a course was last seen ------------------
+def _through_the_etl(monkeypatch, tmp_path, *runs):
+    """Write the file with the real ETL, one ``load`` per run of (title, url, stamp) triples, then read it with the loader.
+
+    Returns the courses as the ETL wrote them, and the titles as the loader shows them. The ETL writes under tmp_path:
+    BaseETL creates its folders under the project root as soon as it is built (T-218).
+    """
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    etl = LinkedInLearningETL(max_pages=1)
+    etl.data_dir = tmp_path / "linkedin_learning"
+    etl.output_dir = etl.data_dir / "output"
+    etl.data_dir.mkdir(parents=True, exist_ok=True)
+    etl.output_dir.mkdir(parents=True, exist_ok=True)
+    for run in runs:
+        etl.load([LinkedInLearningCourseModel(title=title, url=url, scraped_at=datetime.fromisoformat(stamp)) for title, url, stamp in run])
+    path = etl.data_dir / "linkedin_learning_courses.json"
+    written = json.loads(path.read_text(encoding="utf-8"))
+    monkeypatch.setattr(courses_tab, "LINKEDIN_LEARNING_DATA_PATH", str(path))
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", {})
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {})
+    courses_tab.load_linkedin_learning_data()
+    return written, courses_tab.ALL_COURSES_DATA["linkedin_learning"]["title"].tolist()
+
+
+def test_what_the_etl_writes_is_the_order_the_loader_shows(monkeypatch, tmp_path):
+    """End to end over the file, in two runs: a course seen again carries its new stamp and moves up, and the loader keeps the order of the file.
+
+    The stamp is what the comment by the sort says: when the course was last seen, a space between date and time, no zone.
+    """
+    seen = [("Course A", "https://example.test/a", "2026-12-01 08:00:00.000001"), ("Course B", "https://example.test/b", "2026-12-02 09:30:00")]
+    again = [("Course A", "https://example.test/a", "2026-12-05 12:00:00"), ("Course C", "https://example.test/c", "2026-12-05 12:00:05.5")]
+
+    written, shown = _through_the_etl(monkeypatch, tmp_path, seen, again)
+
+    assert [course["title"] for course in written] == shown == ["Course C", "Course A", "Course B"]
+    assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?", course["scraped_at"]) for course in written), [course["scraped_at"] for course in written]
+
+
+@pytest.mark.parametrize("stamp", [None, "", "not a stamp"])
+def test_a_stamp_nobody_reads_goes_last_and_nothing_fails(monkeypatch, tmp_path, stamp):
+    """The promise of the comment for the files the ETL writes: a stamp that cannot be read is no error, and the course goes last."""
+    records = [_record("Unreadable", "https://example.test/unreadable", scraped_at=stamp), _record("Older", "https://example.test/older", scraped_at=OLDER), _record("Newer", "https://example.test/newer", scraped_at=NEWER)]
+
+    frame = _load(monkeypatch, tmp_path, records)
+
+    assert frame["title"].tolist() == ["Newer", "Older", "Unreadable"]
+
+
+def test_a_stamp_with_its_zone_next_to_one_without_is_read_at_that_zone(monkeypatch, tmp_path):
+    """The sort never fails on a stamp: one that names its zone is taken at it, one nobody reads goes last, and the rest keep their instants.
+
+    pandas refuses a column where the two meet ("Mixed timezones detected"), whatever ``errors`` says. Until the sort passed
+    ``utc=True`` the loader raised on it, before there was a frame, and took the courses after it down with it.
+    """
+    records = [
+        _record("A stamp nobody reads", "https://example.test/unreadable", scraped_at="yesterday"),
+        _record("Seen the day before", "https://example.test/before", scraped_at="2026-12-01 08:00:00"),
+        _record("Seen at two in Berlin", "https://example.test/berlin", scraped_at="2026-12-05T14:00:00+02:00"),
+        _record("Seen at noon UTC", "https://example.test/noon", scraped_at="2026-12-05 12:00:00.000001"),
+        _record("Seen at nine UTC", "https://example.test/zulu", scraped_at="2026-12-06T09:00:00Z"),
+    ]
+
+    frame = _load(monkeypatch, tmp_path, records)
+
+    assert frame["title"].tolist() == ["Seen at nine UTC", "Seen at noon UTC", "Seen at two in Berlin", "Seen the day before", "A stamp nobody reads"]
 
 
 # --- How a cell reads ---------------------------------------------------------------------

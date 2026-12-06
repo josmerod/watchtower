@@ -655,6 +655,49 @@ class TestExtractCompletion:
         assert etl.extract() == []
         assert f"{GITHUB_API}/o/gone" not in web.requests
 
+    def test_a_repository_github_blocks_does_not_stop_the_queue(self, etl, monkeypatch, caplog):
+        """What production met from 2026-12-05: the newest due repository answered 451 in every run and the rest was never asked."""
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = fixture("opensource_feed.xml")
+        web.github[f"{GITHUB_API}/triliumnext/trilium"] = FakeResponse(451, {}, {"message": "Repository access blocked", "block": {"reason": "dmca", "created_at": "2026-12-01T18:46:46Z"}})
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            by_url = {r["url"]: r for r in etl.extract()}
+
+        assert web.asked_github() == [f"{GITHUB_API}/triliumnext/trilium", f"{GITHUB_API}/egoist/mygo"]
+        assert by_url[TRILIUM]["github_checked_at"]
+        assert "stars_count" not in by_url[TRILIUM]
+        assert by_url[MYGO]["stars_count"] == 1200
+        assert "answered 451" in caplog.text
+        # Not asked again before a week, as a repository gone from GitHub is not; asked again after it.
+        stored(etl, *latest_after(etl, list(by_url.values())))
+        web.requests.clear()
+        assert etl.extract() == []
+        assert f"{GITHUB_API}/triliumnext/trilium" not in web.requests
+        monkeypatch.setattr(m, "_utc_now", lambda: datetime.utcnow() + timedelta(days=8))
+
+        records = etl.extract()
+
+        assert web.asked_github()[0] == f"{GITHUB_API}/triliumnext/trilium"
+        assert len(records) == 2
+
+    def test_a_451_that_is_not_a_blocked_repository_still_ends_the_step(self, etl, monkeypatch, caplog):
+        """A 451 about this client (or with no body GitHub names a block in) is the hour's refusal, not a repository's end."""
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = fixture("opensource_feed.xml")
+        web.github[f"{GITHUB_API}/triliumnext/trilium"] = FakeResponse(451, {}, {"message": "Something else"})
+        web.github[f"{GITHUB_API}/egoist/mygo"] = FakeResponse(451, {}, None)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            records = etl.extract()
+
+        assert web.asked_github() == [f"{GITHUB_API}/triliumnext/trilium"]
+        assert len(records) == 2
+        assert all("github_checked_at" not in r and "stars_count" not in r for r in records)
+        assert "answered 451" in caplog.text
+
     def test_a_token_raises_the_budget(self, etl, monkeypatch):
         etl.github_token = "not-a-real-token"
         assert etl.github_lookups_per_run * 10 == 300

@@ -110,10 +110,11 @@ def _load_osv_services() -> list[dict[str, Any]]:
 def _parse_date(raw: str) -> datetime | None:
     """Strict ISO parser: naive → assumed UTC, aware kept as-is, non-ISO → None.
 
-    Deliberately NOT ``utils.parse_date_universal``: that one treats naive
-    strings as server-local (shifting KEV's date-only ``dateAdded`` stamps by
-    the host offset) and falls back to many extra formats/epochs that this
-    feed's contract does not allow into the "recent" counts.
+    Deliberately NOT ``utils.parse_date_universal``. Both take a date without
+    a zone as UTC (since T-215), so KEV's date-only ``dateAdded`` lands on the
+    same day in either. The shared one also reads what this feed's contract
+    does not allow into the "recent" counts: other formats (``30/11/2026``),
+    a month or a year alone (``2026-11``), and a Unix time (``1761943200``).
     """
     if not raw:
         return None

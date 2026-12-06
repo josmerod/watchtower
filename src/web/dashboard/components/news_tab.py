@@ -46,6 +46,7 @@ from src.web.dashboard.search_utils import (
     get_common_searchable_fields,
     highlight_segments,
 )
+from src.web.dashboard.source_names import source_name
 
 # Configure logging
 logger = get_logger(__name__)
@@ -176,24 +177,13 @@ _TOP_TECH_DEF = next(tab_def for tab_def in NEWS_TAB_DEFINITIONS if tab_def["id"
 TOP_TECH_SEARCH_ID = _search_id_for_tab(_TOP_TECH_DEF)
 
 
-# What the Fuente column shows for a ``source`` that is a key rather than a name. The three feeds of Cloud
-# Updates give their entries one each (``cloud_`` and the key of the feed), and one of the keys is misspelled.
-# The key is the ``source`` of every entry the feed gives, which the search, the CSV export and the search
-# service read as it is, so it stays (T-398); the column shows the name of the feed.
-_SOURCE_NAMES = {
-    "cloud_aws_whats_new": "AWS What's New",
-    "cloud_cncc_blog": "CNCF Blog",
-    "cloud_github_blog": "GitHub Blog",
-}
-
-
 def _display_source(article: dict[str, Any], key: str) -> str:
     """What the Fuente column shows for an entry: its own ``source``, else the name of its source key.
 
-    A ``source`` that is a key rather than a name (``_SOURCE_NAMES``) shows the name it stands for.
+    A ``source`` that is a key rather than a name (``source_names.SOURCE_NAMES``) shows the name it stands for.
     """
     source = article.get("source", _ALL_NEWS_SOURCES.get(key, {}).get("name", key))
-    return _SOURCE_NAMES.get(source, source) if isinstance(source, str) else source
+    return source_name(source) if isinstance(source, str) else source
 
 
 def _aggregate_source_articles(source_keys: list[str], all_news_data: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:

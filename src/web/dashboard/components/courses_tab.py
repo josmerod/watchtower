@@ -426,8 +426,10 @@ def load_linkedin_learning_data():
         if col not in df.columns:
             df[col] = None
     # "scraped_at" is when the course was last seen on the site, in UTC without a zone. The ETL writes the
-    # newest first already; the sort only keeps it so, and never fails on a stamp it cannot read.
-    seen = pd.to_datetime(df["scraped_at"], errors="coerce", format="ISO8601")
+    # newest first already; the sort only keeps it so, and never fails on a stamp it cannot read: that one goes
+    # last. utc=True takes a stamp without a zone as the UTC it is, and one with a zone at it: without it pandas
+    # refuses the whole column when the two meet, whatever errors says, and the courses after this never load.
+    seen = pd.to_datetime(df["scraped_at"], errors="coerce", format="ISO8601", utc=True)
     order = seen.sort_values(ascending=False, na_position="last", kind="stable").index
     df = df.loc[order]
     frame = pd.DataFrame(
