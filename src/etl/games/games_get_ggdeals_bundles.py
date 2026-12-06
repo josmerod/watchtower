@@ -44,8 +44,6 @@ import hashlib
 import logging
 import os
 import sys
-import traceback
-from types import TracebackType
 from typing import Any, NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
@@ -293,16 +291,6 @@ def save(records: list[dict[str, Any]], name: str) -> None:
     logger.info(f"{name}.json: {len(records)} records")
 
 
-def _traceback_of(error: BaseException, api_key: str) -> tuple[type[BaseException], BaseException, TracebackType | None] | None:
-    """What ``exc_info`` takes for an exception: its own traceback, or None when the text of it, causes included, names the key.
-
-    A traceback prints that text again, as the exception was raised.
-    """
-    if api_key in "".join(traceback.format_exception(error)):
-        return None
-    return (type(error), error, error.__traceback__)
-
-
 def main() -> None:
     """Read the active bundles and write the file; the exit code tells the scheduler whether the file is fresh."""
     api_key = os.getenv(ENV_KEY)
@@ -318,9 +306,9 @@ def main() -> None:
         logger.error(f"GG.deals bundles ETL failed: {e}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (fetch + parse)
-        # The message with the key replaced. A traceback prints the message again as the exception raised it, so it
-        # goes in only when nothing of the exception, its causes included, names the key
-        logger.error(f"GG.deals bundles ETL failed: {type(e).__name__}: {str(e).replace(api_key, '<key>')}", exc_info=_traceback_of(e, api_key))
+        # The type alone, never the message: it may carry the address of a request, and the key in it, URL-encoded (a key with
+        # ``+``, ``/`` or ``=`` is not in it as the environment holds it). Nor a traceback: its lines are the message again
+        logger.error(f"GG.deals bundles ETL failed: {type(e).__name__}")
         sys.exit(1)
     try:
         save(records, OUTPUT_NAME)

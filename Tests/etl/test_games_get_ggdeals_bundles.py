@@ -18,7 +18,7 @@ import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import pytest
 import requests
@@ -411,32 +411,67 @@ def test_the_key_reaches_the_requests_and_nothing_else(root: Path, caplog: pytes
     assert CURSOR not in caplog.text and NEXT not in caplog.text  # the cursor and the addresses it came in
 
 
-def test_an_error_whose_message_carries_the_key_is_logged_without_the_key_and_without_its_traceback(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The wrapper of ``main`` replaces the key in the message; the traceback would print the message again, as the exception raised it."""
+# --- The wrapper of ``main``: the type of an error, and never its message ---
+def _run_failing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, key: str = KEY) -> pytest.ExceptionInfo:
+    """A run with ``key`` that is meant to fail; every level is captured, tracebacks included."""
+    monkeypatch.setenv(gg.ENV_KEY, key)
+    monkeypatch.setattr(gg, "utc_now_iso", lambda: NOW)
+    with caplog.at_level(logging.DEBUG), pytest.raises(SystemExit) as excinfo:
+        gg.main()
+    return excinfo
+
+
+def _error_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+
+
+def test_an_error_whose_message_carries_the_key_is_logged_by_its_type_alone(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wrapper of ``main`` logs the type of the error, neither its message nor its traceback: a message may carry the address of a request, and a traceback prints the message again, as the exception raised it."""
     def carrying(url, params=None, headers=None, timeout=None) -> None:
         raise RuntimeError(f"the request to {url}?key={KEY} could not be prepared")
 
     monkeypatch.setattr(requests, "get", carrying)
 
-    with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as excinfo:
-        run(monkeypatch)
+    excinfo = _run_failing(monkeypatch, caplog)
 
     assert excinfo.value.code == 1
-    assert "GG.deals bundles ETL failed: RuntimeError: the request to https://api.gg.deals/v1/bundles/active/?key=<key> could not be prepared" in caplog.text
-    assert KEY not in caplog.text  # in no record, and in no traceback
+    assert _error_lines(caplog) == ["GG.deals bundles ETL failed: RuntimeError"]
+    assert "could not be prepared" not in caplog.text  # the message is not logged, with the key or without it
+    assert KEY not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
 
 
-def test_an_ordinary_error_is_logged_with_its_traceback(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A traceback is worth its lines when it names no key: the wrapper keeps it."""
-    monkeypatch.setattr(gg, "previous_records", lambda name: [1 / 0])
+def test_a_key_that_an_exception_carries_url_encoded_leaves_nothing_of_it_in_the_log(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``requests`` puts the key into the address URL-encoded: one with a character such as ``+``, ``/`` or ``=`` appears in the text of an exception in
+    another form than the one the environment holds, so a wrapper that replaced the key in a message would leave that form in the log."""
+    key = "a key+with/special=chars"
+    encoded = quote(key, safe="")
+    assert encoded != key  # the characters an address cannot hold as they are
 
-    with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as excinfo:
-        run(monkeypatch)
+    def carrying(url, params=None, headers=None, timeout=None) -> None:
+        raise RuntimeError(f"the request to {url}?key={quote(params['key'], safe='')} could not be prepared")
+
+    monkeypatch.setattr(requests, "get", carrying)
+
+    excinfo = _run_failing(monkeypatch, caplog, key=key)
 
     assert excinfo.value.code == 1
-    (record,) = [record for record in caplog.records if record.levelname == "ERROR"]
-    assert "GG.deals bundles ETL failed: ZeroDivisionError: division by zero" in record.getMessage() and record.exc_info is not None
+    assert _error_lines(caplog) == ["GG.deals bundles ETL failed: RuntimeError"]
+    assert key not in caplog.text and encoded not in caplog.text  # neither the key nor the form the address holds it in
+    assert all(record.exc_info is None for record in caplog.records)
+    assert not list((root / "data" / "games").iterdir())  # a failed run writes nothing
+
+
+def test_an_ordinary_error_is_logged_by_its_type_alone_too(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One rule for every error of the wrapper, key or no key: the lines of a traceback are the message again."""
+    monkeypatch.setattr(gg, "previous_records", lambda name: [1 / 0])
+
+    excinfo = _run_failing(monkeypatch, caplog)
+
+    assert excinfo.value.code == 1
+    assert _error_lines(caplog) == ["GG.deals bundles ETL failed: ZeroDivisionError"]
+    assert "division by zero" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 # --- The run and its exit code ---
