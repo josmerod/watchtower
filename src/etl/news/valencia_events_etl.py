@@ -207,7 +207,8 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         try:
             records = source.fetch(logger=self.logger)
         except SourceBlockedError as error:
-            self.logger.error(f"{source.label}: {error}. The host is not asked again in this run.")
+            # The type of the error alone: its message may quote an address (T-397). The status and the Retry-After are kept in sources_status.json
+            self.logger.error(f"{source.label}: {type(error).__name__}. The host is not asked again in this run.")
             self._source_detail[source.key] = str(error)
             return [], "blocked"
         except PageChangedError as error:
@@ -215,7 +216,8 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
             self._source_detail[source.key] = str(error)
             return [], "failed"
         except Exception as e:  # broad by design: per-source fetch wrapper (network + scraping)
-            self.logger.error(f"Failed to fetch {source.label}: {e}")
+            # The type of the error alone: its message may quote an address (T-397). The reason is kept in sources_status.json
+            self.logger.error(f"Failed to fetch {source.label}: {type(e).__name__}")
             self._source_detail[source.key] = f"{type(e).__name__}: {e}"
             return [], "failed"
         if not records:
@@ -381,7 +383,8 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
                 self.logger.debug(f"Processed event: {processed_event['title']}")
 
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError) as e:
-                self.logger.error(f"Error processing event: {e!s}")
+                # The type of the error alone: its message may quote an address (T-397).
+                self.logger.error(f"Error processing event: {type(e).__name__}")
                 continue
 
         self.logger.info(f"Successfully processed {len(processed_events)} events")
@@ -604,7 +607,8 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
                 bases[geocode_fields(fields, geocoder, pin=pin)] += 1
                 models.append(ValenciaEvent(**fields))
             except (ValueError, TypeError) as e:
-                self.logger.error(f"Failed to create model for event: {e}")
+                # The type of the error alone: its message may quote an address (T-397).
+                self.logger.error(f"Failed to create model for event: {type(e).__name__}")
                 continue
         geocoder.save()
         self.logger.info(
@@ -734,7 +738,8 @@ def main():
         metrics = etl.run()
         etl.logger.info(f"ETL completed successfully. Metrics: {metrics.model_dump()}")
     except Exception as e:  # broad by design: wrapper around BaseETL.run() pipeline
-        etl.logger.error(f"ETL failed: {e}", exc_info=True)
+        # The type of the error alone: its message may quote an address (T-397). It is raised: the log of the script keeps its traceback
+        etl.logger.error(f"ETL failed: {type(e).__name__}")
         raise
 
 

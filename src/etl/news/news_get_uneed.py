@@ -204,7 +204,8 @@ def process_data(raw_products: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
         except (KeyError, TypeError, ValueError) as e:
-            logger.warning(f"Error processing item {i}: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.warning(f"Error processing item {i}: {type(e).__name__}")
             continue
 
     return processed
@@ -220,7 +221,8 @@ def _dump_debug_html(scraper: UneedScraper) -> None:
             f.write(scraper.page_html)
         logger.info(f"Dumped the page to {debug_path}")
     except Exception as dump_err:  # the dump is a courtesy: the error raised next is what matters
-        logger.warning(f"Debug HTML dump failed: {dump_err}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.warning(f"Debug HTML dump failed: {type(dump_err).__name__}")
 
 
 def main():
@@ -251,7 +253,8 @@ def main():
         logger.info(f"Saved {len(processed_data)} products to {latest_json}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"ETL failed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"ETL failed: {type(e).__name__}")
         raise
 
 

@@ -88,7 +88,8 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
         try:
             feed = fetch_techcrunch_feed(source, url)
         except (requests.RequestException, ValueError, TypeError) as e:
-            logger.error(f"Could not fetch or parse feed from {source}: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Could not fetch or parse feed from {source}: {type(e).__name__}")
             failed_feeds += 1
             continue
 
@@ -97,7 +98,8 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
             try:
                 published = published_date(published_raw)
             except (ValueError, TypeError, OverflowError, OSError) as e:
-                logger.warning(f"Could not parse publication date '{published_raw}' for entry '{entry.get('title')}' from {source}: {e}. Using raw value.")
+                # The type of the error alone: its message may quote an address (T-397).
+                logger.warning(f"Could not parse publication date '{published_raw}' for entry '{entry.get('title')}' from {source}: {type(e).__name__}. Using raw value.")
                 published = published_raw
 
             # Extract categories/tags
@@ -438,7 +440,8 @@ def main():
         logger.info(f"Industry categories covered: {', '.join(sorted(categories))}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"TechCrunch ETL failed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"TechCrunch ETL failed: {type(e).__name__}")
         raise
 
 

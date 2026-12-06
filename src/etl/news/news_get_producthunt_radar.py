@@ -51,7 +51,8 @@ def fetch_producthunt() -> list[dict[str, Any]]:
         if feed.bozo:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch the Product Hunt feed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Could not fetch the Product Hunt feed: {type(exc).__name__}")
         raise
 
     for entry in feed.entries[:MAX_ITEMS]:
@@ -138,7 +139,8 @@ def main() -> None:
         save_producthunt_entries(entries)
         logger.info(f"Product Hunt radar ETL complete: {len(entries)} launches.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Product Hunt radar ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Product Hunt radar ETL failed: {type(exc).__name__}")
         raise
 
 

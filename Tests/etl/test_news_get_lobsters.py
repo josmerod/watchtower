@@ -45,6 +45,7 @@ NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
 </rss>
 """
 PREVIOUS = b'[{"title": "yesterday"}]'
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 
 
 class _Response:
@@ -100,7 +101,7 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(
         attempts.append(url)
         if answer == "HTTP 503":
             return _Response(b"", status=503)
-        raise requests.ConnectionError("network down")
+        raise requests.ConnectionError(MARK)
 
     monkeypatch.setattr(etl.requests, "get", get)
     caplog.set_level(logging.ERROR, logger="LobstersETL")
@@ -109,7 +110,9 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(
         etl.main()
 
     assert attempts == [etl.FEED_URL] * 4  # 1 + 3 retries: with_retry retries what reaches it
-    assert caplog.text.count("Failed to fetch Lobsters RSS:") == 4  # said on every attempt, as before
+    lines = [record.getMessage() for record in caplog.records if record.name == "LobstersETL"]  # the lines of the retry policy are src/utils/retry.py's
+    assert lines == [f"Failed to fetch Lobsters RSS: {error.__name__}"] * 4  # said on every attempt, as before: the type of the error alone (T-397)
+    assert MARK not in "\n".join(lines)
     _kept(previous)
 
 

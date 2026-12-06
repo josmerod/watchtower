@@ -142,7 +142,8 @@ def fetch_ask_hn_posts(session: requests.Session, max_posts: int = 100) -> list[
         return posts
 
     except Exception as e:  # broad by design: whole per-story fetch wrapper incl. network
-        logger.error(f"Error fetching Ask HN posts: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error fetching Ask HN posts: {type(e).__name__}")
         raise
 
 
@@ -442,7 +443,8 @@ def main():
             logger.info(f"Top categories: {top_categories}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"HackerNews Ask ETL failed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"HackerNews Ask ETL failed: {type(e).__name__}")
         raise
 
 

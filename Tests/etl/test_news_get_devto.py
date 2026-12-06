@@ -180,3 +180,40 @@ def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypat
 
     (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Dev.to ETL process: ")]
     assert logging.Formatter("%(message)s").format(line) == "Error in Dev.to ETL process: OSError"
+
+
+class _Unreadable:
+    """An article no reader can look at: every lookup raises, with the address in the message."""
+
+    def get(self, key: str, default: Any = None) -> Any:
+        raise TypeError(MARK)
+
+
+def test_the_lines_of_the_attempts_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """Each attempt that failed interpolated the error of the request. The lines name its type: the message quotes the address."""
+
+    def refusing(url: str, **kwargs: Any) -> _Response:
+        raise requests.ConnectionError(MARK)
+
+    monkeypatch.setattr(etl.requests, "get", refusing)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(requests.ConnectionError):
+        etl.get_devto_articles()
+
+    assert sleeps == [5, 5]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert lines == ["Attempt 1/3 failed: ConnectionError", "Attempt 2/3 failed: ConnectionError", "Attempt 3/3 failed: ConnectionError", "Error fetching Dev.to data after 3 attempts: ConnectionError"]
+    assert MARK not in "\n".join(record.getMessage() for record in caplog.records)
+
+
+def test_the_line_of_an_article_that_cannot_be_parsed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """An article the reader cannot look at is left out, as before. The line that says so interpolated the error."""
+    _answer(monkeypatch, [_Unreadable()])
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.get_devto_articles() == []
+
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert lines == ["Error parsing Dev.to article: TypeError"]
+    assert MARK not in "\n".join(record.getMessage() for record in caplog.records)

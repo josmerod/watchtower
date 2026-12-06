@@ -12,6 +12,7 @@ The tests never touch the network (``requests.get`` is faked) and never read or 
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ import tenacity
 from src.etl.news import news_get_azure_blog as etl
 
 REFUSED = requests.ConnectionError("the Azure blog feed: connection refused")
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Azure Blog</title><link>https://example.test</link><description>Product and engineering announcements</description></channel></rss>
 """
@@ -95,6 +97,18 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch:
     assert calls == [etl.RSS_FEED] * 4  # @with_retry: the first attempt and three retries, real now that the error propagates
     assert previous.read_bytes() == PREVIOUS
     assert [path.name for path in previous.parent.iterdir()] == ["azure_blog_latest.json"]  # no timestamped copy of a failure
+
+
+def test_the_error_lines_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _answer(monkeypatch, requests.ConnectionError(MARK))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(requests.ConnectionError):
+        etl.main()
+
+    records = [record for record in caplog.records if record.name == etl.logger.name]  # the lines of the retry policy are src/utils/retry.py's
+    assert [record.getMessage() for record in records if record.levelname == "ERROR"] == ["Could not fetch the Azure blog feed: ConnectionError"] * 4 + ["Azure blog ETL failed: ConnectionError"]
+    assert not any(MARK in record.getMessage() for record in records)
 
 
 def test_a_feed_without_entries_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

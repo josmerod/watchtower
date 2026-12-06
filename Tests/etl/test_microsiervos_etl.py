@@ -74,23 +74,47 @@ def _summary(etl: MicrosiervosETL) -> dict:
     return json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
 
 
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the module's logger wrote. The lines of the base class are ``src/etl/base.py``'s: another logger."""
+    return [record.getMessage() for record in caplog.records if record.name == microsiervos_etl.logger.name]
+
+
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
-    etl, session = _etl(monkeypatch, requests.exceptions.ConnectionError("Name or service not known"))
+    etl, session = _etl(monkeypatch, requests.exceptions.ConnectionError(MARK))
     previous = etl.output_dir / LATEST
     previous.write_bytes(PREVIOUS)
     caplog.set_level(logging.ERROR, logger=microsiervos_etl.logger.name)
 
-    with pytest.raises(ETLError, match="Name or service not known"):
+    with pytest.raises(ETLError, match="ETL process 'microsiervos' failed"):  # the message of the error raised is the base class's (src/etl/base.py)
         etl.run()
 
     assert session.requests == 4  # extract is tried 1 + max_retries (3) times by the class; the module retries nothing of its own
-    assert caplog.text.count("Failed to fetch feed: Name or service not known") == 4  # the cause stays in the log, once per attempt
+    assert [line for line in _lines(caplog) if line.startswith("Failed to fetch feed: ")] == ["Failed to fetch feed: ConnectionError"] * 4  # the type of the error alone (T-397), once per attempt
+    assert not any(MARK in line for line in _lines(caplog))
     summary = _summary(etl)
     assert (summary["status"], summary["success"], summary["error_count"]) == ("failed", False, 1)
     assert previous.read_bytes() == PREVIOUS
     assert [path.name for path in etl.output_dir.glob("microsiervos_2*.json")] == []  # no dated copy of a failure
     assert etl.circuit_breaker.state.failure_count == 1
     assert session.closed is True
+
+
+def test_the_line_of_an_entry_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """An entry the reader cannot process is left out, as before. The line that says so interpolated the error."""
+
+    def lost(text: object) -> str:
+        raise TypeError(MARK)
+
+    etl, _ = _etl(monkeypatch, _feed(ONE_POST))
+    monkeypatch.setattr(microsiervos_etl, "html_to_text", lost)
+    caplog.set_level(logging.ERROR, logger=microsiervos_etl.logger.name)
+
+    assert etl.extract() == []
+
+    assert _lines(caplog) == ["Error processing entry One post: TypeError"]
 
 
 def test_a_feed_without_posts_is_an_empty_run_not_a_failure(monkeypatch: pytest.MonkeyPatch):

@@ -370,7 +370,8 @@ def main() -> int:
         entries = fetch_news_pages()
         save_futuretools_entries(entries)
     except FutureToolsUnavailable as exc:
-        logger.error(f"FutureTools ETL failed: {exc}. futuretoolsnews.json is left as it was")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"FutureTools ETL failed: {type(exc).__name__}. futuretoolsnews.json is left as it was")
         return 1
     logger.info(f"FutureTools ETL complete: {len(entries)} articles.")
     return 0

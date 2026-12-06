@@ -55,7 +55,8 @@ class MicrosiervosETL(SimpleETL):
         except Exception as e:  # broad by design: proxied session fetch via BaseETL infra (transport/proxy failures)
             # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
             # a failed request counted as an empty run (T-214) and only the third cycle in a row failed
-            logger.error(f"Failed to fetch feed: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Failed to fetch feed: {type(e).__name__}")
             raise
 
         feed = feedparser.parse(content)
@@ -81,7 +82,8 @@ class MicrosiervosETL(SimpleETL):
                 }
                 entries.append(item)
             except (AttributeError, KeyError, TypeError) as e:
-                logger.error(f"Error processing entry {entry.get('title', 'Unknown')}: {e}")
+                # The type of the error alone: its message may quote an address (T-397).
+                logger.error(f"Error processing entry {entry.get('title', 'Unknown')}: {type(e).__name__}")
 
         return entries
 

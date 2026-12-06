@@ -1,12 +1,20 @@
+import json
+import logging
 import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
+
+import pytest
+import requests
 
 # Add project root to sys.path to allow importing project modules
 project_root = Path(__file__).resolve().parent.parent.parent
 # Modules to be tested
+from src.etl.news import news_get_newsapi as etl
 from src.etl.news.news_get_newsapi import (
     create_session,
     get_newsapi_articles,
@@ -179,6 +187,134 @@ def main_test_logic(mock_get_settings, mock_requests_get, mock_save_data):
             print(msg)
 
     return test_passed
+
+
+# --- The lines of the module name the type of an error, never its message (T-397) ---
+
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+class _Session:
+    """A session whose every request ends as told: an error raised, or an answer given."""
+
+    def __init__(self, outcome: Any) -> None:
+        self.outcome = outcome
+
+    def get(self, url: str, headers: Any = None, params: Any = None, timeout: Any = None) -> Any:
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+class _Response:
+    """An answer as far as the module reads it: the JSON value, or the error of its decoding; and its text."""
+
+    text = "not json"
+
+    def __init__(self, payload: Any) -> None:
+        self.payload = payload
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> Any:
+        if isinstance(self.payload, Exception):
+            raise self.payload
+        return self.payload
+
+
+class _Unreadable(dict):
+    """An article whose content cannot be read: the lookup raises, with the address in the message."""
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key == "content":
+            raise TypeError(MARK)
+        return super().get(key, default)
+
+
+def _lines(caplog: pytest.LogCaptureFixture, level: int) -> list[tuple[str, bool]]:
+    """The lines of the module at ``level``, each with whether a traceback follows it."""
+    return [(record.getMessage(), record.exc_info is not None) for record in caplog.records if record.name == etl.logger.name and record.levelno == level]
+
+
+def _http_error(status: int, body: str) -> requests.HTTPError:
+    """What ``raise_for_status`` raises for an answer of ``status``: its message quotes the address asked, and the answer is attached."""
+    return requests.HTTPError(f"{status} Server Error for url: {MARK}", response=SimpleNamespace(status_code=status, text=body))
+
+
+def test_the_lines_of_a_refused_key_name_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
+    """The key is refused: the run of the query stops there, as before, and says why. The line interpolated the error of the request."""
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.get_newsapi_articles(_Session(_http_error(401, '{"status": "error"}')), "a key") == []
+
+    assert _lines(caplog, logging.ERROR) == [("HTTP error occurred: HTTPError - Response: {\"status\": \"error\"}", False), ("NewsAPI key is invalid or unauthorized. Please check your API key.", False)]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_a_request_that_fails_names_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
+    """The run of the query stops there, as before. The line interpolated the error of the request."""
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.get_newsapi_articles(_Session(requests.ConnectionError(MARK)), "a key") == []
+
+    assert _lines(caplog, logging.ERROR) == [("Request failed: ConnectionError", False)]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_an_answer_that_is_not_json_names_the_type_of_the_error_and_keeps_the_answer(caplog: pytest.LogCaptureFixture) -> None:
+    """The text of the answer stays on the line: it is what the service answered, not the message of the error. The error was interpolated."""
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.get_newsapi_articles(_Session(_Response(json.JSONDecodeError(MARK, "doc", 0))), "a key") == []
+
+    assert _lines(caplog, logging.ERROR) == [("Failed to decode JSON response: JSONDecodeError - Response text: not json", False)]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_a_date_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The article goes on without its date, as before. The line interpolated the error."""
+    def lost(value: str) -> Any:
+        raise ValueError(MARK)
+
+    monkeypatch.setattr(etl, "datetime", SimpleNamespace(fromisoformat=lost))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.transform_articles_to_model([{"title": "A story", "url": "https://example.test/story", "publishedAt": "yesterday"}], "query")
+
+    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.WARNING] == ["Could not parse publishedAt date 'yesterday' for article 'A story': ValueError"]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_an_article_that_cannot_be_transformed_names_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
+    """The article is left out, as before. The line interpolated the error and printed a traceback that ended with it."""
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+    article = _Unreadable(title="A story", url="https://example.test/story", publishedAt="2026-12-05T09:00:00Z")
+
+    assert etl.transform_articles_to_model([article], "query") == []
+
+    assert _lines(caplog, logging.ERROR) == [("Error transforming article: A story. Error: TypeError", False)]
+    assert MARK not in caplog.text
+
+
+def test_the_lines_of_a_save_that_fails_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
+    """A save that fails is logged and never raised, as before: the run goes on. The lines interpolated the error, and the second one printed a traceback too."""
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    def lost(*args: Any, **kwargs: Any) -> None:
+        raise OSError(f"[Errno 28] No space left on device: {MARK}")
+
+    monkeypatch.setattr(etl, "write_json_whole", lost)
+    assert set(etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))) == {"json_file", "csv_file", "latest_json", "latest_csv"}  # logged, never raised
+
+    def refused(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError(MARK)
+
+    monkeypatch.setattr(etl, "write_json_whole", refused)
+    etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))
+
+    assert _lines(caplog, logging.ERROR) == [("IOError saving data: OSError", False), ("Unexpected error saving data: RuntimeError", False)]
+    assert MARK not in caplog.text
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ The tests never touch the network (``requests.get`` is faked) and never read or 
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from src.services.data_loader import format_article_date, get_sortable_date
 from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness, newest_item_epoch
 
 REFUSED = requests.ConnectionError("the feed: connection refused")
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>A blog</title><link>https://example.test</link><description>Technology news in Spanish</description></channel></rss>
 """
@@ -128,7 +130,7 @@ def test_one_failed_feed_costs_only_that_feed(monkeypatch: pytest.MonkeyPatch, r
     assert calls == list(etl.FEEDS.values())
     assert [entry["source"] for entry in _saved(root)] == [f"spanish_tech_{source}" for source in others]  # the others are saved, as before
     lines = [record.getMessage() for record in caplog.records if record.name == "SpanishTechETL"]
-    assert f"Failed to fetch {failed}: {REFUSED}" in lines  # the failed feed is logged, as before
+    assert f"Failed to fetch {failed}: ConnectionError" in lines  # the failed feed is logged, as before
 
 
 def test_a_run_that_reads_nothing_logs_the_error_before_it_ends(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -139,7 +141,19 @@ def test_a_run_that_reads_nothing_logs_the_error_before_it_ends(monkeypatch: pyt
 
     # The scheduler learns it from the exit code; the common log learns it from this line, as from the other feeds of the folder
     errors = [record.getMessage() for record in caplog.records if record.name == "SpanishTechETL" and record.levelname == "ERROR"]
-    assert any(line.startswith("Spanish Tech ETL failed: Spanish Tech ETL read nothing") for line in errors)
+    assert "Spanish Tech ETL failed: RuntimeError" in errors  # the type of the error alone (T-397): the lines above it name the feeds that failed
+
+
+def test_the_error_lines_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The lines interpolated the error of the request and of the run. They name its type: the message quotes the address of the feed."""
+    _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, requests.ConnectionError(MARK)))
+    caplog.set_level(logging.ERROR)
+
+    with pytest.raises(RuntimeError):
+        etl.main()
+
+    assert [record.getMessage() for record in caplog.records] == [f"Failed to fetch {source}: ConnectionError" for source in etl.FEEDS] + ["Spanish Tech ETL failed: RuntimeError"]
+    assert MARK not in caplog.text
 
 
 def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

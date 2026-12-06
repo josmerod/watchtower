@@ -96,7 +96,8 @@ def fetch_lemmy() -> list[dict[str, Any]]:
         try:
             entries = _fetch_community_feed(url)
         except requests.RequestException as exc:
-            logger.error(f"Could not fetch the Lemmy {community} feed: {exc}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Could not fetch the Lemmy {community} feed: {type(exc).__name__}")
             continue
         kept = 0
         for entry in entries[:MAX_ITEMS_PER_FEED]:
@@ -176,7 +177,8 @@ def main() -> None:
         save_lemmy_entries(entries)
         logger.info(f"Lemmy ETL complete: {len(entries)} posts.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Lemmy ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Lemmy ETL failed: {type(exc).__name__}")
         raise
 
 

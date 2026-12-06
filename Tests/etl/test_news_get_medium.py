@@ -14,6 +14,7 @@ so, until the entry it checks is there.
 """
 
 import json
+import logging
 import re
 import runpy
 import time
@@ -34,6 +35,7 @@ TECHNOLOGY_FIXTURE = FIXTURES / "medium_technology.xml"
 PROGRAMMING_FIXTURE = FIXTURES / "medium_programming.xml"
 TECHNOLOGY_FEED = "https://medium.com/feed/tag/technology"
 PROGRAMMING_FEED = "https://medium.com/feed/tag/programming"
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 SCRIPT = "src/etl/news/news_get_medium.py"
 SNAPSHOT = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 SNAPSHOT_TEXT = "2026-11-30T12:00:00+00:00"
@@ -412,10 +414,25 @@ def test_a_feed_that_changed_leaves_the_previous_file_as_it_was(monkeypatch: pyt
     with caplog.at_level("ERROR", logger=medium.logger.name):
         assert medium.main() == 1
 
-    assert f"Medium ETL failed: {TECHNOLOGY_FEED} holds no story" in caplog.text
-    assert "medium_general.json is left as it was" in caplog.text
+    assert "Medium ETL failed: MediumFeedsUnavailable. medium_general.json is left as it was" in caplog.text  # the type of the error: its message quotes the address of the feed (T-397)
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"title": "the story of yesterday"}]
     assert [path.name for path in folder.iterdir()] == ["medium_general.json"]
+
+
+def test_the_error_line_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, isolated_output: Path, caplog: pytest.LogCaptureFixture):
+    """The line interpolated the exception itself, whose message quotes the address of a feed. It names the type alone (T-397)."""
+
+    def changed() -> list[dict[str, Any]]:
+        raise medium.MediumFeedsUnavailable(MARK)
+
+    monkeypatch.setattr(medium, "get_medium_articles", changed)
+    caplog.set_level(logging.WARNING, logger=medium.logger.name)
+
+    assert medium.main() == 1
+
+    errors = [record.getMessage() for record in caplog.records if record.name == medium.logger.name and record.levelname == "ERROR"]
+    assert errors == ["Medium ETL failed: MediumFeedsUnavailable. medium_general.json is left as it was"]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
 
 
 def test_an_unexpected_error_is_not_swallowed(monkeypatch: pytest.MonkeyPatch, isolated_output: Path):

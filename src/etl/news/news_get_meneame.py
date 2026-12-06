@@ -123,7 +123,8 @@ def get_meneame_articles(max_retries: int = 3, retry_delay: int = 5) -> dict[str
 
                         feed_articles.append(article)
                     except (AttributeError, KeyError, TypeError) as e:
-                        logger.error(f"Error parsing RSS entry: {e}")
+                        # The type of the error alone: its message may quote an address (T-397).
+                        logger.error(f"Error parsing RSS entry: {type(e).__name__}")
                         continue
 
         # Remove duplicates based on article_id and title
@@ -174,7 +175,8 @@ def process_meneame_articles(
             processed_articles.append(processed_article)
             logger.debug(f"Processed article: {processed_article['title']}")
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"Error processing article: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error processing article: {type(e).__name__}")
             continue
 
     logger.info(f"Successfully processed {len(processed_articles)} Meneame articles")

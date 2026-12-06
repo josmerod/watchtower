@@ -29,6 +29,7 @@ from src.etl.news import news_get_arstechnica as etl
 from src.utils import file_system
 
 HOST = "feeds.arstechnica.com"
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 LINK = "https://arstechnica.com/gadgets/2026/12/a-story/"
 PREVIOUS = b'[{"title": "yesterday"}]'
@@ -230,6 +231,24 @@ def test_a_connection_failure_is_tried_three_times_and_ends_the_run(monkeypatch:
     _assert_no_address(caplog.records)
     assert HOST in str(failure.value) and "http" not in str(failure.value) and failure.value.__cause__ is None and failure.value.__context__ is None
     _assert_kept(folder)
+
+
+def test_the_line_of_a_feed_that_could_not_be_read_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the exception itself. It names its type alone: the message of an exception may quote an address (T-397)."""
+    _previous(root)
+
+    def unreachable(*_: Any) -> feedparser.FeedParserDict:
+        raise etl.ArsTechnicaFeedUnavailable(MARK)
+
+    monkeypatch.setattr(etl, "_fetch_feed", unreachable)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.ArsTechnicaFeedUnavailable):
+        etl.main()
+
+    errors = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
+    assert errors == ["Failed to fetch Ars Technica RSS: ArsTechnicaFeedUnavailable"]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
 
 
 def test_a_connection_failure_once_is_tried_again_and_the_feed_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:

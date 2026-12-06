@@ -481,3 +481,24 @@ def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypat
 
     (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in tldr.tech ETL process: ")]
     assert logging.Formatter("%(message)s").format(line) == "Error in tldr.tech ETL process: OSError"
+
+
+class _Unreadable:
+    """An entry no reader can look at: every lookup raises, with the address in the message."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise TypeError(MARK)
+
+
+def test_the_line_of_an_entry_that_cannot_be_parsed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """An entry the reader cannot look at is left out, as before. The line that says so interpolated the error."""
+    feed = feedparser.parse(_rss(_item("A story", "https://example.test/2026/12/a-story")))
+    feed.entries = [_Unreadable()]
+    monkeypatch.setattr(etl, "_fetch_feed", lambda *args, **kwargs: feed)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.get_tldr_articles() == []
+
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert lines == [f"Error parsing entry from {name}: TypeError" for name in FEEDS]  # once per edition: each one gave that entry
+    assert MARK not in "\n".join(record.getMessage() for record in caplog.records)

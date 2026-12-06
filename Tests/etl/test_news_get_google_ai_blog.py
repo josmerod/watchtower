@@ -33,6 +33,7 @@ from src.utils import file_system
 FEED = "https://blog.google/technology/ai/rss/"  # the address the module asks (T-389): written here as a literal, so that a test pins it
 DEAD_ADDRESS = "https://ai.googleblog.com/feeds/posts/default?alt=rss"  # the feed Blogger served: it answers 404, and the module asks it no more
 HOST = "blog.google"
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 LINK = "https://blog.google/technology/ai/a-story/"
 PREVIOUS = b'[{"title": "yesterday"}]'
@@ -367,6 +368,24 @@ def test_a_connection_failure_once_is_tried_again_and_the_feed_is_read(monkeypat
     assert "ConnectionError" in caplog.text and "Error" not in [record.levelname for record in caplog.records]
     (post, *_) = _saved(root)
     assert post["title"] == "A story"
+
+
+def test_the_line_of_a_feed_that_could_not_be_read_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the exception itself. It names its type alone: the message of an exception may quote an address (T-397)."""
+    _previous(root)
+
+    def unreachable(*_: Any) -> feedparser.FeedParserDict:
+        raise etl.GoogleAIBlogFeedUnavailable(MARK)
+
+    monkeypatch.setattr(etl, "_fetch_feed", unreachable)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
+        etl.main()
+
+    errors = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
+    assert errors == ["Failed to fetch Google AI Blog feed: GoogleAIBlogFeedUnavailable", etl.NOTHING_READ_MESSAGE]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
 
 
 @pytest.mark.parametrize("status", [403, 404])

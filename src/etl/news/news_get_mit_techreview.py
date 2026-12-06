@@ -41,7 +41,8 @@ def fetch_mit_techreview() -> list[dict[str, Any]]:
         if feed.bozo:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch the MIT Tech Review feed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Could not fetch the MIT Tech Review feed: {type(exc).__name__}")
         raise
 
     for entry in feed.entries:
@@ -121,7 +122,8 @@ def main() -> None:
         save_mit_techreview_entries(entries)
         logger.info(f"MIT Tech Review ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"MIT Tech Review ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"MIT Tech Review ETL failed: {type(exc).__name__}")
         raise
 
 

@@ -81,11 +81,12 @@ def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5) -> list[dic
                     episodes.append(episode)
                 break
             except Exception as e:  # broad by design: retry loop deliberately raises bare Exception on HTTP status
-                logger.warning(f"Attempt {attempt + 1}/{max_retries} failed for {rss_url}: {e}")
+                # The type of the error alone: its message may quote an address (T-397). The feed is named, never by its address
+                logger.warning(f"Attempt {attempt + 1}/{max_retries} failed for {source}: {type(e).__name__}")
                 if attempt < max_retries - 1:
                     time.sleep(retry_delay)
                 else:
-                    logger.error(f"Error fetching podcast feed {rss_url} after {max_retries} attempts: {e}")
+                    logger.error(f"Error fetching podcast feed {source} after {max_retries} attempts: {type(e).__name__}")
     # Deduplicate based on episode_id and title
     unique: dict[str, dict[str, Any]] = {}
     seen_titles = set()

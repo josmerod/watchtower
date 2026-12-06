@@ -51,11 +51,12 @@ def get_devto_articles(per_page: int = 50, max_retries: int = 3, retry_delay: in
             raw_articles = resp.json()
             break
         except requests.RequestException as e:
-            logger.warning(f"Attempt {attempt + 1}/{max_retries} failed: {e!s}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.warning(f"Attempt {attempt + 1}/{max_retries} failed: {type(e).__name__}")
             if attempt < max_retries - 1:
                 time.sleep(retry_delay)
             else:
-                logger.error(f"Error fetching Dev.to data after {max_retries} attempts: {e!s}")
+                logger.error(f"Error fetching Dev.to data after {max_retries} attempts: {type(e).__name__}")
                 raise
 
     articles: list[dict[str, Any]] = []
@@ -80,7 +81,8 @@ def get_devto_articles(per_page: int = 50, max_retries: int = 3, retry_delay: in
                 }
             )
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"Error parsing Dev.to article: {e!s}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error parsing Dev.to article: {type(e).__name__}")
 
     logger.info(f"Retrieved {len(articles)} Dev.to articles")
     return articles

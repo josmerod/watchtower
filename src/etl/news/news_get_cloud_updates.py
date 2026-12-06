@@ -107,7 +107,8 @@ def fetch_feeds() -> list[dict[str, Any]]:
                 )
 
         except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch {source}: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Failed to fetch {source}: {type(e).__name__}")
             continue
 
     logger.info(f"Retrieved {len(entries)} items from cloud feeds")
@@ -163,7 +164,8 @@ def main():
         save_entries(entries)
         logger.info(f"Done. {len(entries)} items.")
     except Exception as e:  # broad by design: whole-pipeline wrapper (feeds fetch + parse + save)
-        logger.error(f"Cloud Updates ETL failed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Cloud Updates ETL failed: {type(e).__name__}")
         raise
 
 

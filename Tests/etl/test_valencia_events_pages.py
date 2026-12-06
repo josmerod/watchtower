@@ -9,6 +9,7 @@ gets bytes, and ``PageReader`` reads through ``http.fetch_page``, which every te
 """
 
 import json
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -295,3 +296,23 @@ def test_the_request_carries_the_identifiable_user_agent(tmp_path, monkeypatch):
     _reader(tmp_path).read([_event(PAGE)])
     assert calls[0]["headers"] == {"User-Agent": SCRAPER_BRANDED_USER_AGENT}
     assert calls[0]["timeout"] == http.REQUEST_TIMEOUT_SECONDS
+
+
+# --- the line of a page that could not be read (T-397) -------------------------------------------------
+
+
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_line_of_a_page_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(tmp_path, monkeypatch, caplog):
+    """The message of the error quoted an address. The line keeps the page, which the other lines of the reader name too, and names the type of the error."""
+    fetch = _Fetch({PAGE: requests.HTTPError(f"500 Server Error for url: {MARK}")}, monkeypatch)
+    reader = _reader(tmp_path)
+    caplog.set_level(logging.WARNING, logger=reader.logger.name)
+
+    reader.read([_event(PAGE)])
+
+    assert fetch.urls == [PAGE] and reader.asked == 0  # asked once: the error of a page is not retried
+    assert reader.failed == [pages.canonical_url(PAGE)]
+    assert [record.getMessage() for record in caplog.records if record.name == reader.logger.name and record.levelno == logging.WARNING] == [f"Could not read the event page {pages.canonical_url(PAGE)}: HTTPError"]  # the page as the cache names it
+    assert MARK not in caplog.text

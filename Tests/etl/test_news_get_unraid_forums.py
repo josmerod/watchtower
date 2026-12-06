@@ -15,6 +15,7 @@ The tests never touch the network (``requests.get`` is faked) and never read or 
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ import tenacity
 from src.etl.news import news_get_unraid_forums as etl
 
 REFUSED = requests.ConnectionError("the Unraid feed: connection refused")
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Unraid Forum</title><link>https://example.test</link><description>Forum topics</description></channel></rss>
 """
@@ -105,6 +107,19 @@ def test_a_failed_request_of_the_last_feed_fails_the_run_and_keeps_the_previous_
     assert calls == [etl.NEWS_FEED_URL, etl.ALL_TOPICS_FEED_URL] * 4  # @with_retry: both feeds asked on each of the four attempts
     assert previous.read_bytes() == PREVIOUS
     assert [path.name for path in previous.parent.iterdir()] == ["unraid_forums_latest.json"]  # no timestamped copy of a failure
+
+
+def test_the_error_lines_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _previous(root)
+    _answer(monkeypatch, requests.ConnectionError(MARK), requests.ConnectionError(MARK))
+    caplog.set_level(logging.WARNING, logger="UnraidForumsETL")
+
+    with pytest.raises(requests.ConnectionError):
+        etl.main()
+
+    lines = [record.getMessage() for record in caplog.records if record.name == "UnraidForumsETL"]
+    assert lines == ["Could not fetch the Unraid announcements feed: ConnectionError", "Announcements feed empty or unreachable — falling back to the all-topics feed.", "Could not fetch the Unraid all-topics feed either: ConnectionError"] * 4 + ["Unraid forums ETL failed: ConnectionError"]  # the type of the error: its message quotes the address (T-397)
+    assert not any(MARK in line for line in lines)
 
 
 @pytest.mark.parametrize("announcements", UNREACHABLE_OR_EMPTY)

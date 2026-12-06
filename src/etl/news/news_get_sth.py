@@ -45,7 +45,8 @@ def fetch_servethehome() -> list[dict[str, Any]]:
         if feed.bozo:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch the ServeTheHome feed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Could not fetch the ServeTheHome feed: {type(exc).__name__}")
         raise
 
     for entry in feed.entries[:MAX_ITEMS]:
@@ -118,7 +119,8 @@ def main() -> None:
         save_servethehome_entries(entries)
         logger.info(f"ServeTheHome ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"ServeTheHome ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"ServeTheHome ETL failed: {type(exc).__name__}")
         raise
 
 

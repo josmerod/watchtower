@@ -83,7 +83,8 @@ def fetch_google_ai_blog(max_retries: int = 3, retry_delay: int = 5) -> list[dic
         if getattr(feed, "bozo", False):
             logger.warning(f"Feed parse error: {getattr(feed, 'bozo_exception', 'unknown')}")
     except GoogleAIBlogFeedUnavailable as e:  # the message is the host and the cause: never the address
-        logger.error(f"Failed to fetch Google AI Blog feed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Failed to fetch Google AI Blog feed: {type(e).__name__}")
         return []
 
     entries: list[dict[str, Any]] = []

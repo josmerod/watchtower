@@ -87,7 +87,8 @@ def fetch_unraid_forums() -> list[dict[str, Any]]:
     try:
         raw_entries = _fetch_feed(feed_url)
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch the Unraid announcements feed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Could not fetch the Unraid announcements feed: {type(exc).__name__}")
         raw_entries = []
 
     if not raw_entries:
@@ -96,7 +97,8 @@ def fetch_unraid_forums() -> list[dict[str, Any]]:
         try:
             raw_entries = _fetch_feed(feed_url)
         except requests.RequestException as exc:
-            logger.error(f"Could not fetch the Unraid all-topics feed either: {exc}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Could not fetch the Unraid all-topics feed either: {type(exc).__name__}")
             raise
 
     for entry in raw_entries[:MAX_ITEMS]:
@@ -145,7 +147,8 @@ def main() -> None:
         save_unraid_forums_entries(entries)
         logger.info(f"Unraid forums ETL complete: {len(entries)} threads.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Unraid forums ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Unraid forums ETL failed: {type(exc).__name__}")
         raise
 
 

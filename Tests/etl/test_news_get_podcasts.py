@@ -204,3 +204,26 @@ def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypat
 
     (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Podcasts ETL process: ")]
     assert logging.Formatter("%(message)s").format(line) == "Error in Podcasts ETL process: OSError"
+
+
+def test_the_lines_of_a_feed_that_cannot_be_read_name_the_feed_and_the_type_of_the_error_and_never_an_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """The lines of the attempts and of the giving up interpolated the error of the request, and named the feed by its address.
+    They name the feed and the type of the error: the message quotes an address."""
+    dead_url = etl.PODCAST_FEEDS[FIRST]
+
+    def get(url: str, headers: dict[str, str] | None = None, timeout: int | None = None) -> _Response:
+        if url == dead_url:
+            raise requests.ConnectionError(MARK)
+        (source, *_) = [source for source, feed in etl.PODCAST_FEEDS.items() if feed == url]
+        return _Response(_rss(_episode(source)))
+
+    monkeypatch.setattr(etl.requests, "get", get)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    episodes = etl.get_podcast_episodes()
+
+    assert len(episodes) == len(etl.PODCAST_FEEDS) - 1  # the other feeds are read as before
+    assert sleeps == [5, 5]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert lines == [f"Attempt {attempt}/3 failed for {FIRST}: ConnectionError" for attempt in (1, 2, 3)] + [f"Error fetching podcast feed {FIRST} after 3 attempts: ConnectionError"]
+    assert MARK not in "\n".join(record.getMessage() for record in caplog.records)

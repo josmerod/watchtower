@@ -142,7 +142,8 @@ def get_ycombinator_data(max_stories: int = 150) -> list[dict[str, Any]]:
                 time.sleep(0.05)
 
             except (requests.RequestException, KeyError, TypeError, ValueError, OverflowError, OSError) as e:
-                logger.warning(f"Error fetching story {story_id}: {e}")
+                # The type of the error alone: its message may quote an address (T-397).
+                logger.warning(f"Error fetching story {story_id}: {type(e).__name__}")
                 continue
 
     except Exception as e:  # broad by design: whole fetch wrapper incl. network
@@ -182,7 +183,8 @@ def process_ycombinator_articles(articles: list[dict[str, Any]]) -> list[dict[st
             }
             processed_articles.append(processed_article)
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"Error processing article: {e!s}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error processing article: {type(e).__name__}")
             continue
 
     logger.info(f"Successfully processed {len(processed_articles)} articles")

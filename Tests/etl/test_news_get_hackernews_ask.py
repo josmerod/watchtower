@@ -310,6 +310,22 @@ def test_the_stories_the_list_loses_are_counted_and_said_once_each_at_error_leve
     assert not any(STORY_HOST in line for line in errors)  # the class of the error, never the address it quotes
 
 
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_two_wrappers_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The wrapper of the fetch and the wrapper of the run logged the message of the error. They name its type: the message of a ``requests`` error
+    quotes the address of the API (T-397)."""
+    _previous(root)
+    _api(monkeypatch, {LIST_URL: requests.ConnectionError(MARK)})
+
+    with pytest.raises(requests.ConnectionError):
+        etl.main()
+
+    assert _error_lines(caplog) == ["Error fetching Ask HN posts: ConnectionError", "HackerNews Ask ETL failed: ConnectionError"]
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "HackerNewsAskETL")
+
+
 def test_a_post_that_cannot_be_processed_is_counted_and_said_at_error_level(caplog: pytest.LogCaptureFixture) -> None:
     """The second place a story is lost: the fetch gives a post and the processing fails on it. It is said at ERROR level and counted."""
     good = {"id": 7, "title": "Ask HN: How do you test a feed?", "created_at": "2026-01-01T00:00:00"}

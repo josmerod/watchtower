@@ -204,3 +204,20 @@ def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypat
 
     (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Ben's Bites ETL process: ")]
     assert logging.Formatter("%(message)s").format(line) == "Error in Ben's Bites ETL process: OSError"
+
+
+def test_the_lines_of_the_attempts_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """Each attempt that failed interpolated the error of the request. The line names its type: the message quotes the address of the feed."""
+
+    def down(url: str, **kwargs: Any) -> _Response:
+        raise requests.ConnectionError(MARK)
+
+    monkeypatch.setattr(bensbites.requests, "get", down)
+    caplog.set_level(logging.WARNING, logger=bensbites.logger.name)
+
+    assert bensbites.fetch_feed(max_retries=3, retry_delay=5) == []
+
+    assert no_waits == [5, 5]
+    lines = [record.getMessage() for record in caplog.records if record.name == bensbites.logger.name]
+    assert lines == ["Attempt 1/3 failed: ConnectionError", "Attempt 2/3 failed: ConnectionError", "Attempt 3/3 failed: ConnectionError", f"Error fetching {bensbites.RSS_URL} after 3 attempts"]
+    assert MARK not in "\n".join(lines)

@@ -22,6 +22,7 @@ import socket
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import feedparser
@@ -570,7 +571,7 @@ def test_a_json_file_that_cannot_be_written_fails_the_run_and_keeps_the_previous
     with pytest.raises(OSError, match="disk full"):
         etl.main()
 
-    assert "Error saving Kagi business articles to JSON: disk full" in caplog.text  # the line that names the file is kept
+    assert "Error saving Kagi business articles to JSON: OSError" in caplog.text  # the line that names the file is kept, with the type of the error alone (T-397)
     _assert_kept(folder)  # nothing was written: the run stopped at its first file
 
 
@@ -590,8 +591,8 @@ def test_a_csv_file_that_cannot_be_written_ends_the_run_after_the_json_was_saved
         etl.main()
 
     assert [record.getMessage() for record in caplog.records if "articles to CSV" in record.getMessage()] == [
-        "Error saving Kagi business articles to CSV: disk full"
-    ]  # the first category that cannot be saved ends the run
+        "Error saving Kagi business articles to CSV: OSError"
+    ]  # the first category that cannot be saved ends the run, with the type of the error alone (T-397)
     files = _files(folder)
     assert json.loads(files["kagi_business/kagi_business.json"])[0]["title"] == "One entry"  # the JSON of that category is saved
     assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # its CSV, and every file of the other categories, stay as they were
@@ -612,7 +613,7 @@ def test_a_json_write_that_fails_midway_keeps_the_previous_file_and_leaves_no_te
     with pytest.raises(OSError, match="disk full"):
         etl.main()
 
-    assert "Error saving Kagi business articles to JSON: disk full" in caplog.text
+    assert "Error saving Kagi business articles to JSON: OSError" in caplog.text  # the type of the error alone (T-397)
     _assert_kept(folder)  # the previous file as it was, and no temporary file left beside it
 
 
@@ -687,7 +688,7 @@ def test_a_csv_copy_that_cannot_be_written_because_pandas_is_missing_ends_the_ru
     with pytest.raises(ImportError):
         etl.main()
 
-    assert "Error saving Kagi business articles to CSV: import of pandas halted" in caplog.text
+    assert "Error saving Kagi business articles to CSV: ModuleNotFoundError" in caplog.text  # the type of the error alone (T-397): what the import raises
     files = _files(folder)
     assert files["kagi_business/kagi_business.json"] != PREVIOUS  # the JSON of that category is saved
     assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # and nothing else is written
@@ -724,3 +725,83 @@ def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypat
 
     (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Kagi RSS ETL process: ")]
     assert logging.Formatter("%(message)s").format(line) == "Error in Kagi RSS ETL process: OSError"
+
+
+def _error_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the module wrote at ERROR level, one string per record."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
+
+
+def test_the_line_of_a_json_file_that_cannot_be_written_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the error of the write. It names its type: the message quotes the path of the file (T-397)."""
+    _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]))
+    real_open = open
+
+    def refusing_open(file: Any, *args: Any, **kwargs: Any):
+        if str(file).endswith(".json.tmp"):  # the temporary file beside the JSON file
+            raise OSError(MARK)
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(etl, "open", refusing_open, raising=False)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError):
+        etl.main()
+
+    assert _error_lines(caplog) == ["Error saving Kagi business articles to JSON: OSError", "Error in Kagi RSS ETL process: OSError"]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
+
+
+def test_the_line_of_a_csv_file_that_cannot_be_written_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the error of the write. It names its type: the message quotes the path of the file (T-397)."""
+    import pandas as pd
+
+    def refusing_to_csv(self: Any, *args: Any, **kwargs: Any) -> None:
+        raise OSError(MARK)
+
+    _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]))
+    monkeypatch.setattr(pd.DataFrame, "to_csv", refusing_to_csv)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    with pytest.raises(OSError):
+        etl.main()
+
+    assert _error_lines(caplog) == ["Error saving Kagi business articles to CSV: OSError", "Error in Kagi RSS ETL process: OSError"]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
+
+
+class _Unreadable:
+    """An entry no reader can look at: every lookup raises, with the address in the message."""
+
+    def get(self, name: str, default: Any = None) -> Any:
+        raise TypeError(MARK)
+
+
+def test_the_line_of_an_entry_that_cannot_be_parsed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the error of the entry. It names its type: the message quotes what the feed carries (T-397)."""
+    monkeypatch.setattr(etl, "_fetch_feed", lambda *_: SimpleNamespace(bozo=False, entries=[_Unreadable()]))
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    articles = etl.get_kagi_rss_data()
+
+    assert {category: len(entries) for category, entries in articles.items()} == dict.fromkeys(FEEDS, 0)  # the entry is left out
+    assert _error_lines(caplog) == [f"Error parsing Kagi {category} RSS entry: TypeError" for category in FEEDS]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
+
+
+def test_the_line_of_an_article_that_cannot_be_processed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the error of the article. It names its type: the message quotes what the feed carries (T-397)."""
+
+    def unreadable(*_: object) -> str:
+        raise ValueError(MARK)
+
+    monkeypatch.setattr(etl, "html_to_text", unreadable)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    processed = etl.process_kagi_articles({"business": [{"title": "One entry"}]})
+
+    assert processed == {"business": []}  # the article is left out
+    assert _error_lines(caplog) == ["Error processing Kagi business article: ValueError"]
+    assert not any(MARK in record.getMessage() for record in caplog.records)

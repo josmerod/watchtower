@@ -25,6 +25,7 @@ from src.constants.etl import WATCHTOWER_USER_AGENT
 FOLDER = Path("data") / "news"
 LATEST = "wired_latest.json"
 PREVIOUS = b'[{"title": "the article of yesterday"}]\r\n'
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 
 
 def _dated(title: str, pubdate: str) -> str:
@@ -84,14 +85,16 @@ def _previous(root: Path) -> Path:
 
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
     previous = _previous(tmp_path)
-    calls = _serve(monkeypatch, requests.ConnectionError("Name or service not known"))
+    calls = _serve(monkeypatch, requests.ConnectionError(MARK))
     monkeypatch.setattr(etl.fetch_wired.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
 
     with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(requests.ConnectionError):
         etl.main()
 
     assert len(calls) == 4  # 1 request + 3 retries, from src/utils/retry.py
-    assert "Could not fetch the Wired feed: Name or service not known" in caplog.text  # the cause stays in the log
+    records = [record for record in caplog.records if record.name == etl.logger.name]  # the lines of the retry policy are src/utils/retry.py's
+    assert [record.getMessage() for record in records] == ["Could not fetch the Wired feed: ConnectionError"] * 4 + ["Wired ETL failed: ConnectionError"]  # the type of the error: its message quotes the address (T-397)
+    assert not any(MARK in record.getMessage() for record in records)
     assert previous.read_bytes() == PREVIOUS
     assert [path.name for path in previous.parent.iterdir()] == [LATEST]  # no dated copy of a failure
 
