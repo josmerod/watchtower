@@ -19,6 +19,7 @@ import requests
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
 
 from src.etl.base import SimpleETL
+from src.exceptions.base import error_text
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
@@ -73,7 +74,8 @@ class FourChanGeneralsETL(SimpleETL):
                 resp.raise_for_status()
                 pages = resp.json()
             except Exception as exc:  # Broad catch -> logged & continue
-                self.logger.error(f"Failed to fetch {url}: {exc}")
+                # The board is named, never the address of its catalog: an address may carry a credential (T-410)
+                self.logger.error(f"Failed to fetch /{board}/: {error_text(exc)}")
                 failed += 1
                 continue
 
@@ -156,5 +158,5 @@ if __name__ == "__main__":
         metrics = etl.run()
         etl.logger.info(f"ETL completed successfully. Processed {metrics.records_extracted} records.")
     except Exception as e:
-        etl.logger.error(f"ETL failed with error: {e}")
+        etl.logger.error(f"ETL failed with error: {error_text(e)}")
         raise
