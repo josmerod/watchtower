@@ -957,8 +957,89 @@ def create_metrics_table(metrics_data):
     )
 
 
+# What stays in the first view of the dump of ``metrics`` that a failed run of the base class leaves as the context of its error
+# (``run()`` of ``src/etl/base.py``: every field of ``ETLMetrics``, fourteen keys, 408 characters in one line on screen). The three
+# counts of records say where the run stopped: nothing read, in ``extract`` or before it; read and not transformed, in ``transform``;
+# transformed and not loaded, in ``load``. The other two say what came before. Neither the stage nor the attempt is in the dump:
+# ``_retry_operation`` writes them to the log alone. The stamps, the duration, the checkpoint, the deduplication, the warnings and
+# the errors of the run are left to «Todo el contexto» (T-421).
+METRICS_KEYS_SHOWN = frozenset({"records_extracted", "records_transformed", "records_loaded", "records_failed", "error_count"})
+
+WHOLE_CONTEXT = "Todo el contexto"  # the closed disclosure under which the whole context stays one click away
+
+
+def _context_value(value: Any) -> str:
+    """One value of a context for the line of its key: a text as it comes and whole, a missing one as «—», the rest as JSON."""
+    if value is None:
+        return "—"
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _context_lines(context: dict[str, Any], depth: int = 0) -> tuple[list[html.Li], bool]:
+    """The lines of a dictionary in the first view, one per key, and whether the view leaves something out.
+
+    A value that is a dictionary follows under its key, one level in. The dump of ``metrics`` of a failed run of the base class
+    is the one that is cut: ``METRICS_KEYS_SHOWN`` stay in the first view, in the order of the dump, and the rest is read under
+    «Todo el contexto». A ``metrics`` that holds none of those keys is no dump of a run, and is painted whole.
+    """
+    lines: list[html.Li] = []
+    left_out = False
+    for key, value in context.items():
+        label = html.B(str(key))
+        if not isinstance(value, dict) or not value:
+            lines.append(html.Li([label, f": {_context_value(value)}"], className="mb-1"))
+            continue
+        if depth == 0 and key == "metrics" and METRICS_KEYS_SHOWN & value.keys():
+            left_out = bool(value.keys() - METRICS_KEYS_SHOWN)
+            value = {field: item for field, item in value.items() if field in METRICS_KEYS_SHOWN}
+        inner, inner_left_out = _context_lines(value, depth + 1)
+        lines.append(html.Li([label, ":", html.Ul(inner, className="list-unstyled ms-3")], className="mb-1"))
+        left_out = left_out or inner_left_out
+    return lines, left_out
+
+
+def _whole_context(context: dict[str, Any]) -> html.Details:
+    """The whole context as the run summary holds it, closed until «Todo el contexto» is clicked.
+
+    The disclosure is the browser's own (``details``): no callback and no id, so nothing fires when it opens. The JSON wraps
+    instead of scrolling sideways, and a long one scrolls in place.
+    """
+    return html.Details(
+        [
+            html.Summary(WHOLE_CONTEXT, className="small text-muted"),
+            html.Pre(json.dumps(context, indent=2, ensure_ascii=False, default=str), className="small text-muted mt-2 mb-0", style={"whiteSpace": "pre-wrap", "overflowWrap": "anywhere", "maxHeight": "20rem"}),
+        ],
+        className="ms-3",
+    )
+
+
+def _error_context(error: dict[str, Any]) -> list[Any]:
+    """The time of an error and its context, as they go under its message.
+
+    They share a line while the context fits one: a text, or none («Sin contexto»). A dictionary is painted one key per line
+    under the line of the time (T-421), and when that first view leaves something out the whole context follows, closed under
+    «Todo el contexto». Nothing is dropped from the data, only from the first view.
+    """
+    line = f"Hora: {_format_datetime(error.get('timestamp'))} | Contexto:"
+    context = error.get("context")
+    if not context:
+        return [html.Small(f"{line} Sin contexto")]
+    if not isinstance(context, dict):
+        return [html.Small(f"{line} {context}")]
+    lines, left_out = _context_lines(context)
+    block: list[Any] = [html.Small(line), html.Ul(lines, className="list-unstyled small text-muted ms-3 mt-1 mb-0")]
+    if left_out:
+        block.append(_whole_context(context))
+    return block
+
+
 def create_error_details_section(source_name, error_details):
-    """Create the list of a source's last errors; the section around it holds the «Cerrar» button."""
+    """Create the list of a source's last errors; the section around it holds the «Cerrar» button.
+
+    Each error shows its message, then its time and its context (``_error_context``).
+    """
     if not error_details:
         return dbc.Alert(f"Sin detalles de errores de {source_name}", color="info")
 
@@ -969,7 +1050,7 @@ def create_error_details_section(source_name, error_details):
                 [
                     html.H6(f"Error {i + 1}:", className="alert-heading"),
                     html.P(error.get("message", "Error desconocido"), className="mb-2"),
-                    html.Small(f"Hora: {_format_datetime(error.get('timestamp'))} | Contexto: {error.get('context', 'Sin contexto')}"),
+                    *_error_context(error),
                 ],
                 color="danger",
                 className="mb-2",
