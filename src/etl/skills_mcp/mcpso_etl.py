@@ -37,6 +37,7 @@ from bs4 import BeautifulSoup, Tag
 
 from src.etl.skills_mcp.common import Ranking, fail_if_nothing_read, first_seen_key, int_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
+from src.exceptions.base import error_text
 from src.models.skills_mcp import McpSoServerModel
 from src.utils.logging import get_logger
 
@@ -238,7 +239,7 @@ def main() -> None:
     try:
         run()
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"mcp.so ETL failed: {exc}")
+        logger.error(f"mcp.so ETL failed: {error_text(exc)}")  # the class and the status, never the message of a request error: it repeats the address (T-410); a local error keeps its message
         raise
 
 

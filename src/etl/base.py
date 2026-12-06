@@ -525,7 +525,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     self.current_checkpoint.processed_count += len(batch)
                     self._save_checkpoint(self.current_checkpoint)
             except Exception as e:
-                self.logger.error(f"Batch processing failed: {e}")
+                # The type of the error: the function of a batch may ask a source, and the message repeats its address (T-410)
+                self.logger.error(f"Batch processing failed: {error_text(e)}")
                 self.metrics.error_count += 1
                 if self.should_stop_on_error(e):
                     raise
@@ -710,7 +711,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                             # the unbounded OutputType TypeVar cannot express that bound, hence the casts.
                             enriched = cast("list[OutputType]", enricher.enrich_batch(cast("list[BaseModel]", deduplicated)))
                         except Exception as e:
-                            self.logger.warning(f"AI Enrichment failed: {e}")
+                            # The type of the error: enrichment asks a model, and the message of its request repeats the address (T-410)
+                            self.logger.warning(f"AI Enrichment failed: {error_text(e)}")
                             enriched = deduplicated  # Fallback to unenriched
 
                     self._retry_operation("load", lambda: self.load(enriched))

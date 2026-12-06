@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup, Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.course import PluralsightCourseModel
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
@@ -68,13 +69,14 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                         await asyncio.sleep(random.uniform(2, 4))
 
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                        self.logger.error(f"Error extracting page {page_num}: {e}")
+                        # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                        self.logger.error(f"Error extracting page {page_num}: {error_text(e)}")
                         continue
 
                 await browser.close()
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.error(f"Error in async extraction: {e}")
+            self.logger.error(f"Error in async extraction: {error_text(e)}")
 
         self.logger.info(f"Extracted {len(courses)} courses total")
         return courses
@@ -186,7 +188,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
             return courses
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.error(f"Error extracting page {page_num}: {e}")
+            self.logger.error(f"Error extracting page {page_num}: {error_text(e)}")
             return []
 
     def _extract_course_from_element(self, element) -> dict | None:

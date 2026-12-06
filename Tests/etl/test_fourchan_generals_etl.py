@@ -7,14 +7,16 @@ No test touches the network: ``requests.get`` is faked. None reads or writes the
 
 import json
 import logging
+import runpy
 from typing import Any, Union
 
 import pytest
 import requests
 
-from src.etl.base import ETLError
+from src.etl.base import BaseETL, ETLError
 from src.etl.fourchan import fourchan_generals_etl
 from src.etl.fourchan.fourchan_generals_etl import FourChanGeneralsETL
+from Tests.etl import etl_log_types_support as s
 
 BOARDS = ["alpha", "beta"]  # two listings, so one can fail while the other answers
 LATEST = "latest.json"
@@ -154,7 +156,57 @@ def test_a_failed_catalog_is_skipped_and_the_other_board_is_loaded(monkeypatch: 
 
     assert metrics.is_successful is True
     assert len(asked) == 2  # the run succeeded on its first attempt
-    assert caplog.text.count(f"Failed to fetch {_url('alpha')}: Name or service not known") == 1
+    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == ["Failed to fetch /alpha/: ConnectionError"]
     (thread,) = json.loads((etl.output_dir / LATEST).read_text(encoding="utf-8"))
     assert thread["board"] == "beta" and thread["thread_id"] == 111
     assert _summary(etl)["status"] == "ok"
+
+
+def test_a_failed_catalog_is_logged_by_its_board_and_the_type_of_its_error_never_by_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """The line of a catalog that could not be read names the board and what ``error_text`` says of the error: neither the address that was asked for, nor the key in it, nor the message that repeats them (T-410). The run goes on with the board that answered, as before."""
+    etl = _etl()
+    address = "https://example.invalid/{board}/catalog.json?key=NOT-A-REAL-KEY"  # made up, and so is its key
+    etl.CATALOG_URL = address
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+    _serve(monkeypatch, {address.format(board="alpha"): s.http_error(address.format(board="alpha"), status=503), address.format(board="beta"): _Response(_catalog(GENERAL))})
+
+    metrics = etl.run()
+
+    assert metrics.is_successful is True
+    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == ["Failed to fetch /alpha/: HTTPError 503"]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
+    (thread,) = json.loads((etl.output_dir / LATEST).read_text(encoding="utf-8"))
+    assert thread["board"] == "beta" and thread["thread_id"] == 111
+
+
+def test_the_wrapper_of_the_script_says_what_error_text_says_and_raises_as_before(monkeypatch: pytest.MonkeyPatch, tmp_path, caplog: pytest.LogCaptureFixture):
+    """The ``__main__`` block, run as the orchestrator runs it, says of a failed run what ``error_text`` says of the error the class raises, and raises it as before. Every catalog refuses with an error whose message repeats an address and its key: neither is in the log nor in the run summary (T-410)."""
+    address = "https://example.invalid/{board}/catalog.json?key=NOT-A-REAL-KEY"  # made up, and so is its key
+    init = BaseETL.__init__
+
+    def without_a_pause(self: BaseETL, *args: Any, **kwargs: Any) -> None:
+        init(self, *args, **kwargs)
+        self.retry_delay = 0  # as in _etl(): the class waits 5, 10 and 20 s between its attempts in production
+
+    monkeypatch.setattr(BaseETL, "__init__", without_a_pause)
+    _serve(monkeypatch, {_url(board): s.http_error(address.format(board=board), status=503) for board in fourchan_generals_etl.DEFAULT_BOARDS})
+    logger = "ETL.4chan_generals"
+    caplog.set_level(logging.ERROR, logger=logger)
+
+    with pytest.raises(ETLError, match=f"none of the {len(fourchan_generals_etl.DEFAULT_BOARDS)} catalogs asked could be read"):
+        runpy.run_path(fourchan_generals_etl.__file__, run_name="__main__")
+
+    said = [record.getMessage() for record in caplog.records if record.name == logger]
+    boards = len(fourchan_generals_etl.DEFAULT_BOARDS)
+    assert [line for line in said if line.startswith("ETL failed with error")] == [
+        f"ETL failed with error: ETLError: ETL process '4chan_generals' failed: RuntimeError: 4chan Generals ETL read nothing: none of the {boards} catalogs asked could be read; nothing was saved and the previous file is kept"
+    ]
+    refused = [line for line in said if line.startswith("Failed to fetch")]
+    assert len(refused) == boards * 4  # every catalog, at each of the 4 attempts of extract
+    assert set(refused) == {f"Failed to fetch /{board}/: HTTPError 503" for board in fourchan_generals_etl.DEFAULT_BOARDS}
+    assert not any(record.exc_info for record in caplog.records)  # no traceback in the log: the raise brings it
+    summary = json.loads((tmp_path / "data" / "4chan_generals" / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert (summary["status"], summary["success"]) == ("failed", False)
+    for text in (caplog.text, json.dumps(summary)):
+        assert "example.invalid" not in text and "NOT-A-REAL-KEY" not in text and "Server Error" not in text
+        assert not any(_url(board) in text for board in fourchan_generals_etl.DEFAULT_BOARDS)

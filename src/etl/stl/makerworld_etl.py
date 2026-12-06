@@ -57,6 +57,7 @@ from playwright.sync_api import Page, sync_playwright
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.stl import common
+from src.exceptions.base import error_text
 from src.models.stl import StlList
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -240,7 +241,9 @@ def fetch_summaries(listings: dict[str, list[dict[str, Any]] | None], pacer: _Pa
         try:
             summaries[model_id] = fetch_design_summary(model_id)
         except (DetailRefused, requests.RequestException) as exc:
-            logger.warning(f"MakerWorld did not answer the detail of design {model_id} ({exc}); the rest of the pass is skipped and {len(summaries) - asked - 1} models are stored without a summary")
+            # The design by its id and the class of the error: the message of a failed request repeats the address of the detail (T-410)
+            not_asked = len(summaries) - asked - 1
+            logger.warning(f"MakerWorld did not answer the detail of design {model_id} ({error_text(exc)}); the rest of the pass is skipped and {not_asked} models are stored without a summary")
             break
     return summaries
 
@@ -258,7 +261,8 @@ def read_listing_page(page: Page, ordering: str) -> list[dict[str, Any]] | None:
             return None
         document = page.evaluate(NEXT_DATA_SCRIPT)
     except PlaywrightError as exc:
-        logger.warning(f"Could not read the MakerWorld {ordering} listing ({exc}); not retrying this run")
+        # The class of the browser's error: its message names the page it was navigating to (T-410)
+        logger.warning(f"Could not read the MakerWorld {ordering} listing ({error_text(exc)}); not retrying this run")
         return None
     try:
         payload = json.loads(document) if isinstance(document, str) else None
@@ -351,7 +355,7 @@ def main() -> None:
     try:
         run()
     except Exception as exc:  # broad by design: whole-pipeline wrapper (browser + network fetch + parse + save)
-        logger.error(f"MakerWorld ETL failed: {exc}")
+        logger.error(f"MakerWorld ETL failed: {error_text(exc)}")  # the class and the status, never the message of a request error: it repeats the address (T-410); a local error keeps its message
         raise
 
 

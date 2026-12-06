@@ -20,6 +20,7 @@ import requests
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.github import trendshift_etl as etl
 from src.models.github import TrendshiftRepoModel
+from Tests.etl import etl_log_types_support as s
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 PERIODS = ("daily", "weekly", "monthly", "yearly")
@@ -618,7 +619,23 @@ class TestFetchTrendshiftPeriod:
             entries = etl.fetch_trendshift_period("daily")
 
         assert entries == []
-        assert "carries no repository list: the page changed or is blocked" in caplog.text
+        assert s.loud(caplog, etl.logger.name) == [
+            ("WARNING", "The trendshift.io daily ranking carries no repository list: the page changed or is blocked", False)
+        ]  # the ranking by its name, never by its address (T-410)
+
+    def test_a_failed_request_is_logged_by_its_ranking_and_the_type_of_its_error_never_by_its_address(self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """The warning of a ranking whose request failed names the ranking and what ``error_text`` says of the error: neither the address that was asked for, nor the key in it, nor the message that repeats both (T-410). The ranking is left to the caller, as before."""
+        address = "https://example.invalid/weekly?key=NOT-A-REAL-KEY"  # made up, and so is its key
+        monkeypatch.setattr(etl, "TRENDSHIFT_BASE_URL", "https://example.invalid")
+        monkeypatch.setattr(etl, "TRENDSHIFT_PERIOD_PATHS", {**etl.TRENDSHIFT_PERIOD_PATHS, "weekly": "/weekly?key=NOT-A-REAL-KEY"})
+        calls = _serve(monkeypatch, s.http_error(address, status=503))
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            assert etl.fetch_trendshift_period("weekly") is None
+
+        assert [call["url"] for call in calls] == [address] * 4  # asked for where the ranking is; how many times is the shared retry's policy
+        assert s.loud(caplog, etl.logger.name) == [("WARNING", "Could not fetch the trendshift.io weekly ranking: HTTPError 503", False)]
+        assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
 
 
 class TestRun:
@@ -854,7 +871,25 @@ class TestMain:
         with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(RuntimeError, match="disk full"):
             etl.main()
 
-        assert "Trendshift ETL failed: disk full" in caplog.text
+        assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == [
+            "Trendshift ETL failed: RuntimeError: disk full"
+        ]  # a local error keeps its message, after its class: what error_text says (T-410)
+
+    def test_a_request_error_is_logged_by_its_type_and_its_status_never_by_its_address_and_is_raised_as_before(self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """The wrapper, over an error whose message repeats an address and its key: it says what ``error_text`` says and raises it as before; neither the address nor the key is in the log (T-410)."""
+        address = "https://example.invalid/weekly?key=NOT-A-REAL-KEY"  # made up, and so is its key
+
+        def failing(*args: Any, **kwargs: Any):
+            raise s.http_error(address, status=503)
+
+        monkeypatch.setattr(etl, "run", failing)
+
+        with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(requests.HTTPError):
+            etl.main()
+
+        assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == ["Trendshift ETL failed: HTTPError 503"]
+        assert not any(record.exc_info for record in caplog.records)  # no traceback in the log: the raise brings it
+        assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
 
 
 class TestWiring:

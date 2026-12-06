@@ -6,9 +6,11 @@ No test touches the network. The parsers read trimmed excerpts of the real listi
 """
 
 import json
+import logging
 import os
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -24,6 +26,7 @@ from src.etl.cinema.cinema_sessions_etl import OUTPUT_FILE, SOURCES, STATUS_FILE
 from src.etl.cinema.common import Listing, ListingResult, PageFetcher, SourceUnavailable
 from src.models.cinema import CinemaSession, session_id, session_key
 from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness
+from Tests.etl import etl_log_types_support as s
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REFERENCE_DAY = date(2026, 11, 28)  # a Saturday: the day the fixture pages were saved
@@ -82,14 +85,14 @@ class FakeFetcher:
         self.urls_requested: list[str] = []
 
     def get(self, url: str) -> bytes:
-        """Answer one page: the one asked for, the default, an error, or a refusal."""
+        """Answer one page: the one asked for, the default, an error, or a refusal. The errors say what happened and never the address, as ``PageFetcher`` builds them (T-410)."""
         self.urls_requested.append(url)
         if self.failing(url):
-            raise SourceUnavailable(f"{url}: HTTP 403, the site refuses automated reads")
+            raise SourceUnavailable("HTTP 403, the site refuses automated reads")
         if url in self.pages:
             return self.pages[url]
         if self.default is None:
-            raise SourceUnavailable(f"{url}: not a cinema cartelera page")
+            raise SourceUnavailable("not a cinema cartelera page")
         return self.default
 
 
@@ -320,21 +323,24 @@ class TestPageFetcher:
     def test_a_refusal_is_reported_once_and_never_retried(self, monkeypatch, status):
         calls = []
         monkeypatch.setattr(common.requests, "get", lambda url, **kwargs: calls.append(url) or stub_response(status, b"blocked"))
-        with pytest.raises(SourceUnavailable, match=f"HTTP {status}, the site refuses automated reads"):
+        with pytest.raises(SourceUnavailable) as failed:
             PageFetcher().get("https://example.test/closed")
+        assert str(failed.value) == f"HTTP {status}, the site refuses automated reads"  # what happened: the error never says the address of the page (T-410)
         assert len(calls) == 1
 
     def test_any_other_error_status_and_a_transport_error_are_reported(self, monkeypatch):
         monkeypatch.setattr(common.requests, "get", lambda url, **kwargs: stub_response(404, b"gone"))
-        with pytest.raises(SourceUnavailable, match=r"https://example\.test/gone: HTTP 404$"):
+        with pytest.raises(SourceUnavailable) as gone:
             PageFetcher().get("https://example.test/gone")
+        assert str(gone.value) == "HTTP 404"  # the status alone (T-410)
 
         def timeout(url, **kwargs):
             raise requests.Timeout("timed out")
 
         monkeypatch.setattr(common.requests, "get", timeout)
-        with pytest.raises(SourceUnavailable, match="Timeout: timed out"):
+        with pytest.raises(SourceUnavailable) as slow:
             PageFetcher().get("https://example.test/slow")
+        assert str(slow.value) == "no answer (Timeout)"  # the class of the error alone: the message of a transport error repeats the address (T-410)
 
 
 def test_a_listing_that_cannot_be_read_is_reported_and_the_others_are_read():
@@ -349,7 +355,7 @@ def test_a_listing_that_cannot_be_read_is_reported_and_the_others_are_read():
     assert [result.ok for result in results] == [True, True, False]
     assert results[0].sessions[0]["cinema"] == "One" and results[1].sessions[0]["cinema"] == "Two"
     assert isinstance(results[2], ListingResult) and results[2].sessions == []
-    assert results[2].error == "not a cinema cartelera page"
+    assert results[2].error == "SourceUnavailable: not a cinema cartelera page"  # the class of the error and its reason: what error_text says (T-410)
 
 
 def test_a_parser_that_blows_up_on_one_page_does_not_stop_the_next():
@@ -362,6 +368,186 @@ def test_a_parser_that_blows_up_on_one_page_does_not_stop_the_next():
     results = common.read_listings(FakeFetcher({listing.url: b"" for listing in listings}), listings, parse, date(2026, 11, 28))
     assert results[0].error == "parse error (AttributeError)"
     assert results[1].ok
+
+
+# --- what is said of a page that could not be read ----------------------------------------------------
+
+
+KEYED_PAGE = "https://example.invalid/page?key=NOT-A-REAL-KEY"  # made up, and so is its key
+
+
+def no_answer(url: str) -> bytes:
+    """A transport error as ``requests`` builds it: its message repeats the address it asked for, the key in it included."""
+    raise s.http_error(url, kind=requests.ConnectionError)
+
+
+# What the site gives in each case: no answer, a refusal, another error status, or a page that is not the one expected.
+ANSWERS = {"transport": no_answer, "refusal": lambda url: stub_response(403, b"blocked"), "status": lambda url: stub_response(404, b"gone"), "not the page": lambda url: stub_response(200, BLOCKED_PAGE)}
+# What ``PageFetcher`` makes of the first three: the reason it gives, without the address.
+REASONS = {"transport": "no answer (ConnectionError)", "refusal": "HTTP 403, the site refuses automated reads", "status": "HTTP 404"}
+# The four cases as one list, for the tests that read them all: the error of a request, then a page that is not the listing.
+CASES = [*REASONS.items(), ("not the page", "not a cartelera page")]
+
+
+def _answer_with(monkeypatch, answer: Callable[[str], object]) -> list[str]:
+    """Make the real ``PageFetcher`` get every page from ``answer``; returns what was asked for, in order."""
+    asked: list[str] = []
+
+    def get(url: str, **kwargs) -> object:
+        asked.append(url)
+        return answer(url)
+
+    monkeypatch.setattr(common.requests, "get", get)
+    return asked
+
+
+def assert_no_address(*texts: str) -> None:
+    """Fail when the address of the page under test, or its key, is in any of ``texts``."""
+    assert not [text for text in texts if "example.invalid" in text or "NOT-A-REAL-KEY" in text], texts
+
+
+class LeakyFetcher:
+    """A fetcher that lets a request error through as ``requests`` raised it. ``PageFetcher`` wraps every one of them; this one drives the handler that comes after it."""
+
+    def get(self, url: str) -> bytes:
+        """Raise a request error whose message repeats ``url``, as a request's does."""
+        raise s.http_error(url, status=503)
+
+
+class TestWhatIsSaidOfAPageThatCouldNotBeRead:
+    """A page that could not be read is recorded and logged by what happened: the class of the error and its reason, as ``error_text`` says them. Never by the address that was asked for, whose message a failed request repeats and which can carry a key (T-410)."""
+
+    KEYED = Listing(url=KEYED_PAGE, key="page", name="Cine Prueba")  # a listing whose page's address carries a key: made up, and so is the key
+
+    @pytest.mark.parametrize(("case", "reason"), list(REASONS.items()))
+    def test_no_answer_a_refusal_and_an_error_status_are_recorded_by_what_happened(self, monkeypatch, caplog, case, reason):
+        asked = _answer_with(monkeypatch, ANSWERS[case])
+
+        with pytest.raises(SourceUnavailable) as failed:
+            PageFetcher().get(KEYED_PAGE)
+        assert str(failed.value) == reason and failed.value.__cause__ is None  # the error itself says what happened, and nothing of the address
+        with caplog.at_level(logging.INFO):
+            (result,) = common.read_listings(PageFetcher(), [self.KEYED], exhicine.parse, REFERENCE_DAY)
+
+        assert asked == [KEYED_PAGE] * 2 and result.sessions == []
+        assert result.error == f"SourceUnavailable: {reason}"
+        assert s.loud(caplog) == []  # nothing loud is said of a page that could not be read
+        assert_no_address(result.error)
+
+    @pytest.mark.parametrize(
+        ("parser", "reason"),
+        [(exhicine.parse, "not a cartelera page"), (babel.parse, "not the Babel cartelera"), (filmoteca.parse, "not the programme page"), (filmaffinity.parse, "not a cinema cartelera page")],
+        ids=["exhicine", "babel", "filmoteca", "filmaffinity"],
+    )
+    def test_a_page_that_is_not_the_listing_is_recorded_by_what_it_is_not(self, monkeypatch, caplog, parser, reason):
+        _answer_with(monkeypatch, ANSWERS["not the page"])
+
+        with pytest.raises(SourceUnavailable) as failed:
+            parser(BLOCKED_PAGE, self.KEYED, REFERENCE_DAY)
+        assert str(failed.value) == reason  # what the page is not, never its address
+        with caplog.at_level(logging.INFO):
+            (result,) = common.read_listings(PageFetcher(), [self.KEYED], parser, REFERENCE_DAY)
+
+        assert (result.error, result.sessions) == (f"SourceUnavailable: {reason}", [])
+        assert s.loud(caplog) == []
+        assert_no_address(result.error)
+
+    @pytest.mark.parametrize(("case", "reason"), [*REASONS.items(), ("not the page", "not the index of the cinemas")])
+    def test_the_index_of_the_cinemas_is_recorded_and_logged_by_what_happened(self, monkeypatch, caplog, case, reason):
+        monkeypatch.setattr(filmaffinity, "INDEX", replace(filmaffinity.INDEX, url=KEYED_PAGE))
+        asked = _answer_with(monkeypatch, lambda url: ANSWERS[case](url) if url == KEYED_PAGE else stub_response(200, EMPTY_FILMAFFINITY_PAGE))
+
+        with caplog.at_level(logging.INFO):
+            results = filmaffinity.fetch(PageFetcher(delay_seconds=0), REFERENCE_DAY)
+
+        index, *cinemas = results
+        assert asked[0] == KEYED_PAGE and len(cinemas) == 11  # the index first, then the city as the snapshot lists it
+        assert (index.ok, index.error, index.sessions) == (False, f"SourceUnavailable: {reason}", [])
+        # The one loud line said of it carries the record's text, and neither the address nor the key.
+        assert s.loud(caplog) == [("WARNING", f"filmaffinity: the index of the cinemas could not be read (SourceUnavailable: {reason}); the cinemas of Valencia are the ones it listed on 2026-11-30", False)]
+        assert_no_address(*[item.message for item in s.loud(caplog)], json.dumps([(result.listing.key, result.error) for result in results]))
+
+    @pytest.mark.parametrize(("case", "reason"), [*REASONS.items(), ("not the page", "not the list of the films on release")])
+    def test_the_list_of_the_films_on_release_is_recorded_by_what_happened(self, monkeypatch, caplog, case, reason):
+        monkeypatch.setattr(filmaffinity, "RELEASES", replace(filmaffinity.RELEASES, url=KEYED_PAGE))
+        asked = _answer_with(monkeypatch, ANSWERS[case])
+
+        with caplog.at_level(logging.INFO):
+            releases, result = filmaffinity.read_releases(PageFetcher(), REFERENCE_DAY)
+
+        assert asked == [KEYED_PAGE] and releases == filmaffinity.Releases()
+        assert result.error == f"SourceUnavailable: {reason}"
+        assert s.loud(caplog) == []
+        assert_no_address(result.error)
+
+    def test_a_request_error_that_reaches_the_handler_of_a_parse_error_is_logged_by_its_class_and_its_status(self, monkeypatch, caplog):
+        """``PageFetcher`` wraps every request error, so none reaches these handlers today. Should one, the line that says so names its class and its status, never the message that repeats the address (T-410)."""
+        monkeypatch.setattr(filmaffinity, "CITY_LISTINGS", (YELMO,))
+        monkeypatch.setattr(filmaffinity, "RING_LISTINGS", ())
+
+        with caplog.at_level(logging.WARNING):
+            (listing,) = common.read_listings(LeakyFetcher(), [self.KEYED], exhicine.parse, REFERENCE_DAY)
+            _, page = filmaffinity.read_releases(LeakyFetcher(), REFERENCE_DAY)
+            index, *cinemas = filmaffinity.fetch(LeakyFetcher(), REFERENCE_DAY)
+
+        assert [result.error for result in (listing, page, index, cinemas[0])] == ["parse error (HTTPError)"] * 4
+        assert s.loud(caplog) == [
+            ("WARNING", "cinema: Cine Prueba could not be parsed: HTTPError 503", False),
+            ("WARNING", "filmaffinity: the list of the films on release could not be parsed: HTTPError 503", False),
+            ("WARNING", "filmaffinity: the index of the cinemas could not be parsed: HTTPError 503", False),
+            ("WARNING", "filmaffinity: the index of the cinemas could not be read (parse error (HTTPError)); the cinemas of Valencia are the ones it listed on 2026-11-30", False),
+            ("WARNING", "cinema: Yelmo Cines Mercado de Campanar could not be parsed: HTTPError 503", False),
+        ]
+        assert_no_address(*[item.message for item in s.loud(caplog)])
+
+    def test_a_parse_error_is_logged_as_before_by_its_class_and_its_message(self, monkeypatch, caplog):
+        """A markup change is a local error: the line says its class and its message, as it always did. T-410 changes what is said of a request error alone."""
+
+        def blow_up(*args, **kwargs):
+            raise AttributeError("markup changed")
+
+        monkeypatch.setattr(filmaffinity, "parse_releases", blow_up)
+        monkeypatch.setattr(filmaffinity, "parse_index", blow_up)
+        monkeypatch.setattr(filmaffinity, "CITY_LISTINGS", (YELMO,))
+        monkeypatch.setattr(filmaffinity, "RING_LISTINGS", ())
+        fetcher = FakeFetcher(default=b"<html></html>")
+
+        with caplog.at_level(logging.WARNING):
+            (listing,) = common.read_listings(fetcher, [self.KEYED], blow_up, REFERENCE_DAY)
+            _, page = filmaffinity.read_releases(fetcher, REFERENCE_DAY)
+            filmaffinity.fetch(fetcher, REFERENCE_DAY)
+
+        assert (listing.error, page.error) == ("parse error (AttributeError)", "parse error (AttributeError)")
+        assert s.loud(caplog) == [
+            ("WARNING", "cinema: Cine Prueba could not be parsed: AttributeError: markup changed", False),
+            ("WARNING", "filmaffinity: the list of the films on release could not be parsed: AttributeError: markup changed", False),
+            ("WARNING", "filmaffinity: the index of the cinemas could not be parsed: AttributeError: markup changed", False),
+            ("WARNING", "filmaffinity: the index of the cinemas could not be read (parse error (AttributeError)); the cinemas of Valencia are the ones it listed on 2026-11-30", False),
+        ]
+
+    @pytest.mark.parametrize(("case", "reason"), CASES)
+    def test_through_a_run_the_record_says_what_happened_and_the_tab_names_the_cinema(self, monkeypatch, caplog, case, reason):
+        """A whole run with one cinema whose page's address carries a key and whose page could not be read: the status file records what happened, every other page is read as before, nothing loud carries the address or the key, and the tab names the cinema (T-410)."""
+        monkeypatch.setattr(exhicine, "LISTINGS", (replace(exhicine.LISTINGS[0], url=KEYED_PAGE),))
+        monkeypatch.setattr(cinema_sessions_etl, "PageFetcher", lambda: PageFetcher(delay_seconds=0))
+        monkeypatch.setattr(cinema_sessions_etl, "today", lambda: REFERENCE_DAY)
+        _answer_with(monkeypatch, lambda url: ANSWERS[case](url) if url == KEYED_PAGE else stub_response(200, PAGES.get(url, EMPTY_FILMAFFINITY_PAGE)))
+        etl = CinemaSessionsETL()
+
+        with caplog.at_level(logging.INFO):
+            metrics = etl.run()
+
+        status = json.loads(etl.status_file.read_text(encoding="utf-8"))
+        (entry,) = [entry for entry in status["listings"] if entry["url"] == KEYED_PAGE]
+        assert (entry["cinema"], entry["sessions"], entry["error"]) == ("Cine Tívoli", 0, f"SourceUnavailable: {reason}")  # the string the record carries, which is all the tab is given about the failure
+        assert len(status["listings"]) == 16 and metrics.records_loaded == 91 - 5  # every other page is read as before
+        assert s.loud(caplog) == []
+        assert_no_address(entry["error"], *[item.message for item in s.loud(caplog)])
+
+        from src.web.dashboard.components.cinema_tab import unread_note
+
+        note = unread_note(status)
+        assert note is not None and note.children[1] == "Cine Tívoli"  # the tab names the cinema: neither the address of its page nor the record's text
 
 
 # --- EXHICINE: Cine Tívoli ---------------------------------------------------------------------------
@@ -395,8 +581,9 @@ class TestExhicine:
         assert exhicine.parse(fixture("cinema_exhicine_nothing_on.html"), listing, REFERENCE_DAY) == []
 
     def test_a_page_that_is_not_a_cartelera_is_refused(self):
-        with pytest.raises(SourceUnavailable, match="not a cartelera page"):
+        with pytest.raises(SourceUnavailable) as failed:
             exhicine.parse(BLOCKED_PAGE, exhicine.LISTINGS[0], REFERENCE_DAY)
+        assert str(failed.value) == "not a cartelera page"  # what the page is not, never its address (T-410)
 
     def test_a_form_without_a_date_is_dated_from_its_day_label(self):
         # No "m_date" in the form, no cinema in the heading, no address block: the label and the listing stand in.
@@ -448,8 +635,9 @@ class TestBabel:
         assert monday == [("16:00", "El director"), ("16:00", "Oro sin ley"), ("18:10", "El director"), ("18:15", "Rose"), ("22:30", "Oro sin ley"), ("22:40", "El director")]
 
     def test_a_page_that_is_not_the_cartelera_is_refused(self):
-        with pytest.raises(SourceUnavailable, match="not the Babel cartelera"):
+        with pytest.raises(SourceUnavailable) as failed:
             babel.parse(BLOCKED_PAGE, babel.LISTINGS[0], REFERENCE_DAY)
+        assert str(failed.value) == "not the Babel cartelera"  # what the page is not, never its address (T-410)
 
 
 # --- Filmoteca ---------------------------------------------------------------------------------------
@@ -493,8 +681,9 @@ class TestFilmoteca:
         assert [(s["date"], s["time"], s["version"], s["format"], s["director"], s["ticket_url"]) for s in sessions] == [("2026-12-09", "20:00", "VOSE", "35 mm", "Alguien", "https://taquilla.ivc.gva.es/va/entradas/una-peli/")]
 
     def test_a_page_that_is_not_the_programme_is_refused(self):
-        with pytest.raises(SourceUnavailable, match="not the programme page"):
+        with pytest.raises(SourceUnavailable) as failed:
             filmoteca.parse(BLOCKED_PAGE, filmoteca.LISTINGS[0], REFERENCE_DAY)
+        assert str(failed.value) == "not the programme page"  # what the page is not, never its address (T-410)
 
 
 # --- FilmAffinity ------------------------------------------------------------------------------------
@@ -544,8 +733,9 @@ class TestFilmAffinity:
         assert filmaffinity.parse(EMPTY_FILMAFFINITY_PAGE, ABC_EL_SALER, REFERENCE_DAY) == []
 
     def test_a_page_without_the_cinema_heading_is_refused(self):
-        with pytest.raises(SourceUnavailable, match="not a cinema cartelera page"):
+        with pytest.raises(SourceUnavailable) as failed:
             filmaffinity.parse(BLOCKED_PAGE, KINEPOLIS, REFERENCE_DAY)
+        assert str(failed.value) == "not a cinema cartelera page"  # what the page is not, never its address (T-410)
 
 
 class TestFilmAffinityIndex:
@@ -563,11 +753,13 @@ class TestFilmAffinityIndex:
         assert [listing.key for listing in filmaffinity.parse_index(fixture(INDEX_PAGE), "Paterna")] == ["295"]
 
     def test_a_page_that_is_not_the_index_is_refused(self):
-        with pytest.raises(SourceUnavailable, match="not the index of the cinemas"):
+        with pytest.raises(SourceUnavailable) as failed:
             filmaffinity.parse_index(BLOCKED_PAGE)
+        assert str(failed.value) == "not the index of the cinemas"  # what the page is not, never its address (T-410)
         without_the_city = fixture(INDEX_PAGE).replace(b'<div class="card-header">Valencia</div>', b'<div class="card-header">Sagunto</div>')
-        with pytest.raises(SourceUnavailable, match="no cinema listed for Valencia"):
+        with pytest.raises(SourceUnavailable) as failed:
             filmaffinity.parse_index(without_the_city)  # an index that lost the city is not believed
+        assert str(failed.value) == "no cinema listed for Valencia"
 
     def test_the_snapshot_is_the_index_as_it_stood_on_2026_11_30(self):
         read = lambda listing: (listing.key, listing.name, listing.url, listing.address)  # noqa: E731
@@ -598,11 +790,11 @@ class TestFilmAffinityIndex:
 
         results = filmaffinity.fetch(fetcher, REFERENCE_DAY)
 
-        assert (results[0].ok, results[0].error) == (False, "not the index of the cinemas")
+        assert (results[0].ok, results[0].error) == (False, "SourceUnavailable: not the index of the cinemas")  # the class of the error and its reason: what error_text says (T-410)
         assert fetcher.urls_requested == FILMAFFINITY_URLS  # the same pages as with the index: it listed this city on 2026-11-30
-        assert "the index of the cinemas could not be read (not the index of the cinemas)" in caplog.text
+        assert "the index of the cinemas could not be read (SourceUnavailable: not the index of the cinemas)" in caplog.text
         refused = filmaffinity.fetch(FakeFetcher(failing=lambda url: url == filmaffinity.INDEX.url), REFERENCE_DAY)[0]
-        assert refused.error == "HTTP 403, the site refuses automated reads"
+        assert refused.error == "SourceUnavailable: HTTP 403, the site refuses automated reads"
 
     def test_a_cinema_the_index_lists_and_the_snapshot_does_not_is_read(self):
         new_cinema = b'<ul class="fa-list-group"><li><div class="row" data-theater-id="9999"><div class="col theater-data"><a class="theater-name fs-6" href="https://www.filmaffinity.com/es/theater-showtimes.php?id=9999" title="Cine Nuevo">Cine Nuevo</a></div></div></li></ul>'
@@ -656,12 +848,14 @@ class TestFilmAffinityReleases:
         releases = filmaffinity.parse_releases(page, REFERENCE_DAY)
         assert releases.by_id == {"1": "2026-11-27", "2": "2026-11-27", "3": "2026-10-09", "4": "2026-10-16"}  # a card without a day gives no date
         assert releases.by_title == {"hermanas": "2026-11-27"}  # the same title under two dates names neither
-        with pytest.raises(SourceUnavailable, match="no release date on the list"):
+        with pytest.raises(SourceUnavailable) as failed:
             filmaffinity.parse_releases(releases_page(release_card("5", "Sin d\xc3\xada", b"pr\xc3\xb3ximamente")), REFERENCE_DAY)  # a list where not one film has a date is not believed
+        assert str(failed.value) == "no release date on the list"
 
     def test_a_page_that_is_not_the_list_or_a_list_without_dates_is_refused(self):
-        with pytest.raises(SourceUnavailable, match="not the list of the films on release"):
+        with pytest.raises(SourceUnavailable) as failed:
             filmaffinity.parse_releases(BLOCKED_PAGE, REFERENCE_DAY)
+        assert str(failed.value) == "not the list of the films on release"  # what the page is not, never its address (T-410)
         without_dates = fixture(RELEASES_PAGE).replace(b"release-text", b"other-text")
         assert without_dates != fixture(RELEASES_PAGE)
         with pytest.raises(SourceUnavailable, match="no release date on the list"):
@@ -674,11 +868,16 @@ class TestFilmAffinityReleases:
 
         assert (releases.by_id, result.ok, result.error, result.cinema, result.listing.url, result.sessions) == (RELEASE_DATES, True, "", "FilmAffinity · fechas de estreno", filmaffinity.RELEASES.url, [])
         assert fetcher.urls_requested == [filmaffinity.RELEASES.url]
+        errors = []
         for failed in (FakeFetcher(failing=lambda url: True), FakeFetcher()):
             releases, result = filmaffinity.read_releases(failed, REFERENCE_DAY)
             assert (releases.by_id, releases.by_title, result.ok, result.sessions) == ({}, {}, False, [])
-            assert result.error  # "HTTP 403, the site refuses automated reads", then "not a cinema cartelera page"
+            errors.append(result.error)
             assert failed.urls_requested == [filmaffinity.RELEASES.url]
+        assert errors == [
+            "SourceUnavailable: HTTP 403, the site refuses automated reads",
+            "SourceUnavailable: not a cinema cartelera page",
+        ]  # the class of the error and its reason: what error_text says (T-410)
 
     def test_the_movie_id_is_read_off_the_address_of_a_film_page(self):
         assert filmaffinity.movie_id_of("https://www.filmaffinity.com/es/film766877.html") == "766877"
@@ -718,8 +917,20 @@ def test_each_source_reads_its_pages_once_and_reports_the_one_that_failed(monkey
 
     assert [len(result.sessions) for result in results] == [5, 50, 0, 0, 7, 24, 0]
     assert [result.ok for result in results] == [True, True, False, False, True, True, False]
-    assert (results[2].error, results[3].error, results[6].error) == ("not the programme page", "not the index of the cinemas", "not a cinema cartelera page")
-    assert [result.cinema for result in results] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Yelmo Cines Mercado de Campanar", "Kinépolis Valencia", "Cinesa Bonaire"]  # a page that failed keeps its listing's name
+    assert (results[2].error, results[3].error, results[6].error) == (
+        "SourceUnavailable: not the programme page",
+        "SourceUnavailable: not the index of the cinemas",
+        "SourceUnavailable: not a cinema cartelera page",
+    )
+    assert [result.cinema for result in results] == [
+        "Cine Tívoli",
+        "Cines Babel",
+        "Filmoteca València",
+        "FilmAffinity · cines de València",
+        "Yelmo Cines Mercado de Campanar",
+        "Kinépolis Valencia",
+        "Cinesa Bonaire",
+    ]  # a page that failed keeps its listing's name
     # One request per listing page, each page asked for exactly once.
     assert fetcher.urls_requested == [exhicine.LISTINGS[0].url, babel.LISTINGS[0].url, filmoteca.LISTINGS[0].url, filmaffinity.INDEX.url, YELMO.url, KINEPOLIS.url, listing_of("291").url]
 
@@ -757,7 +968,7 @@ class TestCinemaSessionsETL:
 
         assert {record["source"] for record in records} == {"exhicine.es", "cinesbabel.com", "ivc.gva.es"}
         failed = [result for _, _, result in etl.listing_results if not result.ok]
-        assert len(failed) == 13 and all(result.error == "HTTP 403, the site refuses automated reads" for result in failed)
+        assert len(failed) == 13 and all(result.error == "SourceUnavailable: HTTP 403, the site refuses automated reads" for result in failed)
         assert not any(record["release_date"] for record in records)  # no release dates without the page that publishes them
         assert len(fetcher.urls_requested) == 16  # a refused page is not asked for twice
 

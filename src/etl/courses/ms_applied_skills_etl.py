@@ -18,6 +18,7 @@ from typing import Any, cast
 import requests
 
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.course import MsAppliedSkillModel
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
@@ -140,11 +141,12 @@ class MsAppliedSkillsETL(BaseETL):
             return credentials
 
         except requests.exceptions.HTTPError as e:
-            self.logger.error(f"HTTP error fetching Microsoft Learn catalog: {e}")
+            # The class and the status, never the message: a request error repeats the address that was asked for (T-410)
+            self.logger.error(f"HTTP error fetching Microsoft Learn catalog: {error_text(e)}")
             self.metrics.error_count += 1
             raise
         except Exception as e:
-            self.logger.error(f"Unexpected error fetching Microsoft Learn catalog: {e}")
+            self.logger.error(f"Unexpected error fetching Microsoft Learn catalog: {error_text(e)}")  # as above; a local error keeps its class and its message
             self.metrics.error_count += 1
             raise
 

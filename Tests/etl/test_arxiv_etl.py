@@ -165,7 +165,9 @@ def test_without_a_previous_file_a_failed_lookup_is_a_warning(monkeypatch, caplo
         [paper] = _transform(monkeypatch, etl, [_paper("2401.12345v1", "https://github.com/owner/repo")], {})
 
     assert paper["github_stars"] is None and paper["github_html_url"] is None
-    assert caplog.text.count("Failed to fetch GitHub info for https://github.com/owner/repo") == 1
+    # The warning names the paper, never the address of the repository: an address may carry a credential
+    assert caplog.text.count("Failed to fetch GitHub info for paper 2401.12345v1") == 1
+    assert "https://github.com/owner/repo" not in caplog.text
     assert "they keep the values of the previous run" not in caplog.text
 
 

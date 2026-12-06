@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.games.games_tracker_common import SourceError
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 
 # Add the project root to the path for imports
@@ -88,10 +89,12 @@ def get_itchio_trending() -> None:
     try:
         response = requests.get(ITC_URL, headers=headers, timeout=30)
     except requests.RequestException as exc:
-        # The message of the exception repeats the address that was asked: its type says what happened without it
-        raise SourceError(f"itch.io did not answer ({type(exc).__name__})") from None
+        # The message of the exception repeats the address that was asked: its type says what happened without it.
+        # No error of this module names the site: error_text reads a name written with a dot as a host, and would give the class
+        # alone. The line that ends a failed run names the site (T-410)
+        raise SourceError(f"did not answer ({type(exc).__name__})") from None
     if response.status_code >= 400:
-        raise SourceError(f"itch.io answered HTTP {response.status_code}")
+        raise SourceError(f"answered HTTP {response.status_code}")
 
     soup = BeautifulSoup(response.content, "html.parser")
 
@@ -153,7 +156,7 @@ def get_itchio_trending() -> None:
             why = f"the page holds {_count(len(items), what)} and none states a title"
         else:
             why = f"the page holds {_count(len(items), what)}, {titled} state{'s' if titled == 1 else ''} a title and none could be read"
-        raise SourceError(f"itch.io trending games ETL read nothing: {why}; nothing was saved and the previous files are kept")
+        raise SourceError(f"read nothing: {why}; nothing was saved and the previous files are kept")
     if untitled:
         logger.warning(f"{_count(untitled, 'card')} on the page state{'s' if untitled == 1 else ''} no title: not recorded")
 
@@ -177,7 +180,8 @@ def main() -> None:
     try:
         get_itchio_trending()
     except SourceError as e:
-        logger.error(f"Itch.io trending ETL failed: {e}")
+        # What error_text gives: the class of the error, and its message, which names no address and no site (T-410)
+        logger.error(f"Itch.io trending ETL failed: {error_text(e)}")
         sys.exit(1)
 
 

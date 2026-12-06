@@ -42,6 +42,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
@@ -250,7 +251,9 @@ def main() -> None:
         logging.getLogger("urllib3").setLevel(logging.INFO)
         records = build_records(fetch_feed(url), url)
     except ABTorrentsError as e:
-        logger.error(f"ABTorrents ETL failed: {e}")
+        # The class of the error, then its message: the host of the tracker without its scheme, and the status or the class of the failure.
+        # Never the address, which carries the passkey (T-410)
+        logger.error(f"ABTorrents ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: an error of the parser may quote the feed, so only its class is logged
         logger.error(f"ABTorrents ETL failed: {type(e).__name__}")

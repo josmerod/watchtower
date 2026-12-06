@@ -44,6 +44,7 @@ from playwright.sync_api import Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
@@ -100,7 +101,7 @@ def fetch_leaderboard_html() -> str:
     try:
         response = requests.get(LEADERBOARD_URL, headers=HEADERS, timeout=REQUEST_TIMEOUT)
     except requests.RequestException as exc:
-        raise BridgeBenchError(f"page could not be read ({type(exc).__name__}: {exc})") from exc
+        raise BridgeBenchError(f"page could not be read ({error_text(exc)})") from exc
     if 400 <= response.status_code < 500:
         raise BridgeBenchError(f"page answered HTTP {response.status_code}, a refusal that is not retried")
     if response.status_code != 200:
@@ -318,7 +319,7 @@ def run(argv: list[str] | None = None) -> int:
     models = parse_leaderboard(html) if html is not None else []
     if not models:
         if html is not None:
-            logger.warning("The plain answer of %s holds no leaderboard row", LEADERBOARD_URL)
+            logger.warning("The plain answer of %s holds no leaderboard row", SOURCE)
         endpoint = os.getenv("BROWSERLESS_ENDPOINT")
         if not endpoint:
             logger.error("BridgeBench page needs a render, but BROWSERLESS_ENDPOINT is not set; the last good files are kept")
@@ -328,7 +329,7 @@ def run(argv: list[str] | None = None) -> int:
         try:
             html = render_leaderboard_html(endpoint)
         except PlaywrightTimeoutError as exc:
-            logger.error("The BridgeBench render timed out after %s s (%s); the last good files are kept", REQUEST_TIMEOUT, exc)
+            logger.error("The BridgeBench render timed out after %s s (%s); the last good files are kept", REQUEST_TIMEOUT, error_text(exc))
             return 1
         except Exception as exc:  # broad by design: a browser may refuse, disconnect or crash in many ways
             # The message of a connection that failed quotes the browser's address: the type is all the log gets (T-363).

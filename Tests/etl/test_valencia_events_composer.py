@@ -134,6 +134,10 @@ def test_extract_asks_every_source_once_and_reports_each_status(monkeypatch, cap
     assert "Agenda empty: empty, 0 events" in caplog.text
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Agenda refused: ")] == ["Agenda refused: SourceBlockedError. The host is not asked again in this run.", "Agenda refused: blocked, 0 events"]
     assert MARK not in caplog.text
+    # The reason kept for sources_status.json (the tooltip of the tab) says what happened: the type of the error, the status
+    # and the Retry-After. Not the address of the error's message, which an address can carry a key (T-410).
+    assert etl.source_detail == {"ok": "", "failed": "TimeoutError", "empty": "answered with its listing intact and no event (nothing published)", "refused": "HTTP 429 (Retry-After: 3600)"}
+    assert MARK not in json.dumps(etl.source_detail)
 
 
 def test_extract_goes_on_when_one_source_answers(monkeypatch):
@@ -160,11 +164,23 @@ def test_a_changed_page_is_failed_and_says_why(monkeypatch, caplog):
     etl.load(etl.transform(etl.extract()))
 
     assert etl.source_status == {"ok": "ok", "changed": "failed", "refused": "blocked"}
-    assert etl.source_detail == {"ok": "", "changed": "https://changed.example.invalid/agenda answered but showed no div.standard-card: the page changed, or lists nothing", "refused": "HTTP 403 from refused.example.invalid: https://refused.example.invalid/agenda"}
+    # The reason names the page by what it no longer shows and the refusal by its status: the source is named beside it, so
+    # the file needs no address (T-410).
+    assert etl.source_detail == {"ok": "", "changed": "answered but showed no div.standard-card: the page changed, or lists nothing", "refused": "HTTP 403"}
     assert "Agenda changed: failed - the page changed, or lists nothing" in caplog.text
     entries = {entry["key"]: entry for entry in json.loads((etl.output_dir / SOURCE_STATUS_FILE).read_text(encoding="utf-8"))["sources"]}
-    assert entries["changed"]["detail"].startswith("https://changed.example.invalid/agenda answered but showed no div.standard-card")
+    assert entries["changed"]["detail"] == "answered but showed no div.standard-card: the page changed, or lists nothing"
     assert entries["ok"]["detail"] == "" and entries["refused"]["status"] == "blocked"
+    assert "://" not in json.dumps(entries)  # the file the tab reads holds no address
+
+
+def test_a_local_error_keeps_its_message_when_it_names_no_address(monkeypatch):
+    _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]), _source("broken", error=KeyError("start_date")), _source("dead", error=ValueError(f"page read from {MARK} is not HTML")))
+
+    etl = _etl()
+    etl.extract()
+
+    assert etl.source_detail == {"ok": "", "broken": "KeyError: 'start_date'", "dead": "ValueError"}
 
 
 def test_a_legacy_source_that_goes_dark_is_failed_not_empty(monkeypatch, caplog):

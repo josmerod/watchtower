@@ -17,7 +17,9 @@ from src.alerts import rules_store
 from src.etl.price_watch import common, history, state
 from src.etl.price_watch import price_watch_etl as etl
 from src.etl.price_watch.adapters import camelcamelcamel, chollometro, shopmania
+from src.etl.price_watch.adapters.base import Adapter, Offer
 from src.models.price_watch import Condition, WatchProduct
+from Tests.etl import etl_log_types_support as s
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NOW = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)
@@ -1041,3 +1043,74 @@ def test_a_corrupt_previous_snapshot_and_nothing_due_leave_the_file_and_the_aler
     summary = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR][-1]
     assert summary.startswith("Price watch ETL: the previous snapshot could not be read")
     assert "the alert of 1 product was kept, not synced (m705)" in summary or "the prices were read and written" in summary  # nothing due, or due because the UTC day changed between the two runs
+
+
+# --- What is said of a reading that was not made (T-410, points 3 and 5) ---
+#
+# The errors of ``common.fetch`` carry the address that was asked for, and an address of the price watch can carry a key in
+# its query. The warning of a reading that was not made names the product, its platform and the key of the check, and says of
+# the error what ``error_text`` says: its class and, for a refusal, the status. Never the address.
+
+KEY = "NOT-A-REAL-KEY"  # a made-up key, in the query of a made-up address: no site is asked
+KEYED_PRODUCT = {"id": "invent-01", "name": "Invented 01", "target_price": 40.0, "currency": "EUR", "platforms": {"keyed": "B0INVENT01"}}
+
+
+class KeyedAdapter(Adapter):
+    """A platform whose every lookup is at a made-up address that carries a key; it reads the page that says it is the product page."""
+
+    key = "keyed"
+    label = "Keyed"
+    nothing = "No offer"
+
+    def url_for(self, lookup: str) -> str:
+        return f"https://example.invalid/product/{lookup}?key={KEY}"
+
+    def recognizes(self, page: str) -> bool:
+        return "the product page" in page
+
+    def offers(self, page: str, lookup: str, condition: Condition) -> list[Offer]:
+        return []
+
+
+def _no_answer(url: str, headers=None, timeout=None):
+    raise s.http_error(url, kind=requests.ConnectionError)
+
+
+def _refuses(status: int):
+    def answer(url: str, headers=None, timeout=None) -> Answer:
+        return Answer(status)
+
+    return answer
+
+
+def _a_wall(url: str, headers=None, timeout=None) -> Answer:
+    return Answer(200, "<html><body>A consent wall</body></html>")
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (_no_answer, "SourceError"),  # raised over the error of the request: its class alone
+        (_refuses(403), "SourceRefused: HTTP 403"),
+        (_refuses(500), "SourceRefused: HTTP 500"),
+        (_a_wall, "SourceUnreadable: HTTP 200, but not the page the parser needs"),  # raised by the ETL itself, with the address
+    ],
+    ids=["no answer", "a 403", "another status", "a page that is not the one the parser needs"],
+)
+def test_a_reading_that_was_not_made_is_logged_by_what_happened_never_by_the_address(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer, said) -> None:
+    """Through the real ``common.fetch``: the site does not answer, refuses, or answers 200 with another page, at an address that carries a key."""
+    asked: list[str] = []
+
+    def transport(url, headers=None, timeout=None):
+        asked.append(url)
+        return answer(url)
+
+    monkeypatch.setattr(common.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(requests, "get", transport)
+
+    with caplog.at_level(logging.WARNING):
+        result = etl.run_cycle(products([KEYED_PRODUCT]), now=NOW, fetcher=common.fetch, data_dir=root / "data" / "price_watch", adapters={"keyed": KeyedAdapter()})
+
+    assert asked == [f"https://example.invalid/product/B0INVENT01?key={KEY}"]
+    assert (result.asked, result.answered, result.refused, result.written, result.failed) == (1, 0, ["invent-01/keyed"], False, True)
+    assert s.loud(caplog, "PriceWatch_ETL") == [s.Said("WARNING", f"Invented 01 on Keyed (invent-01/keyed) was not read: {said}; the previous data stays", False)]

@@ -503,7 +503,8 @@ def test_a_refused_request_fails_the_run_and_keeps_the_last_file(root: Path, cap
 
     assert excinfo.value.code == 1  # the scheduler counts a key the API does not take, or a quota spent, as a failed run
     assert len(calls) == 1  # no retry: every request counts, and a refused one counts too
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}: {line}" in caplog.text
+    assert f"GG.deals bundles ETL failed: SourceError: {line}" in caplog.text  # the class of the error and what happened: the address is cut from the line (T-410)
+    assert gg.page_url() not in caplog.text
     assert "Quota exceeded" not in caplog.text  # the API's own message is not repeated
     assert KEY not in caplog.text
     assert previous.read_text(encoding="utf-8") == PREVIOUS
@@ -517,7 +518,7 @@ def test_an_answer_that_says_success_false_fails_the_run_even_with_the_status_20
         run(monkeypatch)
 
     assert excinfo.value.code == 1
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}: the API answered success false (code 400)" in caplog.text
+    assert "GG.deals bundles ETL failed: SourceError: the API answered success false (code 400)" in caplog.text
     assert "Missing required parameters" not in caplog.text  # the words of the API are not repeated: a number says what went wrong
     assert not (root / "data" / "games" / FILE).exists()
 
@@ -533,7 +534,7 @@ def test_no_answer_fails_the_run_and_never_names_the_key(root: Path, caplog: pyt
         run(monkeypatch)
 
     assert excinfo.value.code == 1
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}: no answer (ConnectionError)" in caplog.text  # the address without its query, and the class of the exception alone
+    assert "GG.deals bundles ETL failed: SourceError: no answer (ConnectionError)" in caplog.text  # the class of the source error, then the class of the exception alone: its address is cut (T-410)
     assert KEY not in caplog.text
 
 
@@ -570,7 +571,7 @@ def test_an_answer_that_is_no_page_of_bundles_fails_the_run_and_keeps_the_last_f
         run(monkeypatch)
 
     assert excinfo.value.code == 1  # the scheduler counts an answer that holds no bundle as a failed run
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}:" in caplog.text
+    assert "GG.deals bundles ETL failed: SourceError:" in caplog.text
     assert previous.read_text(encoding="utf-8") == PREVIOUS
     assert sorted(path.name for path in previous.parent.iterdir()) == [FILE]
 
@@ -584,7 +585,7 @@ def test_a_page_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_fi
         run(monkeypatch)
 
     assert excinfo.value.code == 1
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}: the list holds 3 entries and none is an object" in caplog.text
+    assert "GG.deals bundles ETL failed: SourceError: the list holds 3 entries and none is an object" in caplog.text
     assert previous.read_text(encoding="utf-8") == PREVIOUS
 
 
@@ -597,7 +598,7 @@ def test_a_page_whose_bundles_none_could_be_recorded_fails_the_run_and_keeps_the
         run(monkeypatch)
 
     assert excinfo.value.code == 1  # the scheduler counts an answer from which nothing could be read as failed
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}: 2 bundles are listed and none could be recorded" in caplog.text
+    assert "GG.deals bundles ETL failed: SourceError: 2 bundles are listed and none could be recorded" in caplog.text
     assert sum("is not recorded" in record.getMessage() for record in caplog.records) == 2  # each bundle says why, in its own line
     assert previous.read_text(encoding="utf-8") == PREVIOUS
 
@@ -611,7 +612,7 @@ def test_a_page_that_lists_nothing_while_the_api_counts_bundles_fails_the_run(ro
         run(monkeypatch)
 
     assert excinfo.value.code == 1
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}: the API counts 3 active bundles and its page lists none" in caplog.text
+    assert "GG.deals bundles ETL failed: SourceError: the API counts 3 active bundles and its page lists none" in caplog.text
     assert previous.read_text(encoding="utf-8") == PREVIOUS
 
 
@@ -625,7 +626,7 @@ def test_a_failure_on_a_later_page_fails_the_whole_run(root: Path, caplog: pytes
 
     assert excinfo.value.code == 1
     assert len(calls) == 2  # the first page was read, and the second was refused: no retry
-    assert f"GG.deals bundles ETL failed: {gg.page_url()}: HTTP 429, the API is limiting this key" in caplog.text
+    assert "GG.deals bundles ETL failed: SourceError: HTTP 429, the API is limiting this key" in caplog.text
     assert previous.read_text(encoding="utf-8") == PREVIOUS
 
 

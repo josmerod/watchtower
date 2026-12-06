@@ -57,6 +57,7 @@ import requests
 from src.etl.news.valencia_events.dates import iso, madrid_now
 from src.etl.news.valencia_events.storage import write_text_atomic
 from src.etl.news.valencia_events.zones import CITY_VALENCIA, MUNICIPALITIES, ONLINE_ZONE, ZONE_CENTROIDS, fold, is_municipality
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 GEOCODE_CACHE_FILE = "geocode_cache.json"
@@ -415,7 +416,8 @@ class Geocoder:
             status = int(response.status_code)
             candidates = response.json() if status == 200 else []
         except Exception as error:  # broad by design: the geocoder must never take a run down, and a stub may raise anything
-            self._stop(f"could not be reached ({type(error).__name__}: {error})")
+            # What the error says without the address of the request: the reason is logged and a request error repeats it (T-410)
+            self._stop(f"could not be reached ({error_text(error)})")
             return None, 0
         if status != 200:
             retry_after = str(response.headers.get("Retry-After") or "") if getattr(response, "headers", None) else ""

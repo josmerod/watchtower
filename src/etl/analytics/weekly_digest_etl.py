@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 
 from src.etl.analytics.trends_etl import tokenize_title
 from src.etl.run_summary import build_run_summary, note_failed_run, previous_run_summary, the_error_itself, write_run_summaries
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import in_utc, sortable_date, utc_now
 from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -373,7 +374,7 @@ def run() -> dict[str, Any]:
         digest = build_digest()
         paths = save_digest(digest, start_time=start_time)
     except Exception as exc:  # broad by design: whole-pipeline wrapper (read inputs + save)
-        logger.error(f"Weekly digest ETL failed: {exc}")
+        logger.error(f"Weekly digest ETL failed: {error_text(exc)}")
         _note_failed_run(start_time, exc)
         raise
     summary = {

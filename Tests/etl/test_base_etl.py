@@ -652,6 +652,38 @@ def test_process_in_batches(simple_etl):
     assert simple_etl.metrics.error_count > 0  # Error should be counted
 
 
+def test_a_failed_batch_says_the_type_of_the_error_never_its_message(simple_etl, caplog):
+    """The function of a batch may ask a source: the line of a batch that failed names the type of the error, because the
+    message of a request error repeats its address, key included (T-410)."""
+    caplog.set_level(logging.ERROR, logger=simple_etl.logger.name)
+    address = "https://example.invalid/batch?key=NOT-A-REAL-KEY"  # made up, and so is its key
+    refusing = MagicMock(side_effect=requests.ConnectionError(f"connection refused for url: {address}"))
+
+    assert simple_etl.process_in_batches([{"id": 1}], refusing) == []  # a request error is not one to stop on
+
+    assert [record.getMessage() for record in caplog.records] == ["Batch processing failed: ConnectionError"]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
+
+
+def test_a_failed_enrichment_says_the_type_of_the_error_never_its_message(simple_etl, caplog, monkeypatch):
+    """Enrichment asks a model, and its failure is a warning the run goes on from: the type of the error, never the message
+    a request error repeats (T-410). The enricher is replaced: no model is asked."""
+    import src.intelligence.enrichment as enrichment
+
+    address = "https://example.invalid/enrich?key=NOT-A-REAL-KEY"  # made up, and so is its key
+    enricher = MagicMock()
+    enricher.enrich_batch.side_effect = requests.ConnectionError(f"connection refused for url: {address}")
+    monkeypatch.setattr(enrichment, "ContentEnricher", lambda: enricher)
+    simple_etl.enable_enrichment = True
+    caplog.set_level(logging.WARNING, logger=simple_etl.logger.name)
+
+    simple_etl.run()
+
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("AI Enrichment failed")] == ["AI Enrichment failed: ConnectionError"]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
+    assert simple_etl.load_called  # the records are loaded without what the model would have added
+
+
 # Test should_stop_on_error
 def test_should_stop_on_error(simple_etl):
     assert simple_etl.should_stop_on_error(KeyboardInterrupt()) is True

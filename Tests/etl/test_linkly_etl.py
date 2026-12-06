@@ -286,7 +286,7 @@ class TestTheRun:
             etl.main()
 
         assert str(failed.value) == READ_NOTHING
-        assert f"Linkly ETL failed: {READ_NOTHING}" in caplog.text
+        assert f"Linkly ETL failed: RuntimeError: {READ_NOTHING}" in caplog.text
         assert _tree(tmp_path) == before
 
     def test_the_attribution_the_license_asks_for(self):

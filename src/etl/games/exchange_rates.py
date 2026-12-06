@@ -19,6 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from src.etl.games.games_tracker_common import SourceError, fetch_page, logger, tracker_paths
+from src.exceptions.base import error_text
 from src.models.price_tracker import ExchangeRate
 
 BASE = "JPY"
@@ -87,7 +88,9 @@ def current_rate(now_iso: str) -> ExchangeRate | None:
     try:
         rate = parse_rate(json.loads(fetch_page(RATE_URL, pause=0)), now_iso)
     except (SourceError, ValueError) as e:
-        reason = str(e) if isinstance(e, SourceError) else f"unexpected answer ({type(e).__name__})"
+        # An error of the source is built with the address of the API: error_text gives its class and what happened once the
+        # address is cut, and the warnings below say that (T-410)
+        reason = error_text(e) if isinstance(e, SourceError) else f"unexpected answer ({type(e).__name__})"
         kept = load_rate()
         if kept is None:
             logger.warning(f"exchange rate: {reason}, and no rate kept on disk: prices stay in yen")

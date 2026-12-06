@@ -366,7 +366,8 @@ def test_one_failed_listing_costs_only_that_listing(monkeypatch: pytest.MonkeyPa
 
     assert [record["title"] for record in json.loads((root / SAVED).read_text(encoding="utf-8"))] == ["Learn Rust"]
     assert site.visited == [HOME, *LISTINGS]
-    assert f"Error scraping games bundles from {LISTINGS[0]}: {TIMEOUT}" in [record.getMessage() for record in caplog.records if record.name == "HumbleBundleETL"]
+    # The line names the listing by its type and says the class of the error, with its message when it is a local one: no address (T-410)
+    assert "Error scraping games bundles: Error: Page.goto: Timeout 60000ms exceeded." in [record.getMessage() for record in caplog.records if record.name == "HumbleBundleETL"]
 
 
 def test_the_script_exits_1_and_saves_nothing_when_no_bundle_was_read(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

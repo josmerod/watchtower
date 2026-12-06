@@ -308,7 +308,7 @@ def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.Mon
     assert _titles(root) == ["Alpha Course", "Zeta Course"]  # this scraper replaces the catalog with what it read
     assert json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))["courses_count"] == 2
     assert site.visited == [0, 1, 2]  # no third page was asked
-    expected = f"Error processing page 2: {TIMEOUT}" if second_page is TIMEOUT else "No courses found on page 2, saved debug info"
+    expected = f"Error processing page 2: Error: {TIMEOUT}" if second_page is TIMEOUT else "No courses found on page 2, saved debug info"  # the type of the error, then its message: this one names no address (T-410)
     assert expected in _lines(caplog, logging.ERROR)
 
 
@@ -350,7 +350,7 @@ READ_NOTHING = "Class Central Coursera courses ETL read nothing: no course was r
 
 def test_a_failed_run_is_logged_once_with_one_traceback(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Until T-378 a run that read nothing was logged by ``main_async`` with its traceback and again by ``main`` with another: two lines and
-    two tracebacks for one failure. One line, one traceback, and the exit code is 1."""
+    two tracebacks for one failure. One line carries the trace, and the exit code is 1."""
     previous = _previous_run(root)
     _site(monkeypatch, {1: TIMEOUT})
     monkeypatch.setattr(asyncio, "run", run_coroutine)  # main() runs its loop through the helper, in a thread
@@ -359,7 +359,10 @@ def test_a_failed_run_is_logged_once_with_one_traceback(monkeypatch: pytest.Monk
     with pytest.raises(SystemExit) as stopped:
         etl.main(max_pages=1)
 
-    assert [record.getMessage() for record in caplog.records if record.exc_info] == [f"Class Central courses ETL failed: {READ_NOTHING}"]
+    (failed,) = [record for record in caplog.records if record.getMessage().startswith("Class Central courses ETL failed")]  # one record: the line, then the frames
+    # The frames follow the line in the text of the record (T-410): the record carries no traceback object, which quotes every message of the chain
+    assert failed.getMessage().startswith(f"Class Central courses ETL failed: RuntimeError: {READ_NOTHING}\nTraceback (most recent call last):\n")
+    assert failed.exc_info is None and "in run\n" in failed.getMessage()  # where the error was raised
     assert stopped.value.code == 1 and _saved(root) == previous
 
 

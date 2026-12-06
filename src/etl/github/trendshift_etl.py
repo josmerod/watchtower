@@ -63,6 +63,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.exceptions.base import error_text
 from src.models.github import TrendshiftPeriod, TrendshiftRepoModel
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -359,14 +360,15 @@ def fetch_trendshift_period(period: TrendshiftPeriod) -> list[dict[str, Any]] | 
     """Entries of one period's ranking, or ``None`` when the source gave nothing usable.
 
     A refused or unreadable answer is logged and left to the caller, who keeps
-    the last good file.
+    the last good file. The warnings name the ranking by its period, never by
+    its address: an address can carry a credential (T-410).
     """
     url = f"{TRENDSHIFT_BASE_URL}{TRENDSHIFT_PERIOD_PATHS[period]}"
     logger.info(f"Fetching the trendshift.io {period} ranking from {url}")
     try:
         response = _get(url)
     except requests.RequestException as exc:
-        logger.warning(f"Could not fetch {url}: {exc}")
+        logger.warning(f"Could not fetch the trendshift.io {period} ranking: {error_text(exc)}")
         return None
     reason = blocked_reason(response)
     if reason:
@@ -374,7 +376,7 @@ def fetch_trendshift_period(period: TrendshiftPeriod) -> list[dict[str, Any]] | 
         return None
     entries = parse_trendshift_page(response.content.decode("utf-8", errors="replace"))
     if not entries:
-        logger.warning(f"The trendshift.io {period} ranking at {url} carries no repository list: the page changed or is blocked")
+        logger.warning(f"The trendshift.io {period} ranking carries no repository list: the page changed or is blocked")
     return entries
 
 
@@ -495,7 +497,7 @@ def main() -> None:
     try:
         run()
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Trendshift ETL failed: {exc}")
+        logger.error(f"Trendshift ETL failed: {error_text(exc)}")
         raise
 
 

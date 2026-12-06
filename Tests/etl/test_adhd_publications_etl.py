@@ -21,6 +21,7 @@ from src.etl.adhd.adhd_publications_etl import (
 )
 from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has used its retries
 from src.models.adhd import ADHDPublication  # Import the Pydantic model
+from Tests.etl import etl_log_types_support as s
 
 # Sample XML Data
 SAMPLE_ESEARCH_XML = """<?xml version="1.0" encoding="UTF-8" ?>
@@ -954,3 +955,82 @@ def test_run_fails_when_a_write_fails(m_extract, m_transform, adhd_etl_instance)
         adhd_etl_instance.run()
 
     _assert_recorded_as_failed(adhd_etl_instance, "OSError: Disk full")
+
+
+# --- What is said of a request that failed (T-410, points 3 and 5) ---
+#
+# The message of a failed request repeats the address that was asked for, and any key in it. The two handlers of a failed
+# request say what error_text says: the class of the error and its status. Whether the run fails does not change.
+
+KEYED_ESEARCH = "https://example.invalid/esearch.fcgi?key=NOT-A-REAL-KEY"  # a made-up address and key: no service is asked
+KEYED_EFETCH = "https://example.invalid/efetch.fcgi?key=NOT-A-REAL-KEY"
+
+
+def _no_answer(address: str) -> Callable[[], Exception]:
+    """A request to ``address`` that gets no answer: its error says the address."""
+    return lambda: s.http_error(address, kind=requests.exceptions.ConnectionError)
+
+
+def _refused(address: str) -> Callable[[], Exception]:
+    """A request to ``address`` that is answered with a 503: its error says the address."""
+    return lambda: s.http_error(address, status=503)
+
+
+def _says_neither_address(text: str) -> None:
+    """``text`` names neither the made-up address of the test nor the key in it."""
+    assert "example.invalid" not in text and "NOT-A-REAL-KEY" not in text
+
+
+@pytest.mark.parametrize(
+    ("failing", "answer", "gets", "type_", "said"),
+    [
+        ("esearch", _no_answer, 3, "ConnectionError", "ConnectionError"),
+        ("esearch", _refused, 3, "HTTPError", "HTTPError 503"),
+        ("efetch", _no_answer, 4, "ConnectionError", "ConnectionError"),  # the eSearch that worked, then three attempts
+        ("efetch", _refused, 4, "HTTPError", "HTTPError 503"),
+    ],
+    ids=["esearch, no answer", "esearch, 503", "efetch, no answer", "efetch, 503"],
+)
+@patch("time.sleep")
+@patch("requests.Session.get")
+def test_a_failed_request_is_said_by_its_class_and_its_status_in_the_log_and_in_the_record_never_by_its_address(mock_get, mock_sleep, adhd_etl_instance, failing, answer, gets, type_, said, caplog):
+    """A failed request is said in the log and in the summary of the run as error_text says it, and the run fails as before.
+
+    It used to be said with the message of the request, which repeats the address and any key in it. No answer or an error
+    status, the base asks three times before the request gives up (T-401).
+    """
+    _serve_pubmed(
+        mock_get,
+        {
+            ESEARCH_URL: answer(KEYED_ESEARCH) if failing == "esearch" else lambda: _answered(ESEARCH_OK),
+            EFETCH_URL: answer(KEYED_EFETCH) if failing == "efetch" else _never_asked,
+        },
+    )
+    previous = _write_the_previous_outputs(adhd_etl_instance)
+    adhd_etl_instance.max_retries = 0  # one attempt of the stage: the request is the level that retries (T-401)
+    stage = "eSearch" if failing == "esearch" else "eFetch"
+
+    with caplog.at_level(logging.WARNING, logger=adhd_etl_instance.logger.name), pytest.raises(ETLError, match="ETL process 'test_adhd_etl' failed"):
+        adhd_etl_instance.run()
+
+    assert mock_get.call_count == gets
+    assert mock_sleep.call_count == 2  # a pause before each new attempt (patched, so nobody waits)
+    loud = s.loud(caplog, adhd_etl_instance.logger.name)
+    assert loud[:3] == [
+        s.Said("ERROR", f"Error during {stage} request: {said}", False),
+        s.Said("ERROR", f"extract failed, its request gave up: {said}", False),  # the base class, once the request has given up
+        s.Said("ERROR", f"Exception occurred in test_adhd_etl: {said}", False),  # the base class, closing the failed run
+    ]
+    assert len(loud) == 4 and loud[3].message.startswith("Operation ETL_test_adhd_etl completed in ")  # the timer of the run
+    for record in loud:
+        assert record.traceback is False
+        _says_neither_address(record.message)
+    summary = _latest_summary(adhd_etl_instance)
+    assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [(type_, said)]
+    _says_neither_address(json.dumps(summary))
+    aggregate = Path(adhd_etl_instance.data_dir).parent / "metrics" / "etl_runs_latest.json"
+    assert _runs_row(adhd_etl_instance)["success"] is False
+    _says_neither_address(aggregate.read_text(encoding="utf-8"))
+    assert adhd_etl_instance.circuit_breaker.state.failure_count == 1
+    _assert_nothing_was_written(previous)

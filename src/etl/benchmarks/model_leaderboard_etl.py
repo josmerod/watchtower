@@ -922,6 +922,8 @@ def _fetch_json(
 
     ``budget`` caps the source as a whole, attempts and pauses included: no attempt outlives it and none starts once
     it is spent, so a first attempt that hangs gets no second one.
+
+    A WARNING names the source by ``label``, never by its address: an address can carry a credential (T-410).
     """
     deadline = time.monotonic() + budget if budget is not None else None
     failure = ""
@@ -950,14 +952,14 @@ def _fetch_json(
                 except (UnicodeDecodeError, ValueError):
                     failure = "a body that is not JSON"
             elif 400 <= reply.status < 500:
-                logger.warning(f"{label}: HTTP {reply.status} from {reply.url}; a 4xx is final, so it is not asked again.")
+                logger.warning(f"{label}: HTTP {reply.status}; a 4xx is final, so it is not asked again.")
                 return None
             else:
                 failure = f"HTTP {reply.status}"
     if attempts < 2 and budget is not None:
-        logger.warning(f"{label}: {url} failed once ({failure}) and used up the {budget:.0f} s a table may cost, so it is not asked again; the run goes on without what it gives.")
+        logger.warning(f"{label}: failed once ({failure}) and used up the {budget:.0f} s a table may cost, so it is not asked again; the run goes on without what it gives.")
     else:
-        logger.warning(f"{label}: {url} failed twice ({failure}); the run goes on without what it gives.")
+        logger.warning(f"{label}: failed twice ({failure}); the run goes on without what it gives.")
     return None
 
 

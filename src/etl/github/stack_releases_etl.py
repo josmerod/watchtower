@@ -38,6 +38,7 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.run_summary import build_run_summary, note_failed_run, the_error_itself, write_run_summaries
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -173,15 +174,16 @@ def parse_repo_releases(content: bytes, repo_cfg: dict[str, Any]) -> list[dict[s
     return releases
 
 
-def _note_error(stats: dict[str, Any] | None, repo_cfg: dict[str, Any], url: str, exc: Exception) -> None:
+def _note_error(stats: dict[str, Any] | None, repo_cfg: dict[str, Any], exc: Exception) -> None:
     """Keep one failed reading for the run summary, as ``BaseETL`` keeps its errors: when, what, the type, and which repository.
 
-    ``stats`` is ``None`` for a caller that asks for one repository alone and keeps no count.
+    ``stats`` is ``None`` for a caller that asks for one repository alone and keeps no count. The repository is named,
+    never the address of its feed, and the error is said as ``error_text`` says it: the message of a failed request
+    repeats the address (T-410).
     """
     if stats is not None:
-        stats["errors_detail"].append(
-            {"timestamp": utc_now().isoformat(), "message": f"Could not fetch {url}: {exc}", "type": type(exc).__name__, "context": {"repo": f"{repo_cfg['owner']}/{repo_cfg['repo']}"}}
-        )
+        repo = f"{repo_cfg['owner']}/{repo_cfg['repo']}"
+        stats["errors_detail"].append({"timestamp": utc_now().isoformat(), "message": f"Could not fetch the releases feed of {repo}: {error_text(exc)}", "type": type(exc).__name__, "context": {"repo": repo}})
 
 
 def fetch_repo_releases(repo_cfg: dict[str, Any], *, stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -191,8 +193,9 @@ def fetch_repo_releases(repo_cfg: dict[str, Any], *, stats: dict[str, Any] | Non
     try:
         content = _fetch_feed(url)
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch {url}: {exc}")
-        _note_error(stats, repo_cfg, url, exc)
+        # The repository is named, never the address of its feed: the message of a failed request repeats it (T-410)
+        logger.error(f"Could not fetch the releases feed of {repo_cfg['owner']}/{repo_cfg['repo']}: {error_text(exc)}")
+        _note_error(stats, repo_cfg, exc)
         return []
     releases = parse_repo_releases(content, repo_cfg)
     logger.info(f"Retrieved {len(releases)} releases from {repo_cfg['owner']}/{repo_cfg['repo']}")
@@ -338,7 +341,7 @@ def main() -> None:
         else:
             logger.warning("Mi-stack ETL produced no usable data; previous outputs kept.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Mi-stack ETL failed: {exc}")
+        logger.error(f"Mi-stack ETL failed: {error_text(exc)}")
         _note_failed_run(start_time, stats, errors, exc)
         raise
 

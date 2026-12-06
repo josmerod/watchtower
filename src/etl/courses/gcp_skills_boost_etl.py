@@ -9,6 +9,7 @@ from typing import Any
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.course import GcpSkillsBoostModel
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
@@ -60,7 +61,7 @@ class GcpSkillsBoostETL(BaseETL[dict[str, Any], dict[str, Any]]):
             with urllib.request.urlopen(request) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.URLError as e:
-            logger.error(f"Failed to fetch GCP Skills Boost page {page}: {e}")
+            logger.error(f"Failed to fetch GCP Skills Boost page {page}: {error_text(e)}")  # the class and the status: the message of a request error names the address (T-410)
             raise
         if not isinstance(payload, list):
             return None

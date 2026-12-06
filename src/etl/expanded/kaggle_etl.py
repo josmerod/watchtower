@@ -28,6 +28,7 @@ import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_frames, error_text
 from src.exceptions.etl import ETLError
 from src.models.kaggle import KaggleDatasetModel, KaggleMetricsModel
 from src.utils.datetime_utils import utc_now
@@ -117,7 +118,8 @@ class KaggleETL(BaseETL[dict[str, Any], KaggleDatasetModel]):
             response.raise_for_status()
             payload = response.json()
         except (requests.RequestException, ValueError) as exc:
-            raise ETLError(f"Kaggle datasets list ({sort_by}, page {page}) could not be read: {exc!s}", etl_name=self.name, phase="extract") from exc
+            # Built from this module's own words and from what ``error_text`` says of the request, and chained to nothing: with the request error beneath it, ``error_text`` keeps the class alone and the run says ``ETLError`` (T-410)
+            raise ETLError(f"Kaggle datasets list ({sort_by}, page {page}) could not be read: {error_text(exc)}", etl_name=self.name, phase="extract") from None
         if not isinstance(payload, list):
             raise ETLError(f"Kaggle datasets list ({sort_by}, page {page}) answered {type(payload).__name__}, not a list", etl_name=self.name, phase="extract")
         return [item for item in payload if isinstance(item, dict)]
@@ -191,7 +193,9 @@ def main() -> None:
         metrics = etl.run()
         logger.info(f"ETL completed: {metrics.records_loaded} records loaded")
     except Exception as e:
-        logger.error(f"ETL failed: {e}", exc_info=True)
+        # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+        # chain, and the one of a failed request repeats the address and its key (T-410).
+        logger.error(f"ETL failed: {error_text(e)}\n{error_frames(e)}")
         raise
 
 

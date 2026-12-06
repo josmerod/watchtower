@@ -11,6 +11,7 @@ from typing import Any
 
 from src.etl.base import BaseETL
 from src.etl.proxy_manager import ProxyManager
+from src.exceptions.base import error_text
 from src.exceptions.etl import LoadError
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
@@ -108,7 +109,7 @@ class NVDEtl(BaseETL):
             self.metrics.records_extracted += len(recent_vulns)
 
         except Exception as e:  # broad by design: proxied session fetch via proxy_manager infra + NVD API
-            self.logger.error(f"Extraction failed: {e}")
+            self.logger.error(f"Extraction failed: {error_text(e)}")  # the class and the status: the message of a request error repeats the address (T-410)
             self.metrics.records_failed += 1
             # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
             # a failed request counted as an empty run (T-214) and only the third cycle in a row failed

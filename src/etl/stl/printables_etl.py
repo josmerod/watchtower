@@ -53,6 +53,7 @@ import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.stl import common
+from src.exceptions.base import error_text
 from src.models.stl import StlList
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -177,7 +178,7 @@ def fetch_printables_listing(listing: StlList) -> list[dict[str, Any]] | None:
     try:
         response = _post(PRINTABLES_API_URL, payload)
     except requests.RequestException as exc:
-        logger.warning(f"Could not fetch the Printables {label} listing ({exc})")
+        logger.warning(f"Could not fetch the Printables {label} listing ({error_text(exc)})")  # the class and the status: the message of a failed request repeats the address (T-410)
         return None
     reason = common.blocked_reason(response)
     if reason:
@@ -251,7 +252,7 @@ def main() -> None:
     try:
         run()
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Printables ETL failed: {exc}")
+        logger.error(f"Printables ETL failed: {error_text(exc)}")  # the class and the status, never the message of a request error: it repeats the address (T-410); a local error keeps its message
         raise
 
 

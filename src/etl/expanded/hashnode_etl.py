@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, cast
 
 from src.etl.base import BaseETL
+from src.exceptions.base import error_frames, error_text
 from src.models.hashnode import (
     HashnodeMetricsModel,
     HashnodePostModel,
@@ -92,7 +93,7 @@ class HashnodeETL(BaseETL[dict[str, Any], HashnodePostModel]):
                 all_posts.extend(posts)
                 self.logger.info(f"Fetched {len(posts)} posts for tag: {tag}")
             except Exception as e:
-                self.logger.error(f"Failed to fetch tag '{tag}': {e}")
+                self.logger.error(f"Failed to fetch tag '{tag}': {error_text(e)}")  # as the line of a page: the class and the status, never the address (T-410)
                 self.metrics.add_error_detail(
                     error_message=f"Tag failed: {tag}",
                     error_type=type(e).__name__,
@@ -187,7 +188,7 @@ class HashnodeETL(BaseETL[dict[str, Any], HashnodePostModel]):
                 page = page_info.get("nextPage", page + 1)
 
             except Exception as e:
-                self.logger.error(f"GraphQL request failed for tag '{tag}': {e}")
+                self.logger.error(f"GraphQL request failed for tag '{tag}': {error_text(e)}")  # the class and the status: the message of a request error repeats the address (T-410)
                 break
 
         return posts[: self.max_posts_per_tag]
@@ -357,7 +358,9 @@ def main():
         logger.info(f"Duration: {metrics.duration_seconds:.2f}s")
 
     except Exception as e:
-        logger.error(f"ETL failed: {e}", exc_info=True)
+        # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+        # chain, and the one of a failed request repeats the address and its key (T-410).
+        logger.error(f"ETL failed: {error_text(e)}\n{error_frames(e)}")
         raise
 
 

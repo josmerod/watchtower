@@ -19,6 +19,7 @@ import requests
 from src.etl.expanded import openalex_etl
 from src.models.openalex import OpenAlexMetricsModel
 from src.utils import openalex_auth
+from Tests.etl import etl_log_types_support as s
 
 KEY = "oa-key-not-a-real-one"
 CONCEPTS = ["Machine learning", "Deep learning"]
@@ -167,3 +168,42 @@ def test_a_failed_request_is_counted_and_named_per_concept(no_key: None) -> None
     assert etl.api_metrics.failed_requests == 1
     assert [error["error_message"] for error in etl.metrics.errors] == ["Concept failed: a"]
     assert etl.metrics.errors[0]["error_type"] == "HTTPError"
+
+
+# What is said of a request that failed (T-410, points 3 and 5). The address here is made up (https://example.invalid), and so is every key.
+MADE_UP_API = "https://example.invalid"  # stands in for the API: the ETL builds the address it asks for from it
+
+
+def test_a_failed_request_is_said_by_its_concept_and_the_class_of_its_error_never_by_the_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of ``extract``, concept by concept. The lines that name a status and no address come first, as before."""
+    monkeypatch.setenv("OPENALEX_API_KEY", KEY)
+    etl = _etl(_Session(_Response(403), _Response(503), _Response(200)), concepts=["a", "b", "c"])
+    etl.base_url = MADE_UP_API
+
+    with caplog.at_level(logging.WARNING, logger="openalex-key-test"):
+        assert etl.extract() == []
+
+    assert s.loud(caplog, "openalex-key-test") == [
+        s.Said("WARNING", "OpenAlex refused the API key (HTTP 403): check that it is activated", False),
+        s.Said("ERROR", "Failed to fetch concept 'a': HTTPError 403", False),
+        s.Said("ERROR", "Failed to fetch concept 'b': HTTPError 503", False),
+        s.Said("ERROR", "Failed to fetch concept 'c': ValueError: No body", False),  # a local error keeps its class and its message
+    ]
+    assert [(error["error_message"], error["error_type"]) for error in etl.metrics.errors] == [("Concept failed: a", "HTTPError"), ("Concept failed: b", "HTTPError"), ("Concept failed: c", "ValueError")]
+    assert "example.invalid" not in caplog.text and KEY not in caplog.text
+
+
+def test_a_source_that_does_not_answer_is_said_by_the_class_of_its_error_alone(caplog: pytest.LogCaptureFixture, no_key: None) -> None:
+    """The same line when nothing answers: the reason of a connection error can name the address, so the class alone."""
+
+    def not_answering(url: str, **kwargs: Any) -> Any:
+        raise s.http_error(url, kind=requests.exceptions.ConnectionError)
+
+    etl = _etl(SimpleNamespace(get=not_answering), concepts=["a"])
+    etl.base_url = MADE_UP_API
+
+    with caplog.at_level(logging.WARNING, logger="openalex-key-test"):
+        assert etl.extract() == []
+
+    assert s.loud(caplog, "openalex-key-test") == [s.Said("ERROR", "Failed to fetch concept 'a': ConnectionError", False)]
+    assert "example.invalid" not in caplog.text

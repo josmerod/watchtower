@@ -6,11 +6,14 @@ per-service resilience (one failing service never kills the run), the saved
 envelope shape and the tab's OSV companion card (calm state, hits, absent
 file). A run that reads nothing (every service failed, or none yielded an
 advisory) ends with an error and keeps the previous file (T-362 / T-363).
+What the lines say of a request that failed is read too (T-410): the class of
+the error and its status, never the address that was asked for.
 Fixtures only — no live network; every file assertion runs against
 ``tmp_path``.
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +24,7 @@ import tenacity
 from src.alerts import rules_store
 from src.etl.security import osv_stack_advisories_etl as etl
 from src.web.dashboard.components import security_tab
+from Tests.etl import etl_log_types_support as s
 
 # first.org specification examples / NVD-published base scores.
 _V3_KNOWN = [
@@ -401,6 +405,141 @@ class TestRunFailsWhenNothingIsRead:
         failed, *answered = payload["services"]
         assert failed["repo"] == WIRED[0] and failed["advisories"] == [] and failed["fetch_error"] is True
         assert all("fetch_error" not in group and group["advisories"] for group in answered)
+
+
+# --- T-410 (points 3 and 5): what the lines say of a request that failed ----------------------------------
+# The message of a request error repeats the whole address that was asked for, and an address can carry a key in its
+# query. The lines say of the error what ``error_text`` says: its class and its status, never its message; a local
+# error keeps its class and its message. The address here is made up (https://example.invalid/...) and so is its key.
+KEYED_OSV = "https://example.invalid/v1/query?key=NOT-A-REAL-KEY"
+RUN_LOGGER = "OsvStackAdvisoriesETL"  # the name the module gives its logger
+RETRY_LOGGER = "watchtower.retry"  # the shared retry policy has its own lines: they are read too
+
+
+class _PageThatCannotBeRead(_FakeResponse):
+    """An answer of 200 whose body raises ``error`` when it is read."""
+
+    def __init__(self, error):
+        super().__init__({})
+        self._error = error
+
+    def json(self):
+        raise self._error
+
+
+def _osv_ending_in(monkeypatch, ending_of: dict[str, Any]) -> list[str]:
+    """Replace the OSV query: the query of a service in ``ending_of`` ends in the error its entry makes; any other answers one advisory.
+
+    A request error is raised; a page that cannot be read is answered, and reading it raises. Returns the services asked, one entry per attempt.
+    """
+    asked: list[str] = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        key = _PACKAGE_OF[json["package"]["name"]]
+        asked.append(key)
+        if key in ending_of:
+            error = ending_of[key]()
+            if isinstance(error, requests.RequestException):
+                raise error
+            return _PageThatCannotBeRead(error)
+        return _FakeResponse({"vulns": [_advisory(f"GHSA-{key}", severity="HIGH")]})
+
+    monkeypatch.setattr(etl.requests, "post", fake_post)
+    return asked
+
+
+def _asked_at_the_made_up_address(monkeypatch) -> None:
+    """The query goes to the made-up address, and the shared policy waits nothing between two attempts."""
+    monkeypatch.setattr(etl._osv_query_page.retry, "wait", tenacity.wait_none())
+    monkeypatch.setattr(etl, "OSV_QUERY_URL", KEYED_OSV)
+
+
+def _reading_what_is_loud(caplog) -> None:
+    """The lines of the run and the ones of the shared retry policy, from WARNING up: the INFO lines name the address asked for, as they always did."""
+    caplog.set_level(logging.WARNING, logger=RUN_LOGGER)
+    caplog.set_level(logging.WARNING, logger=RETRY_LOGGER)
+
+
+def _retry_lines(caplog) -> int:
+    return len([record for record in caplog.records if record.name == RETRY_LOGGER])
+
+
+@pytest.mark.parametrize(
+    ("make_error", "said"),
+    [
+        (lambda: s.http_error(KEYED_OSV, status=503), "HTTPError 503"),
+        (lambda: s.http_error(KEYED_OSV, kind=requests.ConnectionError), "ConnectionError"),
+        (lambda: requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0), "JSONDecodeError"),
+    ],
+    ids=["a 503", "no answer", "a page that is not JSON"],
+)
+def test_the_line_of_a_service_that_could_not_be_queried_names_the_class_of_its_error_and_its_status_never_its_address(monkeypatch, run_root, caplog, make_error, said):
+    """One wired service cannot be queried, four attempts as the shared policy asks: its line names the class of the error, and the run saves the other services as before."""
+    _asked_at_the_made_up_address(monkeypatch)
+    asked = _osv_ending_in(monkeypatch, {WIRED[0]: make_error})
+    _reading_what_is_loud(caplog)
+
+    etl.main()
+
+    assert asked[:4] == [WIRED[0]] * 4 and asked[4:] == WIRED[1:]  # four attempts, then the others once each
+    assert _retry_lines(caplog) == 3
+    assert [line for line in s.loud(caplog, RUN_LOGGER) if line.level == "ERROR"] == [s.Said("ERROR", f"Could not query OSV for {WIRED[0]}: {said}", False)]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
+    payload = json.loads((run_root / "data" / "security" / "osv_stack_latest.json").read_text(encoding="utf-8"))
+    failed, *answered = payload["services"]
+    assert failed["repo"] == WIRED[0] and failed["advisories"] == [] and failed["fetch_error"] is True
+    assert all("fetch_error" not in group and group["advisories"] for group in answered)
+
+
+def test_the_lines_of_a_run_where_no_service_answers_name_the_class_of_each_error_and_the_run_still_fails(monkeypatch, run_root, caplog):
+    """The real flow to the line of ``main``: no service answers, and the run ends with the error that says it read nothing. The previous file stays."""
+    previous = _previous_output(run_root)
+    _asked_at_the_made_up_address(monkeypatch)
+    _osv_ending_in(monkeypatch, {key: (lambda: s.http_error(KEYED_OSV, status=503)) for key in WIRED})
+    _reading_what_is_loud(caplog)
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    loud = s.loud(caplog, RUN_LOGGER)
+    # One line per service, after its four attempts: the shared policy swallows the first three.
+    assert [line for line in loud if line.message.startswith("Could not query OSV")] == [s.Said("ERROR", f"Could not query OSV for {key}: HTTPError 503", False) for key in WIRED]
+    assert loud[-1] == s.Said(
+        "ERROR", "OSV stack advisories ETL failed: RuntimeError: OSV stack advisories ETL read nothing: 0/4 wired services answered, 0 advisories kept; nothing was saved and the previous file is kept", False
+    )
+    assert not any(line.traceback for line in loud)
+    assert _retry_lines(caplog) == 12
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
+    assert _nothing_new_was_written(previous)
+
+
+def test_the_line_that_closes_a_run_keeps_the_class_and_the_message_of_a_local_error(monkeypatch, run_root, caplog):
+    """A page whose body cannot be read ends the run at the first service: the line keeps the class and the message of the error, and the previous file stays."""
+    previous = _previous_output(run_root)
+    _osv_ending_in(monkeypatch, {WIRED[0]: lambda: TypeError("changed input")})
+    _reading_what_is_loud(caplog)
+
+    with pytest.raises(TypeError, match="changed input"):
+        etl.main()
+
+    assert s.loud(caplog, RUN_LOGGER) == [s.Said("ERROR", "OSV stack advisories ETL failed: TypeError: changed input", False)]
+    assert _nothing_new_was_written(previous)
+
+
+def test_the_line_that_closes_a_run_names_the_class_and_the_status_of_a_request_error_never_its_address(monkeypatch, run_root, caplog):
+    """No request error reaches the line of ``main`` today (the handler of a service catches them, and a run that read nothing ends with its own error); the collection is replaced by one that raises, to pin what the line says."""
+
+    def refusing():
+        raise s.http_error(KEYED_OSV, status=503)
+
+    monkeypatch.setattr(etl, "collect_stack_advisories", refusing)
+    _reading_what_is_loud(caplog)
+
+    with pytest.raises(requests.HTTPError):
+        etl.main()
+
+    assert s.loud(caplog, RUN_LOGGER) == [s.Said("ERROR", "OSV stack advisories ETL failed: HTTPError 503", False)]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
 class TestTabOsvSection:

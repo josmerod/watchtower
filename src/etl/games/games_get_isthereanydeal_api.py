@@ -43,6 +43,7 @@ from src.etl.games.games_tracker_common import (
     to_amount,
     utc_now_iso,
 )
+from src.exceptions.base import error_frames, error_text
 
 ENV_KEY = "API_ITAD_KEY"
 API_URL = "https://api.isthereanydeal.com/deals/v2"
@@ -175,10 +176,14 @@ def main() -> None:
         records = collect(api_key, previous_records(OUTPUT_NAME), utc_now_iso())
     except SourceError as e:
         # A source that refused (a key it does not take included) or did not answer: a failed run, not a quiet one
-        logger.error(f"IsThereAnyDeal ETL failed: {e}")
+        # The class of the source error and what its message says once its address is cut (T-410)
+        logger.error(f"IsThereAnyDeal ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (fetch + parse + save)
-        logger.error(f"IsThereAnyDeal ETL failed: {type(e).__name__}: {str(e).replace(api_key, '<key>')}", exc_info=True)
+        # The run ends here without raising the error again: its frames stay, where its traceback used to be printed (T-410)
+        # The key is not replaced by hand in this line any more: an error of a request gives its class alone, and no message
+        # is printed unreplaced in the frames below it
+        logger.error(f"IsThereAnyDeal ETL failed: {error_text(e)}\n{error_frames(e)}")
         sys.exit(1)
     finish(records, OUTPUT_NAME, "IsThereAnyDeal deals")
     logger.info("IsThereAnyDeal ETL completed")

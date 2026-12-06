@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import requests
 
 from src.etl.analytics import weekly_digest_etl as wde
 from src.utils import datetime_utils
@@ -341,7 +342,11 @@ def test_a_failed_run_leaves_a_summary_that_counts_as_failed_and_no_digest(tmp_p
     with caplog.at_level(logging.ERROR, logger=wde.logger.name), pytest.raises(TypeError, match="a changed input"):
         wde.run()
 
-    assert "Weekly digest ETL failed: a changed input" in caplog.text
+    assert "Weekly digest ETL failed: TypeError" in caplog.text  # the type is named, without a traceback: the raise brings it
+    assert [record.getMessage() for record in caplog.records if record.name == wde.logger.name] == [
+        "Weekly digest ETL failed: TypeError: a changed input"
+    ]  # a local error keeps its message: what error_text says (T-410)
+    assert not any(record.exc_info for record in caplog.records)
     summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
     assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
     assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("TypeError", "TypeError: a changed input")]  # the class, then the message: what error_text says (T-410)
@@ -350,3 +355,31 @@ def test_a_failed_run_leaves_a_summary_that_counts_as_failed_and_no_digest(tmp_p
     records, history = _metrics(tmp_path / "data")
     assert [(event["name"], event["success"], event["error_count"]) for event in history] == [("weekly_digest", False, 1)]
     assert [(record["name"], record["runs_7d"], record["success_count"], record["error_count"]) for record in records] == [("weekly_digest", 1, 0, 1)]
+
+
+def test_a_failed_request_is_logged_by_its_type_never_by_its_address_and_the_run_raises_as_before(tmp_path, monkeypatch, caplog):
+    """What the wrapper of the run says of a failed request (T-410): the class alone. The address that was asked for, the key in it and the message that repeats them are in no log line and in no record, and the run raises the same error."""
+    out = tmp_path / "data" / "insights"
+    out.mkdir(parents=True)
+    (out / "digest_latest.json").write_text('{"date": "last good"}', encoding="utf-8")
+    monkeypatch.setattr(wde, "get_project_root", lambda: str(tmp_path))
+    address = "https://example.invalid/insights?key=NOT-A-REAL-KEY"  # made up: not a real address, and not a real key
+    refused = requests.ConnectionError(f"connection refused for url: {address}")
+
+    def failing(*args, **kwargs):
+        raise refused
+
+    monkeypatch.setattr(wde, "build_digest", failing)
+
+    with caplog.at_level(logging.ERROR, logger=wde.logger.name), pytest.raises(requests.ConnectionError) as raised:
+        wde.run()
+
+    assert raised.value is refused  # the same error reaches the caller, as before
+    assert [record.getMessage() for record in caplog.records if record.name == wde.logger.name] == ["Weekly digest ETL failed: ConnectionError"]
+    assert not any(record.exc_info for record in caplog.records)  # no traceback: the raise brings it
+    summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("ConnectionError", "ConnectionError")]
+    said = caplog.text + json.dumps(summary)
+    assert "example.invalid" not in said and "NOT-A-REAL-KEY" not in said and "connection refused" not in said
+    assert json.loads((out / "digest_latest.json").read_text(encoding="utf-8")) == {"date": "last good"}  # the previous digest as it was
+    assert not list(out.glob("digest_2*.json"))  # nothing stamped with this run

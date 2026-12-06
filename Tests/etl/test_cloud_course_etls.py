@@ -7,13 +7,17 @@ reproduce what the two sites answered on 2026-11-27.
 
 import html
 import json
+import logging
+import urllib.error
 from pathlib import Path
 
 import pytest
 
 from src.config.settings import get_settings
+from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has used its retries
 from src.etl.courses import aws_skill_builder_etl as aws
 from src.etl.courses import gcp_skills_boost_etl as gcp
+from Tests.etl import etl_log_types_support as s
 
 OLD_DETECTED = "2026-11-20T10:00:00+00:00"
 
@@ -222,6 +226,25 @@ def test_extract_fails_when_no_page_could_be_read(monkeypatch):
         etl.extract()
 
 
+def test_aws_a_rate_limit_on_the_first_page_is_named_in_the_summary_with_the_words_of_the_module(monkeypatch, tmp_path):
+    """``ClassCentralRateLimited`` is built from the module's own words and chains nothing, so the summary of the run keeps them: which page and which listing. Chained to the request error, ``error_text`` would keep the class alone (T-410)."""
+
+    def limited(request):
+        raise urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
+
+    asked = _urlopen_that(monkeypatch, limited)
+    etl = aws.AwsSkillBuilderETL(name="aws_test", max_retries=0)
+    said = "ClassCentralRateLimited: Class Central rate-limited page 1 of the spanish listing (HTTP 429)."
+
+    with pytest.raises(ETLError) as failed:
+        etl.run()
+
+    assert str(failed.value) == f"ETL process 'aws_test' failed: {said}" and len(asked) == 1
+    summary = json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert summary["errors_detail"][0]["message"] == said
+    assert KEY not in json.dumps(summary) and KEYED not in json.dumps(summary)
+
+
 def test_extract_fails_when_the_first_page_lists_no_course(monkeypatch):
     etl, _ = _aws_etl(monkeypatch, {("spanish", "created-up", 1): "<html>Just a moment...</html>"})
 
@@ -263,3 +286,92 @@ def test_the_models_of_the_two_etls_carry_the_language():
     assert AwsSkillBuilderModel(title="t", url="https://example.org", language="es").language == "es"
     assert GcpSkillsBoostModel(title="t", url="https://example.org", language="en+es").language == "en+es"
     assert Path(get_settings().project_root).exists()
+
+
+# --- What is said of a request that failed (T-410, points 3 and 5) ------------------------------------------------
+#
+# Both ETLs read their pages with ``urlopen``. Their two handlers say of the error its class and, for an error status, the
+# status: never its message, which can name the address that was asked for, a key in it included. The run fails as before.
+
+KEYED = "https://example.invalid"  # a made-up host: no site is asked
+KEY = "NOT-A-REAL-KEY"  # a made-up key
+
+
+def _refused(request):
+    """What ``urlopen`` raises for an error status: an ``HTTPError`` that carries the address asked and the status."""
+    raise urllib.error.HTTPError(request.full_url, 503, "Service Unavailable", {}, None)
+
+
+def _no_answer(request):
+    """What ``urlopen`` raises when there is no answer: a ``URLError`` whose reason names the address asked."""
+    raise urllib.error.URLError(f"Name or service not known for {request.full_url}")
+
+
+def _urlopen_that(monkeypatch, urlopen_raises):
+    """``urlopen`` raising as told, and the addresses it was asked for, in order."""
+    asked = []
+
+    def urlopen(request, *args, **kwargs):
+        asked.append(request.full_url)
+        urlopen_raises(request)
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    return asked
+
+
+def _says_neither_address_nor_key(said):
+    """No line prints a traceback, names the made-up host or names the key."""
+    assert all(line.traceback is False and KEYED not in line.message and KEY not in line.message for line in said)
+
+
+def _keeps_the_previous_file(tmp_path, name):
+    """The file of the run before, as production holds it: returned with the text it must still hold afterwards."""
+    folder = tmp_path / "data" / "courses"
+    folder.mkdir(parents=True)
+    (folder / f"{name}.json").write_text('[{"title": "Kept"}]', encoding="utf-8")
+    return '[{"title": "Kept"}]'
+
+
+@pytest.mark.parametrize(("urlopen_raises", "said"), [(_refused, "HTTPError 503"), (_no_answer, "URLError")], ids=["an error status", "no answer"])
+def test_aws_says_of_a_page_that_could_not_be_read_the_class_of_the_error_and_its_status_never_the_address(monkeypatch, tmp_path, caplog, urlopen_raises, said):
+    """The page is asked for at a made-up address that carries a key, and ``urlopen`` raises as it does for a site that refuses or does not answer."""
+    monkeypatch.setattr(aws, "BASE_URL", KEYED)
+    monkeypatch.setattr(aws, "PROVIDER_PATH", f"/provider?key={KEY}")
+    monkeypatch.setattr(aws.time, "sleep", lambda seconds: None)
+    asked = _urlopen_that(monkeypatch, urlopen_raises)
+    etl = aws.AwsSkillBuilderETL(name="aws_test")
+    etl.max_retries = 0  # one attempt of the stage, so nobody waits before a retry
+    kept = _keeps_the_previous_file(tmp_path, "aws_skill_builder")
+
+    with caplog.at_level(logging.WARNING, logger=aws.logger.name), pytest.raises(ETLError, match="ETL process 'aws_test' failed"):
+        etl.run()
+
+    assert asked == [f"{KEYED}/provider?key={KEY}?sort=created-up&lang=spanish&page=1"]
+    assert s.loud(caplog, aws.logger.name) == [s.Said("ERROR", f"Failed to fetch Class Central page 1 of the spanish listing: {said}", False)]
+    summary = json.loads((Path(etl.output_dir) / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert (summary["success"], summary["status"]) == (False, "failed")
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [(said.split(" ")[0], said)]
+    _says_neither_address_nor_key([s.Said("ERROR", json.dumps(summary), False)])
+    assert etl.courses_file.read_text(encoding="utf-8") == kept
+
+
+@pytest.mark.parametrize(("urlopen_raises", "said"), [(_refused, "HTTPError 503"), (_no_answer, "URLError")], ids=["an error status", "no answer"])
+def test_gcp_says_of_a_page_that_could_not_be_read_the_class_of_the_error_and_its_status_never_the_address(monkeypatch, tmp_path, caplog, urlopen_raises, said):
+    """The catalog is asked for at a made-up address that carries a key, and ``urlopen`` raises as it does for a site that refuses or does not answer."""
+    monkeypatch.setattr(gcp, "CATALOG_URL", f"{KEYED}/catalog/list?key={KEY}")
+    monkeypatch.setattr(gcp.time, "sleep", lambda seconds: None)
+    asked = _urlopen_that(monkeypatch, urlopen_raises)
+    etl = gcp.GcpSkillsBoostETL(name="gcp_test")
+    etl.max_retries = 0
+    kept = _keeps_the_previous_file(tmp_path, "gcp_skills_boost")
+
+    with caplog.at_level(logging.WARNING, logger=gcp.logger.name), pytest.raises(ETLError, match="ETL process 'gcp_test' failed"):
+        etl.run()
+
+    assert asked == [f"{KEYED}/catalog/list?key={KEY}?page=1&per_page=200"]
+    assert s.loud(caplog, gcp.logger.name) == [s.Said("ERROR", f"Failed to fetch GCP Skills Boost page 1: {said}", False)]
+    summary = json.loads((Path(etl.output_dir) / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert (summary["success"], summary["status"]) == (False, "failed")
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [(said.split(" ")[0], said)]
+    _says_neither_address_nor_key([s.Said("ERROR", json.dumps(summary), False)])
+    assert etl.courses_file.read_text(encoding="utf-8") == kept

@@ -10,6 +10,7 @@ import tenacity
 from src.alerts import rules_store
 from src.etl.security import security_feeds_etl as etl
 from src.web.dashboard.components import security_tab
+from Tests.etl import etl_log_types_support as s
 
 
 class _FakeResponse:
@@ -149,11 +150,11 @@ def test_a_failed_kev_request_is_tried_four_times_and_raises(monkeypatch, caplog
         etl.fetch_kev()
 
     assert len(attempts) == 4  # 1 + the 3 retries of @with_retry
-    assert "Could not fetch CISA KEV: connection refused" in caplog.text  # today's line, kept
+    assert "Could not fetch CISA KEV: ConnectionError" in caplog.text  # the class of the error, never its message (T-410)
 
 
 def test_a_failed_rss_request_is_raised_after_logging(monkeypatch, caplog):
-    """No retry policy on the RSS feeds: one attempt, today's line, and the error is the caller's."""
+    """No retry policy on the RSS feeds: one attempt, one line that names the class of the error, and the error is the caller's."""
     caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
     attempts = _refusing(monkeypatch)
 
@@ -161,14 +162,14 @@ def test_a_failed_rss_request_is_raised_after_logging(monkeypatch, caplog):
         etl._fetch_rss_feed({"url": "https://x/feed", "source": "krebs", "platform": "krebsonsecurity"})
 
     assert len(attempts) == 1
-    assert "Could not fetch krebs: connection refused" in caplog.text  # today's line, kept
+    assert "Could not fetch krebs: ConnectionError" in caplog.text  # the class of the error, never its message (T-410)
 
 
 @pytest.mark.parametrize(
     ("refused", "kept", "expected_attempts", "line"),
     [
-        ({"CISA KEV"}, SAVED_ORDER[1:], ATTEMPTS_WHEN_ALL_FAIL, "Could not fetch CISA KEV: connection refused"),
-        ({"krebs"}, SAVED_ORDER[:-1], {listing: 1 for listing in ROUTES}, "Could not fetch krebs: connection refused"),
+        ({"CISA KEV"}, SAVED_ORDER[1:], ATTEMPTS_WHEN_ALL_FAIL, "Could not fetch CISA KEV: ConnectionError"),
+        ({"krebs"}, SAVED_ORDER[:-1], {listing: 1 for listing in ROUTES}, "Could not fetch krebs: ConnectionError"),
     ],
     ids=["CISA KEV", "one RSS feed"],
 )
@@ -182,7 +183,7 @@ def test_one_failed_listing_is_skipped_and_the_others_are_saved(monkeypatch, tmp
 
     assert [item["source"] for item in _saved(tmp_path)["items"]] == kept
     assert attempts == expected_attempts
-    assert line in caplog.text  # today's line, kept
+    assert line in caplog.text  # the class of the error, never its message (T-410)
 
 
 def test_when_every_listing_fails_the_run_fails_and_keeps_the_previous_file(monkeypatch, tmp_path):
@@ -304,6 +305,70 @@ def test_a_corrupt_alert_store_fails_the_run_and_is_left_as_it_is(monkeypatch, t
     assert previous.read_bytes() == PREVIOUS and _files(tmp_path) == before  # nothing saved over the previous feeds, no dated copy, no temporary file
     assert f"Security feeds ETL: the stack-CVE alert rules were not synced (RulesStoreCorrupt)" in caplog.text
     assert str(tmp_path) not in caplog.text and CORRUPT_STORE not in caplog.text  # the type alone: no path, no text of the store
+
+
+# --- T-410 (points 3 and 5): what the lines say of a request that failed ------------------------------------
+# The message of a request error repeats the whole address that was asked for, and an address can carry a key in its
+# query. The lines say of the error what ``error_text`` says: its class and its status, never its message; a local
+# error keeps its class and its message. The address here is made up (https://example.invalid/...) and so is its key.
+KEYED = "https://example.invalid/listing?key=NOT-A-REAL-KEY"
+
+
+@pytest.mark.parametrize(
+    ("make_error", "said"),
+    [(lambda: s.http_error(KEYED, status=503), "HTTPError 503"), (lambda: s.http_error(KEYED, kind=etl.requests.ConnectionError), "ConnectionError")],
+    ids=["a 503", "no answer"],
+)
+def test_the_lines_of_a_failed_listing_name_the_class_of_the_error_and_its_status_never_its_address(monkeypatch, caplog, make_error, said):
+    """KEV is asked four times (the shared policy) and an RSS feed once: every attempt leaves its line, and none names the address. The error is the caller's, as before."""
+    monkeypatch.setattr(etl.fetch_kev.retry, "wait", tenacity.wait_none())
+    monkeypatch.setattr(etl, "CISA_KEV_URL", KEYED)
+    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+    caplog.set_level(logging.WARNING, logger="watchtower.retry")
+
+    def get(url, **kwargs):
+        raise make_error()
+
+    monkeypatch.setattr(etl.requests, "get", get)
+    with pytest.raises(type(make_error())):
+        etl.fetch_kev()
+    with pytest.raises(type(make_error())):
+        etl._fetch_rss_feed({"url": KEYED, "source": "krebs", "platform": "krebsonsecurity"})
+
+    assert s.loud(caplog, "SecurityFeedsETL") == [s.Said("ERROR", f"Could not fetch CISA KEV: {said}", False)] * 4 + [s.Said("ERROR", f"Could not fetch krebs: {said}", False)]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
+
+
+def test_the_line_that_closes_a_run_that_read_nothing_keeps_the_class_and_the_message_of_its_error(monkeypatch, tmp_path, caplog):
+    """The real flow to the line of ``main``: every listing fails, and the run ends with the error that says it read nothing. The previous file stays."""
+    _run_hermetic(monkeypatch, tmp_path)
+    previous = _with_previous_file(tmp_path)
+    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+    _get_answering(monkeypatch, refusing=set(ROUTES))
+
+    with pytest.raises(RuntimeError, match="Security feeds ETL read nothing"):
+        etl.main()
+
+    said = "Security feeds ETL failed: RuntimeError: Security feeds ETL read nothing: every source failed or answered with no items (see the errors above); nothing was saved and the previous file is kept"
+    assert s.loud(caplog, "SecurityFeedsETL")[-1] == s.Said("ERROR", said, False)
+    assert not any(line.traceback for line in s.loud(caplog, "SecurityFeedsETL"))
+    assert previous.read_bytes() == PREVIOUS
+
+
+def test_the_line_that_closes_a_run_names_the_class_and_the_status_of_a_request_error_never_its_address(monkeypatch, caplog):
+    """No request error reaches the line of ``main`` today (a failed listing is skipped, and a run that read nothing ends with its own error); the merged feed is replaced by one that raises, to pin what the line says."""
+
+    def refusing():
+        raise s.http_error(KEYED, status=503)
+
+    monkeypatch.setattr(etl, "fetch_security_feed", refusing)
+    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+
+    with pytest.raises(etl.requests.HTTPError):
+        etl.main()
+
+    assert s.loud(caplog, "SecurityFeedsETL") == [s.Said("ERROR", "Security feeds ETL failed: HTTPError 503", False)]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
 def test_tab_renders_sections_with_data(tmp_path, monkeypatch):

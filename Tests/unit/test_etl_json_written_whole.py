@@ -22,8 +22,7 @@ Three lists name what is not a failure:
 - ``WRITTEN_IN_PLACE``: the writes that stay in place on purpose, with the reason.
 
 Not this guard's, each with its own or with none yet: ``news`` (``Tests/unit/test_news_json_written_whole.py``), ``base.py``
-(``Tests/unit/test_base_json_written_whole.py``), ``games_get_fanatical.py`` (another agent's; it writes no JSON of its own) and
-``expanded/newsapi_etl.py`` (it waits for a decision of the user).
+(``Tests/unit/test_base_json_written_whole.py``) and ``expanded/newsapi_etl.py`` (it waits for a decision of the user).
 """
 
 import ast
@@ -36,8 +35,8 @@ import pytest
 CHECKOUT = Path(__file__).resolve().parents[2]
 ETL = CHECKOUT / "src" / "etl"
 
-# Not walked: news has its own guard, and these three are another agent's or wait for the user.
-NOT_WALKED = {"base.py", "games/games_get_fanatical.py", "expanded/newsapi_etl.py"}
+# Not walked: news has its own guard, and these two have theirs or wait for the user.
+NOT_WALKED = {"base.py", "expanded/newsapi_etl.py"}
 
 # The modules that wrote whole before the helper existed, by the function that writes onto a temporary file of its own.
 WHOLE_ALREADY = {
@@ -235,7 +234,7 @@ def _offenders(relative: str, tree: ast.AST, allowed: dict[str, set[str]] | None
 
 
 def _walked() -> list[Path]:
-    """Every module under ``src/etl`` but ``news``, the base class and the two that are another agent's or wait for the user."""
+    """Every module under ``src/etl`` but ``news``, the base class and the NewsAPI ETL."""
     return sorted(path for path in ETL.rglob("*.py") if "__pycache__" not in path.parts and "news" not in path.relative_to(ETL).parts[:-1] and path.relative_to(ETL).as_posix() not in NOT_WALKED)
 
 

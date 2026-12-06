@@ -62,7 +62,9 @@ def fetch_page(url: str, pause: float = PAUSE_SECONDS) -> str:
     try:
         response = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
     except requests.RequestException as exc:
-        raise SourceError(f"{url}: no answer ({type(exc).__name__})") from exc
+        # Not from the request error: an error raised over one gives its class alone to error_text, and a log line says of
+        # this error what error_text gives (T-410). The message of the request error, which names the address, stays out of it
+        raise SourceError(f"{url}: no answer ({type(exc).__name__})") from None
     if response.status_code >= 400:
         raise SourceRefused(f"{url}: HTTP {response.status_code}")
     return response.content.decode("utf-8", errors="replace")

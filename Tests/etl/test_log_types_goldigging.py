@@ -1,0 +1,983 @@
+"""What the modules of ``src/etl/goldigging`` say of a failed request (T-410): the type of the error, never its message nor an address.
+
+The message of a failed request repeats the whole address that was asked for, with its query string, and an address can
+carry a credential. A line that quoted the exception printed all of it, and a traceback printed it again. Here the request is
+doubled: ``requests.get``, the browser or the scraper raises an error whose message holds a made-up address with a made-up
+key. The log is read then: no line at WARNING or above, nor anything captured, holds the address or the key; each line names
+the class of the error; and the run ends as it ended before (the same exception, the same exit code). The line of a wrapper
+that exits without raising the error again carries the frames of the error, where its traceback used to be printed.
+
+Every address is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``). No request leaves this file,
+no browser is launched, and every file a module writes goes to tmp_path, never data/.
+"""
+
+import asyncio
+import json
+import logging
+import sys
+import traceback
+from collections.abc import Iterator
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any, Callable, NamedTuple, NoReturn, TypeVar
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import requests
+from playwright.async_api import Error as PlaywrightError
+from yt_dlp.utils import DownloadError
+
+import src.etl.base as etl_base
+from Tests.conftest import run_coroutine
+from Tests.etl import etl_log_types_support as s
+from src.etl.goldigging import abtorrents_etl as abtorrents
+from src.etl.goldigging import audible_releases_etl as audible
+from src.etl.goldigging import epic_free_games_etl as epic
+from src.etl.goldigging import goldigging_coursera_courses as coursera
+from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
+from src.etl.goldigging import goldigging_pluralsight_courses as pluralsight
+from src.etl.goldigging import goldigging_youtube_posts as youtube
+from src.etl.goldigging import gumroad_scraper_etl as gumroad
+from src.etl.goldigging import humble_books_etl as books_etl
+from src.etl.goldigging import viajeros_piratas_etl as viajeros
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
+from src.utils.logging import StructuredFormatter, get_logger
+
+HOST = "example.invalid"
+KEY = "NOT-A-REAL-KEY"  # made up, as the address is
+ADDRESS = f"https://{HOST}/list?key={KEY}"  # an address that carries the key in its query string
+
+_Mistake = TypeVar("_Mistake", bound=BaseException)
+
+
+def raised(error: _Mistake) -> _Mistake:
+    """``error``, raised here and caught at once: it carries a frame, as the error of a request does when it reaches a handler."""
+    with pytest.raises(type(error)) as caught:
+        raise error
+    return caught.value
+
+
+def no_answer(address: str = ADDRESS) -> requests.exceptions.ConnectionError:
+    """The error of a request nobody answered, as ``requests`` writes it: its message names the path that was asked for, the key included."""
+    text = f"HTTPSConnectionPool(host='{HOST}', port=443): Max retries exceeded with url: {urlsplit(address).path}?key={KEY} (Caused by NameResolutionError('<urllib3.connection.HTTPSConnection object>: Failed to resolve '{HOST}' ([Errno 11001] getaddrinfo failed)'))"
+    return raised(requests.exceptions.ConnectionError(text))
+
+
+def refused(address: str = ADDRESS, status: int = 503) -> requests.exceptions.HTTPError:
+    """The error ``raise_for_status`` leaves for a ``status``: its message repeats the whole address that was asked for."""
+    answer = requests.Response()
+    answer.status_code = status
+    answer.reason = "Service Unavailable"
+    answer.url = address
+    with pytest.raises(requests.exceptions.HTTPError) as caught:
+        answer.raise_for_status()
+    return caught.value
+
+
+def says_nothing_of_it(*texts: str) -> None:
+    """``texts`` hold neither the address, nor its host, nor the key."""
+    for text in texts:
+        assert HOST not in text and KEY not in text and "example" not in text, text
+
+
+def functions_in(frames: str) -> list[str]:
+    """The function of each frame of ``frames``, the outermost call first and the most recent call last, as a traceback prints them."""
+    return [line.rstrip().rsplit(" ", 1)[-1] for line in frames.splitlines() if line.startswith('  File "')]
+
+
+def as_logged(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Every record captured, as the rotating file of the project writes it."""
+    return [StructuredFormatter().format(record) for record in caplog.records]
+
+
+def a_local_error() -> ValueError:
+    """An error of the parser, whose message names no address."""
+    return raised(ValueError("the answer holds no price"))
+
+
+def an_error_naming_the_address() -> ValueError:
+    """A local error whose message quotes the address that was asked for, the key included."""
+    return raised(ValueError(f"the answer of {ADDRESS} is not a list"))
+
+
+def over_a_request_error() -> KeyError:
+    """A local error raised while the error of a request was being handled: the chain holds the two."""
+    try:
+        raise no_answer()
+    except requests.exceptions.ConnectionError as request_error:
+        with pytest.raises(KeyError) as caught:
+            raise KeyError("prices") from request_error
+        return caught.value
+
+
+THREE_WAYS = pytest.mark.parametrize(("failing", "text"), [(a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["local-error", "naming-the-address", "over-a-request-error"])
+
+
+# --- Humble books: a bundle whose page cannot be read costs that bundle alone ---#
+
+BOOKS_LOGGER = "ETL.humble_books"  # the name the base class gives the logger of the ETL
+
+
+def _two_bundles(_html: str) -> list[books_etl.HumbleBundle]:
+    """Two active bundles whose pages live at made-up addresses that carry the key, in place of what the parser of the index reads."""
+    return [
+        books_etl.HumbleBundle(title="Tech Bundle A", url=ADDRESS, humble_url="", formats=["ebook"], starts_at=None, ends_at=None),
+        books_etl.HumbleBundle(title="Book Bundle B", url=f"{ADDRESS}&page=2", humble_url="", formats=["ebook"], starts_at=None, ends_at=None),
+    ]
+
+
+def _etl() -> books_etl.HumbleBooksETL:
+    """The ETL with the two attributes its stages read; no folder is made for it."""
+    etl = books_etl.HumbleBooksETL.__new__(books_etl.HumbleBooksETL)
+    etl.logger = get_logger(BOOKS_LOGGER)
+    etl.headers = {}
+    return etl
+
+
+def test_a_bundle_page_that_cannot_be_loaded_is_logged_by_its_title_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of ``extract`` named the bundle by its address, the key included, and quoted the error of the request. The other bundle is still read."""
+    asked: list[str] = []
+
+    def answering(url: str, headers: dict[str, str] | None = None, timeout: int | None = None) -> requests.Response:
+        asked.append(url)
+        if url == ADDRESS:
+            raise no_answer()
+        answer = requests.Response()
+        answer.status_code = 200
+        answer._content = b"<h2>Active Bundles</h2>"
+        return answer
+
+    monkeypatch.setattr(books_etl.requests, "get", answering)
+    monkeypatch.setattr(books_etl, "parse_active_bundles", _two_bundles)
+    monkeypatch.setattr(books_etl.time, "sleep", lambda seconds: None)
+
+    with caplog.at_level(logging.WARNING, logger=BOOKS_LOGGER):
+        pages = _etl().extract()
+
+    assert asked == [books_etl.INDEX_URL, ADDRESS, f"{ADDRESS}&page=2"]  # the request that failed was the page of the first bundle
+    assert [page.bundle.title for page in pages] == ["Book Bundle B"]  # the run goes on: the failed bundle costs that bundle alone
+    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to fetch bundle Tech Bundle A: ConnectionError"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of ``transform`` quotes a local error of the parser, which stays as it is; it named the bundle by its address."""
+    first, second = _two_bundles("")
+    real_parse = books_etl.parse_bundle_page
+
+    def parsing(page: books_etl.HumbleBundlePage) -> tuple[books_etl.HumbleBundle, list[books_etl.HumbleBook]]:
+        if page.bundle is first:
+            raise ValueError("unrecognised page")
+        return real_parse(page)
+
+    monkeypatch.setattr(books_etl, "parse_bundle_page", parsing)
+    pages = [books_etl.HumbleBundlePage(bundle=first, html="<html></html>"), books_etl.HumbleBundlePage(bundle=second, html="<html></html>")]
+
+    with caplog.at_level(logging.WARNING, logger=BOOKS_LOGGER):
+        books = _etl().transform(pages)
+
+    assert books == []  # the page that was read holds no book: the run goes on as before
+    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to read bundle Tech Bundle A: unrecognised page"]  # a local error keeps its message
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The scrapers of a catalog: Class Central read in a browser ---#
+
+
+class Catalog(NamedTuple):
+    """A scraper of Class Central: its module, its class, the name of its logger, the words its last line starts with, and what it says when it read nothing."""
+
+    module: ModuleType
+    scraper: type
+    logger: str
+    failed: str
+    read_nothing: str
+
+
+COURSERA = Catalog(coursera, coursera.CourseraScraper, coursera.logger.name, "Coursera courses ETL failed", "Coursera courses ETL read nothing: no course was read from the Class Central catalog; nothing was saved and the previous file is kept")
+DEEPLEARNINGAI = Catalog(deeplearningai, deeplearningai.ClassCentralScraper, deeplearningai.logger.name, "Class Central courses ETL failed", "Class Central Coursera courses ETL read nothing: no course was read from the provider catalog; nothing was saved and the previous file is kept")
+CATALOGS = [pytest.param(COURSERA, id="coursera"), pytest.param(DEEPLEARNINGAI, id="deeplearningai")]
+
+
+def navigation_that_times_out() -> PlaywrightError:
+    """What the browser raises when a page does not load, as Playwright writes it: its call log names the address, the key included."""
+    return raised(PlaywrightError(f'Page.goto: Timeout 60000ms exceeded.\nCall log:\n  - navigating to "{ADDRESS}", waiting until "load"'))
+
+
+class Browser:
+    """The browser a scraper of a catalog drives, all of it: the manager, its chromium, the context and the one page.
+
+    The first ``answered`` navigations answer an empty page; every one after them raises ``error``.
+    """
+
+    def __init__(self, error: BaseException | None, answered: int = 0) -> None:
+        self.error = error
+        self.answered = answered
+        self.chromium = self
+        self.visited: list[str] = []
+
+    async def __aenter__(self) -> "Browser":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def launch(self, **options: Any) -> "Browser":
+        return self
+
+    async def new_context(self, **options: Any) -> "Browser":
+        return self
+
+    async def add_init_script(self, script: str) -> None:
+        return None
+
+    async def new_page(self) -> "Browser":
+        return self
+
+    async def goto(self, url: str, timeout: int | None = None) -> None:
+        self.visited.append(url)
+        if len(self.visited) > self.answered:
+            raise self.error
+
+    async def wait_for_timeout(self, ms: int) -> None:
+        return None
+
+    async def content(self) -> str:
+        return "<html><body></body></html>"
+
+    async def screenshot(self, path: str | None = None) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.fixture()
+def catalog_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path`` for the scrapers of a catalog: their folders land there, never under data/ of the checkout. No real browser: a test that reaches one forgot to install the browser of this file."""
+    monkeypatch.setattr("playwright.async_api.async_playwright", no_browser)
+    for module in (coursera, deeplearningai):
+        monkeypatch.setattr(module, "get_project_root", lambda: str(tmp_path))
+        monkeypatch.setattr(module, "ensure_directories", lambda directories: None)
+    return tmp_path
+
+
+def browser_that(monkeypatch: pytest.MonkeyPatch, error: BaseException, answered: int = 0) -> Browser:
+    """Make ``async_playwright()`` answer a browser whose first ``answered`` navigations succeed and whose later ones raise ``error``."""
+    browser = Browser(error, answered)
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: browser)
+    return browser
+
+
+def no_browser() -> NoReturn:
+    """In place of the browser, for a test that forgot to install the one of this file: it must never launch a real one."""
+
+    raise AssertionError("a real browser was about to be launched: the test must install the browser of this file")
+
+
+def run_that(mistake: BaseException) -> Callable[..., Any]:
+    """A ``run`` for a scraper that raises ``mistake``: what reaches the last handler of a run when a stage fails in another way than a request."""
+
+    async def run(self: object) -> None:
+        raise mistake
+
+    return run
+
+
+def fails_with(mistake: BaseException) -> Callable[..., Any]:
+    """A stage that raises ``mistake``: what reaches the last handler of a run when a stage fails in another way than a request."""
+
+    def stage(*args: object, **options: object) -> None:
+        raise mistake
+
+    return stage
+
+
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog) -> None:
+    """The line of a page quoted the error of the browser, whose call log names the address of the page. The crawl ends at that page, as before."""
+    browser = browser_that(monkeypatch, navigation_that_times_out(), answered=1)  # the visit that establishes the cookies answers
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        courses = run_coroutine(catalog.scraper(max_pages=3).scrape_courses())
+
+    assert courses == [] and len(browser.visited) == 2  # the visit that establishes the cookies, then the first page: the crawl ends there
+    assert [line.message for line in s.loud(caplog, catalog.logger)] == ["Error processing page 1: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_visit_that_cannot_be_made_is_logged_by_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog) -> None:
+    """The visit that establishes the cookies is outside the loop of the pages: its error reaches the other handler, whose line quoted it too. The crawl reads nothing, as before."""
+    browser = browser_that(monkeypatch, navigation_that_times_out())
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        courses = run_coroutine(catalog.scraper(max_pages=3).scrape_courses())
+
+    assert courses == [] and len(browser.visited) == 1
+    assert [line.message for line in s.loud(caplog, catalog.logger)] == ["Error in scrape_courses: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_run_whose_request_fails_names_the_type_keeps_the_frames_and_exits_one(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog) -> None:
+    """The run ends with ``sys.exit(1)``, as before. Its last line printed the message with a traceback next to it: it says now what ``error_text`` gives, and carries the frames of the error that ends the run."""
+    browser_that(monkeypatch, navigation_that_times_out(), answered=1)  # the visit that establishes the cookies answers; the first page does not
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # main() runs its loop through the helper, in a thread
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        with pytest.raises(SystemExit) as stopped:
+            catalog.module.main(max_pages=1)
+
+    assert stopped.value.code == 1
+    said = s.loud(caplog, catalog.logger)
+    assert [line.message.split("\n", 1)[0] for line in said] == ["Error processing page 1: Error", f"{catalog.failed}: RuntimeError: {catalog.read_nothing}"]
+    assert all(line.traceback is False for line in said)  # no traceback object on a record either: it quotes every message of the chain
+    frames = said[-1].message
+    assert frames.startswith(f"{catalog.failed}: RuntimeError: {catalog.read_nothing}\nTraceback (most recent call last):\n")
+    # Through the entry point, to the stage that raised (the thread of the helper sits between the two, in a test)
+    assert functions_in(frames)[0] == "main" and functions_in(frames)[-2:] == ["main_async", "run"]
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_scraper_whose_stage_fails_in_another_way_keeps_the_frames_and_exits_one(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(catalog.scraper, "run", run_that(failing()))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        with pytest.raises(SystemExit) as stopped:
+            catalog.module.main(max_pages=1)
+
+    assert stopped.value.code == 1
+    said = s.loud(caplog, catalog.logger)
+    assert [line.message.split("\n", 1)[0] for line in said] == [f"{catalog.failed}: {text}"]
+    assert said[0].traceback is False
+    frames = said[0].message
+    assert frames.startswith(f"{catalog.failed}: {text}\nTraceback (most recent call last):\n")
+    # Through the entry point, to the stage that raised (the thread of the helper sits between, in a test); a chain shows the error beneath first
+    separator = "\nThe above exception was the direct cause of the following exception:\n"
+    assert frames.count("\nTraceback (most recent call last):\n") == (2 if text == "KeyError" else 1)
+    upper = frames.rsplit(separator, 1)[-1]
+    assert functions_in(upper)[0] == "main" and functions_in(upper)[-3:-1] == ["main_async", "run"]
+    assert functions_in(upper)[-1] == ("over_a_request_error" if text == "KeyError" else "raised")
+    if text == "KeyError":
+        below = frames.split(separator, 1)[0]
+        assert functions_in(below) == ["over_a_request_error", "raised"]  # the error of the request first
+        assert "requests.exceptions.ConnectionError: ConnectionError" in below  # its class, never its message
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+# --- YouTube videos by theme: yt-dlp over the channels of a theme ---#
+
+YOUTUBE = youtube.logger.name
+YOUTUBE_FAILED = "Error en el proceso ETL de YouTube"
+THEME = {"toy": {"description": "a theme made for this file", "channels": ["toy-channel"]}}  # the theme table, in place of channels.json
+
+
+def refused_by_youtube() -> DownloadError:
+    """What yt-dlp raises when a page of YouTube cannot be read, as it writes it: the message names the address that was asked for, the key included."""
+    return raised(DownloadError(f"ERROR: [youtube:tab] toy-channel: Unable to download webpage: HTTPSConnectionPool(host='{HOST}', port=443): Max retries exceeded with url: /@toy-channel/videos?key={KEY}"))
+
+
+class Downloader:
+    """``yt_dlp.YoutubeDL`` as the module uses it: a context manager whose every call raises ``error``."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+        self.asked: list[str] = []
+
+    def __enter__(self) -> "Downloader":
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+    def extract_info(self, url: str, download: bool = False) -> dict:
+        self.asked.append(url)
+        raise self.error
+
+
+@pytest.fixture()
+def youtube_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
+    """The project root is ``tmp_path``, the theme table is one theme with one channel, and none of the caches of the module is filled."""
+    monkeypatch.setattr(youtube, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(youtube, "ensure_directories", lambda directories: [Path(tmp_path, directory).mkdir(parents=True, exist_ok=True) for directory in directories])
+    monkeypatch.setattr(youtube, "CHANNEL_TOPICS", THEME)
+    for cache in (youtube._FETCHED, youtube._CLAIMED, youtube.CHANNEL_CACHE, youtube.VIDEO_CACHE):
+        cache.clear()
+    yield tmp_path
+    for cache in (youtube._FETCHED, youtube._CLAIMED, youtube.CHANNEL_CACHE, youtube.VIDEO_CACHE):
+        cache.clear()
+
+
+def test_youtube_a_channel_that_cannot_be_read_is_logged_at_debug_by_its_handle_and_the_type_of_the_error(youtube_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The three address forms of a channel are tried in turn, and each line at DEBUG quoted the error of yt-dlp, whose message names the address. The channel counts as not found, as before."""
+    downloader = Downloader(refused_by_youtube())
+
+    with caplog.at_level(logging.DEBUG, logger=YOUTUBE):
+        assert youtube.get_cached_channel_info("toy-channel", downloader) is None
+
+    assert len(downloader.asked) == 3
+    debug = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
+    assert len(debug) == 3 and all(line.startswith("Failed URL ") and line.endswith(" for toy-channel: DownloadError") for line in debug)  # the address of the channel stays at DEBUG, the message goes
+    assert [line.message for line in s.loud(caplog, YOUTUBE)] == ["No channel info found for toy-channel"]  # the channel by its handle
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_youtube_a_video_whose_details_cannot_be_read_is_logged_at_debug_by_its_type(youtube_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """An error of the details that yt-dlp does not raise for a video went to a line at DEBUG with its message, which can name the address asked for. No video is cached, as before."""
+    downloader = Downloader(an_error_naming_the_address())
+
+    with caplog.at_level(logging.DEBUG, logger=YOUTUBE):
+        assert youtube.get_cached_video_info("abcdefghijk", downloader) is None
+
+    assert downloader.asked == ["https://www.youtube.com/watch?v=abcdefghijk"]
+    assert [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG] == ["Failed to fetch video info for abcdefghijk: ValueError"]
+    assert s.loud(caplog, YOUTUBE) == []
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_youtube_a_channel_whose_reading_fails_is_logged_by_its_handle_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, youtube_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of a channel whose processing failed quoted the error. The channel counts as not resolved, as before."""
+    monkeypatch.setattr(youtube.yt_dlp, "YoutubeDL", lambda options: Downloader(refused_by_youtube()))
+    monkeypatch.setattr(youtube, "get_cached_channel_info", fails_with(refused_by_youtube()))
+
+    with caplog.at_level(logging.WARNING, logger=YOUTUBE):
+        fetched = youtube.get_channel_videos_by_id("toy-channel", "2026-11-01T00:00:00+00:00")
+
+    assert fetched == youtube.ChannelFetch([], resolved=False)
+    assert [line.message for line in s.loud(caplog, YOUTUBE)] == ["Error al obtener videos para toy-channel: DownloadError"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize(("failing", "text"), [(refused_by_youtube, "DownloadError"), (a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["request-error", "local-error", "naming-the-address", "over-a-request-error"])
+def test_youtube_a_crash_ends_the_run_with_the_type_and_the_frames_of_the_error(monkeypatch: pytest.MonkeyPatch, youtube_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``return 1`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(youtube, "process_topic", fails_with(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=YOUTUBE):
+        code = youtube.main(["toy"])
+
+    assert code == 1
+    said = s.loud(caplog, YOUTUBE)
+    assert [line.message.split("\n", 1)[0] for line in said] == [f"{YOUTUBE_FAILED}: {text}"]
+    assert said[0].traceback is False  # no traceback object on the record either: it quotes every message of the chain
+    frames = said[0].message
+    separator = "\nThe above exception was the direct cause of the following exception:\n"
+    assert frames.startswith(f"{YOUTUBE_FAILED}: {text}\nTraceback (most recent call last):\n")
+    assert frames.count("\nTraceback (most recent call last):\n") == (2 if text == "KeyError" else 1)
+    upper = frames.rsplit(separator, 1)[-1]
+    assert functions_in(upper) == ["main", "stage", "over_a_request_error" if text == "KeyError" else "raised"]  # through the entry point, from the stage that raised
+    if text == "KeyError":
+        below = frames.split(separator, 1)[0]
+        assert functions_in(below) == ["over_a_request_error", "raised"]  # the error of the request first
+        assert "requests.exceptions.ConnectionError: ConnectionError" in below  # its class, never its message
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+# --- Epic free games: the offers through the mirror of Free To Keep, asked once a run ---#
+
+EPIC = epic.logger.name
+EPIC_FAILED = "Epic Free Games ETL failed"
+EPIC_OUTPUT = Path("data") / "epic_free_games" / "output" / "epic_free_games_latest.json"  # the file the Shopping + Scavenging tab reads
+PREVIOUS = '[{"title": "Last week\'s game"}]'  # what the run before left in the file
+
+
+class Answer:
+    """What ``requests.get`` answers: a status and a body. ``json`` raises what a decoder does over a body that is not JSON."""
+
+    def __init__(self, status: int, body: bytes = b"", payload: Any = None, decoder_error: Exception | None = None) -> None:
+        self.status_code = status
+        self.content = body
+        self.payload = payload
+        self.decoder_error = decoder_error if decoder_error is not None else ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    def json(self) -> Any:
+        if self.payload is None:
+            raise self.decoder_error
+        return self.payload
+
+
+class Mirror:
+    """``requests.get`` as a run asks the mirror: it answers in turn an ``Answer`` or the error it raises; the last one repeats."""
+
+    def __init__(self, *answers: Answer | Exception) -> None:
+        self.answers = answers
+        self.calls = 0
+
+    def __call__(self, url: str, **options: Any) -> Answer:
+        answer = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+# What a mirror that cannot be read answers, and what the error of the module says of it. The decoder of the library raises an error of its
+# own over a body that is not JSON: an error of ``requests`` and a ``ValueError`` both, so the module catches it like the other.
+MIRRORS = [
+    pytest.param(lambda: Mirror(Answer(403, b"<html>no</html>")), "EpicSourceError: HTTP 403", id="refusal"),
+    pytest.param(lambda: Mirror(*[no_answer(f"https://{HOST}/offers") for _ in range(epic.ATTEMPTS)]), f"EpicSourceError: no answer (ConnectionError), {epic.ATTEMPTS} attempts", id="dropped-connection"),
+    pytest.param(lambda: Mirror(Answer(200, b"<!doctype html><title>Maintenance</title>")), "EpicSourceError: the answer is not JSON", id="not-json"),
+    pytest.param(lambda: Mirror(Answer(200, b"<!doctype html>", decoder_error=requests.exceptions.JSONDecodeError("Expecting value", "<!doctype html>", 0))), "EpicSourceError: the answer is not JSON", id="not-json-as-the-library-raises-it"),
+    pytest.param(lambda: Mirror(Answer(200, payload={"error": "unknown store"})), "EpicSourceError: the answer holds no list of items", id="no-list-of-items"),
+    pytest.param(lambda: Mirror(*[Answer(503, b"later") for _ in range(epic.ATTEMPTS)]), f"EpicSourceError: HTTP 503, {epic.ATTEMPTS} attempts", id="server-error"),
+]
+
+
+@pytest.fixture()
+def epic_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path``, no retry wait, and the file of the previous run is in place: a failed run must leave it as it is."""
+    monkeypatch.setattr(epic, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(epic.time, "sleep", lambda seconds: None)
+    previous = tmp_path / EPIC_OUTPUT
+    previous.parent.mkdir(parents=True)
+    previous.write_text(PREVIOUS, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(("mirror", "text"), MIRRORS)
+def test_epic_the_error_of_a_mirror_that_cannot_be_read_says_what_it_did_and_nothing_of_the_address(monkeypatch: pytest.MonkeyPatch, mirror: Callable[[], Mirror], text: str) -> None:
+    """The error the module raises was built with the address that was asked for, so every line that quoted it repeated the address. It says now the status or the class of the failure, and nothing of the request stays beneath it: a traceback would print the message of the request."""
+    monkeypatch.setattr(epic.requests, "get", mirror())
+
+    with pytest.raises(epic.EpicSourceError) as caught:
+        epic.fetch_payload()
+
+    assert error_text(caught.value) == text
+    printed = "".join(traceback.format_exception(caught.value))  # what a traceback of the error prints
+    assert printed.count("Traceback (most recent call last):") == 1 and printed.endswith(f".{text}\n")  # the error alone: nothing beneath it
+    says_nothing_of_it(str(caught.value), printed)
+    assert epic.API_URL not in str(caught.value) and epic.API_URL not in printed  # the address the module asks, by the constant that holds it
+
+
+@pytest.mark.parametrize(("mirror", "text"), MIRRORS)
+def test_epic_a_failed_run_says_what_the_mirror_did_and_leaves_no_address_in_any_line(epic_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, mirror: Callable[[], Mirror], text: str) -> None:
+    """The line that ends a failed run began with the address that was asked for. It says now the class of the error and what the mirror did; no line of the run, at any level, nor anything the run raises holds the address or the key. The run exits 1 and leaves the previous file, as before."""
+    monkeypatch.setattr(epic.requests, "get", mirror())
+
+    with caplog.at_level(logging.DEBUG):  # every logger, at every level: what the run says is all of it
+        with pytest.raises(SystemExit) as stopped:
+            epic.main()
+
+    assert stopped.value.code == 1
+    assert (epic_root / EPIC_OUTPUT).read_text(encoding="utf-8") == PREVIOUS  # the file of the previous run stays as it was
+    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert failed.name == EPIC and failed.getMessage() == f"{EPIC_FAILED}: {text}" and failed.exc_info is None
+    said = caplog.text + "".join(as_logged(caplog)) + "".join(traceback.format_exception(stopped.value))  # every line, and what leaves the run
+    says_nothing_of_it(said)
+    assert epic.API_URL not in said and urlsplit(epic.API_URL).hostname not in said  # the address the module asks, by the constant that holds it
+
+
+@THREE_WAYS
+def test_epic_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_one(epic_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again; its line printed the message, with its class in front. The frames stay with it: a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(epic, "fetch_free_games", fails_with(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=EPIC):
+        with pytest.raises(SystemExit) as stopped:
+            epic.main()
+
+    assert stopped.value.code == 1
+    said = s.loud(caplog, EPIC)
+    assert [line.message.split("\n", 1)[0] for line in said] == [f"{EPIC_FAILED}: {text}"]
+    assert said[0].traceback is False  # no traceback object on the record either: it quotes every message of the chain
+    frames = said[0].message
+    separator = "\nThe above exception was the direct cause of the following exception:\n"
+    assert frames.startswith(f"{EPIC_FAILED}: {text}\nTraceback (most recent call last):\n")
+    assert frames.count("\nTraceback (most recent call last):\n") == (2 if text == "KeyError" else 1)
+    upper = frames.rsplit(separator, 1)[-1]
+    assert functions_in(upper) == ["main", "stage", "over_a_request_error" if text == "KeyError" else "raised"]  # through the entry point, from the stage that raised
+    if text == "KeyError":
+        below = frames.split(separator, 1)[0]
+        assert functions_in(below) == ["over_a_request_error", "raised"]  # the error of the request first
+        assert "requests.exceptions.ConnectionError: ConnectionError" in below  # its class, never its message
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+# --- ABTorrents: the feed of a private tracker, whose address carries the passkey of the account ---#
+
+ABTORRENTS = abtorrents.logger.name
+ABTORRENTS_FAILED = "ABTorrents ETL failed"
+ABTORRENTS_OUTPUT = Path("data") / "goldigging_scavenging" / "output" / "abtorrents_rss_entries.json"
+FEED_ADDRESS = f"https://{HOST}/rss.php?cat=14&key={KEY}"  # the feed address the environment holds: the key in its query string
+NOT_A_FEED = b"<!DOCTYPE html><html><head><title>Login</title></head><body><h1>Please log in.</h1></body></html>"
+FEED_THAT_STOPS = b'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>'  # its header names a feed, and the body ends before any entry
+
+
+class Feed:
+    """What ``requests.get`` answers to the address of a feed: a status, a body and its type."""
+
+    def __init__(self, status: int, body: bytes = b"", content_type: str | None = "application/rss+xml; charset=UTF-8") -> None:
+        self.status_code = status
+        self.content = body
+        self.headers = {} if content_type is None else {"Content-Type": content_type}
+
+
+def tracker_that(monkeypatch: pytest.MonkeyPatch, answer: Feed | BaseException) -> None:
+    """Make ``requests.get`` answer ``answer`` to the one request a run makes, or raise it."""
+
+    def asking(url: str, **options: object) -> Feed:
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(abtorrents.requests, "get", asking)
+
+
+# What a tracker that cannot be read answers, and what the error of the module says of it. The host of the tracker stays in the
+# line: a bare host carries neither the key nor the path, and it tells which tracker failed. The address never is in it.
+TRACKER_ANSWERS = [
+    pytest.param(lambda: Feed(403, b"<html>denied</html>", "text/html"), "HTTP 403", id="refused"),
+    pytest.param(lambda: no_answer(FEED_ADDRESS), "no answer (ConnectionError)", id="no-answer"),
+    pytest.param(lambda: Feed(200, NOT_A_FEED, "text/html; charset=utf-8"), "the answer is not a feed", id="login-page"),
+    pytest.param(lambda: Feed(200, FEED_THAT_STOPS), "the feed is not well formed and no entry could be read", id="feed-that-stops"),
+]
+
+
+@pytest.fixture()
+def abtorrents_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path``, with the file of the previous run in place: a failed run must leave it as it is."""
+    monkeypatch.setattr(abtorrents, "get_project_root", lambda: str(tmp_path))
+    previous = tmp_path / ABTORRENTS_OUTPUT
+    previous.parent.mkdir(parents=True)
+    previous.write_text(PREVIOUS, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(("answer", "reason"), TRACKER_ANSWERS)
+def test_abtorrents_a_feed_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(abtorrents_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer: Callable[[], Feed | BaseException], reason: str) -> None:
+    """The line that ends a failed run quoted the message of the error of the module, which names the host of the tracker and what it answered. The line says the class of that error now; the address of the feed, whose query carries the key, is in no line. The run exits 1 and leaves the previous file, as before."""
+    monkeypatch.setenv(abtorrents.ENV_KEY, FEED_ADDRESS)
+    tracker_that(monkeypatch, answer())
+
+    with caplog.at_level(logging.WARNING, logger=ABTORRENTS):
+        with pytest.raises(SystemExit) as stopped:
+            abtorrents.main()
+
+    assert stopped.value.code == 1
+    assert (abtorrents_root / ABTORRENTS_OUTPUT).read_text(encoding="utf-8") == PREVIOUS  # the file of the previous run stays as it was
+    assert [line.message for line in s.loud(caplog, ABTORRENTS)] == [f"{ABTORRENTS_FAILED}: ABTorrentsError: {HOST}: {reason}"]  # the class of the error, the host alone, and what the tracker answered
+    for text in (caplog.text, *as_logged(caplog)):
+        assert KEY not in text and "://" not in text and "/rss.php" not in text, text  # the address never: its query carries the key
+
+
+# --- Audible releases: a page of the window that cannot be read ends the reading, and the pages read before it are kept ---#
+
+AUDIBLE = "ETL.audible_releases"  # the name the base class gives the logger of the ETL
+A_PAGE_OF_RELEASES = '<li class="productListItem"><h3 class="bc-heading"><a href="/p/B00000001">La escuela que quiero</a></h3></li>'  # a page of the window, at its smallest
+THE_SECOND_PAGE = f"https://{HOST}/newreleases?page=2&key={KEY}"  # made up, key included: what the error of the request repeats
+
+
+class _Settings:
+    """What the base class asks of the settings: the root its folders hang from."""
+
+    def __init__(self, project_root: Path) -> None:
+        self.project_root = str(project_root)
+        self.etl = SimpleNamespace(batch_size=100)
+
+
+@pytest.fixture()
+def releases_etl(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> audible.AudibleReleasesETL:
+    """The ETL of the releases, with its folders under ``tmp_path``, three pages at most and no wait between two pages."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
+    monkeypatch.setattr(audible.time, "sleep", lambda seconds: None)
+    return audible.AudibleReleasesETL(max_pages=3)
+
+
+def site_that(monkeypatch: pytest.MonkeyPatch, second_page: requests.Response | BaseException | None = None) -> list[int]:
+    """Make ``requests.get`` answer the first page of the window with one release, and ``second_page`` to the second: a status, an error of a request, or (``None``) an empty page.
+
+    The list returned collects the numbers of the pages asked for.
+    """
+    asked: list[int] = []
+
+    def answering(url: str, **options: object) -> requests.Response:
+        page = int(parse_qs(urlsplit(url).query)["page"][0])
+        asked.append(page)
+        assert page in (1, 2), f"page {page} was asked for"  # the reading ends at the second page
+        answer = requests.Response()
+        answer.status_code = 200
+        answer.encoding = "utf-8"
+        if page == 2:
+            if isinstance(second_page, BaseException):
+                raise second_page
+            return second_page if second_page is not None else answer  # an empty answer when nothing else is given
+        answer._content = f"<html><body><ul>{A_PAGE_OF_RELEASES}</ul></body></html>".encode()
+        return answer
+
+    monkeypatch.setattr(audible.requests, "get", answering)
+    return asked
+
+
+def a_refusal(address: str = ADDRESS, status: int = 403) -> requests.Response:
+    """The answer of a site that refuses by its status: ``raise_for_status`` leaves an error whose message repeats the whole address asked for, the key included."""
+    answer = requests.Response()
+    answer.status_code = status
+    answer.reason = "Forbidden"
+    answer.url = address
+    return answer
+
+
+def nobody_answered(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The second page gets no answer: the error of the request names the path asked for, the key included."""
+    return site_that(monkeypatch, no_answer(THE_SECOND_PAGE))
+
+
+def the_site_refused(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The second page is refused by its status."""
+    return site_that(monkeypatch, a_refusal(THE_SECOND_PAGE))
+
+
+def the_parser_failed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The parser raises a local error on the second page alone, an empty one, whose message names no address."""
+    reading = audible.parse_releases_page
+
+    def parsing(html: str) -> list[dict[str, Any]]:
+        if not html:
+            raise a_local_error()
+        return reading(html)
+
+    monkeypatch.setattr(audible, "parse_releases_page", parsing)
+    return site_that(monkeypatch)
+
+
+AUDIBLE_READINGS = [
+    pytest.param(nobody_answered, "ConnectionError", id="no-answer"),
+    pytest.param(the_site_refused, "HTTPError 403", id="refused"),  # the class of an error of the library, then the status: no colon
+    pytest.param(the_parser_failed, "ValueError: the answer holds no price", id="parser"),
+]
+
+
+@pytest.mark.parametrize(("failing", "text"), AUDIBLE_READINGS)
+def test_audible_a_page_that_cannot_be_read_ends_the_window_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, releases_etl: audible.AudibleReleasesETL, caplog: pytest.LogCaptureFixture, failing: Callable[[pytest.MonkeyPatch], list[int]], text: str) -> None:
+    """The line of a page that failed quoted the error, whose message repeats the whole address that was asked for. The pages read before it are kept and the reading stops there, as before; the line says the class of the error, and a local error keeps its message."""
+    asked = failing(monkeypatch)
+
+    with caplog.at_level(logging.WARNING, logger=AUDIBLE):
+        releases = releases_etl.extract()
+
+    assert asked == [1, 2]  # the reading ends at the page that failed: the third is never asked for, as before
+    assert [release["title"] for release in releases] == ["La escuela que quiero"]  # what the first page gave is kept, as before
+    assert [line.message for line in s.loud(caplog, AUDIBLE)] == [f"Failed fetching page 2: {text}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- Pluralsight: a catalog read in a browser, page by page ---#
+
+PLURALSIGHT = "ETL.pluralsight_courses"  # the name the base class gives the logger of the ETL
+
+
+def fails_with_async(mistake: BaseException) -> Callable[..., Any]:
+    """A stage its caller awaits, which raises ``mistake``."""
+
+    async def stage(*args: object, **options: object) -> None:
+        raise mistake
+
+    return stage
+
+
+@pytest.fixture()
+def catalog_in_a_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pluralsight.PluralsightETL:
+    """The ETL of Pluralsight with its folders under ``tmp_path``, two pages at most and no wait between two pages."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
+    monkeypatch.setattr(pluralsight.random, "uniform", lambda low, high: 0)
+    monkeypatch.setattr("playwright.async_api.async_playwright", no_browser)
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # extract() runs its loop through the helper, in a thread
+    return pluralsight.PluralsightETL(max_pages=2)
+
+
+def browser_that_answers(monkeypatch: pytest.MonkeyPatch) -> Browser:
+    """Make ``async_playwright()`` answer a browser whose every navigation answers an empty page."""
+    browser = Browser(None, answered=100)
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: browser)
+    return browser
+
+
+# Where a page of the catalog fails, and what the line says of it: in the navigation (the call log of the browser names the
+# address of the page), or in its content.
+PLURALSIGHT_PAGES = [
+    pytest.param("navigation", navigation_that_times_out, "Error", id="navigation"),
+    pytest.param("content", a_local_error, "ValueError: the answer holds no price", id="local-error"),
+    pytest.param("content", an_error_naming_the_address, "ValueError", id="naming-the-address"),
+    pytest.param("content", over_a_request_error, "KeyError", id="over-a-request-error"),
+]
+
+
+@pytest.mark.parametrize(("where", "failing", "text"), PLURALSIGHT_PAGES)
+def test_pluralsight_a_page_that_cannot_be_read_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, where: str, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler of a page quoted the error, and the call log of a navigation that failed names the address that was asked for, the key included. The page gives no course and the next one is read, as before."""
+    mistake = failing()
+    browser = browser_that_answers(monkeypatch)
+    if where == "navigation":
+        browser.error, browser.answered = mistake, 0  # every navigation raises
+    else:
+        monkeypatch.setattr(browser, "content", fails_with_async(mistake))
+
+    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+        courses = catalog_in_a_browser.extract()
+
+    assert courses == [] and len(browser.visited) == 2  # both pages are asked for: a page that fails costs that page alone, as before
+    said = s.loud(caplog, PLURALSIGHT)
+    assert [line.message for line in said if line.level == "ERROR"] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+def test_pluralsight_a_browser_that_cannot_be_launched_is_logged_by_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler around the whole reading quoted the error of the browser. Nothing is read, as before."""
+    browser = browser_that_answers(monkeypatch)
+    monkeypatch.setattr(browser, "launch", fails_with_async(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+        courses = catalog_in_a_browser.extract()
+
+    assert courses == [] and browser.visited == []  # no page is asked for, as before
+    assert [line.message for line in s.loud(caplog, PLURALSIGHT)] == [f"Error in async extraction: {text}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+def test_pluralsight_a_page_whose_reading_raises_out_of_its_handler_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler of the loop over the pages quoted the error of a page whose reading raised out of the handler of the page. The next page is read, as before."""
+    browser = browser_that_answers(monkeypatch)
+    monkeypatch.setattr(catalog_in_a_browser, "_extract_page_async", fails_with_async(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+        courses = catalog_in_a_browser.extract()
+
+    assert courses == [] and browser.visited == []  # no navigation is made: the reading of every page raises before it
+    assert [line.message for line in s.loud(caplog, PLURALSIGHT)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- Gumroad and Viajeros Piratas: two scrapers that page in a listing read in a browser, and the wrapper of their entry point ---#
+
+SCRAPER_FAILED = "Scraper failed"  # the words the line of the entry point starts with
+A_GUMROAD_PAGE = "<html><body><pre>" + json.dumps({"products": [{"permalink": "a-toy", "name": "A toy made for this file"}], "total": 1}) + "</pre></body></html>"  # one product, and no page after it
+AN_EMPTY_PAGE = "<html><body></body></html>"
+
+
+class Listing(NamedTuple):
+    """A scraper that pages in a listing: its module, its class, the name of the logger of the ETL, the name the base class knows the ETL by, and the command line of a short run."""
+
+    module: ModuleType
+    scraper: type
+    etl: str  # the logger the base class gives the ETL
+    name: str  # what the error of a failed run names
+    argv: list[str]
+
+
+GUMROAD = Listing(gumroad, gumroad.GumroadScraperETL, "ETL.gumroad_scraper", "gumroad_scraper", ["gumroad_scraper_etl.py", "--max-items", "48"])
+VIAJEROS = Listing(viajeros, viajeros.ViajerosPrivatasETL, "ETL.viajeros_piratas", "viajeros_piratas", ["viajeros_piratas_etl.py", "--max-pages", "2"])
+LISTINGS = [pytest.param(GUMROAD, id="gumroad"), pytest.param(VIAJEROS, id="viajeros")]
+
+
+class ListingBrowser(Browser):
+    """The browser of a scraper that pages in a listing: the first navigation raises ``error``, and every one after it answers ``page``."""
+
+    def __init__(self, error: BaseException, page: str) -> None:
+        super().__init__(error)
+        self.page = page
+
+    async def goto(self, url: str, **options: Any) -> None:
+        self.visited.append(url)
+        if len(self.visited) == 1:
+            raise self.error
+
+    async def content(self) -> str:
+        return self.page
+
+    def set_default_timeout(self, ms: int) -> None:  # a plain call in Playwright too, not one its caller awaits
+        return None
+
+    async def wait_for_load_state(self, state: str, timeout: int | None = None) -> None:
+        return None
+
+    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
+        return None
+
+    async def query_selector_all(self, selector: str) -> list[Any]:
+        return []  # the page holds no element: no product, no deal
+
+
+def listing_browser_that(monkeypatch: pytest.MonkeyPatch, module: ModuleType, error: BaseException, page: str) -> ListingBrowser:
+    """Make ``async_playwright()`` answer, for ``module``, a browser whose first navigation raises ``error`` and whose later ones answer ``page``.
+
+    The module imports the name at its top, so the browser is installed on the module itself: doubled under the library only, it kept the real one (T-410).
+    """
+    browser = ListingBrowser(error, page)
+    monkeypatch.setattr(module, "async_playwright", lambda: browser)
+    return browser
+
+
+@pytest.fixture()
+def scraper_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path`` for an ETL built on the base class: its data folder, its checkpoints, its run summaries and its metrics land there, never under data/ of the checkout. No wait between two attempts, and no real browser: a test that reaches the one of the module forgot its own."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
+    monkeypatch.setattr(etl_base.time, "sleep", lambda seconds: None)
+    for listing in (gumroad, viajeros):  # both import the browser by name at their top
+        monkeypatch.setattr(listing, "async_playwright", no_browser)
+    return tmp_path
+
+
+def test_gumroad_an_offset_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The handler of an offset quoted the error of the browser, whose call log names the address that was asked for. The offset is asked for again and the run goes on, as before."""
+    browser = listing_browser_that(monkeypatch, gumroad, navigation_that_times_out(), A_GUMROAD_PAGE)
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        products = gumroad.GumroadScraperETL(max_items=48).extract()
+
+    assert len(products) == 1 and len(browser.visited) == 2 and browser.visited[0] == browser.visited[1]  # the offset that failed is asked for again: nothing was loaded from it, as before
+    assert [line.message for line in s.loud(caplog, GUMROAD.etl)] == ["Error at offset 0: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_viajeros_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The handler of a page quoted the error of the browser, whose call log names the address that was asked for. The page that failed costs that page alone: the next one is read, as before."""
+    browser = listing_browser_that(monkeypatch, viajeros, navigation_that_times_out(), AN_EMPTY_PAGE)
+
+    with caplog.at_level(logging.WARNING, logger=VIAJEROS.etl):
+        deals = viajeros.ViajerosPrivatasETL(max_pages=2).extract()
+
+    assert deals == [] and len(browser.visited) == 2  # both pages are asked for: the page that failed costs that page alone, as before
+    assert [line.message for line in s.loud(caplog, VIAJEROS.etl) if line.level == "ERROR"] == ["Error on page 1: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+@pytest.mark.parametrize("listing", LISTINGS)
+def test_the_wrapper_of_the_entry_point_names_the_type_of_the_error_and_raises_it_again(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, listing: Listing, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler that closes the entry point quoted the exception, whatever reaches it, and raises it again, as before. Its line says what error_text gives: a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    mistake = failing()
+    monkeypatch.setattr(listing.scraper, "run", fails_with(mistake))
+    monkeypatch.setattr(sys, "argv", listing.argv)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(type(mistake)) as raised_again:
+            listing.module.main()
+
+    assert raised_again.value is mistake  # the same error goes up: the exit code is the one it always gave
+    assert [line.message for line in s.loud(caplog, listing.module.logger.name)] == [f"{SCRAPER_FAILED}: {text}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize("listing", LISTINGS)
+def test_a_run_whose_reading_cannot_be_done_names_the_type_of_the_error_at_the_entry_point(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, listing: Listing) -> None:
+    """Through the base class: its retries say the class of the error, and so does the error it raises (T-410, in the base class). The line of the entry point said the message of that error without its class; it names it now, and the run fails as before."""
+    monkeypatch.setattr(listing.scraper, "extract", fails_with(navigation_that_times_out()))
+    monkeypatch.setattr(sys, "argv", listing.argv)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ETLError):
+            listing.module.main()
+
+    assert [line.message for line in s.loud(caplog, listing.module.logger.name)] == [f"{SCRAPER_FAILED}: ETLError: ETL process '{listing.name}' failed: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))

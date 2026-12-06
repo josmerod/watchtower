@@ -40,6 +40,7 @@ from urllib.parse import quote
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.openalex_auth import openalex_auth_headers
@@ -84,7 +85,7 @@ def fetch_daily_papers() -> list[dict[str, Any]]:
         response.raise_for_status()
         items = response.json()
     except (requests.RequestException, ValueError) as exc:
-        logger.error(f"Could not fetch HF daily papers: {exc}")
+        logger.error(f"Could not fetch HF daily papers: {error_text(exc)}")
         raise
 
     for item in items:
@@ -182,8 +183,9 @@ def _openalex_get(params: str) -> dict[str, Any] | None:
 
     ``params`` is appended to ``OPENALEX_API_BASE`` and must already be
     URL-encoded. The mailto query parameter is still sent. The API key, when
-    the environment has one, goes in a header (T-259): this function logs the
-    URL of a failed lookup, and the key must not be in it.
+    the environment has one, goes in a header (T-259). A failed lookup is
+    logged at DEBUG by the type of the error alone (T-410): neither the
+    address that was asked for nor the message that repeats it is written.
     """
     url = f"{OPENALEX_API_BASE}{params}"
     separator = "&" if "?" in params else "?"
@@ -194,7 +196,7 @@ def _openalex_get(params: str) -> dict[str, Any] | None:
         payload = response.json()
         return payload if isinstance(payload, dict) else None
     except (requests.RequestException, ValueError) as exc:
-        logger.debug(f"OpenAlex lookup failed for {url}: {exc}")
+        logger.debug(f"OpenAlex lookup failed ({error_text(exc)})")
         return None
 
 
@@ -249,6 +251,9 @@ def _crossref_get(params: str) -> dict[str, Any] | None:
 
     ``params`` is appended to ``CROSSREF_API_BASE`` and must already be
     URL-encoded. The mailto query parameter keeps us in the polite pool.
+    A failed lookup is logged at DEBUG by the type of the error alone
+    (T-410): neither the address that was asked for nor the message that
+    repeats it is written.
     """
     url = f"{CROSSREF_API_BASE}{params}"
     separator = "&" if "?" in params else "?"
@@ -259,7 +264,7 @@ def _crossref_get(params: str) -> dict[str, Any] | None:
         payload = response.json()
         return payload if isinstance(payload, dict) else None
     except (requests.RequestException, ValueError) as exc:
-        logger.debug(f"CrossRef lookup failed for {url}: {exc}")
+        logger.debug(f"CrossRef lookup failed ({error_text(exc)})")
         return None
 
 
@@ -454,11 +459,11 @@ def main() -> None:
             cache = enrich_with_citations(records)
             save_citation_cache(cache)
         except Exception as exc:  # enrichment is best-effort, never block the main save
-            logger.warning(f"Citation enrichment failed; saving papers without counts: {exc}")
+            logger.warning(f"Citation enrichment failed; saving papers without counts: {error_text(exc)}")
         save_daily_papers(records)
         logger.info(f"HF daily papers ETL complete: {len(records)} papers.")
     except Exception as exc:
-        logger.error(f"HF daily papers ETL failed: {exc}")
+        logger.error(f"HF daily papers ETL failed: {error_text(exc)}")
         raise
 
 
