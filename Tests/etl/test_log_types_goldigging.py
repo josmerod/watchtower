@@ -39,6 +39,7 @@ from src.etl.goldigging import goldigging_pluralsight_courses as pluralsight
 from src.etl.goldigging import goldigging_youtube_posts as youtube
 from src.etl.goldigging import gumroad_scraper_etl as gumroad
 from src.etl.goldigging import humble_books_etl as books_etl
+from src.etl.goldigging import viajeros_piratas_etl as viajeros
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.utils.logging import StructuredFormatter, get_logger
@@ -856,12 +857,26 @@ def test_pluralsight_a_page_whose_reading_raises_out_of_its_handler_is_logged_by
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
-# --- Gumroad: the free products of a listing read in a browser, offset by offset ---#
+# --- Gumroad and Viajeros Piratas: two scrapers that page in a listing read in a browser, and the wrapper of their entry point ---#
 
-GUMROAD = "ETL.gumroad_scraper"  # the name the base class gives the logger of the ETL
-GUMROAD_ENTRY_POINT = gumroad.logger.name  # the logger the entry point of the module speaks through
 SCRAPER_FAILED = "Scraper failed"  # the words the line of the entry point starts with
 A_GUMROAD_PAGE = "<html><body><pre>" + json.dumps({"products": [{"permalink": "a-toy", "name": "A toy made for this file"}], "total": 1}) + "</pre></body></html>"  # one product, and no page after it
+AN_EMPTY_PAGE = "<html><body></body></html>"
+
+
+class Listing(NamedTuple):
+    """A scraper that pages in a listing: its module, its class, the name of the logger of the ETL, the name the base class knows the ETL by, and the command line of a short run."""
+
+    module: ModuleType
+    scraper: type
+    etl: str  # the logger the base class gives the ETL
+    name: str  # what the error of a failed run names
+    argv: list[str]
+
+
+GUMROAD = Listing(gumroad, gumroad.GumroadScraperETL, "ETL.gumroad_scraper", "gumroad_scraper", ["gumroad_scraper_etl.py", "--max-items", "48"])
+VIAJEROS = Listing(viajeros, viajeros.ViajerosPrivatasETL, "ETL.viajeros_piratas", "viajeros_piratas", ["viajeros_piratas_etl.py", "--max-pages", "2"])
+LISTINGS = [pytest.param(GUMROAD, id="gumroad"), pytest.param(VIAJEROS, id="viajeros")]
 
 
 class ListingBrowser(Browser):
@@ -885,6 +900,12 @@ class ListingBrowser(Browser):
     async def wait_for_load_state(self, state: str, timeout: int | None = None) -> None:
         return None
 
+    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
+        return None
+
+    async def query_selector_all(self, selector: str) -> list[Any]:
+        return []  # the page holds no element: no product, no deal
+
 
 def listing_browser_that(monkeypatch: pytest.MonkeyPatch, module: ModuleType, error: BaseException, page: str) -> ListingBrowser:
     """Make ``async_playwright()`` answer, for ``module``, a browser whose first navigation raises ``error`` and whose later ones answer ``page``.
@@ -901,7 +922,8 @@ def scraper_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """The project root is ``tmp_path`` for an ETL built on the base class: its data folder, its checkpoints, its run summaries and its metrics land there, never under data/ of the checkout. No wait between two attempts, and no real browser: a test that reaches the one of the module forgot its own."""
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
     monkeypatch.setattr(etl_base.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(gumroad, "async_playwright", no_browser)
+    for listing in (gumroad, viajeros):  # both import the browser by name at their top
+        monkeypatch.setattr(listing, "async_playwright", no_browser)
     return tmp_path
 
 
@@ -909,38 +931,52 @@ def test_gumroad_an_offset_that_cannot_be_loaded_is_logged_by_its_number_and_the
     """The handler of an offset quoted the error of the browser, whose call log names the address that was asked for. The offset is asked for again and the run goes on, as before."""
     browser = listing_browser_that(monkeypatch, gumroad, navigation_that_times_out(), A_GUMROAD_PAGE)
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD):
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
         products = gumroad.GumroadScraperETL(max_items=48).extract()
 
     assert len(products) == 1 and len(browser.visited) == 2 and browser.visited[0] == browser.visited[1]  # the offset that failed is asked for again: nothing was loaded from it, as before
-    assert [line.message for line in s.loud(caplog, GUMROAD)] == ["Error at offset 0: Error"]
+    assert [line.message for line in s.loud(caplog, GUMROAD.etl)] == ["Error at offset 0: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_viajeros_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The handler of a page quoted the error of the browser, whose call log names the address that was asked for. The page that failed costs that page alone: the next one is read, as before."""
+    browser = listing_browser_that(monkeypatch, viajeros, navigation_that_times_out(), AN_EMPTY_PAGE)
+
+    with caplog.at_level(logging.WARNING, logger=VIAJEROS.etl):
+        deals = viajeros.ViajerosPrivatasETL(max_pages=2).extract()
+
+    assert deals == [] and len(browser.visited) == 2  # both pages are asked for: the page that failed costs that page alone, as before
+    assert [line.message for line in s.loud(caplog, VIAJEROS.etl) if line.level == "ERROR"] == ["Error on page 1: Error"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
 @THREE_WAYS
-def test_gumroad_the_wrapper_of_the_entry_point_names_the_type_of_the_error_and_raises_it_again(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+@pytest.mark.parametrize("listing", LISTINGS)
+def test_the_wrapper_of_the_entry_point_names_the_type_of_the_error_and_raises_it_again(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, listing: Listing, failing: Callable[[], BaseException], text: str) -> None:
     """The handler that closes the entry point quoted the exception, whatever reaches it, and raises it again, as before. Its line says what error_text gives: a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
     mistake = failing()
-    monkeypatch.setattr(gumroad.GumroadScraperETL, "run", fails_with(mistake))
-    monkeypatch.setattr(sys, "argv", ["gumroad_scraper_etl.py", "--max-items", "48"])
+    monkeypatch.setattr(listing.scraper, "run", fails_with(mistake))
+    monkeypatch.setattr(sys, "argv", listing.argv)
 
     with caplog.at_level(logging.WARNING):
         with pytest.raises(type(mistake)) as raised_again:
-            gumroad.main()
+            listing.module.main()
 
     assert raised_again.value is mistake  # the same error goes up: the exit code is the one it always gave
-    assert [line.message for line in s.loud(caplog, GUMROAD_ENTRY_POINT)] == [f"{SCRAPER_FAILED}: {text}"]
+    assert [line.message for line in s.loud(caplog, listing.module.logger.name)] == [f"{SCRAPER_FAILED}: {text}"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
-def test_gumroad_a_run_whose_reading_cannot_be_done_names_the_type_at_every_hand(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("listing", LISTINGS)
+def test_a_run_whose_reading_cannot_be_done_names_the_type_of_the_error_at_the_entry_point(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, listing: Listing) -> None:
     """Through the base class: its retries say the class of the error, and so does the error it raises (T-410, in the base class). The line of the entry point said the message of that error without its class; it names it now, and the run fails as before."""
-    monkeypatch.setattr(gumroad.GumroadScraperETL, "extract", fails_with(navigation_that_times_out()))
-    monkeypatch.setattr(sys, "argv", ["gumroad_scraper_etl.py", "--max-items", "48"])
+    monkeypatch.setattr(listing.scraper, "extract", fails_with(navigation_that_times_out()))
+    monkeypatch.setattr(sys, "argv", listing.argv)
 
     with caplog.at_level(logging.WARNING):
         with pytest.raises(ETLError):
-            gumroad.main()
+            listing.module.main()
 
-    assert [line.message for line in s.loud(caplog, GUMROAD_ENTRY_POINT)] == [f"{SCRAPER_FAILED}: ETLError: ETL process 'gumroad_scraper' failed: Error"]
+    assert [line.message for line in s.loud(caplog, listing.module.logger.name)] == [f"{SCRAPER_FAILED}: ETLError: ETL process '{listing.name}' failed: Error"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
