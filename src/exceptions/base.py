@@ -3,30 +3,11 @@
 from __future__ import annotations
 
 import traceback
-import urllib.error
 from datetime import datetime
+from functools import cache
 from typing import Any
 
 from src.utils.datetime_utils import utc_now
-
-# The errors that come out of an HTTP library: their message repeats the address that was asked for, with its query string.
-# Each is imported guarded (T-410): this module must stay importable without any of them, and ``httpx`` is no dependency of
-# the project (it arrives with ``openai``).
-_HTTP_ERRORS: tuple[type[BaseException], ...] = (urllib.error.URLError,)
-
-try:
-    from requests.exceptions import RequestException as _RequestsRequestException
-
-    _HTTP_ERRORS += (_RequestsRequestException,)
-except ImportError:  # pragma: no cover - requests is not installed
-    pass
-
-try:
-    from httpx import HTTPError as _HttpxHTTPError
-
-    _HTTP_ERRORS += (_HttpxHTTPError,)
-except ImportError:  # pragma: no cover - httpx is not installed
-    pass
 
 
 class WatchtowerError(Exception):
@@ -333,13 +314,46 @@ _DIRECT_CAUSE = "The above exception was the direct cause of the following excep
 _DURING_HANDLING = "During handling of the above exception, another exception occurred:"
 
 
+@cache
+def _http_libraries() -> tuple[tuple[type[BaseException], ...], type[BaseException]]:
+    """The errors that come out of an HTTP library: ``urllib``, ``requests`` and ``httpx``.
+
+    Their message repeats the address that was asked for, with its query string. They are imported here, the first time one
+    is looked for, and kept from then on: ``src.utils.file_system`` imports this module, so every process of the project
+    does, and the two clients take about a quarter of a second to import on a development machine. Each is imported guarded,
+    as ``src/utils/retry.py`` does: this module must stay importable without any of them, and ``httpx`` is no dependency of
+    the project (it arrives with ``openai``).
+
+    Returns:
+        Every class the errors of the three libraries derive from, and the ``HTTPError`` of ``urllib``, whose ``code`` is
+        the status of the answer.
+    """
+    import urllib.error
+
+    errors: tuple[type[BaseException], ...] = (urllib.error.URLError,)
+    try:
+        from requests.exceptions import RequestException
+
+        errors += (RequestException,)
+    except ImportError:  # pragma: no cover - requests is not installed
+        pass
+    try:
+        from httpx import HTTPError
+
+        errors += (HTTPError,)
+    except ImportError:  # pragma: no cover - httpx is not installed
+        pass
+    return errors, urllib.error.HTTPError
+
+
 def _status_of(error: BaseException) -> int | None:
     """The HTTP status ``error`` carries, or None when it carries none.
 
     ``urlopen`` raises an ``HTTPError`` whose ``code`` is the status of the answer. ``requests`` attaches the answer to the
     errors it raises once an answer came, and ``httpx`` does the same: the status is the ``status_code`` of that ``response``.
     """
-    status = error.code if isinstance(error, urllib.error.HTTPError) else getattr(getattr(error, "response", None), "status_code", None)
+    _, urllib_http_error = _http_libraries()
+    status = getattr(error, "code", None) if isinstance(error, urllib_http_error) else getattr(getattr(error, "response", None), "status_code", None)
     return status if isinstance(status, int) and not isinstance(status, bool) else None
 
 
@@ -356,11 +370,12 @@ def _from_http_library(error: BaseException) -> bool:
 
     Only ``__cause__`` is followed, each error once: an error raised over a request error carries its message in its own.
     """
+    http_errors, _ = _http_libraries()
     walked: list[BaseException] = []
     current: BaseException | None = error
     while current is not None and not any(current is seen for seen in walked):
         walked.append(current)
-        if isinstance(current, _HTTP_ERRORS):
+        if isinstance(current, http_errors):
             return True
         current = current.__cause__
     return False

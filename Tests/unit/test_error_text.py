@@ -228,12 +228,24 @@ def test_the_markers_are_looked_up_in_the_lower_cased_text(marker: str) -> None:
     assert error_text(error) == "ValueError"
 
 
-# --- the module stays importable without the HTTP libraries ---
+# --- the module stays importable without the HTTP libraries, and imports none of them unasked ---
+
+
+def _alone(tmp_path: Path, code: str) -> None:
+    """Run ``code`` in a fresh interpreter on this checkout, with no ``WATCHTOWER_`` variable of this process; it must end with 0."""
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("WATCHTOWER_")}
+    environment["PYTHONPATH"] = str(CHECKOUT)
+    environment["WATCHTOWER_PROJECT_ROOT"] = str(tmp_path)
+
+    done = subprocess.run([sys.executable, "-X", "utf8", "-c", textwrap.dedent(code)], cwd=tmp_path, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+    assert done.returncode == 0, f"the subprocess ended with {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
 
 
 def test_the_module_is_importable_without_the_http_libraries(tmp_path: Path) -> None:
     """``requests`` and ``httpx`` are imported guarded. Without them the module imports, and the rules that need neither hold."""
-    child = textwrap.dedent(
+    _alone(
+        tmp_path,
         f"""
         import sys
         import urllib.error
@@ -250,20 +262,41 @@ def test_the_module_is_importable_without_the_http_libraries(tmp_path: Path) -> 
         import src.exceptions.base as base
 
         assert "requests" not in sys.modules and "httpx" not in sys.modules
-        assert base._HTTP_ERRORS == (urllib.error.URLError,), base._HTTP_ERRORS
+        assert base._http_libraries() == ((urllib.error.URLError,), urllib.error.HTTPError)
         assert base.error_text(ValueError("nothing in {ADDRESS}")) == "ValueError"
         assert base.error_text(urllib.error.HTTPError("{ADDRESS}", 503, "refused", None, None)) == "HTTPError 503"
         assert base.error_text(KeyError("title")) == "KeyError: 'title'"
         assert base.error_frames(KeyError("title")) == "builtins.KeyError: KeyError: 'title'\\n"
-        """
+        """,
     )
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("WATCHTOWER_")}
-    environment["PYTHONPATH"] = str(CHECKOUT)
-    environment["WATCHTOWER_PROJECT_ROOT"] = str(tmp_path)
 
-    done = subprocess.run([sys.executable, "-X", "utf8", "-c", child], cwd=tmp_path, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=120)
 
-    assert done.returncode == 0, f"the subprocess ended with {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
+def test_importing_the_module_imports_no_http_library(tmp_path: Path) -> None:
+    """``src.utils.file_system`` imports this module, so every process of the project does. The three libraries, a quarter of a second together, come the first time one is looked for, and are kept from then on."""
+    _alone(
+        tmp_path,
+        """
+        import sys
+
+        import src.exceptions.base as base
+
+
+        def loaded():
+            return sorted({name.split(".")[0] for name in sys.modules if name.split(".")[0] in ("requests", "httpx", "urllib")})
+
+
+        assert loaded() == [], loaded()  # the module imported none of the three
+        assert "requests" not in sys.modules and "httpx" not in sys.modules
+
+        classes, http_error = base._http_libraries()
+
+        assert (http_error.__module__, http_error.__name__) == ("urllib.error", "HTTPError")
+        assert [(cls.__module__, cls.__name__) for cls in classes] == [("urllib.error", "URLError"), ("requests.exceptions", "RequestException"), ("httpx", "HTTPError")]
+        assert loaded() == ["httpx", "requests", "urllib"], loaded()  # the first look imported them
+        again = base._http_libraries()
+        assert again is not None and again[0] is classes  # and kept: the same objects from then on
+        """,
+    )
 
 
 # --- error_frames ---
