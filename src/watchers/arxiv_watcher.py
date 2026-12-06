@@ -66,6 +66,10 @@ class ArxivWatcher(BaseWatcher):
         ["cs.AR", "cs.OS"],  # Systems & Cloud
         ["quant-ph"],  # Quantum Computing
         ["cs.DB", "cs.DS", "cs.IR"],  # Data Engineering
+        # In the main query too, but cs.LG takes most of its hundred papers: on 2026-12-06 one paper of the 571 of a run
+        # carried cs.NE, the file of the category held that one, and the freshness watcher saw it go stale a week later.
+        # Asked on its own it brings its hundred, like the other groups.
+        ["cs.NE"],  # Neural and Evolutionary Computing
     ]
     EXTRA_GROUP_MAX_RESULTS = 100
 
@@ -431,7 +435,8 @@ class ArxivWatcher(BaseWatcher):
         (small queries avoid the API's "Query too complex" limit) and returns
         the de-duplicated union. Every group is one request (the main one asks
         for ``max_results``, 50, each other for 100): a greater number per group
-        would not lower the six requests of a run (T-336).
+        would not lower the seven requests of a run (six in T-336; the seventh
+        asks for cs.NE on its own).
 
         Args:
             max_total_results (int): Maximum number of papers for the MAIN
