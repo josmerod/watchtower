@@ -68,13 +68,14 @@ def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5, missing: li
                 if hasattr(feed, "status") and feed.status != 200:
                     raise Exception(f"Failed to fetch feed, HTTP status {feed.status}")
                 if not feed.entries:
-                    logger.warning(f"No entries found in podcast feed {rss_url}, attempt {attempt + 1}/{max_retries}")
+                    # Both lines name the feed by its name, as the lines of a failed request do: never by its address (T-418)
+                    logger.warning(f"No entries found in podcast feed {source}, attempt {attempt + 1}/{max_retries}")
                     if attempt < max_retries - 1:
                         logger.info(f"Retrying {rss_url} after {retry_delay}s...")
                         time.sleep(retry_delay)
                         continue
                     else:
-                        logger.error(f"Giving up on {rss_url} after {max_retries} attempts with no entries")
+                        logger.error(f"Giving up on {source} after {max_retries} attempts with no entries")
                         break
                 for entry in feed.entries:
                     episode = {

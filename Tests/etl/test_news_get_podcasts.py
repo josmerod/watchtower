@@ -128,16 +128,24 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch
 
 
 @pytest.mark.parametrize("broken", ["raises", "no entries"])
-def test_one_failed_feed_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], broken: str) -> None:
-    """The other feeds are saved: one dead feed is not a dead source."""
+def test_one_failed_feed_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture, broken: str) -> None:
+    """The other feeds are saved: one dead feed is not a dead source.
+
+    A feed that answers with nothing is said so three times and given up with an error, and both lines name the feed by its
+    name, as the lines of a failed request do: never by its address (T-418). No warning and no error of the run names one."""
     _previous(root)
     dead_url = etl.PODCAST_FEEDS[FIRST]
     _answer(monkeypatch, _healthy({dead_url: requests.ConnectionError if broken == "raises" else _rss()}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
 
     saved = json.loads(root.joinpath(*FOLDERS, "podcasts_latest.json").read_text(encoding="utf-8"))
     assert len(saved) == len(etl.PODCAST_FEEDS) - 1 and FIRST not in {episode["source"] for episode in saved}
+    if broken == "no entries":
+        assert _lines(caplog, "WARNING", "No entries found") == [f"No entries found in podcast feed {FIRST}, attempt {attempt}/3" for attempt in (1, 2, 3)]
+        assert _lines(caplog, "ERROR", "Giving up") == [f"Giving up on {FIRST} after 3 attempts with no entries"]
+    _no_address(caplog)
 
 
 def test_a_feed_without_entries_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
@@ -331,6 +339,7 @@ def test_a_feed_that_answers_with_nothing_keeps_its_episodes_of_the_previous_fil
     assert asked.count(etl.PODCAST_FEEDS[FIRST]) == 3 and sleeps == [5, 5]  # asked three times, as before
     assert _titles(_file(root)) == KEPT_TITLES + READ_TITLES
     assert _kept_lines(caplog) == [KEPT.format(3, "s", FIRST)]
+    _no_address(caplog)
 
 
 def test_the_kept_episodes_take_the_place_of_their_feed_in_the_order_of_the_feeds(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
