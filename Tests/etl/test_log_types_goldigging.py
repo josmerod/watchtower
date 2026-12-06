@@ -13,6 +13,7 @@ no browser is launched, and every file a module writes goes to tmp_path, never d
 
 import asyncio
 import logging
+import traceback
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
@@ -26,10 +27,12 @@ from yt_dlp.utils import DownloadError
 
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from src.etl.goldigging import epic_free_games_etl as epic
 from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
 from src.etl.goldigging import goldigging_youtube_posts as youtube
 from src.etl.goldigging import humble_books_etl as books_etl
+from src.exceptions.base import error_text
 from src.utils.logging import StructuredFormatter, get_logger
 
 HOST = "example.invalid"
@@ -451,6 +454,127 @@ def test_youtube_a_crash_ends_the_run_with_the_type_and_the_frames_of_the_error(
     frames = said[0].message
     separator = "\nThe above exception was the direct cause of the following exception:\n"
     assert frames.startswith(f"{YOUTUBE_FAILED}: {text}\nTraceback (most recent call last):\n")
+    assert frames.count("\nTraceback (most recent call last):\n") == (2 if text == "KeyError" else 1)
+    upper = frames.rsplit(separator, 1)[-1]
+    assert functions_in(upper) == ["main", "stage", "over_a_request_error" if text == "KeyError" else "raised"]  # through the entry point, from the stage that raised
+    if text == "KeyError":
+        below = frames.split(separator, 1)[0]
+        assert functions_in(below) == ["over_a_request_error", "raised"]  # the error of the request first
+        assert "requests.exceptions.ConnectionError: ConnectionError" in below  # its class, never its message
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+# --- Epic free games: the offers through the mirror of Free To Keep, asked once a run ---#
+
+EPIC = epic.logger.name
+EPIC_FAILED = "Epic Free Games ETL failed"
+EPIC_OUTPUT = Path("data") / "epic_free_games" / "output" / "epic_free_games_latest.json"  # the file the Shopping + Scavenging tab reads
+PREVIOUS = '[{"title": "Last week\'s game"}]'  # what the run before left in the file
+
+
+class Answer:
+    """What ``requests.get`` answers: a status and a body. ``json`` raises what a decoder does over a body that is not JSON."""
+
+    def __init__(self, status: int, body: bytes = b"", payload: Any = None, decoder_error: Exception | None = None) -> None:
+        self.status_code = status
+        self.content = body
+        self.payload = payload
+        self.decoder_error = decoder_error if decoder_error is not None else ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    def json(self) -> Any:
+        if self.payload is None:
+            raise self.decoder_error
+        return self.payload
+
+
+class Mirror:
+    """``requests.get`` as a run asks the mirror: it answers in turn an ``Answer`` or the error it raises; the last one repeats."""
+
+    def __init__(self, *answers: Answer | Exception) -> None:
+        self.answers = answers
+        self.calls = 0
+
+    def __call__(self, url: str, **options: Any) -> Answer:
+        answer = self.answers[min(self.calls, len(self.answers) - 1)]
+        self.calls += 1
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+# What a mirror that cannot be read answers, and what the error of the module says of it. The decoder of the library raises an error of its
+# own over a body that is not JSON: an error of ``requests`` and a ``ValueError`` both, so the module catches it like the other.
+MIRRORS = [
+    pytest.param(lambda: Mirror(Answer(403, b"<html>no</html>")), "EpicSourceError: HTTP 403", id="refusal"),
+    pytest.param(lambda: Mirror(*[no_answer(f"https://{HOST}/offers") for _ in range(epic.ATTEMPTS)]), f"EpicSourceError: no answer (ConnectionError), {epic.ATTEMPTS} attempts", id="dropped-connection"),
+    pytest.param(lambda: Mirror(Answer(200, b"<!doctype html><title>Maintenance</title>")), "EpicSourceError: the answer is not JSON", id="not-json"),
+    pytest.param(lambda: Mirror(Answer(200, b"<!doctype html>", decoder_error=requests.exceptions.JSONDecodeError("Expecting value", "<!doctype html>", 0))), "EpicSourceError: the answer is not JSON", id="not-json-as-the-library-raises-it"),
+    pytest.param(lambda: Mirror(Answer(200, payload={"error": "unknown store"})), "EpicSourceError: the answer holds no list of items", id="no-list-of-items"),
+    pytest.param(lambda: Mirror(*[Answer(503, b"later") for _ in range(epic.ATTEMPTS)]), f"EpicSourceError: HTTP 503, {epic.ATTEMPTS} attempts", id="server-error"),
+]
+
+
+@pytest.fixture()
+def epic_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path``, no retry wait, and the file of the previous run is in place: a failed run must leave it as it is."""
+    monkeypatch.setattr(epic, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(epic.time, "sleep", lambda seconds: None)
+    previous = tmp_path / EPIC_OUTPUT
+    previous.parent.mkdir(parents=True)
+    previous.write_text(PREVIOUS, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(("mirror", "text"), MIRRORS)
+def test_epic_the_error_of_a_mirror_that_cannot_be_read_says_what_it_did_and_nothing_of_the_address(monkeypatch: pytest.MonkeyPatch, mirror: Callable[[], Mirror], text: str) -> None:
+    """The error the module raises was built with the address that was asked for, so every line that quoted it repeated the address. It says now the status or the class of the failure, and nothing of the request stays beneath it: a traceback would print the message of the request."""
+    monkeypatch.setattr(epic.requests, "get", mirror())
+
+    with pytest.raises(epic.EpicSourceError) as caught:
+        epic.fetch_payload()
+
+    assert error_text(caught.value) == text
+    printed = "".join(traceback.format_exception(caught.value))  # what a traceback of the error prints
+    assert printed.count("Traceback (most recent call last):") == 1 and printed.endswith(f".{text}\n")  # the error alone: nothing beneath it
+    says_nothing_of_it(str(caught.value), printed)
+    assert epic.API_URL not in str(caught.value) and epic.API_URL not in printed  # the address the module asks, by the constant that holds it
+
+
+@pytest.mark.parametrize(("mirror", "text"), MIRRORS)
+def test_epic_a_failed_run_says_what_the_mirror_did_and_leaves_no_address_in_any_line(epic_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, mirror: Callable[[], Mirror], text: str) -> None:
+    """The line that ends a failed run began with the address that was asked for. It says now the class of the error and what the mirror did; no line of the run, at any level, nor anything the run raises holds the address or the key. The run exits 1 and leaves the previous file, as before."""
+    monkeypatch.setattr(epic.requests, "get", mirror())
+
+    with caplog.at_level(logging.DEBUG):  # every logger, at every level: what the run says is all of it
+        with pytest.raises(SystemExit) as stopped:
+            epic.main()
+
+    assert stopped.value.code == 1
+    assert (epic_root / EPIC_OUTPUT).read_text(encoding="utf-8") == PREVIOUS  # the file of the previous run stays as it was
+    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert failed.name == EPIC and failed.getMessage() == f"{EPIC_FAILED}: {text}" and failed.exc_info is None
+    said = caplog.text + "".join(as_logged(caplog)) + "".join(traceback.format_exception(stopped.value))  # every line, and what leaves the run
+    says_nothing_of_it(said)
+    assert epic.API_URL not in said and urlsplit(epic.API_URL).hostname not in said  # the address the module asks, by the constant that holds it
+
+
+@THREE_WAYS
+def test_epic_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_one(epic_root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again; its line printed the message, with its class in front. The frames stay with it: a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(epic, "fetch_free_games", fails_with(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=EPIC):
+        with pytest.raises(SystemExit) as stopped:
+            epic.main()
+
+    assert stopped.value.code == 1
+    said = s.loud(caplog, EPIC)
+    assert [line.message.split("\n", 1)[0] for line in said] == [f"{EPIC_FAILED}: {text}"]
+    assert said[0].traceback is False  # no traceback object on the record either: it quotes every message of the chain
+    frames = said[0].message
+    separator = "\nThe above exception was the direct cause of the following exception:\n"
+    assert frames.startswith(f"{EPIC_FAILED}: {text}\nTraceback (most recent call last):\n")
     assert frames.count("\nTraceback (most recent call last):\n") == (2 if text == "KeyError" else 1)
     upper = frames.rsplit(separator, 1)[-1]
     assert functions_in(upper) == ["main", "stage", "over_a_request_error" if text == "KeyError" else "raised"]  # through the entry point, from the stage that raised
