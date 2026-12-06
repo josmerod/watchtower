@@ -5,12 +5,27 @@ or title, ensuring that the dataset only contains unique course entries.
 """
 
 import json
+from datetime import datetime
 from typing import Any
 
+from src.utils.datetime_utils import read_stamp
 from src.utils.logging import get_logger
 
 # Set up logging
 logger = get_logger("course_deduplication")
+
+
+def _when_scraped(course: dict[str, Any]) -> datetime:
+    """The instant the ``scraped_at`` of ``course`` names, in UTC; the oldest there is when it carries no stamp that can be read.
+
+    The stamp is read through ``read_stamp()``. A file holds stamps with their zone next to those of before, without one, and
+    on the same day their texts sort in another order than their instants: ``T`` comes after a space whatever the hour
+    (T-409). A course without a readable stamp sorts last, as an empty text did.
+    """
+    try:
+        return read_stamp(course.get("scraped_at", ""))
+    except ValueError:
+        return datetime.min
 
 
 def deduplicate_courses(courses: list[dict[str, Any]], key_field: str = "url", prefer_newer: bool = True) -> tuple[list[dict[str, Any]], int]:
@@ -49,7 +64,7 @@ def deduplicate_courses(courses: list[dict[str, Any]], key_field: str = "url", p
     if prefer_newer and any("scraped_at" in course for course in courses):
         sorted_courses = sorted(
             courses,
-            key=lambda c: c.get("scraped_at", ""),  # Default to empty string if not present
+            key=_when_scraped,  # By the instant the stamp names, never by its text: the two orders disagree on a file of both kinds
             reverse=True,  # Newer entries first
         )
     else:

@@ -162,6 +162,50 @@ class TestDiffNewModels:
         # All 35 ids still land in the seen-map even though the feed is capped.
         assert len(diff["seen_map"]) == 36
 
+    # A seen map of both kinds, as a file holds it since a stamp names its zone (T-409): the stamps of before, without
+    # one, next to those of today. On the same day a space sorts before ``T`` whatever the hour, and ``min()`` over the
+    # texts of the map took the late stamp of before for the first one tracked.
+    EARLY_AS_TODAY = "2026-12-06T01:00:00+00:00"
+    LATE_AS_BEFORE = "2026-12-06 23:00:00.000000"
+
+    def test_tracked_since_is_the_oldest_instant_whatever_way_the_stamps_are_written(self, models):
+        """The oldest stamp of the map by the instant it names. By their texts the run of eleven at night was taken for the first: a space sorts before ``T`` on the same day, whatever the hour."""
+        seen = {m["id"]: self.EARLY_AS_TODAY for m in models}
+        seen[models[0]["id"]] = self.LATE_AS_BEFORE
+        assert min(seen.values()) == self.LATE_AS_BEFORE  # by their texts, the late one is the "oldest"
+
+        diff = diff_new_models(models, seen, self.NOW)
+
+        assert diff["tracked_since"] == self.EARLY_AS_TODAY  # the first instant tracked: one in the morning
+
+    def test_tracked_since_comes_out_with_its_zone_when_the_oldest_stamp_of_the_map_carries_none(self, models):
+        """The other way round, where the texts agree: the oldest is a stamp of before, and it comes out like every stamp of the file, its instant unchanged."""
+        seen = {m["id"]: "2026-12-06T23:00:00+00:00" for m in models}
+        seen[models[0]["id"]] = "2026-12-06 01:00:00.123456"  # as ``str`` of a clock without its zone writes it
+
+        diff = diff_new_models(models, seen, self.NOW)
+
+        assert diff["tracked_since"] == "2026-12-06T01:00:00.123456+00:00"
+
+    def test_a_stamp_of_the_seen_map_that_names_no_moment_is_left_out_and_said_and_never_fails_the_run(self, models, caplog):
+        """``min()`` never raised on such a stamp, and neither does the reader now: the oldest of those that name a moment is taken, a line at WARNING says how many were left out, and a map of none falls back to the clock of the run."""
+        from src.etl.benchmarks import openrouter_models_etl as etl
+
+        partly = {m["id"]: "not a date" for m in models}
+        partly[models[0]["id"]] = "2026-08-27T00:00:00+00:00"
+        wholly = {m["id"]: "not a date" for m in models}
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            kept = diff_new_models(models, partly, self.NOW)
+            first = [record.getMessage() for record in caplog.records]
+            caplog.clear()
+            fell_back = diff_new_models(models, wholly, self.NOW)
+            second = [record.getMessage() for record in caplog.records]
+
+        assert (kept["tracked_since"], fell_back["tracked_since"]) == ("2026-08-27T00:00:00+00:00", self.NOW)
+        said = "Stamps of the seen-map that name no moment, left out of tracked_since: "
+        assert (first, second) == ([said + "3"], [said + "4"])
+
 
 class TestLoadSeenMap:
     def test_missing_file_returns_empty(self, tmp_path, monkeypatch):

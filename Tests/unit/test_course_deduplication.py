@@ -1,10 +1,13 @@
 """The course deduplication utility (``src/utils/course_deduplication.py``).
 
 Its only caller is the Coursera catalog scraper, which merges each run's scrape into the catalog it keeps: the copy of a course
-it has already seen must give way to the fresh one, or the course never updates. Until 2026-12-05 the opposite happened.
+it has already seen must give way to the fresh one, or the course never updates. Until 2026-12-05 the opposite happened. Since
+a stamp names its zone (T-409) the catalog holds stamps of both kinds, and the newest copy is the newest instant.
 """
 
 import json
+
+import pytest
 
 from src.etl.goldigging.goldigging_coursera_courses import CourseraScraper
 from src.utils.course_deduplication import deduplicate_courses
@@ -27,8 +30,31 @@ def test_the_order_of_the_list_does_not_decide_which_copy_is_kept():
         assert [course["title"] for course in kept] == ["A new title"]
 
 
-def test_a_course_without_a_stamp_loses_against_a_dated_one():
+# What a catalog holds since a stamp names its zone (T-409): the courses of the runs before, dated without it, next to those
+# written through ``utc_stamp()``. On the same day the order of the TEXTS is not the order of the instants: ``T`` sorts after
+# a space whatever the hour.
+LATE_AS_BEFORE = "2026-12-06 23:00:00.000000"  # the late copy, as ``str`` of a datetime without its zone writes it
+EARLY_AS_TODAY = "2026-12-06T01:00:00+00:00"  # the early copy, as a stamp of ours names its zone
+COPIES = {LATE_AS_BEFORE: "A new title", EARLY_AS_TODAY: "An old title"}  # the stamp of each copy, and its title
+
+
+@pytest.mark.parametrize("given", [(LATE_AS_BEFORE, EARLY_AS_TODAY), (EARLY_AS_TODAY, LATE_AS_BEFORE)], ids=["late copy first", "early copy first"])
+def test_the_newest_copy_is_the_newest_instant_whatever_way_the_two_stamps_are_written(given):
+    """Two copies of one course on the same day, each written the way its own run wrote a stamp: the late copy is kept, whichever comes first.
+    Sorted by their texts the early one won, and the course would have gone on showing the copy of before."""
+    assert EARLY_AS_TODAY > LATE_AS_BEFORE  # by their texts, the early copy is the "newest"
+
+    kept, removed = deduplicate_courses([{"url": URL, "title": COPIES[stamp], "scraped_at": stamp} for stamp in given], key_field="url", prefer_newer=True)
+
+    assert [course["title"] for course in kept] == ["A new title"] and removed == 1
+
+
+@pytest.mark.parametrize("stamp", [None, "", "not a date"], ids=["without a stamp", "an empty stamp", "a stamp that names no moment"])
+def test_a_course_whose_stamp_names_no_moment_loses_against_a_dated_one(stamp):
+    """It sorts last, as a course without a stamp always did. Sorted by text, ``not a date`` came after any date and won."""
     unstamped = {"url": URL, "title": "No stamp"}
+    if stamp is not None:
+        unstamped["scraped_at"] = stamp
 
     kept, removed = deduplicate_courses([unstamped, OLD], key_field="url", prefer_newer=True)
 
