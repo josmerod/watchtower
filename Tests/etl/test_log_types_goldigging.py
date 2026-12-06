@@ -12,12 +12,14 @@ no browser is launched, and every file a module writes goes to tmp_path, never d
 """
 
 import asyncio
+import json
 import logging
+import sys
 import traceback
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Any, Callable, NamedTuple, TypeVar
+from typing import Any, Callable, NamedTuple, NoReturn, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -35,8 +37,10 @@ from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
 from src.etl.goldigging import goldigging_pluralsight_courses as pluralsight
 from src.etl.goldigging import goldigging_youtube_posts as youtube
+from src.etl.goldigging import gumroad_scraper_etl as gumroad
 from src.etl.goldigging import humble_books_etl as books_etl
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.utils.logging import StructuredFormatter, get_logger
 
 HOST = "example.invalid"
@@ -250,7 +254,8 @@ class Browser:
 
 @pytest.fixture()
 def catalog_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """The project root is ``tmp_path`` for the scrapers of a catalog: their folders land there, never under data/ of the checkout."""
+    """The project root is ``tmp_path`` for the scrapers of a catalog: their folders land there, never under data/ of the checkout. No real browser: a test that reaches one forgot to install the browser of this file."""
+    monkeypatch.setattr("playwright.async_api.async_playwright", no_browser)
     for module in (coursera, deeplearningai):
         monkeypatch.setattr(module, "get_project_root", lambda: str(tmp_path))
         monkeypatch.setattr(module, "ensure_directories", lambda directories: None)
@@ -262,6 +267,12 @@ def browser_that(monkeypatch: pytest.MonkeyPatch, error: BaseException, answered
     browser = Browser(error, answered)
     monkeypatch.setattr("playwright.async_api.async_playwright", lambda: browser)
     return browser
+
+
+def no_browser() -> NoReturn:
+    """In place of the browser, for a test that forgot to install the one of this file: it must never launch a real one."""
+
+    raise AssertionError("a real browser was about to be launched: the test must install the browser of this file")
 
 
 def run_that(mistake: BaseException) -> Callable[..., Any]:
@@ -777,6 +788,7 @@ def catalog_in_a_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> plu
     """The ETL of Pluralsight with its folders under ``tmp_path``, two pages at most and no wait between two pages."""
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
     monkeypatch.setattr(pluralsight.random, "uniform", lambda low, high: 0)
+    monkeypatch.setattr("playwright.async_api.async_playwright", no_browser)
     return pluralsight.PluralsightETL(max_pages=2)
 
 
@@ -841,4 +853,94 @@ def test_pluralsight_a_page_whose_reading_raises_out_of_its_handler_is_logged_by
 
     assert courses == [] and browser.visited == []  # no navigation is made: the reading of every page raises before it
     assert [line.message for line in s.loud(caplog, PLURALSIGHT)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- Gumroad: the free products of a listing read in a browser, offset by offset ---#
+
+GUMROAD = "ETL.gumroad_scraper"  # the name the base class gives the logger of the ETL
+GUMROAD_ENTRY_POINT = gumroad.logger.name  # the logger the entry point of the module speaks through
+SCRAPER_FAILED = "Scraper failed"  # the words the line of the entry point starts with
+A_GUMROAD_PAGE = "<html><body><pre>" + json.dumps({"products": [{"permalink": "a-toy", "name": "A toy made for this file"}], "total": 1}) + "</pre></body></html>"  # one product, and no page after it
+
+
+class ListingBrowser(Browser):
+    """The browser of a scraper that pages in a listing: the first navigation raises ``error``, and every one after it answers ``page``."""
+
+    def __init__(self, error: BaseException, page: str) -> None:
+        super().__init__(error)
+        self.page = page
+
+    async def goto(self, url: str, **options: Any) -> None:
+        self.visited.append(url)
+        if len(self.visited) == 1:
+            raise self.error
+
+    async def content(self) -> str:
+        return self.page
+
+    def set_default_timeout(self, ms: int) -> None:  # a plain call in Playwright too, not one its caller awaits
+        return None
+
+    async def wait_for_load_state(self, state: str, timeout: int | None = None) -> None:
+        return None
+
+
+def listing_browser_that(monkeypatch: pytest.MonkeyPatch, module: ModuleType, error: BaseException, page: str) -> ListingBrowser:
+    """Make ``async_playwright()`` answer, for ``module``, a browser whose first navigation raises ``error`` and whose later ones answer ``page``.
+
+    The module imports the name at its top, so the browser is installed on the module itself: doubled under the library only, it kept the real one (T-410).
+    """
+    browser = ListingBrowser(error, page)
+    monkeypatch.setattr(module, "async_playwright", lambda: browser)
+    return browser
+
+
+@pytest.fixture()
+def scraper_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path`` for an ETL built on the base class: its data folder, its checkpoints, its run summaries and its metrics land there, never under data/ of the checkout. No wait between two attempts, and no real browser: a test that reaches the one of the module forgot its own."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
+    monkeypatch.setattr(etl_base.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(gumroad, "async_playwright", no_browser)
+    return tmp_path
+
+
+def test_gumroad_an_offset_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The handler of an offset quoted the error of the browser, whose call log names the address that was asked for. The offset is asked for again and the run goes on, as before."""
+    browser = listing_browser_that(monkeypatch, gumroad, navigation_that_times_out(), A_GUMROAD_PAGE)
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD):
+        products = gumroad.GumroadScraperETL(max_items=48).extract()
+
+    assert len(products) == 1 and len(browser.visited) == 2 and browser.visited[0] == browser.visited[1]  # the offset that failed is asked for again: nothing was loaded from it, as before
+    assert [line.message for line in s.loud(caplog, GUMROAD)] == ["Error at offset 0: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+def test_gumroad_the_wrapper_of_the_entry_point_names_the_type_of_the_error_and_raises_it_again(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler that closes the entry point quoted the exception, whatever reaches it, and raises it again, as before. Its line says what error_text gives: a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    mistake = failing()
+    monkeypatch.setattr(gumroad.GumroadScraperETL, "run", fails_with(mistake))
+    monkeypatch.setattr(sys, "argv", ["gumroad_scraper_etl.py", "--max-items", "48"])
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(type(mistake)) as raised_again:
+            gumroad.main()
+
+    assert raised_again.value is mistake  # the same error goes up: the exit code is the one it always gave
+    assert [line.message for line in s.loud(caplog, GUMROAD_ENTRY_POINT)] == [f"{SCRAPER_FAILED}: {text}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_gumroad_a_run_whose_reading_cannot_be_done_names_the_type_at_every_hand(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Through the base class: its retries say the class of the error, and so does the error it raises (T-410, in the base class). The line of the entry point said the message of that error without its class; it names it now, and the run fails as before."""
+    monkeypatch.setattr(gumroad.GumroadScraperETL, "extract", fails_with(navigation_that_times_out()))
+    monkeypatch.setattr(sys, "argv", ["gumroad_scraper_etl.py", "--max-items", "48"])
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ETLError):
+            gumroad.main()
+
+    assert [line.message for line in s.loud(caplog, GUMROAD_ENTRY_POINT)] == [f"{SCRAPER_FAILED}: ETLError: ETL process 'gumroad_scraper' failed: Error"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
