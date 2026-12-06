@@ -131,7 +131,7 @@ def load_coursera_data():
     file_path = next((p for p in COURSERA_DATA_PATHS if file_exists(p)), None)
 
     if file_path is None:
-        print(f"Warning (Coursera): No data file found at any of: {COURSERA_DATA_PATHS}")
+        logger.warning(f"Warning (Coursera): No data file found at any of: {COURSERA_DATA_PATHS}")
         ALL_COURSES_DATA["coursera"] = pd.DataFrame()
         COURSES_DATA_LOADED["coursera"] = True  # Mark as attempt to prevent reload loop
         return
@@ -139,13 +139,13 @@ def load_coursera_data():
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (Coursera): Failed to load or parse {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (Coursera): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["coursera"] = pd.DataFrame()
         COURSES_DATA_LOADED["coursera"] = True
         return
 
     if df.empty:
-        print(f"Info (Coursera): {file_path} was empty.")
+        logger.info(f"Info (Coursera): {file_path} was empty.")
         ALL_COURSES_DATA["coursera"] = pd.DataFrame()
         COURSES_DATA_LOADED["coursera"] = True
         return
@@ -196,7 +196,7 @@ def load_coursera_data():
 
     ALL_COURSES_DATA["coursera"] = df
     COURSES_DATA_LOADED["coursera"] = True
-    print(f"Info (Coursera): Loaded {len(df)} courses.")
+    logger.info(f"Info (Coursera): Loaded {len(df)} courses.")
 
 
 def load_udemy_data():
@@ -204,23 +204,23 @@ def load_udemy_data():
     file_path = UDEMY_DATA_PATH
 
     if not file_exists(file_path):
-        print(f"Warning (Udemy): File not found at {os.path.abspath(file_path)}")
+        logger.warning(f"Warning (Udemy): File not found at {os.path.abspath(file_path)}")
         ALL_COURSES_DATA["udemy"] = pd.DataFrame()
         COURSES_DATA_LOADED["udemy"] = True
         return
 
-    print(f"DEBUG (Udemy): Attempting to load from {file_path}")
+    logger.debug(f"DEBUG (Udemy): Attempting to load from {file_path}")
 
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (Udemy): Failed to load or parse {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (Udemy): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["udemy"] = pd.DataFrame()
         COURSES_DATA_LOADED["udemy"] = True
         return
 
     if df.empty:
-        print(f"Info (Udemy): {file_path} was empty.")
+        logger.info(f"Info (Udemy): {file_path} was empty.")
         ALL_COURSES_DATA["udemy"] = pd.DataFrame()
         COURSES_DATA_LOADED["udemy"] = True
         return
@@ -264,7 +264,7 @@ def load_udemy_data():
 
     ALL_COURSES_DATA["udemy"] = df
     COURSES_DATA_LOADED["udemy"] = True
-    print(f"Info (Udemy): Loaded {len(df)} courses.")
+    logger.info(f"Info (Udemy): Loaded {len(df)} courses.")
 
 
 def _sort_by_first_detected(df: pd.DataFrame, with_time: bool = False) -> pd.DataFrame:
@@ -300,14 +300,14 @@ def load_ms_applied_skills_data():
     global ALL_COURSES_DATA, COURSES_DATA_LOADED
     file_path = MS_APPLIED_SKILLS_DATA_PATH
     if not file_exists(file_path):
-        print(f"Warning (MS Skills): File not found at {file_path}")
+        logger.warning(f"Warning (MS Skills): File not found at {file_path}")
         ALL_COURSES_DATA["ms_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["ms_skills"] = True
         return
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (MS Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (MS Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["ms_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["ms_skills"] = True
         return
@@ -321,21 +321,21 @@ def load_ms_applied_skills_data():
     df = df.fillna("N/A")
     ALL_COURSES_DATA["ms_skills"] = df
     COURSES_DATA_LOADED["ms_skills"] = True
-    print(f"Info (MS Skills): Loaded {len(df)} items.")
+    logger.info(f"Info (MS Skills): Loaded {len(df)} items.")
 
 
 def load_aws_skill_builder_data():
     global ALL_COURSES_DATA, COURSES_DATA_LOADED
     file_path = AWS_SKILL_BUILDER_DATA_PATH
     if not file_exists(file_path):
-        print(f"Warning (AWS Skills): File not found at {file_path}")
+        logger.warning(f"Warning (AWS Skills): File not found at {file_path}")
         ALL_COURSES_DATA["aws_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["aws_skills"] = True
         return
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (AWS Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (AWS Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["aws_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["aws_skills"] = True
         return
@@ -349,21 +349,21 @@ def load_aws_skill_builder_data():
     df = df.fillna("N/A")
     ALL_COURSES_DATA["aws_skills"] = df
     COURSES_DATA_LOADED["aws_skills"] = True
-    print(f"Info (AWS Skills): Loaded {len(df)} items.")
+    logger.info(f"Info (AWS Skills): Loaded {len(df)} items.")
 
 
 def load_gcp_skills_boost_data():
     global ALL_COURSES_DATA, COURSES_DATA_LOADED
     file_path = GCP_SKILLS_BOOST_DATA_PATH
     if not file_exists(file_path):
-        print(f"Warning (GCP Skills): File not found at {file_path}")
+        logger.warning(f"Warning (GCP Skills): File not found at {file_path}")
         ALL_COURSES_DATA["gcp_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["gcp_skills"] = True
         return
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (GCP Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (GCP Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["gcp_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["gcp_skills"] = True
         return
@@ -377,7 +377,7 @@ def load_gcp_skills_boost_data():
     df = df.fillna("N/A")
     ALL_COURSES_DATA["gcp_skills"] = df
     COURSES_DATA_LOADED["gcp_skills"] = True
-    print(f"Info (GCP Skills): Loaded {len(df)} items.")
+    logger.info(f"Info (GCP Skills): Loaded {len(df)} items.")
 
 
 def _duration_es(value) -> str:
@@ -413,14 +413,14 @@ def load_linkedin_learning_data():
     global ALL_COURSES_DATA, COURSES_DATA_LOADED
     file_path = LINKEDIN_LEARNING_DATA_PATH
     if not file_exists(file_path):
-        print(f"Warning (LinkedIn Learning): File not found at {file_path}")
+        logger.warning(f"Warning (LinkedIn Learning): File not found at {file_path}")
         ALL_COURSES_DATA["linkedin_learning"] = pd.DataFrame()
         COURSES_DATA_LOADED["linkedin_learning"] = True
         return
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (LinkedIn Learning): Failed to load or parse {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (LinkedIn Learning): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["linkedin_learning"] = pd.DataFrame()
         COURSES_DATA_LOADED["linkedin_learning"] = True
         return
@@ -456,7 +456,7 @@ def load_linkedin_learning_data():
 
     ALL_COURSES_DATA["linkedin_learning"] = frame
     COURSES_DATA_LOADED["linkedin_learning"] = True
-    print(f"Info (LinkedIn Learning): Loaded {len(frame)} courses.")
+    logger.info(f"Info (LinkedIn Learning): Loaded {len(frame)} courses.")
 
 
 def load_all_courses_data():
@@ -471,7 +471,7 @@ def load_all_courses_data():
     load_aws_skill_builder_data()
     load_gcp_skills_boost_data()
     _COURSES_LOADED_AT = time.time()
-    print("Attempted to load all courses data.")
+    logger.debug("Attempted to load all courses data.")
 
 
 _COURSES_LOADED_AT = 0.0
@@ -1455,6 +1455,6 @@ if __name__ == "__main__":
     app_test = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
     app_test.layout = dbc.Container(render_courses_tab(), fluid=True, className="py-4")
     register_courses_callbacks(app_test)  # Register callbacks
-    print(f"Coursera data loaded: {COURSES_DATA_LOADED['coursera']}, Count: {len(ALL_COURSES_DATA['coursera'])}")
-    print(f"Udemy data loaded: {COURSES_DATA_LOADED['udemy']}, Count: {len(ALL_COURSES_DATA['udemy'])}")
+    logger.debug(f"Coursera data loaded: {COURSES_DATA_LOADED['coursera']}, Count: {len(ALL_COURSES_DATA['coursera'])}")
+    logger.debug(f"Udemy data loaded: {COURSES_DATA_LOADED['udemy']}, Count: {len(ALL_COURSES_DATA['udemy'])}")
     app_test.run(debug=True, port=8059)

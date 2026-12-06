@@ -6,12 +6,13 @@ printed to the console. The first names the type and holds neither the address n
 message.
 
 ``app.py`` has four lines: the watch of the slow renders, the fallback of ``/health`` and of ``/metrics`` (the
-error goes into the JSON), and the cards of the header. The loaders of Learning have no logger: six lines only
-print. The loaders of Games log through the logger of their module (T-422), and two of them catch ``ValueError``
-only, so they are met with a failure of that class that carries the request error's message. Five lines printed a
-traceback without naming their exception (Mi cartera twice, the star of the saved items, the filter of the CVEs, the
-watch): each handler takes one, keeps its words and carries the frames of ``error_frames``. Two files are read behind
-a handler of ``(OSError, ValueError)``: the changelog and the CVEs of NVD, both at WARNING, which stays their level.
+error goes into the JSON), and the cards of the header. The loaders of Learning and of Games log through the logger
+of their module (T-422); two of Games catch ``ValueError`` only, so they are met with a failure of that class that
+carries the request error's message. Five lines printed a traceback without naming their exception (Mi cartera
+twice, the star of the saved items, the filter of the CVEs, the watch): each handler takes one, keeps its words and
+carries the frames of ``error_frames``. Two files are read behind a handler of ``(OSError, ValueError)``: the
+changelog and the CVEs of NVD, both at WARNING, which stays their level. No handler of this unit prints: the console
+is still read, and a line there that quotes the error fails.
 
 The callbacks are called the way the browser calls them, POST /_dash-update-component through Flask's test client:
 those of the tabs on a bare Dash app, the cards of the header on the dashboard's own app. The watch is run in the
@@ -85,7 +86,7 @@ MS_CERTS_ACTIVATE = f"{MS_CERTS['search_id']}-activate"
 
 LEARNING = [
     *[
-        say.direct(f"courses:{line}", courses_tab, loader, fail=files_that_pandas_cannot_read, printed=True)
+        say.direct(f"courses:{line}", courses_tab, loader, fail=files_that_pandas_cannot_read, log=True)
         for line, loader in (
             (141, courses_tab.load_coursera_data),
             (214, courses_tab.load_udemy_data),
@@ -203,11 +204,13 @@ CASES = [*APP, *LEARNING, *GAMES, *MARKETS, *SAVED_ITEMS, *SECURITY, *CHANGELOG,
 @pytest.mark.parametrize("kind", say.KINDS)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_the_line_names_the_type_and_never_the_address(case: say.Case, kind: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    say.check(case, kind, monkeypatch, caplog, capsys, tmp_path)
+    said, _ = say.check(case, kind, monkeypatch, caplog, capsys, tmp_path)
+
+    assert said.printed == []  # since T-422 no handler of this unit says an error on the console
 
 
 def test_the_check_sees_a_console_line_that_still_quotes_the_error(caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
-    """Six lines of this unit, the loaders of Learning, only print: the console is read as the log is, and a line that quotes the error fails."""
+    """No handler of this unit prints any more: the console is still read as the log is, and a line that quotes the error fails."""
     printed = ModuleType("a_loader_that_quotes")
     said, _ = say.what_was_said(printed, lambda: print(f"Error (Deals): {say.request_error()}"), caplog, capsys)
     with pytest.raises(AssertionError, match="the address of the request is in"):
