@@ -7,6 +7,7 @@ packages NLTK 3.10 no longer serves. In the image the data is baked in; here not
 
 import json
 import logging
+from datetime import UTC, datetime
 
 import nltk
 import pytest
@@ -17,6 +18,7 @@ import src.utils.file_system as file_system
 from src.config.settings import get_settings
 from src.utils import nlp_classifier
 from src.utils.nlp_classifier import NLTK_RESOURCES
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 
 @pytest.fixture(autouse=True)
@@ -164,3 +166,27 @@ def test_without_a_previous_file_a_failed_lookup_is_a_warning(monkeypatch, caplo
     assert paper["github_stars"] is None and paper["github_html_url"] is None
     assert caplog.text.count("Failed to fetch GitHub info for https://github.com/owner/repo") == 1
     assert "they keep the values of the previous run" not in caplog.text
+
+
+# --- The stamps the ETL writes name their zone (T-390, outside ``news``) ---
+
+AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("clock", [madrid_clock(AFTER), utc_clock(AFTER)], ids=["a machine in Madrid", "a machine in UTC"])
+def test_the_stamp_of_the_cluster_statistics_names_its_zone_whatever_the_clock_of_the_machine(tmp_path, monkeypatch, clock):
+    """``generated_at`` of ``cluster_statistics.json`` is an aware instant in UTC.
+
+    It was the wall clock of the machine without a zone: in the container the hour of Madrid, written as if it were UTC.
+    """
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    etl = ArxivETL.__new__(ArxivETL)  # only what the statistics read: where they go, and the logger
+    etl.output_dir = tmp_path / "data" / "arxiv" / "output"
+    etl.logger = logging.getLogger("test.arxiv_etl")
+    monkeypatch.setattr(arxiv_etl, "datetime", clock)
+
+    etl._generate_cluster_statistics([{"id": "2401.00001v1", "cluster_id": 1, "cluster_label": "cs.LG"}])
+
+    statistics = json.loads((etl.output_dir.parent / "processed" / "cluster_statistics.json").read_text(encoding="utf-8"))
+    assert statistics["generated_at"] == "2026-12-06T12:00:00+00:00"

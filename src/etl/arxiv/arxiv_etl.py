@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -404,7 +404,7 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
                 }
                 for cluster_id, count in sorted(cluster_counts.items(), key=lambda x: x[1], reverse=True)
             ],
-            "generated_at": datetime.now().isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
         }
 
         # Save statistics
