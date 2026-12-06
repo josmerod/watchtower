@@ -1,6 +1,8 @@
 import json
+import logging
 import sys
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
@@ -10,10 +12,11 @@ import requests
 import urllib3
 
 from src.config.settings import get_settings
+from src.data_quality.deduplication import DeduplicationEngine
 from src.etl.base import BaseETL, ETLCheckpoint, ETLError
 from src.etl.base import DataFrameETL as ActualDataFrameETL
 from src.etl.base import SimpleETL as ActualSimpleETL
-from src.models.base import BaseModel
+from src.models.base import BaseModel, TimestampedModel
 
 
 # Basic Test Model
@@ -125,7 +128,7 @@ def test_etl_run_success(simple_etl):
 
 def test_etl_run_extract_error():
     etl = SimpleTestETL(name="extract_error_etl")
-    with pytest.raises(ETLError, match="ETL process 'extract_error_etl' failed: Simulated extraction error"):
+    with pytest.raises(ETLError, match="ETL process 'extract_error_etl' failed: ETLError: Simulated extraction error"):
         etl.run()
     assert etl.extract_called is True
     assert etl.transform_called is False
@@ -138,7 +141,7 @@ def test_etl_run_extract_error():
 def test_etl_run_transform_error():
     etl = SimpleTestETL(name="transform_error_etl")
     etl.transform_error_item = 1
-    with pytest.raises(ETLError, match="ETL process 'transform_error_etl' failed: Simulated transform error for item 1"):
+    with pytest.raises(ETLError, match="ETL process 'transform_error_etl' failed: ETLError: Simulated transform error for item 1"):
         etl.run()
     assert etl.extract_called is True
     assert etl.transform_called is True
@@ -152,7 +155,7 @@ def test_etl_run_transform_error():
 def test_etl_run_load_error():
     etl = SimpleTestETL(name="load_error_etl")
     etl.load_error = True
-    with pytest.raises(ETLError, match="ETL process 'load_error_etl' failed: Simulated load error"):
+    with pytest.raises(ETLError, match="ETL process 'load_error_etl' failed: ETLError: Simulated load error"):
         etl.run()
     assert etl.extract_called is True
     assert etl.transform_called is True
@@ -208,7 +211,7 @@ def test_etl_run_interrupted(mock_sleep, simple_etl):
 
     simple_etl.extract = interrupting_extract
 
-    with pytest.raises(ETLError, match="ETL process 'test_etl' failed: Simulated interruption during sleep"):
+    with pytest.raises(ETLError, match="ETL process 'test_etl' failed: InterruptedError: Simulated interruption during sleep"):
         simple_etl.run()
 
     metrics = simple_etl.metrics
@@ -224,14 +227,15 @@ def test_etl_log_summary_on_success(simple_etl, caplog):
 
 
 def test_etl_log_summary_on_failure(caplog):
+    """T-410: ``handle_exception`` names the stage and the class of the error, and a local error keeps its message. The extra fields of its line hold what is safe only."""
     etl_fail = SimpleTestETL(name="fail_summary_etl")
     etl_fail.load_error = True
     with pytest.raises(ETLError):  # error is expected
         etl_fail.run()
-    log_output_fail = caplog.text
-    # handle_exception logs the original message; the wrapped "ETL process '...' failed"
-    # form lives only on the raised ETLError, not in caplog.
-    assert "Simulated load error" in log_output_fail  # Check for original error
+    # The wrapped "ETL process '...' failed" form lives only on the raised ETLError, not in caplog.
+    lines = [record for record in caplog.records if record.getMessage().startswith("Exception occurred")]
+    assert [record.getMessage() for record in lines] == ["Exception occurred in fail_summary_etl: ETLError: Simulated load error"]
+    assert lines[0].extra_fields == {"error_code": "WT_ETL_ERROR", "exception_type": "ETLError", "etl_name": "fail_summary_etl"}
 
 
 def test_a_failed_run_still_writes_its_row_in_the_metrics(tmp_path):
@@ -369,7 +373,7 @@ def test_simpleetl_load_json_io_error(mock_get_logger, mock_write_json):
     with pytest.raises(ETLError) as exc_info:
         etl_instance.run()
 
-    assert "ETL process 'json_io_error_etl' failed: Disk full" in str(exc_info.value)
+    assert "ETL process 'json_io_error_etl' failed: OSError: Disk full" in str(exc_info.value)
     logged_error = any("Disk full" in str(c[0][0]) for c in mock_etl_logger.error.call_args_list)
     assert logged_error, "Original 'Disk full' error not logged by handle_exception."
 
@@ -418,7 +422,7 @@ class WatchtowerErrorETL(SimpleTestETL):
 
 def test_etl_run_with_watchtower_error():
     etl = WatchtowerErrorETL(name="wt_error_etl")
-    with pytest.raises(ETLError, match="ETL process 'wt_error_etl' failed: Simulated WatchtowerError during extract"):
+    with pytest.raises(ETLError, match="ETL process 'wt_error_etl' failed: WatchtowerError: Simulated WatchtowerError during extract"):
         etl.run()
     metrics = etl.metrics
     assert metrics.error_count > 0
@@ -431,7 +435,7 @@ class GenericErrorETL(SimpleTestETL):
 
 def test_etl_run_with_generic_error():
     etl = GenericErrorETL(name="generic_error_etl")
-    with pytest.raises(ETLError, match="ETL process 'generic_error_etl' failed: A generic value error in transform"):
+    with pytest.raises(ETLError, match="ETL process 'generic_error_etl' failed: ValueError: A generic value error in transform"):
         etl.run()
     metrics = etl.metrics
     assert metrics.error_count > 0
@@ -1001,6 +1005,47 @@ def test_fetch_url_asks_a_source_that_never_answers_three_times(monkeypatch):
     assert time.sleep.call_count == 2  # two seconds and four: before the second attempt and before the third
 
 
+ADDRESS = "https://example.invalid/feed?key=NOT-A-REAL-KEY"  # made up, the key included: no request leaves this file
+HOST = "example.invalid"
+KEY = "NOT-A-REAL-KEY"
+
+
+def _answered(status: int) -> requests.Response:
+    """What ``requests`` answers with ``status``: ``raise_for_status`` raises for it an ``HTTPError`` that repeats the address."""
+    response = requests.Response()
+    response.status_code = status
+    response.reason = "Service Unavailable" if status >= 400 else "OK"
+    response.url = ADDRESS
+    return response
+
+
+def _refusal() -> requests.exceptions.ConnectionError:
+    """What ``requests`` raises when nobody answers: the message repeats the address asked for, the key of its query string included."""
+    return requests.exceptions.ConnectionError(f"HTTPSConnectionPool(host='{HOST}', port=443): Max retries exceeded with url: /feed?key={KEY} (Caused by NewConnectionError('refused'))")
+
+
+def test_the_notice_of_a_retry_of_a_request_names_the_etl_and_never_the_address(monkeypatch, caplog):
+    """T-410: the notice printed the address asked for, and an address can carry a key. It names the ETL, the attempt, the seconds and the class of the error."""
+    with pytest.raises(requests.HTTPError) as raised:
+        _answered(503).raise_for_status()
+    assert ADDRESS in str(raised.value)  # the premise: the message of the error repeats the address, the key included
+
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    monkeypatch.setattr(time, "sleep", MagicMock())
+    get = MagicMock(side_effect=[_answered(503), _answered(503), _answered(200)])
+    monkeypatch.setattr(requests.Session, "get", get)
+
+    with caplog.at_level(logging.WARNING, logger="ETL.retry"):
+        etl.fetch_url(ADDRESS)
+
+    assert get.call_count == 3
+    assert [slept.args[0] for slept in time.sleep.call_args_list] == [2.0, 2.0]  # what the policy waits: the line says the same
+    notices = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert notices == ["Retrying the request of fetching_etl (attempt 1/3), waiting 2.0s: HTTPError 503", "Retrying the request of fetching_etl (attempt 2/3), waiting 2.0s: HTTPError 503"]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text, caplog.text
+
+
 def test_a_stage_whose_request_gave_up_is_not_started_again(monkeypatch, caplog):
     """T-401: a request that used its three attempts fails the stage at once; the base class does not run it three more times.
 
@@ -1069,4 +1114,156 @@ def test_the_last_line_of_a_stage_asked_once_says_one_attempt(monkeypatch, caplo
         etl.run()
 
     assert etl.extract.call_count == 1
-    assert "extract failed after 1 attempt: the parser lost the feed" in caplog.text
+    assert "extract failed after 1 attempt: ETLError: the parser lost the feed" in caplog.text
+
+
+# --- what a failed run says of the error (T-410) ---
+#
+# The message of a request error repeats the address that was asked for, with its query string, and an address can carry a
+# key. The log, the run summary, the metrics files and the traceback of the error raised all said it. Each says now what
+# ``error_text`` says: the class of the error with its HTTP status, and its message when the error is a local one.
+
+
+def _nothing_of_the_message(*texts: str) -> None:
+    """``texts`` hold neither the address, nor the key, nor the message of the request error."""
+    for text in texts:
+        assert HOST not in text and KEY not in text and "Max retries exceeded" not in text, text[:600]
+
+
+def _last_frame_line(frames: str) -> str:
+    """The ``File`` line of the frame where the error was raised, the last of a traceback."""
+    return [line for line in frames.splitlines() if line.startswith('  File "')][-1]
+
+
+class RefusedAtExtractETL(SimpleTestETL):
+    """An ETL whose extract is refused every time, as ``requests`` reports it when nobody answers."""
+
+    def __init__(self, **kwargs):
+        super().__init__(name="refused_at_extract_etl", retry_delay=0, **kwargs)
+        self.stages = 0
+
+    def extract(self) -> list[dict]:
+        self.stages += 1
+        raise _refusal()
+
+
+def test_a_run_whose_stage_raises_a_request_error_says_its_class_and_its_frames_and_never_its_message(tmp_path, caplog):
+    """T-410: in the log, in every file of the run under the isolated root, and in the traceback of the error raised."""
+    etl = RefusedAtExtractETL()
+    assert HOST in str(_refusal()) and KEY in str(_refusal())  # the premise
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(ETLError) as raised:
+            etl.run()
+
+    assert etl.stages == 4  # the rule changes what is said of a failure, never whether the run fails
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+    assert "extract failed after 4 attempts: ConnectionError" in caplog.text
+    assert "Exception occurred in refused_at_extract_etl: ConnectionError" in caplog.text
+
+    # The error raised keeps the frames of the failure, names neither the error beneath nor its message, and keeps its ``cause``.
+    assert str(raised.value) == "ETL process 'refused_at_extract_etl' failed: ConnectionError"
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+    assert isinstance(raised.value.cause, requests.exceptions.ConnectionError)
+    printed = "".join(traceback.format_exception(raised.value))
+    assert _last_frame_line(printed).endswith(" in extract")
+    assert printed.rstrip("\n").endswith("src.exceptions.etl.ETLError: ETL process 'refused_at_extract_etl' failed: ConnectionError")
+    _nothing_of_the_message(printed)
+
+    # Every file of the run: the summary (dated and latest), the metrics of the ETL (dated and latest) and the runs aggregate.
+    files = sorted(path for path in (Path(tmp_path) / "data").rglob("*") if path.is_file())
+    written = [path for path in files if path.name.startswith("run_summary") or path.name.endswith("_metrics.json") or path.name == "etl_runs_latest.json"]
+    assert len(written) == 5, [path.name for path in files]
+    for path in files:
+        _nothing_of_the_message(path.read_text(encoding="utf-8"))
+    for path in written:
+        content = json.loads(path.read_text(encoding="utf-8"))
+        details = content["runs"][etl.name]["errors_detail"] if path.name == "etl_runs_latest.json" else content["errors_detail"]  # the aggregate keeps the row of the run
+        assert [(detail["type"], detail["message"]) for detail in details] == [("ConnectionError", "ConnectionError")], path.name
+        assert _last_frame_line(details[0]["stack_trace"]).endswith(" in extract"), path.name
+
+
+def test_a_local_error_keeps_its_message_in_the_summary_and_its_traceback():
+    etl = SimpleTestETL(name="extract_error_etl")
+    with pytest.raises(ETLError):
+        etl.run()
+
+    detail = etl.metrics.errors_detail[0]
+    assert (detail["type"], detail["message"]) == ("ETLError", "ETLError: Simulated extraction error")
+    assert detail["stack_trace"].rstrip("\n").endswith("src.exceptions.etl.ETLError: ETLError: Simulated extraction error")
+    assert _last_frame_line(detail["stack_trace"]).endswith(" in extract")
+
+
+class UnansweredStageETL(SimpleTestETL):
+    """An ETL whose stage is answered a 503 every time: the error carries the status, and its message repeats the address."""
+
+    def __init__(self, **kwargs):
+        super().__init__(name="unanswered_stage_etl", retry_delay=0, **kwargs)
+
+    def extract(self) -> list[dict]:
+        _answered(503).raise_for_status()
+        return self.extract_data_payload
+
+
+def test_the_lines_of_a_stage_the_class_asks_again_say_the_class_and_the_status_and_never_the_address(monkeypatch, caplog):
+    """The three lines of ``_retry_operation``: the attempt that failed, and the last one when the stage is given up."""
+    monkeypatch.setattr(time, "sleep", MagicMock())
+    with pytest.raises(ETLError):
+        UnansweredStageETL().run()
+
+    said = [(record.levelname, record.getMessage()) for record in caplog.records if record.getMessage().startswith("extract failed")]
+    assert said == [("WARNING", "extract failed (attempt 1/4): HTTPError 503. Retrying in 0s..."), ("WARNING", "extract failed (attempt 2/4): HTTPError 503. Retrying in 0s..."), ("WARNING", "extract failed (attempt 3/4): HTTPError 503. Retrying in 0s..."), ("ERROR", "extract failed after 4 attempts: HTTPError 503")]
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
+def test_the_line_of_a_stage_whose_request_gave_up_says_the_class_and_never_the_address(monkeypatch, caplog):
+    """The request used its three attempts (T-401): the stage is not started again, and the line that says so quoted the error."""
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    monkeypatch.setattr(time, "sleep", MagicMock())
+    get = MagicMock(side_effect=_refusal())
+    monkeypatch.setattr(requests.Session, "get", get)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ETLError):
+            etl.run()
+
+    assert get.call_count == 3 and etl.stages == 1
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("extract failed")] == ["extract failed, its request gave up: ConnectionError"]
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
+def test_a_deduplication_that_fails_on_a_request_error_says_its_class_in_its_line_and_in_its_detail_and_never_its_message(caplog):
+    """The engine is a library too: what it raises may repeat an address. The run goes on with the records it had."""
+
+    class Stamped(TimestampedModel):
+        title: str
+        data: str
+
+    etl = SimpleTestETL(name="dedup_refused_etl", retry_delay=0)
+    etl.enable_deduplication = True
+    etl.deduplication_engine = DeduplicationEngine()
+    etl.deduplication_engine.find_duplicates = MagicMock(side_effect=_refusal())
+    etl.transform = MagicMock(return_value=[Stamped(title="first", data="first"), Stamped(title="second", data="second")])
+
+    with caplog.at_level(logging.WARNING):
+        etl.run()
+
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Deduplication failed")] == ["Deduplication failed: ConnectionError"]
+    assert etl.metrics.errors_detail[0]["message"] == "Deduplication failed: ConnectionError"
+    assert etl.metrics.records_loaded == 2
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
+def test_the_warning_of_a_summary_that_cannot_be_written_says_the_class_of_the_error_and_never_its_message(monkeypatch, caplog):
+    """Said, never raised: the run ends as it would have."""
+    refused = PermissionError(13, "Permission denied", ADDRESS)  # an OS error names the file it could not touch
+    assert HOST in str(refused) and KEY in str(refused)
+    monkeypatch.setattr("src.etl.base.write_json_whole", MagicMock(side_effect=refused))
+
+    with caplog.at_level(logging.WARNING):
+        metrics = SimpleTestETL(name="unwritable_summary_etl", retry_delay=0).run()
+
+    assert metrics.is_successful
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Failed to write ETL run summary")] == ["Failed to write ETL run summary: PermissionError"]
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))

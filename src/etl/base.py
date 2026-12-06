@@ -41,16 +41,19 @@ _FETCH_TIMEOUT = (10, 30)
 
 
 def _before_sleep_log_retry(retry_state: Any) -> None:
-    """Log before sleeping on a retry, showing URL and attempt count."""
-    # retry_state.args[0] is self (bound method), args[1] is url
-    url = retry_state.args[1] if len(retry_state.args) > 1 else "?"
-    attempt = retry_state.attempt_number
-    sleep_time = getattr(retry_state.next_action, "sleep", 0)
+    """Log before sleeping on a retry: the ETL that asked, the attempt, the seconds waited and the class of the error.
+
+    Never the address that was asked for: it can carry a key, and the line printed it until T-410.
+    """
+    # retry_state.args[0] is self (the bound method), and an ETL has a name
+    etl = retry_state.args[0] if retry_state.args else None
+    failure = retry_state.outcome.exception() if retry_state.outcome is not None else None
     _retry_logger.warning(
-        "Retrying %s (attempt %d/3), waiting %.1fs…",
-        url,
-        attempt,
-        sleep_time,
+        "Retrying the request of %s (attempt %d/3), waiting %.1fs: %s",
+        getattr(etl, "name", "?"),
+        retry_state.attempt_number,
+        getattr(retry_state.next_action, "sleep", 0),
+        error_text(failure) if failure is not None else "no error",
     )
 
 
@@ -62,7 +65,7 @@ from src.config.settings import get_settings
 from src.data_quality.deduplication import DeduplicationEngine
 from src.etl.circuit_breaker import CircuitBreaker
 from src.etl.proxy_manager import ProxyManager
-from src.exceptions.base import WatchtowerError, handle_exception
+from src.exceptions.base import error_frames, error_text, handle_exception
 from src.exceptions.etl import CheckpointError, ETLError
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
@@ -136,10 +139,16 @@ class ETLMetrics(BaseModel):
     ) -> None:
         """Add detailed error information to metrics.
 
+        What lands here is written into the run summary and the metrics files. A caller that
+        holds an exception says of it what ``error_text`` and ``error_frames`` say: the message
+        of a request error repeats the whole address that was asked for, key included, so the
+        message goes to no file (T-410).
+
         Args:
-            error_message: Human-readable error message
+            error_message: What ``error_text`` gives for the exception: its class with its HTTP status, and its message
+                only when the error is a local one. Anything else is a sentence of the caller's own.
             error_type: Exception class name
-            stack_trace: Full stack trace (optional)
+            stack_trace: What ``error_frames`` gives: the frames, without one message (optional)
             context: Additional context about the error
             input_data: Input data that caused the error (sanitized)
         """
@@ -453,15 +462,15 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 if self._request_gave_up:
                     # A request used its three attempts (T-401): every request of a new attempt would fail the same
                     # way, each after its connect timeout.
-                    self.logger.error(f"{operation_name} failed, its request gave up: {e}")
+                    self.logger.error(f"{operation_name} failed, its request gave up: {error_text(e)}")
                     raise
                 if attempt < self.max_retries:
                     delay = self.retry_delay * (2**attempt)
-                    self.logger.warning(f"{operation_name} failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. Retrying in {delay}s...")
+                    self.logger.warning(f"{operation_name} failed (attempt {attempt + 1}/{self.max_retries + 1}): {error_text(e)}. Retrying in {delay}s...")
                     time.sleep(delay)
                 else:
                     attempts = self.max_retries + 1
-                    self.logger.error(f"{operation_name} failed after {attempts} attempt{'s' if attempts != 1 else ''}: {e}")
+                    self.logger.error(f"{operation_name} failed after {attempts} attempt{'s' if attempts != 1 else ''}: {error_text(e)}")
         if last_exception:
             raise last_exception
 
@@ -621,9 +630,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             return cast("list[OutputType]", final_items)
 
         except Exception as e:
-            self.logger.error(f"Deduplication failed: {e}")
+            self.logger.error(f"Deduplication failed: {error_text(e)}")
             self.metrics.add_error_detail(
-                error_message=f"Deduplication failed: {e!s}",
+                error_message=f"Deduplication failed: {error_text(e)}",
                 error_type=type(e).__name__,
                 context={"etl_name": self.name, "item_count": len(deduplicable_items)},
             )
@@ -730,26 +739,17 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             # Story 7.1: Record failure
             self.circuit_breaker.record_failure()
 
-            # Story 1.1: Capture detailed error information
-            import traceback
-
-            stack_trace = traceback.format_exc()
+            # Story 1.1: Capture detailed error information. The message of a request error repeats the address that was
+            # asked for, key included, and the summary and the metrics files are read by the Metrics tab: the detail
+            # says what error_text says of the error, and error_frames keeps where it happened (T-410).
             err_ctx = {"etl_name": self.name, "metrics": self.metrics.model_dump()}
+            self.metrics.add_error_detail(error_message=error_text(e), error_type=type(e).__name__, stack_trace=error_frames(e), context=err_ctx)
 
-            self.metrics.add_error_detail(
-                error_message=str(e),
-                error_type=type(e).__name__,
-                stack_trace=stack_trace,
-                context=err_ctx,
-            )
-
-            wt_err = handle_exception(e, logger=self.logger, reraise=False, add_context=err_ctx)
-            # reraise=False guarantees handle_exception returns a WatchtowerError (the
-            # None path only exists for the reraise=True branch, which raises instead)
-            final_msg = f"ETL process '{self.name}' failed: {cast('WatchtowerError', wt_err).message}"
-            if isinstance(e, ETLError) and hasattr(e, "context") and e.context.get("original_message_preserved"):
-                final_msg = str(e)
-            raise ETLError(final_msg, context=err_ctx, cause=e) from e
+            handle_exception(e, logger=self.logger, reraise=False, add_context=err_ctx)
+            final_msg = f"ETL process '{self.name}' failed: {error_text(e)}"
+            # ``from None``: the interpreter prints neither the cause's message nor its frames, a traceback quotes both.
+            # The error raised keeps the frames where it happened, and ``cause`` for whoever reads it.
+            raise ETLError(final_msg, context=err_ctx, cause=e).with_traceback(e.__traceback__) from None
         finally:
             self.close_http_session()
             self.metrics.finish()
@@ -827,7 +827,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
 
                 self.logger.debug(f"Per-ETL metrics saved to {per_etl_metrics_file}")
             except Exception as e:
-                self.logger.warning(f"Failed to write ETL run summary: {e}")
+                self.logger.warning(f"Failed to write ETL run summary: {error_text(e)}")
 
         if empty_failure:
             # Raised outside the try above on purpose: a quiet source is not a failing dependency, so

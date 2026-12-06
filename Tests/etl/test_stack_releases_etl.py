@@ -222,7 +222,7 @@ def test_a_feed_without_a_release_on_every_repository_fails_the_run(tmp_path: Pa
     assert asked == REPOS  # a feed that answers is not asked again
     summary = _failed_run_summary(tmp_path, before)  # no feed failed, and still nothing was read: the run is its own error
     assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
-    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RuntimeError", READ_NOTHING)]
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RuntimeError", f"RuntimeError: {READ_NOTHING}")]  # the class, then the message: what error_text says (T-410)
 
 
 def test_every_repository_giving_a_release_saves_the_run(tmp_path: Path, last_good: list[float], monkeypatch: pytest.MonkeyPatch):

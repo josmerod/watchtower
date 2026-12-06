@@ -19,6 +19,12 @@ Retry policy
   attempt, as an exception outside the set does: nothing is logged here, and
   the caller logs it once.
 - Anything else (``ValueError``, a parsing error, ...) is not retried either.
+- Before each retry goes one WARNING line: the function asked again, the
+  attempt, the seconds waited and the class of the error with its HTTP status
+  (``Retrying fetch (attempt 1), waiting 1.0s: HTTPError 503``). Never the
+  message of the error: it repeats the address that was asked for, with its
+  query string, and an address can carry a key (T-410). A local error keeps its
+  message there.
 
 Usage
 -----
@@ -39,20 +45,14 @@ Function::
 
 from __future__ import annotations
 
-import logging
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from tenacity import (
-    before_sleep_log,
-    retry,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
+from tenacity import RetryCallState, retry, retry_if_exception, stop_after_attempt, wait_exponential
 
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 logger = get_logger("watchtower.retry")
@@ -110,6 +110,19 @@ def _is_retryable(error: BaseException) -> bool:
     return status is None or not 400 <= status < 500 or status == 429
 
 
+def _before_sleep(retry_state: RetryCallState) -> None:
+    """Log the retry that is about to happen: one WARNING line before each.
+
+    The line names the function asked again, the attempt, the seconds waited and what :func:`error_text` says of the error,
+    its class and its HTTP status. Never the message, which repeats the address that was asked for, with its query string, and
+    an address can carry a key (T-410); and no traceback, which would quote it. tenacity calls this once the attempt has
+    failed and the policy has decided to ask again, so the error is there.
+    """
+    failure = retry_state.outcome.exception() if retry_state.outcome is not None else None
+    waited = retry_state.next_action.sleep if retry_state.next_action is not None else 0.0
+    logger.warning("Retrying %s (attempt %d), waiting %.1fs: %s", getattr(retry_state.fn, "__name__", "the call"), retry_state.attempt_number, waited, error_text(failure) if failure is not None else "no error")
+
+
 # ---------------------------------------------------------------------------
 # Shared tenacity configuration
 # ---------------------------------------------------------------------------
@@ -117,7 +130,7 @@ _TENACITY_KW: dict[str, Any] = {
     "stop": stop_after_attempt(4),  # 1 initial + 3 retries
     "wait": wait_exponential(multiplier=1, min=1, max=4),  # ~1s, 2s, 4s
     "retry": retry_if_exception(_is_retryable),
-    "before_sleep": before_sleep_log(logger, logging.WARNING),
+    "before_sleep": _before_sleep,
     "reraise": True,
 }
 

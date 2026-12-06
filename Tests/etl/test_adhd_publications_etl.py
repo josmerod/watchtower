@@ -771,10 +771,10 @@ def _unreachable() -> requests.exceptions.ConnectionError:
 @pytest.mark.parametrize(
     ("esearch", "efetch", "gets", "pauses", "message"),
     [
-        (lambda: _unreachable(), _never_asked, 3, 2, "PubMed unreachable"),
-        (lambda: _answered(ESEARCH_OK), lambda: _unreachable(), 4, 2, "PubMed unreachable"),
-        (lambda: _answered(MALFORMED), _never_asked, 4, 3, _parse_error_of(MALFORMED)),
-        (lambda: _answered(ESEARCH_OK), lambda: _answered(MALFORMED), 8, 3, _parse_error_of(MALFORMED)),
+        (lambda: _unreachable(), _never_asked, 3, 2, "ConnectionError"),  # a request error: the run records its class, never its message (T-410)
+        (lambda: _answered(ESEARCH_OK), lambda: _unreachable(), 4, 2, "ConnectionError"),
+        (lambda: _answered(MALFORMED), _never_asked, 4, 3, f"ParseError: {_parse_error_of(MALFORMED)}"),
+        (lambda: _answered(ESEARCH_OK), lambda: _answered(MALFORMED), 8, 3, f"ParseError: {_parse_error_of(MALFORMED)}"),
     ],
     ids=["esearch request", "efetch request", "esearch body", "efetch body"],
 )
@@ -870,7 +870,7 @@ def test_run_fails_when_extract_raises(m_extract, m_transform, m_load, adhd_etl_
     m_extract.assert_called_once()
     m_transform.assert_not_called()
     m_load.assert_not_called()
-    _assert_recorded_as_failed(adhd_etl_instance, "Big Extractor Boom")
+    _assert_recorded_as_failed(adhd_etl_instance, "Exception: Big Extractor Boom")
 
 
 @patch.object(ADHDPublicationETL, "load")
@@ -886,7 +886,7 @@ def test_run_fails_when_transform_raises(m_extract, m_transform, m_load, adhd_et
     m_extract.assert_called_once()
     m_transform.assert_called_once_with([RAW_PAPER])
     m_load.assert_not_called()
-    _assert_recorded_as_failed(adhd_etl_instance, "Transform Failure")
+    _assert_recorded_as_failed(adhd_etl_instance, "Exception: Transform Failure")
 
 
 @patch.object(ADHDPublicationETL, "load", side_effect=Exception("Load Exploded"))
@@ -903,7 +903,7 @@ def test_run_fails_when_load_raises(m_extract, m_transform, m_load, adhd_etl_ins
     m_extract.assert_called_once()
     m_transform.assert_called_once_with([RAW_PAPER])
     m_load.assert_called_once_with([TRANSFORMED_PAPER])
-    _assert_recorded_as_failed(adhd_etl_instance, "Load Exploded")
+    _assert_recorded_as_failed(adhd_etl_instance, "Exception: Load Exploded")
 
 
 @patch("time.sleep")
@@ -937,7 +937,7 @@ def test_run_fails_when_the_stage_keeps_failing_after_its_retries(m_extract, m_t
 
     assert m_load.call_count == 2  # the attempt and its one retry
     mock_sleep.assert_called_once_with(5)
-    _assert_recorded_as_failed(adhd_etl_instance, "Disk full")
+    _assert_recorded_as_failed(adhd_etl_instance, "OSError: Disk full")
 
 
 @patch.object(ADHDPublicationETL, "transform")
@@ -953,4 +953,4 @@ def test_run_fails_when_a_write_fails(m_extract, m_transform, adhd_etl_instance)
     with patch("src.etl.adhd.adhd_publications_etl.write_json_whole", side_effect=OSError("Disk full")), pytest.raises(ETLError, match="Disk full"):
         adhd_etl_instance.run()
 
-    _assert_recorded_as_failed(adhd_etl_instance, "Disk full")
+    _assert_recorded_as_failed(adhd_etl_instance, "OSError: Disk full")
