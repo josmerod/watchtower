@@ -55,6 +55,7 @@ from src.etl.games.games_tracker_common import (
     SourceError,
     note_run_without_key,
     previous_records,
+    stamp_records,
     to_amount,
     tracker_paths,
     utc_now_iso,
@@ -234,12 +235,8 @@ def build_record(bundle: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def stamp(records: list[dict[str, Any]], previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:
-    """Add ``first_seen_at`` (kept from *previous* for a bundle already seen) and ``last_seen_at``, as the trackers stamp theirs."""
-    first_seen = {str(row["bundle_id"]): row["first_seen_at"] for row in previous if row.get("bundle_id") is not None and row.get("first_seen_at")}
-    for row in records:
-        row["first_seen_at"] = first_seen.get(str(row["bundle_id"]), now_iso)
-        row["last_seen_at"] = now_iso
-    return records
+    """Add ``first_detected_at`` (kept from *previous* for a bundle already seen) and ``last_seen_at``, as the trackers stamp theirs."""
+    return stamp_records(records, "bundle_id", previous, now_iso)
 
 
 def collect(api_key: str, previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]]:

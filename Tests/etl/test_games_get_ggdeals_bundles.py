@@ -33,7 +33,7 @@ NOW = "2026-12-06T06:00:00+00:00"
 LATER = "2026-12-06T08:00:00+00:00"
 FILE = "ggdeals_bundles.json"  # the name the task states: the dashboard and the freshness watcher name the file by its path, so the tests do too
 PREVIOUS = '[{"bundle_id": "an-earlier-run", "title": "the file of an earlier run"}]'
-KEYS = {"title", "link", "store", "price", "currency", "items_count", "games", "published", "end_date", "bundle_id", "start_date", "tiers", "first_seen_at", "last_seen_at"}
+KEYS = {"title", "link", "store", "price", "currency", "items_count", "games", "published", "end_date", "bundle_id", "start_date", "tiers", "first_detected_at", "last_seen_at"}
 
 
 # --- The pages, as the documentation describes them ---
@@ -209,7 +209,7 @@ def test_one_record_per_bundle_in_the_order_of_the_api_with_what_the_packs_subta
     assert (gems["published"], gems["start_date"], gems["end_date"]) == ("2026-12-01 10:00:00", "2026-12-01 10:00:00", "2026-12-15 23:59:59")  # as the API writes them: UTC
     assert (gems["items_count"], gems["games"]) == (3, ["Aldrin's Reach", "Bright Harbor", "Cinder Peaks"])  # Bright Harbor is in both tiers and counts once
     assert gems["bundle_id"] == hashlib.sha256("Indie Gems Bundle2026-12-01 10:00:00".encode("utf-8")).hexdigest()[:16]
-    assert (gems["first_seen_at"], gems["last_seen_at"]) == (NOW, NOW)
+    assert (gems["first_detected_at"], gems["last_seen_at"]) == (NOW, NOW)
     assert (winter["link"], winter["price"], winter["items_count"]) == (None, "2.99", 5)  # no article was published: the record goes in with no link
     assert "end_date" not in winter  # no known end: the key is absent
     assert (strategy["price"], strategy["end_date"]) == ("9.99", "2026-12-31 23:59:59")
@@ -347,7 +347,7 @@ def test_a_page_that_comes_again_costs_its_bundles_no_second_record(root: Path, 
     assert "GG.deals: 2 bundles in 2 pages, the API counts 2" in caplog.text  # 3 listed, 2 bundles: nothing is said to be missing
 
 
-def test_first_seen_at_of_a_bundle_survives_the_next_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_first_detected_at_of_a_bundle_survives_the_next_run(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     answer(monkeypatch, FIRST_PAGE, LAST_PAGE)
     run(monkeypatch)
     answer(monkeypatch, LAST_PAGE)  # next run: only Strategy Selection is still active
@@ -356,7 +356,21 @@ def test_first_seen_at_of_a_bundle_survives_the_next_run(root: Path, monkeypatch
     gg.main()
 
     (record,) = records_of(root)
-    assert (record["title"], record["first_seen_at"], record["last_seen_at"]) == ("Strategy Selection", NOW, LATER)
+    assert (record["title"], record["first_detected_at"], record["last_seen_at"]) == ("Strategy Selection", NOW, LATER)
+
+
+def test_the_stamps_are_the_ones_the_keyed_trackers_write() -> None:
+    """``first_detected_at`` and ``last_seen_at``, as ``stamp_records`` writes them for the five keyed trackers: the family keeps one vocabulary."""
+    fresh = [{"bundle_id": "a", "title": "A"}, {"bundle_id": "b", "title": "B"}]
+    previous = [{"bundle_id": "a", "first_detected_at": "2026-11-01T00:00:00+00:00"}, {"title": "no id"}]
+
+    mine = gg.stamp([dict(row) for row in fresh], previous, NOW)
+    theirs = common.stamp_records([dict(row) for row in fresh], "bundle_id", previous, NOW)
+
+    assert mine == theirs == [
+        {"bundle_id": "a", "title": "A", "first_detected_at": "2026-11-01T00:00:00+00:00", "last_seen_at": NOW},
+        {"bundle_id": "b", "title": "B", "first_detected_at": NOW, "last_seen_at": NOW},
+    ]
 
 
 # --- The pages a run reads ---
