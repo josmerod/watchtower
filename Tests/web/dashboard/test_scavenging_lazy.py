@@ -550,7 +550,7 @@ def test_the_abtorrents_subtab_sits_next_to_audiobooks_and_shows_the_torrents(tm
     assert "Author One - Novel One (2019) [MP3 - 64 kbps] - Narrator A" in shown and "Tamaño: 412,4 MB" in shown
     assert "Joseph Conrad - El corazón de las tinieblas (1899) [M4B - 128 kbps]" in shown and "Tamaño: 7,0 GB · Unabridged, read in Spanish. Details" in shown
     assert "2026-11-30 09:12 UTC" in shown and "2026-11-29 02:40 UTC" in shown  # the Fecha column, as the tab shows every date
-    assert "Fuente: abtorrents" in shown and "ABTORRENTS" in shown  # the source, and the category as the type badge
+    assert "Fuente: ABTorrents" in shown and "Fuente: abtorrents" not in shown and "ABTORRENTS" in shown  # the source by its name (its key is ``abtorrents``), and the category as the type badge
     for header in ("Título / Recurso", "Detalles", "Precio/Tipo", "Fecha"):
         assert header in shown  # the table of its siblings
     serialized = json.dumps(page)

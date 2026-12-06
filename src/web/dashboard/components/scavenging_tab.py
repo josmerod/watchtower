@@ -53,6 +53,7 @@ from src.web.dashboard.search_utils import (
     create_search_input,
     filter_content,
 )
+from src.web.dashboard.source_names import source_name
 from src.web.dashboard.utils import get_data_path
 
 # Set up logging
@@ -357,6 +358,18 @@ def _tab_id(key: str) -> str:
     return f"tab-scavenging-{key}"
 
 
+def _source_line(item: dict[str, Any]) -> str | None:
+    """«Fuente: …», the line under the title of an entry: the name of its source when its ``source`` is a key, and no line without one.
+
+    The aggregator of Audiobooks and Courses writes the key of its listing as the source, and the ETL of Audible the
+    name of its module. The key is data, which the search of the subtab reads as it is; only this line shows the name.
+    """
+    source = item.get("source")
+    if not source:
+        return None
+    return f"Fuente: {source_name(source) if isinstance(source, str) else source}"
+
+
 def create_scavenging_table(items, search_term: str = ""):
     """Create the scavenging table via the shared builder (spec 15 M1).
 
@@ -371,7 +384,7 @@ def create_scavenging_table(items, search_term: str = ""):
                 search_term,
                 title_fields=("title",),
                 url_fields=("link", "url"),
-                subtitle=f"Fuente: {item['source']}" if item.get("source") else None,
+                subtitle=_source_line(item),
             ),
         },
         {"header": "Detalles", "cell": lambda item: _details_cell(item, search_term)},
