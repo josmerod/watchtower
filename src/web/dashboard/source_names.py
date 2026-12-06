@@ -8,7 +8,8 @@ or a card shows changes, and only here.
 
 Four tabs show a ``source``: the News tab in its Fuente column, Shopping + Scavenging on the card of each entry, the
 Knowledge Garden in its Fuente and Sitio columns and in its list of saved items, and the Tech Radar on the records its
-star saves, which the list of the garden then shows too.
+star saves, which the list of the garden then shows too. The Feeds tab shows what its records say of their origin
+(``feeds_tab._display_source``), through this map as well: an episode names its program, and the program is a key.
 
 The names come from the registry of the tab where the key is one of its sources (the registries of ``src/services/data_loader.py``
 behind the News tab and the Knowledge Garden, ``RADAR_SOURCES`` of the Tech Radar and ``SCAVENGING_SOURCES`` of Shopping +
@@ -95,6 +96,26 @@ SOURCE_NAMES: dict[str, str] = {
     "viajeros_piratas": "Viajeros piratas",
     "humble.dadand.dev": "Humble books",
     "uneed.best": "Uneed",
+    # The Feeds tab. One reader, seventeen feeds: the key is the reader's identifier of the program (``PODCAST_FEEDS`` of
+    # ``news_get_podcasts.py``); the name is the channel's own title, read from each feed on 2026-12-06 (T-411). Up to its
+    # tagline or its former name where it carries one, and whole when the name is the identifier itself (Syntax).
+    "Syntax": "Syntax - Tasty Web Development Treats",
+    "SoftwareEngineeringDaily": "Software Engineering Daily",
+    "Changelog": "The Changelog",
+    "TalkPython": "Talk Python To Me",
+    "RealPython": "The Real Python Podcast",
+    "PythonBites": "Python Bytes",
+    "AWSPodcast": "AWS Podcast",
+    "TheCloudPod": "The Cloud Pod",
+    "TheLastWeekInAWS": "Last Week in AWS",
+    "TheNewStack": "The New Stack Podcast",
+    "ThePragmaticEngineer": "The Pragmatic Engineer",
+    "ThisWeekInAI": "The TWIML AI Podcast",
+    "PracticalAI": "Practical AI",
+    "MLOpsCommunity": "Agentic Conversations",
+    "IHaveADHD": "I Have ADHD",
+    "ADHDExperts": "ADHD Experts Podcast",
+    "LexFridman": "Lex Fridman Podcast",
 }
 
 

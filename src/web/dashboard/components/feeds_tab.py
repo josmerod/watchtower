@@ -31,6 +31,7 @@ from src.web.dashboard.components.news_tab import stale_source_alerts, stale_sou
 from src.web.dashboard.components.shared.cache import TTLDataCache
 from src.web.dashboard.components.shared.table import paginate, render_items_table, title_cell
 from src.web.dashboard.search_utils import create_search_input, filter_content
+from src.web.dashboard.source_names import source_name
 from src.web.dashboard.trend_utils import get_trending_items_map, match_item_trend, render_trend_badge
 from src.web.dashboard.utils import DROPDOWN_LABELS, only_inserted
 
@@ -102,11 +103,13 @@ def _load_feeds() -> dict[str, list[dict[str, Any]]]:
 def _display_source(item: dict[str, Any], key: str, name: str) -> str:
     """What the Fuente column shows: what the record says of its origin, or the feed's name.
 
-    A Hacker News record names the site it links to and a podcast episode its show, which say
-    more than the feed does; the Kagi feeds repeat their own key, which says less.
+    A Hacker News record names the site it links to and a podcast episode its program, which say
+    more than the feed does; the Kagi feeds repeat their own key, which says less. A program is the
+    reader's identifier of it: the map gives it the channel's own title, and what the map does not
+    know shows as it comes (T-411).
     """
     source = item.get("source")
-    return str(source) if source and source != key else name
+    return source_name(str(source)) if source and source != key else name
 
 
 _feeds_cache = TTLDataCache(ttl_seconds=60)

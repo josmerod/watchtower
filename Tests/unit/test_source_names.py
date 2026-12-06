@@ -19,6 +19,10 @@ The rules: a resolved key has a name in the map, or an entry in UNNAMED with its
 (the domain off a link) is declared in COMPUTED with its reason, and a module that computes one undeclared fails; a key in the
 map or in UNNAMED that no reader writes any more fails, so neither keeps a dead entry; where the key is itself a source of the
 tab, its name is the one the tab gives it; and no name is an address.
+
+The Feeds tab is read for one reader (``FEEDS_READERS``): the episodes of the podcasts, whose program is a key. The tab is not
+in TABS, because none of these keys is a source of the tab: a Hacker News record names the site the story links to, and an
+episode its program.
 """
 
 import ast
@@ -28,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG
+from src.services.data_loader import FEEDS_SOURCES_CONFIG, KNOWLEDGE_SOURCES_CONFIG
 from src.web.dashboard import source_names
 from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import news_tab as tab
@@ -137,13 +141,20 @@ TABS = {
     "shopping": (SCAVENGING_READERS, lambda: {source["key"]: source["label"] for source in shopping.SCAVENGING_SOURCES}),
 }
 
-# The readers under ``src/etl/news`` that write a ``source`` and feed a tab this guard does not read for: the Feeds tab (a
-# Hacker News record names the site the story links to, and an episode its show: ``feeds_tab._display_source`` keeps what
-# the record says) and the events of Valencia (each venue its own). Listed so that a reader left out of every registry is
-# seen here, instead of its keys staying unnamed unseen. An entry is a file by its path under ``src``, or a directory that
-# ends with a slash: every module under it.
+# The Feeds tab shows what its records say of their origin (``feeds_tab._display_source``): a Hacker News story names the
+# site it links to, which the reader computes off the link, and a podcast episode names its program, which is the key the
+# reader gives each of its feeds (``PODCAST_FEEDS``). The program is shown through the map since T-411, so its reader is
+# read here. The tab is not in TABS: none of these keys is a source of the tab, so neither test that ties a key to a
+# registry of its tab reads anything here.
+FEEDS_READERS = {
+    "podcasts": "etl/news/news_get_podcasts.py",
+}
+
+# The readers under ``src/etl/news`` that write a ``source`` and feed a tab this guard does not read for: the events of
+# Valencia (each venue its own). Listed so that a reader left out of every registry is seen here, instead of its keys
+# staying unnamed unseen. An entry is a file by its path under ``src``, or a directory that ends with a slash: every
+# module under it.
 ELSEWHERE = {
-    "etl/news/news_get_podcasts.py",
     "etl/news/valencia_events_etl.py",
     "etl/news/valencia_events/",
 }
@@ -177,7 +188,7 @@ COMPUTED = {
 }
 
 MODULES = sorted(path for path in NEWS.rglob("*.py") if "__pycache__" not in path.parts)
-READ = sorted({module for readers, _names in TABS.values() for module in readers.values()})
+READ = sorted({module for readers, _names in TABS.values() for module in readers.values()} | set(FEEDS_READERS.values()))
 
 
 def _tree(path: Path) -> ast.AST:
@@ -363,7 +374,8 @@ def _computed_by_module() -> dict[str, list[int]]:
 
 def _read_as(module: str) -> str:
     """The tabs that read ``module`` and the key each knows it by."""
-    return "; ".join(f"{name} {key}" for name, (readers, _names) in TABS.items() for key, path in readers.items() if path == module) or "nowhere"
+    read_by = [(name, readers) for name, (readers, _names) in TABS.items()] + [("feeds", FEEDS_READERS)]
+    return "; ".join(f"{name} {key}" for name, readers in read_by for key, path in readers.items() if path == module) or "nowhere"
 
 
 def _alike(one: str, other: str) -> bool:

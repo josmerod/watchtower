@@ -250,10 +250,24 @@ def test_the_loader_sorts_each_feed_newest_first_and_names_its_source(feeds):
     # A record that repeats its own key says less than the feed's name; one that names a site or a show says more.
     assert data[KAGI][0]["source_display_name"] == "Kagi Science"
     assert tab._display_source({"source": "example.com"}, HN, "Hacker News") == "example.com"
-    assert tab._display_source({"source": "Syntax"}, POD, "Podcasts") == "Syntax"
+    # An episode's source is the reader's identifier of its program: the map names it (T-411); a program it does not know shows as it comes.
+    assert tab._display_source({"source": "TalkPython"}, POD, "Podcasts") == "Talk Python To Me"
+    assert tab._display_source({"source": "a_program_no_reader_listed"}, POD, "Podcasts") == "a_program_no_reader_listed"
+    # A site a story links to that the map knows reads as that site's name, as in the News tab.
+    assert tab._display_source({"source": "kdnuggets.com"}, HN, "Hacker News") == "KDnuggets"
     assert tab._display_source({"source": None}, HN, "Hacker News") == "Hacker News"
     # What a page shows is computed once per cache period, and the file on disk is not what the cache holds.
     assert "_feeds_sort" not in json.loads(Path(feeds[HN]["path"]).read_text(encoding="utf-8"))[0]
+
+
+def test_the_fuente_column_shows_the_program_of_an_episode():
+    """The Fuente cell of an episode shows the name of its program, never the reader's identifier of it (T-411)."""
+    episode = {"title": "Episode 900", "url": "https://example.com/ep/900", "source": "TalkPython", "published_at": NOW.isoformat()}
+    episode["source_display_name"] = tab._display_source(episode, POD, "Podcasts")
+
+    texts = _texts(tab._results_table([episode]))
+
+    assert "Talk Python To Me" in texts and "TalkPython" not in texts
 
 
 def test_the_cache_is_shared_for_a_minute_and_refreshed_on_demand(feeds, monkeypatch):
