@@ -199,7 +199,10 @@ THE_DAY_AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
 
 def _post(title: str, slug: str, pubdate: str) -> str:
-    return f'<item><title>{title}</title><link>https://example.test/{slug}</link><guid isPermaLink="false">https://example.test/{slug}</guid><pubDate>{pubdate}</pubDate><description><p>A summary</p></description></item>'
+    return (
+        f'<item><title>{title}</title><link>https://example.test/{slug}</link><guid isPermaLink="false">https://example.test/{slug}</guid>'
+        f"<pubDate>{pubdate}</pubDate><description><p>A summary</p></description></item>"
+    )
 
 
 def _dated_feed(dated_ten: str) -> bytes:
