@@ -3,10 +3,30 @@
 from __future__ import annotations
 
 import traceback
+import urllib.error
 from datetime import datetime
 from typing import Any
 
 from src.utils.datetime_utils import utc_now
+
+# The errors that come out of an HTTP library: their message repeats the address that was asked for, with its query string.
+# Each is imported guarded (T-410): this module must stay importable without any of them, and ``httpx`` is no dependency of
+# the project (it arrives with ``openai``).
+_HTTP_ERRORS: tuple[type[BaseException], ...] = (urllib.error.URLError,)
+
+try:
+    from requests.exceptions import RequestException as _RequestsRequestException
+
+    _HTTP_ERRORS += (_RequestsRequestException,)
+except ImportError:  # pragma: no cover - requests is not installed
+    pass
+
+try:
+    from httpx import HTTPError as _HttpxHTTPError
+
+    _HTTP_ERRORS += (_HttpxHTTPError,)
+except ImportError:  # pragma: no cover - httpx is not installed
+    pass
 
 
 class WatchtowerError(Exception):
@@ -278,6 +298,161 @@ class DependencyError(WatchtowerError):
         kwargs["context"] = context
         kwargs["error_code"] = kwargs.get("error_code", "WT_DEPENDENCY_ERROR")
         super().__init__(message, **kwargs)
+
+
+# --- What may be said of an error (T-410) ---
+#
+# The message of a failed request repeats the whole address that was asked for, with its query string, and an address can
+# carry a key. A log line, a run summary and a metrics file take what they say of an error from the two functions below.
+
+# What an address leaves in the text of an error. Looked up in the lower-cased message, once.
+_ADDRESS_MARKERS = (
+    "://",
+    "url:",
+    "host=",
+    "key=",
+    "apikey=",
+    "api_key=",
+    "token=",
+    "sig=",
+    "signature=",
+    "secret=",
+    "password=",
+    "authorization:",
+    "bearer ",
+)
+
+# The classes whose message is built with an address, by NAME. The base class of the ETLs raises an ``ETLError`` with the
+# message of the stage that failed, and the trackers under ``src/etl/games`` and ``src/etl/price_watch`` build theirs as
+# ``f"{url}: no answer (…)"``. By name, because ``src.exceptions.etl`` imports this module and the trackers live under
+# the ETLs: a class of either would bring a circular import here.
+_BUILT_WITH_AN_ADDRESS = frozenset({"ETLError", "SourceError", "SourceRefused"})
+
+# The two separators of the interpreter between the errors of a chain.
+_DIRECT_CAUSE = "The above exception was the direct cause of the following exception:"
+_DURING_HANDLING = "During handling of the above exception, another exception occurred:"
+
+
+def _status_of(error: BaseException) -> int | None:
+    """The HTTP status ``error`` carries, or None when it carries none.
+
+    ``urlopen`` raises an ``HTTPError`` whose ``code`` is the status of the answer. ``requests`` attaches the answer to the
+    errors it raises once an answer came, and ``httpx`` does the same: the status is the ``status_code`` of that ``response``.
+    """
+    status = error.code if isinstance(error, urllib.error.HTTPError) else getattr(getattr(error, "response", None), "status_code", None)
+    return status if isinstance(status, int) and not isinstance(status, bool) else None
+
+
+def _text_of(error: BaseException) -> str:
+    """``str(error)``, and an empty string when that itself raises: the interpreter gives such an error no text either."""
+    try:
+        return str(error)
+    except Exception:
+        return ""
+
+
+def _from_http_library(error: BaseException) -> bool:
+    """Whether ``error``, or an error under it through ``__cause__``, came out of an HTTP library.
+
+    Only ``__cause__`` is followed, each error once: an error raised over a request error carries its message in its own.
+    """
+    walked: list[BaseException] = []
+    current: BaseException | None = error
+    while current is not None and not any(current is seen for seen in walked):
+        walked.append(current)
+        if isinstance(current, _HTTP_ERRORS):
+            return True
+        current = current.__cause__
+    return False
+
+
+def _clean_message(error: BaseException) -> str | None:
+    """The message of ``error`` when nothing says it names an address, and None otherwise."""
+    text = _text_of(error)
+    if not text or _from_http_library(error):
+        return None
+    lowered = text.lower()
+    if any(marker in lowered for marker in _ADDRESS_MARKERS):
+        return None
+    return text
+
+
+def error_text(error: BaseException) -> str:
+    """What a log line, a run summary or a metrics file may say of ``error``.
+
+    The head is the name of the class, and the HTTP status when the error carries one: ``ConnectionError 503``, or
+    ``KeyError``. The message is added after ``": "`` only for a local error, one that:
+
+    * came out of no HTTP library (``requests``, ``urllib`` or ``httpx``), and has no such error beneath it through
+      ``__cause__``;
+    * is of no class whose message is built with an address (``ETLError``, ``SourceError``, ``SourceRefused``), which
+      gives the head alone always, whatever its message;
+    * holds no marker of an address in its text: a scheme, ``url:``, ``host=``, ``key=``, ``token=``, ``bearer``, ...
+
+    Any other error gives the head alone. The message of a failed request repeats the address that was asked for, with its
+    query string, and an address can carry a key (T-410). The markers are a net under the classes: a local error raised by
+    hand, or by a browser library, loses its message too when it names an address. An error whose ``str()`` is empty, or
+    raises, gives the head alone as well.
+
+    Args:
+        error: The exception to describe.
+
+    Returns:
+        The text. The function itself never raises.
+    """
+    head = type(error).__name__
+    status = _status_of(error)
+    if status is not None:
+        head = f"{head} {status}"
+    message = None if type(error).__name__ in _BUILT_WITH_AN_ADDRESS else _clean_message(error)
+    return f"{head}: {message}" if message else head
+
+
+def _chain(error: BaseException) -> list[tuple[BaseException, bool]]:
+    """``error`` and the errors beneath it, the nearest first, each once.
+
+    Each comes with whether the error above it named it as its ``__cause__``; else it is the ``__context__`` the interpreter
+    attaches, unless that one is suppressed (``raise ... from None``), which a traceback does not print either.
+    """
+    walked: list[tuple[BaseException, bool]] = []
+    current, by_cause = error, False
+    while not any(current is seen for seen, _ in walked):
+        walked.append((current, by_cause))
+        if current.__cause__ is not None:
+            current, by_cause = current.__cause__, True
+        elif current.__suppress_context__ or current.__context__ is None:
+            break
+        else:
+            current, by_cause = current.__context__, False
+    return walked
+
+
+def error_frames(error: BaseException) -> str:
+    """The frames of ``error`` and of the errors beneath it, as a traceback prints them, without one message.
+
+    What ``traceback.format_exception(error)`` returns, with every message replaced by :func:`error_text`. The chain comes
+    first, the deepest error first: the error, then its ``__cause__``, else its ``__context__``, each once. Between two
+    errors goes the interpreter's own separator. Of each error come the lines of its traceback as they are, then one last
+    line with its class and its text. It starts with ``Traceback (most recent call last):``; an error with no traceback gives
+    its last line alone.
+
+    Args:
+        error: The exception to describe.
+
+    Returns:
+        The text, which ends with a newline as a traceback does.
+    """
+    parts: list[str] = []
+    below_by_cause = False
+    for current, by_cause in reversed(_chain(error)):
+        if parts:
+            parts.append(f"\n{_DIRECT_CAUSE if below_by_cause else _DURING_HANDLING}\n")
+        if current.__traceback__ is not None:
+            parts.append("Traceback (most recent call last):\n")
+            parts.extend(traceback.format_tb(current.__traceback__))
+        parts.append(f"{type(current).__module__}.{type(current).__qualname__}: {error_text(current)}\n")
+        below_by_cause = by_cause
+    return "".join(parts)
 
 
 def handle_exception(
