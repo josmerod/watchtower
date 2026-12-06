@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 
 from src.services import content_search
-from src.services.content_search import ContentSearchIndex, _sortable_date, build_index
+from src.services.content_search import ContentSearchIndex, build_index
+from src.utils import datetime_utils
+from src.utils.datetime_utils import sortable_date
 from Tests.etl.clocks import madrid_clock
 
 
@@ -173,9 +175,9 @@ def test_a_date_without_a_zone_is_read_as_utc_whatever_the_zone_of_the_machine(m
     ``timestamp()`` alone takes it as the local time of the process: in the container (``Europe/Madrid``) an entry dated
     ten read as the entry of nine, an hour before the same instant written with its offset.
     """
-    monkeypatch.setattr(content_search, "datetime", madrid_clock(AFTER))
+    monkeypatch.setattr(datetime_utils, "datetime", madrid_clock(AFTER))
 
-    assert _sortable_date(zone_less) == _sortable_date(TEN) == datetime(2026, 12, 5, 10, 0, tzinfo=UTC).timestamp()
+    assert sortable_date(zone_less) == sortable_date(TEN) == datetime(2026, 12, 5, 10, 0, tzinfo=UTC).timestamp()
 
 
 @pytest.mark.parametrize(
@@ -194,7 +196,7 @@ def test_an_entry_dated_ten_is_the_newer_one_whatever_the_zone_of_the_machine(tm
     the container, it was the older one an hour before it was written.
     """
     _write(tmp_path, "news/wired_latest.json", [{"title": "Story dated ten", "link": "https://example.com/ten", "published": ten}, {"title": "Story dated half past nine", "link": "https://example.com/half-past-nine", "published": HALF_PAST_NINE}])
-    monkeypatch.setattr(content_search, "datetime", madrid_clock(AFTER))
+    monkeypatch.setattr(datetime_utils, "datetime", madrid_clock(AFTER))
 
     results = ContentSearchIndex(data_dir=tmp_path).search("story")
 

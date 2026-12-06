@@ -35,9 +35,11 @@ import feedparser
 import feedparser.http
 import requests
 
+from src.constants.etl import WATCHTOWER_USER_AGENT
+
 # The descriptive User-Agent of T-336, on every request since T-396: the tool, its version and where its code is. Until T-396 the
 # three modules sent feedparser's, which names a library and says nothing about who asks.
-USER_AGENT = "Watchtower/1.0 (https://github.com/josmerod/watchtower)"
+USER_AGENT = WATCHTOWER_USER_AGENT
 # The headers feedparser sent while it fetched the feeds itself, so that the answer does not change (``Accept`` is its own), but for the user agent.
 HEADERS = {"User-Agent": USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
 REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit

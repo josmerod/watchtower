@@ -6,7 +6,7 @@ Implements Repository pattern to abstract data loading and caching operations.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
@@ -258,14 +258,15 @@ class BaseRepository(ABC, Generic[T]):
         """Get last modification time of data file.
 
         Returns:
-            Datetime of last modification or None
+            The instant the file was last written, with its zone (UTC), or None. It carries its zone so that whoever
+            shows it chooses the clock: written without one, a reader takes it for the local time (T-390).
         """
         if not self.data_path.exists():
             return None
 
         try:
             timestamp = self.data_path.stat().st_mtime
-            return datetime.fromtimestamp(timestamp)
+            return datetime.fromtimestamp(timestamp, tz=UTC)
         except Exception:
             return None
 

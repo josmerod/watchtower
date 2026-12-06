@@ -118,6 +118,30 @@ def test_a_source_that_requires_an_opt_in_file_is_left_out_until_it_exists(tmp_p
     assert assess_freshness([entry], data_dir=tmp_path)["sources"][0]["status"] == "fresh"
 
 
+def test_a_file_written_with_a_key_is_watched_once_it_is_on_disk(tmp_path):
+    """T-394 (1): Fanatical and IsThereAnyDeal write nothing without their key, so nothing alarms while their files are absent.
+
+    A file that stays after its key is gone is watched like any other, by when its items were last seen: before, nothing
+    named it and it grew old inside the table of the key shops.
+    """
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    keyed = {entry["path"]: entry for entry in SOURCE_FILES if entry["path"] in {"games/fanatical_deals.json", "games/isthereanydeal_deals.json"}}
+
+    assert [entry["label"] for entry in keyed.values()] == ["Fanatical deals", "IsThereAnyDeal deals"]
+    for path, entry in keyed.items():
+        assert entry["requires"] == path  # the file itself decides: no key, no file, no entry in the assessment
+        assert entry["content_date"] == "last_seen_at"
+        assert (entry["warn_hours"], entry["content_warn_hours"], entry["critical_hours"], entry["content_critical_hours"]) == (26, 26, 168, 168)
+    assert assess_freshness(list(keyed.values()), data_dir=tmp_path, now=NOW)["sources"] == []
+
+    seen = datetime.fromtimestamp(NOW - 200 * 3600, tz=timezone.utc).isoformat()
+    (tmp_path / "games").mkdir()
+    (tmp_path / "games" / "fanatical_deals.json").write_text(json.dumps([{"title": "A bundle", "last_seen_at": seen}]), encoding="utf-8")
+    assessed = assess_freshness(list(keyed.values()), data_dir=tmp_path, now=NOW)["sources"]
+    assert [(record["key"], record["status"], record["exists"], round(record["content_age_hours"])) for record in assessed] == [("games_fanatical_deals", "critical", True, 200)]
+
+
 def test_the_price_watch_is_registered_and_requires_the_products_list():
     entry = next(source for source in SOURCE_FILES if source["key"] == "price_watch")
     assert entry["path"] == "price_watch/price_watch_latest.json" and entry["requires"] == "price_watch/products.json"
@@ -276,6 +300,34 @@ def test_manual_rules_are_preserved(tmp_path, monkeypatch):
     assert json.loads(rules_file.read_text(encoding="utf-8")) == [manual]
 
 
+def test_a_damaged_store_fails_the_run_after_the_check_is_saved(tmp_path, monkeypatch, caplog):
+    """T-386: a store that cannot be read ends the run with the error of the store, not with a line of error and exit 0.
+
+    The check itself is not lost: its summary is written and its state saved before the sync, and the store keeps its text.
+    """
+    from src.alerts.rules_store import RulesStoreCorrupt
+    from src.watchers import data_freshness_watcher as dfw
+
+    monkeypatch.setattr(dfw, "SOURCE_FILES", _registry("news/x_latest.json"))
+    data_dir = tmp_path / "data"
+    _touch(data_dir / "news" / "x_latest.json", 200, now=NOW)
+    rules_file = tmp_path / "alerts" / "rules.json"
+    rules_file.parent.mkdir(parents=True)
+    damaged = "{not a list of rules"
+    rules_file.write_text(damaged, encoding="utf-8")
+    watcher = _hermetic_watcher(tmp_path)
+
+    with caplog.at_level("INFO", logger="src.watchers.data_freshness_watcher"):
+        with pytest.raises(RulesStoreCorrupt):
+            watcher.check_freshness(data_dir=data_dir, now=NOW, rules_file=rules_file)
+
+    assert rules_file.read_text(encoding="utf-8") == damaged  # nothing was written over it, and no lock was left
+    assert not (rules_file.parent / "rules.json.lock").exists()
+    assert json.loads(watcher.output_file.read_text(encoding="utf-8"))["counts"]["critical"] == 1  # the summary of this check
+    assert json.loads(watcher.state_file.read_text(encoding="utf-8"))["statuses"] == {"t": "critical"}  # and its state
+    assert [record.message for record in caplog.records if record.levelname == "ERROR"] == ["Failed to sync freshness alert rules: RulesStoreCorrupt"]  # the type alone
+
+
 # --- The age of the content (T-176): a file rewritten every cycle can hold years-old items ---
 
 
@@ -386,7 +438,7 @@ def test_a_date_that_names_a_month_is_its_first_instant_for_the_dashboard_too():
 
     record = {"title": "A model", "release_date": "2026-11"}
     assert get_sortable_date(record) == datetime(2026, 11, 1, tzinfo=timezone.utc)
-    assert format_article_date(record) == "2026-11-01 00:00 UTC"
+    assert format_article_date(record) == "2026-11"  # as it came: the first of the month is how it sorts, not a day it named
     assert get_sortable_date({"title": "Undated", "published": "2026-13"}) == datetime.min.replace(tzinfo=timezone.utc)  # still no date: last
 
 
@@ -394,7 +446,7 @@ def test_a_year_alone_is_its_first_of_january_not_half_an_hour_into_1970():
     """T-398: "2026" fell to the branch of the timestamps of the dashboard's reader, 2026 seconds into 1970. A year is now its first of
     January, the oldest the record can be. This watcher reads no year alone: as an alarm it would fire up to a year early.
     """
-    from src.services.data_loader import get_sortable_date
+    from src.services.data_loader import format_article_date, get_sortable_date
     from src.web.dashboard.utils import parse_date_universal
 
     assert parse_date_universal("2026") == datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -402,6 +454,7 @@ def test_a_year_alone_is_its_first_of_january_not_half_an_hour_into_1970():
     assert parse_date_universal("0000") is None  # there is no year zero
 
     assert get_sortable_date({"title": "A year", "published": "2026"}) == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert format_article_date({"title": "A year", "published": "2026"}) == "2026"
 
 
 def test_items_without_a_readable_date_are_not_judged(tmp_path):

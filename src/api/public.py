@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from src.api.models import MarketsResponse, RadarItem, RadarResponse
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
+from src.utils.datetime_utils import sortable_date
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
@@ -138,26 +139,6 @@ def _coerce_item_list(raw: Any) -> list[Any]:
     return []
 
 
-def _sortable_date(published: Any) -> float:
-    """Best-effort epoch for date-desc sorting; undated entries sort last.
-
-    Mirrors ``_sortable_date`` in tech_radar_tab.py (same parsing fallbacks).
-    """
-    raw = str(published or "")
-    if not raw:
-        return 0.0
-    try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        pass
-    for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z", "%Y-%m-%d %H:%M:%S"):
-        try:
-            return datetime.strptime(raw, fmt).timestamp()
-        except ValueError:
-            continue
-    return 0.0
-
-
 def _max_generated_at(items: list[dict[str, Any]], keys: tuple[str, ...]) -> str | None:
     """Newest parseable timestamp among ``keys`` across items, or None."""
     best: tuple[float, str] | None = None
@@ -166,7 +147,7 @@ def _max_generated_at(items: list[dict[str, Any]], keys: tuple[str, ...]) -> str
             raw = item.get(key)
             if not raw:
                 continue
-            epoch = _sortable_date(raw)
+            epoch = sortable_date(raw)
             if epoch > 0 and (best is None or epoch > best[0]):
                 best = (epoch, str(raw))
     return best[1] if best else None
@@ -246,7 +227,7 @@ async def get_radar(response: Response, limit: int = Query(RADAR_DEFAULT_LIMIT, 
                 "published": str(published),
                 "category": source["category"],
             }
-            rows.append((_sortable_date(published), item))
+            rows.append((sortable_date(published), item))
     if not found_any_file:
         return _not_found("No tech radar data files found. Run the ETL pipelines first.")
     rows.sort(key=lambda row: row[0], reverse=True)
@@ -338,21 +319,41 @@ def _fold(text: Any) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", str(text or "").strip().lower()) if not unicodedata.combining(ch))
 
 
-def _valencia_day(event: dict[str, Any]) -> date | None:
-    """The day an event starts, in València's time; None without a usable date.
+def _valencia_moment(value: Any) -> datetime | None:
+    """The moment a date of the file names, with its zone; None without a usable date.
 
     ``start_at`` (the files of T-143 and later) is an aware ISO moment and ``start_date`` a calendar
     date; a timestamp that carries no zone is València wall-clock time.
     """
+    text = str(value or "").strip().split("[")[0].replace("Z", "+00:00")
+    try:
+        moment = datetime.fromisoformat(text) if text else None
+    except ValueError:
+        moment = None
+    if moment is None:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=_VALENCIA_TZ)
+
+
+def _valencia_day(event: dict[str, Any]) -> date | None:
+    """The day an event starts, in València's time; None without a usable date."""
     for key in ("start_at", "start_date"):
-        text = str(event.get(key) or "").strip().split("[")[0].replace("Z", "+00:00")
-        try:
-            moment = datetime.fromisoformat(text) if text else None
-        except ValueError:
-            moment = None
+        moment = _valencia_moment(event.get(key))
         if moment is not None:
-            return (moment if moment.tzinfo else moment.replace(tzinfo=_VALENCIA_TZ)).astimezone(_VALENCIA_TZ).date()
+            return moment.astimezone(_VALENCIA_TZ).date()
     return None
+
+
+def _valencia_start(event: dict[str, Any]) -> float | None:
+    """The instant an event starts, for the window of ``days``; None without a date.
+
+    A date of the file is read as València's, as the window itself is (T-390): the same calendar date
+    is the start of that day there. A date written in another way is read as every other date is.
+    """
+    moment = _valencia_moment(event.get("start_date"))
+    if moment is not None:
+        return moment.timestamp()
+    return sortable_date(event.get("start_date")) or None
 
 
 @public_router.get("/valencia/events")
@@ -371,7 +372,8 @@ async def get_valencia_events(
     as-is, permanent offers included (``is_permanent`` says which they are,
     T-219). With ``days > 0`` only events whose ``start_date`` falls from today
     (inclusive) up to N days from now are returned (events without a date are
-    excluded from that filtered view only). ``from`` and ``to`` replace that
+    excluded from that filtered view only); today and the days are València's.
+    ``from`` and ``to`` replace that
     window by a range of days (either end may be missing), and ``category``
     keeps one category; events without a date are excluded by any window.
     """
@@ -387,10 +389,11 @@ async def get_valencia_events(
         wanted = _fold(category) if category else ""
         window = (date_from, date_to) if date_from or date_to else None
         if days > 0 or window or wanted:
-            # Date-only start dates land on midnight, so the window opens at the
-            # start of today: an event dated today is still upcoming at 23:00 (T-160).
-            today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-            horizon = datetime.now().timestamp() + days * 86400
+            # The window opens at the start of today in València's time: an event dated today is still upcoming at 23:00 (T-160), and
+            # «today» is the day there whatever the zone of the machine (T-390). A date-only start date is the midnight of that day.
+            now = datetime.now(_VALENCIA_TZ)
+            today_start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            horizon = now.timestamp() + days * 86400
             kept = []
             for event in events:
                 if not isinstance(event, dict):
@@ -401,8 +404,10 @@ async def get_valencia_events(
                     day = _valencia_day(event)
                     if day is None or (date_from and day < date_from) or (date_to and day > date_to):
                         continue
-                elif days > 0 and not today_start <= _sortable_date(event.get("start_date")) <= horizon:
-                    continue
+                elif days > 0:
+                    start = _valencia_start(event)
+                    if start is None or not today_start <= start <= horizon:
+                        continue
                 kept.append(event)
             events = kept
         response.headers["Cache-Control"] = "no-store"
@@ -474,7 +479,7 @@ async def get_spanish_aid_records(
                 if not all(word in haystack for word in words):
                     continue
             # A record the portal dates in no way goes by the day it was first seen (T-307)
-            rows.append((_sortable_date(record.get("published_date") or record.get("first_seen_date")), item))
+            rows.append((sortable_date(record.get("published_date") or record.get("first_seen_date")), item))
     if not found_any_file:
         return _not_found("No public aid data files found. Run the ETL pipelines first.")
     rows.sort(key=lambda row: row[0], reverse=True)

@@ -20,6 +20,7 @@ import pytest
 import requests
 
 from src.etl.news import news_get_cloud_updates as etl
+from src.constants.etl import WATCHTOWER_USER_AGENT
 
 REFUSED = requests.ConnectionError("the feed: connection refused")
 EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -256,3 +257,20 @@ def test_a_date_that_names_utc_is_saved_with_its_zone(monkeypatch: pytest.Monkey
     etl.main()
 
     assert [entry["published"] for entry in _saved(root)] == [stamp]
+
+
+def test_the_request_carries_the_user_agent_of_watchtower(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-396: every feed is asked under the name of Watchtower, the descriptive agent of T-336, as the readers of the family."""
+    _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+    served = etl.requests.get
+    seen: list[object] = []
+
+    def spy(url: str, **kwargs: object) -> _Response:
+        seen.append(kwargs["headers"])
+        return served(url, **kwargs)
+
+    monkeypatch.setattr(etl.requests, "get", spy)
+
+    etl.main()
+
+    assert seen == [{"User-Agent": WATCHTOWER_USER_AGENT}] * len(etl.FEEDS)

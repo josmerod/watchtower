@@ -18,7 +18,9 @@ import tenacity
 from src.etl.news import news_get_wired as etl
 from src.services import content_search
 from src.services.content_search import ContentSearchIndex
+from src.utils import datetime_utils
 from Tests.etl.clocks import madrid_clock
+from src.constants.etl import WATCHTOWER_USER_AGENT
 
 FOLDER = Path("data") / "news"
 LATEST = "wired_latest.json"
@@ -172,7 +174,24 @@ def test_an_entry_dated_gmt_is_the_newer_one_whatever_the_zone_of_the_machine(mo
     saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
     assert [(entry["title"], entry["published"]) for entry in saved] == [("Dated half past nine", "2026-12-05T09:30:00+00:00"), ("Dated ten", "2026-12-05T10:00:00+00:00")]
 
-    monkeypatch.setattr(content_search, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
+    monkeypatch.setattr(datetime_utils, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
     results = ContentSearchIndex(data_dir=tmp_path / "data").search("dated")
 
     assert [result["title"] for result in results] == ["Dated ten", "Dated half past nine"]
+
+
+def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """T-396: the feed is asked under the name of Watchtower, the descriptive agent of T-336, as the readers of the family."""
+    _serve(monkeypatch, _feed(ONE_ITEM))
+    served = etl.requests.get
+    seen: list[object] = []
+
+    def spy(url: str, **kwargs: Any) -> _Response:
+        seen.append(kwargs["headers"])
+        return served(url, **kwargs)
+
+    monkeypatch.setattr(etl.requests, "get", spy)
+
+    etl.main()
+
+    assert seen == [{"User-Agent": WATCHTOWER_USER_AGENT}]

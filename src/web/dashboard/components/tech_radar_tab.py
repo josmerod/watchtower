@@ -34,6 +34,7 @@ from dash import ALL, Input, Output, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.etl.github.stack_eol_etl import eol_badge
+from src.utils.datetime_utils import sortable_date
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components import saved_items
@@ -193,20 +194,12 @@ def _load_source_data(source: dict[str, Any], all_data: dict[str, list[dict[str,
 
 
 def _sortable_date(article: dict[str, Any]) -> float:
-    """Best-effort epoch for date-desc sorting; undated articles sort last."""
-    raw = str(article.get("published") or article.get("published_at") or article.get("fetched_at") or "")
-    if not raw:
-        return 0.0
-    try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        pass
-    for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z", "%Y-%m-%d %H:%M:%S"):
-        try:
-            return datetime.strptime(raw, fmt).timestamp()
-        except ValueError:
-            continue
-    return 0.0
+    """Best-effort epoch for date-desc sorting; undated articles sort last.
+
+    A date is read by the one reader of the project (``src/utils/datetime_utils.py``), so an article is dated the same
+    here as in the search index, the public API and the weekly digest, whatever the zone of the machine (T-390).
+    """
+    return sortable_date(article.get("published") or article.get("published_at") or article.get("fetched_at"))
 
 
 def _normalize_article(article: dict[str, Any]) -> dict[str, Any]:

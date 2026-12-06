@@ -1,7 +1,7 @@
 """The «Ayudas Públicas» tab: what it shows over the portal files, how it filters, and the one callback that drives it."""
 
 import json
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import dash
@@ -458,6 +458,20 @@ def test_the_footnote_names_bdns_and_the_portals_without_data() -> None:
     assert "Sin datos todavía de: " + silent + "." in flat
     assert any(text.startswith("Última actualización: 01/12/2026 02:11") for text in flat)
     assert any("run_all_etl.sh" in text for text in flat)
+
+
+def test_the_footnote_shows_the_time_of_the_file_at_the_clock_of_the_machine() -> None:
+    """The repository dates a file with its zone (UTC); the footnote shows it at the clock of the machine, as the days of the tab (T-390).
+
+    Formatted as it came, the stamp of a file written at ten past two in the night of València said one eleven.
+    """
+    written = datetime(2026, 12, 1, 1, 11, tzinfo=UTC)
+    status = {"labora": {"name": "Labora", "path": "x", "count": 1, "updated": written, "error": None}}
+
+    shown = _flat(tab._footnote([], status))
+
+    assert f"Última actualización: {written.astimezone():%d/%m/%Y %H:%M}. " in shown
+    assert f"Última actualización: {written:%d/%m/%Y %H:%M}. " not in shown or written.utcoffset() == written.astimezone().utcoffset()
 
 
 def test_without_records_the_tab_says_so_and_hides_the_filters(monkeypatch: pytest.MonkeyPatch) -> None:

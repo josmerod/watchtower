@@ -50,3 +50,38 @@ def madrid_clock(moment: datetime) -> type[datetime]:
             return datetime.timestamp(self)
 
     return MadridClock
+
+
+def utc_clock(moment: datetime) -> type[datetime]:
+    """The same for a process whose zone is UTC, as the runner of CI is (T-390).
+
+    A reader that takes the zone of the machine for the zone of a date is right on a machine in Madrid only by chance:
+    under this clock it reads the date as the runner does, and the test fails wherever it runs. A read that names its
+    zone is the real one.
+
+    Args:
+        moment: What ``now()`` answers, with or without a zone.
+
+    Returns:
+        A subclass of ``datetime`` to set on the module under test as its ``datetime``.
+    """
+
+    class UtcClock(datetime):
+        """``datetime`` in a process whose zone is UTC, whose clock reads one moment."""
+
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz) if tz is not None else moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+        @classmethod
+        def fromtimestamp(cls, timestamp, tz=None):
+            if tz is None:
+                return datetime.fromtimestamp(timestamp, timezone.utc).replace(tzinfo=None)
+            return datetime.fromtimestamp(timestamp, tz)
+
+        def timestamp(self):
+            if self.tzinfo is None:
+                return self.replace(tzinfo=timezone.utc).timestamp()
+            return datetime.timestamp(self)
+
+    return UtcClock

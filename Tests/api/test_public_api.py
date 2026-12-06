@@ -8,6 +8,7 @@ the network are never touched.
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,8 @@ from fastapi.testclient import TestClient
 import src.api.public as public_api
 from src.api.main import app
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
+from src.utils import datetime_utils
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 client = TestClient(app)
 
@@ -164,6 +167,32 @@ def test_radar_multi_file_source_dedupe(data_dir: Path):
     assert all(i["category"] == "Self-Hosting" for i in body["items"])
 
 
+def test_radar_reads_a_date_without_a_zone_as_utc_whatever_the_zone_of_the_machine(data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+    """T-390: a stamp without a zone is the same instant here as in the dashboard and in the freshness watcher.
+
+    The process reads its clock in Madrid's hour, as the production container does: read as the local time, the
+    post without a zone would be half an hour older than the one written in UTC. A month is its first day, and what
+    has no date comes last.
+    """
+    _write(
+        data_dir,
+        "news/google_ai_blog_latest.json",
+        [
+            {"title": "A month", "link": "https://ai.google/month", "published": "2026-11"},
+            {"title": "Undated", "link": "https://ai.google/none"},
+            {"title": "Without a zone", "link": "https://ai.google/zone-less", "published": "2026-12-05T12:00:00"},
+            {"title": "In UTC", "link": "https://ai.google/utc", "published": "2026-12-05T11:30:00+00:00"},
+        ],
+    )
+    for module in (public_api, datetime_utils):
+        monkeypatch.setattr(module, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)))
+
+    response = client.get("/api/v1/radar")
+
+    assert response.status_code == 200
+    assert [item["title"] for item in response.json()["items"]] == ["Without a zone", "In UTC", "A month", "Undated"]
+
+
 # ---------------------------------------------------------------------------
 # GET /api/v1/freshness
 # ---------------------------------------------------------------------------
@@ -285,13 +314,16 @@ def _valencia_payload() -> dict:
     def _iso(days: int, hour: int) -> str:
         return (datetime.now(timezone.utc) + timedelta(days=days)).replace(hour=hour, minute=0, second=0, microsecond=0).isoformat()
 
+    # «Today» is València's: the window of `days` counts the days there (T-390), and the machine may keep another zone.
+    today = datetime.now(ZoneInfo("Europe/Madrid")).date()
+
     return {
         "events": [
             {"title": "Past conference", "start_date": _iso(-30, 10)},
             # The ETL writes calendar dates without a time: these used to drop out of the
             # filtered view at 00:01 of their own day (T-160)
-            {"title": "Yesterday, date only", "start_date": (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")},
-            {"title": "Today, date only", "start_date": datetime.now().strftime("%Y-%m-%d")},
+            {"title": "Yesterday, date only", "start_date": (today - timedelta(days=1)).isoformat()},
+            {"title": "Today, date only", "start_date": today.isoformat()},
             {"title": "Soon meetup", "start_date": _iso(3, 20)},
             {"title": "Next month gig", "start_date": _iso(35, 21)},
             {"title": "Undated thing"},
@@ -332,6 +364,37 @@ def test_valencia_events_days_filter(data_dir: Path):
 
     response = client.get("/api/v1/valencia/events?days=40")
     assert [e["title"] for e in response.json()["items"]] == ["Today, date only", "Soon meetup", "Next month gig"]
+
+
+def test_valencia_events_days_window_counts_the_days_of_valencia_whatever_the_zone_of_the_machine(data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+    """T-390: «today» and the dates of the file are València's, not the machine's.
+
+    Half past midnight on the 6th of December in València, still the 5th in UTC: the day is the 6th there, so an
+    event dated the 5th is past. An event dated seven days ahead starts at the midnight of the 13th, inside a window
+    that ends at half past midnight that day; at half past eleven that night it is outside. A timestamp without a
+    zone is València's wall clock, and a date with a zone is the instant it names.
+    """
+    _write(
+        data_dir,
+        "valencia_events/valencia_events.json",
+        {
+            "events": [
+                {"title": "Ayer", "start_date": "2026-12-05"},
+                {"title": "De madrugada en siete días", "start_date": "2026-12-13T23:30:00"},
+                {"title": "En ocho días", "start_date": "2026-12-14"},
+                {"title": "Sin fecha"},
+                {"title": "Hoy", "start_date": "2026-12-06"},
+                {"title": "En siete días", "start_date": "2026-12-13"},
+                {"title": "Con zona", "start_date": "2026-12-12T20:00:00+00:00"},
+            ]
+        },
+    )
+    monkeypatch.setattr(public_api, "datetime", utc_clock(datetime(2026, 12, 5, 23, 30, tzinfo=timezone.utc)))
+
+    response = client.get("/api/v1/valencia/events", params={"days": 7})
+
+    assert response.status_code == 200
+    assert [item["title"] for item in response.json()["items"]] == ["Hoy", "En siete días", "Con zona"]
 
 
 def test_valencia_events_missing(data_dir: Path):

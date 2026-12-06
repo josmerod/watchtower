@@ -8,7 +8,10 @@ import feedparser
 import requests
 
 # Add the project root to the path to ensure imports work correctly
-from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
+# Asked under the user agent of feedparser, the one it has always been read under: it is never asked to try another agent, because
+# one of its addresses is the user's to answer for (T-384).
+from src.etl.news._feed import FEEDPARSER_HEADERS as HEADERS
+from src.etl.news._feed import REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 

@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from src.etl.analytics import weekly_digest_etl as wde
+from src.utils import datetime_utils
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 NOW = datetime(2026, 8, 28, 10, 0, 0)
 # The fields ``BaseETL.run()`` writes to each of its run summaries.
@@ -129,6 +131,33 @@ def test_radar_recent_window_excludes_stale_when_full(tmp_path):
     best = wde.load_radar_best(data_root=root, hot_terms={}, max_items=4, now=NOW)
     assert len(best) == 4
     assert all(a["title"] != "Ancient story" for a in best)
+
+
+# A moment after the two articles below: the clock is fixed so that the class behaves.
+AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("clock", [madrid_clock(AFTER), utc_clock(AFTER)], ids=["a machine in Madrid", "a machine in UTC"])
+def test_radar_orders_two_articles_of_the_same_rank_by_their_instants(tmp_path, monkeypatch, clock):
+    """The article dated ten without a zone comes first in the digest whatever the zone of the machine (T-390).
+
+    Read as the local time in the container (``Europe/Madrid``) it was an hour older than the article dated half past
+    nine with its offset, and the digest listed it after.
+    """
+    monkeypatch.setattr(datetime_utils, "datetime", clock)
+    root = tmp_path / "data"
+    _write(root / "analytics" / "trends" / "latest_trends.json", [])
+    _write(
+        root / "news" / "hn_frontpage_latest.json",
+        [
+            {"title": "Half past nine", "link": "https://x/half-past-nine", "published": "2026-12-05T09:30:00+00:00"},
+            {"title": "Ten without a zone", "link": "https://x/ten", "published": "2026-12-05T10:00:00"},
+        ],
+    )
+
+    best = wde.load_radar_best(data_root=root, hot_terms={}, now=NOW)
+
+    assert [a["title"] for a in best] == ["Ten without a zone", "Half past nine"]
 
 
 def test_save_writes_latest_dated_and_summary(tmp_path):

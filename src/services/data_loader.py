@@ -6,6 +6,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from src.utils.datetime_utils import first_of_year_or_month
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path, parse_date_universal
 
@@ -635,6 +636,12 @@ SORTABLE_DATE_FIELDS = (
 )
 
 
+def _date_text(article: dict[str, Any], date_field: str | None) -> Any:
+    """The value that dates the record: ``date_field``, or else the first of the usual fields that is set."""
+    value = article.get(date_field) if date_field else None
+    return value if value else next((article.get(field) for field in SORTABLE_DATE_FIELDS if article.get(field)), None)
+
+
 def get_sortable_date(article: dict[str, Any], date_field: str | None = None) -> datetime:
     """Get a sortable datetime object from an article dictionary.
 
@@ -642,15 +649,19 @@ def get_sortable_date(article: dict[str, Any], date_field: str | None = None) ->
     a Stack Exchange question by its last activity, a trending repository by its last push — its creation date says
     nothing about why it trends (T-307). The usual fields are tried when it is empty or missing.
     """
-    date_str = article.get(date_field) if date_field else None
-    if not date_str:
-        date_str = next((article.get(field) for field in SORTABLE_DATE_FIELDS if article.get(field)), None)
-    parsed = parse_date(date_str)
+    parsed = parse_date(_date_text(article, date_field))
     return parsed if parsed else datetime.min.replace(tzinfo=UTC)
 
 
 def format_article_date(article: dict[str, Any], date_field: str | None = None) -> str:
-    """Formats the date for display; ``date_field`` as in ``get_sortable_date``."""
+    """Formats the date for display; ``date_field`` as in ``get_sortable_date``.
+
+    A record dated by a month, or by a year alone, is shown as it came ("2026-11", "2026"): its first instant is how
+    it sorts, not a day and an hour the record named.
+    """
+    text = str(_date_text(article, date_field) or "").strip()
+    if first_of_year_or_month(text) is not None:
+        return text
     parsed_dt = get_sortable_date(article, date_field)
     if parsed_dt == datetime.min.replace(tzinfo=UTC):
         return "Sin fecha"

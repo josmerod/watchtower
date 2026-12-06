@@ -65,3 +65,14 @@ def test_the_day_a_record_was_first_seen_dates_it_when_nothing_else_does():
     assert SORTABLE_DATE_FIELDS[-2:] == ("first_seen_date", "date")
     assert get_sortable_date(call) == datetime(2026, 12, 2, tzinfo=UTC)
     assert get_sortable_date({**call, "published_date": "2026-11-30"}) == datetime(2026, 11, 30, tzinfo=UTC)
+
+
+def test_a_month_or_a_year_alone_is_shown_as_it_came():
+    """A record dated "2026-11" showed «2026-11-01 00:00 UTC», a day and an hour it never named; a date with a day is shown as before."""
+    assert format_article_date({"title": "A model", "release_date": "2026-11"}) == "2026-11"
+    assert format_article_date({"title": "A year", "published": "2026"}) == "2026"
+    assert format_article_date({"title": "Padded", "published": " 2026-11 "}) == "2026-11"
+    assert format_article_date({"title": "A day", "published": "2026-11-30"}) == "2026-11-30 00:00 UTC"
+    assert format_article_date({"title": "An instant", "published": "2026-11-30T10:00:00Z"}) == "2026-11-30 10:00 UTC"
+    assert format_article_date({"title": "No month", "published": "2026-13"}) == "Sin fecha"
+    assert format_article_date({"title": "x"}, "pushed_at") == "Sin fecha"

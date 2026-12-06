@@ -11,7 +11,7 @@ import feedparser
 import feedparser.http
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 
 # ---- The date of an entry ----
 
@@ -87,13 +87,13 @@ def published_date(published_raw: str) -> str:
 
 # ---- Asking for a feed, and reading the answer ----
 
-# The request: the headers feedparser sent while it fetched the feed itself (``Accept`` is its own), with the user agent of the
-# scrapers (T-336) where it sent its own (T-396): its own was kept until the helpers were shared, so that the answer would not
-# change in the change that made ``requests`` ask.
-HEADERS = {"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
-# The same request under the user agent feedparser sent while it fetched the feeds itself. Two feeds answer 403 to the one of the
-# scrapers and 200 to this one (read on 2026-12-06, each under both): KDnuggets from its nginx with an HTML page, The New Stack from
-# Cloudflare with a challenge. They keep this one, as T-396 says: a feed whose answer changes stays as it was.
+# The request: the headers feedparser sent while it fetched the feed itself (``Accept`` is its own), under the name Watchtower asks
+# in (T-396). Every reader of the family was run once under it on 2026-12-06 and read what it read under the agent it had.
+HEADERS = {"User-Agent": WATCHTOWER_USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER, "Accept-Encoding": "gzip, deflate", "A-IM": "feed"}
+# The same request under the user agent feedparser sent while it fetched the feeds itself. Only Good Devs asks under it: one of its
+# addresses is the user's to answer for (T-384), so it is never asked to try another agent, and it stays as it has always been read.
+# KDnuggets and The New Stack refused the agent of the scrapers on 2026-12-06 (403 from its nginx with an HTML page; 403 from
+# Cloudflare with a challenge) and answered to the name of Watchtower as they had answered to this one.
 FEEDPARSER_HEADERS = HEADERS | {"User-Agent": feedparser.USER_AGENT}
 REQUEST_TIMEOUT = 30  # seconds for one request: a feed that hangs no longer holds the script until the orchestrator's limit
 # Worth another attempt: the connection fails, the answer does not come in time, or it is cut while it is read.

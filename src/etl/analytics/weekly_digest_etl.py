@@ -33,7 +33,7 @@ from typing import Any
 
 from src.etl.analytics.trends_etl import tokenize_title
 from src.etl.run_summary import build_run_summary, note_failed_run, previous_run_summary, the_error_itself, write_run_summaries
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import sortable_date, utc_now
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
@@ -64,8 +64,6 @@ RADAR_FILES: list[dict[str, str]] = [
     {"key": "mit_techreview", "label": "MIT Tech Review", "file": "news/mit_techreview_latest.json"},
 ]
 
-_DATE_FORMATS = ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z", "%Y-%m-%d %H:%M:%S")
-
 
 def _data_dir(data_root: Path | None) -> Path:
     """Resolve the project ``data/`` directory (injectable for tests)."""
@@ -83,23 +81,6 @@ def _read_json(path: Path, missing: list[str] | None = None) -> Any:
     except (json.JSONDecodeError, OSError) as e:
         logger.warning(f"Skipping unreadable file {path}: {e}")
         return None
-
-
-def _parse_epoch(raw: Any) -> float:
-    """Best-effort epoch for a date string; unparsable/missing values give 0.0."""
-    text = str(raw or "")
-    if not text:
-        return 0.0
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        pass
-    for fmt in _DATE_FORMATS:
-        try:
-            return datetime.strptime(text, fmt).timestamp()
-        except ValueError:
-            continue
-    return 0.0
 
 
 def load_trends_terms(data_root: Path | None = None, max_terms: int = MAX_TERMS, missing: list[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, dict[str, int]]]:
@@ -170,7 +151,7 @@ def load_radar_best(
                     "published": published,
                     "trending_terms": sorted(matched),
                     "score": score,
-                    "_epoch": _parse_epoch(published),
+                    "_epoch": sortable_date(published),
                 }
             )
     # De-duplicate across sources that may mirror the same article.
