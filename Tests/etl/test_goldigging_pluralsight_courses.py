@@ -112,3 +112,15 @@ def test_the_order_of_the_file_is_the_order_of_the_instants_whatever_way_each_st
     assert [course["title"] for course in saved] == ["New, twenty past six", "Zoned, a quarter of a second past ten", "Zulu, ten past six", "Plain, five past six", "As str wrote it, one past six"]
     # the new course is written by the model, with the zone; the four others are written as the file had them
     assert [course["scraped_at"] for course in saved] == ["2026-12-06T18:20:00+00:00", "2026-12-06T18:10:00.250000+00:00", "2026-12-06T18:10:00Z", "2026-12-06T18:05:00.000000", "2026-12-06 18:01:00.123456"]
+
+
+def test_a_course_without_a_stamp_is_the_oldest_and_takes_the_stamp_of_the_run_that_reads_it_again(tmp_path) -> None:
+    """No ``scraped_at`` is no instant: in a file ordered newest first the course is last, and any stamp of a run that reads it again is later."""
+    etl = _etl_writing_under(tmp_path)
+    _stored(etl, [{"title": "Without a stamp", "url": f"{COURSES}undated"}, {"title": "Plain, five past six", "url": f"{COURSES}plain", "scraped_at": "2026-12-06T18:05:00.000000"}])
+
+    etl.load([PluralsightCourseModel(title="Read again, six sharp", url=f"{COURSES}undated", scraped_at=datetime(2026, 12, 6, 18, 0))])
+
+    saved = _file(etl)
+    assert [course["title"] for course in saved] == ["Plain, five past six", "Read again, six sharp"]
+    assert [course["scraped_at"] for course in saved] == ["2026-12-06T18:05:00.000000", "2026-12-06T18:00:00+00:00"]
