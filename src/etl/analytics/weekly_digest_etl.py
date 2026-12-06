@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 from src.etl.analytics.trends_etl import tokenize_title
 from src.etl.run_summary import build_run_summary, note_failed_run, previous_run_summary, the_error_itself, write_run_summaries
 from src.exceptions.base import error_text
-from src.utils.datetime_utils import in_utc, sortable_date, utc_now
+from src.utils.datetime_utils import in_utc, sortable_date, utc_now, utc_stamp
 from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
@@ -265,8 +265,9 @@ def _run_summary(out: Path, started: datetime, items: int, digest_summary: dict[
     """The run summary in the shape ``BaseETL.run()`` writes, around the digest's own figures (``digest_summary``).
 
     A digest with one item or more is ``ok``. One without is ``empty``: the run ends well, and the summary says
-    so with the streak of empty runs in a row, read from the summary of the run before. The times are naive UTC,
-    as in every summary under ``output/``: the orchestrator compares them with its own clock.
+    so with the streak of empty runs in a row, read from the summary of the run before. ``last_records_at`` is an
+    instant in UTC with its zone; a run without items keeps the one of the run before, as it came. The other
+    times are naive UTC, as in every summary under ``output/``: the orchestrator compares them with its own clock.
     """
     ended = utc_now()
     previous = previous_run_summary(out)
@@ -274,7 +275,7 @@ def _run_summary(out: Path, started: datetime, items: int, digest_summary: dict[
     streak: int
     last_records_at: str | None
     if items:
-        status, streak, last_records_at = "ok", 0, ended.isoformat()
+        status, streak, last_records_at = "ok", 0, utc_stamp(ended)
     else:
         before = previous.get("empty_streak")
         status, streak, last_records_at = "empty", (before if isinstance(before, int) else 0) + 1, previous.get("last_records_at")
