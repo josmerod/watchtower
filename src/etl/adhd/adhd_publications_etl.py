@@ -1,4 +1,3 @@
-import json
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -9,6 +8,7 @@ import requests
 
 from src.etl.base import BaseETL  # BaseETL should handle logger and output_dir
 from src.models.adhd import ADHDPublication
+from src.utils.file_system import write_json_whole
 
 # logging is configured by BaseETL, so specific configuration here might not be needed
 # import logging
@@ -237,13 +237,11 @@ class ADHDPublicationETL(BaseETL):
         # failed run when it persists. Logged and swallowed, as until T-359, a failed write ended as a successful run.
         try:
             json_file_path = os.path.join(json_dir, f"papers_{timestamp}.json")
-            with open(json_file_path, "w", encoding="utf-8") as f:
-                json.dump(papers_dict_list, f, ensure_ascii=False, indent=4)
+            write_json_whole(json_file_path, papers_dict_list)
             self.logger.info(f"Successfully saved {len(papers_dict_list)} papers to {json_file_path}")
 
             latest_json_file_path = os.path.join(json_dir, "latest_papers.json")
-            with open(latest_json_file_path, "w", encoding="utf-8") as f:
-                json.dump(papers_dict_list, f, ensure_ascii=False, indent=4)
+            write_json_whole(latest_json_file_path, papers_dict_list)
             self.logger.info(f"Successfully updated latest_papers.json at {latest_json_file_path}")
         except OSError as e:
             self.logger.error(f"Error saving JSON file: {e}")

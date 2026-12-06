@@ -10,7 +10,7 @@ import pandas as pd
 from dateutil import parser as date_parser
 
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 
 # Local utilities
 from src.utils.logging import get_logger
@@ -184,8 +184,7 @@ def process_category(category: str, sources: dict[str, dict[str, str]]) -> tuple
 def _write_output(entries: list[dict[str, Any]], json_path: Path, csv_path: Path) -> None:
     """Helper to write JSON and CSV output."""
     try:
-        with open(json_path, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
+        write_json_whole(json_path, entries)
     except (OSError, TypeError, ValueError) as e:
         logger.error(f"Error writing JSON to {json_path}: {e}")
 

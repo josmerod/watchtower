@@ -11,6 +11,8 @@ import importlib
 import json
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -28,6 +30,23 @@ def _under(root: Path, module, monkeypatch) -> Path:
     """Point a module that writes under ``get_project_root()`` at ``root``."""
     monkeypatch.setattr(module, "get_project_root", lambda: str(root))
     return root
+
+
+# --- adhd ---
+
+
+def _adhd_publications(root: Path, monkeypatch) -> whole.Saver:
+    """``ADHDPublicationETL.load``: a dated copy and ``latest_papers.json`` under ``adhd_publications/output/json/``. The clock is
+    frozen: the dated copy is named after the time of the run. The folder is the base class that makes it, when the ETL is built."""
+    etl = whole.etl_without_a_run("src.etl.adhd.adhd_publications_etl", "ADHDPublicationETL", root / "data" / "adhd_publications" / "output")
+    etl.output_dir.mkdir(parents=True)
+    whole.freeze_clock(_module("src.etl.adhd.adhd_publications_etl"), monkeypatch, STAMP)
+    return whole.saver(
+        etl.load,
+        root / "data" / "adhd_publications",
+        good=lambda **extra: [whole.record(**extra)],
+        refused=lambda **extra: [whole.record(**extra), whole.refused(**extra)],
+    )
 
 
 # --- ai_platforms ---
@@ -200,6 +219,130 @@ def _fourchan(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(etl.load, root / "data" / "4chan_generals", default="str")
 
 
+# --- games ---
+
+
+def _itchio(root: Path, monkeypatch) -> whole.Saver:
+    """``get_itchio_trending``: ``itchio_trending.json`` under ``data/games/``, out of a table that pandas wrote onto the file
+    itself. The page is faked with one card per record, a game with its title, author, price and link. The folder the module asks
+    for by a relative name is made under the root. The clock is frozen: every record carries the time of the run."""
+    module = _module("src.etl.games.games_get_itchio_trending")
+    _under(root, module, monkeypatch)
+    monkeypatch.setattr(module, "ensure_directories", lambda directories: [(root / name).mkdir(parents=True, exist_ok=True) for name in directories])
+    whole.freeze_clock(module, monkeypatch, STAMP)
+
+    def page(records: list) -> str:
+        return "<html><body>" + "".join(f"<div class='game_cell'><div class='game_title'><a href='{game['link']}'>{game['title']}</a></div><div class='game_author_name'><a>{game['author']}</a></div><div class='price_value'>{game['price']}</div></div>" for game in records) + "</body></html>"
+
+    def run(records: list) -> None:
+        answer = SimpleNamespace(content=page(records).encode("utf-8"), status_code=200)
+        monkeypatch.setattr(module.requests, "get", lambda url, **options: answer)
+        module.get_itchio_trending()
+
+    return whole.saver(run, root / "data" / "games", good=lambda **extra: [whole.dict_record(author="A studio", price="Free", link="https://example.test/1", **extra)])
+
+
+# --- goldigging ---
+
+
+def _audible(root: Path, monkeypatch) -> whole.Saver:
+    """``AudibleReleasesETL.load``: ``audible_releases_latest.json`` under ``audible_releases/output/``. A write that fails is an
+    error line there and the run goes on, and so is a value ``json`` refuses. The folder is the base class that makes it."""
+    etl = whole.etl_without_a_run("src.etl.goldigging.audible_releases_etl", "AudibleReleasesETL", root / "data" / "audible_releases" / "output")
+    etl.output_dir.mkdir(parents=True)
+    return whole.saver(etl.load, root / "data" / "audible_releases", raises_on_write=False, raises_on_refused=False)
+
+
+def _scraper(module_path: str, class_name: str, folder: Path) -> Any:
+    """A course scraper built with ``__new__`` and its three paths: ``__init__`` reads the root and makes the folders of a run."""
+    cls = getattr(_module(module_path), class_name)
+    scraper = cls.__new__(cls)
+    scraper.output_dir = str(folder)
+    scraper.courses_file = str(folder / "coursera_courses.json")
+    scraper.last_run_file = str(folder / "last_run_info.json")
+    return scraper
+
+
+def _coursera(root: Path, monkeypatch) -> whole.Saver:
+    """``CourseraScraper.save_courses``: the catalog, which the module already writes beside itself and moves over, and the file
+    about the last run under ``data/coursera/``. The catalog of the run before is there from the start: the courses of a run are
+    merged into it, and the file about the run counts the duplicates the merge left. The clock is frozen: it carries the time of
+    the run."""
+    module = _module("src.etl.goldigging.goldigging_coursera_courses")
+    folder = root / "data" / "coursera"
+    folder.mkdir(parents=True)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    course = whole.dict_record(url="https://example.test/1")
+    (folder / "coursera_courses.json").write_text(json.dumps([course]), encoding="utf-8")
+    scraper = _scraper("src.etl.goldigging.goldigging_coursera_courses", "CourseraScraper", folder)
+    return whole.saver(
+        scraper.save_courses,
+        folder,
+        good=lambda **extra: [whole.dict_record(url="https://example.test/1", **extra)],
+        # With a URL of its own: the step drops a course that states none, before anything is written
+        refused=lambda **extra: [whole.dict_record(url="https://example.test/1", **extra), whole.refused_dict_record(url="https://example.test/2", **extra)],
+    )
+
+
+def _deeplearningai(root: Path, monkeypatch) -> whole.Saver:
+    """``ClassCentralScraper.save_courses``: the catalog, which the module already writes beside itself and moves over, and the
+    file about the last run under ``data/classcentral/``. The clock is frozen: it carries the time of the run."""
+    module = _module("src.etl.goldigging.goldigging_deeplearningai_courses")
+    folder = root / "data" / "classcentral"
+    folder.mkdir(parents=True)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(_scraper("src.etl.goldigging.goldigging_deeplearningai_courses", "ClassCentralScraper", folder).save_courses, folder)
+
+
+def _pluralsight(root: Path, monkeypatch) -> whole.Saver:
+    """``PluralsightETL.load``: ``pluralsight_courses.json`` under ``pluralsight_courses/output/``, merged with the courses of the
+    file: the same course twice gives the file of the run before. The folder is the base class that makes it."""
+    etl = whole.etl_without_a_run("src.etl.goldigging.goldigging_pluralsight_courses", "PluralsightETL", root / "data" / "pluralsight_courses" / "output")
+    etl.output_dir.mkdir(parents=True)
+    return whole.saver(etl.load, root / "data" / "pluralsight_courses", default="str", good=lambda **extra: [whole.record(url="https://example.test/1", scraped_at="2026-12-06T06:00:00+00:00", **extra)])
+
+
+def _scavenging(root: Path, monkeypatch) -> whole.Saver:
+    """``_write_output``: ``courses_rss_entries.json`` and its CSV under ``data/goldigging_scavenging/output/``; its caller makes
+    the folder. A write that fails is an error line there and the run goes on, and so is a value ``json`` refuses."""
+    module = _module("src.etl.goldigging.goldigging_scavenging_etl")
+    folder = root / "data" / "goldigging_scavenging" / "output"
+    folder.mkdir(parents=True)
+    return whole.saver(lambda records: module._write_output(records, folder / "courses_rss_entries.json", folder / "courses_rss_entries.csv"), folder, raises_on_write=False, raises_on_refused=False)
+
+
+def _gumroad(root: Path, monkeypatch) -> whole.Saver:
+    """``GumroadScraperETL.load``: ``gumroad_free_products.json`` under ``gumroad_scraper/output/``, as a first run writes it,
+    without the merge with the file. A write that fails is an error line there and the run goes on. The folder is the base class
+    that makes it."""
+    etl = whole.etl_without_a_run("src.etl.goldigging.gumroad_scraper_etl", "GumroadScraperETL", root / "data" / "gumroad_scraper" / "output")
+    etl.output_dir.mkdir(parents=True)
+    etl.first_run = True
+    return whole.saver(etl.load, root / "data" / "gumroad_scraper", default="str", good=lambda **extra: [whole.record(**extra)], raises_on_write=False)
+
+
+def _book(**fields) -> SimpleNamespace:
+    """A book as ``humble_books_etl`` reads one: its fields, and one offer without dates."""
+    offer = SimpleNamespace(bundle="A bundle", humble_url="", starts_at=None, ends_at=None)
+    return SimpleNamespace(title=whole.TITLE, url="https://example.test/1", authors="An author", rating=None, rating_count=0, formats=["ebook"], offers=[offer], **fields)
+
+
+def _humble(root: Path, monkeypatch) -> whole.Saver:
+    """``HumbleBooksETL.load``: ``humble_books_latest.json`` under ``humble_books/output/``, one record per book in the shape the
+    Scavenging tab reads. The folder is the base class that makes it."""
+    etl = whole.etl_without_a_run("src.etl.goldigging.humble_books_etl", "HumbleBooksETL", root / "data" / "humble_books" / "output")
+    etl.output_dir.mkdir(parents=True)
+    return whole.saver(etl.load, root / "data" / "humble_books", good=lambda **extra: [_book(**extra)])
+
+
+def _viajeros(root: Path, monkeypatch) -> whole.Saver:
+    """``ViajerosPrivatasETL.load``: ``viajeros_piratas_deals.json`` under ``viajeros_piratas/output/``. A write that fails is an
+    error line there and the run goes on. The folder is the base class that makes it."""
+    etl = whole.etl_without_a_run("src.etl.goldigging.viajeros_piratas_etl", "ViajerosPrivatasETL", root / "data" / "viajeros_piratas" / "output")
+    etl.output_dir.mkdir(parents=True)
+    return whole.saver(etl.load, root / "data" / "viajeros_piratas", default="str", good=lambda **extra: [whole.record(**extra)], raises_on_write=False)
+
+
 # --- github ---
 
 
@@ -270,6 +413,22 @@ def _coingecko(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(module.save_markets, root / "data" / "markets")
 
 
+# --- neurodivergent ---
+
+# A location that lands in the four files of the specialized datasets.
+LOCATION = {"data_type": "location", "adhd_friendliness_score": 9, "sensory_assessment": {"overall_sensory_load": "low"}, "recommended_activities": ["hyperfocus_sessions"], "escape_route_rating": {"ease": "easy"}}
+
+
+def _adhd_locations(root: Path, monkeypatch) -> whole.Saver:
+    """``ADHDFriendlyLocationsETL.load``: a dated copy, ``latest_adhd_locations.json`` and the four files of the specialized datasets
+    under ``adhd_friendly_locations/output/``. The clock is frozen: the dated copy is named after the time of the run. The folder is
+    the base class that makes it."""
+    etl = whole.etl_without_a_run("src.etl.neurodivergent.adhd_friendly_locations_etl", "ADHDFriendlyLocationsETL", root / "data" / "adhd_friendly_locations" / "output")
+    etl.output_dir.mkdir(parents=True)
+    whole.freeze_clock(_module("src.etl.neurodivergent.adhd_friendly_locations_etl"), monkeypatch, STAMP)
+    return whole.saver(etl.load, root / "data" / "adhd_friendly_locations", good=lambda **extra: [whole.dict_record(**LOCATION, **extra)], default="str")
+
+
 # --- security ---
 
 
@@ -296,6 +455,7 @@ def _security_entries(root: Path, monkeypatch) -> whole.Saver:
 
 
 BUILDERS = {
+    "adhd/adhd_publications_etl.py::load": _adhd_publications,
     "ai_platforms/ollama_library_etl.py": _ollama_library,
     "ai_platforms/replicate_models_etl.py": _replicate_models,
     "ai_platforms/replicate_explore_playwright_etl.py": _replicate_explore,
@@ -312,12 +472,22 @@ BUILDERS = {
     "courses/linkedin_learning_etl.py::load": _linkedin,
     "deals/lifetimo_etl.py": _lifetimo,
     "fourchan/fourchan_generals_etl.py": _fourchan,
+    "games/games_get_itchio_trending.py": _itchio,
     "github/github_trending_etl.py": _github_trending,
     "github/stack_eol_etl.py::save_stack_eol": _stack_eol,
     "github/stack_releases_etl.py::save_stack_releases": _stack_releases,
+    "goldigging/audible_releases_etl.py::load": _audible,
+    "goldigging/goldigging_coursera_courses.py::save_courses": _coursera,
+    "goldigging/goldigging_deeplearningai_courses.py::save_courses": _deeplearningai,
+    "goldigging/goldigging_pluralsight_courses.py::load": _pluralsight,
+    "goldigging/goldigging_scavenging_etl.py::_write_output": _scavenging,
+    "goldigging/gumroad_scraper_etl.py::load": _gumroad,
+    "goldigging/humble_books_etl.py::load": _humble,
+    "goldigging/viajeros_piratas_etl.py::load": _viajeros,
     "intelligence/lesswrong_etl.py": _lesswrong,
     "intelligence/nvd_cve_etl.py::load": _nvd,
     "markets/coingecko_etl.py": _coingecko,
+    "neurodivergent/adhd_friendly_locations_etl.py::load": _adhd_locations,
     "security/osv_stack_advisories_etl.py": _osv_stack,
     "security/security_feeds_etl.py::save_security_entries": _security_entries,
 }
@@ -329,7 +499,18 @@ THROUGH_STR = {
     "courses/udemy_spreadsheet_etl.py",
     "courses/linkedin_learning_etl.py::load",
     "fourchan/fourchan_generals_etl.py",
+    "goldigging/goldigging_pluralsight_courses.py::load",
+    "goldigging/gumroad_scraper_etl.py::load",
+    "goldigging/viajeros_piratas_etl.py::load",
     "intelligence/nvd_cve_etl.py::load",
+    "neurodivergent/adhd_friendly_locations_etl.py::load",
+}
+
+# The save steps through which no value ``json`` refuses can reach a file: the records come out of a page as text, or are
+# copied into the file field by field.
+NO_REFUSED_DATA = {
+    "games/games_get_itchio_trending.py",
+    "goldigging/humble_books_etl.py::load",
 }
 
 
@@ -390,7 +571,7 @@ def test_every_write_that_cannot_be_finished_leaves_the_previous_files_as_they_w
         assert whole.temporary_files(tmp_path) == [], f"write {call} left a temporary file behind"
 
 
-@pytest.mark.parametrize("key", sorted(set(BUILDERS) - THROUGH_STR))
+@pytest.mark.parametrize("key", sorted(set(BUILDERS) - THROUGH_STR - NO_REFUSED_DATA))
 def test_data_that_cannot_be_encoded_leaves_the_previous_files_as_they_were(tmp_path, monkeypatch, key):
     """The error is raised (or logged, where the step only logs it), every file of the run before is still there as it was, and
     no temporary file is left behind."""

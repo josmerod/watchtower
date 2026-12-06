@@ -5,7 +5,6 @@ It handles pagination and extracts deal information including price, destination
 """
 
 import asyncio
-import json
 import re
 from datetime import datetime
 from typing import Any
@@ -18,6 +17,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.ecommerce import TravelDeal, TravelDealRawData
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("ViajerosPrivatasETL")
@@ -514,8 +514,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         # Save as JSON
         json_file = self.output_dir / "viajeros_piratas_deals.json"
         try:
-            with open(json_file, "w", encoding="utf-8") as f:
-                json.dump(deals_data, f, indent=2, ensure_ascii=False, default=str)
+            write_json_whole(json_file, deals_data, default=str)
             self.logger.info(f"Saved {len(deals_data)} deals to {json_file}")
         except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"Error saving JSON file: {e}")
