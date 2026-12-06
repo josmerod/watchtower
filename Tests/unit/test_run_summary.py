@@ -4,6 +4,14 @@
 releases, the stack EOL cycles and the weekly digest — and each wrote its own copy of the same functions.
 :mod:`src.etl.run_summary` is the one copy. The tests of the three ETLs stay as they were: what they write under
 ``output/``, its bytes and their log lines are the same through this module.
+
+Since T-410 what the summary says of the error that ended a run goes through ``error_text``
+(:mod:`src.exceptions.base`): the class of the error with its HTTP status, and its message only when the error is a
+local one. The message of a request error repeats the address that was asked for, key included, and the summary is
+a file the Metrics tab reads.
+
+Every address here is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``); no request
+leaves this file.
 """
 
 import json
@@ -15,12 +23,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 import src.utils.file_system as file_system
 from src.etl import run_summary as rs
 from src.etl.analytics import weekly_digest_etl as wde
 from src.etl.github import stack_eol_etl as eol
 from src.etl.github import stack_releases_etl as srl
+
+ADDRESS = "https://example.invalid/feed?key=NOT-A-REAL-KEY"  # the address asked for, with the key in its query string
+HOST = "example.invalid"
+KEY = "NOT-A-REAL-KEY"
 
 # The fields ``BaseETL.run()`` writes to each of its run summaries, in its order (``run()`` of ``src/etl/base.py``).
 # An ETL adds ``output_dir`` and its own figures after them.
@@ -88,8 +101,43 @@ def test_only_an_ok_run_is_a_success_and_the_streak_and_the_last_records_are_wha
     assert _built(empty_streak=2, last_records_at="2026-11-30T06:00:00")["last_records_at"] == "2026-11-30T06:00:00"  # an empty run keeps the last one that loaded something
 
 
+def _refused() -> requests.exceptions.HTTPError:
+    """The error of a 503, as ``requests`` raises it: its message repeats the address asked for."""
+    answer = requests.Response()
+    answer.status_code = 503
+    answer.reason = "Service Unavailable"
+    answer.url = ADDRESS
+    with pytest.raises(requests.exceptions.HTTPError) as raised:
+        answer.raise_for_status()
+    return raised.value
+
+
+def _says_nothing_of_it(text: str) -> None:
+    """``text`` holds neither the address, nor the key, nor the reason of the answer: nothing of the message of the request error."""
+    assert HOST not in text and KEY not in text and "Service Unavailable" not in text, text
+
+
 def test_the_error_of_the_run_is_one_entry_of_the_detail_when_nothing_failed_before_it():
-    assert rs.the_error_itself(TypeError("a changed input"), ENDED) == {"timestamp": "2026-12-05T06:00:04.500000", "message": "a changed input", "type": "TypeError"}
+    """A local error keeps its message, behind its class: what ``error_text`` says of it (T-410)."""
+    assert rs.the_error_itself(TypeError("a changed input"), ENDED) == {"timestamp": "2026-12-05T06:00:04.500000", "message": "TypeError: a changed input", "type": "TypeError"}
+
+
+def test_the_error_of_a_failed_request_says_its_class_and_its_status_and_never_the_address(tmp_path: Path):
+    """T-410: the entry of the detail, and the files the three ETLs write a run that raised into."""
+    refused = _refused()
+    assert HOST in str(refused) and KEY in str(refused)  # the premise
+
+    entry = rs.the_error_itself(refused, ENDED)
+
+    assert entry == {"timestamp": "2026-12-05T06:00:04.500000", "message": "HTTPError 503", "type": "HTTPError"}
+
+    out = tmp_path / "data" / "github"
+    rs.write_run_summaries(out, {**_built(status="failed", errors=[entry]), "output_dir": str(out)})
+
+    dated, latest = sorted((out / "output").iterdir())
+    assert re.fullmatch(r"run_summary_\d{8}_\d{6}\.json", dated.name) and latest.name == "run_summary_latest.json"
+    for path in (dated, latest):
+        _says_nothing_of_it(path.read_text(encoding="utf-8"))
 
 
 # --- The files ---
@@ -161,7 +209,25 @@ def test_the_summary_of_a_failed_run_is_noted_and_one_that_cannot_be_written_is_
     with caplog.at_level(logging.ERROR, logger=logger.name):
         rs.note_failed_run(logger, out, summary)  # the error of the run stays the one the caller sees
 
-    assert caplog.messages == ["Could not write the run summary of the failed run: disk full"]
+    assert caplog.messages == ["Could not write the run summary of the failed run: OSError: disk full"]  # a local error keeps its message, behind its class
+
+
+def test_the_line_of_a_summary_that_cannot_be_written_says_the_class_of_the_error_and_never_its_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """T-410: an OS error names the place it could not write to, and that place can be an address with a key in it."""
+    logger = logging.getLogger("test.run_summary")
+    denied = PermissionError(13, "Permission denied", ADDRESS)
+    assert HOST in str(denied) and KEY in str(denied)  # the premise
+
+    def refusing(*args: Any) -> None:
+        raise denied
+
+    monkeypatch.setattr(rs, "write_run_summaries", refusing)
+    with caplog.at_level(logging.ERROR, logger=logger.name):
+        rs.note_failed_run(logger, tmp_path, {"status": "failed"})  # the error of the run stays the one the caller sees
+
+    assert caplog.messages == ["Could not write the run summary of the failed run: PermissionError"]
+    _says_nothing_of_it(caplog.text)
+    _says_nothing_of_it(str(caplog.records[0].__dict__))
 
 
 # --- The three ETLs, through the module ---

@@ -344,7 +344,7 @@ def test_a_failed_run_leaves_a_summary_that_counts_as_failed_and_no_digest(tmp_p
     assert "Weekly digest ETL failed: a changed input" in caplog.text
     summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
     assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
-    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("TypeError", "a changed input")]
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("TypeError", "TypeError: a changed input")]  # the class, then the message: what error_text says (T-410)
     assert json.loads((out / "digest_latest.json").read_text(encoding="utf-8")) == {"date": "last good"}  # the previous digest as it was
     assert not list(out.glob("digest_2*.json"))  # nothing stamped with this run
     records, history = _metrics(tmp_path / "data")

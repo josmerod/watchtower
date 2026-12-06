@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
 
@@ -88,8 +89,13 @@ def build_run_summary(
 
 
 def the_error_itself(exc: Exception, moment: datetime) -> dict[str, Any]:
-    """The entry of ``errors_detail`` for the error that ended a run, when nothing had failed before it."""
-    return {"timestamp": moment.isoformat(), "message": str(exc), "type": type(exc).__name__}
+    """The entry of ``errors_detail`` for the error that ended a run, when nothing had failed before it.
+
+    The message is what :func:`src.exceptions.base.error_text` says of the error: its class with its HTTP status, and
+    its message only when the error is a local one. The message of a request error repeats the address that was asked
+    for, key included, and the summary is a file the Metrics tab reads (T-410).
+    """
+    return {"timestamp": moment.isoformat(), "message": error_text(exc), "type": type(exc).__name__}
 
 
 def previous_run_summary(output_dir: str | Path) -> dict[str, Any]:
@@ -134,11 +140,12 @@ def note_failed_run(logger: logging.Logger, output_dir: str | Path, run_summary:
     Best-effort: a summary that cannot be written is logged, and never replaces the error of the run.
 
     Args:
-        logger: The ETL's own, for the line that says the summary could not be written.
+        logger: The ETL's own, for the line that says the summary could not be written. The line says of the error
+            what :func:`src.exceptions.base.error_text` says, never its message as it is (T-410).
         output_dir: The ETL's data folder.
         run_summary: The summary of the failed run, as the ETL built it.
     """
     try:
         write_run_summaries(output_dir, run_summary)
     except OSError as failure:
-        logger.error(f"Could not write the run summary of the failed run: {failure}")
+        logger.error(f"Could not write the run summary of the failed run: {error_text(failure)}")

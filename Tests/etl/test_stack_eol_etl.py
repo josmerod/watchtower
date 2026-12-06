@@ -753,7 +753,7 @@ class TestTheEndOfTheRun:
         assert asked == self.FETCHABLE  # a document that answers is not asked again
         summary = _failed_run_summary(tmp_path, before)  # no product failed, and still nothing was read: the run is its own error
         assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
-        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RuntimeError", self.READ_NOTHING)]
+        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RuntimeError", f"RuntimeError: {self.READ_NOTHING}")]  # the class, then the message: what error_text says (T-410)
         assert synced == []
 
     def test_every_product_answering_with_a_cycle_saves_the_run_and_syncs_the_alert_rules(self, tmp_path, last_good, monkeypatch):
@@ -864,7 +864,7 @@ class TestTheEndOfTheRun:
         assert rules_file.read_text(encoding="utf-8") == self.CORRUPT_STORE
         summary = _failed_run_summary(tmp_path, before)  # no data file written: the only new files are the run's own summary, saying that it failed
         assert (summary["success"], summary["status"], summary["records_loaded"]) == (False, "failed", 0)
-        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RulesStoreCorrupt", self.UNREADABLE)]
+        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RulesStoreCorrupt", f"RulesStoreCorrupt: {self.UNREADABLE}")]
         assert "the alert rules were not synced (RulesStoreCorrupt)" in caplog.text
         assert str(tmp_path) not in caplog.text and self.CORRUPT_STORE not in caplog.text  # the type alone: no path, no text of the store
         records, history = _metrics(tmp_path)
@@ -921,4 +921,4 @@ class TestTheEndOfTheRun:
         _forget_the_log(tmp_path)
         summary = _failed_run_summary(tmp_path, before)  # no data file, no lock, no temporary file: the only new files are the run's own summary
         assert (summary["success"], summary["status"], summary["records_loaded"]) == (False, "failed", 0)
-        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RulesStoreCorrupt", self.UNREADABLE)]
+        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("RulesStoreCorrupt", f"RulesStoreCorrupt: {self.UNREADABLE}")]
