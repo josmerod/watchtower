@@ -52,6 +52,7 @@ import requests
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.github.stack_releases_etl import STACK_REPOS
 from src.etl.security.stack_cves import repo_key
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -354,7 +355,7 @@ def fetch_service_advisories(repo_cfg: dict[str, Any]) -> tuple[list[dict[str, A
     try:
         raw_advisories = fetch_raw_advisories(package)
     except (requests.RequestException, ValueError) as exc:
-        logger.error(f"Could not query OSV for {key}: {exc}")
+        logger.error(f"Could not query OSV for {key}: {error_text(exc)}")  # the class and the status: the message of a request error repeats the address (T-410)
         return [], False
     advisories = normalize_advisories(raw_advisories)
     logger.info(f"Retrieved {len(raw_advisories)} raw advisories for {key} ({len(advisories)} kept at >= HIGH, capped at {len(advisories)})")
@@ -436,7 +437,7 @@ def main() -> None:
                 f"OSV stack advisories ETL read nothing: {ok_count}/{len(services)} wired services answered, {total_advisories(services)} advisories kept; nothing was saved and the previous file is kept"
             )
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"OSV stack advisories ETL failed: {exc}")
+        logger.error(f"OSV stack advisories ETL failed: {error_text(exc)}")  # the class and the status: the message of a request error repeats the address (T-410)
         raise
 
 
