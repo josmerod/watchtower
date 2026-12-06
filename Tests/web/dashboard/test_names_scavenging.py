@@ -2,9 +2,10 @@
 
 The aggregator of Audiobooks and Courses writes the key of its listing as the ``source`` of every entry it gives, and one
 of the ETLs of the subtab the name of its module (``audible_releases_etl``): every entry of those subtabs said
-«Fuente: <key>» in production. The key is data, which the search reads as it is, so it stays on the entry; the line shows
-the name instead (``src/web/dashboard/source_names.py``, whose keys ``Tests/unit/test_source_names.py`` checks against the
-writers). Fixtures only: the entries are built here, and the one file read is written under tmp_path.
+«Fuente: <key>» in production. The key is data and stays on the entry; the line shows the name instead
+(``src/web/dashboard/source_names.py``, whose keys ``Tests/unit/test_source_names.py`` checks against the writers), and a
+search finds the entry by the key and by that name. Fixtures only: the entries are built here, and the one file read is
+written under tmp_path.
 """
 
 import json
@@ -90,3 +91,41 @@ def test_a_file_of_the_aggregator_shows_the_name_and_keeps_the_key(tmp_path, mon
     assert [item["source"] for item in items] == ["ipt", "audible_releases_etl"]
     assert json.loads(path.read_text(encoding="utf-8"))[0]["source"] == "ipt"
     assert _fuentes(tab.create_scavenging_table(items)) == ["Fuente: IPTorrents", "Fuente: Audible"]
+
+
+def _texts(node) -> str:
+    """Every string under ``node``, in order."""
+    return "".join(text for text in _walk(node) if isinstance(text, str))
+
+
+@pytest.mark.parametrize(
+    ("raw", "name"),
+    [("ipt", "IPTorrents"), ("viajeros_piratas", "Viajeros piratas"), ("humble.dadand.dev", "Humble books"), ("gumroad_scraper", "Gumroad free")],
+)
+def test_a_search_finds_an_entry_by_the_name_its_card_shows(raw, name):
+    """The card says the name where the entry carries the key, and the name is no part of the key: that word finds the entry."""
+    records = [_entry(raw, 1), _entry("Product Hunt", 2)]
+
+    assert [item["title"] for item in tab._searched(records, name)] == ["An entry 1"]
+    assert [item["title"] for item in tab._searched(records, name.upper())] == ["An entry 1"]
+    assert [item["title"] for item in tab._searched(records, raw)] == ["An entry 1"]  # the key still finds it
+
+
+def test_a_search_keeps_the_order_and_the_fields_it_read_before():
+    """A word of a field finds the same entries as before, in their order; a word nobody has finds none."""
+    records = [_entry("ipt", number) for number in (1, 2, 3)]
+
+    assert [item["title"] for item in tab._searched(records, "entry")] == ["An entry 1", "An entry 2", "An entry 3"]
+    assert tab._searched(records, "nothing here") == []
+
+
+def test_a_page_counts_what_a_search_finds_by_the_name_of_a_source():
+    """Through the page of the subtab: one result for «IPTorrents», and its row keeps the key and says the name."""
+    records = [_entry("ipt", 1), _entry("audible_releases_etl", 2)]
+
+    body, _pager, page = tab._scavenging_page(records, "IPTorrents", "scavenging-search-audiobooks", None, "scavenging-search-audiobooks")
+
+    assert page == 1
+    assert "1 resultados para «IPTorrents»" in _texts(body)
+    assert _fuentes(body) == ["Fuente: IPTorrents"]
+    assert [item["source"] for item in records] == ["ipt", "audible_releases_etl"]

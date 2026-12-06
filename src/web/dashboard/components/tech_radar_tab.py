@@ -3,7 +3,7 @@
 Aggregates technology news from multiple sources to track the latest trends
 and updates across cloud computing, generative AI, artificial intelligence,
 and self-hosted applications/tools. Consolidates sources that were previously
-scattered across the News tab (Google AI Blog, KDNuggets, Cloud Updates) plus
+scattered across the News tab (Google AI Blog, KDnuggets, Cloud Updates) plus
 dedicated sources: selfh.st + LinuxServer.io (self-hosting), the Hacker News
 front page via Algolia (discussion), the r/SelfHosted + r/homelab community
 pulse from the reddit_unified ETL, the T-070 additions: Lobsters (dev
@@ -55,7 +55,7 @@ RADAR_SOURCES: list[dict[str, Any]] = [
     # T-075: newest models from the public ollama.com/library (server-rendered,
     # verified stable). ETL: src/etl/ai_platforms/ollama_library_etl.py.
     {"key": "ollama", "label": "🦙 Ollama", "file": "ai_platforms/ollama_library_latest.json", "category": "Local LLM"},
-    {"key": "kdnuggets", "label": "📊 KDNuggets", "file": "kdnuggets/kdnuggets.json", "category": "Data Science"},
+    {"key": "kdnuggets", "label": "📊 KDnuggets", "file": "kdnuggets/kdnuggets.json", "category": "Data Science"},
     {"key": "cloud_updates", "label": "☁️ Cloud Updates", "file": "cloud_updates/cloud_updates_latest.json", "category": "Cloud"},
     # T-082: Azure blog — widens cloud coverage beyond the AWS-centric
     # cloud_updates aggregate (which has no Azure feed). ETL:
@@ -213,7 +213,7 @@ def _sortable_date(article: dict[str, Any]) -> float:
 def _normalize_article(article: dict[str, Any]) -> dict[str, Any]:
     """Flatten nested metadata so heterogeneous ETL outputs render uniformly.
 
-    The KDNuggets ETL nests summary/tags inside ``metadata`` and uses
+    The KDnuggets ETL nests summary/tags inside ``metadata`` and uses
     ``published_at`` instead of ``published``; other ETLs use top-level keys.
     Reddit posts (community-pulse column) carry score/comments instead of a
     summary, so one is synthesized for the cards.
@@ -1007,7 +1007,7 @@ def _momentum_snapshot_targets() -> list[tuple[str, str]]:
     """(dir, prefix) pairs whose timestamped snapshots feed the momentum scan.
 
     Derived from the RADAR_SOURCES data files (``news/google_ai_blog_latest.json``
-    -> ``("news", "google_ai_blog")``; the KDNuggets live file ``kdnuggets/kdnuggets.json``
+    -> ``("news", "google_ai_blog")``; the KDnuggets live file ``kdnuggets/kdnuggets.json``
     -> ``("kdnuggets", "kdnuggets")``).
     """
     targets: list[tuple[str, str]] = []

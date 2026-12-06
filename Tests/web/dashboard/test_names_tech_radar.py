@@ -118,3 +118,10 @@ def test_a_record_that_already_names_its_source_keeps_it(tmp_path, monkeypatch):
     _serve(tmp_path, monkeypatch)
 
     assert _star(_feed({_file("azure_blog"): [{**_entry("azure_blog"), "source_display_name": "A name of its own"}]})) == {"An entry 1": "A name of its own"}
+
+
+def test_the_label_of_kdnuggets_is_spelled_as_its_site_spells_it():
+    """The badge and the dropdown of the radar said «KDNuggets»; News and the registry say «KDnuggets»: one spelling."""
+    label = next(source["label"] for source in tab.RADAR_SOURCES if source["key"] == "kdnuggets")
+
+    assert label.split(" ", 1)[-1] == source_names.SOURCE_NAMES["kdnuggets.com"] == "KDnuggets"
