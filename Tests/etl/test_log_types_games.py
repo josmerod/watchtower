@@ -25,6 +25,7 @@ from playwright.async_api import Error as PlaywrightError
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
 from src.etl.games import games_get_eshop_jp as eshop
+from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_humblebundles as humble
 from src.etl.games import games_tracker_common as common
 from src.exceptions.base import error_text
@@ -260,6 +261,7 @@ def tracker_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """The project root is ``tmp_path`` for the shared helpers of the trackers: the previous file is looked for there, and nothing lands under data/ of the checkout."""
     monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
     monkeypatch.setattr(common, "ensure_directories", lambda directories: None)
+    (tmp_path / "data" / "games").mkdir(parents=True)  # where a tracker looks for its previous file
     return tmp_path
 
 
@@ -325,3 +327,157 @@ def test_eshop_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_o
     else:
         assert functions_in(frames) == ["main", "collect", "raised"]
     assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+
+
+# --- Gift cards: a shelf that cannot be read costs that shelf ---#
+
+CARDS = "Gift card deals ETL failed"
+_Answer = str | int | BaseException  # a page, a status, or an error the request raises
+
+
+class Shop:
+    """The two shops: each address is answered as the test mapped it, and what was asked is remembered."""
+
+    def __init__(self, answers: dict[str, _Answer]) -> None:
+        self.answers = answers
+        self.asked: list[str] = []
+
+    def get(self, url: str, **options: object) -> requests.Response:
+        self.asked.append(url)
+        answer = self.answers[url]
+        if isinstance(answer, BaseException):
+            raise answer
+        response = requests.Response()
+        response.status_code = answer if isinstance(answer, int) else 200
+        response._content = answer.encode("utf-8") if isinstance(answer, str) else b""
+        return response
+
+
+def shop_that(monkeypatch: pytest.MonkeyPatch, **answers: _Answer) -> Shop:
+    """The two shops answer through ``requests.get`` as mapped; the pause before a request is not waited for here."""
+    shop = Shop(answers)
+    monkeypatch.setattr(common.requests, "get", shop.get)
+    monkeypatch.setattr(common.time, "sleep", lambda seconds: None)
+    return shop
+
+
+ENEBA_PSN = "Eneba shelf psn-gift-cards"
+ENEBA_NINTENDO = "Eneba shelf nintendo-gift-cards"
+IG_NINTENDO = "Instant Gaming shelf nintendo"
+SHELVES = (ENEBA_PSN, ENEBA_NINTENDO, IG_NINTENDO)
+# The three shelves, at addresses that carry the key in their query string (the module adds the path to the base of each shop)
+ENEBA_PSN_ADDRESS = f"https://{HOST}?key={KEY}/es/store/psn-gift-cards"
+ENEBA_NINTENDO_ADDRESS = f"https://{HOST}?key={KEY}/es/store/nintendo-gift-cards"
+IG_NINTENDO_ADDRESS = f"https://{HOST}?key={KEY}/es/nintendo/tarjetas-regalo/"
+SHELF_ADDRESSES = (ENEBA_PSN_ADDRESS, ENEBA_NINTENDO_ADDRESS, IG_NINTENDO_ADDRESS)
+
+
+def three_shelves(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tracker reads two shelves of Eneba and one of Instant Gaming, at the addresses above; their names stay the real ones."""
+    monkeypatch.setattr(cards, "ENEBA_BASE", f"https://{HOST}?key={KEY}")
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ("psn-gift-cards", "nintendo-gift-cards"))
+    monkeypatch.setattr(cards, "IG_BASE", f"https://{HOST}?key={KEY}")
+    monkeypatch.setattr(cards, "IG_CATEGORIES", (("nintendo", "Nintendo eShop"),))
+    monkeypatch.setattr(cards, "utc_now_iso", lambda: "2026-11-28T06:00:00+00:00")
+
+
+def an_empty_eneba_shelf() -> str:
+    """A Eneba page whose embedded state holds a search without products: a shelf without a card, which is an answer."""
+    return '<!DOCTYPE html><html><head><script id="__APOLLO_STATE__" type="application/json">{"ROOT_QUERY": {"search(x)": {"results": {"edges": []}}}}</script></head></html>'
+
+
+def an_empty_ig_shelf() -> str:
+    """A listing of Instant Gaming without a tile: a shelf without a card, which is an answer."""
+    return '<!DOCTYPE html><html><body><div class="listing-items search"></div></body></html>'
+
+
+def an_ig_shelf_holding(card: str, title: str) -> str:
+    """A listing of Instant Gaming with one tile: the card at ``card``, its face value in its name, with a price."""
+    return f'<html><body><div class="listing-items search"><article class="item"><a class="cover " href="{card}" title="comprar {title}"></a><div class="title" title="{title}"></div><div class="discount"> -7% </div><div class=" price "> 13.95&nbsp;€ </div></article></div></body></html>'
+
+
+def test_cards_a_shelf_that_is_refused_is_logged_by_its_name_and_the_type_of_the_error_and_costs_that_shelf(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of a shelf that could not be read named the shelf by its address, the key included. The other shelves are read, nothing is stored of the error, and the run ends 0, as before."""
+    three_shelves(monkeypatch)
+    shop = shop_that(monkeypatch, **{ENEBA_PSN_ADDRESS: 403, ENEBA_NINTENDO_ADDRESS: an_empty_eneba_shelf(), IG_NINTENDO_ADDRESS: an_empty_ig_shelf()})
+    previous = tracker_root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_text('[{"card_id": "eneba:kept", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        cards.main()  # exit 0: two shelves of three were read
+
+    assert shop.asked == list(SHELF_ADDRESSES)  # every shelf is asked for, the refused one once
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [
+        f"Could not read the {ENEBA_PSN}: SourceRefused: HTTP 403",
+        "1 of 3 shelves could not be read; the cards of the others are saved",
+        "No gift cards under their face value to record: the previous gift_card_deals.json stays as it was",
+    ]
+    assert sorted(path.name for path in previous.parent.iterdir()) == [previous.name]  # nothing new is written: no error is kept in a record
+    assert previous.read_text(encoding="utf-8") == '[{"card_id": "eneba:kept", "title": "the previous file"}]'  # and the previous file stays as it was
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize(("answer", "said"), [(lambda: 403, "SourceRefused: HTTP 403"), (no_answer, "SourceError: no answer (ConnectionError)")], ids=["refused", "no-answer"])
+def test_cards_when_not_one_shelf_can_be_read_the_run_fails_and_no_line_names_an_address(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], _Answer], said: str) -> None:
+    """Each shelf is logged and the run ends with the first failure: every line named the address of its shelf, and the last one said it again."""
+    three_shelves(monkeypatch)
+    shop = shop_that(monkeypatch, **{address: answer() for address in SHELF_ADDRESSES})
+    previous = tracker_root / "data" / "games" / f"{cards.OUTPUT_NAME}.json"
+    previous.write_text('[{"card_id": "eneba:kept", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            cards.main()
+
+    assert stopped.value.code == 1  # the scheduler counts a run that read nothing as failed, as before
+    assert shop.asked == list(SHELF_ADDRESSES)  # every shelf once: nothing retries
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [f"Could not read the {shelf}: {said}" for shelf in SHELVES] + [f"{CARDS}: {said}"]  # the first failure ends the run
+    assert sorted(path.name for path in previous.parent.iterdir()) == [previous.name]  # the previous file stays, and nothing new is written
+    assert previous.read_text(encoding="utf-8") == '[{"card_id": "eneba:kept", "title": "the previous file"}]'
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize(("failing", "text"), [(a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["local-error", "naming-the-address", "over-a-request-error"])
+def test_cards_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_one(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(cards, "collect", fails_with(failing()))
+
+    _, frames = wrapped(cards, CARDS, text, caplog)
+
+    assert functions_in(frames) == (["over_a_request_error", "raised", "main", "collect", "over_a_request_error"] if text == "KeyError" else ["main", "collect", "raised"])
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+
+
+CARD_PAGE = f"https://{HOST}/es/{KEY}-comprar-tarjeta-nintendo-eshop-15eur-switch/"  # the page of a card: the key in its path
+CARD_TITLE = "Tarjeta Nintendo eShop 15€"
+
+
+def test_cards_a_card_page_that_states_no_product_is_named_by_its_title_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The shelf is the only one, and the page of its card is not a product page: a failed run, as before. Both lines named the card by the address of its page."""
+    three_shelves(monkeypatch)
+    monkeypatch.setattr(cards, "ENEBA_CATEGORIES", ())
+    shop = shop_that(monkeypatch, **{IG_NINTENDO_ADDRESS: an_ig_shelf_holding(CARD_PAGE, CARD_TITLE), CARD_PAGE: "<html><body>a page that states no product</body></html>"})
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            cards.main()
+
+    assert stopped.value.code == 1
+    assert shop.asked == [IG_NINTENDO_ADDRESS, CARD_PAGE]
+    said = f"SourceError: Instant Gaming: {CARD_TITLE} has no product model"
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [f"Could not read the {IG_NINTENDO}: {said}", f"{CARDS}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_cards_a_card_that_comes_without_a_title_is_named_by_a_fixed_word_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, tracker_root: Path) -> None:
+    """No tile reaches the line without a title today: one whose name states no value stays out before. The day one does, its line must not fall back on the address."""
+    three_shelves(monkeypatch)
+    shop_that(monkeypatch, **{IG_NINTENDO_ADDRESS: an_empty_ig_shelf(), CARD_PAGE: "<html><body>a page that states no product</body></html>"})
+    monkeypatch.setattr(cards, "parse_ig_tiles", lambda page: [{"url": CARD_PAGE, "title": "", "price": 13.95}])
+    monkeypatch.setattr(cards, "face_value_eur", lambda name: 15.0)  # the tile passes for a card, whatever its name
+
+    with pytest.raises(common.SourceError) as failed:
+        cards.read_ig_shelf("nintendo", "Nintendo eShop")
+
+    assert error_text(failed.value) == "SourceError: Instant Gaming: an unknown card has no product model"
+    says_nothing_of_it(str(failed.value))

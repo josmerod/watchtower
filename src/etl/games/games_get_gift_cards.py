@@ -44,6 +44,7 @@ from src.etl.games.games_tracker_common import (
     to_amount,
     utc_now_iso,
 )
+from src.exceptions.base import error_frames, error_text
 
 OUTPUT_NAME = "gift_card_deals"
 
@@ -224,7 +225,8 @@ def read_ig_shelf(slug: str, shelf: str) -> list[dict[str, Any]]:
     for tile, face_value in on_the_shelf:
         product = parse_ig_product(fetch_page(tile["url"]))
         if product is None:
-            raise SourceError(f"Instant Gaming: {tile['url']} has no product model")
+            # The card by its title: the line says which one, and never the address of its page (T-410)
+            raise SourceError(f"Instant Gaming: {tile.get('title') or 'an unknown card'} has no product model")
         card = build_ig_card(tile, product, face_value, shelf)
         if card:
             cards.append(card)
@@ -239,24 +241,31 @@ def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]
     that answered are saved. SourceError, the first of them, when not one shelf could be read: the run fails
     and the previous file stays. A shelf that answers that it holds no card was read.
 
+    Their errors are not collected: the count of the shelves that could not be read is kept, and the first of
+    their errors, which the run raises when the count is that of the shelves (T-410).
+
     The shelf is the unit (a category of Eneba, a platform of Instant Gaming), as the feed is the unit of the
     news ETLs: a refused page of one shop says nothing about the shelves of the other.
     """
     shelves: list[tuple[str, Callable[[], list[dict[str, Any]]]]] = [(f"Eneba shelf {category}", partial(read_eneba_shelf, category)) for category in ENEBA_CATEGORIES]
     shelves += [(f"Instant Gaming shelf {slug}", partial(read_ig_shelf, slug, platform)) for slug, platform in IG_CATEGORIES]
     cards: list[dict[str, Any]] = []
-    unreadable: list[SourceError] = []
+    unreadable = 0  # the shelves that could not be read
+    first: SourceError | None = None  # the error of the first of them
     for shelf, read in shelves:
         try:
             cards.extend(read())
         except SourceError as e:
             # One shelf that cannot be read is not the run: the others still state their cards
-            logger.error(f"Could not read the {shelf}: {e}")
-            unreadable.append(e)
-    if shelves and len(unreadable) == len(shelves):
-        raise unreadable[0]
+            # The shelf by its name and the type of the error: the message of a source error names the address of its page (T-410)
+            logger.error(f"Could not read the {shelf}: {error_text(e)}")
+            unreadable += 1
+            first = first or e
+    if shelves and unreadable == len(shelves):
+        # The second arm is for the type checker: the count and the error are kept together, so a count as long as the shelves has one
+        raise first if first is not None else SourceError("not one shelf could be read")
     if unreadable:
-        logger.warning(f"{len(unreadable)} of {len(shelves)} shelves could not be read; the cards of the others are saved")
+        logger.warning(f"{unreadable} of {len(shelves)} shelves could not be read; the cards of the others are saved")
     # A card that moves from one page to the next between two requests comes back twice; the first one stays
     unique: dict[str, dict[str, Any]] = {}
     for card in cards:
@@ -270,11 +279,13 @@ def main() -> None:
     try:
         records = collect(previous_records(OUTPUT_NAME), utc_now_iso())
     except SourceError as e:
-        # A shop that refused or did not answer leaves the previous file in place: a failed run, not a quiet one
-        logger.error(f"Gift card deals ETL failed: {e}")
+        # A shop that refused or did not answer leaves its previous file in place: a failed run, not a quiet one
+        # The class of the source error and what its message says once its address is cut (T-410)
+        logger.error(f"Gift card deals ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Gift card deals ETL failed: {type(e).__name__}: {e}", exc_info=True)
+        # The run ends here without raising the error again: its frames stay, where its traceback used to be printed (T-410)
+        logger.error(f"Gift card deals ETL failed: {error_text(e)}\n{error_frames(e)}")
         sys.exit(1)
     finish(records, OUTPUT_NAME, "gift cards under their face value")
     logger.info("Gift card deals ETL completed")

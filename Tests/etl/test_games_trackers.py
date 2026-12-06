@@ -824,7 +824,7 @@ def test_an_eneba_shelf_whose_products_the_state_does_not_hold_fails_the_run_and
         cards.main()
 
     assert excinfo.value.code == 1
-    assert "Gift card deals ETL failed: Eneba: the listing holds 5 products and the state holds none" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Eneba: the listing holds 5 products and the state holds none" in caplog.text  # the class of the error is named (T-410)
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [eneba("psn-gift-cards")]  # no next page: the shelf was not read
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
@@ -1021,7 +1021,7 @@ def test_a_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_fil
         cards.main()
 
     assert excinfo.value.code == 1  # the scheduler counts an unreadable shop as failed
-    assert "Gift card deals ETL failed: Instant Gaming: the page holds no listing" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Instant Gaming: the page holds no listing" in caplog.text
     assert site.calls == [IG_NINTENDO_SHELF]  # nothing else is asked for
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1051,7 +1051,7 @@ def test_a_shelf_whose_tiles_are_no_card_with_a_price_fails_the_run_and_keeps_th
         cards.main()
 
     assert excinfo.value.code == 1
-    assert "Gift card deals ETL failed: Instant Gaming: the nintendo shelf holds 2 tiles and none is a card with a price" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Instant Gaming: the nintendo shelf holds 2 tiles and none is a card with a price" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [IG_NINTENDO_SHELF]  # no product page is asked for
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
@@ -1087,7 +1087,7 @@ def test_an_eneba_shelf_answered_with_another_page_fails_the_run_and_keeps_the_l
         cards.main()
 
     assert excinfo.value.code == 1
-    assert "Gift card deals ETL failed: Eneba: the embedded state holds no search with a list of products" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Eneba: the embedded state holds no search with a list of products" in caplog.text
     assert site.calls == [eneba("psn-gift-cards")]  # no next page, no Instant Gaming shelf: the run stops there
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1109,7 +1109,7 @@ def test_a_refused_shelf_costs_only_that_shelf_and_the_others_are_saved(monkeypa
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0: two shelves of three were read
 
-    assert _error_lines(caplog) == [f"Could not read the Eneba shelf psn-gift-cards: {eneba('psn-gift-cards')}: HTTP 403"]
+    assert _error_lines(caplog) == ["Could not read the Eneba shelf psn-gift-cards: SourceRefused: HTTP 403"]  # the shelf by its name and the type of the error: never the address of the shelf (T-410)
     assert "1 of 3 shelves could not be read; the cards of the others are saved" in caplog.text
     assert site.calls == [eneba("psn-gift-cards"), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF, CARD_15, CARD_50]  # every shelf is asked for; the refused one's next page is not
     assert sorted(r["shop"] for r in _records(root, cards.OUTPUT_NAME)) == ["Eneba"] * 3 + ["Instant Gaming"] * 2  # what the shelves that answered state
@@ -1125,7 +1125,7 @@ def test_a_shelf_answered_with_another_page_costs_only_that_shelf(monkeypatch: p
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0
 
-    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing"]
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: SourceError: Instant Gaming: the page holds no listing"]
     assert site.calls == [eneba("psn-gift-cards"), eneba("psn-gift-cards", 2), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF]
     assert {r["shop"] for r in _records(root, cards.OUTPUT_NAME)} == {"Eneba"}
 
@@ -1140,7 +1140,7 @@ def test_a_refused_card_page_costs_only_its_shelf(monkeypatch: pytest.MonkeyPatc
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0
 
-    assert _error_lines(caplog) == [f"Could not read the Instant Gaming shelf nintendo: {CARD_15}: HTTP 403"]
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: SourceRefused: HTTP 403"]  # the shelf by its name: never the address of the page that was refused (T-410)
     assert site.calls == [eneba("psn-gift-cards"), eneba("psn-gift-cards", 2), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF, CARD_15]
     assert {r["shop"] for r in _records(root, cards.OUTPUT_NAME)} == {"Eneba"}
 
@@ -1159,7 +1159,7 @@ def test_an_empty_shelf_next_to_an_unreadable_one_is_an_answer_and_the_run_ends_
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0
 
-    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing"]
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: SourceError: Instant Gaming: the page holds no listing"]
     assert "No gift cards under their face value to record" in caplog.text  # the two shelves that answered hold no card: the previous file is kept
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
 
@@ -1180,10 +1180,10 @@ def test_when_no_shelf_could_be_read_the_run_fails_and_keeps_the_last_file(monke
 
     assert excinfo.value.code == 1
     assert _error_lines(caplog) == [
-        "Could not read the Eneba shelf psn-gift-cards: Eneba: no embedded state in the page",
-        "Could not read the Eneba shelf nintendo-gift-cards: Eneba: no embedded state in the page",
-        "Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing",
-        "Gift card deals ETL failed: Eneba: no embedded state in the page",  # nothing was read: the first failure ends the run
+        "Could not read the Eneba shelf psn-gift-cards: SourceError: Eneba: no embedded state in the page",
+        "Could not read the Eneba shelf nintendo-gift-cards: SourceError: Eneba: no embedded state in the page",
+        "Could not read the Instant Gaming shelf nintendo: SourceError: Instant Gaming: the page holds no listing",
+        "Gift card deals ETL failed: SourceError: Eneba: no embedded state in the page",  # nothing was read: the first failure ends the run
     ]
     assert site.calls == [eneba("psn-gift-cards"), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF]  # every shelf was asked for
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
