@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -245,6 +246,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         # T-401: the one `fetch_url` asks through, without the transport's retries
         self._fetch_session: requests.Session | None = None
         self._request_gave_up = False
+        # T-423: whether a stage of the run going on said the failure at ERROR, where it happened. The two lines that
+        # follow it under the logger of the ETL go out at DEBUG then.
+        self._stage_said_failure = False
 
         self._ensure_directories()
 
@@ -469,6 +473,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 if self._request_gave_up:
                     # A request used its three attempts (T-401): every request of a new attempt would fail the same
                     # way, each after its connect timeout.
+                    self._stage_said_failure = True
                     self.logger.error(f"{operation_name} failed, its request gave up: {error_text(e)}")
                     raise
                 if attempt < self.max_retries:
@@ -477,6 +482,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     time.sleep(delay)
                 else:
                     attempts = self.max_retries + 1
+                    self._stage_said_failure = True
                     self.logger.error(f"{operation_name} failed after {attempts} attempt{'s' if attempts != 1 else ''}: {error_text(e)}")
         if last_exception:
             raise last_exception
@@ -673,6 +679,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         self.logger.info(f"Starting ETL process: {self.name}")
         self.perf_logger.start(f"ETL_{self.name}")
         self.metrics = ETLMetrics(start_time=utc_now())
+        # T-423: a run starts without a failure said by a stage of the one before
+        self._stage_said_failure = False
 
         # Story 7.1: Check Circuit Breaker
         if not self.circuit_breaker.can_proceed():
@@ -758,7 +766,10 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             err_ctx = {"etl_name": self.name, "metrics": self.metrics.model_dump()}
             self.metrics.add_error_detail(error_message=error_text(e), error_type=type(e).__name__, stack_trace=error_frames(e), context=err_ctx)
 
-            handle_exception(e, logger=self.logger, reraise=False, add_context=err_ctx)
+            # T-423: a stage that failed inside ``_retry_operation`` already said the failure at ERROR, where it happened, and
+            # this line says the same error again: it goes out at DEBUG. A failure outside the stages (a checkpoint that
+            # cannot be read, or removed after the load) has no line of a stage, and this one stays at ERROR.
+            handle_exception(e, logger=self.logger, reraise=False, add_context=err_ctx, level=logging.DEBUG if self._stage_said_failure else logging.ERROR)
             final_msg = f"ETL process '{self.name}' failed: {error_text(e)}"
             # ``from None``: the interpreter prints neither the cause's message nor its frames, a traceback quotes both.
             # The error raised keeps the frames where it happened, and ``cause`` for whoever reads it.

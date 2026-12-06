@@ -346,6 +346,9 @@ class PerformanceLogger:
     def end(self, success: bool = True, extra_data: dict[str, Any] | None = None) -> None:
         """End timing an operation.
 
+        An operation that failed goes out at DEBUG and says ``failed`` (T-423): its run already said the failure at ERROR
+        where it happened, and this line said ``completed`` at ERROR.
+
         Args:
             success: Whether the operation was successful.
             extra_data: Additional data to log.
@@ -365,10 +368,11 @@ class PerformanceLogger:
         if extra_data:
             log_data.update(extra_data)
 
-        level = logging.INFO if success else logging.ERROR
+        outcome = "completed" if success else "failed"
+        level = logging.INFO if success else logging.DEBUG
         self.logger.log(
             level,
-            f"Operation {self.operation} completed in {duration:.3f}s",
+            f"Operation {self.operation} {outcome} in {duration:.3f}s",
             extra={"extra_fields": log_data},
         )
 
