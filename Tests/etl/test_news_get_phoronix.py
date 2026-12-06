@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,9 @@ import requests
 import tenacity
 
 from src.etl.news import news_get_phoronix as etl
+from src.services.content_search import ContentSearchIndex
+from src.utils import datetime_utils
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 REFUSED = requests.ConnectionError("the Phoronix feed: connection refused")
 MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
@@ -139,3 +144,40 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     assert entry["summary"] == "Benchmarks of the new kernel on server hardware." and entry["author"] == "Ada Lovelace"
     dated = list((root / "data" / "news").glob("phoronix_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
+
+
+# --- The zone of a date that names UTC (T-390) ---
+
+# How the feed dates ten o'clock in UTC by the name of the zone. ``strptime`` read ``GMT`` through ``%Z``, which drops the zone, and did not know ``UT``.
+TEN_UTC = [pytest.param("Sat, 05 Dec 2026 10:00:00 GMT", id="GMT"), pytest.param("Sat, 05 Dec 2026 10:00:00 UT", id="UT")]
+CLOCKS = [pytest.param(madrid_clock, id="madrid"), pytest.param(utc_clock, id="utc")]  # the zone of the machine: the container's, and the runner of CI's
+THE_DAY_AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+def _dated_feed(dated_ten: str) -> bytes:
+    """The feed with two entries: one dated half past nine by its offset, and one dated ten as ``dated_ten`` writes the zone."""
+    items = ""
+    for title, slug, pubdate in (("Dated half past nine", "half-past-nine", "Sat, 05 Dec 2026 09:30:00 +0000"), ("Dated ten", "ten", dated_ten)):
+        items += f'<item><title>{title}</title><link>https://example.test/{slug}</link><guid isPermaLink="false">https://example.test/{slug}</guid><pubDate>{pubdate}</pubDate></item>'
+    head, _, rest = ONE_ENTRY_FEED.partition(b"<item>")
+    _, _, tail = rest.partition(b"</item>")
+    return head + items.encode("ascii") + tail
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+@pytest.mark.parametrize("dated_ten", TEN_UTC)
+def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_the_zone_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, clock: Callable[[datetime], type[datetime]], dated_ten: str) -> None:
+    """An entry the feed dated ten in UTC by the name of the zone is newer than one dated with an offset at half past nine, in its stamp and in a search (T-390).
+
+    ``GMT`` gave a stamp without its zone, and ``UT`` stayed as the feed wrote it. The search service takes a stamp without a zone as UTC (T-390), and cannot
+    read the other one at all: that entry ranked last.
+    """
+    _answer(monkeypatch, _dated_feed(dated_ten))
+    monkeypatch.setattr(etl, "datetime", clock(THE_DAY_AFTER))  # the clock of the run
+
+    etl.main()
+
+    saved = json.loads((root / "data" / "news" / "phoronix_latest.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(datetime_utils, "datetime", clock(THE_DAY_AFTER))  # the clock of the search service
+    assert [result["title"] for result in ContentSearchIndex(data_dir=root / "data").search("dated")] == ["Dated ten", "Dated half past nine"]
+    assert [(entry["title"], entry["published"]) for entry in saved] == [("Dated half past nine", "2026-12-05T09:30:00+00:00"), ("Dated ten", "2026-12-05T10:00:00+00:00")]
