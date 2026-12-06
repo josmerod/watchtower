@@ -724,3 +724,28 @@ def test_itchio_a_page_that_lists_no_game_ends_the_run_and_its_line_keeps_the_re
     assert stopped.value.code == 1
     assert [line.message for line in s.loud(caplog, ITCHIO)] == [f"{ITCHIO_FAILED}: SourceError: read nothing: the page lists no game; nothing was saved and the previous files are kept"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The raises of the trackers that name their cause: each cause is the module's own, so its words stay ---#
+
+# A tracker raises its own error over what the standard library raised on text the module already holds, its decoder or a lookup
+# in what it decoded. The cause is never an error of a request there, so error_text keeps the words of the error: with an error
+# of a request beneath (``from`` an error the HTTP library raised), it would give the class alone.
+THE_OWN_CAUSES = [
+    pytest.param(eshop.parse_listing_page, '<script id="mobify-data" type="application/json">{not json</script>', "SourceError: sale listing: unexpected embedded state (JSONDecodeError)", id="eshop-jp-listing-that-is-not-json"),
+    pytest.param(eshop.parse_listing_page, '<script id="mobify-data" type="application/json">{"a": 1}</script>', "SourceError: sale listing: unexpected embedded state (KeyError)", id="eshop-jp-listing-without-a-state"),
+    pytest.param(eshop.parse_price_answer, "{not json", "SourceError: price API: the answer is not JSON (JSONDecodeError)", id="eshop-jp-prices-that-are-not-json"),
+    pytest.param(cards.parse_eneba_page, '<script id="__APOLLO_STATE__" type="application/json">{not json</script>', "SourceError: Eneba: embedded state is not JSON (JSONDecodeError)", id="eneba-state-that-is-not-json"),
+    pytest.param(common.parse_ig_product, "<script>window.productModel = {not json};</script>", "SourceError: Instant Gaming: product model is not JSON (JSONDecodeError)", id="instant-gaming-model-that-is-not-json"),
+]
+
+
+@pytest.mark.parametrize(("reading", "text", "said"), THE_OWN_CAUSES)
+def test_an_error_a_tracker_raises_over_its_own_decoder_keeps_its_words(reading: Callable[[str], Any], text: str, said: str) -> None:
+    """The raise names its cause (``from exc``), and what error_text says of the error depends on what that cause is: an error of the standard library here, never one of a request. The words of the module stay."""
+    with pytest.raises(common.SourceError) as caught:
+        reading(text)
+
+    assert error_text(caught.value) == said  # the class, then the words of the module
+    cause = caught.value.__cause__
+    assert isinstance(cause, (ValueError, KeyError, TypeError)) and not isinstance(cause, requests.RequestException)  # why they stay: the cause is the decoder of the module, never a request
