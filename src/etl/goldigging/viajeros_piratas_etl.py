@@ -222,8 +222,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
                     self.logger.warning(f"Error extracting deal {idx} on page {page_num}: {e}")
                     continue
-
-            self.logger.info(f"Extracted {len(deals)} deals from page {page_num}")
+            # The count of the page is said once, by the loop over the pages (T-417): there it stands next to its warning for a page that gave none
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
             self.logger.error(f"Error extracting deals from page {page_num}: {e}")
