@@ -20,7 +20,6 @@ empty answer means. Runnable standalone: ``uv run python -m src.etl.expanded.kag
 
 from __future__ import annotations
 
-import json
 import time
 from datetime import datetime
 from typing import Any
@@ -32,6 +31,7 @@ from src.etl.base import BaseETL
 from src.exceptions.etl import ETLError
 from src.models.kaggle import KaggleDatasetModel, KaggleMetricsModel
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("src.etl.expanded.kaggle_etl")
@@ -175,12 +175,9 @@ class KaggleETL(BaseETL[dict[str, Any], KaggleDatasetModel]):
         latest_file = self.output_dir / "kaggle_latest.json"
         metrics_file = self.output_dir / "kaggle_metrics.json"
 
-        with main_file.open("w", encoding="utf-8") as f:
-            json.dump(items_data, f, indent=2, ensure_ascii=False)
-        with latest_file.open("w", encoding="utf-8") as f:
-            json.dump(items_data, f, indent=2, ensure_ascii=False)
-        with metrics_file.open("w", encoding="utf-8") as f:
-            json.dump(self.api_metrics.model_dump(mode="json"), f, indent=2)
+        write_json_whole(main_file, items_data)
+        write_json_whole(latest_file, items_data)
+        write_json_whole(metrics_file, self.api_metrics.model_dump(mode="json"))
 
         self.logger.info(f"Saved {len(data)} items")
 
