@@ -12,6 +12,7 @@ and every file a module writes goes to tmp_path, never data/.
 """
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from types import ModuleType
@@ -24,10 +25,13 @@ from playwright.async_api import Error as PlaywrightError
 
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from src.etl.games import exchange_rates as rates
 from src.etl.games import games_get_eshop_jp as eshop
+from src.etl.games import games_get_ggdeals_bundles as gg
 from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_humblebundles as humble
 from src.etl.games import games_get_isthereanydeal_api as itad
+from src.etl.games import games_get_itchio_trending as itchio
 from src.etl.games import games_get_key_shops as keys
 from src.etl.games import games_tracker_common as common
 from src.exceptions.base import error_text
@@ -54,7 +58,7 @@ def says_nothing_of_it(*texts: str) -> None:
 
 
 def functions_in(frames: str) -> list[str]:
-    """The function of each frame of ``frames``, the most recent call first."""
+    """The function of each frame of ``frames``, the outermost call first and the most recent call last, as a traceback prints them."""
     return [line.rstrip().rsplit(" ", 1)[-1] for line in frames.splitlines() if line.startswith('  File "')]
 
 
@@ -599,3 +603,149 @@ def test_itad_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_on
 
     assert functions_in(frames) == (["over_a_request_error", "raised", "main", "collect", "over_a_request_error"] if text == "KeyError" else ["main", "collect", "raised"])
     assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+
+
+# --- The exchange rate of the eShop JP prices: a rate that could not be read is a warning, never a failed run ---#
+
+NOW_RATE = "2026-12-06T10:00:00+00:00"
+KEPT = {"base": "JPY", "quote": "EUR", "rate": 0.0057205, "date": "2026-11-27", "source": "ecb", "fetched_at": "2026-12-05T10:00:00+00:00"}  # the rate a run before kept on disk
+RATE_READINGS = [
+    pytest.param(lambda: 403, "SourceRefused: HTTP 403", id="refused"),
+    pytest.param(no_answer, "SourceError: no answer (ConnectionError)", id="no-answer"),
+    pytest.param(lambda: b"<html>a page in place of the rate</html>", "unexpected answer (JSONDecodeError)", id="not-json"),  # a local error of the parser, which stays as it was
+]
+
+
+def rate_api_that(monkeypatch: pytest.MonkeyPatch, answer: BaseException | int | bytes) -> list[str]:
+    """Make the rate API refuse with the status ``answer``, raise it, or answer 200 with it as the body; returns what was asked."""
+    asked: list[str] = []
+
+    def asking(url: str, **options: object) -> requests.Response:
+        asked.append(url)
+        if isinstance(answer, BaseException):
+            raise answer
+        response = requests.Response()
+        response.status_code = 200 if isinstance(answer, bytes) else answer
+        response._content = answer if isinstance(answer, bytes) else b""
+        return response
+
+    monkeypatch.setattr(common.requests, "get", asking)
+    monkeypatch.setattr(common.time, "sleep", lambda seconds: None)
+    return asked
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["a-rate-kept", "no-rate-kept"])
+@pytest.mark.parametrize(("answer", "said"), RATE_READINGS)
+def test_rates_a_rate_that_cannot_be_read_is_logged_by_what_the_api_did_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int | bytes], said: str, kept: bool) -> None:
+    """A rate that could not be read is one warning, by whether a rate was kept on disk or none was, and each of the two quoted the message of the error of the source, which was built with the address of the rate API. The line says now what ``error_text`` keeps of it; the run converts with the rate kept on disk, or leaves the prices in yen, as before."""
+    path = tracker_root / "data" / "games" / f"{rates.RATE_NAME}.json"
+    if kept:
+        path.write_text(json.dumps(KEPT), encoding="utf-8")
+    monkeypatch.setattr(rates, "RATE_URL", ADDRESS)  # the address the module asks, made up as the rest: the key in its query string
+    asked = rate_api_that(monkeypatch, answer())
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        rate = rates.current_rate(NOW_RATE)
+
+    assert asked == [ADDRESS]  # asked once: nothing is retried
+    expected = f"exchange rate: {said}; converting with the {rates.SOURCE} rate of 2026-11-27 kept on disk" if kept else f"exchange rate: {said}, and no rate kept on disk: prices stay in yen"
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [expected]
+    if kept:
+        assert rate is not None and (rate.rate, rate.date) == (0.0057205, "2026-11-27")  # the run converts with the rate it kept
+        assert path.read_text(encoding="utf-8") == json.dumps(KEPT)  # and the file on disk is as it was
+    else:
+        assert rate is None and not path.exists()  # the prices stay in yen
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- GG.deals bundles: the active bundles, behind a key the user opts into ---#
+
+GGDEALS = gg.logger.name  # the script names its logger itself: the orchestrator runs it by its path
+GGDEALS_FAILED = "GG.deals bundles ETL failed"
+GG_APIS = [(no_answer, "SourceError: no answer (ConnectionError)"), (lambda: 403, "SourceError: HTTP 403, the key was not accepted"), (lambda: 429, "SourceError: HTTP 429, the API is limiting this key"), (lambda: 500, "SourceError: HTTP 500")]
+
+
+@pytest.mark.parametrize(("answer", "said"), GG_APIS, ids=["no-answer", "key-not-accepted", "limiting", "server-error"])
+def test_ggdeals_an_api_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int], said: str) -> None:
+    """The last line of the run named the API by its address before the message. The run exits 1, as before, and the line says the class of the source error and what it says once its address is cut."""
+    monkeypatch.setenv(gg.ENV_KEY, KEY)
+    monkeypatch.setattr(gg, "API_URL", f"{ADDRESS}/bundles/")  # the address the errors of the module are built with: made up, the key in its query string
+    asked = site_that(monkeypatch, gg.requests, answer())
+
+    with caplog.at_level(logging.WARNING, logger=GGDEALS):
+        with pytest.raises(SystemExit) as stopped:
+            gg.main()
+
+    assert stopped.value.code == 1
+    assert asked == [f"{ADDRESS}/bundles/"]  # asked once: no retry
+    assert [line.message for line in s.loud(caplog, GGDEALS)] == [f"{GGDEALS_FAILED}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- itch.io trending: the top sellers of one page ---#
+
+ITCHIO = itchio.logger.name
+ITCHIO_FAILED = "Itch.io trending ETL failed"
+ITCHIO_ANSWERS = [(no_answer, "SourceError: did not answer (ConnectionError)"), (lambda: 403, "SourceError: answered HTTP 403"), (lambda: 500, "SourceError: answered HTTP 500")]
+NOT_A_LISTING = b"<html><body>Just a moment...</body></html>"
+
+
+@pytest.mark.parametrize(("answer", "said"), ITCHIO_ANSWERS, ids=["no-answer", "refused", "server-error"])
+def test_itchio_a_page_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int], said: str) -> None:
+    """The line that ends a failed run quoted the message of the error of the source, with the name of the site in front. It says now the class of that error and what happened; the line names the site already."""
+    monkeypatch.setattr(itchio, "ITC_URL", ADDRESS)
+    asked = site_that(monkeypatch, itchio.requests, answer())
+
+    with caplog.at_level(logging.WARNING, logger=ITCHIO):
+        with pytest.raises(SystemExit) as stopped:
+            itchio.main()
+
+    assert stopped.value.code == 1
+    assert asked == [ADDRESS]  # asked once: nothing is retried
+    assert [line.message for line in s.loud(caplog, ITCHIO)] == [f"{ITCHIO_FAILED}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_itchio_a_page_that_lists_no_game_ends_the_run_and_its_line_keeps_the_reason(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The message of this error began with the name of the site too, and the reason came after: nothing was read, and why. The line says the class of the error now and keeps the reason."""
+
+    def answering(url: str, **options: object) -> requests.Response:
+        response = requests.Response()
+        response.status_code = 200
+        response._content = NOT_A_LISTING
+        return response
+
+    monkeypatch.setattr(itchio.requests, "get", answering)
+
+    with caplog.at_level(logging.WARNING, logger=ITCHIO):
+        with pytest.raises(SystemExit) as stopped:
+            itchio.main()
+
+    assert stopped.value.code == 1
+    assert [line.message for line in s.loud(caplog, ITCHIO)] == [f"{ITCHIO_FAILED}: SourceError: read nothing: the page lists no game; nothing was saved and the previous files are kept"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The raises of the trackers that name their cause: each cause is the module's own, so its words stay ---#
+
+# A tracker raises its own error over what the standard library raised on text the module already holds, its decoder or a lookup
+# in what it decoded. The cause is never an error of a request there, so error_text keeps the words of the error: with an error
+# of a request beneath (``from`` an error the HTTP library raised), it would give the class alone.
+THE_OWN_CAUSES = [
+    pytest.param(eshop.parse_listing_page, '<script id="mobify-data" type="application/json">{not json</script>', "SourceError: sale listing: unexpected embedded state (JSONDecodeError)", id="eshop-jp-listing-that-is-not-json"),
+    pytest.param(eshop.parse_listing_page, '<script id="mobify-data" type="application/json">{"a": 1}</script>', "SourceError: sale listing: unexpected embedded state (KeyError)", id="eshop-jp-listing-without-a-state"),
+    pytest.param(eshop.parse_price_answer, "{not json", "SourceError: price API: the answer is not JSON (JSONDecodeError)", id="eshop-jp-prices-that-are-not-json"),
+    pytest.param(cards.parse_eneba_page, '<script id="__APOLLO_STATE__" type="application/json">{not json</script>', "SourceError: Eneba: embedded state is not JSON (JSONDecodeError)", id="eneba-state-that-is-not-json"),
+    pytest.param(common.parse_ig_product, "<script>window.productModel = {not json};</script>", "SourceError: Instant Gaming: product model is not JSON (JSONDecodeError)", id="instant-gaming-model-that-is-not-json"),
+]
+
+
+@pytest.mark.parametrize(("reading", "text", "said"), THE_OWN_CAUSES)
+def test_an_error_a_tracker_raises_over_its_own_decoder_keeps_its_words(reading: Callable[[str], Any], text: str, said: str) -> None:
+    """The raise names its cause (``from exc``), and what error_text says of the error depends on what that cause is: an error of the standard library here, never one of a request. The words of the module stay."""
+    with pytest.raises(common.SourceError) as caught:
+        reading(text)
+
+    assert error_text(caught.value) == said  # the class, then the words of the module
+    cause = caught.value.__cause__
+    assert isinstance(cause, (ValueError, KeyError, TypeError)) and not isinstance(cause, requests.RequestException)  # why they stay: the cause is the decoder of the module, never a request

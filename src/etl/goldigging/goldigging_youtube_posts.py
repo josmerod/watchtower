@@ -57,6 +57,7 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..
 # channels.json, because the Videos tab reads it too.
 from src.etl.goldigging import channel_topics
 from src.etl.goldigging.channel_topics import load_channel_topics
+from src.exceptions.base import error_frames, error_text
 from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 
@@ -177,7 +178,8 @@ def get_cached_channel_info(channel_handle: str, ydl: yt_dlp.YoutubeDL) -> dict 
                 logger.debug(f"Fetched and cached channel info for {channel_handle}")
                 return channel_info
         except Exception as e:  # broad by design: yt-dlp extract_info on external site (failure set spans yt-dlp errors)
-            logger.debug(f"Failed URL {url} for {channel_handle}: {e!s}")
+            # The class of the error alone when its message names an address (T-410): the message of yt-dlp quotes the address it asked
+            logger.debug(f"Failed URL {url} for {channel_handle}: {error_text(e)}")
             continue
 
     logger.warning(f"No channel info found for {channel_handle}")
@@ -207,7 +209,8 @@ def get_cached_video_info(video_id: str, ydl: yt_dlp.YoutubeDL) -> dict | None:
         # The details are fetched without ``ignoreerrors`` so that the caller reads why YouTube gave nothing (T-138).
         raise
     except Exception as e:  # broad by design: yt-dlp extract_info on external site
-        logger.debug(f"Failed to fetch video info for {video_id}: {e!s}")
+        # The class of the error alone when its message names an address (T-410), as in the line of a channel above
+        logger.debug(f"Failed to fetch video info for {video_id}: {error_text(e)}")
 
     return None
 
@@ -463,7 +466,8 @@ def get_channel_videos_by_id(
             return ChannelFetch(filtered_videos, missing=tuple(missing), unavailable=tuple(unavailable), fetched=len(video_data_list), cut=cut)
 
     except Exception as e:  # broad by design: whole channel processing incl. yt-dlp fetches
-        logger.error(f"Error al obtener videos para {channel_handle}: {e!s}")
+        # The channel by its handle and the type of the error: the message of an error of yt-dlp quotes the channel's address (T-410)
+        logger.error(f"Error al obtener videos para {channel_handle}: {error_text(e)}")
         # Nothing is known of the channel: the theme it belongs to must not count it as fetched.
         return ChannelFetch([], resolved=False)
 
@@ -945,7 +949,8 @@ def main(topics: list[str] | None = None, state_file: str = STATE_FILE_NAME, *, 
         return 0
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Error en el proceso ETL de YouTube: {e!s}", exc_info=True)
+        # The run ends here without raising the error again: its frames stay, where its traceback used to be printed (T-410)
+        logger.error(f"Error en el proceso ETL de YouTube: {error_text(e)}\n{error_frames(e)}")
         return 1
 
 

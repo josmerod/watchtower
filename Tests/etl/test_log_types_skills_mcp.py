@@ -59,7 +59,7 @@ def says_nothing_of_it(*texts: str) -> None:
 
 
 def functions_in(frames: str) -> list[str]:
-    """The function of each frame of ``frames``, the most recent call first."""
+    """The function of each frame of ``frames``, the outermost call first and the most recent call last, as a traceback prints them."""
     return [line.rstrip().rsplit(" ", 1)[-1] for line in frames.splitlines() if line.startswith('  File "')]
 
 

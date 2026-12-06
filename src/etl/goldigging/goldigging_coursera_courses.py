@@ -25,6 +25,7 @@ from typing import Any
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 # Import utilities
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_frames, error_text
 from src.utils.course_deduplication import deduplicate_courses
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -175,13 +176,15 @@ class CourseraScraper:
                         page_num += 1
 
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                        logger.error(f"Error processing page {page_num}: {e}")
+                        # The page by its number and the type of the error: the call log of the browser names the address of the page (T-410)
+                        logger.error(f"Error processing page {page_num}: {error_text(e)}")
                         break
 
                 await browser.close()
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            logger.error(f"Error in scrape_courses: {e}")
+            # The type of the error: the message of the browser names the address of the page (T-410)
+            logger.error(f"Error in scrape_courses: {error_text(e)}")
 
         logger.info(f"Scraped {len(all_courses)} courses in total")
         return all_courses
@@ -348,7 +351,7 @@ class CourseraScraper:
 async def main_async(max_pages: int | None = None) -> None:
     """Asynchronous main entry point for the script.
 
-    A failure propagates to ``main``, which logs it once with its traceback and exits 1.
+    A failure propagates to ``main``, which logs it once with the frames of the error and exits 1.
 
     Args:
         max_pages: Optional override for the number of pages to scrape.
@@ -362,8 +365,8 @@ async def main_async(max_pages: int | None = None) -> None:
 def main(max_pages: int | None = None) -> None:
     """Synchronous main entry point for the script.
 
-    This function sets up the event loop and runs the async main function. A failure is logged here, once, with its
-    traceback, and the script exits 1.
+    This function sets up the event loop and runs the async main function. A failure is logged here, once, with the
+    frames of the error, and the script exits 1.
 
     Args:
         max_pages: Optional override for the number of pages to scrape.
@@ -378,7 +381,8 @@ def main(max_pages: int | None = None) -> None:
         logger.info("Script interrupted by user")
         sys.exit(0)
     except Exception as e:  # broad by design: asyncio entry point incl. event-loop policy setup
-        logger.error(f"Coursera courses ETL failed: {e}", exc_info=True)
+        # The run ends here without raising the error again: its frames stay, where its traceback used to be printed (T-410)
+        logger.error(f"Coursera courses ETL failed: {error_text(e)}\n{error_frames(e)}")
         sys.exit(1)
 
 

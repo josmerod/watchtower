@@ -42,6 +42,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.exceptions.base import error_frames, error_text
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
@@ -61,12 +62,11 @@ GENERIC_TAGS = frozenset({"Epic Games", "PC", "Game"})
 
 
 class EpicSourceError(Exception):
-    """The mirror could not be read: the run gives up and the previous file stays."""
+    """The mirror could not be read: the run gives up and the previous file stays.
 
-
-def offers_url() -> str:
-    """The address asked, with its parameters: nothing secret is in it, so a log may hold it."""
-    return f"{API_URL}?store={PARAMS['store']}&limit={PARAMS['limit']}"
+    Its message says what the mirror did (a status, the class of a failure, what was wrong with the answer) and never the
+    address that was asked for: a log line repeats the message, and an address can carry a key (T-410).
+    """
 
 
 def _utc_iso(value: Any) -> str:
@@ -139,17 +139,18 @@ def _read_payload(response: requests.Response) -> dict[str, Any]:
     try:
         payload = response.json()
     except ValueError:
-        raise EpicSourceError(f"{offers_url()}: the answer is not JSON") from None
+        # ``from None``: the decoder's error is left beneath this one neither in a log line nor in a traceback (T-410)
+        raise EpicSourceError("the answer is not JSON") from None
     if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
-        raise EpicSourceError(f"{offers_url()}: the answer holds no list of items")
+        raise EpicSourceError("the answer holds no list of items")
     return payload
 
 
 def fetch_payload() -> dict[str, Any]:
     """Ask the mirror; a server error or a lost connection is asked again, a refusal is final.
 
-    EpicSourceError when the mirror refused, did not answer or answered something else. Its message names the
-    address asked and the status or the class of the failure, nothing of a response body.
+    EpicSourceError when the mirror refused, did not answer or answered something else. Its message names the status or
+    the class of the failure, and nothing else: neither the address that was asked for, nor a word of a response body.
     """
     for attempt in range(1, ATTEMPTS + 1):
         try:
@@ -163,11 +164,11 @@ def fetch_payload() -> dict[str, Any]:
             reason = f"HTTP {response.status_code}"
             final = 400 <= response.status_code < 500
         if final:
-            raise EpicSourceError(f"{offers_url()}: {reason}")
+            raise EpicSourceError(reason)
         if attempt < ATTEMPTS:
             logger.warning(f"Epic free games: {reason}; asking again")
             time.sleep(RETRY_PAUSE_SECONDS[attempt - 1])
-    raise EpicSourceError(f"{offers_url()}: {reason}, {ATTEMPTS} attempts")
+    raise EpicSourceError(f"{reason}, {ATTEMPTS} attempts")
 
 
 def fetch_free_games() -> list[dict[str, Any]]:
@@ -194,10 +195,13 @@ def main() -> None:
         records = fetch_free_games()
     except EpicSourceError as e:
         # A source that refused or did not answer: a failed run, not a quiet one
-        logger.error(f"Epic Free Games ETL failed: {e}")
+        # What error_text gives: the class, and the message, which is built without the address that was asked for (T-410)
+        logger.error(f"Epic Free Games ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (fetch + parse)
-        logger.error(f"Epic Free Games ETL failed: {type(e).__name__}: {e}")
+        # The run ends here without raising the error again: its frames stay (T-410), with the class of the error and what
+        # error_text keeps of its message
+        logger.error(f"Epic Free Games ETL failed: {error_text(e)}\n{error_frames(e)}")
         sys.exit(1)
     if not records:
         logger.warning("No Epic offer is live right now: an empty list is written, so none that ended is shown as free")

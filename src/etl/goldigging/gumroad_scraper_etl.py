@@ -13,6 +13,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.ecommerce import GumroadProduct, GumroadRawData
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
@@ -356,7 +357,8 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                         self.logger.error(f"Timeout at offset {current_offset}")
                         break
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                        self.logger.error(f"Error at offset {current_offset}: {e}")
+                        # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                        self.logger.error(f"Error at offset {current_offset}: {error_text(e)}")
                         continue
 
             finally:
@@ -548,7 +550,8 @@ def main():
         metrics = scraper.run()
         logger.info(f"Scraper completed successfully: {metrics}")
     except Exception as e:  # broad by design: wrapper around scraper.run() pipeline
-        logger.error(f"Scraper failed: {e}")
+        # The class of the error and what error_text keeps of its message: an error that reaches this handler may name an address. The error is raised again (T-410)
+        logger.error(f"Scraper failed: {error_text(e)}")
         raise
 
 

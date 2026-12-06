@@ -60,6 +60,7 @@ from src.etl.games.games_tracker_common import (
     tracker_paths,
     utc_now_iso,
 )
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, write_json_whole
 from src.utils.logging import get_logger
 
@@ -86,7 +87,7 @@ class Page(NamedTuple):
 
 
 def page_url() -> str:
-    """The address asked, without the key: the one line a log may hold."""
+    """The address asked, without the key. The errors of this module are built with it, and ``error_text`` cuts it from what a log says (T-410)."""
     return f"{API_URL}?region={REGION}"
 
 
@@ -300,7 +301,8 @@ def main() -> None:
         records = collect(api_key, previous_records(OUTPUT_NAME), utc_now_iso())
     except SourceError as e:
         # A source that refused (a key it does not take included) or did not answer: a failed run, not a quiet one
-        logger.error(f"GG.deals bundles ETL failed: {e}")
+        # The class of the error and what its message says once its address is cut (T-410): never the message as it was built
+        logger.error(f"GG.deals bundles ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (fetch + parse)
         # The type alone, never the message: it may carry the address of a request, and the key in it, URL-encoded (a key with

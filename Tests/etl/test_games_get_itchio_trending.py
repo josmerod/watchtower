@@ -238,7 +238,7 @@ def test_what_is_read_when_a_card_links_nowhere(element: str | None, expected: s
 
 @pytest.mark.parametrize(
     ("answer", "line"),
-    [(None, "itch.io did not answer (ConnectionError)"), (500, "itch.io answered HTTP 500")],
+    [(None, "SourceError: did not answer (ConnectionError)"), (500, "SourceError: answered HTTP 500")],
     ids=["the connection is refused", "the site answers 500"],
 )
 def test_a_failed_request_ends_the_run_with_one_line_by_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, answer: int | None, line: str) -> None:
@@ -276,7 +276,7 @@ def test_a_page_without_games_ends_the_run_with_one_line(monkeypatch: pytest.Mon
     assert stopped.value.code == 1
     assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
         ("INFO", "Fetching itch.io trending games"),
-        ("ERROR", "Itch.io trending ETL failed: itch.io trending games ETL read nothing: the page lists no game; nothing was saved and the previous files are kept"),
+        ("ERROR", "Itch.io trending ETL failed: SourceError: read nothing: the page lists no game; nothing was saved and the previous files are kept"),
     ]
     assert all(record.exc_info is None for record in caplog.records)
     assert _files(root) == previous
@@ -372,7 +372,7 @@ def test_a_page_whose_items_state_no_title_fails_the_run_and_keeps_the_previous_
     assert stopped.value.code == 1
     assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
         ("INFO", "Fetching itch.io trending games"),
-        ("ERROR", f"Itch.io trending ETL failed: itch.io trending games ETL read nothing: the page holds {held} and none states a title; nothing was saved and the previous files are kept"),
+        ("ERROR", f"Itch.io trending ETL failed: SourceError: read nothing: the page holds {held} and none states a title; nothing was saved and the previous files are kept"),
     ]
     assert all(record.exc_info is None for record in caplog.records)
     assert _files(root) == previous

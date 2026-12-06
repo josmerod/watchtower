@@ -145,7 +145,7 @@ def test_a_refused_feed_is_a_failed_run_that_neither_retries_nor_touches_the_fil
     assert len(get.calls) == 1  # a refusal is not asked again
     assert (root / OUTPUT).read_bytes() == before
     assert [path.name for path in (root / OUTPUT).parent.iterdir()] == [OUTPUT.name]  # nothing new, no partial
-    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: {HOST}: HTTP {status}"]
+    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: ABTorrentsError: {HOST}: HTTP {status}"]  # the class of the error, then the host without its scheme and the status (T-410)
 
 
 def test_an_unreachable_feed_is_a_failed_run_and_the_address_stays_out_of_the_log(root, monkeypatch, caplog):
@@ -159,7 +159,7 @@ def test_an_unreachable_feed_is_a_failed_run_and_the_address_stays_out_of_the_lo
     assert len(get.calls) == 1
     assert (root / OUTPUT).read_bytes() == before
     assert [path.name for path in (root / OUTPUT).parent.iterdir()] == [OUTPUT.name]  # nothing new, no partial
-    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: {HOST}: no answer (ConnectionError)"]
+    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: ABTorrentsError: {HOST}: no answer (ConnectionError)"]
     assert PASSKEY not in caplog.text and FEED_URL not in caplog.text
     assert not any(record.exc_info for record in caplog.records)  # no traceback: one would quote the library's exception
 
@@ -195,7 +195,7 @@ def test_anything_but_a_feed_is_a_failed_run(root, monkeypatch, caplog, answer, 
     assert len(get.calls) == 1  # no retry either: the next cycle asks again
     assert (root / OUTPUT).read_bytes() == before
     assert [path.name for path in (root / OUTPUT).parent.iterdir()] == [OUTPUT.name]  # nothing new, no partial
-    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: {HOST}: {reason}"]
+    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: ABTorrentsError: {HOST}: {reason}"]
 
 
 def test_an_address_that_is_not_http_fails_before_any_request(root, monkeypatch, caplog):
@@ -205,7 +205,7 @@ def test_an_address_that_is_not_http_fails_before_any_request(root, monkeypatch,
     assert _run(monkeypatch, get) == 1
 
     assert get.calls == []
-    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: {etl.ENV_KEY} is not an http(s) address"] and PASSKEY not in caplog.text
+    assert _lines(caplog, logging.ERROR) == [f"ABTorrents ETL failed: ABTorrentsError: {etl.ENV_KEY} is not an http(s) address"] and PASSKEY not in caplog.text
 
 
 def test_a_failed_write_leaves_the_previous_file_whole_and_no_partial(root, monkeypatch, caplog):
@@ -397,7 +397,7 @@ def test_a_feed_that_stops_before_its_first_entry_is_a_failed_run(root, monkeypa
     before = _previous(root)
     answer = _feed_of('<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>')
     get = _Get(answer)
-    message = f"ABTorrents ETL failed: {HOST}: the feed is not well formed and no entry could be read"
+    message = f"ABTorrents ETL failed: ABTorrentsError: {HOST}: the feed is not well formed and no entry could be read"
 
     assert _run(monkeypatch, get) == 1
 
