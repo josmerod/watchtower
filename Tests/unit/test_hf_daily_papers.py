@@ -5,9 +5,11 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import requests
 import tenacity
 
 from src.etl.arxiv import hf_daily_papers_etl as hf_etl
+from Tests.etl import etl_log_types_support as s
 
 
 class _FakeResponse:
@@ -456,6 +458,23 @@ def test_main_survives_enrichment_failure(monkeypatch):
     assert saved["n"] == 1
 
 
+def test_a_failed_enrichment_is_logged_by_its_type_never_by_its_message(monkeypatch, caplog):
+    """The lookups of the enrichment are requests: their message repeats the address, so the line names the type alone."""
+
+    def broken_enrich(recs, *a, **kw):
+        raise requests.ReadTimeout("Read timed out. (read timeout=5) for url: https://source.example.test/works")
+
+    monkeypatch.setattr(hf_etl, "fetch_daily_papers", lambda: [_paper("X", upvotes=1)])
+    monkeypatch.setattr(hf_etl, "enrich_with_citations", broken_enrich)
+    monkeypatch.setattr(hf_etl, "save_citation_cache", lambda cache: None)
+    monkeypatch.setattr(hf_etl, "save_daily_papers", lambda recs: None)
+
+    with caplog.at_level(logging.WARNING, logger="HFDailyPapersETL"):
+        hf_etl.main()
+
+    assert [(line.level, line.message) for line in s.loud(caplog, "HFDailyPapersETL")] == [("WARNING", "Citation enrichment failed; saving papers without counts: ReadTimeout")]
+
+
 # --- T-259: the OpenAlex API key, through the shared helper (fixtures only) ---
 
 OPENALEX_KEY = "oa-key-not-a-real-one"
@@ -517,7 +536,8 @@ def test_the_crossref_fallback_never_carries_the_openalex_key(monkeypatch):
 
 
 def test_the_log_line_of_a_failed_lookup_holds_no_key(monkeypatch, caplog):
-    """``_openalex_get`` logs the URL of a failed lookup at DEBUG: the key must not be in it."""
+    """``_openalex_get`` and ``_crossref_get`` log a failed lookup at DEBUG by the type of the error: the address (which
+    may carry a key), and the message that repeats it, are not in the line."""
     monkeypatch.setenv("OPENALEX_API_KEY", OPENALEX_KEY)
 
     def failing_get(url, **kwargs):
@@ -526,9 +546,11 @@ def test_the_log_line_of_a_failed_lookup_holds_no_key(monkeypatch, caplog):
     monkeypatch.setattr(hf_etl.requests, "get", failing_get)
     with caplog.at_level(logging.DEBUG, logger="HFDailyPapersETL"):
         assert hf_etl.fetch_citation_from_openalex(OPTUNA) is None
+        assert hf_etl.fetch_citation_by_title(OPTUNA) is None
 
-    assert "OpenAlex lookup failed" in caplog.text
-    assert OPENALEX_KEY not in caplog.text
+    lines = [record.getMessage() for record in caplog.records if record.name == "HFDailyPapersETL" and "lookup failed" in record.getMessage()]
+    assert lines == ["OpenAlex lookup failed (RequestException)", "CrossRef lookup failed (RequestException)"]
+    assert OPENALEX_KEY not in caplog.text and "down for" not in caplog.text and "api.openalex.org" not in caplog.text
 
 
 def test_a_429_from_openalex_leaves_the_field_absent_and_tries_crossref(monkeypatch):
@@ -607,6 +629,23 @@ def test_a_failed_request_fails_the_run_keeps_the_previous_files_and_is_tried_fo
     assert len(attempts) == 4  # 1 + the 3 retries of @with_retry: real now that the error propagates
     assert previous.read_bytes() == PREVIOUS
     assert _files(tmp_path) == before  # neither the feed nor the citation sidecar is touched, no dated copy of a failure
+
+
+def test_a_failed_request_is_logged_by_its_type_and_status_never_by_its_message(monkeypatch, tmp_path, caplog):
+    """The line of a failed request names the type of the error and its HTTP status: its message repeats the address. The
+    wrapper of the run names the type alone and prints no traceback, which the raise brings."""
+    monkeypatch.setattr(hf_etl, "get_project_root", lambda: str(tmp_path))
+    _with_previous_files(tmp_path)
+    _no_wait(monkeypatch)
+    address = "https://source.example.test/papers"
+    _get_answering(monkeypatch, lambda url, **kwargs: (_ for _ in ()).throw(s.http_error(address, status=503)))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(requests.HTTPError):
+        hf_etl.main()
+
+    said = s.loud(caplog, "HFDailyPapersETL")
+    assert [(line.level, line.message) for line in said] == [("ERROR", "Could not fetch HF daily papers: HTTPError (HTTP 503)")] * 4 + [("ERROR", "HF daily papers ETL failed: HTTPError")]
+    assert not any(line.traceback for line in said)
 
 
 @pytest.mark.parametrize("items", [[], [_item(paper_id="", title="x"), _item(paper_id="9", title="")]], ids=["no papers", "papers without an id or a title"])

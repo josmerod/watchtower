@@ -5,6 +5,7 @@ no live network access.
 """
 
 import json
+import logging
 
 import pytest
 import tenacity
@@ -186,6 +187,19 @@ class TestFetchModelsCatalog:
 
         monkeypatch.setattr(etl, "_fetch_raw", _boom)
         assert fetch_models_catalog() is None
+
+    def test_a_failed_request_is_logged_by_its_type_never_by_its_message(self, monkeypatch, caplog):
+        """The line of a failed request names the type of the error: its message repeats the address of the API."""
+        from src.etl.benchmarks import openrouter_models_etl as etl
+
+        def refusing():
+            raise etl.requests.ConnectionError(f"connection refused for url: {etl.OPENROUTER_MODELS_URL}")
+
+        monkeypatch.setattr(etl, "_fetch_raw", refusing)
+        with caplog.at_level(logging.ERROR, logger=etl.logger.name):
+            assert fetch_models_catalog() is None
+
+        assert [record.getMessage() for record in caplog.records] == ["OpenRouter catalog fetch failed: ConnectionError"]
 
     def test_empty_data_returns_none(self, monkeypatch):
         from src.etl.benchmarks import openrouter_models_etl as etl
