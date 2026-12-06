@@ -105,6 +105,7 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
         self.logger.info(f"Starting extraction for {len(self.sites)} sites")
 
         all_questions = []
+        failed_sites = 0
 
         # Extract from each site
         for site in self.sites:
@@ -116,12 +117,22 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
             except Exception as e:
                 # The class of the error with its HTTP status, never its message: the key travels in the query string of the address
                 # a failed request repeats (T-410).
+                failed_sites += 1
                 self.logger.error(f"Failed to fetch site '{site}': {error_text(e)}")
                 self.metrics.add_error_detail(
                     error_message=f"Site failed: {site}",
                     error_type=type(e).__name__,
                     context={"site": site},
                 )
+
+        # No site answered: a failed run for BaseETL.run(), not the empty one an empty list would make of it, which fails only at
+        # the third in a row (T-415). A site that answers with no question has answered. Raised bare, as the RSS feeds ETL raises
+        # its own: over the error of a site, this error would lose its message wherever error_text speaks of it
+        if self.sites and failed_sites == len(self.sites):
+            # Every site was asked and none answered: a new pass of the stage would ask all of them again and fail the same way, so the base class starts it no more (T-401).
+            # A failed connection, a failed read before the body, a 429 and a 5xx had the session's own attempts; anything else came in one request
+            self._request_gave_up = True
+            raise RuntimeError(f"Stack Exchange ETL read nothing: none of the {len(self.sites)} sites asked could be read; nothing was saved and the previous file is kept")
 
         self.logger.info(f"Extraction complete: {len(all_questions)} total questions")
         self.api_metrics.total_questions_discovered = len(all_questions)
@@ -171,7 +182,9 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
             return items
         except requests.HTTPError as e:
             self.api_metrics.failed_requests += 1
-            if e.response.status_code == 429:
+            # ``response`` is None for an HTTPError raised without one: no status came, so nothing says it is a rate limit
+            status = e.response.status_code if e.response is not None else None
+            if status == 429:
                 self.logger.warning("Rate limited by Stack Exchange API")
             raise
         except Exception:

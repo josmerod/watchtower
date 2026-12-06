@@ -5,6 +5,7 @@ Fixture-based only: no network, no real ``data/`` (the project root is sent to t
 
 import inspect
 import json
+import logging
 import os
 import sys
 import time
@@ -14,6 +15,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 import requests
+from requests.structures import CaseInsensitiveDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -43,12 +45,33 @@ from src.exceptions.etl import ETLError
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, AidKind, AidTerritory, PortalAidModel
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
+ADDRESS = "https://example.invalid/list"  # made up: no request leaves this file
+LOGGER = "ETL.spanish_public_aid.fake"  # the name the base class gives the logger of the fake portal
+THE_LONGEST_WAIT = 60  # the longest wait this reader makes on a 429 (T-416), by number: the knob of the module is read against it
+REFUSED = "HTTP 429, the site refuses automated reads"  # what the refusal of a 429 says, as before
+WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: waiting %s s as the portal asks, then asking once more"  # the one line of a wait: the status and the seconds
+THE_WAIT_BUDGET = 300  # the seconds of waits a run makes at most (T-416), by number: the knob of the module is read against it
+NO_WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: not waiting the %s s the portal asks, %s s left of the %s s of waits a run makes"  # the one line of a wait the budget of the run cannot pay: the status and the seconds
 
 
 @pytest.fixture(autouse=True)
 def _isolated_data_root(tmp_path, monkeypatch):
     """BaseETL resolves every path from the cached settings singleton: send them all to tmp_path."""
     monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+
+
+@pytest.fixture(autouse=True)
+def _no_wait(monkeypatch) -> list:
+    """The wait a 429 asks for goes through ``_sleep``, a name of the module looked up when the call is made (T-416): doubled here, so that
+    no test ever waits. The list holds what each wait asked for, in seconds; a test that expects a wait reads it."""
+    slept: list = []
+    monkeypatch.setattr(_portal_base, "_sleep", slept.append, raising=False)
+    return slept
+
+
+def _said_loudly(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str, str]]:
+    """``(level, logger, message)`` of each line at WARNING or above that the test captured."""
+    return [(record.levelname, record.name, record.getMessage()) for record in caplog.records if record.levelno >= logging.WARNING]
 
 
 class FakePortal(PortalAidETL):
@@ -76,9 +99,11 @@ def _grant(grant_id: str, day: str) -> dict:
     return {"id": grant_id, "kind": "concesion", "territory": "espana", "title": f"Grant {grant_id}", "source_name": "Fake portal", "concession_date": day, "amount": 10.0, "beneficiary": "X"}
 
 
-def _response(status: int) -> Mock:
+def _response(status: int, retry_after: str | None = None) -> Mock:
+    """A doubled answer. ``retry_after`` is the text of its ``Retry-After`` header, when it has one; the headers are read as ``requests`` reads them, whatever their case."""
     response = Mock(spec=requests.Response)
     response.status_code = status
+    response.headers = CaseInsensitiveDict({"Retry-After": retry_after} if retry_after is not None else {})
     return response
 
 
@@ -123,7 +148,7 @@ class TestHelpers:
 class TestPoliteGet:
     def test_client_error_is_a_refusal_and_is_never_retried(self):
         etl = FakePortal()
-        for status in (403, 404, 429):
+        for status in (403, 404, 429):  # a 429 that names no wait; one that does is waited for, once (T-416, below)
             etl.session = Mock()
             etl.session.get.return_value = _response(status)
             with pytest.raises(PortalRefusedError):
@@ -175,6 +200,278 @@ class TestPoliteGet:
         response.json.side_effect = ValueError("no json")
         with patch.object(etl, "get", return_value=response), pytest.raises(PortalUnavailableError):
             etl.get_json("https://portal.example/x")
+
+    # --- A 429 that says how long to wait gets that wait, once (T-416) ---
+
+    def test_a_429_that_names_a_wait_is_waited_once_and_then_answered(self, _no_wait):
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(429, retry_after="7"), ok]
+
+        assert etl.get(ADDRESS) is ok  # the answer of the request after the wait
+
+        assert etl.session.get.call_count == 2
+        assert _no_wait == [7]
+
+    def test_a_429_whose_wait_is_an_http_date_is_waited_the_seconds_until_it(self, monkeypatch, _no_wait):
+        monkeypatch.setattr(_portal_base, "datetime", _Frozen)  # the clock reads 2026-12-02 09:30:00 UTC
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(429, retry_after="Wed, 02 Dec 2026 09:30:05 GMT"), ok]
+
+        assert etl.get(ADDRESS) is ok
+        assert _no_wait == [5]
+
+    def test_the_longest_wait_is_sixty_seconds(self):
+        assert _portal_base.PORTAL_RETRY_AFTER_MAX_SECONDS == THE_LONGEST_WAIT
+
+    @pytest.mark.parametrize("asked_for", ["900", "61"], ids=["900-seconds", "one-more-than-the-longest"])
+    def test_a_wait_past_the_longest_is_a_refusal_at_once_and_nothing_is_waited(self, asked_for, _no_wait):
+        """A wait past the maximum is neither waited nor cut to it: the portal is refused at once, as before T-416, for asking before it said would be asking against what it said."""
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.return_value = _response(429, retry_after=asked_for)
+        with pytest.raises(PortalRefusedError) as refused:
+            etl.get(ADDRESS)
+        assert str(refused.value) == REFUSED
+        assert etl.session.get.call_count == 1
+        assert _no_wait == []
+
+    def test_a_wait_of_the_longest_is_waited(self, _no_wait):
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(429, retry_after=str(THE_LONGEST_WAIT)), ok]
+
+        assert etl.get(ADDRESS) is ok
+        assert _no_wait == [THE_LONGEST_WAIT]
+
+    def test_a_429_without_the_header_is_a_refusal_and_nothing_is_waited(self, _no_wait):
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.return_value = _response(429)
+        with pytest.raises(PortalRefusedError) as refused:
+            etl.get(ADDRESS)
+        assert str(refused.value) == REFUSED
+        assert etl.session.get.call_count == 1
+        assert _no_wait == []
+
+    def test_a_second_429_after_the_wait_is_the_refusal(self, caplog, _no_wait):
+        """After the one wait an answer is an answer: a second 429 raises as before."""
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.return_value = _response(429, retry_after="7")
+        with caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(PortalRefusedError) as refused:
+            etl.get(ADDRESS)
+        assert str(refused.value) == REFUSED
+        assert etl.session.get.call_count == 2
+        assert _no_wait == [7]
+        assert _said_loudly(caplog) == [("WARNING", LOGGER, WAIT_LINE % 7)]  # one line, saying the status and the seconds, at WARNING on the logger of the portal
+
+    def test_there_is_one_wait_in_a_get_whatever_comes_after_it(self, _no_wait):
+        """A 429, then a 5xx after the wait, and the attempt the 5xx gets meets the 429 again: nothing more is waited, and the refusal is raised there."""
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="7"), _response(503), _response(429, retry_after="7")]
+        with pytest.raises(PortalRefusedError):
+            etl.get(ADDRESS)
+        assert etl.session.get.call_count == 3
+        assert _no_wait == [7]
+
+    def test_a_network_error_after_the_wait_keeps_its_one_more_attempt(self, caplog, _no_wait):
+        """What stays: a network error gets one attempt more, and its line is the one of before."""
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(429, retry_after="7"), requests.ConnectionError("dropped"), ok]
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            assert etl.get(ADDRESS) is ok
+        assert etl.session.get.call_count == 3
+        assert _no_wait == [7]
+        assert _said_loudly(caplog) == [("WARNING", LOGGER, WAIT_LINE % 7), ("WARNING", LOGGER, "Attempt 1/2 failed: ConnectionError")]
+
+    def test_a_403_with_the_header_is_a_refusal_and_nothing_is_waited(self, _no_wait):
+        """What stays: a 403 is never asked again, whatever headers it comes with."""
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.return_value = _response(403, retry_after="7")
+        with pytest.raises(PortalRefusedError) as refused:
+            etl.get(ADDRESS)
+        assert str(refused.value) == "HTTP 403, the site refuses automated reads"
+        assert etl.session.get.call_count == 1
+        assert _no_wait == []
+
+    def test_a_503_with_the_header_gets_its_one_attempt_more_and_no_wait(self, caplog, _no_wait):
+        """What stays: a 5xx gets one attempt more after the polite delay, with the line of before. The header is read on a 429 alone."""
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(503, retry_after="7"), ok]
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            assert etl.get(ADDRESS) is ok
+        assert etl.session.get.call_count == 2
+        assert _no_wait == []
+        assert _said_loudly(caplog) == [("WARNING", LOGGER, "Attempt 1/2 got HTTP 503")]
+
+
+class AskingPortal(FakePortal):
+    """A portal that asks for its records, as the eight do: ``requests`` requests in ``extract``, answered by the session the test sets."""
+
+    requests = 1
+
+    def extract(self) -> list[dict]:
+        for _ in range(self.requests):
+            self.get(ADDRESS)
+        return self.extracted
+
+
+class TestARateLimitedRun:
+    """T-416 at the scale of a run: the wait lets a run succeed that failed before, and a portal that refuses twice ends the run as before."""
+
+    def test_a_run_that_is_answered_after_the_wait_succeeds(self, _no_wait):
+        etl = AskingPortal()
+        etl.extracted = [_call("new")]
+        ok = _response(200)
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="7"), ok]
+
+        assert run_portal(etl) == 0
+
+        assert _no_wait == [7]
+        assert [item["id"] for item in json.loads(etl.latest_file.read_text(encoding="utf-8"))["items"]] == ["new"]
+
+    def test_a_run_refused_after_the_wait_exits_one_and_keeps_the_previous_file(self, _no_wait):
+        etl = AskingPortal()
+        etl.load(etl.transform([_call("old")]))  # the file of the run before
+        before = etl.latest_file.read_text(encoding="utf-8")
+        etl.session = Mock()
+        etl.session.get.return_value = _response(429, retry_after="7")
+
+        assert run_portal(etl) == 1
+
+        assert etl.latest_file.read_text(encoding="utf-8") == before
+        assert etl.session.get.call_count == 2
+        assert _no_wait == [7]
+
+
+class TestTheWaitBudget:
+    """T-416. The waits of a run add up to at most ``PORTAL_WAIT_BUDGET_SECONDS``, one budget counted across every request of the run: a portal that
+    answers 429 to each holds the run that long and then fails as a refusal, and never runs into the limit the orchestrator gives a script."""
+
+    @pytest.fixture
+    def small_budget(self, monkeypatch) -> int:
+        """A budget of a hundred seconds for a test: one request waits sixty at most, so two of them cannot spend the three hundred of a run."""
+        budget = 100
+        monkeypatch.setattr(_portal_base, "PORTAL_WAIT_BUDGET_SECONDS", budget)
+        return budget
+
+    def test_the_budget_of_a_run_is_five_minutes(self):
+        assert _portal_base.PORTAL_WAIT_BUDGET_SECONDS == THE_WAIT_BUDGET
+
+    def test_five_waits_of_the_longest_fit_in_the_budget_and_the_sixth_is_the_refusal(self, _no_wait):
+        """The budget by its number, on the real one: five requests wait the longest wait there is, and the sixth is refused with nothing waited."""
+        etl = AskingPortal()
+        etl.requests = 6
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after=str(THE_LONGEST_WAIT)), _response(200)] * 6
+
+        assert run_portal(etl) == 1
+
+        assert etl.session.get.call_count == 11  # five requests asked twice, the sixth once
+        assert _no_wait == [THE_LONGEST_WAIT] * 5
+
+    def test_the_budget_is_counted_across_the_requests_of_one_run(self, small_budget, _no_wait):
+        """What the first request waited, the second has left: its 429 names sixty seconds and forty are left, so nothing is waited and the portal is not asked again."""
+        etl = AskingPortal()
+        etl.requests = 2
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200), _response(429, retry_after="60"), _response(200)]
+
+        assert run_portal(etl) == 1
+
+        assert etl.session.get.call_count == 3
+        assert _no_wait == [60]
+
+    def test_a_wait_as_long_as_what_is_left_is_made_and_leaves_nothing(self, small_budget, _no_wait):
+        """To the last second: sixty and then forty spend the hundred, and the one second the third request asks for is refused."""
+        etl = AskingPortal()
+        etl.requests = 3
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200), _response(429, retry_after="40"), _response(200), _response(429, retry_after="1")]
+
+        assert run_portal(etl) == 1
+
+        assert etl.session.get.call_count == 5
+        assert _no_wait == [60, 40]
+
+    def test_a_wait_that_does_not_fit_is_not_waited_and_raises_the_refusal(self, small_budget, caplog, _no_wait):
+        """The refusal is the one of before, and one line before it says why no wait came: the status, the seconds the portal asked and the seconds left, and never the address."""
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(429, retry_after="60"), ok, _response(429, retry_after="60"), _response(200)]
+
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            assert etl.get(ADDRESS) is ok  # sixty of the hundred seconds waited
+            with pytest.raises(PortalRefusedError) as refused:
+                etl.get(ADDRESS)
+
+        assert str(refused.value) == REFUSED
+        assert etl.session.get.call_count == 3
+        assert _no_wait == [60]
+        assert _said_loudly(caplog) == [("WARNING", LOGGER, WAIT_LINE % 60), ("WARNING", LOGGER, NO_WAIT_LINE % (60, 40, 100))]
+
+    def test_the_budget_is_whole_again_on_the_next_run(self, small_budget, _no_wait):
+        """One budget a run: what a run waited, the next one does not owe. The same instance is run twice, as no script does (each run is a process of its own)."""
+        etl = AskingPortal()
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200), _response(429, retry_after="60"), _response(200)]
+
+        assert run_portal(etl) == 0  # a run that waited sixty of the hundred seconds
+        assert run_portal(etl) == 0  # the next run waits its sixty too: the budget was whole at its start
+
+        assert etl.session.get.call_count == 4
+        assert _no_wait == [60, 60]
+
+
+class TestRetryAfterSeconds:
+    """``Retry-After`` as a portal may write it (RFC 9110): a number of seconds, or an HTTP-date. ``retry_after_seconds`` answers how many whole seconds to wait, or None when there is no wait (T-416)."""
+
+    NOW = datetime(2026, 12, 2, 9, 30, tzinfo=UTC)
+
+    A_WAIT = [  # the header as a portal sends it, and the seconds to wait
+        ("7", 7),
+        (" 7 ", 7),
+        ("120", 120),
+        ("0", 0),  # a wait of none: the portal says to come back at once
+        ("99999999999999999999", 99999999999999999999),  # read like any number; the maximum of the reader refuses it later
+        ("Wed, 02 Dec 2026 09:30:01 GMT", 1),
+        ("Wed, 02 Dec 2026 09:30:05 GMT", 5),
+        ("Wed, 02 Dec 2026 10:30:05 +0100", 5),  # another zone: the same instant
+        ("Wed, 02 Dec 2026 08:30:05 -0100", 5),
+        ("Wed, 02 Dec 2026 09:30:05 -0000", 5),  # the zone is said to be unknown: an HTTP-date is UTC
+        ("Wed, 02 Dec 2026 09:30:05", 5),  # and so is one without a zone
+    ]
+    NO_WAIT = [None, "", "   ", "soon", "7 minutes", "-5", "7.5", "Wed, 99 Dec 2026 09:30:05 GMT", "Sun, 06 Dec 99999 09:30:05 GMT", "Wed, 02 Dec 2026 09:30:00 GMT", "Wed, 02 Dec 2026 09:29:59 GMT"]
+
+    @pytest.mark.parametrize(("value", "wait"), A_WAIT)
+    def test_a_wait_is_read_in_both_its_forms(self, value, wait):
+        assert _portal_base.retry_after_seconds(value, self.NOW) == wait
+
+    @pytest.mark.parametrize("value", NO_WAIT)
+    def test_nothing_is_read_of_a_header_that_names_no_wait(self, value):
+        """A date in the past or the moment itself, a number that is not a whole one of seconds, and a text that cannot be read: no wait."""
+        assert _portal_base.retry_after_seconds(value, self.NOW) is None
+
+    def test_the_seconds_until_a_date_are_counted_up_never_down(self):
+        now = self.NOW.replace(microsecond=200_000)
+        assert _portal_base.retry_after_seconds("Wed, 02 Dec 2026 09:30:05 GMT", now) == 5  # four point eight: five, so that the portal is never asked before it said
+        assert _portal_base.retry_after_seconds("Wed, 02 Dec 2026 09:30:00 GMT", now) is None  # the date passed while the clock moved
 
 
 class TestPipeline:

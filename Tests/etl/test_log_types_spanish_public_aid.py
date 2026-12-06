@@ -6,7 +6,8 @@ address too: a line that said of them what ``error_text`` says could name their 
 the address. They say the status, or the class of the error of the request, and nothing else now.
 
 The session of the portal is doubled: ``get`` raises an error whose message holds a made-up address with a made-up key,
-or answers with a status. A portal is run as the orchestrator runs it, and three things are read: the log (no line at
+or answers with a status. The wait a 429 asks for goes through a name of the module, doubled too (T-416): no test waits.
+A portal is run as the orchestrator runs it, and three things are read: the log (no line at
 WARNING or above, nor anything captured, holds the address or the key; each line names the class and the status), the
 record of the run (its summary and its metrics, which the Metrics tab reads, say the class and the status), and the exit
 code, which is the one before.
@@ -42,9 +43,19 @@ LOGGER = f"ETL.{portal.AID_ETL_NAME}.{PORTAL}"  # the name the base class gives 
 ATTEMPTS = portal.PORTAL_ATTEMPTS  # a network failure or a 5xx gets one attempt more
 GVA_PORTAL = "gva-oberta"
 GVA_LOGGER = f"ETL.{portal.AID_ETL_NAME}.{GVA_PORTAL}"
+THE_WAIT = f"Attempt 1/{ATTEMPTS} got HTTP 429: waiting 60 s as the portal asks, then asking once more"  # the one line of the wait a 429 asks for (T-416): the status and the seconds
+THE_WAIT_NOT_MADE = f"Attempt 1/{ATTEMPTS} got HTTP 429: not waiting the 60 s the portal asks, 0 s left of the 60 s of waits a run makes"  # the one line of a wait the budget of the run cannot pay (T-416): the status and the seconds
 
 _Mistake = TypeVar("_Mistake", bound=BaseException)
 _Answer = BaseException | requests.Response
+
+
+@pytest.fixture(autouse=True)
+def _no_wait(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The wait a 429 asks for goes through ``_sleep``, a name of the module looked up when the call is made (T-416): doubled here, so that no test waits. The list holds what each wait asked for, in seconds."""
+    slept: list[int] = []
+    monkeypatch.setattr(portal, "_sleep", slept.append)
+    return slept
 
 
 def raised(error: _Mistake) -> _Mistake:
@@ -76,8 +87,13 @@ def a_challenge() -> requests.Response:
 
 
 def a_rate_limit() -> requests.Response:
-    """A 429, with the delay the site asks for."""
+    """A 429 with the delay the site asks for: sixty seconds, the longest this reader waits (T-416)."""
     return answer(429, headers={"Retry-After": "60"})
+
+
+def a_rate_limit_without_a_delay() -> requests.Response:
+    """A 429 that says in no way when to come back."""
+    return answer(429)
 
 
 def a_gone_page() -> requests.Response:
@@ -139,6 +155,15 @@ class _ToyPortal(portal.PortalAidETL):
         return []
 
 
+class _PagingToyPortal(_ToyPortal):
+    """The toy portal asking twice, as the portals that page do."""
+
+    def extract(self) -> list[dict[str, object]]:
+        self.get(ADDRESS)
+        self.get(ADDRESS)
+        return []
+
+
 # --- One polite GET: what the error it raises says ---#
 
 
@@ -172,10 +197,20 @@ def test_an_attempt_that_got_a_server_error_is_logged_by_its_number_and_its_stat
     says_nothing_of_it(str(failed.value), caplog.text, *as_logged(caplog))
 
 
-@pytest.mark.parametrize(("refusal", "said"), [(a_challenge, "HTTP 403, the site refuses automated reads"), (a_rate_limit, "HTTP 429, the site refuses automated reads"), (a_gone_page, "HTTP 404")], ids=["403-by-challenge", "429", "404"])
-def test_a_refusal_raises_an_error_that_says_its_status_and_never_the_address(refusal, said: str, caplog: pytest.LogCaptureFixture) -> None:
-    """A refusal is never asked again, as before. The error it raised was built with the address that was refused, so its status could not be
-    said without the address: what error_text keeps is the status."""
+@pytest.mark.parametrize(
+    ("refusal", "said", "asked", "waited"),
+    [
+        (a_challenge, "HTTP 403, the site refuses automated reads", 1, []),
+        (a_rate_limit_without_a_delay, "HTTP 429, the site refuses automated reads", 1, []),
+        (a_rate_limit, "HTTP 429, the site refuses automated reads", 2, [60]),
+        (a_gone_page, "HTTP 404", 1, []),
+    ],
+    ids=["403-by-challenge", "429-without-a-delay", "429", "404"],
+)
+def test_a_refusal_raises_an_error_that_says_its_status_and_never_the_address(refusal, said: str, asked: int, waited: list[int], _no_wait: list[int], caplog: pytest.LogCaptureFixture) -> None:
+    """A refusal is never asked again, as before, with the one exception of T-416: a 429 whose ``Retry-After`` names a wait gets that wait and one request more,
+    and a second 429 is the refusal. The error it raised was built with the address that was refused, so its status could not be said without the address:
+    what error_text keeps is the status. The line of the wait says the status and the seconds."""
     etl = _ToyPortal(refusal())
 
     with caplog.at_level(logging.WARNING, logger=LOGGER):
@@ -184,8 +219,9 @@ def test_a_refusal_raises_an_error_that_says_its_status_and_never_the_address(re
 
     assert str(failed.value) == said
     assert error_text(failed.value) == f"PortalRefusedError: {said}"
-    assert len(etl.session.asked) == 1
-    assert s.loud(caplog, LOGGER) == []  # a refusal is said once, by the run
+    assert len(etl.session.asked) == asked
+    assert _no_wait == waited
+    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", THE_WAIT, False) for _ in waited]  # a refusal is said once, by the run; a wait once, by its line
     says_nothing_of_it(str(failed.value), caplog.text, *as_logged(caplog))
 
 
@@ -209,7 +245,8 @@ def test_an_answer_that_is_not_json_raises_an_error_without_the_request_error_be
 
 RUNS = [  # what the portal answers, the lines of the attempts before it, what the run says of the error, how many times the portal is asked
     pytest.param(a_challenge, [], "PortalRefusedError: HTTP 403, the site refuses automated reads", 1, id="403-by-challenge"),
-    pytest.param(a_rate_limit, [], "PortalRefusedError: HTTP 429, the site refuses automated reads", 1, id="429"),
+    pytest.param(a_rate_limit_without_a_delay, [], "PortalRefusedError: HTTP 429, the site refuses automated reads", 1, id="429-without-a-delay"),
+    pytest.param(a_rate_limit, [THE_WAIT], "PortalRefusedError: HTTP 429, the site refuses automated reads", 2, id="429"),
     pytest.param(a_gone_page, [], "PortalRefusedError: HTTP 404", 1, id="404"),
     pytest.param(a_server_error, [f"Attempt {attempt}/{ATTEMPTS} got HTTP 503" for attempt in (1, ATTEMPTS)], f"PortalUnavailableError: unreachable after {ATTEMPTS} attempts: HTTP 503", ATTEMPTS, id="5xx"),
     pytest.param(no_answer, [f"Attempt {attempt}/{ATTEMPTS} failed: ConnectionError" for attempt in (1, ATTEMPTS)], f"PortalUnavailableError: unreachable after {ATTEMPTS} attempts: ConnectionError", ATTEMPTS, id="no-answer"),
@@ -225,7 +262,7 @@ def test_a_run_the_portal_fails_says_in_its_line_and_its_record_the_class_and_th
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         assert portal.run_portal(etl) == 1
 
-    assert len(etl.session.asked) == asked  # a refusal is never asked again; a 5xx or a network failure gets one attempt more, as before
+    assert len(etl.session.asked) == asked  # a refusal is never asked again, after the one wait a 429 that names one gets (T-416); a 5xx or a network failure gets one attempt more, as before
     assert s.loud(caplog, LOGGER) == [s.Said("WARNING", line, False) for line in attempts] + [  # the stage, the base class and the wrapper: three lines, one thing said
         s.Said("ERROR", f"extract failed after 1 attempt: {said}", False),
         s.Said("ERROR", f"Exception occurred in {NAME}: {said}", False),
@@ -248,6 +285,35 @@ def test_a_run_the_portal_fails_says_in_its_line_and_its_record_the_class_and_th
     assert json.loads(written[f"data/metrics/{NAME}/latest_metrics.json"])["errors_detail"] == summary["errors_detail"]
     assert json.loads(written["data/metrics/etl_runs_latest.json"])["runs"][NAME]["errors_detail"] == summary["errors_detail"]
     says_nothing_of_it(*written.values(), caplog.text, *as_logged(caplog))  # no file the run wrote, nor anything captured, holds the address or the key
+
+
+def test_a_wait_the_budget_of_the_run_cannot_pay_is_a_refusal_and_its_line_says_the_seconds(monkeypatch: pytest.MonkeyPatch, _no_wait: list[int], caplog: pytest.LogCaptureFixture) -> None:
+    """T-416. The waits of a run are bounded: a 429 whose wait does not fit in what is left of the budget is the refusal it was, waited not and asked not
+    again. The refusal says the status and no more, so it would not say why no wait came: one line says it, with the seconds the portal asked and the
+    seconds left. The address is in the answer, this one as every one, and in nothing that comes out of the run."""
+    monkeypatch.setattr(portal, "PORTAL_WAIT_BUDGET_SECONDS", 60)  # one wait of sixty spends the budget: the next 429 cannot be waited
+    etl = _PagingToyPortal(a_rate_limit(), answer(200), a_rate_limit())
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert portal.run_portal(etl) == 1
+
+    said = "PortalRefusedError: HTTP 429, the site refuses automated reads"
+    assert len(etl.session.asked) == 3  # the first request waited and was answered; the second was refused, and nothing was asked after it
+    assert _no_wait == [60]
+    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", THE_WAIT, False), s.Said("WARNING", THE_WAIT_NOT_MADE, False)] + [  # the wait, the one the run could not make, and the three lines of the failure
+        s.Said("ERROR", f"extract failed after 1 attempt: {said}", False),
+        s.Said("ERROR", f"Exception occurred in {NAME}: {said}", False),
+        s.Said("ERROR", f"{PORTAL} failed: ETLError: ETL process '{NAME}' failed: {said}", False),
+    ]
+
+    summary = json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+    detail, *others = summary["errors_detail"]
+    assert not others and (detail["message"], detail["type"]) == (said, "PortalRefusedError")  # the record names the class and says the status
+    assert functions_in(detail["stack_trace"])[-2:] == ["extract", "get"]  # raised where every refusal is, in get
+
+    root = Path(get_settings().project_root)
+    written = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8", errors="replace") for path in sorted(root.rglob("*")) if path.is_file()}
+    says_nothing_of_it(*written.values(), caplog.text, *as_logged(caplog))
 
 
 def test_an_export_that_is_unavailable_is_logged_with_its_status_and_the_results_page_is_read(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
