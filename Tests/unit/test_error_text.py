@@ -154,13 +154,13 @@ def test_a_watchtower_error_raised_over_a_local_error_keeps_its_own_message() ->
 
 
 def test_the_rule_about_the_classes_reads_the_name_of_the_class_not_its_family() -> None:
-    """``ETLError`` gives its head alone; a subclass of it, named otherwise, is a local error like any other."""
+    """``SourceError`` gives its head alone; a subclass of it, named otherwise, is a local error like any other."""
 
-    class CheckpointFailed(ETLError):
+    class RefusedTwice(SourceError):
         pass
 
-    assert error_text(ETLError("no records were read")) == "ETLError"
-    assert error_text(CheckpointFailed("no records were read")) == "CheckpointFailed: no records were read"
+    assert error_text(SourceError("nothing new")) == "SourceError"
+    assert error_text(RefusedTwice("nothing new")) == "RefusedTwice: nothing new"
 
 
 # --- error_text: the head alone ---
@@ -199,9 +199,9 @@ def test_an_error_that_came_out_of_httpx_gives_its_head_alone() -> None:
     assert error_text(answered) == "HTTPStatusError 503"
 
 
-@pytest.mark.parametrize("error", [ETLError("no records were read"), SourceError("nothing new"), SourceRefused("asked too often")], ids=["ETLError", "SourceError", "SourceRefused"])
+@pytest.mark.parametrize("error", [SourceError(f"{ADDRESS}: HTTP 403"), SourceError("nothing new"), SourceRefused("asked too often")], ids=["with-address", "SourceError", "SourceRefused"])
 def test_an_error_of_a_class_whose_message_is_built_with_an_address_gives_its_head_alone(error: Exception) -> None:
-    """Always, whatever its message: the base class and the trackers build these with the address asked for."""
+    """Always, whatever its message: the trackers build these with the address asked for, and the rule reads the name of the class."""
     assert error_text(error) == type(error).__name__
 
 
@@ -226,6 +226,57 @@ def test_the_markers_are_looked_up_in_the_lower_cased_text(marker: str) -> None:
     error = ValueError(f"the answer mentioned {marker.upper()}{KEY}")
 
     assert error_text(error) == "ValueError"
+
+
+# --- error_text: an ETLError is a local error ---
+
+
+def _gave_up() -> None:
+    """A stage that gives up over a request error and names it as the cause: its own ``ETLError`` says no address."""
+    try:
+        raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: /v1/items?key={KEY}")
+    except requests.exceptions.ConnectionError as failure:
+        raise ETLError("stage failed") from failure
+
+
+def _answered_with_its_own_error() -> None:
+    """A handler that raises its ``ETLError`` over a request error without naming it as the cause: the request error is its ``__context__``."""
+    try:
+        raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: /v1/items?key={KEY}")
+    except requests.exceptions.ConnectionError:
+        raise ETLError("the source X did not answer")
+
+
+def test_an_etl_error_that_names_no_address_keeps_its_explanation() -> None:
+    """An ``ETLError`` a stage raises by hand is what the operator reads in the log and in the run summary."""
+    assert error_text(ETLError("nothing read from source X")) == "ETLError: nothing read from source X"
+
+
+def test_an_etl_error_whose_message_quotes_a_request_error_gives_its_head_alone() -> None:
+    """A handler that copies the message of a request error into its ``ETLError``: the marker of the address is caught."""
+    error = ETLError(f"could not read: 404 Client Error: Not Found for url: {ADDRESS}")
+    assert str(error) == f"could not read: 404 Client Error: Not Found for url: {ADDRESS}"
+
+    assert error_text(error) == "ETLError"
+    _names_none(error_text(error))
+
+
+def test_an_etl_error_raised_over_a_request_error_gives_its_head_alone() -> None:
+    """The request error is the cause: whatever the message of the ``ETLError`` says, it may be its copy."""
+    with pytest.raises(ETLError) as raised:
+        _gave_up()
+    assert isinstance(raised.value.__cause__, requests.exceptions.ConnectionError)
+
+    assert error_text(raised.value) == "ETLError"
+
+
+def test_an_etl_error_raised_while_handling_a_request_error_keeps_its_own_message() -> None:
+    """Only ``__cause__`` is followed: the request error is the context here, and the handler names a source, not an address."""
+    with pytest.raises(ETLError) as raised:
+        _answered_with_its_own_error()
+    assert isinstance(raised.value.__context__, requests.exceptions.ConnectionError) and raised.value.__cause__ is None
+
+    assert error_text(raised.value) == "ETLError: the source X did not answer"
 
 
 # --- the module stays importable without the HTTP libraries, and imports none of them unasked ---

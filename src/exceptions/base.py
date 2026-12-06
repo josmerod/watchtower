@@ -303,11 +303,11 @@ _ADDRESS_MARKERS = (
     "bearer ",
 )
 
-# The classes whose message is built with an address, by NAME. The base class of the ETLs raises an ``ETLError`` with the
-# message of the stage that failed, and the trackers under ``src/etl/games`` and ``src/etl/price_watch`` build theirs as
-# ``f"{url}: no answer (…)"``. By name, because ``src.exceptions.etl`` imports this module and the trackers live under
-# the ETLs: a class of either would bring a circular import here.
-_BUILT_WITH_AN_ADDRESS = frozenset({"ETLError", "SourceError", "SourceRefused"})
+# The classes whose message is built with an address, by NAME: the trackers under ``src/etl/games`` and ``src/etl/price_watch``
+# build theirs as ``f"{url}: no answer (…)"``. By name, because they live under the ETLs and importing them here would bring a
+# circular import. ``ETLError`` is not among them: a stage raises it by hand with the explanation written for the operator, and
+# the base class of the ETLs builds its own from what :func:`error_text` says.
+_BUILT_WITH_AN_ADDRESS = frozenset({"SourceError", "SourceRefused"})
 
 # The two separators of the interpreter between the errors of a chain.
 _DIRECT_CAUSE = "The above exception was the direct cause of the following exception:"
@@ -400,14 +400,18 @@ def error_text(error: BaseException) -> str:
 
     * came out of no HTTP library (``requests``, ``urllib`` or ``httpx``), and has no such error beneath it through
       ``__cause__``;
-    * is of no class whose message is built with an address (``ETLError``, ``SourceError``, ``SourceRefused``), which
-      gives the head alone always, whatever its message;
+    * is of no class whose message is built with an address (``SourceError``, ``SourceRefused``), which gives the head
+      alone always, whatever its message;
     * holds no marker of an address in its text: a scheme, ``url:``, ``host=``, ``key=``, ``token=``, ``bearer``, ...
 
     Any other error gives the head alone. The message of a failed request repeats the address that was asked for, with its
     query string, and an address can carry a key (T-410). The markers are a net under the classes: a local error raised by
     hand, or by a browser library, loses its message too when it names an address. An error whose ``str()`` is empty, or
     raises, gives the head alone as well.
+
+    An ``ETLError`` is a local error like any other. One that a stage raises by hand keeps its explanation, which names a
+    source and no address (``ETLError: nothing read from source X``). One raised over a request error, or whose message
+    quotes an address, gives the head alone as the request error does.
 
     Args:
         error: The exception to describe.
