@@ -46,6 +46,7 @@ from pydantic import ValidationError
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.etl.circuit_breaker import CircuitBreaker
+from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel, PortalCallStatus
 from src.utils.file_system import write_json_whole
@@ -246,13 +247,14 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
                 response = self.session.get(url, params=params, headers=headers, timeout=PORTAL_REQUEST_TIMEOUT_SECONDS)
             except (requests.ConnectionError, requests.Timeout) as exc:
                 failure = exc
-                self.logger.warning("Attempt %s/%s failed for %s: %s", attempt, PORTAL_ATTEMPTS, url, exc)
+                # The portal is named by the logger and the attempt by its number: never the address nor the message, which names it too (T-410)
+                self.logger.warning("Attempt %s/%s failed: %s", attempt, PORTAL_ATTEMPTS, error_text(exc))
                 continue
             if 400 <= response.status_code < 500:
                 raise PortalRefusedError(f"HTTP {response.status_code} from {url}")
             if response.status_code >= 500:
                 failure = PortalUnavailableError(f"HTTP {response.status_code} from {url}")
-                self.logger.warning("Attempt %s/%s got HTTP %s from %s", attempt, PORTAL_ATTEMPTS, response.status_code, url)
+                self.logger.warning("Attempt %s/%s got HTTP %s", attempt, PORTAL_ATTEMPTS, response.status_code)
                 continue
             return response
         raise PortalUnavailableError(f"{url} unreachable after {PORTAL_ATTEMPTS} attempts: {failure}")
@@ -344,7 +346,8 @@ def run_portal(etl: PortalAidETL) -> int:
     try:
         etl.run()
     except ETLError as exc:
-        etl.logger.error("%s failed: %s", etl.portal, exc)
+        # What error_text says of the error: the class with its HTTP status. The message of a portal error names the address that was asked for (T-410)
+        etl.logger.error("%s failed: %s", etl.portal, error_text(exc))
         return 1
     return 0
 
