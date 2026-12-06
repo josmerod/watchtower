@@ -36,7 +36,9 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
         except Exception as e:
             # The class and the status, never the message: a request error repeats the address that was asked for (T-410)
             self.logger.error(f"Failed to fetch Lifetimo page: {error_text(e)}")
-            return []
+            # Raised again, never answered with an empty list: the base class asks again and ends the run with it, and the
+            # file of the run before stays. An empty list counts as an empty run, and the source would go stale unseen.
+            raise
 
         articles = soup.find_all("article", class_="elementor-post")
         self.logger.info(f"Found {len(articles)} deal articles.")
