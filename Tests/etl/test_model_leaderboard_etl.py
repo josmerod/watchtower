@@ -937,6 +937,20 @@ class TestRun:
         assert fake.count("config=text_to_image") == 1
         assert len(_warnings(caplog)) == 1
 
+    def test_a_failed_source_is_logged_by_its_label_its_type_and_its_status_never_by_its_address(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """A WARNING names the source, the type of the error and the HTTP status when there is one: never the address, which may
+        carry a credential, and never the message of the error, which repeats it."""
+        refused = requests.ConnectionError("Name or service not known for url: https://source.example.test/first-page")
+        _install(monkeypatch, _good_answers(coding=refused, image=etl._Reply(403, {}, b"", 0.1, "")), data_dir)
+        with caplog.at_level(logging.WARNING):
+            assert etl.run() == 0
+
+        assert _warnings(caplog) == [
+            f"LMArena {etl.ARENA_IMAGE_CONFIG}/overall: HTTP 403; a 4xx is final, so it is not asked again.",
+            f"LMArena {etl.ARENA_TEXT_CONFIG}/coding: failed twice (ConnectionError); the run goes on without what it gives.",
+        ]
+        assert "source.example.test" not in caplog.text and "Name or service not known" not in caplog.text
+
     def test_a_timeout_is_asked_again(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
         fake = _install(monkeypatch, _good_answers(), data_dir)
         answer = fake.__call__

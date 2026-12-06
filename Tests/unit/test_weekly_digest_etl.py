@@ -341,7 +341,9 @@ def test_a_failed_run_leaves_a_summary_that_counts_as_failed_and_no_digest(tmp_p
     with caplog.at_level(logging.ERROR, logger=wde.logger.name), pytest.raises(TypeError, match="a changed input"):
         wde.run()
 
-    assert "Weekly digest ETL failed: a changed input" in caplog.text
+    assert "Weekly digest ETL failed: TypeError" in caplog.text  # the type alone, without a traceback: the raise brings it
+    assert "a changed input" not in caplog.text
+    assert not any(record.exc_info for record in caplog.records)
     summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
     assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
     assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("TypeError", "TypeError: a changed input")]  # the class, then the message: what error_text says (T-410)
