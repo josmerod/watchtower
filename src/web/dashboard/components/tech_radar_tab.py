@@ -41,6 +41,7 @@ from src.web.dashboard.components.shared.cache import TTLDataCache, read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
+from src.web.dashboard.source_names import SOURCE_NAMES
 from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS
 
 logger = get_logger(__name__)
@@ -1226,11 +1227,27 @@ def _render_momentum_panel(force_refresh: bool = False) -> dbc.Card:
     )
 
 
-def _render_unified_row(article: dict[str, Any], source_label: str, category: str, search_term: str | None, with_save: bool = False) -> html.Li:
+def _saved_source(raw: Any, row_label: str, file_label: str) -> str:
+    """The source the saved record of an entry of the unified feed carries.
+
+    In this order: the name ``SOURCE_NAMES`` knows for the key the entry carries; else the label of the file it came from,
+    without its icon; else the key as it comes. A row badged with a label of its own takes that label instead of the one of
+    its file: a release of «Mi stack» names its repository, which says more (``file_label`` is empty for such a row).
+    Before, the key came first, and the list of saved items of the Knowledge Garden showed ``azure_blog``, ``phoronix`` and
+    ``wired`` where the radar says Azure Blog, Phoronix and Wired.
+    """
+    if isinstance(raw, str) and raw in SOURCE_NAMES:
+        return SOURCE_NAMES[raw]
+    return file_label or row_label or (raw if isinstance(raw, str) else "")
+
+
+def _render_unified_row(article: dict[str, Any], source_label: str, category: str, search_term: str | None, with_save: bool = False, file_label: str = "") -> html.Li:
     """One row of the TR-F3 merged feed: source badge + date + linked title.
 
     ``with_save`` prepends the shared ⭐ toggle — enabled for the unified
     "🔄 Todos" feed (T-053); the per-source columns render plain rows.
+    ``file_label`` is the label of the file the entry came from, without its icon, and empty for a row that carries a
+    label of its own: see ``_saved_source``.
     """
     title = article.get("title", "Untitled")
     link = article.get("link") or article.get("url") or "#"
@@ -1238,7 +1255,7 @@ def _render_unified_row(article: dict[str, Any], source_label: str, category: st
     highlighted = highlight_segments(title, search_term) if search_term else title
     children: list[Any] = []
     if with_save:
-        record = {**article, "source_display_name": article.get("source_display_name") or article.get("source") or source_label}
+        record = {**article, "source_display_name": article.get("source_display_name") or _saved_source(article.get("source"), source_label, file_label)}
         children.append(saved_items.save_button(record, TECH_RADAR_SAVE_BTN_TYPE, tab="tech_radar", class_name="me-1 p-0 border-0"))
     children.extend(
         [
@@ -1275,7 +1292,7 @@ def _render_unified_feed(search_term: str | None = None, source_filter: str = "a
         return dbc.Alert("Nada que mostrar con estos filtros.", color="info", className="mt-3")
 
     items = html.Ul(
-        [_render_unified_row(article, _row_label(article, source), source["category"], search_term, with_save=True) for _, article, source in rows[:MAX_UNIFIED_ITEMS]],
+        [_render_unified_row(article, _row_label(article, source), source["category"], search_term, with_save=True, file_label=_file_label(article, source)) for _, article, source in rows[:MAX_UNIFIED_ITEMS]],
         className="mb-0",
     )
     return html.Div(
@@ -1297,6 +1314,12 @@ def _row_label(article: dict[str, Any], source: dict[str, Any]) -> str:
     if field and article.get(field):
         return str(article[field])
     return source["label"]
+
+
+def _file_label(article: dict[str, Any], source: dict[str, Any]) -> str:
+    """The label of the file of a unified-feed row without its icon; empty where the row is badged with a label of its own."""
+    field = source.get("per_item_label")
+    return "" if field and article.get(field) else source["label"].split(" ", 1)[-1]
 
 
 def _unified_source_options() -> list[dict[str, str]]:
