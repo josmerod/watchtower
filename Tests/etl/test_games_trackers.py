@@ -19,7 +19,6 @@ import json
 import logging
 import os
 import sys
-import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1321,7 +1320,7 @@ def test_a_selection_whose_tiles_state_no_deal_fails_the_run_and_keeps_the_last_
         keys.main()
 
     assert excinfo.value.code == 1  # the scheduler counts a selection without a readable deal as failed
-    assert "Key shop deals ETL failed: Instant Gaming: the selection holds 1 tiles and none states a discount and a price" in caplog.text  # the count as the family writes it (see parse_ig_tiles)
+    assert "Key shop deals ETL failed: SourceError: Instant Gaming: the selection holds 1 tiles and none states a discount and a price" in caplog.text  # the count as the family writes it (see parse_ig_tiles); the class of the error is named (T-410)
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [keys.DAILY_DEALS_URL]  # no product page is asked for
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
@@ -1357,7 +1356,7 @@ def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last
         keys.main()
 
     assert excinfo.value.code == 1  # the scheduler counts an unreadable shop as failed
-    assert "Key shop deals ETL failed: Instant Gaming: the page holds no listing" in caplog.text
+    assert "Key shop deals ETL failed: SourceError: Instant Gaming: the page holds no listing" in caplog.text
     assert site.calls == [keys.DAILY_DEALS_URL]  # no product page is asked for
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1370,9 +1369,9 @@ def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last
 # and state no deal. The last one used to end with "No key shop deals to record" and the exit code 0.
 
 
-@pytest.mark.parametrize(("refusal", "line"), [("refused", f"{LITTLE_NIGHTMARES}: HTTP 403"), ("down", f"{LITTLE_NIGHTMARES}: no answer (ConnectionError)")], ids=["the page answers 403", "the page does not answer"])
+@pytest.mark.parametrize(("refusal", "line"), [("refused", "SourceRefused: HTTP 403"), ("down", "SourceError: no answer (ConnectionError)")], ids=["the page answers 403", "the page does not answer"])
 def test_a_failed_request_for_a_game_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, refusal: str, line: str) -> None:
-    """A request that failed is a failed run: the exit code is 1, one line names the page and the status, the previous file is kept."""
+    """A request that failed is a failed run: the exit code is 1, one line names the type of the error and the status, the previous file is kept."""
     site = keys_site()
     setattr(site, refusal, LITTLE_NIGHTMARES)
     previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
@@ -1401,7 +1400,8 @@ def test_a_game_page_without_its_product_model_fails_the_run_and_keeps_the_last_
         keys.main()
 
     assert excinfo.value.code == 1
-    assert _error_lines(caplog) == [f"Key shop deals ETL failed: Instant Gaming: {LITTLE_NIGHTMARES} has no product model"]
+    title = next(tile["title"] for tile in selection() if tile["url"] == LITTLE_NIGHTMARES)
+    assert _error_lines(caplog) == [f"Key shop deals ETL failed: SourceError: Instant Gaming: {title} has no product model"]  # the game by its title: never the address of its page (T-410)
     assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES]
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1424,7 +1424,7 @@ def test_discounted_tiles_whose_pages_state_no_deal_fail_the_run_and_keep_the_la
         keys.main()
 
     assert excinfo.value.code == 1  # the scheduler counts a selection whose pages state no deal as failed
-    assert _error_lines(caplog) == ["Key shop deals ETL failed: Instant Gaming: the selection holds 3 discounted tiles and not one of their pages states a deal"]
+    assert _error_lines(caplog) == ["Key shop deals ETL failed: SourceError: Instant Gaming: the selection holds 3 discounted tiles and not one of their pages states a deal"]
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES, FC_POINTS]  # every page was read: the run gives up on what it read, not on a request
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
@@ -1449,7 +1449,7 @@ def test_a_page_that_states_what_the_shape_refuses_fails_the_run_with_the_field_
 
     The page states a currency the shape does not take. The run used to fail the same way, printing pydantic's
     message twice (in the line and in its traceback): several lines, the refused value repeated, and the address
-    of its documentation.
+    of its documentation. The frames of the error still follow its line (T-410), with the line alone in front.
     """
     site = keys_site()
     site.pages[SYBERIA] = site.pages[SYBERIA].replace('itemprop="priceCurrency" content="EUR"', 'itemprop="priceCurrency" content="Euros"')
@@ -1461,9 +1461,11 @@ def test_a_page_that_states_what_the_shape_refuses_fails_the_run_with_the_field_
         keys.main()
 
     assert excinfo.value.code == 1
-    assert _error_lines(caplog) == ["Key shop deals ETL failed: ValueError: currency: not an ISO 4217 currency code: Euros"]
-    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]
-    printed = failed.getMessage() + "".join(traceback.format_exception(*failed.exc_info))  # the line and what its traceback prints
+    line = "Key shop deals ETL failed: ValueError: currency: not an ISO 4217 currency code: Euros"
+    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]  # one record: the line, then the frames
+    # The frames follow the line in the text of the record (T-410): the record carries no traceback object, which quotes every message of the chain
+    printed = failed.getMessage()
+    assert failed.exc_info is None and printed.startswith(line + "\nTraceback (most recent call last):\n")
     assert "validation error" not in printed and "http" not in printed  # nothing of pydantic's framing, in either
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv

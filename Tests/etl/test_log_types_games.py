@@ -27,6 +27,7 @@ from Tests.etl import etl_log_types_support as s
 from src.etl.games import games_get_eshop_jp as eshop
 from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_humblebundles as humble
+from src.etl.games import games_get_key_shops as keys
 from src.etl.games import games_tracker_common as common
 from src.exceptions.base import error_text
 from src.utils.logging import StructuredFormatter
@@ -480,4 +481,70 @@ def test_cards_a_card_that_comes_without_a_title_is_named_by_a_fixed_word_and_ne
         cards.read_ig_shelf("nintendo", "Nintendo eShop")
 
     assert error_text(failed.value) == "SourceError: Instant Gaming: an unknown card has no product model"
+    says_nothing_of_it(str(failed.value))
+
+
+# --- Key shops: the daily selection of Instant Gaming ---#
+
+KEYS = "Key shop deals ETL failed"
+STORES = [(no_answer, "SourceError: no answer (ConnectionError)"), (lambda: 403, "SourceRefused: HTTP 403")]
+
+
+@pytest.mark.parametrize(("answer", "said"), STORES, ids=["no-answer", "refused"])
+def test_keys_a_shop_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int], said: str) -> None:
+    """The last line of the run named the selection by its address, the key included. The run exits 1, as before, and the line says the class of the source error and what it says once its address is cut."""
+    monkeypatch.setattr(keys, "DAILY_DEALS_URL", ADDRESS)
+    asked = site_that(monkeypatch, common.requests, answer())
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            keys.main()
+
+    assert stopped.value.code == 1
+    assert asked == [ADDRESS]  # it stops at the selection: no retry, no page of a game
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [f"{KEYS}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize(("failing", "text"), [(a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["local-error", "naming-the-address", "over-a-request-error"])
+def test_keys_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_one(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(keys, "collect", fails_with(failing()))
+
+    _, frames = wrapped(keys, KEYS, text, caplog)
+
+    assert functions_in(frames) == (["over_a_request_error", "raised", "main", "collect", "over_a_request_error"] if text == "KeyError" else ["main", "collect", "raised"])
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+
+
+GAME_PAGE = f"https://{HOST}/es/{KEY}-comprar-little-nightmares-iii-deluxe-edition-pc-steam/"  # the page of a game: the key in its path
+GAME_TITLE = "Little Nightmares III Deluxe Edition - PC (Steam)"
+NOT_A_PRODUCT_PAGE = "<html><body>a page that states no product</body></html>"
+
+
+def test_keys_a_game_page_that_states_no_product_is_named_by_its_title_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The selection holds one game, and the page of the game is not a product page: a failed run, as before. The line named the game by the address of its page."""
+    monkeypatch.setattr(keys, "DAILY_DEALS_URL", ADDRESS)
+    shop = shop_that(monkeypatch, **{ADDRESS: an_ig_shelf_holding(GAME_PAGE, GAME_TITLE), GAME_PAGE: NOT_A_PRODUCT_PAGE})
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            keys.main()
+
+    assert stopped.value.code == 1
+    assert shop.asked == [ADDRESS, GAME_PAGE]
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [f"{KEYS}: SourceError: Instant Gaming: {GAME_TITLE} has no product model"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_keys_a_game_that_comes_without_a_title_is_named_by_a_fixed_word_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, tracker_root: Path) -> None:
+    """No tile reaches the line without a title today. The day one does, its line must not fall back on the address."""
+    monkeypatch.setattr(keys, "DAILY_DEALS_URL", ADDRESS)
+    shop_that(monkeypatch, **{ADDRESS: an_empty_ig_shelf(), GAME_PAGE: NOT_A_PRODUCT_PAGE})
+    monkeypatch.setattr(keys, "parse_ig_tiles", lambda page: [{"url": GAME_PAGE, "title": "", "discount_label": 50, "price": 9.99}])
+
+    with pytest.raises(common.SourceError) as failed:
+        keys.collect([], "2026-11-28T06:00:00+00:00")
+
+    assert error_text(failed.value) == "SourceError: Instant Gaming: an unknown game has no product model"
     says_nothing_of_it(str(failed.value))
