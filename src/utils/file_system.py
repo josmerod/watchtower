@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -290,7 +290,7 @@ def replace_file(temporary: Path | str, path: Path | str) -> None:
             time.sleep(0.05 * (attempt + 1))
 
 
-def write_json_whole(path: Path | str, data: Any) -> None:
+def write_json_whole(path: Path | str, data: Any, *, default: Callable[[Any], Any] | None = None) -> None:
     """Write ``data`` to ``path`` as JSON, whole or not at all.
 
     The text goes first to ``path`` with ``.tmp`` appended, in UTF-8, and ``replace_file`` then swaps it in. A dump
@@ -300,16 +300,21 @@ def write_json_whole(path: Path | str, data: Any) -> None:
     Args:
         path: The file to write, as the consumer reads it.
         data: What ``json.dump`` writes: two-space indent, the non-ASCII kept as it is.
+        default: What ``json.dump`` makes of a value it cannot write, its own argument of that name: ``str`` writes a
+            ``datetime`` as its text, and None (the default) refuses it. The run summaries of the base ETL class need
+            it: the context of an error holds the metrics with their datetimes, which the dumps in place wrote
+            through ``str``, and their bytes stay the same through here.
 
     Raises:
-        TypeError: When ``data`` cannot be encoded; the previous file stays and the half-written temporary one is removed.
+        TypeError: When ``data`` cannot be encoded; the previous file stays and the half-written temporary one is
+            removed. What ``default`` raises goes the same way.
         OSError: When the file cannot be written, or the rename is refused to its last attempt; as with ``replace_file``,
             the complete temporary file then stays next to the previous one.
     """
     temporary = f"{path}.tmp"
     try:
         with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, ensure_ascii=False)
+            json.dump(data, handle, indent=2, ensure_ascii=False, default=default)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(temporary)
