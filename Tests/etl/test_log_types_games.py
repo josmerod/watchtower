@@ -27,6 +27,7 @@ from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
 from src.etl.games import exchange_rates as rates
 from src.etl.games import games_get_eshop_jp as eshop
+from src.etl.games import games_get_ggdeals_bundles as gg
 from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_humblebundles as humble
 from src.etl.games import games_get_isthereanydeal_api as itad
@@ -653,4 +654,28 @@ def test_rates_a_rate_that_cannot_be_read_is_logged_by_what_the_api_did_and_neve
         assert path.read_text(encoding="utf-8") == json.dumps(KEPT)  # and the file on disk is as it was
     else:
         assert rate is None and not path.exists()  # the prices stay in yen
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- GG.deals bundles: the active bundles, behind a key the user opts into ---#
+
+GGDEALS = gg.logger.name  # the script names its logger itself: the orchestrator runs it by its path
+GGDEALS_FAILED = "GG.deals bundles ETL failed"
+GG_APIS = [(no_answer, "SourceError: no answer (ConnectionError)"), (lambda: 403, "SourceError: HTTP 403, the key was not accepted"), (lambda: 429, "SourceError: HTTP 429, the API is limiting this key"), (lambda: 500, "SourceError: HTTP 500")]
+
+
+@pytest.mark.parametrize(("answer", "said"), GG_APIS, ids=["no-answer", "key-not-accepted", "limiting", "server-error"])
+def test_ggdeals_an_api_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int], said: str) -> None:
+    """The last line of the run named the API by its address before the message. The run exits 1, as before, and the line says the class of the source error and what it says once its address is cut."""
+    monkeypatch.setenv(gg.ENV_KEY, KEY)
+    monkeypatch.setattr(gg, "API_URL", f"{ADDRESS}/bundles/")  # the address the errors of the module are built with: made up, the key in its query string
+    asked = site_that(monkeypatch, gg.requests, answer())
+
+    with caplog.at_level(logging.WARNING, logger=GGDEALS):
+        with pytest.raises(SystemExit) as stopped:
+            gg.main()
+
+    assert stopped.value.code == 1
+    assert asked == [f"{ADDRESS}/bundles/"]  # asked once: no retry
+    assert [line.message for line in s.loud(caplog, GGDEALS)] == [f"{GGDEALS_FAILED}: {said}"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
