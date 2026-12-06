@@ -205,8 +205,8 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch,
 
 
 def test_a_failed_request_is_logged_by_its_type_and_status_never_by_its_message(monkeypatch, tmp_path, caplog):
-    """The line of a failed request names the type of the error and its HTTP status: its message repeats the address. The
-    wrapper of the run names the type alone and prints no traceback, which the raise brings."""
+    """The line of a failed request names the type of the error and its HTTP status, as ``error_text`` writes them: its message
+    repeats the address. The wrapper of the run says the same and prints no traceback, which the raise brings."""
     _root_with_previous_file(monkeypatch, tmp_path)
     address = "https://source.example.test/library"
 
@@ -220,7 +220,7 @@ def test_a_failed_request_is_logged_by_its_type_and_status_never_by_its_message(
         etl.main()
 
     said = s.loud(caplog, etl.logger.name)
-    assert [(line.level, line.message) for line in said] == [("ERROR", "Could not fetch the Ollama library page: HTTPError (HTTP 503)")] * 4 + [("ERROR", "Ollama library ETL failed: HTTPError")]
+    assert [(line.level, line.message) for line in said] == [("ERROR", "Could not fetch the Ollama library page: HTTPError 503")] * 4 + [("ERROR", "Ollama library ETL failed: HTTPError 503")]
     assert not any(line.traceback for line in said)
 
 

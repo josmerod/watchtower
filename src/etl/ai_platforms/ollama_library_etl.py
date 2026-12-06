@@ -27,6 +27,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -142,7 +143,7 @@ def fetch_ollama_library() -> list[dict[str, Any]]:
         response = requests.get(LIBRARY_URL, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
         response.raise_for_status()
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch the Ollama library page: {exc}")
+        logger.error(f"Could not fetch the Ollama library page: {error_text(exc)}")
         raise
     records = parse_library_html(response.text)
     if not records:
@@ -180,7 +181,7 @@ def main() -> None:
         save_ollama_library(records)
         logger.info(f"Ollama library ETL complete: {len(records)} newest models.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Ollama library ETL failed: {exc}")
+        logger.error(f"Ollama library ETL failed: {error_text(exc)}")
         raise
 
 
