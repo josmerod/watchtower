@@ -13,7 +13,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
 from src.models.course import PluralsightCourseModel
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import sortable_date, utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 
 
@@ -291,7 +291,8 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
 
             # Set provider and timestamp
             course_data["provider"] = "Pluralsight"
-            course_data["scraped_at"] = utc_now().isoformat()
+            # A stamp of ours, written with its zone (T-409); the model reads it into the clock of the models
+            course_data["scraped_at"] = utc_stamp(utc_now())
 
             return course_data
 
@@ -362,20 +363,21 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
             except (OSError, json.JSONDecodeError) as e:
                 self.logger.warning(f"Could not load existing courses: {e}")
 
-        # Combine and deduplicate by URL
+        # Combine and deduplicate by URL (keep newer scraped_at). The stamps are compared as instants, through the one date reader:
+        # as text, 10:00:00Z was more than 10:00:00.25+00:00, and it is a quarter of a second earlier.
         all_courses = existing_courses + courses_data
         unique_courses: dict[str, dict[str, Any]] = {}
 
         for course in all_courses:
             url = course.get("url")
-            if url and (url not in unique_courses or str(course.get("scraped_at", "")) > str(unique_courses[url].get("scraped_at", ""))):
+            if url and (url not in unique_courses or sortable_date(course.get("scraped_at")) > sortable_date(unique_courses[url].get("scraped_at"))):
                 unique_courses[url] = course
 
         final_courses = list(unique_courses.values())
 
         # Sort by scraped_at descending (newest first)
-        # Convert to strings to ensure consistent comparison
-        final_courses.sort(key=lambda x: str(x.get("scraped_at", "")), reverse=True)
+        # Every stamp is read as an instant, whatever way the file says it
+        final_courses.sort(key=lambda x: sortable_date(x.get("scraped_at")), reverse=True)
 
         # Save to JSON
         try:

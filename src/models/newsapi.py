@@ -10,7 +10,7 @@ from typing import Any
 
 from pydantic import Field, field_validator
 
-from src.models.base import TimestampedModel
+from src.models.base import Stamp, TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
@@ -33,7 +33,7 @@ class NewsApiArticleModel(TimestampedModel):
 
     # Publication metadata
     published_at: datetime | None = Field(default=None, description="Publication timestamp")
-    scraped_at: datetime = Field(default_factory=utc_now, description="When article was scraped")
+    scraped_at: Stamp = Field(default_factory=utc_now, description="When article was scraped")
 
     # Classification
     category: str | None = Field(default=None, description="Article category")

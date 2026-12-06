@@ -8,7 +8,7 @@ temporary project root so no real alert state is touched.
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -29,6 +29,7 @@ from src.web.dashboard.components.notifications_tab import (
     render_rule_form,
     render_rules_list,
 )
+from Tests.etl.clocks import MADRID
 
 
 @pytest.fixture()
@@ -708,9 +709,10 @@ class TestSpanishCopy:
     @pytest.mark.parametrize(
         ("created_at", "shown"),
         [
-            ("2026-11-25T06:10:00", "25 nov 2026 06:10 UTC"),  # as this tab writes it (naive UTC)
-            ("2026-11-25T06:10:00+00:00", "25 nov 2026 06:10 UTC"),  # as the producers write it
+            ("2026-11-25T06:10:00", "25 nov 2026 06:10 UTC"),  # without its zone, as a file of ours may keep a stamp: that is UTC
+            ("2026-11-25T06:10:00+00:00", "25 nov 2026 06:10 UTC"),  # as every producer writes it
             ("2026-11-25T07:10:00+01:00", "25 nov 2026 06:10 UTC"),  # another offset is converted
+            ("2026-11-25T06:10:00Z", "25 nov 2026 06:10 UTC"),  # the letter of Zulu, as some sources say it
             ("2026-01-05T00:00:00+00:00", "5 ene 2026 00:00 UTC"),  # day without a leading zero
             ("el otro día", "el otro día"),  # not a date: shown as it comes
         ],
@@ -800,6 +802,29 @@ class TestSpanishCopy:
 
         assert "Regla guardada correctamente." in list(_json_texts(status))
         assert [rule["name"] for rule in rules_store.load_rules()] == ["Nueva regla de alerta"]
+
+    @pytest.mark.parametrize("kept", ["the clock of UTC", "the zone of Madrid"])
+    def test_the_stamps_a_new_rule_is_dated_with_name_utc(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch, kept: str) -> None:
+        """T-409: the tab dated a new rule with ``utc_now().isoformat()``, which names no zone.
+
+        The store dates the rule again, with its own clock, when it writes it, so what is checked here is the rule the
+        tab hands it. A clock that keeps the zone of Madrid names the same instant as the clock of UTC.
+        """
+        evening = datetime(2026, 12, 6, 18, 0)
+        in_madrid = evening.replace(tzinfo=UTC).astimezone(MADRID)  # the same instant, as a clock that keeps its zone says it
+        handed: list[dict[str, Any]] = []
+
+        class Keeper:
+            def save_rule(self, rule: dict[str, Any]) -> bool:
+                handed.append(rule)
+                return True
+
+        monkeypatch.setattr(notifications_tab, "NotificationsManager", Keeper)
+        monkeypatch.setattr(notifications_tab, "utc_now", lambda: evening if kept == "the clock of UTC" else in_madrid)
+
+        self._save()
+
+        assert [(rule["created_at"], rule["updated_at"]) for rule in handed] == [("2026-12-06T18:00:00+00:00", "2026-12-06T18:00:00+00:00")]
 
     def test_message_when_the_store_refuses_the_write(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         def refuse(*args: Any, **kwargs: Any) -> None:

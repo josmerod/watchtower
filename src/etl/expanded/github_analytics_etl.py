@@ -17,7 +17,7 @@ from typing import Any
 from src.etl.base import BaseETL
 from src.exceptions.base import error_frames, error_text
 from src.models.github_analytics import GithubAnalyticsMetricsModel, GithubRepoModel, TrendDirection
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
@@ -223,8 +223,9 @@ class GithubAnalyticsETL(BaseETL[dict[str, Any], GithubRepoModel]):
                     "trend_direction": "rising",
                     "position": position,
                     "data_source": "github_trending_html",
-                    "created_at": utc_now().isoformat(),
-                    "updated_at": utc_now().isoformat(),
+                    # The page states no date: these are the clock, a stamp of ours, and it names its zone (T-409)
+                    "created_at": utc_stamp(utc_now()),
+                    "updated_at": utc_stamp(utc_now()),
                 }
 
         return list(repos_by_full_name.values())[: self.max_repos_per_platform]

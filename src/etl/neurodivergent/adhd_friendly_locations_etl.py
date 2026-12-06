@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from src.etl.base import BaseETL
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
@@ -154,7 +154,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                     "phone": "+34 96 352 54 78",
                     "website": "https://bibliotecas.valencia.es",
                 },
-                "extracted_at": utc_now().isoformat(),
+                "extracted_at": utc_stamp(utc_now()),
             },
             {
                 "data_type": "location",
@@ -181,7 +181,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                     "phone": "+34 96 351 73 36",
                     "website": "https://cafecentral.es",
                 },
-                "extracted_at": utc_now().isoformat(),
+                "extracted_at": utc_stamp(utc_now()),
             },
             {
                 "data_type": "location",
@@ -203,7 +203,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                     "phone": "+34 96 315 68 00",
                     "website": "https://jardinbotanico.org",
                 },
-                "extracted_at": utc_now().isoformat(),
+                "extracted_at": utc_stamp(utc_now()),
             },
         ]
 
@@ -236,8 +236,8 @@ class ADHDFriendlyLocationsETL(BaseETL):
                 "avoid_times": ["morning_rush_hour", "exam_periods"],
                 "accessibility_notes": "Elevator can be noisy but worth it for upper floor quiet areas",
                 "fidget_tolerance": "high",
-                "date_reviewed": utc_now().isoformat(),
-                "extracted_at": utc_now().isoformat(),
+                "date_reviewed": utc_stamp(utc_now()),
+                "extracted_at": utc_stamp(utc_now()),
             },
             {
                 "data_type": "neurodivergent_review",
@@ -267,8 +267,8 @@ class ADHDFriendlyLocationsETL(BaseETL):
                 "avoid_times": ["lunch_rush", "weekend_evenings"],
                 "accessibility_notes": "Ground floor accessible but bathrooms upstairs",
                 "fidget_tolerance": "very_high",
-                "date_reviewed": utc_now().isoformat(),
-                "extracted_at": utc_now().isoformat(),
+                "date_reviewed": utc_stamp(utc_now()),
+                "extracted_at": utc_stamp(utc_now()),
             },
         ]
 
@@ -283,7 +283,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
         daily_intelligence = {
             "data_type": "location_intelligence",
             "analysis_type": "daily_adhd_location_report",
-            "timestamp": utc_now().isoformat(),
+            "timestamp": utc_stamp(utc_now()),
             "city": "Valencia",
             "total_locations_analyzed": 127,
             "adhd_friendly_locations": 89,
@@ -323,7 +323,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
                 {"location": "Cafés", "score": 8},
                 {"location": "Libraries", "score": 7},
             ],
-            "extracted_at": utc_now().isoformat(),
+            "extracted_at": utc_stamp(utc_now()),
         }
 
         intelligence_data.append(daily_intelligence)

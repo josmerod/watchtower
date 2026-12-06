@@ -4,6 +4,7 @@ No test reaches alphaXiv: the page is a fixture, and the project root a ``tmp_pa
 """
 
 import json
+from datetime import datetime
 
 import pytest
 import tenacity
@@ -221,6 +222,20 @@ def test_a_run_writes_the_latest_file_under_the_project_root(monkeypatch, tmp_pa
     records = json.loads(path.read_text(encoding="utf-8"))
     assert [record["title"] for record in records] == [f"Paper {i}" for i in range(5)]
     assert len({record["fetched_at"] for record in records}) == 1 and records[0]["fetched_at"]  # one clock for the whole run
+
+
+def test_the_stamp_of_a_run_names_utc_with_its_zone(monkeypatch, tmp_path):
+    """``fetched_at`` of every paper is an aware instant in UTC: the search and the API read it as one.
+
+    It was ``utc_now()`` written as it is, without its zone. The module has one clock, the helper's: the clock of the
+    machine takes no part.
+    """
+    monkeypatch.setattr(axv, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(axv, "fetch_home_page", lambda: _trending_page(5))
+    monkeypatch.setattr(axv, "utc_now", lambda: datetime(2026, 12, 6, 12, 0))
+    axv.main()
+    records = json.loads((tmp_path / "data" / "arxiv" / axv.OUTPUT_FILENAME).read_text(encoding="utf-8"))
+    assert {record["fetched_at"] for record in records} == {"2026-12-06T12:00:00+00:00"}
 
 
 def test_a_page_with_too_few_papers_fails_and_writes_nothing(monkeypatch, tmp_path):

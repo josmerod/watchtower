@@ -12,6 +12,10 @@ a file the Metrics tab reads.
 
 Every address here is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``); no request
 leaves this file.
+
+Since T-409 the two times of a run and the stamp of its error name their zone (``+00:00``): a caller that keeps an aware
+clock is brought to UTC, and ``duration_seconds`` is the difference of the two in one kind. What the three ETLs keep
+from the summary of the run before (``last_records_at``) is published again as it came.
 """
 
 import json
@@ -69,14 +73,14 @@ def _built(**overrides: Any) -> dict[str, Any]:
 # --- The summary itself ---
 
 
-def test_a_summary_holds_the_fields_of_the_base_class_in_its_order_and_in_naive_utc():
+def test_a_summary_holds_the_fields_of_the_base_class_in_its_order_and_in_utc():
     summary = _built()
 
     assert list(summary) == BASE_FIELDS
     assert summary == {
         "etl_name": "an_etl",
-        "start_time": "2026-12-05T06:00:00",  # the offset is dropped: every time under output/ is naive UTC, as the orchestrator's clock is
-        "end_time": "2026-12-05T06:00:04.500000",
+        "start_time": "2026-12-05T06:00:00+00:00",  # the aware start is brought to UTC, and the summary names the zone (T-409)
+        "end_time": "2026-12-05T06:00:04.500000+00:00",
         "duration_seconds": 4.5,
         "records_extracted": 7,
         "records_transformed": 7,
@@ -119,7 +123,7 @@ def _says_nothing_of_it(text: str) -> None:
 
 def test_the_error_of_the_run_is_one_entry_of_the_detail_when_nothing_failed_before_it():
     """A local error keeps its message, behind its class: what ``error_text`` says of it (T-410)."""
-    assert rs.the_error_itself(TypeError("a changed input"), ENDED) == {"timestamp": "2026-12-05T06:00:04.500000", "message": "TypeError: a changed input", "type": "TypeError"}
+    assert rs.the_error_itself(TypeError("a changed input"), ENDED) == {"timestamp": "2026-12-05T06:00:04.500000+00:00", "message": "TypeError: a changed input", "type": "TypeError"}
 
 
 def test_the_error_of_a_failed_request_says_its_class_and_its_status_and_never_the_address(tmp_path: Path):
@@ -129,7 +133,7 @@ def test_the_error_of_a_failed_request_says_its_class_and_its_status_and_never_t
 
     entry = rs.the_error_itself(refused, ENDED)
 
-    assert entry == {"timestamp": "2026-12-05T06:00:04.500000", "message": "HTTPError 503", "type": "HTTPError"}
+    assert entry == {"timestamp": "2026-12-05T06:00:04.500000+00:00", "message": "HTTPError 503", "type": "HTTPError"}
 
     out = tmp_path / "data" / "github"
     rs.write_run_summaries(out, {**_built(status="failed", errors=[entry]), "output_dir": str(out)})
@@ -257,6 +261,47 @@ def test_the_three_etls_keep_the_summary_they_wrote_field_for_field(tmp_path: Pa
     assert (releases["records_failed"], releases["error_count"], releases["success"]) == (0, 1, True)
     assert (cycles["records_failed"], cycles["error_count"], cycles["success"]) == (1, 1, True)
     assert (digest["records_failed"], digest["error_count"], digest["status"], digest["empty_streak"], digest["last_records_at"]) == (0, 0, "empty", 1, None)
-    for summary in (releases, cycles, digest):  # the aware start of the stack ETLs and the naive one of the digest end the same way
-        assert (summary["start_time"], summary["end_time"], summary["duration_seconds"]) == ("2026-12-05T06:00:00", "2026-12-05T06:00:04.500000", 4.5)
-    assert releases["last_records_at"] == cycles["last_records_at"] == "2026-12-05T06:00:04.500000"
+    for summary in (releases, cycles, digest):  # the aware start of the stack ETLs and the naive one of the digest end the same way, naming UTC
+        assert (summary["start_time"], summary["end_time"], summary["duration_seconds"]) == ("2026-12-05T06:00:00+00:00", "2026-12-05T06:00:04.500000+00:00", 4.5)
+    assert releases["last_records_at"] == cycles["last_records_at"] == "2026-12-05T06:00:04.500000+00:00"
+
+
+# --- The stamps the three write themselves name their zone (T-409) ---
+
+ZONED_END = "2026-12-05T06:00:04.500000+00:00"  # ``ENDED`` in UTC, with its zone
+
+
+@pytest.mark.parametrize("module", [srl, eol, wde], ids=["the stack releases", "the stack EOL cycles", "the weekly digest"])
+def test_the_end_of_the_last_run_with_records_names_utc_with_its_zone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module):
+    """``last_records_at`` of a run that saved something is an aware instant in UTC. It was ``utc_now()`` written as it is."""
+    monkeypatch.setattr(module, "utc_now", lambda: ENDED)
+    if module is wde:
+        summary = wde._run_summary(tmp_path, NAIVE_STARTED, 3, {})
+    else:
+        summary = module._run_summary("ok", STARTED, 3, [], {}, str(tmp_path))
+
+    assert summary["last_records_at"] == ZONED_END
+
+
+@pytest.mark.parametrize("kept", ["2026-11-30T06:00:00", "2026-11-30T06:00:00+00:00"], ids=["without its zone", "with it"])
+def test_an_empty_run_of_the_digest_keeps_the_stamp_of_the_run_before_as_it_came(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept):
+    """A stamp kept from the summary of the run before is published again as it came: a reader takes one without a zone as UTC."""
+    monkeypatch.setattr(wde, "utc_now", lambda: ENDED)
+    monkeypatch.setattr(wde, "previous_run_summary", lambda output_dir: {"empty_streak": 1, "last_records_at": kept})
+
+    summary = wde._run_summary(tmp_path, NAIVE_STARTED, 0, {})
+
+    assert (summary["status"], summary["empty_streak"], summary["last_records_at"]) == ("empty", 2, kept)
+
+
+def test_the_stamp_of_a_failed_reading_names_utc_with_its_zone(monkeypatch: pytest.MonkeyPatch):
+    """When a feed could not be read is an aware instant in UTC, as the Metrics tab shows it. It was ``utc_now()`` written as it is."""
+    monkeypatch.setattr(srl, "utc_now", lambda: ENDED)
+    monkeypatch.setattr(eol, "utc_now", lambda: ENDED)
+    releases: dict[str, Any] = {"errors_detail": []}
+    cycles: dict[str, Any] = {"errors": {}, "errors_detail": []}
+
+    srl._note_error(releases, {"owner": "a", "repo": "b"}, TimeoutError("no answer"))
+    eol._note_error(cycles, "debian", TimeoutError("no answer"), "no answer")
+
+    assert (releases["errors_detail"][0]["timestamp"], cycles["errors_detail"][0]["timestamp"]) == (ZONED_END, ZONED_END)

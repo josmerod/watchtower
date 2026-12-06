@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.exceptions.base import error_frames, error_text
+from src.utils.datetime_utils import utc_stamp
 
 # Ensure project root is on path
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
@@ -78,11 +79,15 @@ def _objects_holding(text: str, key: str) -> list[dict[str, Any]]:
 
 
 def _iso_utc(value: Any) -> str | None:
-    """A date the page states, as ISO in UTC; ``None`` when it states none or in a form not understood."""
+    """A date the page states, as ISO in UTC; ``None`` when it states none or in a form not understood.
+
+    A date that names no zone is UTC (T-409): ``utc_stamp()`` gives it its zone before it converts it, so the text is the
+    same wherever the ETL runs.
+    """
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).astimezone(UTC).isoformat()
+        return utc_stamp(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))
     except ValueError:
         return None
 

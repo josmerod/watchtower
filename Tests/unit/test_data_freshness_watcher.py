@@ -3,7 +3,7 @@
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -464,6 +464,35 @@ def test_dates_are_read_in_the_forms_the_feeds_write_them(tmp_path):
     record = assess_freshness(_dated_source(rel, field="published"), data_dir=tmp_path, now=NOW)["sources"][0]
 
     assert record["content_age_hours"] == 30.0
+
+
+def _half_a_second_later(hours_ago: float) -> datetime:
+    """The instant ``hours_ago`` before NOW and half a second, so that no way of saying it drops the fraction."""
+    return datetime.fromtimestamp(NOW - hours_ago * 3600, tz=timezone.utc) + timedelta(microseconds=500_000)
+
+
+def _say_the_instant(moment: datetime, way: str) -> str:
+    """The same instant said ``way``: with its offset, with ``Z``, or without its zone, which is UTC."""
+    if way == "offset":
+        return moment.isoformat()
+    if way == "Z":
+        return moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
+# The same three instants, 100, 60 and 30 hours old, each file saying them its way (T-409).
+CONTENT_COLUMNS = {"all with a zone": ("offset", "Z", "offset"), "all without": ("naked", "naked", "naked"), "MIXED": ("naked", "Z", "offset")}
+
+
+@pytest.mark.parametrize("ways", CONTENT_COLUMNS.values(), ids=list(CONTENT_COLUMNS))
+def test_the_newest_item_is_the_newest_whichever_way_its_date_says_it(tmp_path, ways):
+    """T-409: from now on a file mixes the rows a run kept, written without their zone, with the ones it rebuilt, written with it."""
+    rel = "courses/catalog.json"
+    _write_items(tmp_path / rel, [_say_the_instant(_half_a_second_later(hours_ago), way) for hours_ago, way in zip([100, 60, 30], ways)], field="scraped_at")
+
+    record = assess_freshness(_dated_source(rel, field="scraped_at"), data_dir=tmp_path, now=NOW)["sources"][0]
+
+    assert (record["status"], record["content_age_hours"], record["age_hours"]) == ("fresh", 30.0, 1.0)  # the item of 30 hours, and the file written an hour ago
 
 
 def test_a_date_without_a_zone_is_utc_for_the_dashboard_as_it_is_here():

@@ -256,7 +256,7 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
                 "cluster_keywords": classification["cluster_keywords"],
                 "extracted_keywords": classification["document_keywords"],
                 **github_info,
-                "processed_date": datetime.now().isoformat(),
+                "processed_date": datetime.now(UTC).isoformat(),
             }
 
             transformed_papers.append(transformed_paper)

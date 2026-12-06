@@ -27,6 +27,7 @@ import psutil
 import requests
 
 from src.launcher import project_root
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.logging import get_logger
 
 if TYPE_CHECKING:
@@ -35,9 +36,12 @@ if TYPE_CHECKING:
 
 @dataclass
 class HealthMetrics:
-    """Health metrics data structure."""
+    """Health metrics data structure.
 
-    timestamp: datetime = field(default_factory=datetime.now)
+    ``timestamp`` is the clock of UTC in memory; ``to_dict`` and the health summary write it with its zone.
+    """
+
+    timestamp: datetime = field(default_factory=lambda: utc_now())
     dashboard_healthy: bool = False
     etl_processes_healthy: bool = False
     system_resources_ok: bool = False
@@ -54,7 +58,7 @@ class HealthMetrics:
     def to_dict(self) -> dict:
         """Convert to dictionary for serialization."""
         return {
-            "timestamp": self.timestamp.isoformat(),
+            "timestamp": utc_stamp(self.timestamp),
             "dashboard_healthy": self.dashboard_healthy,
             "etl_processes_healthy": self.etl_processes_healthy,
             "system_resources_ok": self.system_resources_ok,
@@ -435,6 +439,6 @@ class HealthMonitor:
         return {
             "status": status,
             "message": message,
-            "timestamp": latest.timestamp.isoformat(),
+            "timestamp": utc_stamp(latest.timestamp),
             "metrics": latest.to_dict(),
         }

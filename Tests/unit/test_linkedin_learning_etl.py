@@ -10,10 +10,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from src.config.settings import get_settings
+from src.etl.courses import linkedin_learning_etl
 from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
 from src.models.course import LinkedInLearningCourseModel
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 MADRID_IN_WINTER = timezone(timedelta(hours=1))
 
@@ -392,3 +394,93 @@ def test_a_local_error_on_a_page_is_logged_by_its_class_and_its_message(monkeypa
         assert etl.extract() == []
 
     assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", "Error on page 1: OSError: disk full", False)]
+
+
+# --- The stamps a course carries name their zone (T-409) --------------------------------------------------------------
+#
+# A stamp Watchtower writes into data/ says UTC. ``scraped_at`` of a course and ``timestamp`` of the last run are written
+# through ``utc_stamp()``; the merge and the order read a stamp as an instant whatever way the file says it. A course
+# of the previous file that the run did not read again is written as it came, zone or not: this file keeps the stamps
+# without a zone of those courses until they are read again.
+
+FROZEN = datetime(2026, 12, 6, 17, 5, tzinfo=timezone.utc)  # what utc_now() answers: 18:05 in Madrid in December
+
+ONE_COURSE_PAGE = """
+<html><body>
+  <div class="catalog-grid__results">
+    <li class="course-list-course">
+      <a href="/course/linkedin-learning-python-essential"><h2 class="text-1">Python Essential Training</h2></a>
+    </li>
+  </div>
+</body></html>
+"""
+
+
+class _ListingPage(_FakePage):
+    """A browser page whose content is a listing of one course."""
+
+    def __init__(self, listing: str) -> None:
+        super().__init__()
+        self._listing = listing
+
+    async def content(self) -> str:
+        return self._listing
+
+
+@pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["under Madrid's clock", "under UTC's clock"])
+def test_the_run_writes_the_stamps_of_ours_with_their_zone_whatever_the_clock_of_the_machine(monkeypatch, clock) -> None:
+    """``scraped_at`` of the course and ``timestamp`` of the last run end with ``+00:00`` and name the instant of the frozen clock."""
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _FakePlaywright(_ListingPage(ONE_COURSE_PAGE)))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper: the browser specs leave the running-loop marker set (T-321)
+    monkeypatch.setattr(linkedin_learning_etl, "datetime", clock(FROZEN))
+    monkeypatch.setattr(linkedin_learning_etl, "utc_now", lambda: FROZEN.replace(tzinfo=None))
+    etl = LinkedInLearningETL(max_pages=1)
+    etl.base_url = KEYED_PROVIDER
+    etl.max_retries = 0
+
+    etl.run()
+
+    course = _file(etl)[0]
+    assert course["title"] == "Python Essential Training"
+    assert course["scraped_at"] == "2026-12-06T17:05:00+00:00"  # the same text under both clocks
+    assert datetime.fromisoformat(course["scraped_at"]) == FROZEN
+    assert course["created_at"].endswith("+00:00")  # the model's own stamp: it takes the real clock, and it names its zone
+    last_run = json.loads((etl.data_dir / "last_run_info.json").read_text(encoding="utf-8"))
+    assert last_run["timestamp"] == "2026-12-06T17:05:00+00:00"
+    assert datetime.fromisoformat(last_run["timestamp"]) == FROZEN
+
+
+@pytest.mark.parametrize("kept", ["2026-12-06T06:00:00.000000+00:00", "2026-12-06T06:00:00Z", "2026-12-06T06:00:00.000000"], ids=["with +00:00", "with Z", "without a zone"])
+def test_one_instant_read_from_a_stamp_of_each_kind_decides_alike(tmp_path, kept) -> None:
+    """A course read again replaces the record of its URL only when its stamp is a later instant, whatever way the file said the instant."""
+    etl = _etl_writing_under(tmp_path)
+    _stored(etl, [{"title": "In the file", "url": "https://example.com/a", "scraped_at": kept}])
+    later = LinkedInLearningCourseModel(title="Read again, half a second later", url="https://example.com/a", scraped_at=datetime(2026, 12, 6, 6, 0, 0, 500000))
+
+    etl.load([LinkedInLearningCourseModel(title="Read again, the same instant", url="https://example.com/a", scraped_at=datetime(2026, 12, 6, 6, 0))])
+
+    assert _file(etl)[0]["title"] == "In the file"  # one instant: the record of the file stays
+
+    etl.load([later])
+
+    assert _file(etl)[0]["title"] == "Read again, half a second later"
+
+
+def test_the_order_of_the_file_is_the_order_of_the_instants_whatever_way_each_stamp_is_written(tmp_path) -> None:
+    """Newest first, by the instant and not by the text: a stamp with ``+00:00``, one with ``Z`` and one without a zone."""
+    etl = _etl_writing_under(tmp_path)
+    _stored(
+        etl,
+        [
+            {"title": "Zoned, a quarter to six", "url": "https://example.com/zoned", "scraped_at": "2026-12-06T17:45:00+00:00"},
+            {"title": "Zulu, half past five", "url": "https://example.com/zulu", "scraped_at": "2026-12-06T17:30:00Z"},
+            {"title": "Plain, five past six", "url": "https://example.com/plain", "scraped_at": "2026-12-06T18:05:00.000000"},
+        ],
+    )
+
+    etl.load([LinkedInLearningCourseModel(title="Read again, ten to six", url="https://example.com/zoned", scraped_at=datetime(2026, 12, 6, 17, 50))])
+
+    saved = _file(etl)
+    assert [course["title"] for course in saved] == ["Plain, five past six", "Read again, ten to six", "Zulu, half past five"]
+    # the course read again is written by the model, with the zone; the two others are written as the file had them
+    assert [course["scraped_at"] for course in saved] == ["2026-12-06T18:05:00.000000", "2026-12-06T17:50:00+00:00", "2026-12-06T17:30:00Z"]

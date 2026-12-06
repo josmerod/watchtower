@@ -13,12 +13,14 @@ import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output
 
 from src.exceptions.base import error_frames, error_text
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
 
@@ -27,6 +29,7 @@ SAVED_FILE = Path(get_data_path("garden", "saved_items.json"))
 logger = get_logger(__name__)
 
 _lock = threading.Lock()
+_MADRID = ZoneInfo("Europe/Madrid")
 
 # hash -> full item dict, filled at render time by every tab that renders a
 # star button, so a toggle callback can create a complete saved record on the
@@ -108,7 +111,7 @@ def toggle_saved(item: dict[str, Any]) -> bool:
                 "title": str(item.get("title") or item.get("name") or ""),
                 "url": item.get("url") or item.get("link"),
                 "source": item.get("source_display_name") or item.get("source") or "",
-                "saved_at": datetime.now().isoformat(timespec="seconds"),
+                "saved_at": utc_stamp(utc_now().replace(microsecond=0)),  # to the second, in UTC with its zone (T-409)
                 "tab": str(item.get("tab") or ""),
             }
             saved.insert(0, record)
@@ -120,6 +123,29 @@ def toggle_saved(item: dict[str, Any]) -> bool:
         SAVED_FILE.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
         _saved_writes += 1
     return new_state
+
+
+def saved_when(raw: object) -> str:
+    """The moment an item was saved, on the clock of Madrid: ``28 Aug 2026 19:48``.
+
+    A stamp that carries its zone is converted, as every record written since T-409. One without it keeps the wall
+    clock it was written with: this file dated its items with the clock of the machine, Madrid's in the container,
+    until that day, and those records read the hour their user saw.
+
+    Args:
+        raw: The ``saved_at`` of a record, as the file holds it.
+
+    Returns:
+        The moment for the page, or the text itself when it is empty or names no moment.
+    """
+    text = str(raw or "").strip()
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+    except ValueError:
+        moment = None
+    if moment is None:
+        return text
+    return (moment.astimezone(_MADRID) if moment.tzinfo is not None else moment).strftime("%d %b %Y %H:%M")
 
 
 def lookup_candidate(h: str) -> dict[str, Any] | None:

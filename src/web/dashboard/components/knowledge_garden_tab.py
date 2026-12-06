@@ -401,7 +401,7 @@ def _render_saved_subtab() -> html.Div:
                 html.Td(html.A(s.get("title", ""), href=s.get("url"), target="_blank")),
                 html.Td(_display_source(s, "")),
                 html.Td(_saved_tab_badge(s.get("tab"))),
-                html.Td(s.get("saved_at", "")),
+                html.Td(saved_items.saved_when(s.get("saved_at"))),
             ]
         )
         for s in saved

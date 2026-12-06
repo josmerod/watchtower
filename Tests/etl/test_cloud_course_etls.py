@@ -9,6 +9,7 @@ import html
 import json
 import logging
 import urllib.error
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,9 @@ from src.config.settings import get_settings
 from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has used its retries
 from src.etl.courses import aws_skill_builder_etl as aws
 from src.etl.courses import gcp_skills_boost_etl as gcp
+from src.models.course import AwsSkillBuilderModel
 from Tests.etl import etl_log_types_support as s
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 OLD_DETECTED = "2026-11-20T10:00:00+00:00"
 
@@ -375,3 +378,143 @@ def test_gcp_says_of_a_page_that_could_not_be_read_the_class_of_the_error_and_it
     assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [(said.split(" ")[0], said)]
     _says_neither_address_nor_key([s.Said("ERROR", json.dumps(summary), False)])
     assert etl.courses_file.read_text(encoding="utf-8") == kept
+
+
+# --- The stamps of a course name their zone (T-409) ----------------------------------------------------------------------
+#
+# A stamp Watchtower writes into data/ ends with ``+00:00``, and ``first_detected_at`` of a course already known is read from
+# the previous file whatever way it says the instant: with ``+00:00``, with ``Z`` or without a zone, which is UTC. The AWS ETL
+# keeps the courses the run did not read again: they go through the model once more, so that their stamps name their zone too.
+# The GCP ETL builds every record again on each run.
+
+PLAIN = "2026-11-20T10:00:00.123456"  # as a run wrote a stamp before the zone
+ZONED = "2026-11-20T10:00:00.123456+00:00"
+ZULU = "2026-11-20T10:00:00.123456Z"
+DETECTED = datetime(2026, 11, 20, 10, 0, 0, 123456, tzinfo=UTC)
+FROZEN = datetime(2026, 12, 6, 17, 5, tzinfo=UTC)  # 18:05 in Madrid in December: what the clocks of the two ETLs answer
+STAMPS = ("created_at", "scraped_at", "first_detected_at")
+CLOCKS = [madrid_clock, utc_clock]
+NOW = "2026-12-06T17:05:00+00:00"  # the clock of an ETL, frozen: the same text under both clocks
+
+
+def _every_stamp_names_its_zone(rows):
+    return all(row[stamp].endswith("+00:00") for row in rows for stamp in STAMPS)
+
+
+# AWS Skill Builder on Class Central
+
+
+def _aws_row(slug, *stamps):
+    """A course as the ETL writes it, with ``created_at``, ``scraped_at`` and ``first_detected_at`` set to ``stamps``."""
+    row = AwsSkillBuilderModel(title=f"Course {slug}", url=f"{aws.BASE_URL}/course/{slug}", language="en", rating=4.5, rating_count=7).model_dump(mode="json")
+    row.update(zip(STAMPS, stamps))
+    return row
+
+
+def _aws_previous_file(tmp_path, *rows):
+    courses_file = tmp_path / "data" / "courses" / "aws_skill_builder.json"
+    courses_file.parent.mkdir(parents=True)
+    courses_file.write_text(json.dumps(list(rows)), encoding="utf-8")
+    return courses_file
+
+
+AWS_PAGES = {("spanish", "created-up", 1): SPANISH_PAGE, ("spanish", "created-up", 2): "<html><body></body></html>"}  # the second page lists nothing: the run keeps what it read
+COURSE_1, COURSE_2, COURSE_OLD, COURSE_ZULU, COURSE_UNREAD = (f"{aws.BASE_URL}/course/{slug}" for slug in ("course-1", "course-2", "course-old", "course-zulu", "course-unread"))
+KEPT = (COURSE_OLD, COURSE_ZULU, COURSE_UNREAD)
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["under Madrid's clock", "under UTC's clock"])
+def test_aws_writes_every_stamp_of_its_file_with_the_zone_and_keeps_the_detection_instants(tmp_path, monkeypatch, clock):
+    """The previous file says one instant three ways: three of its courses in one way each and one in the three at once. The run reads one course again.
+
+    Kept or read again, every stamp of the file written ends with ``+00:00``. A course kept keeps its instants and its other
+    fields as they were; a course read again keeps the instant it was detected and is written again by the model.
+    """
+    previous = [_aws_row("course-1", ZONED, ZONED, ZONED), _aws_row("course-old", PLAIN, PLAIN, PLAIN), _aws_row("course-zulu", ZULU, ZULU, ZULU), _aws_row("course-unread", PLAIN, ZONED, ZULU)]
+    courses_file = _aws_previous_file(tmp_path, *previous)
+    before = {row["url"]: row for row in previous}
+    monkeypatch.setattr(aws, "datetime", clock(FROZEN))
+    etl, _ = _aws_etl(monkeypatch, AWS_PAGES)
+    etl.max_retries = 0
+
+    etl.run()
+
+    saved = {row["url"]: row for row in json.loads(courses_file.read_text(encoding="utf-8"))}
+    assert list(saved) == [COURSE_1, COURSE_OLD, COURSE_ZULU, COURSE_UNREAD, COURSE_2]
+    assert saved[COURSE_1]["first_detected_at"] == ZONED  # read again: detected when the previous file says
+    assert saved[COURSE_2]["first_detected_at"] == NOW  # new
+    assert _every_stamp_names_its_zone(saved.values()), "every stamp of the file written names its zone"
+    for url in KEPT:  # kept: the same instants, written with their zone; nothing else moves
+        assert [saved[url][stamp] for stamp in STAMPS] == [ZONED, ZONED, ZONED]
+        assert {key: value for key, value in saved[url].items() if key not in STAMPS} == {key: value for key, value in before[url].items() if key not in STAMPS}
+    assert datetime.fromisoformat(saved[COURSE_OLD]["created_at"]) == DETECTED
+    assert datetime.fromisoformat(saved[COURSE_2]["first_detected_at"]) == FROZEN
+
+
+@pytest.mark.parametrize("kept", [ZONED, ZULU, PLAIN], ids=["with +00:00", "with Z", "without a zone"])
+def test_aws_reads_the_detection_instant_the_same_way_whatever_the_file_wrote_it(tmp_path, monkeypatch, kept):
+    """The file of the run before says the instant one way; the file written says it with its zone, and names the same instant."""
+    _aws_previous_file(tmp_path, _aws_row("course-1", kept, kept, kept), _aws_row("course-old", kept, kept, kept))
+    monkeypatch.setattr(aws, "datetime", madrid_clock(FROZEN))
+    etl, _ = _aws_etl(monkeypatch, AWS_PAGES)
+
+    records = {record["url"]: record for record in etl.transform(aws.parse_listing(SPANISH_PAGE, "es"))}
+
+    assert records[COURSE_1]["first_detected_at"] == ZONED  # read again
+    assert records[COURSE_OLD]["first_detected_at"] == ZONED  # kept
+    assert records[COURSE_2]["first_detected_at"] == NOW
+
+
+def test_aws_keeps_as_it_came_a_course_of_the_previous_file_that_the_model_no_longer_takes(tmp_path, monkeypatch, caplog):
+    """A stamp is no reason to lose a course nor to fail a run: the row is written as the file had it, and the run says how many."""
+    titleless = {"url": f"{aws.BASE_URL}/course/course-titleless", "language": "en", "first_detected_at": PLAIN}
+    _aws_previous_file(tmp_path, _aws_row("course-old", PLAIN, PLAIN, PLAIN), titleless)
+    monkeypatch.setattr(aws, "datetime", utc_clock(FROZEN))
+    etl, _ = _aws_etl(monkeypatch, AWS_PAGES)
+    etl.max_retries = 0
+
+    with caplog.at_level(logging.WARNING, logger=aws.logger.name):
+        etl.run()
+
+    saved = {row["url"]: row for row in json.loads(etl.courses_file.read_text(encoding="utf-8"))}
+    assert saved[titleless["url"]] == titleless
+    assert saved[COURSE_OLD]["first_detected_at"] == ZONED
+    assert saved[COURSE_2]["first_detected_at"] == NOW
+    assert s.loud(caplog, aws.logger.name) == [
+        s.Said("WARNING", "Page 2 of the spanish listing listed no course: keeping the 2 courses read so far.", False),  # the run, as before
+        s.Said("WARNING", "Courses of the previous file kept as they came, not written again through the model: 1", False),
+    ]
+
+
+# GCP Skills Boost
+
+
+@pytest.mark.parametrize("clock", CLOCKS, ids=["under Madrid's clock", "under UTC's clock"])
+def test_gcp_writes_every_stamp_of_its_file_with_the_zone_and_keeps_the_detection_instants(tmp_path, monkeypatch, clock):
+    """The previous file says one instant three ways. The run builds every record again: a known course keeps the instant it was
+    detected, a new one takes the clock of the run, and a course the catalog no longer lists is not kept."""
+    previous = [
+        {"url": "https://partner.skills.google/focuses/1", "title": "Create a VPC using Cloud Shell", "first_detected_at": ZONED},
+        {"url": "https://partner.skills.google/focuses/2?catalog_rank=%7B%22rank%22%3A2%7D&parent=catalog", "title": "Translated lab", "first_detected_at": PLAIN},
+        {"url": "https://partner.skills.google/focuses/3", "title": "A course the catalog no longer lists", "first_detected_at": ZULU},
+    ]
+    courses_file = tmp_path / "data" / "courses" / "gcp_skills_boost.json"
+    courses_file.parent.mkdir(parents=True)
+    courses_file.write_text(json.dumps(previous), encoding="utf-8")
+    items = [_gcp_item(1, "Create a VPC using Cloud Shell"), _gcp_item(2, "Translated lab"), _gcp_item(4, "A new lab")]
+    spanish = [_gcp_item(1, "Create a VPC using Cloud Shell"), _gcp_item(2, "Laboratorio traducido"), _gcp_item(4, "Un laboratorio nuevo")]
+    fetch, _ = _gcp_pages([items], [spanish])
+    monkeypatch.setattr(gcp, "datetime", clock(FROZEN))
+    monkeypatch.setattr(gcp.time, "sleep", lambda seconds: None)
+    etl = gcp.GcpSkillsBoostETL(name="gcp_test")
+    monkeypatch.setattr(etl, "_fetch_page", fetch)
+    etl.max_retries = 0
+
+    etl.run()
+
+    saved = {row["url"]: row for row in json.loads(courses_file.read_text(encoding="utf-8"))}
+    assert list(saved) == ["https://partner.skills.google/focuses/1", "https://partner.skills.google/focuses/2", "https://partner.skills.google/focuses/4"]
+    assert [saved[url]["first_detected_at"] for url in saved] == [ZONED, ZONED, NOW]
+    assert _every_stamp_names_its_zone(saved.values()), "every stamp of the file written names its zone"
+    assert datetime.fromisoformat(saved["https://partner.skills.google/focuses/2"]["first_detected_at"]) == DETECTED
+    assert datetime.fromisoformat(saved["https://partner.skills.google/focuses/4"]["first_detected_at"]) == FROZEN

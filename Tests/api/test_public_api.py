@@ -17,6 +17,7 @@ import src.api.public as public_api
 from src.api.main import app
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory
 from src.utils import datetime_utils
+from src.utils.datetime_utils import read_stamp
 from Tests.etl.clocks import madrid_clock, utc_clock
 
 client = TestClient(app)
@@ -191,6 +192,36 @@ def test_radar_reads_a_date_without_a_zone_as_utc_whatever_the_zone_of_the_machi
 
     assert response.status_code == 200
     assert [item["title"] for item in response.json()["items"]] == ["Without a zone", "In UTC", "A month", "Undated"]
+
+
+WAYS = ["all with a zone", "all without", "MIXED"]
+SUFFIXES = {"all with a zone": ["+00:00"] * 3, "all without": [""] * 3, "MIXED": ["+00:00", "Z", ""]}  # MIXED: each item its own way
+
+
+@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["Madrid's clock", "UTC's clock"])
+def test_radar_orders_the_feed_by_the_instants_whichever_way_each_date_is_said(data_dir: Path, monkeypatch: pytest.MonkeyPatch, way: str, clock) -> None:
+    """T-409: a feed mixes the dates written with their zone and the ones written without; the order is the order of the instants."""
+    posts = [{"title": title, "link": f"https://example.invalid/{hour}", "published": f"2026-12-05T{hour}:20:00{suffix}"} for (title, hour), suffix in zip((("Newest", 13), ("Middle", 12), ("Oldest", 11)), SUFFIXES[way])]
+    _write(data_dir, "news/google_ai_blog_latest.json", posts)
+    for module in (public_api, datetime_utils):
+        monkeypatch.setattr(module, "datetime", clock(datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)))
+
+    response = client.get("/api/v1/radar")
+
+    assert response.status_code == 200
+    assert [item["title"] for item in response.json()["items"]] == ["Newest", "Middle", "Oldest"]
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_markets_say_when_the_quotes_were_read_by_the_newest_instant(data_dir: Path, way: str) -> None:
+    """T-409: ``generated_at`` is the newest ``fetched_at`` as its coin says it: one instant whichever way each coin writes it."""
+    coins = [{"id": f"coin{index}", "fetched_at": f"2026-08-27T{hour}:36:42.567088{suffix}"} for index, (hour, suffix) in enumerate(zip((15, 17, 16), SUFFIXES[way]))]
+    _write(data_dir, "markets/coingecko_latest.json", coins)
+
+    generated_at = client.get("/api/v1/markets").json()["generated_at"]
+
+    assert read_stamp(generated_at) == datetime(2026, 8, 27, 17, 36, 42, 567088)
 
 
 # ---------------------------------------------------------------------------

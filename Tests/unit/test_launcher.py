@@ -9,6 +9,7 @@ the checkout's ``data/`` or ``logs/``.
 
 import asyncio
 import inspect
+import json
 import logging
 import os
 import socket
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,8 +25,10 @@ import psutil
 import pytest
 
 from Tests.conftest import run_coroutine
+from Tests.etl.clocks import madrid_clock, utc_clock
 from src.launcher import health_monitor
 from src.launcher import main as launcher
+from src.utils.datetime_utils import utc_now
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ORCHESTRATOR = REPO_ROOT / "run_all_etl_orchestrator.py"
@@ -654,3 +658,33 @@ def test_the_network_is_probed_only_when_asked(fake_root: Path, monkeypatch: pyt
     assert launcher.WatchtowerLauncher(launcher.ExecutionMode.DEVELOPMENT).config["network_check"] is False
     monkeypatch.setenv("WATCHTOWER_NETWORK_CHECK", "true")
     assert launcher.WatchtowerLauncher(launcher.ExecutionMode.DEVELOPMENT).config["network_check"] is True
+
+
+# --- The stamp of a health check (T-409) ---
+# ``HealthMetrics.timestamp`` is the clock of UTC in memory, and the file the launcher writes (``logs/health_metrics.jsonl``)
+# and its summary say the zone, whatever the clock of the machine is. Until T-409 the check was dated by the clock of the
+# machine, without a zone.
+
+
+def test_the_stamp_of_a_health_check_names_utc_and_its_zone():
+    text = health_monitor.HealthMetrics().to_dict()["timestamp"]
+
+    assert text.endswith("+00:00")
+    assert abs((datetime.fromisoformat(text) - utc_now().replace(tzinfo=UTC)).total_seconds()) < 60  # read back with the real reader
+
+
+@pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["Madrid's clock", "UTC's clock"])
+def test_the_file_of_the_launcher_says_the_instant_whatever_the_clock(fake_root: Path, monkeypatch: pytest.MonkeyPatch, clock):
+    evening = datetime(2026, 12, 6, 18, 0)
+    monkeypatch.setattr(health_monitor, "datetime", clock(evening.replace(tzinfo=UTC)))
+    monkeypatch.setattr(health_monitor, "utc_now", lambda: evening, raising=False)
+    monitor = health_monitor.HealthMonitor({"dashboard_port": 7780})
+
+    record = health_monitor.HealthMetrics()  # dated when the check is made
+    run_coroutine(monitor.save_metrics(record))
+    monitor.metrics_history.append(record)
+
+    written = json.loads((fake_root / "logs" / "health_metrics.jsonl").read_text(encoding="utf-8"))["timestamp"]
+    assert written == "2026-12-06T18:00:00+00:00"
+    assert datetime.fromisoformat(written) == evening.replace(tzinfo=UTC)  # the frozen instant
+    assert monitor.get_health_summary()["timestamp"] == "2026-12-06T18:00:00+00:00"

@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import Field
 
-from src.models.base import TimestampedModel
+from src.models.base import Stamp, TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
@@ -53,7 +53,7 @@ class HashnodePostModel(TimestampedModel):
     # Publication metadata
     published_at: datetime | None = Field(default=None, description="Publication timestamp")
     updated_at: datetime | None = Field(default=None, description="Last update timestamp")
-    scraped_at: datetime = Field(default_factory=utc_now, description="When post was scraped")
+    scraped_at: Stamp = Field(default_factory=utc_now, description="When post was scraped")
 
     # Engagement metrics
     views_count: int = Field(default=0, ge=0, description="Number of views")

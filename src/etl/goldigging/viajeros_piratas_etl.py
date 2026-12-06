@@ -6,7 +6,7 @@ It handles pagination and extracts deal information including price, destination
 
 import asyncio
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin
 
@@ -17,7 +17,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
 from src.models.ecommerce import TravelDeal, TravelDealRawData
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
@@ -83,12 +83,16 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         return browser, page
 
     def _parse_relative_time(self, time_str: str) -> datetime:
-        """Parse relative time strings like 'hace 21 horas' into datetime."""
+        """Parse relative time strings like 'hace 21 horas' into a datetime.
+
+        Every answer is a date of ours, aware and in UTC (T-409): the page says how long ago a deal appeared or names a day, and never a
+        moment with its zone, so the date is counted from the clock of UTC and a day is its first instant in UTC.
+        """
+        now = datetime.now(UTC)
         if not time_str:
-            return utc_now()
+            return now
 
         time_str = time_str.lower().strip()
-        now = utc_now()
 
         # Handle specific patterns
         if "hace" in time_str:
@@ -116,7 +120,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         if date_match:
             day, month, year = date_match.groups()
             try:
-                return datetime(int(year), int(month), int(day))
+                return datetime(int(year), int(month), int(day), tzinfo=UTC)
             except ValueError:
                 pass
 
@@ -511,7 +515,11 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         # Prepare data for saving
         deals_data = []
         for deal in data:
-            deals_data.append(deal.model_dump())
+            deal_dict = deal.model_dump()
+            if "published_at" in deal_dict:
+                # A date of ours, aware: it is written the one way, with its zone (T-409), not as the text ``str`` gives it
+                deal_dict["published_at"] = utc_stamp(deal_dict["published_at"])
+            deals_data.append(deal_dict)
 
         # Save as JSON
         json_file = self.output_dir / "viajeros_piratas_deals.json"

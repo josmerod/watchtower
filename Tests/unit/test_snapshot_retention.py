@@ -4,11 +4,12 @@ All tests run against ``tmp_path`` fixtures only — the real ``data/``
 directory is historical and must never be touched by unit tests.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+import src.utils.snapshot_retention as snapshot_retention
 from src.utils.snapshot_retention import (
     apply_prune,
     main,
@@ -16,6 +17,7 @@ from src.utils.snapshot_retention import (
     plan_prune,
     run_retention,
 )
+from Tests.etl.clocks import MADRID, madrid_clock, utc_clock
 
 
 def _write(path: Path, content: str = "x") -> Path:
@@ -253,3 +255,25 @@ class TestCliMain:
         """Write four snapshots oldest-first; return the paths."""
         timestamps = ["20260101_000000", "20260102_000000", "20260103_000000", "20260104_000000"]
         return [_write(tmp_path / f"out_{ts}.json") for ts in timestamps]
+
+
+class TestPlannedAt:
+    """When the pass was planned: one clock, UTC's, whatever the clock of the machine and of the caller (T-409).
+
+    The stamps the module reads are the names of the files, which keep the clock they have; ``planned_at`` is the
+    one moment of its own, kept in the report.
+    """
+
+    def test_a_clock_given_with_its_zone_is_kept_as_the_instant_it_names(self, tmp_path):
+        report = run_retention(tmp_path, dry_run=True, now=datetime(2026, 12, 6, 19, 0, tzinfo=MADRID))
+
+        assert report.planned_at == datetime(2026, 12, 6, 18, 0)
+        assert report.planned_at.tzinfo is None
+
+    @pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["Madrid's clock", "UTC's clock"])
+    def test_without_a_clock_given_the_pass_is_dated_by_the_clock_of_utc(self, tmp_path, monkeypatch, clock):
+        _write(tmp_path / "out_20260101_000000.json")
+        monkeypatch.setattr(snapshot_retention, "datetime", clock(datetime(2026, 12, 6, 18, 0, tzinfo=UTC)))
+        monkeypatch.setattr(snapshot_retention, "utc_now", lambda: datetime(2026, 12, 6, 18, 0), raising=False)
+
+        assert run_retention(tmp_path, dry_run=True).planned_at == datetime(2026, 12, 6, 18, 0)

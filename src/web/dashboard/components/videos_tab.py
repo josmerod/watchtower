@@ -460,7 +460,11 @@ class VideoManager:
                     df = pd.DataFrame(processed_videos)
                     # Parse dates properly; rows without a parseable date are
                     # KEPT (sorted last) instead of silently dropped.
-                    df["published_date"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True)
+                    # ISO8601 reads every ISO stamp of a column, with its zone, with Z or without one
+                    # (UTC, as every file of ours says it): given no format, pandas 3 takes ONE from
+                    # the first value and answered NaT for every row of another shape, which sorted
+                    # last although it was the newest (T-409).
+                    df["published_date"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True, format="ISO8601")
                     df = df.sort_values("published_date", ascending=False, na_position="last")
 
                     self.video_data[channel_dir.name] = df

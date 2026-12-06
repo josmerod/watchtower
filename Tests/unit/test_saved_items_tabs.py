@@ -271,3 +271,23 @@ class TestKnowledgeGardenDelegation:
         subtab = _render_saved_subtab()
         assert "Cross tab" in str(subtab)
         assert "news" in str(subtab)  # origin badge distinguishes tabs
+        assert "28 Aug 2026 10:00" in str(subtab)  # the «Guardado» cell says the moment on the clock of Madrid, not the raw stamp
+
+
+class TestSavedWhen:
+    """The moment a saved item was saved, for the «Guardado» cell (T-409)."""
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("2026-08-28T19:48:07", "28 Aug 2026 19:48"),  # written with the clock of the machine until T-409: its wall clock stays
+            ("2026-08-28T17:48:07Z", "28 Aug 2026 19:48"),  # the same moment, said the way the file says it since T-409
+            ("2026-12-06T20:15:00+00:00", "06 Dec 2026 21:15"),  # winter: Madrid is an hour ahead of UTC
+            ("2026-12-06T21:15:00+01:00", "06 Dec 2026 21:15"),  # a stamp that names another zone is converted
+            ("", ""),
+            (None, ""),
+            ("not a stamp", "not a stamp"),
+        ],
+    )
+    def test_the_stamp_on_the_clock_of_madrid(self, raw, expected):
+        assert saved_items.saved_when(raw) == expected

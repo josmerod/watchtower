@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import Field
 
-from src.models.base import TimestampedModel
+from src.models.base import Stamp, TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
@@ -74,7 +74,7 @@ class OpenAlexWorkModel(TimestampedModel):
     language: str | None = Field(default=None, description="Work language (ISO 639-1)")
 
     # Scrape timestamp
-    scraped_at: datetime = Field(default_factory=utc_now, description="When data was scraped")
+    scraped_at: Stamp = Field(default_factory=utc_now, description="When data was scraped")
 
     # Source database
     source: str = Field(default="openalex", description="Source database")

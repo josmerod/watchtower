@@ -6,7 +6,6 @@ Fixtures only: the loader reads a file written under tmp_path, never data/; the 
 """
 
 import json
-import re
 import time
 from datetime import datetime
 
@@ -22,7 +21,8 @@ from src.web.dashboard.components import courses_tab
 
 PREFIX = "linkedin-learning"
 TAB_ID = "tab-linkedin-learning"
-# The ETL writes ``scraped_at`` as str(utc_now()): a space between date and time, microseconds, no zone.
+# A file the ETL wrote before T-409: ``scraped_at`` as str(utc_now()), a space between date and time, microseconds, no
+# zone. The loader reads it as it reads the stamps with their zone that the model writes now.
 NEWER = "2026-12-01 12:41:17.543910"
 MIDDAY = "2026-12-01 12:38:02.1"
 OLDER = "2026-12-01 12:36:33.663927"
@@ -170,7 +170,8 @@ def _through_the_etl(monkeypatch, tmp_path, *runs):
 def test_what_the_etl_writes_is_the_order_the_loader_shows(monkeypatch, tmp_path):
     """End to end over the file, in two runs: a course seen again carries its new stamp and moves up, and the loader keeps the order of the file.
 
-    The stamp is what the comment by the sort says: when the course was last seen, a space between date and time, no zone.
+    The stamp is when the course was last seen, written by the model with its zone (T-409): ``T`` between date and time,
+    the fraction of a second when it is not zero, and ``+00:00``. The loader reads a file of before, without the zone, alike.
     """
     seen = [("Course A", "https://example.test/a", "2026-12-01 08:00:00.000001"), ("Course B", "https://example.test/b", "2026-12-02 09:30:00")]
     again = [("Course A", "https://example.test/a", "2026-12-05 12:00:00"), ("Course C", "https://example.test/c", "2026-12-05 12:00:05.5")]
@@ -178,7 +179,7 @@ def test_what_the_etl_writes_is_the_order_the_loader_shows(monkeypatch, tmp_path
     written, shown = _through_the_etl(monkeypatch, tmp_path, seen, again)
 
     assert [course["title"] for course in written] == shown == ["Course C", "Course A", "Course B"]
-    assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?", course["scraped_at"]) for course in written), [course["scraped_at"] for course in written]
+    assert [course["scraped_at"] for course in written] == ["2026-12-05T12:00:05.500000+00:00", "2026-12-05T12:00:00+00:00", "2026-12-02T09:30:00+00:00"], [course["scraped_at"] for course in written]
 
 
 @pytest.mark.parametrize("stamp", [None, "", "not a stamp"])

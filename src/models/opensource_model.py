@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import Field
 
-from src.models.base import AIEnhancedModel, TimestampedModel
+from src.models.base import AIEnhancedModel, Stamp, TimestampedModel
 
 
 class OpenSourceProjectItem(TimestampedModel, AIEnhancedModel):
@@ -27,4 +27,4 @@ class OpenSourceProjectItem(TimestampedModel, AIEnhancedModel):
     # Whether the opening of the article is already in the record
     detail_fetched: bool = False
     # When GitHub was last asked about the repository
-    github_checked_at: datetime | None = None
+    github_checked_at: Stamp | None = None

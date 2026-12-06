@@ -2,13 +2,15 @@
 Tests validation, serialization, and model behavior.
 """
 
+import json
 import unittest
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
 from src.models.base import (
+    AIEnhancedModel,
     BaseModel,
     ErrorModel,
     PaginatedResponse,
@@ -16,6 +18,7 @@ from src.models.base import (
     StatusModel,
     TimestampedModel,
 )
+from src.models.kaggle import KaggleMetricsModel
 
 
 class TestBaseModels(unittest.TestCase):
@@ -287,6 +290,119 @@ class TestModelValidation(unittest.TestCase):
                 has_next=True,
                 has_previous=False,
             )
+
+
+class TestStamps(unittest.TestCase):
+    """A stamp of Watchtower's own names its zone in every dump, and reads the same whichever way a file says it (T-409).
+
+    ``created_at``, ``updated_at`` and the two ``timestamp`` fields are naive in memory, the clock of ``utc_now()``, and a
+    file carries them as ``2026-12-06T12:00:00+00:00``: in the JSON mode and in the Python mode alike, because the ETLs
+    write ``model_dump()`` through ``json.dump(default=str)`` as often as ``model_dump(mode="json")``.
+    """
+
+    NOON = datetime(2026, 12, 6, 12, 0)
+    WRITTEN = "2026-12-06T12:00:00+00:00"
+    WAYS = [
+        ("2026-12-06T12:00:00+00:00", NOON),
+        ("2026-12-06T12:00:00Z", NOON),
+        ("2026-12-06T13:00:00+01:00", NOON),
+        ("2026-12-06 12:00:00", NOON),  # without a zone, as ``str()`` wrote it: UTC
+        ("2026-12-06T12:00:00.123456+00:00", datetime(2026, 12, 6, 12, 0, 0, 123456)),
+    ]
+
+    class Item(TimestampedModel):
+        """A model with the two stamps of the base."""
+
+        name: str
+
+    class Rich(AIEnhancedModel):
+        """A model with the stamp of an enrichment."""
+
+        name: str
+
+    def dumps(self, model: BaseModel, field: str) -> tuple:
+        """The value of ``field`` as the four ways of writing a model leave it."""
+        return (
+            model.model_dump()[field],
+            model.model_dump(mode="json")[field],
+            json.loads(model.model_dump_json())[field],
+            json.loads(json.dumps(model.model_dump(), default=str))[field],
+        )
+
+    def test_every_dump_writes_the_zone(self):
+        """The same text four times: the moment, a ``T``, and the zone."""
+        item = self.Item(name="one", created_at=self.NOON)
+        status = StatusModel(status="ok", timestamp=self.NOON)
+        error = ErrorModel(error_code="X", error_message="x", error_type="X", timestamp=self.NOON)
+
+        for model, field in ((item, "created_at"), (status, "timestamp"), (error, "timestamp")):
+            with self.subTest(model=type(model).__name__):
+                self.assertEqual(self.dumps(model, field), (self.WRITTEN,) * 4)
+
+    def test_the_clock_of_now_is_written_with_its_zone(self):
+        """Naive in memory, as ``utc_now()`` gives it, and with its zone in a file."""
+        item = self.Item(name="one")
+
+        self.assertIsNone(item.created_at.tzinfo)
+        for written in self.dumps(item, "created_at"):
+            self.assertEqual(written, item.created_at.isoformat() + "+00:00")
+
+    def test_a_stamp_reads_the_same_whichever_way_the_file_names_its_zone(self):
+        """Naive, in UTC, to the microsecond; a moment that has a zone is read the same."""
+        for text, moment in self.WAYS:
+            with self.subTest(text=text):
+                read = self.Item(name="one", created_at=text).created_at
+                self.assertEqual(read, moment)
+                self.assertIsNone(read.tzinfo)
+
+        aware = self.Item(name="one", created_at=datetime(2026, 12, 6, 13, 0, tzinfo=timezone(timedelta(hours=1))))
+        self.assertEqual(aware.created_at, self.NOON)
+
+    def test_an_assigned_stamp_is_read(self):
+        """``validate_assignment``: a stamp assigned as text is read like one given to the constructor."""
+        item = self.Item(name="one")
+        item.created_at = "2026-12-06T13:00:00+01:00"
+
+        self.assertEqual(item.created_at, self.NOON)
+        self.assertEqual(self.dumps(item, "created_at"), (self.WRITTEN,) * 4)
+
+    def test_models_from_stamps_written_two_ways_sort_by_their_instant(self):
+        """Read as text, ``T`` sorts after a blank and the three would come out in another order."""
+        late = self.Item(name="late", created_at="2026-12-06 13:00:00")
+        noon = self.Item(name="noon", created_at="2026-12-06T12:00:00Z")
+        eve = self.Item(name="eve", created_at="2026-12-05T23:00:00+00:00")
+
+        self.assertEqual([item.created_at for item in (late, noon, eve)], [datetime(2026, 12, 6, 13, 0), self.NOON, datetime(2026, 12, 5, 23, 0)])
+        self.assertEqual([item.name for item in sorted([late, noon, eve], key=lambda item: item.created_at)], ["eve", "noon", "late"])
+
+    def test_a_new_instance_built_from_a_dump_keeps_the_instant(self):
+        """``update_from_dict`` builds its instance from ``model_dump()``: the stamp travels as text and comes back."""
+        original = self.Item(name="one", created_at=datetime(2026, 12, 6, 12, 0, 0, 123456))
+
+        rebuilt = original.update_from_dict({"name": "two"})
+
+        self.assertEqual(rebuilt.created_at, original.created_at)
+        self.assertEqual(rebuilt.name, "two")
+        self.assertEqual(original.name, "one")
+
+    def test_none_stays_none_and_a_given_moment_is_written_with_its_zone(self):
+        rich = self.Rich(name="one")
+        self.assertIsNone(rich.ai_enriched_at)
+        self.assertEqual(self.dumps(rich, "ai_enriched_at"), (None,) * 4)
+
+        rich.ai_enriched_at = self.NOON
+
+        self.assertEqual(self.dumps(rich, "ai_enriched_at"), (self.WRITTEN,) * 4)
+
+    def test_a_stamp_that_names_no_moment_is_refused(self):
+        with self.assertRaises(ValidationError):
+            self.Item(name="one", created_at="yesterday")
+
+    def test_a_model_of_the_project_writes_the_zone(self):
+        """``Stamp`` reaches every model that builds on the base, without a line of its own."""
+        metrics = KaggleMetricsModel(created_at=self.NOON)
+
+        self.assertEqual(self.dumps(metrics, "created_at"), (self.WRITTEN,) * 4)
 
 
 if __name__ == "__main__":

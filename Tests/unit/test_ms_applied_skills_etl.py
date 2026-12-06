@@ -16,6 +16,7 @@ from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has 
 from src.etl.courses import ms_applied_skills_etl as ms
 from src.etl.courses.ms_applied_skills_etl import MsAppliedSkillsETL
 from Tests.etl import etl_log_types_support as s
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 
 @pytest.fixture(autouse=True)
@@ -266,3 +267,49 @@ def test_through_a_run_the_record_says_the_class_and_the_status_and_the_previous
     assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("HTTPError", "HTTPError 503")]
     assert "example.invalid" not in json.dumps(summary) and "NOT-A-REAL-KEY" not in json.dumps(summary)
     assert etl.output_file.read_text(encoding="utf-8") == '[{"title": "Kept"}]'
+
+
+# --- The stamps of a credential name their zone (T-409) ------------------------------------------------------------------
+#
+# ``first_detected_at`` of a credential already known is read from the file of the run before whatever way it says the
+# instant (``…+00:00``, ``…Z`` or without a zone: all three are UTC): the field of the model reads every form. Every record
+# is built again on each run, and every stamp the file carries ends with ``+00:00``.
+
+PLAIN = "2026-11-20T10:00:00.123456"  # as a run wrote a stamp before the zone
+ZONED = "2026-11-20T10:00:00.123456+00:00"
+ZULU = "2026-11-20T10:00:00.123456Z"
+DETECTED = datetime.datetime(2026, 11, 20, 10, 0, 0, 123456, tzinfo=datetime.UTC)
+FROZEN = datetime.datetime(2026, 12, 6, 17, 5, tzinfo=datetime.UTC)  # 18:05 in Madrid in December: what the clock of the ETL answers
+STAMPS = ("created_at", "scraped_at", "first_detected_at")
+CREDENTIAL = "https://example.invalid/credentials/"  # a made-up address: no site is asked
+KNOWN = [f"{CREDENTIAL}zoned", f"{CREDENTIAL}plain", f"{CREDENTIAL}zulu"]
+NEW = f"{CREDENTIAL}new"
+
+
+class _ClockModule:
+    """What the module sees as the ``datetime`` module: its class is the clock given; ``date`` and ``UTC`` are the real ones."""
+
+    def __init__(self, clock) -> None:
+        self.datetime = clock(FROZEN)
+        self.date = datetime.date
+        self.UTC = datetime.UTC
+
+
+@pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["under Madrid's clock", "under UTC's clock"])
+def test_the_file_names_the_zone_of_every_stamp_and_keeps_the_detection_instants(tmp_path, monkeypatch, clock) -> None:
+    """The file of the run before says one instant three ways. A credential known keeps the instant it was detected; a new one takes the clock of the run."""
+    output_file = tmp_path / "data" / "courses" / "ms_applied_skills.json"
+    output_file.parent.mkdir(parents=True)
+    output_file.write_text(json.dumps([{"title": title, "url": url, "first_detected_at": stamp} for title, url, stamp in zip(("Zoned", "Plain", "Zulu"), KNOWN, (ZONED, PLAIN, ZULU))]), encoding="utf-8")
+    monkeypatch.setattr(ms.requests, "get", _get_answering(_Response({"appliedSkills": [{"title": title, "url": url} for title, url in zip(("Zoned", "Plain", "Zulu", "New"), (*KNOWN, NEW))], "certifications": []})))
+    monkeypatch.setattr(ms, "datetime", _ClockModule(clock))
+    etl = MsAppliedSkillsETL()  # built after the file of the run before: it reads it as it is built
+    etl.max_retries = 0
+
+    etl.run()
+
+    saved = {row["url"]: row for row in json.loads(output_file.read_text(encoding="utf-8"))}
+    assert [saved[url]["first_detected_at"] for url in (*KNOWN, NEW)] == [ZONED, ZONED, ZONED, "2026-12-06T17:05:00+00:00"]  # the same texts under both clocks
+    assert all(row[stamp].endswith("+00:00") for row in saved.values() for stamp in STAMPS), "every stamp of the file written names its zone"
+    assert datetime.datetime.fromisoformat(saved[KNOWN[1]]["first_detected_at"]) == DETECTED
+    assert datetime.datetime.fromisoformat(saved[NEW]["first_detected_at"]) == FROZEN

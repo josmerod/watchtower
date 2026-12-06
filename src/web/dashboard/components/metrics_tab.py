@@ -72,7 +72,8 @@ def _fmt_pct(value: float, digits: int = 1) -> str:
 def _format_datetime(value) -> str:
     """A moment as the dashboard writes it: «25 nov 2026 06:10 UTC».
 
-    Takes a datetime or an ISO stamp as a file holds it (naive means UTC, as the ETLs write it).
+    Takes a datetime or an ISO stamp as a file holds it: a stamp without its zone
+    is UTC (T-409), one that carries another offset is converted.
     A text that is no date is shown as it comes; nothing reads «—».
     """
     moment = None
@@ -373,10 +374,8 @@ class MetricsManager:
     def _parse_datetime(self, date_str):
         """Parse an ISO datetime string into a timezone-aware UTC datetime.
 
-        Deliberately NOT ``utils.parse_date_universal``: run summaries are
-        written by ``BaseETL`` via naive ``utc_now().isoformat()``, so naive
-        strings mean UTC here — the shared parser would reinterpret them as
-        server-local and shift every run time by the host offset.
+        A stamp without its zone is UTC: ``BaseETL`` wrote its run summaries so
+        until T-409, and writes them with their zone since.
         """
         if not date_str or not isinstance(date_str, str):
             return None

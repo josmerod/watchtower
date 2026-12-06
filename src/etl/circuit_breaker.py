@@ -4,13 +4,14 @@ Prevents cascading failures by temporarily disabling ETLs that fail repeatedly.
 """
 
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import cast
 
 from pydantic import BaseModel
 
 from src.config.settings import get_settings
+from src.models.base import Stamp
 from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
@@ -18,13 +19,17 @@ logger = get_logger(__name__)
 
 
 class CircuitBreakerState(BaseModel):
-    """Persistent state for the circuit breaker."""
+    """Persistent state for the circuit breaker.
+
+    The two times are stamps of ours (T-409): the naive UTC clock of ``utc_now()`` in memory, and the zone named in the
+    file. A state read back from its file comes in without its zone, however the file says it.
+    """
 
     etl_name: str
     failure_count: int = 0
-    last_failure_time: datetime | None = None
+    last_failure_time: Stamp | None = None
     is_open: bool = False
-    recovery_time: datetime | None = None
+    recovery_time: Stamp | None = None
     total_trips: int = 0
 
 

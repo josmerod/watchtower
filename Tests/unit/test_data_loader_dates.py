@@ -2,12 +2,19 @@
 
 ``get_sortable_date`` tries a fixed list of fields in order; a source names the one that dates its records
 through ``date_field`` in its registry. Pure helpers only: no files, no network.
+
+T-409 adds the file of both kinds of stamp: from now on a file mixes the rows a run kept from the one before,
+written without their zone, with the ones it rebuilt through a model, written with it. The addresses of the
+fixtures are https://example.invalid/… and nothing is requested.
 """
 
+import json
 from datetime import UTC, datetime
 
+import pytest
+
 from src.api import routers
-from src.services.data_loader import EXPANDED_SOURCES_CONFIG, SORTABLE_DATE_FIELDS, format_article_date, get_sortable_date
+from src.services.data_loader import EXPANDED_SOURCES_CONFIG, SORTABLE_DATE_FIELDS, format_article_date, get_sortable_date, load_data_from_file
 
 NO_DATE = datetime.min.replace(tzinfo=UTC)
 
@@ -76,3 +83,44 @@ def test_a_month_or_a_year_alone_is_shown_as_it_came():
     assert format_article_date({"title": "An instant", "published": "2026-11-30T10:00:00Z"}) == "2026-11-30 10:00 UTC"
     assert format_article_date({"title": "No month", "published": "2026-13"}) == "Sin fecha"
     assert format_article_date({"title": "x"}, "pushed_at") == "Sin fecha"
+
+
+# --- A file of both kinds of stamp (T-409) --------------------------------------------------------------------------
+# ``updated_at`` is the seventh field the reader tries: these records are dated by it alone. The same five instants,
+# each file saying them its way: all with a zone, all without, and MIXED, with ``Z`` and a fraction among them.
+STAMP_FILES = {
+    "all with a zone": ["2026-11-26T23:30:00+00:00", "2026-11-28T12:20:00Z", "2026-11-27T00:30:00.500000+00:00", "2026-11-25T09:00:00+00:00", None],
+    "all without": ["2026-11-26T23:30:00", "2026-11-28T12:20:00", "2026-11-27T00:30:00.500000", "2026-11-25T09:00:00", None],
+    "MIXED": ["2026-11-26T23:30:00", "2026-11-28T12:20:00Z", "2026-11-27T00:30:00.500000+00:00", "2026-11-25T09:00:00", None],
+}
+NEWEST_FIRST = ["Item 1", "Item 2", "Item 0", "Item 3", "Item 4"]
+SHOWN = ["2026-11-28 12:20 UTC", "2026-11-27 00:30 UTC", "2026-11-26 23:30 UTC", "2026-11-25 09:00 UTC", "Sin fecha"]
+
+
+@pytest.mark.parametrize("stamps", STAMP_FILES.values(), ids=list(STAMP_FILES))
+def test_a_file_dates_its_records_by_updated_at_whichever_way_they_say_it(tmp_path, stamps) -> None:
+    """Loaded, sorted as the tabs sort, and shown: one instant answers the same for the three ways of saying it."""
+    rows = [{"title": f"Item {index}", "url": f"https://example.invalid/{index}", "updated_at": stamp} for index, stamp in enumerate(stamps)]
+    path = tmp_path / "records.json"
+    path.write_text(json.dumps(rows), encoding="utf-8")
+
+    records = load_data_from_file(str(path))
+    records.sort(key=get_sortable_date, reverse=True)
+
+    assert [record["title"] for record in records] == NEWEST_FIRST
+    assert [format_article_date(record) for record in records] == SHOWN
+
+
+def test_updated_at_is_the_seventh_field_the_reader_tries() -> None:
+    assert SORTABLE_DATE_FIELDS[6] == "updated_at"
+
+
+def test_a_record_holding_the_moment_itself_is_dated_the_same_whichever_clock_it_keeps() -> None:
+    """A model's field hands a ``datetime``: aware next to naive, each is read as the instant it names."""
+    aware = {"title": "aware", "updated_at": datetime(2026, 11, 28, 12, 20, tzinfo=UTC)}
+    naive = {"title": "naive", "updated_at": datetime(2026, 11, 27, 12, 20)}
+    both = [naive, aware]
+
+    assert sorted(both, key=get_sortable_date, reverse=True) == [aware, naive]
+    assert get_sortable_date(aware) == get_sortable_date({"updated_at": "2026-11-28T12:20:00Z"}) == get_sortable_date({"updated_at": "2026-11-28 12:20:00"})
+    assert get_sortable_date(naive) == get_sortable_date({"updated_at": "2026-11-27T12:20:00+00:00"})

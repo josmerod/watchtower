@@ -4,12 +4,28 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel as PydanticBaseModel
-from pydantic import Field, field_validator
+from pydantic import BeforeValidator, Field, PlainSerializer, field_validator
 
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import naive_utc, read_stamp, utc_now, utc_stamp
+
+
+def _stamp_in(value: object) -> object:
+    """A stamp as it comes: text or a moment leaves here without its zone, in UTC; anything else goes on to pydantic."""
+    if isinstance(value, str) and value.strip():
+        return read_stamp(value)
+    if isinstance(value, datetime):
+        return naive_utc(value)
+    return value
+
+
+# A stamp of Watchtower's own (``scraped_at``, ``created_at``, ``first_seen``...): in memory it is the naive UTC clock
+# of the models, and a dump writes it naming its zone, in the JSON mode and in the Python mode alike, because the ETLs
+# write ``model_dump()`` through ``json.dump(default=str)`` as often as ``model_dump(mode="json")`` (T-409). A stamp
+# read from a file comes in without its zone whichever way the file says it.
+Stamp = Annotated[datetime, BeforeValidator(_stamp_in), PlainSerializer(utc_stamp, when_used="unless-none", return_type=str)]
 
 
 class BaseModel(PydanticBaseModel):
@@ -55,8 +71,8 @@ class TimestampedModel(BaseModel):
     """Base model with automatic timestamp fields."""
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), description="Unique identifier")
-    created_at: datetime = Field(default_factory=utc_now, description="Creation timestamp")
-    updated_at: datetime | None = Field(default=None, description="Last update timestamp")
+    created_at: Stamp = Field(default_factory=utc_now, description="Creation timestamp")
+    updated_at: Stamp | None = Field(default=None, description="Last update timestamp")
 
     # Deduplication fields
     duplicate_group_id: str | None = Field(default=None, description="ID of duplicate group if item is a duplicate")
@@ -83,7 +99,7 @@ class StatusModel(BaseModel):
     status: str = Field(description="Status value")
     message: str | None = Field(default=None, description="Status message")
     details: dict[str, Any] | None = Field(default=None, description="Additional status details")
-    timestamp: datetime = Field(default_factory=utc_now, description="Status timestamp")
+    timestamp: Stamp = Field(default_factory=utc_now, description="Status timestamp")
 
 
 class ErrorModel(BaseModel):
@@ -94,7 +110,7 @@ class ErrorModel(BaseModel):
     error_type: str = Field(description="Error type/class")
     traceback: str | None = Field(default=None, description="Error traceback")
     context: dict[str, Any] | None = Field(default=None, description="Additional error context")
-    timestamp: datetime = Field(default_factory=utc_now, description="Error timestamp")
+    timestamp: Stamp = Field(default_factory=utc_now, description="Error timestamp")
 
 
 class PaginationModel(BaseModel):
@@ -175,4 +191,4 @@ class AIEnhancedModel(BaseModel):
     ai_summary: str | None = Field(default=None, description="AI-generated summary")
     ai_tags: list[str] | None = Field(default=None, description="AI-generated tags")
     ai_insight: str | None = Field(default=None, description="AI-generated key insight or 'why it matters'")
-    ai_enriched_at: datetime | None = Field(default=None, description="Timestamp of enrichment")
+    ai_enriched_at: Stamp | None = Field(default=None, description="Timestamp of enrichment")

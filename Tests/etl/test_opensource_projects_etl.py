@@ -19,8 +19,10 @@ from src.etl.opensource.opensource_projects_etl import BASE_URL, FEED_URL, GITHU
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.opensource_model import OpenSourceProjectItem
+from src.utils.datetime_utils import read_stamp
 from src.watchers.data_freshness_watcher import newest_item_epoch
 from Tests.etl import etl_log_types_support as s
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TRILIUM = "https://github.com/triliumnext/trilium"
@@ -861,7 +863,8 @@ class TestTransformAndLoad:
         assert [r["url"] for r in records if isinstance(r, dict) and "url" in r] == ["https://github.com/new/one", "https://GitHub.com/old/one/", "https://github.com/old/two"]
         assert records[0]["description"] == "Read from the feed."
         assert records[1]["description"] == "Completed later."
-        assert records[2]["created_at"] == "2026-01-10 08:00:00"  # the other stored record, untouched
+        assert records[2]["created_at"] == "2026-01-10T08:00:00+00:00"  # the other stored record: untouched but for its stamp, written again with its zone (T-409)
+        assert read_stamp(records[2]["created_at"]) == datetime(2026, 1, 10, 8, 0)  # the same instant the file held
         assert len(records) == 5
         assert all(junk in records[3:] for junk in ({"not": "a record"}, ["a", "list"]))  # what is not a record stays at the end
         assert sorted(path.name for path in etl.output_dir.iterdir()) == ["latest.json"]  # one file: no copy per run
@@ -951,7 +954,7 @@ class TestTransformAndLoad:
 
         records = {record["url"]: record for record in latest(etl)}
         assert (records["https://github.com/old/lib"]["title"], records["https://github.com/old/lib"]["description"]) == ("Lib & tool", "Fast ’n light")
-        assert records["https://github.com/old/lib"]["id"] == legacy["id"] and records["https://github.com/old/lib"]["created_at"] == legacy["created_at"]
+        assert records["https://github.com/old/lib"]["id"] == legacy["id"] and read_stamp(records["https://github.com/old/lib"]["created_at"]) == read_stamp(legacy["created_at"])  # the same instant: the file names its zone now (T-409)
         assert records["https://github.com/old/plain"]["title"] == "Plain & simple"
         assert "kept an HTML entity: 1 (decoded)" in caplog.text
 
@@ -1009,3 +1012,61 @@ class TestRun:
 
         assert detail["message"] == said and detail["type"] == "ETLError"
         assert "did not answer" not in detail["stack_trace"] and FEED_URL not in detail["stack_trace"]  # the frames say the class of the request's error, never its message
+
+# --- the stamps of ours name their zone (T-409) ------------------------------------------------
+FROZEN = datetime(2026, 12, 6, 17, 5, tzinfo=timezone.utc)  # what the clocks read: 18:05 in Madrid in December
+NOW = "2026-12-06T17:05:00+00:00"  # the same instant, as the models write it
+CHECKED = datetime(2026, 11, 29, 17, 5)  # a week before, on the naive clock of the module
+KIND_IDS = ["with +00:00", "with Z", "without a zone"]
+
+
+def as_written(moment: datetime, kind: int) -> str:
+    """``moment`` (naive, UTC) as a file writes it: by the models since they name the zone (0), with a Z (1), as ``str`` wrote it before (2)."""
+    text = moment.isoformat(sep=" ") if kind == 2 else moment.isoformat()
+    return text + ("+00:00" if kind == 0 else "Z" if kind == 1 else "")
+
+
+class TestTheStampsOfOursNameTheirZone:
+    """The file held stamps of ours without a zone (``created_at``, ``updated_at``, ``github_checked_at``). Every record goes
+    through the model again and comes out with it, and the one subtraction of the module reads every kind of stamp."""
+
+    @pytest.mark.parametrize("kind", range(3), ids=KIND_IDS)
+    def test_github_is_asked_again_a_week_later_whatever_way_the_file_wrote_the_last_check(self, kind):
+        """``_github_due`` takes the last check off the clock: a stamp read with its zone next to the naive clock would raise."""
+        now = FROZEN.replace(tzinfo=None)
+        recent = {"published_at": "2026-12-05 02:00:00+00:00"}
+
+        assert m._github_due({**recent, "github_checked_at": as_written(CHECKED + timedelta(seconds=1), kind)}, now) is False  # a week less a second
+        assert m._github_due({**recent, "github_checked_at": as_written(CHECKED, kind)}, now) is True  # a week exactly
+
+    @pytest.mark.parametrize("kind", range(3), ids=KIND_IDS)
+    def test_a_stored_record_whose_stamps_name_no_zone_is_written_again_with_it(self, etl, kind):
+        """The merge path: every stored record goes through the model, so a stamp written without its zone comes out with it, at the same instant."""
+        written = as_written(CHECKED, kind)
+        stored(etl, stored_record("old", "one", "2026-11-20 02:00:00", created_at=written, updated_at=written, github_checked_at=written))
+
+        etl.load([])
+
+        (record,) = latest(etl)
+        assert (record["created_at"], record["updated_at"], record["github_checked_at"]) == (as_written(CHECKED, 0), as_written(CHECKED, 0), as_written(CHECKED, 0))
+        assert datetime.fromisoformat(record["github_checked_at"]) == CHECKED.replace(tzinfo=timezone.utc)
+        assert record["published_at"] == "2026-11-20 02:00:00"  # the site's date: as it came
+
+    @pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["under Madrid's clock", "under UTC's clock"])
+    def test_a_run_writes_every_stamp_of_ours_with_its_zone_whatever_the_clock_of_the_machine(self, etl, monkeypatch, clock):
+        """``updated_at`` and ``github_checked_at`` are the clock of the module, written through the model: the same text under both
+        clocks. ``created_at`` is the model's own, on the real clock: it names its zone."""
+        monkeypatch.setattr(m, "datetime", clock(FROZEN))
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = fixture("opensource_feed.xml")
+        web.pages[BASE_URL] = listing(repo("triliumnext", "trilium", "2026-11-28T02:50:02.108000"), repo("egoist", "mygo", "2026-11-28T02:49:39.427000"))
+
+        etl.run()
+
+        records = latest(etl)
+        assert [record["url"] for record in records] == [TRILIUM, MYGO]
+        for record in records:
+            assert record["created_at"].endswith("+00:00")
+            assert (record["updated_at"], record["github_checked_at"]) == (NOW, NOW)
+            assert datetime.fromisoformat(record["github_checked_at"]) == FROZEN

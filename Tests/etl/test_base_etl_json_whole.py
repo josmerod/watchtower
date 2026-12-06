@@ -278,7 +278,7 @@ def test_the_summaries_and_the_metrics_hold_the_bytes_the_dump_in_place_wrote(du
         # The file is the failed run's, its datetimes as str() writes them: without ``default`` that write fails and the file of the run before stays
         document = json.loads(content)
         assert document["error_count"] == 1, f"{path.name} is not the file of the failed run"
-        assert document["errors_detail"][0]["context"]["metrics"]["start_time"] == "2026-01-01 12:00:00", path.name
+        assert document["errors_detail"][0]["context"]["metrics"]["start_time"] == "2026-01-01T12:00:00+00:00", path.name  # a stamp of the metrics names its zone (T-409)
     assert files[DATED_SUMMARY].read_bytes() == files[LATEST_SUMMARY].read_bytes()  # the dated file and its latest twin
     assert files[DATED_METRICS].read_bytes() == files[LATEST_METRICS].read_bytes()
     latest = files[LATEST_SUMMARY].read_bytes()
