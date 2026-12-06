@@ -31,8 +31,8 @@ stages make the requests. Not a store, and not this guard's: a call on a logger 
 read once, by :func:`unchained`: an error raised with the text of the exception caught and without ``from`` keeps its message,
 and ``error_text`` follows an error to its cause by that ``from`` alone.
 
-:func:`walked` is every module under ``src/etl`` but two: ``news`` is read here for its records (its own guards read its log
-lines), and ``games_get_fanatical.py`` and ``expanded/newsapi_etl.py`` are another agent's or wait for the user.
+:func:`walked` is every module under ``src/etl`` but one: ``news`` is read here for its records (its own guards read its log
+lines), and ``games_get_fanatical.py`` is another agent's.
 """
 
 import ast
@@ -50,7 +50,7 @@ SAFE = {"error_text", "error_frames", "type", "isinstance", "issubclass", "getat
 HOLDS_NOTHING = SAFE | STORING  # what a call may be named for its result to be no text of the exception
 COLLECTORS = {"append", "extend", "add", "insert"}
 EXCEPTION = re.compile(r"exc|err|^e$", re.IGNORECASE)  # the parameter of a storing function: exc, error, e
-NOT_WALKED = {"games/games_get_fanatical.py", "expanded/newsapi_etl.py"}
+NOT_WALKED = {"games/games_get_fanatical.py"}
 # The base class: its stages make the requests, and the tree cannot see them through a stage it only calls.
 ALWAYS = {"base.py"}
 
@@ -79,7 +79,7 @@ class Finding(NamedTuple):
 
 
 def walked() -> list[Path]:
-    """Every module under ``src/etl`` but the two that are not this guard's."""
+    """Every module under ``src/etl`` but the one that is not this guard's."""
     return sorted(path for path in s.ETL.rglob("*.py") if "__pycache__" not in path.parts and s.relative(path) not in NOT_WALKED)
 
 

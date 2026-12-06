@@ -20,8 +20,8 @@ it comes from. Four kinds of log call fail, with their line:
 What is left as it is: a log call that quotes a local exception, in a handler whose ``try`` holds no request, or that catches
 local exceptions alone. It holds no address. ``local_quotes`` lists those, for the report.
 
-Not this guard's, each with its own or with none yet: ``news`` (T-397) and ``games_get_fanatical.py`` (another agent's);
-``expanded/newsapi_etl.py`` waits for a decision of the user. The base class is walked like any other module.
+Not this guard's, each with its own or with none yet: ``news`` (T-397) and ``games_get_fanatical.py`` (another agent's).
+The base class and ``expanded/newsapi_etl.py`` are walked like any other module, the second since its lines were fixed.
 """
 
 import pytest
@@ -66,14 +66,15 @@ def test_an_allowed_line_is_still_there_and_allowed_for_a_said_reason(key):
     assert len(ALLOWED[key]) > 20, f"{key}: say why it stays"
 
 
-def test_news_and_the_two_that_wait_are_not_walked():
-    """``news`` has T-397 and its own guards; the browser of ``games_get_fanatical.py`` is another agent's and ``newsapi_etl.py``
-    waits for the user. The base class is walked: its stages make the requests of most ETLs."""
+def test_news_and_the_fanatical_browser_are_not_walked():
+    """``news`` has T-397 and its own guards; the browser of ``games_get_fanatical.py`` is another agent's. The base class and
+    the NewsAPI ETL are walked: the stages of the first make the requests of most ETLs, and the second is out of the cycle,
+    so this guard and its own test are all that hold its lines."""
     names = [s.relative(path) for path in MODULES]
 
     assert not any(name.startswith("news/") for name in names)
     assert not s.NOT_WALKED & set(names)
-    assert "games/games_get_deals.py" in names and "base.py" in names
+    assert "games/games_get_deals.py" in names and "base.py" in names and "expanded/newsapi_etl.py" in names
 
 
 FETCHING = """

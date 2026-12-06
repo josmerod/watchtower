@@ -80,12 +80,12 @@ def test_an_allowed_store_is_still_there_and_allowed_for_a_said_reason(key):
     assert len(ALLOWED[key]) > 20, f"{key}: say why it stays"
 
 
-def test_news_and_the_base_class_are_walked_and_the_two_others_are_not():
+def test_news_and_the_base_class_are_walked_and_the_fanatical_browser_is_not():
     """``news`` has guards for its log lines alone, and the stages of the base class make the requests: both are walked here. The
-    browser of ``games_get_fanatical.py`` is another agent's, and ``newsapi_etl.py`` waits for a decision of the user."""
+    browser of ``games_get_fanatical.py`` is another agent's."""
     names = [s.relative(path) for path in MODULES]
 
-    assert "base.py" in names and "run_summary.py" in names
+    assert "base.py" in names and "run_summary.py" in names and "expanded/newsapi_etl.py" in names
     assert any(name.startswith("news/") for name in names)
     assert not g.NOT_WALKED & set(names)
 

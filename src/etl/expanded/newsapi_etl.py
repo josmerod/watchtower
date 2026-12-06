@@ -17,6 +17,7 @@ import requests
 
 from src.config.settings import get_settings
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.newsapi import NewsApiArticleModel, NewsApiMetricsModel
 from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
@@ -119,7 +120,8 @@ class NewsApiETL(BaseETL[dict[str, Any], NewsApiArticleModel]):
                 all_articles.extend(articles)
                 self.logger.info(f"Fetched {len(articles)} articles for query: {query}")
             except Exception as e:
-                self.logger.error(f"Failed to fetch articles for query '{query}': {e}")
+                # The type of the error: the message of a request error repeats the address that was asked for (T-410)
+                self.logger.error(f"Failed to fetch articles for query '{query}': {error_text(e)}")
                 self.metrics.add_error_detail(
                     error_message=f"Query failed: {query}",
                     error_type=type(e).__name__,
@@ -133,7 +135,8 @@ class NewsApiETL(BaseETL[dict[str, Any], NewsApiArticleModel]):
                 all_articles.extend(articles)
                 self.logger.info(f"Fetched {len(articles)} articles for category: {category}")
             except Exception as e:
-                self.logger.error(f"Failed to fetch category '{category}': {e}")
+                # The type of the error, as above (T-410)
+                self.logger.error(f"Failed to fetch category '{category}': {error_text(e)}")
                 self.metrics.add_error_detail(
                     error_message=f"Category failed: {category}",
                     error_type=type(e).__name__,
@@ -352,7 +355,8 @@ def main():
         logger.info(f"Duration: {metrics.duration_seconds:.2f}s")
 
     except Exception as e:
-        logger.error(f"ETL failed: {e}", exc_info=True)
+        # The type of the error, and no traceback: both would print the address of a request that failed (T-410)
+        logger.error(f"ETL failed: {error_text(e)}")
         raise
 
 
