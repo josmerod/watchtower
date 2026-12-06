@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,7 @@ import pytest
 from src.config.settings import get_settings
 from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
 from src.models.course import LinkedInLearningCourseModel
+from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
 
 MADRID_IN_WINTER = timezone(timedelta(hours=1))
@@ -347,8 +349,14 @@ class _FakePlaywright:
 
 
 def _scraper_with(monkeypatch, page: _FakePage) -> LinkedInLearningETL:
-    """An ETL of three pages whose browser is ``page``, and whose listing is at a made-up address that carries a key."""
+    """An ETL of three pages whose browser is ``page``, and whose listing is at a made-up address that carries a key.
+
+    ``extract()`` runs its coroutine through the helper of the suite (T-321): once the browser specs have run, the "running
+    loop" marker of asyncio stays set in pytest's thread, and a plain ``asyncio.run()`` there fails with "cannot be called from
+    a running event loop". The wrapper is what these tests read, so the helper goes under it.
+    """
     monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _FakePlaywright(page))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
     etl = LinkedInLearningETL(max_pages=3)
     etl.base_url = KEYED_PROVIDER
     return etl
