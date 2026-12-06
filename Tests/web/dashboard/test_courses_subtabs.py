@@ -395,12 +395,13 @@ def _texts(component):
 
 def test_coursera_and_udemy_tables_have_spanish_headers_and_placeholders(monkeypatch):
     """The two oldest subtabs read in English while the rest of the tab was translated (T-248)."""
-    coursera = pd.DataFrame([{"title": "A course", "url": "https://www.coursera.org/a", "institution": "Inst", "subject": "Data Science", "language": "English", "duration": "N/A", "is_free": False}])
+    coursera = pd.DataFrame([{"title": "A course", "url": "https://www.coursera.org/a", "institution": "Inst", "subject": "Data Science", "language": "English", "duration": "N/A", "is_free": False, "scraped_at": pd.Timestamp("2026-11-01T23:30:00+00:00")}])
     udemy = pd.DataFrame([{"title": "A course", "url": "https://www.udemy.com/a", "language": "English", "category": "Development", "subcategory": "Web Development", "scraped_at": pd.Timestamp("2026-11-01")}])
     layout = _stubbed_layout(monkeypatch, {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA} | {"coursera": coursera, "udemy": udemy})
 
-    header, _ = _table_texts(courses_tab.create_coursera_table(coursera))
-    assert header == ["Título", "Institución", "Tema", "Idioma", "Duración"]
+    header, rows = _table_texts(courses_tab.create_coursera_table(coursera))
+    assert header == ["Título", "Institución", "Tema", "Idioma", "Duración", "Fecha de alta"]  # the day of the stamp, as Udemy: the table sorts by it
+    assert rows[0][-1] == "2026-11-01"  # the day of the instant in UTC (half past midnight on the 2nd in Spain)
     header, rows = _table_texts(courses_tab.create_udemy_table(udemy))
     assert header == ["Título", "Idioma", "Categoría", "Subcategoría", "Fecha de alta"]
     assert rows[0][-1] == "2026-11-01"  # dates stay ISO, like the Primera detección column
@@ -535,9 +536,10 @@ def test_udemy_orders_the_courses_by_the_instant_whichever_way_their_stamps_say_
 def test_coursera_loads_a_catalog_whichever_way_its_stamps_say_them(monkeypatch, tmp_path, stamps):
     """The catalog the Coursera ETLs add to on every run: the stamps of the rows kept mix with those of the new ones.
 
-    The loader reads the added date from ``retrieved_at`` or ``last_updated``, and the ETLs write ``scraped_at``: it
-    does not sort by it, and shows the file in its order. The reader is the same one (``parse_date_universal``, stamp
-    by stamp), so nothing fails on any of the three columns.
+    Both ETLs date every course with ``scraped_at``, and the loader reads it stamp by stamp with the same reader as Udemy
+    (``parse_date_universal``): it sorts by the instant, newest first and a row without a stamp last, and the table shows the
+    day of that instant in UTC. The loader read ``retrieved_at`` and ``last_updated`` alone, names neither ETL writes: it wrote
+    over the stamps of the file with an empty column and showed the file in its order.
     """
     catalog = _catalog(tmp_path, "coursera_courses.json", "scraped_at", stamps)
     monkeypatch.setattr(courses_tab, "COURSERA_DATA_PATHS", [str(catalog)])
@@ -547,8 +549,47 @@ def test_coursera_loads_a_catalog_whichever_way_its_stamps_say_them(monkeypatch,
     courses_tab.load_coursera_data()
 
     frame = courses_tab.ALL_COURSES_DATA["coursera"]
-    assert frame["title"].tolist() == [f"Course {index}" for index in range(5)]  # the order of the file
+    assert frame["title"].tolist() == ["Course 2", "Course 1", "Course 0", "Course 3", "Course 4"]  # newest first, the row without a stamp last
+    _, rows = _table_texts(courses_tab.create_coursera_table(frame))
+    assert [row[-1] for row in rows] == ["2026-11-28", "2026-11-27", "2026-11-26", "2026-11-25", "N/A"]
     assert courses_tab.COURSES_DATA_LOADED["coursera"] is True
+
+
+@pytest.mark.parametrize("field", ["retrieved_at", "last_updated"])
+def test_coursera_reads_the_added_date_under_an_older_name_too(monkeypatch, tmp_path, field):
+    """A file that dates its rows as ``retrieved_at`` or ``last_updated``, names neither ETL writes today, is read as before."""
+    catalog = _catalog(tmp_path, "coursera_courses.json", field, STAMP_COLUMNS["MIXED"])
+    monkeypatch.setattr(courses_tab, "COURSERA_DATA_PATHS", [str(catalog)])
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", {})
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {})
+
+    courses_tab.load_coursera_data()
+
+    assert courses_tab.ALL_COURSES_DATA["coursera"]["title"].tolist() == ["Course 2", "Course 1", "Course 0", "Course 3", "Course 4"]
+
+
+def test_a_file_with_scraped_at_beside_an_older_name_is_read_by_scraped_at(monkeypatch, tmp_path):
+    """Of two names in one file ``scraped_at`` is the one read: two in one column would hand the reader a frame, and it raised.
+
+    Each course carries both names, and they disagree: the order says which one was read.
+    """
+    catalog = tmp_path / "coursera_courses.json"
+    catalog.write_text(
+        json.dumps(
+            [
+                {"title": "Course 0", "url": "https://example.invalid/0", "scraped_at": "2026-11-28T12:20:00Z", "last_updated": "2026-01-01T00:00:00"},  # a host made up for tests
+                {"title": "Course 1", "url": "https://example.invalid/1", "scraped_at": "2026-11-27T12:20:00", "last_updated": "2026-12-05T00:00:00"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(courses_tab, "COURSERA_DATA_PATHS", [str(catalog)])
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", {})
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {})
+
+    courses_tab.load_coursera_data()
+
+    assert courses_tab.ALL_COURSES_DATA["coursera"]["title"].tolist() == ["Course 0", "Course 1"]
 
 
 def _writes_to(key: str, component_id: str) -> bool:

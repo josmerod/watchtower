@@ -8,7 +8,9 @@ event at all raises ``PageChangedError`` instead of returning ``[]``: a card
 listing cannot tell "nothing this month" from "the page changed", and the
 composer reports the second as a failure. When the events come from one of the
 heuristic fallbacks rather than from the ``standard-card`` listing, the log
-says so.
+says so. The one header that is not the one that ran before is the User-Agent:
+since T-418 the page is asked for under the project's own agent, which read the
+same events on 2026-12-06.
 """
 
 import logging
@@ -18,7 +20,7 @@ from typing import Any, cast
 
 from bs4 import BeautifulSoup, Tag
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news.valencia_events.dates import parse_dates_from_text
 from src.etl.news.valencia_events.dom import href_str
 from src.etl.news.valencia_events.http import PageChangedError, fetch_page
@@ -64,7 +66,7 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
     log.info(f"Fetching events from {url}")
 
     # Send GET request to the webpage with increased timeout
-    response = fetch_page(url, user_agent=SCRAPER_DEFAULT_USER_AGENT)
+    response = fetch_page(url, user_agent=WATCHTOWER_USER_AGENT)
 
     # Parse HTML content
     log.debug("Parsing HTML content")

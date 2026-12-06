@@ -14,12 +14,16 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.ecommerce import GumroadProduct, GumroadRawData
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("GumroadETL")
+
+# How many times a run asks for the same offset of the search before it ends with an error (T-414)
+MAX_ATTEMPTS_PER_OFFSET = 3
 
 
 class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
@@ -254,7 +258,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
     async def _extract_async(self) -> list[GumroadRawData]:
         """Async extraction method to handle Playwright operations."""
-        all_products = []
+        all_products: list[GumroadRawData] = []
 
         async with async_playwright() as playwright:
             browser = None
@@ -288,14 +292,34 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                 items_loaded = 0
 
+                # How many times this run asked for each offset, and how the last ask of the one in front ended. Two turns of
+                # the loop below end without moving ``items_loaded`` (a page with no product while more results are said to
+                # exist, and any error that is not a time-out), and the next turn asks for the same offset again: that used to
+                # go on without a pause and without end (T-414).
+                attempts: dict[int, int] = {}
+                last_attempt = ""
+
                 while items_loaded < self.max_items:
                     current_offset = from_offset + items_loaded
+                    attempted = attempts.get(current_offset, 0)
+                    if attempted >= MAX_ATTEMPTS_PER_OFFSET:
+                        # Said and raised here, outside the try below: from inside it, the handler of any other error would
+                        # log this line again and ask for the offset once more. The error of the last ask is named as
+                        # ``error_text`` keeps of it, never as its message: the call log of the browser names the address.
+                        read = len(all_products)
+                        reason = f"Offset {current_offset} asked {attempted} times in a row, the last time {last_attempt}: the run ends with {read} product{'' if read == 1 else 's'} read"
+                        self.logger.error(reason)
+                        raise ETLError(reason, etl_name=self.name, phase="extract")
+                    attempts[current_offset] = attempted + 1
                     self.logger.info(f"Scraping from offset {current_offset} (loaded {items_loaded}/{self.max_items})")
 
                     url = self._build_url(current_offset)
                     self.logger.info(f"Generated URL: {url}")
 
                     try:
+                        # The pause before an offset is asked again (T-414): a first ask has none
+                        if attempted:
+                            await page.wait_for_timeout(1000)
                         # Navigate to page
                         await page.goto(
                             url,
@@ -323,6 +347,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                             if not await self._has_more_results(page, 0, current_offset):
                                 self.logger.info(f"No more results available at offset {current_offset}")
                                 break
+                            last_attempt = "the page gave no product"
                             continue
 
                         all_products.extend(page_products)
@@ -359,6 +384,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
                         # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
                         self.logger.error(f"Error at offset {current_offset}: {error_text(e)}")
+                        last_attempt = f"it failed with {error_text(e)}"
                         continue
 
             finally:

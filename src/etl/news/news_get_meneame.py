@@ -96,7 +96,8 @@ def get_meneame_articles(max_retries: int = 3, retry_delay: int = 5) -> dict[str
             feed = None  # logged with its cause by ``_fetch_feed``: one dead feed is not a dead source
         if feed is not None:
             if not feed.entries:
-                logger.warning(f"No entries found in RSS feed from {rss_url}")
+                # The feed is named as the lines of a failed request name it, by its section: never by its address (T-418)
+                logger.warning(f"No entries found in RSS feed from Meneame {feed_type}")
             else:
                 for entry in feed.entries:
                     try:

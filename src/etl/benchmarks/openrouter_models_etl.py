@@ -32,6 +32,7 @@ Runnable standalone: ``uv run python -m src.etl.benchmarks.openrouter_models_etl
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import read_stamp, utc_stamp
 from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -164,6 +166,25 @@ def load_seen_map() -> dict[str, str]:
     return {str(k): str(v) for k, v in seen.items()} if isinstance(seen, dict) else {}
 
 
+def _first_tracked(stamps: Iterable[str]) -> str | None:
+    """The oldest of ``stamps`` by the instant each names, written as a stamp with its zone; ``None`` when none names a moment.
+
+    ``min()`` over the texts was wrong on a seen map of both kinds, which a file holds since a stamp names its zone
+    (T-409): on the same day a space sorts before ``T`` whatever the hour. Each stamp is read through ``read_stamp()``.
+    One that names no moment is left out and said at WARNING: it never failed the run, and it does not now.
+    """
+    moments: list[datetime] = []
+    unreadable = 0
+    for stamp in stamps:
+        try:
+            moments.append(read_stamp(stamp))
+        except ValueError:
+            unreadable += 1
+    if unreadable:
+        logger.warning(f"Stamps of the seen-map that name no moment, left out of tracked_since: {unreadable}")
+    return utc_stamp(min(moments)) if moments else None
+
+
 def diff_new_models(models: list[dict[str, Any]], seen: dict[str, str], now_iso: str) -> dict[str, Any]:
     """Diff the catalog against the seen-map and produce the new-models feed.
 
@@ -191,7 +212,7 @@ def diff_new_models(models: list[dict[str, Any]], seen: dict[str, str], now_iso:
     stamp = now_iso if is_baseline else None
     for m in unseen:
         updated_seen[m["id"]] = stamp or now_iso
-    tracked_since = min(updated_seen.values()) if updated_seen else now_iso
+    tracked_since = _first_tracked(updated_seen.values()) or now_iso
 
     return {"is_baseline": is_baseline, "new_models": new_models, "seen_map": updated_seen, "tracked_since": tracked_since}
 

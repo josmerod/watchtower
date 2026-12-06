@@ -665,8 +665,9 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest
 
     etl.main()
 
-    expected = f"Error fetching {label(URLS[0])} after 3 attempts: ConnectionError" if broken == "raises" else f"No entries found in RSS feed from {URLS[0]}"
-    assert expected in caplog.text
+    expected = f"Error fetching {label(URLS[0])} after 3 attempts: ConnectionError" if broken == "raises" else f"No entries found in RSS feed from {label(URLS[0])}"
+    assert expected in caplog.text  # an empty feed is named as a failed one is: by its label, never by its address (T-418)
+    _assert_no_address(caplog.records)
     (article,) = _articles(root)
     assert article["title"] == TITLE and article["metadata"]["feed_source"] == URLS[1]
 

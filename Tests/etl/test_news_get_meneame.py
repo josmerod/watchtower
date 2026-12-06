@@ -439,11 +439,16 @@ def test_a_feed_without_entries_costs_that_feed_alone(monkeypatch: pytest.Monkey
     assert sleeps == PAUSES_AROUND * len(URLS)
     assert _every_failure(caplog) == []  # an empty feed is not a failed request
     assert saved(root) == GOLDEN_FIRST_FEED_DEAD
+    _assert_no_address(caplog.records)  # the warning of the empty feed names its section, never its address (T-418)
 
 
 @pytest.mark.parametrize("broken", ["raises", "no entries"])
-def test_one_failed_feed_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], broken: str) -> None:
-    """The healthy feed is saved and the failed one keeps its files: one dead feed is not a dead source."""
+def test_one_failed_feed_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture, broken: str) -> None:
+    """The healthy feed is saved and the failed one keeps its files: one dead feed is not a dead source.
+
+    The feed that gave nothing is named in the warning as in the line of a failed request: by its section, never by its
+    address (T-418). Until the change the warning of an empty feed printed the address.
+    """
     folder = _previous(root)
     general, tecnologia = URLS
     answers: dict[str, Any] = {
@@ -451,8 +456,13 @@ def test_one_failed_feed_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch, 
         tecnologia: requests.exceptions.ConnectionError("the wire was cut") if broken == "raises" else _Answer(_rss()),
     }
     _serve(monkeypatch, DEFAULT, **answers)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
+
+    empties = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("No entries found")]
+    assert empties == ([] if broken == "raises" else ["No entries found in RSS feed from Meneame tecnologia"])
+    _assert_no_address(caplog.records)
 
     assert [(record[0], record[1], record[3]) for record in saved(root)["general"]] == [("A link", "https://www.meneame.net/story/a", "general")]
     (dated,) = [path for path in folder.glob("meneame_general_2*") if path.suffix == ".json"]

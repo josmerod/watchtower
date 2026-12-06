@@ -7,6 +7,9 @@ key. The log is read then: no line at WARNING or above, nor anything captured, h
 the class of the error; and the run ends as it ended before (the same exception, the same exit code). The line of a wrapper
 that exits without raising the error again carries the frames of the error, where its traceback used to be printed.
 
+The loop of Gumroad over the offsets is read here too (T-414): an offset that gives nothing is asked three times, with a second
+of pause before each new ask, and the third ends the reading with an error that names the offset and what was read until then.
+
 Every address is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``). No request leaves this file,
 no browser is launched, and every file a module writes goes to tmp_path, never data/.
 """
@@ -25,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from yt_dlp.utils import DownloadError
 
 import src.etl.base as etl_base
@@ -980,4 +984,244 @@ def test_a_run_whose_reading_cannot_be_done_names_the_type_of_the_error_at_the_e
             listing.module.main()
 
     assert [line.message for line in s.loud(caplog, listing.module.logger.name)] == [f"{SCRAPER_FAILED}: ETLError: ETL process '{listing.name}' failed: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- Gumroad: an offset that gives nothing is asked three times, with a pause, then the reading ends with an error (T-414) ---#
+#
+# Two turns of the loop over the offsets ended without moving ``items_loaded``: a page with no product while more results are said
+# to exist, and any error that is not a time-out. The next turn asked for the same offset again, without a pause and without end.
+# Now each offset is asked three times at most, a second of pause goes before every new ask, and the reading ends with an error
+# that says the offset, how the last ask ended and how many products were read until then. No address is in it: the error is
+# named as ``error_text`` keeps of it.
+
+
+def offset_of(url: str) -> int:
+    """The offset a navigation of the scraper asks for: the ``from`` of its query string, 0 when it carries none."""
+    return int(parse_qs(urlsplit(url).query).get("from", ["0"])[0])
+
+
+def a_page_of(offset: int, products: int, total: int) -> str:
+    """A page of the search as the scraper reads it: ``products`` products of ``offset`` (none when it is 0) in a search said to
+    hold ``total``. The addresses of the products are made up: no site is asked."""
+    listings = [{"permalink": f"{offset}-{number}", "name": f"Product {offset}-{number} of the page", "price_cents": 0, "url": f"https://example.invalid/l/{offset}-{number}"} for number in range(1, products + 1)]
+    return "<html><body><pre>" + json.dumps({"products": listings, "total": total}) + "</pre></body></html>"
+
+
+class PagedBrowser(Browser):
+    """The browser of the scraper of Gumroad over a search that answers offset by offset: ``pages`` maps an offset to the page
+    its navigation answers, or to the error it raises, every time the offset is asked; an offset missing from it answers an
+    empty page. Every navigation and every wait is kept, in order, in ``events``.
+
+    ``cap`` is the net of the test: after that many navigations every one times out. The loop used to ask the same offset
+    without end, and a time-out is how the scraper ends a reading, so a regression fails on the assertions instead of hanging.
+    """
+
+    def __init__(self, pages: dict[int, str | BaseException], cap: int = 40) -> None:
+        super().__init__(None)
+        self.pages = pages
+        self.cap = cap
+        self.page = AN_EMPTY_PAGE
+        self.events: list[str] = []
+
+    async def goto(self, url: str, **options: Any) -> None:
+        self.visited.append(url)
+        self.events.append(f"goto {offset_of(url)}")
+        if len(self.visited) > self.cap:
+            raise raised(PlaywrightTimeoutError("the net of the test: the offset was asked too many times"))
+        answer = self.pages.get(offset_of(url), AN_EMPTY_PAGE)
+        if isinstance(answer, BaseException):
+            raise answer
+        self.page = answer
+
+    def set_default_timeout(self, ms: int) -> None:  # a plain call in Playwright too, not one its caller awaits
+        return None
+
+    async def wait_for_load_state(self, state: str, timeout: int | None = None) -> None:
+        return None
+
+    async def wait_for_timeout(self, ms: int) -> None:
+        self.events.append(f"wait {ms}")
+
+    async def content(self) -> str:
+        return self.page
+
+
+def paged_browser_that(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | BaseException]) -> PagedBrowser:
+    """Make ``async_playwright()`` answer, for the module of Gumroad, a browser over ``pages``. The module imports the name at
+    its top, so the browser is installed on the module itself."""
+    browser = PagedBrowser(pages)
+    monkeypatch.setattr(gumroad, "async_playwright", lambda: browser)
+    return browser
+
+
+class Dead(NamedTuple):
+    """An offset of the search that gives nothing: the pages of the search, the offset that dies, how many products were read
+    before it, how its last ask ended, and what the browser saw from the first navigation until the reading ended."""
+
+    pages: Callable[[], dict[int, str | BaseException]]
+    offset: int
+    read: int
+    how: str
+    trace: list[str]
+    asks: list[tuple[str, str]]  # what each of the three asks said, at WARNING or above
+
+    @property
+    def line(self) -> str:
+        """What the scraper says when it gives the offset up: its line of ERROR, and the message of its error."""
+        return f"Offset {self.offset} asked 3 times in a row, the last time {self.how}: the run ends with {self.read} products read"
+
+
+# The two ways an offset gives nothing. In both, the two seconds after a navigation and the pause of a second between two pages
+# stay where they were; a new ``wait 1000`` goes before the second and the third ask of the dead offset.
+DEAD_OFFSETS = [
+    pytest.param(
+        Dead(
+            pages=lambda: {0: a_page_of(0, 0, total=500)},
+            offset=0,
+            read=0,
+            how="the page gave no product",
+            trace=["goto 0", "wait 2000", "wait 1000", "goto 0", "wait 2000", "wait 1000", "goto 0", "wait 2000"],
+            asks=[("WARNING", "No products found at offset 0")] * 3,
+        ),
+        id="no-product-while-more-are-said-to-exist",
+    ),
+    pytest.param(
+        Dead(
+            pages=lambda: {0: a_page_of(0, 2, total=500), 2: navigation_that_times_out()},
+            offset=2,
+            read=2,
+            how="it failed with Error",
+            trace=["goto 0", "wait 2000", "wait 1000", "goto 2", "wait 1000", "goto 2", "wait 1000", "goto 2"],
+            asks=[("ERROR", "Error at offset 2: Error")] * 3,
+        ),
+        id="an-offset-that-cannot-be-loaded",
+    ),
+]
+
+KEPT = {"product_id": "kept", "name": "Kept from the run before", "price": "Free", "url": "https://example.invalid/l/kept", "fetched_at": "2026-12-05 06:00:00.000000", "parsed_at": "2026-12-05 06:00:00.000000"}  # a product as a run of before wrote it, at a made-up address
+PREVIOUS_FILE = json.dumps([KEPT]).encode()  # the file of the run before, byte for byte
+
+
+def a_scraper_with_a_previous_file() -> gumroad.GumroadScraperETL:
+    """The scraper as the cycle runs it (a regular run, 500 products at most, three retries), asking a made-up address, with the
+    file of the run before in place: a failed run must leave it as it is."""
+    etl = gumroad.GumroadScraperETL()
+    etl.base_url = "https://example.invalid/products/search"  # a made-up address: no site is asked
+    (etl.output_dir / "gumroad_free_products.json").write_bytes(PREVIOUS_FILE)
+    return etl
+
+
+@pytest.mark.parametrize("dead", DEAD_OFFSETS)
+def test_gumroad_an_offset_that_gives_nothing_is_asked_three_times_with_a_pause_before_each_new_ask_and_then_the_reading_ends_with_an_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, dead: Dead) -> None:
+    """A third ask of the same offset ends the reading with an ``ETLError`` that names the offset and what was read until then, said in a line of ERROR too. Before each new ask the page waits a second."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper, in case extract() falls to asyncio.run (T-321)
+    browser = paged_browser_that(monkeypatch, dead.pages())
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        with pytest.raises(ETLError) as caught:
+            a_scraper_with_a_previous_file().extract()
+
+    assert browser.events == dead.trace  # asked three times, each pause in its place, and the reading ends there
+    assert error_text(caught.value) == f"ETLError: {dead.line}" and caught.value.context == {"etl_name": "gumroad_scraper", "phase": "extract"}
+    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == [*dead.asks, ("ERROR", dead.line)]
+    says_nothing_of_it(str(caught.value), caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize("dead", DEAD_OFFSETS)
+def test_gumroad_through_the_base_class_a_dead_offset_fails_the_run_and_the_previous_file_stays(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, dead: Dead) -> None:
+    """The base class asks the whole extraction again three times, and each attempt asks the dead offset three times: bounded now. The run then ends with ``ETLError``, the summary under ``output/`` says ``failed`` and holds what the error says, and nothing that was read is saved: the file of the run before stays byte for byte. A checkpoint stays only when a page gave products before the dead offset."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = paged_browser_that(monkeypatch, dead.pages())
+    etl = a_scraper_with_a_previous_file()
+    deals = etl.output_dir / "gumroad_free_products.json"
+    attempts = etl.max_retries + 1
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        with pytest.raises(ETLError) as caught:
+            etl.run()
+
+    assert browser.events == dead.trace * attempts  # three asks of the dead offset per attempt of the base class, and no more
+    failed = f"ETLError: ETL process '{GUMROAD.name}' failed: ETLError: {dead.line}"
+    assert error_text(caught.value) == failed
+    assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
+    summary = json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert (summary["status"], summary["success"], summary["records_extracted"], summary["records_loaded"], summary["error_count"]) == ("failed", False, 0, 0, 1)
+    assert [(entry["type"], entry["message"]) for entry in summary["errors_detail"]] == [("ETLError", f"ETLError: {dead.line}")]  # the error that came out of extract(), not the one the base class raises over it
+    checkpoint = etl.checkpoint_dir / "latest.json"
+    if dead.read:  # a checkpoint goes after each page that gives products: the run dies on the offset after it, and the checkpoint stays
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+        assert (saved["metadata"], saved["processed_count"]) == ({"from_offset": 0, "items_loaded": dead.read}, dead.read)
+    else:
+        assert not checkpoint.exists()  # nothing was read: no checkpoint was written
+    assert deals.read_bytes() == PREVIOUS_FILE
+    says_nothing_of_it(json.dumps(summary), caplog.text, *as_logged(caplog))
+
+
+def test_gumroad_a_run_where_every_page_gives_products_reads_as_before_and_saves_what_it_read(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Two pages give two products each and the second says the search holds no more: each offset is asked once, with the pause between two pages where it always was, the run ends well and saves what it read next to the products of the run before."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)})
+    etl = a_scraper_with_a_previous_file()
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        etl.run()
+
+    assert browser.events == ["goto 0", "wait 2000", "wait 1000", "goto 2", "wait 2000"]  # each offset once, no pause before a first ask
+    assert etl.metrics.is_successful and etl.metrics.records_loaded == 4  # what the run read; the product kept is added when the file is written
+    saved = json.loads((etl.output_dir / "gumroad_free_products.json").read_text(encoding="utf-8"))
+    assert [product["product_id"] for product in saved] == ["0-1", "0-2", "2-1", "2-2", "kept"]  # what it read first, then the run before
+    assert not (etl.checkpoint_dir / "latest.json").exists()  # a run that ends well leaves no checkpoint
+    assert [line.message for line in s.loud(caplog, GUMROAD.etl) if line.level == "ERROR" or line.message.startswith("Offset ")] == []  # nothing is said of a dead offset
+
+
+def a_navigation_that_times_out() -> PlaywrightTimeoutError:
+    """What the browser raises when a page does not load in time, as Playwright writes it: a ``TimeoutError``, whose call log
+    names the address asked for, the key included."""
+    return raised(PlaywrightTimeoutError(f'Page.goto: Timeout 60000ms exceeded.\nCall log:\n  - navigating to "{ADDRESS}", waiting until "load"'))
+
+
+class Ending(NamedTuple):
+    """A way the reading ends without an error, as it always did: the pages of the search, what the browser saw until the end,
+    and what was said at WARNING or above."""
+
+    pages: Callable[[], dict[int, str | BaseException]]
+    trace: list[str]
+    said: list[tuple[str, str]]
+
+
+# What stays of the loop (T-414): a time-out ends the reading, and so does a page with no product when the search says there is
+# nothing more. Neither offset is asked again, and nothing of them is counted.
+ENDINGS = [
+    pytest.param(
+        Ending(
+            pages=lambda: {0: a_page_of(0, 2, total=500), 2: a_navigation_that_times_out()},
+            trace=["goto 0", "wait 2000", "wait 1000", "goto 2"],
+            said=[("ERROR", "Timeout at offset 2")],
+        ),
+        id="a-time-out",
+    ),
+    pytest.param(
+        Ending(
+            pages=lambda: {0: a_page_of(0, 2, total=500), 2: a_page_of(2, 0, total=2)},
+            trace=["goto 0", "wait 2000", "wait 1000", "goto 2", "wait 2000"],
+            said=[("WARNING", "No products found at offset 2")],
+        ),
+        id="a-page-with-no-product-and-nothing-more",
+    ),
+]
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+def test_gumroad_a_time_out_or_a_page_with_nothing_more_ends_the_reading_as_before_with_what_was_read_and_no_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, ending: Ending) -> None:
+    """A navigation that times out, and a page with no product when the search says there is nothing more, end the reading as they always did: the offset is asked once, what was read before it comes out, and no error does."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = paged_browser_that(monkeypatch, ending.pages())
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        products = a_scraper_with_a_previous_file().extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]  # what the first page gave, and the reading ended at the second
+    assert browser.events == ending.trace  # each offset once: neither is asked again
+    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == ending.said
     says_nothing_of_it(caplog.text, *as_logged(caplog))

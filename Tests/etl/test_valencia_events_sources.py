@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from src.constants.etl import SCRAPER_BRANDED_USER_AGENT, SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news.valencia_events import dates, http
 from src.etl.news.valencia_events import sources as sources_module
 from src.etl.news.valencia_events.records import CITY_VALENCIA
@@ -147,7 +147,7 @@ def test_meetup_and_eventbrite_no_longer_swallow_a_refusal(monkeypatch):
 
 
 def test_the_legacy_sources_read_through_the_shared_http_helper(monkeypatch):
-    """Same User-Agent as before, one request each, and the body goes to the parser."""
+    """The project's User-Agent (T-418), one request each, and the body goes to the parser."""
     seen: list[tuple[str, str]] = []
 
     def _get(url, headers=None, timeout=None):
@@ -157,7 +157,21 @@ def test_the_legacy_sources_read_through_the_shared_http_helper(monkeypatch):
     monkeypatch.setattr(http.requests, "get", _get)
     assert meetup.fetch_events() == [] and eventbrite.fetch_events() == []
     assert [url for url, _ in seen] == [meetup.FIND_URL, eventbrite.LISTING_URL]
-    assert all(agent == SCRAPER_DEFAULT_USER_AGENT for _, agent in seen)
+    assert [agent for _, agent in seen] == [WATCHTOWER_USER_AGENT, WATCHTOWER_USER_AGENT]
+
+
+def test_the_featured_agenda_asks_once_under_the_project_s_agent(monkeypatch):
+    """A month of the featured agenda (T-418): one request under the project's User-Agent, and the body goes to the parser."""
+    seen: list[tuple[str, str]] = []
+
+    def _get(url, headers=None, timeout=None):
+        seen.append((url, headers["User-Agent"]))
+        return _Response(200, _page("visitvalencia_monthly.html"))
+
+    monkeypatch.setattr(http.requests, "get", _get)
+    assert visitvalencia.fetch_month("2026-12")
+    assert [url for url, _ in seen] == [visitvalencia.month_url("2026-12")]
+    assert [agent for _, agent in seen] == [WATCHTOWER_USER_AGENT]
 
 
 # --- Ayuntamiento de València ---------------------------------------------------------------------
@@ -477,7 +491,7 @@ def test_the_three_new_agendas_make_one_request_each_with_the_identifiable_user_
     monkeypatch.setattr(http.requests, "get", _get)
     assert [len(source.fetch(fetch_day=FETCH_DAY) if source is toneladas else source.fetch()) for source in (palau_musica, loco_club, toneladas)] == [5, 5, 7]
     assert [url for url, _ in seen] == [palau_musica.LISTING_URL, loco_club.HOME_URL, toneladas.LISTING_URL]
-    assert all(agent == SCRAPER_BRANDED_USER_AGENT for _, agent in seen)
+    assert all(agent == WATCHTOWER_USER_AGENT for _, agent in seen)
     assert (palau_musica.SOURCE, loco_club.SOURCE, toneladas.SOURCE) == ("palauvalencia.com", "lococlub.es", "16toneladas.com")
 
 
@@ -691,7 +705,7 @@ def test_the_upv_feed_is_read_once_with_the_identifiable_user_agent(monkeypatch)
 
     monkeypatch.setattr(http.requests, "get", _get)
     assert len(upv.fetch()) == 2
-    assert seen == [(upv.FEED_URL, SCRAPER_BRANDED_USER_AGENT)]
+    assert seen == [(upv.FEED_URL, WATCHTOWER_USER_AGENT)]
 
 
 # --- the lines of a card or a month that cannot be read name the type of the error, never its message (T-397) ------

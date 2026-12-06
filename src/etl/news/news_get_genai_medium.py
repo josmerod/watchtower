@@ -118,7 +118,8 @@ def get_medium_genai_data(max_retries: int = 3, retry_delay: int = 5) -> list[di
         except MediumGenaiFeedUnavailable:
             continue  # logged with its cause by ``_fetch_feed``: one dead feed is not a dead source
         if not feed.entries:
-            logger.warning(f"No entries found in RSS feed from {rss_url}")
+            # The feed is named as the lines of a failed request name it, by its label: never by its address (T-418)
+            logger.warning(f"No entries found in RSS feed from {_label(rss_url)}")
             continue
 
         logger.debug(f"Found {len(feed.entries)} entries in RSS feed from {rss_url}")

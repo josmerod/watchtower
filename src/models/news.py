@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from pydantic import ConfigDict, Field, HttpUrl, ValidationInfo, field_validator
 
 from src.models.base import Stamp, TimestampedModel
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import naive_utc, utc_now
 
 
 class ArticleStatus(StrEnum):
@@ -153,6 +153,8 @@ class NewsArticleModel(TimestampedModel):
     def is_recent(self, hours: int = 24) -> bool:
         """Check if article was published recently.
 
+        The publication date is the source's and names its zone or not (T-409): both give the same answer.
+
         Args:
             hours: Number of hours to consider as recent.
 
@@ -162,7 +164,7 @@ class NewsArticleModel(TimestampedModel):
         if not self.published_at:
             return False
 
-        delta = utc_now() - self.published_at
+        delta = utc_now() - naive_utc(self.published_at)
         return delta.total_seconds() < (hours * 3600)
 
     def get_domain(self) -> str:

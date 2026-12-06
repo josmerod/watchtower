@@ -15,7 +15,7 @@ from pathlib import Path
 
 import requests
 
-from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news.valencia_events import http, pages
 from src.etl.news.valencia_events.dates import MADRID
 from src.etl.news.valencia_events.pages import PAGES_PER_RUN, PageFacts, PageReader, parse_page
@@ -294,7 +294,7 @@ def test_the_request_carries_the_identifiable_user_agent(tmp_path, monkeypatch):
     monkeypatch.setattr(http.requests, "get", get)
     monkeypatch.setattr(pages, "pause", lambda: None)
     _reader(tmp_path).read([_event(PAGE)])
-    assert calls[0]["headers"] == {"User-Agent": SCRAPER_BRANDED_USER_AGENT}
+    assert calls[0]["headers"] == {"User-Agent": WATCHTOWER_USER_AGENT}
     assert calls[0]["timeout"] == http.REQUEST_TIMEOUT_SECONDS
 
 

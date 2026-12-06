@@ -8,7 +8,9 @@ network or a refused host read as "no events published" in the status file.
 Now a 403/429 propagates as ``SourceBlockedError``, any other failure as the
 exception it is, and a 200 whose page shows neither structured data nor an
 event card raises ``PageChangedError``. Nothing is returned as "empty" unless
-the page still embeds its data and lists no event.
+the page still embeds its data and lists no event. The one header that is not
+the one that ran before is the User-Agent: since T-418 the page is asked for
+under the project's own agent, which read the same events on 2026-12-06.
 """
 
 import logging
@@ -16,7 +18,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news.valencia_events.dates import to_iso_date
 from src.etl.news.valencia_events.dom import href_str, is_meetup_date_text
 from src.etl.news.valencia_events.http import PageChangedError, fetch_page
@@ -135,4 +137,4 @@ def fetch_events(logger: logging.Logger | None = None) -> list[dict]:
     """
     log = logger or get_logger(__name__)
     log.info("Fetching events from Meetup.com")
-    return parse(fetch_page(FIND_URL, user_agent=SCRAPER_DEFAULT_USER_AGENT), log)
+    return parse(fetch_page(FIND_URL, user_agent=WATCHTOWER_USER_AGENT), log)
