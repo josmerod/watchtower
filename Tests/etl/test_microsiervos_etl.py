@@ -7,6 +7,8 @@ No test touches the network: the session the ETL asks is faked. None reads or wr
 
 import json
 import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 import pytest
 import requests
@@ -14,6 +16,9 @@ import requests
 from src.etl.base import ETLError
 from src.etl.news import microsiervos_etl
 from src.etl.news.microsiervos_etl import MicrosiervosETL, RSS_URL
+from src.services.content_search import ContentSearchIndex
+from src.utils import datetime_utils
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 LATEST = "microsiervos_latest.json"
 PREVIOUS = b'[{"title": "the post of yesterday"}]'
@@ -182,3 +187,40 @@ def test_a_latest_file_whose_dump_fails_halfway_keeps_the_previous_one(monkeypat
 
     assert previous.read_bytes() == PREVIOUS
     assert not list(etl.output_dir.glob("*.tmp"))
+
+
+# --- The zone of a date that names UTC (T-390) ---
+
+# How the feed dates ten o'clock in UTC by the name of the zone. ``GMT`` went through ``%Z`` and came out with its zone by the ``replace`` that follows; ``UT``
+# and ``Z`` stayed as the feed wrote them.
+TEN_UTC = [pytest.param("Sat, 05 Dec 2026 10:00:00 GMT", id="GMT"), pytest.param("Sat, 05 Dec 2026 10:00:00 UT", id="UT")]
+CLOCKS = [pytest.param(madrid_clock, id="madrid"), pytest.param(utc_clock, id="utc")]  # the zone of the machine: the container's, and the runner of CI's
+THE_DAY_AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+def _post(title: str, slug: str, pubdate: str) -> str:
+    return f'<item><title>{title}</title><link>https://example.test/{slug}</link><guid isPermaLink="false">https://example.test/{slug}</guid><pubDate>{pubdate}</pubDate><description><p>A summary</p></description></item>'
+
+
+def _dated_feed(dated_ten: str) -> bytes:
+    """The feed with two posts: one dated half past nine by its offset, and one dated ten as ``dated_ten`` writes the zone."""
+    return _feed(_post("Dated half past nine", "half-past-nine", "Sat, 05 Dec 2026 09:30:00 +0000"), _post("Dated ten", "ten", dated_ten))
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+@pytest.mark.parametrize("dated_ten", TEN_UTC)
+def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_the_zone_of_the_machine(monkeypatch: pytest.MonkeyPatch, clock: Callable[[datetime], type[datetime]], dated_ten: str) -> None:
+    """A post the feed dated ten in UTC by the name of the zone is newer than one dated with an offset at half past nine, in its stamp and in a search (T-390).
+
+    ``UT`` stayed as the feed wrote it, and the search service cannot read it at all: that post ranked last. ``GMT`` came out with its zone by the ``replace`` that
+    followed ``%Z``, and reads the same now.
+    """
+    etl, _ = _etl(monkeypatch, _dated_feed(dated_ten))
+    monkeypatch.setattr(microsiervos_etl, "datetime", clock(THE_DAY_AFTER))  # the clock of the reader of the feed
+
+    etl.load(etl.extract())
+
+    saved = json.loads((etl.output_dir / LATEST).read_text(encoding="utf-8"))
+    monkeypatch.setattr(datetime_utils, "datetime", clock(THE_DAY_AFTER))  # the clock of the search service
+    assert [result["title"] for result in ContentSearchIndex(data_dir=etl.data_dir.parent).search("dated")] == ["Dated ten", "Dated half past nine"]
+    assert [(post["title"], post["published_at"]) for post in saved] == [("Dated half past nine", "2026-12-05T09:30:00+00:00"), ("Dated ten", "2026-12-05T10:00:00+00:00")]

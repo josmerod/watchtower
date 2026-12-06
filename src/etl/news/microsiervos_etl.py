@@ -1,8 +1,9 @@
-from datetime import UTC
+from datetime import UTC, datetime
 
 import feedparser
 
 from src.etl.base import SimpleETL
+from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
@@ -29,19 +30,17 @@ class MicrosiervosETL(SimpleETL):
         logger.info(f"Latest data saved to {latest}")
 
     def parse_date(self, date_str: str) -> str:
-        """Parses date string to ISO format."""
-        from datetime import datetime
+        """The date in ISO 8601 and in UTC, or the text of the feed when it names no way known here.
 
+        A date that names UTC (``GMT``, ``UT``, ``UTC``, ``Z``) is read once, with its zone, as the offset the name stands for. Until T-390 (2) ``GMT``
+        went through ``%Z`` and got its zone back by hand, and ``UT`` and ``Z`` stayed as the feed wrote them. A date that names any other zone still does.
+        """
         try:
             # Common RSS formats
-            dt = datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %z")
+            dt = datetime.strptime(utc_name_as_offset(date_str), "%a, %d %b %Y %H:%M:%S %z")
             return dt.astimezone(UTC).isoformat()
         except ValueError:
-            try:
-                dt = datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %Z")
-                return dt.replace(tzinfo=UTC).isoformat()
-            except ValueError:
-                return date_str
+            return date_str
 
     def extract(self) -> list[dict]:
         """Fetch and parse RSS feed using requests session with proxy support."""

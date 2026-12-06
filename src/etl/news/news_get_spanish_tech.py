@@ -15,6 +15,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
@@ -37,11 +38,16 @@ def _parse_date(date_str: str) -> str:
     every reader that needs a date takes ``fetched_at`` for an entry without a ``published`` (the loader, and the News tab through it, for
     the sort and the date it shows; the search service), so the entry sorts and shows as before. The freshness watcher takes no date for
     it: until T-390 the invented one made the file look published at every run.
+
+    A date that names UTC (``GMT``, ``UTC``, ``UT``, ``Z``) is saved as the offset it is. Until T-390 (2) it went through ``%Z``, which
+    drops the zone (and does not know ``UT``, which stayed raw): the stamp came out without one.
     """
     if not date_str:
         return ""
+    # The zone name as the offset it is ("Sat, 05 Dec 2026 10:00:00 GMT" becomes "... +00:00"): strptime reads that with %z, and with its zone
+    text = utc_name_as_offset(date_str)
     try:
-        return datetime.fromisoformat(date_str).isoformat()
+        return datetime.fromisoformat(text).isoformat()
     except ValueError:
         pass
     for fmt in [
@@ -50,7 +56,7 @@ def _parse_date(date_str: str) -> str:
         "%Y-%m-%dT%H:%M:%S%z",
     ]:
         try:
-            return datetime.strptime(date_str, fmt).isoformat()
+            return datetime.strptime(text, fmt).isoformat()
         except ValueError:
             continue
     return date_str
