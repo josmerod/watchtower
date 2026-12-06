@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -251,6 +252,33 @@ class TestWriteJsonWhole(unittest.TestCase):
         self.assertEqual(len(attempts), file_system.REPLACE_ATTEMPTS)
         self.assertEqual(self.path.read_bytes(), self.previous)
         self.assertEqual(json.loads(self.temporary.read_text(encoding="utf-8")), {"a": 1})
+
+    def test_what_default_makes_of_a_value_json_cannot_write_is_written(self):
+        """``default`` reaches ``json.dump`` as it is: a value only ``str`` can write goes in as its text, the way a dump in place wrote it."""
+        write_json_whole(self.path, {"ended": datetime(2026, 1, 1, 12, 0, 0)}, default=str)
+
+        self.assertEqual(self.path.read_text(encoding="utf-8"), '{\n  "ended": "2026-01-01 12:00:00"\n}')
+        self.assertFalse(self.temporary.exists())
+
+    def test_without_default_what_json_cannot_write_is_refused_and_the_previous_file_stays(self):
+        """None is the default of ``default``: what ``json`` cannot write is refused, as before the argument existed."""
+        with self.assertRaises(TypeError):
+            write_json_whole(self.path, {"ended": datetime(2026, 1, 1, 12, 0, 0)})
+
+        self.assertEqual(self.path.read_bytes(), self.previous)
+        self.assertFalse(self.temporary.exists())
+
+    def test_the_error_of_default_is_raised_and_the_previous_file_stays(self):
+        """``default`` is asked once the temporary file is open: what it raises is raised as it was, the previous file stays and the temporary one goes."""
+
+        def refuse(value):
+            raise ValueError(f"cannot write a {type(value).__name__}")
+
+        with self.assertRaisesRegex(ValueError, "cannot write a datetime"):
+            write_json_whole(self.path, {"records": [{"title": "first"}], "ended": datetime(2026, 1, 1, 12, 0, 0)}, default=refuse)
+
+        self.assertEqual(self.path.read_bytes(), self.previous)
+        self.assertFalse(self.temporary.exists())
 
 
 if __name__ == "__main__":

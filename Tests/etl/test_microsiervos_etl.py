@@ -142,13 +142,19 @@ def test_the_latest_file_is_written_whole_as_the_helper_writes_it(monkeypatch: p
 def test_a_latest_file_whose_dump_fails_halfway_keeps_the_previous_one(monkeypatch: pytest.MonkeyPatch):
     """The disk gets full once the start of the text is out: the latest file is the previous one, whole, and no temporary file stays.
 
-    The dated copy that ``SimpleETL.load`` writes first is not this module's (``src/etl/base.py``): it is still written in place.
+    The dated copy that ``SimpleETL.load`` writes first is not this module's (``src/etl/base.py``): it goes through the same
+    helper, so the disk here gets full under the latest file alone.
     """
     etl, _ = _etl(monkeypatch, _feed(ONE_POST))
     previous = etl.output_dir / LATEST
     previous.write_bytes(PREVIOUS)
+    real_dump, dumps = json.dump, []
 
     def dump(data: object, file: object, **kwargs: object) -> None:
+        dumps.append(file)
+        if len(dumps) == 1:  # the dated copy of the base class
+            real_dump(data, file, **kwargs)
+            return
         file.write("[{")  # type: ignore[attr-defined]
         raise OSError(28, "No space left on device")
 
@@ -156,5 +162,6 @@ def test_a_latest_file_whose_dump_fails_halfway_keeps_the_previous_one(monkeypat
     with pytest.raises(OSError, match="No space left"):
         etl.load(etl.extract())
 
+    assert len(dumps) == 2  # the dated copy went through, and the disk got full under the latest file
     assert previous.read_bytes() == PREVIOUS
     assert not list(etl.output_dir.glob("*.tmp"))

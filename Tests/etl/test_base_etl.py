@@ -262,7 +262,7 @@ def test_actual_simpleetl_save_as_json():
 
     actual_simple_etl.run()
 
-    # Live SimpleETL.load() uses Path.write_text + json.dumps, so verify the
+    # Live SimpleETL.load() goes through write_json_whole (a temporary file, then a rename), so verify the
     # actual file on disk rather than mocking builtins.open / json.dump.
     json_files = list(output_dir_for_actual_etl.glob("json_save_test_*.json"))
     assert json_files, "Expected a timestamped JSON output file"
@@ -356,9 +356,9 @@ def test_ensure_directories_called_on_init(mock_mkdir):
     assert mock_mkdir.call_count >= 3
 
 
-@patch("pathlib.Path.write_text", side_effect=OSError("Disk full"))
+@patch("src.etl.base.write_json_whole", side_effect=OSError("Disk full"))
 @patch("src.etl.base.get_logger")
-def test_simpleetl_load_json_io_error(mock_get_logger, mock_write_text):
+def test_simpleetl_load_json_io_error(mock_get_logger, mock_write_json):
     mock_etl_logger = MagicMock()
     mock_get_logger.return_value = mock_etl_logger
 
