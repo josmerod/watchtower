@@ -21,6 +21,7 @@ from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
@@ -225,7 +226,8 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
             try:
                 found = parse_releases_page(self._get(build_url(window, page)))
             except Exception as e:  # broad by design: a page that fails to load keeps what the earlier ones gave
-                self.logger.error(f"Failed fetching page {page}: {e}")
+                # The class of the error, and what error_text keeps of its message: never the address of the page, which the message of a request repeats (T-410)
+                self.logger.error(f"Failed fetching page {page}: {error_text(e)}")
                 break
 
             if not found:

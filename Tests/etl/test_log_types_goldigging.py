@@ -16,17 +16,19 @@ import logging
 import traceback
 from collections.abc import Iterator
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any, Callable, NamedTuple, TypeVar
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
 from playwright.async_api import Error as PlaywrightError
 from yt_dlp.utils import DownloadError
 
+import src.etl.base as etl_base
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from src.etl.goldigging import audible_releases_etl as audible
 from src.etl.goldigging import abtorrents_etl as abtorrents
 from src.etl.goldigging import epic_free_games_etl as epic
 from src.etl.goldigging import goldigging_coursera_courses as coursera
@@ -652,3 +654,104 @@ def test_abtorrents_a_feed_that_cannot_be_read_ends_the_run_and_its_line_names_t
     assert [line.message for line in s.loud(caplog, ABTORRENTS)] == [f"{ABTORRENTS_FAILED}: ABTorrentsError: {HOST}: {reason}"]  # the class of the error, the host alone, and what the tracker answered
     for text in (caplog.text, *as_logged(caplog)):
         assert KEY not in text and "://" not in text and "/rss.php" not in text, text  # the address never: its query carries the key
+
+
+# --- Audible releases: a page of the window that cannot be read ends the reading, and the pages read before it are kept ---#
+
+AUDIBLE = "ETL.audible_releases"  # the name the base class gives the logger of the ETL
+A_PAGE_OF_RELEASES = '<li class="productListItem"><h3 class="bc-heading"><a href="/p/B00000001">La escuela que quiero</a></h3></li>'  # a page of the window, at its smallest
+THE_SECOND_PAGE = f"https://{HOST}/newreleases?page=2&key={KEY}"  # made up, key included: what the error of the request repeats
+
+
+class _Settings:
+    """What the base class asks of the settings: the root its folders hang from."""
+
+    def __init__(self, project_root: Path) -> None:
+        self.project_root = str(project_root)
+        self.etl = SimpleNamespace(batch_size=100)
+
+
+@pytest.fixture()
+def releases_etl(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> audible.AudibleReleasesETL:
+    """The ETL of the releases, with its folders under ``tmp_path``, three pages at most and no wait between two pages."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
+    monkeypatch.setattr(audible.time, "sleep", lambda seconds: None)
+    return audible.AudibleReleasesETL(max_pages=3)
+
+
+def site_that(monkeypatch: pytest.MonkeyPatch, second_page: requests.Response | BaseException | None = None) -> list[int]:
+    """Make ``requests.get`` answer the first page of the window with one release, and ``second_page`` to the second: a status, an error of a request, or (``None``) an empty page.
+
+    The list returned collects the numbers of the pages asked for.
+    """
+    asked: list[int] = []
+
+    def answering(url: str, **options: object) -> requests.Response:
+        page = int(parse_qs(urlsplit(url).query)["page"][0])
+        asked.append(page)
+        assert page in (1, 2), f"page {page} was asked for"  # the reading ends at the second page
+        answer = requests.Response()
+        answer.status_code = 200
+        answer.encoding = "utf-8"
+        if page == 2:
+            if isinstance(second_page, BaseException):
+                raise second_page
+            return second_page if second_page is not None else answer  # an empty answer when nothing else is given
+        answer._content = f"<html><body><ul>{A_PAGE_OF_RELEASES}</ul></body></html>".encode()
+        return answer
+
+    monkeypatch.setattr(audible.requests, "get", answering)
+    return asked
+
+
+def a_refusal(address: str = ADDRESS, status: int = 403) -> requests.Response:
+    """The answer of a site that refuses by its status: ``raise_for_status`` leaves an error whose message repeats the whole address asked for, the key included."""
+    answer = requests.Response()
+    answer.status_code = status
+    answer.reason = "Forbidden"
+    answer.url = address
+    return answer
+
+
+def nobody_answered(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The second page gets no answer: the error of the request names the path asked for, the key included."""
+    return site_that(monkeypatch, no_answer(THE_SECOND_PAGE))
+
+
+def the_site_refused(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The second page is refused by its status."""
+    return site_that(monkeypatch, a_refusal(THE_SECOND_PAGE))
+
+
+def the_parser_failed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The parser raises a local error on the second page alone, an empty one, whose message names no address."""
+    reading = audible.parse_releases_page
+
+    def parsing(html: str) -> list[dict[str, Any]]:
+        if not html:
+            raise a_local_error()
+        return reading(html)
+
+    monkeypatch.setattr(audible, "parse_releases_page", parsing)
+    return site_that(monkeypatch)
+
+
+AUDIBLE_READINGS = [
+    pytest.param(nobody_answered, "ConnectionError", id="no-answer"),
+    pytest.param(the_site_refused, "HTTPError 403", id="refused"),  # the class of an error of the library, then the status: no colon
+    pytest.param(the_parser_failed, "ValueError: the answer holds no price", id="parser"),
+]
+
+
+@pytest.mark.parametrize(("failing", "text"), AUDIBLE_READINGS)
+def test_audible_a_page_that_cannot_be_read_ends_the_window_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, releases_etl: audible.AudibleReleasesETL, caplog: pytest.LogCaptureFixture, failing: Callable[[pytest.MonkeyPatch], list[int]], text: str) -> None:
+    """The line of a page that failed quoted the error, whose message repeats the whole address that was asked for. The pages read before it are kept and the reading stops there, as before; the line says the class of the error, and a local error keeps its message."""
+    asked = failing(monkeypatch)
+
+    with caplog.at_level(logging.WARNING, logger=AUDIBLE):
+        releases = releases_etl.extract()
+
+    assert asked == [1, 2]  # the reading ends at the page that failed: the third is never asked for, as before
+    assert [release["title"] for release in releases] == ["La escuela que quiero"]  # what the first page gave is kept, as before
+    assert [line.message for line in s.loud(caplog, AUDIBLE)] == [f"Failed fetching page 2: {text}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
