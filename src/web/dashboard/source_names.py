@@ -1,14 +1,20 @@
 """The name a table shows for a ``source`` that is a key.
 
-Most readers under ``src/etl/news`` give their entries a ``source`` that is a key rather than a name: ``arstechnica``,
-``techcrunch_main``, ``kagi_ai``. One that reads several feeds into one file prefixes the key of the feed (``cloud_`` and
-the key of the feed, and one of those keys is misspelt). The key is data, which the search, the CSV export, the search
-service and the API read as it is (T-398), so it stays. Only what a column shows changes, and only here.
+Most readers under ``src/etl`` give their entries a ``source`` that is a key rather than a name: ``arstechnica``,
+``techcrunch_main``, ``kagi_ai``, ``audible_releases_etl``, ``lobsters``. One that reads several feeds into one file
+prefixes the key of the feed (``cloud_`` and the key of the feed, and one of those keys is misspelt). The key is data,
+which the search, the CSV export, the search service and the API read as it is (T-398), so it stays. Only what a column
+or a card shows changes, and only here.
 
-The names come from the registries of ``src/services/data_loader.py`` where the key is one of theirs, and else from the feed
-itself: the site, and its section where one publisher has several feeds. A key with no entry shows as it comes.
-``Tests/unit/test_source_names.py`` reads every reader behind the News tab and fails when one writes a key that has no name
-here and is not listed there as deliberately unnamed. A tab that shows a ``source`` of its own reads the names here.
+Four tabs show a ``source``: the News tab in its Fuente column, Shopping + Scavenging on the card of each entry, the
+Knowledge Garden in its Fuente and Sitio columns and in its list of saved items, and the Tech Radar on the records its
+star saves, which the list of the garden then shows too.
+
+The names come from the registry of the tab where the key is one of its sources (the registries of ``src/services/data_loader.py``
+behind the News tab and the Knowledge Garden, ``RADAR_SOURCES`` of the Tech Radar and ``SCAVENGING_SOURCES`` of Shopping +
+Scavenging), and else from the feed itself: the site, and its section where one publisher has several feeds. A key with no
+entry shows as it comes. ``Tests/unit/test_source_names.py`` reads every reader behind those four tabs and fails when one
+writes a key that has no name here and is not listed there as deliberately unnamed.
 """
 
 SOURCE_NAMES: dict[str, str] = {
@@ -52,6 +58,43 @@ SOURCE_NAMES: dict[str, str] = {
     "general": "Meneame General",
     "tecnologia": "Meneame Tech",
     "kdnuggets.com": "KDnuggets",
+    # The Knowledge Garden. Lobsters, Dev.to and LessWrong write the key of their registry: the name is the registry's.
+    # Open Source Projects writes the host of its site in a field of its model: the registry's name too, the one an entry
+    # that carried no source gets.
+    "lobsters": "Lobsters",
+    "dev.to": "Dev.to",
+    "lesswrong": "LessWrong",
+    "opensourceprojects.dev": "Open Source Projects",
+    # The Tech Radar keeps the source on the records its star saves. A key that is a source of the radar takes the name the
+    # radar gives it (the label of RADAR_SOURCES without its icon); the others are the name of their site.
+    "azure_blog": "Azure Blog",
+    "verge_ai": "The Verge AI",
+    "ollama_library": "Ollama",
+    "selfhosted": "Self-Hosted",
+    "linuxserver": "LinuxServer.io",
+    "unraid_forums": "Unraid Announcements",
+    "lemmy": "Lemmy",
+    "infoq.com": "InfoQ",
+    "thenewstack.io": "The New Stack",
+    "phoronix": "Phoronix",
+    "servethehome": "ServeTheHome",
+    "changelog.com": "Changelog",
+    "github_trending": "GH Trending",
+    "producthunt": "Product Hunt",
+    "hn_frontpage": "Hacker News",
+    "wired": "Wired",
+    "mit_techreview": "MIT Tech Review",
+    "xataka": "Xataka",
+    # Shopping + Scavenging: the name is the label of the subtab the entry is shown in, except ``ipt``, the key the
+    # aggregator gives the listing of its config, which takes the name of the site.
+    "abtorrents": "ABTorrents",
+    "audible_releases_etl": "Audible",
+    "gumroad_scraper": "Gumroad free",
+    "ipt": "IPTorrents",
+    "lifetimo": "Lifetimo",
+    "viajeros_piratas": "Viajeros piratas",
+    "humble.dadand.dev": "Humble books",
+    "uneed.best": "Uneed",
 }
 
 
