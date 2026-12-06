@@ -215,6 +215,11 @@ def test_the_age_of_a_rule_is_one_age_whichever_way_its_stamp_says_it(text: str,
     assert notifications_tab._format_created(text) == "28 nov 2026 12:20 UTC"
 
 
+def test_the_age_of_a_rule_dated_in_another_zone_is_its_instant() -> None:
+    """``_format_created`` reads through ``read_stamp()`` (T-428): ``+02:00`` is 12:20 in UTC, the clock the line prints."""
+    assert notifications_tab._format_created(ANOTHER_ZONE) == "28 nov 2026 12:20 UTC"
+
+
 def test_the_rules_of_a_mixed_list_are_each_dated_the_same() -> None:
     """A list of rules dated before and after T-409: one card per rule, and one date for the three shapes."""
     rules = [{"id": f"rule_{index}", "name": "X", "created_at": text} for index, text in enumerate(SAID)]
@@ -228,6 +233,27 @@ def test_the_rules_of_a_mixed_list_are_each_dated_the_same() -> None:
 def test_the_metrics_tab_prints_one_instant_one_way(text: str, way: str) -> None:
     """``metrics_tab._format_datetime``: a stamp without its zone is UTC, and is printed in UTC."""
     assert metrics_tab._format_datetime(text) == "28 nov 2026 12:20 UTC"
+
+
+def test_the_metrics_tab_prints_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``_format_datetime`` and ``_parse_datetime`` read through ``read_stamp()`` (T-428): ``+02:00`` is 12:20 in UTC, the aware clock of the tab.
+
+    ``_parse_datetime`` used to answer a stamp with another offset on the clock of the stamp (``14:20+02:00``): the instant was
+    right, and its docstring promises an aware UTC datetime. ``_format_datetime`` converted on its own, and printed right.
+    """
+    assert metrics_tab._format_datetime(ANOTHER_ZONE) == "28 nov 2026 12:20 UTC"
+    parsed = metrics_tab.MetricsManager()._parse_datetime(ANOTHER_ZONE)
+    assert parsed == datetime(2026, 11, 28, 12, 20, tzinfo=UTC) and parsed.utcoffset() == timedelta(0)
+
+
+def test_the_metrics_tab_parses_the_ways_to_one_clock_and_sorts_them() -> None:
+    """One stamp with a zone, one without and one in another zone: sorted by their instants (aware moments already were), and
+    every one of them on the aware clock of UTC (the third used to stay on ``+02:00``)."""
+    parse = metrics_tab.MetricsManager()._parse_datetime
+
+    parsed = sorted(parse(text) for text in (MOMENT + "+00:00", MOMENT, ANOTHER_ZONE, "2026-11-27T12:20:00"))
+
+    assert [moment.isoformat() for moment in parsed] == ["2026-11-27T12:20:00+00:00", "2026-11-28T12:20:00+00:00", "2026-11-28T12:20:00+00:00", "2026-11-28T12:20:00+00:00"]
 
 
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)
