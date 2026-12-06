@@ -11,7 +11,9 @@ Output:
     - JSON file: data/news/venturebeat_latest.json
     - CSV file: data/news/venturebeat_latest.csv
 
-The feeds are asked for with ``requests`` and the User-Agent of the project, one request each and a second apart.
+The feeds are asked for with ``requests`` and a browser's User-Agent (``SCRAPER_DEFAULT_USER_AGENT``), one request each
+and a second apart. They keep that one: the project's own agent (``WATCHTOWER_USER_AGENT``) got 429 on each of the six feeds
+on 2026-12-06, six seconds after the browser's agent got the feed, and again on a single request half a minute later (T-406).
 Until 2026-12-05 they went through ``cloudscraper``, and the gaming feed, the one behind Cloudflare, answered 403
 to it in most runs (T-381 (27)). A feed that is not read is said at ERROR and the run goes on with the others; a run
 that reads none of them fails and keeps the previous file.
@@ -46,11 +48,12 @@ FEED_PAUSE_SECONDS = 1.0  # between two feeds: the site answers 429 to a burst o
 
 
 def fetch_venturebeat_feed(source: str, url: str) -> feedparser.FeedParserDict:
-    """Fetches and parses ONE feed of VentureBeat, with ``requests`` and the User-Agent of the project.
+    """Fetches and parses ONE feed of VentureBeat, with ``requests`` and a browser's User-Agent.
 
     One request, and none again in the run: a refusal stands until the next cycle. Until T-381 (27) the six feeds went
     through ``cloudscraper``, and the one of them behind Cloudflare, the gaming feed, answered 403 to it in most runs
-    (22 of 35 from 2026-12-03 to 2026-12-05) while a plain request got the same feed.
+    (22 of 35 from 2026-12-03 to 2026-12-05) while a plain request got the same feed. The agent stays the browser's,
+    not the project's own: it answered 429 on every feed (T-406, the docstring of the module).
 
     Args:
         source: The name of the feed in the log.

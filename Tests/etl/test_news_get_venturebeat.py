@@ -208,11 +208,12 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeyp
     assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "venturebeat_security"]
 
 
-def test_the_feeds_are_read_with_requests_and_the_project_user_agent(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """One request per feed, through ``requests``, with the User-Agent of the project and the timeout of the module (T-381 (27)).
+def test_the_feeds_are_read_with_requests_and_the_browser_user_agent(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One request per feed, through ``requests``, with a browser's User-Agent and the timeout of the module (T-381 (27)).
 
     ``cloudscraper`` read the six feeds until 2026-12-05 and the gaming feed, behind Cloudflare, answered 403 to it in most
-    runs. A plain request with this User-Agent got the same feed.
+    runs. A plain request with this User-Agent got the same feed. It stays: the project's own agent got 429 on each of the
+    six feeds on 2026-12-06 (T-406).
     """
     client = _serve(monkeypatch)
 

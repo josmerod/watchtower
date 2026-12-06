@@ -30,7 +30,7 @@ from urllib.parse import unquote
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -65,7 +65,7 @@ _LEADING_HEADING = re.compile(r"\s*<h[1-6][^>]*>(.*?)</h[1-6]>", re.DOTALL)
 @with_retry
 def _fetch(url: str) -> bytes:
     """Fetch one document, retrying transient network/HTTP errors."""
-    response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=REQUEST_TIMEOUT)
+    response = requests.get(url, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=REQUEST_TIMEOUT)
     response.raise_for_status()
     return response.content
 

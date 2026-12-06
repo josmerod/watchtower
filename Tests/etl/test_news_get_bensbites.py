@@ -130,7 +130,7 @@ def test_fetch_returns_the_entries(monkeypatch: pytest.MonkeyPatch, no_waits: li
     monkeypatch.setattr(bensbites.requests, "get", get)
 
     assert len(bensbites.fetch_feed()) == 3
-    assert asked == [{"url": bensbites.RSS_URL, "headers": {"User-Agent": bensbites.SCRAPER_DEFAULT_USER_AGENT}, "timeout": 30}]
+    assert asked == [{"url": bensbites.RSS_URL, "headers": {"User-Agent": bensbites.WATCHTOWER_USER_AGENT}, "timeout": 30}]
     assert no_waits == []
 
 

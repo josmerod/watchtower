@@ -15,7 +15,7 @@ from typing import Any
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -45,7 +45,7 @@ def fetch_lobsters() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     logger.info(f"Fetching Lobsters RSS: {FEED_URL}")
     try:
-        response = requests.get(FEED_URL, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
+        response = requests.get(FEED_URL, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=30)
         response.raise_for_status()
         feed = feedparser.parse(response.content)
         if feed.bozo:

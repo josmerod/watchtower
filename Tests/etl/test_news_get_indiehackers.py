@@ -24,7 +24,7 @@ import pytest
 import requests
 from bs4 import BeautifulSoup
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_indiehackers as indiehackers
 from src.utils import file_system
 
@@ -303,7 +303,7 @@ def test_fetch_asks_for_the_newest_page_once_with_a_browser_user_agent(monkeypat
     calls = _serve(monkeypatch, _Response(_page()))
 
     assert [post["title"] for post in indiehackers.fetch_newest_posts()] == TITLES
-    assert calls == [{"url": NEWEST_URL, "headers": {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, "timeout": 30}]
+    assert calls == [{"url": NEWEST_URL, "headers": {"User-Agent": WATCHTOWER_USER_AGENT}, "timeout": 30}]
     assert no_waits == []
 
 

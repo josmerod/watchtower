@@ -25,7 +25,7 @@ from typing import Any
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
@@ -51,7 +51,7 @@ def fetch_feed(url: str = RSS_URL, max_retries: int = 3, retry_delay: int = 5) -
     for attempt in range(max_retries):
         try:
             logger.info(f"Fetching RSS feed from {url}")
-            response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
+            response = requests.get(url, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=30)
             response.raise_for_status()
             feed = feedparser.parse(response.content)
             if feed.entries:

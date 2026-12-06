@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import xteink_firmware_etl as etl
 from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness
 
@@ -235,7 +235,7 @@ def test_a_refused_host_is_asked_four_times_before_it_is_given_up(monkeypatch: p
     assert [url for url, _, _ in calls] == [etl.BUILD_INDEX_URL] * 4
     (url, headers, timeout), *_ = calls
     assert url == etl.BUILD_INDEX_URL and timeout == etl.REQUEST_TIMEOUT
-    assert headers["User-Agent"] == SCRAPER_DEFAULT_USER_AGENT
+    assert headers["User-Agent"] == WATCHTOWER_USER_AGENT
 
 
 def test_the_run_asks_the_three_sources_in_turn_and_writes_them_newest_first(monkeypatch: pytest.MonkeyPatch, waits: list[float], root: Path) -> None:
