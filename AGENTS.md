@@ -71,7 +71,7 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-06, after PR #129 and with the ETL of T-405 on top; re-check before quoting them.
+Counts were measured on 2026-12-06, after PR #139; re-check before quoting them.
 
 - **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 206
   modules, every `.py` file under it, `__init__.py` included). Of the

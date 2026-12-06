@@ -17,10 +17,12 @@ Modes:
 The ETL step runs exactly ``ETL_SCRIPTS``, the list of
 ``run_all_etl_orchestrator.py``: it is imported from that file each time a
 cycle is planned and never copied here, so a source registered for
-production runs here too. The scripts go four at a time, as the orchestrator
-runs them, each as ``uv run python <script>`` from the repository root, with
-its output in ``logs/launcher/<script>.log``. One that exits with an error is
-restarted at once, three times at most; one that exits with 0 is done.
+production runs here too. The scripts go five at a time, as the orchestrator
+runs them (``DEFAULT_ETL_WORKERS``, the launcher's own default: the five that
+``run_all_etl.sh`` passes to the orchestrator), each as ``uv run python
+<script>`` from the repository root, with its output in
+``logs/launcher/<script>.log``. One that exits with an error is restarted at
+once, three times at most; one that exits with 0 is done.
 """
 
 import argparse
