@@ -11,7 +11,7 @@ from urllib3.util.retry import Retry
 
 from src.config.settings import get_settings
 from src.models.news import ContentLanguage, NewsArticleModel
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 
 # Add project root to Python path
@@ -199,7 +199,7 @@ def transform_articles_to_model(raw_articles: list[dict[str, Any]], query_source
 def process_articles(articles: list[NewsArticleModel]) -> list[dict[str, Any]]:
     logger.info(f"Processing {len(articles)} articles.")
     processed_data = []
-    current_time_iso = utc_now().isoformat()
+    current_time_iso = utc_stamp(utc_now())  # an instant in UTC that names its zone, as the stamps of the model do
     for article_model in articles:
         article_dict = article_model.model_dump(mode="json")  # Ensures datetime is ISO string
         article_dict["platform"] = "newsapi"
