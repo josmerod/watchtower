@@ -5,14 +5,21 @@ A dump straight onto a file truncates it first, so one that fails in the middle 
 test hands to a module is under ``tmp_path``.
 """
 
+import importlib
 import json
+import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import src.utils.file_system as file_system
 
 PREVIOUS = b'{"previous": true}'
+TITLE = "Ñandú · 木"  # not ASCII on purpose: it tells a dump that keeps it from one that escapes it
+# Taken before any test patches them: a patch made inside a loop then wraps the real ones, not the patch of the round before.
+_REAL_DUMP = json.dump
+_REAL_WRITE_TEXT = Path.write_text
 
 
 class Model:
@@ -27,12 +34,22 @@ class Model:
 
 def record(**fields: Any) -> Model:
     """A record with a title the non-ASCII of which tells an escaped dump from one that keeps it."""
-    return Model(title="Ñandú · 木", **fields)
+    return Model(title=TITLE, **fields)
 
 
 def refused(**fields: Any) -> Model:
     """A record ``json.dump`` begins and cannot finish: a long title, then a set."""
     return Model(title="long " * 50, tags={1, 2}, **fields)
+
+
+def dict_record(**fields: Any) -> dict[str, Any]:
+    """A record as the ETLs that work with dictionaries hold it."""
+    return {"title": TITLE, **fields}
+
+
+def refused_dict_record(**fields: Any) -> dict[str, Any]:
+    """A dictionary ``json.dump`` begins and cannot finish: a long title, then a set."""
+    return {"title": "long " * 50, "tags": {1, 2}, **fields}
 
 
 def previous(path: Path) -> bytes:
@@ -53,33 +70,84 @@ def entries(folder: Path) -> list[str]:
 
 
 def json_files(folder: Path) -> dict[str, bytes]:
-    """The JSON files under ``folder`` by name, with their bytes."""
-    return {path.name: path.read_bytes() for path in sorted(folder.glob("*.json"))}
+    """The JSON files under ``folder`` and below, by their path from ``folder``, with their bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*.json"))}
 
 
 def temporary_files(folder: Path) -> list[str]:
-    return [name for name in entries(folder) if name.endswith(".tmp")]
+    """The temporary files under ``folder`` and below: a half-written one that was not removed shows here."""
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*.tmp") if path.is_file())
 
 
-def dump_fails_on(monkeypatch, call: int) -> list[str]:
-    """Make the ``call``-th JSON dump from now on stop after one brace and raise ``OSError``, as on a full disk; the others run.
+def writes_fail_on(monkeypatch, call: int | None) -> list[str]:
+    """Make the ``call``-th JSON write from now on stop after one brace and raise ``OSError``, as on a full disk; the others run.
 
-    ``json`` is one module object, so this reaches the helper and a dump in place alike, whatever module writes. Returns the list
-    the names of the files written so far go to: after the run, its ``call``-th name is the file whose write failed.
+    Both ways of writing are watched, and ``json`` is one module object, so this reaches ``write_json_whole`` and a dump in place
+    alike, whatever module writes: ``json.dump`` onto a handle, and ``Path.write_text`` with the text of a JSON document. Returns
+    the list the names of the files written so far go to: after a run, its ``call``-th name is the file whose write failed.
 
     Args:
         monkeypatch: The test's, undone when the test ends.
-        call: The number of the dump that fails, from 1.
+        call: The number of the write that fails, from 1; None counts the writes and lets them all run.
     """
-    real = json.dump
     written: list[str] = []
 
-    def half_way(data: Any, handle: Any, **options: Any) -> None:
-        written.append(os.path.basename(getattr(handle, "name", "?")))
-        if len(written) == call:
-            handle.write("{")
+    def counted(name: str) -> None:
+        written.append(name)
+        if call is not None and len(written) == call:
             raise OSError("disk full")
-        real(data, handle, **options)
 
-    monkeypatch.setattr(file_system.json, "dump", half_way)
+    def dump(data: Any, handle: Any, **options: Any) -> None:
+        if call is not None and len(written) + 1 == call:
+            handle.write("{")
+        counted(os.path.basename(getattr(handle, "name", "?")))
+        _REAL_DUMP(data, handle, **options)
+
+    def write_text(path: Path, text: str, *args: Any, **options: Any) -> int:
+        if not text.lstrip().startswith(("{", "[")):  # not a JSON document: not one of the writes watched
+            return _REAL_WRITE_TEXT(path, text, *args, **options)
+        if call is not None and len(written) + 1 == call:
+            _REAL_WRITE_TEXT(path, "{")
+        counted(path.name)
+        return _REAL_WRITE_TEXT(path, text, *args, **options)
+
+    monkeypatch.setattr(file_system.json, "dump", dump)
+    monkeypatch.setattr(Path, "write_text", write_text)
     return written
+
+
+def etl_without_a_run(module_path: str, class_name: str, output_dir: Path) -> Any:
+    """An ETL built with ``__new__``, with what ``load`` reads to write: its output folder and a logger.
+
+    Nothing else is set: ``__init__`` makes folders, reads the settings and may build a session, and ``load`` makes no request.
+    """
+    module = importlib.import_module(module_path)
+    cls = getattr(module, class_name)
+    etl = cls.__new__(cls)
+    etl.output_dir = output_dir
+    etl.logger = logging.getLogger(f"test.json_whole.{class_name}")
+    return etl
+
+
+class Saver(NamedTuple):
+    """A save step under test, with its output under ``tmp_path``.
+
+    run: Called with the records to save; raises what the module raises.
+    folder: Where its JSON files land, with what is under it.
+    good: The records of a run that can be saved; extra fields go into each record.
+    refused: The records of a run ``json`` cannot encode, or None when the module writes such a value through ``str``.
+    default: ``"str"`` when the module hands ``str`` to ``json.dump`` for a value it does not know; None when it refuses one.
+    """
+
+    run: Callable[[list[Any]], Any]
+    folder: Path
+    good: Callable[..., list[Any]]
+    refused: Callable[..., list[Any]] | None
+    default: str | None
+
+
+def saver(run: Callable[[list[Any]], Any], folder: Path, *, good: Callable[..., list[Any]] | None = None, refused: Callable[..., list[Any]] | None = None, default: str | None = None) -> Saver:
+    """A ``Saver`` of dictionary records, unless its records are given."""
+    make = good or (lambda **extra: [dict_record(**extra)])
+    turn_away = refused or (None if default else (lambda **extra: [*make(**extra), refused_dict_record()]))
+    return Saver(run, folder, make, turn_away, default)

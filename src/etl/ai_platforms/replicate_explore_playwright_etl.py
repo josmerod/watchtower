@@ -8,7 +8,6 @@ Reference: https://replicate.com/explore
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import UTC, datetime
 from typing import Any
@@ -16,7 +15,7 @@ from typing import Any
 from playwright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("ReplicateExploreETL")
@@ -194,10 +193,8 @@ def save_replicate_explore(items: list[dict[str, Any]]) -> None:
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_file = os.path.join(out_dir, f"replicate_explore_{ts}.json")
     latest_file = os.path.join(out_dir, "replicate_explore_latest.json")
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(items, f, indent=2, ensure_ascii=False)
-    with open(latest_file, "w", encoding="utf-8") as f:
-        json.dump(items, f, indent=2, ensure_ascii=False)
+    write_json_whole(json_file, items)
+    write_json_whole(latest_file, items)
     logger.info("Saved Replicate explore latest and timestamped outputs")
 
 

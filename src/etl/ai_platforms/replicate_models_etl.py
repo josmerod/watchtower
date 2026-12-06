@@ -6,14 +6,13 @@ If token missing, exits gracefully.
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import UTC, datetime
 from typing import Any
 
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("ReplicateModelsETL")
@@ -69,10 +68,8 @@ def save_replicate(items: list[dict[str, Any]]) -> None:
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_file = os.path.join(output_dir, f"replicate_trending_{ts}.json")
     latest_file = os.path.join(output_dir, "replicate_trending_latest.json")
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(items, f, indent=2, ensure_ascii=False)
-    with open(latest_file, "w", encoding="utf-8") as f:
-        json.dump(items, f, indent=2, ensure_ascii=False)
+    write_json_whole(json_file, items)
+    write_json_whole(latest_file, items)
     logger.info("Saved Replicate trending latest and timestamped outputs")
 
 

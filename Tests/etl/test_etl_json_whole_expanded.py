@@ -73,7 +73,7 @@ def test_a_dump_that_fails_in_the_middle_leaves_every_previous_file_as_it_was(tm
     assert len(before) == 3
 
     for call in range(1, 4):
-        names = whole.dump_fails_on(monkeypatch, call)
+        names = whole.writes_fail_on(monkeypatch, call)
 
         with pytest.raises(OSError, match="disk full"):
             etl.load(GOOD)
