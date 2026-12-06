@@ -427,9 +427,11 @@ def _three_etls(tmp_path: Path) -> dict[str, str]:
 
 @pytest.mark.parametrize("clock", CLOCKS.values(), ids=CLOCK_IDS)
 def test_the_health_of_the_dashboard_reads_every_way_and_answers_naming_utc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock) -> None:
-    """``last_run_time`` and the times of the summary are read with ``datetime``, aware for a zoned stamp and naive for one without.
+    """``last_run_time`` and the times of the summary were read with ``datetime``, aware for a zoned stamp and naive for one without.
 
-    The fields are ``Stamp`` from this change on: the model brings both to the clock of ``utc_now()``, and a dump writes the zone.
+    The fields are ``Stamp``: the model brought both to the clock of ``utc_now()``, and a dump writes the zone. Since T-428
+    ``health_monitor`` reads through ``read_stamp()`` before the model sees the value; the answer is the same, and the clock
+    patched on the module decides nothing any more.
     """
     monkeypatch.setattr(dashboard, "datetime", clock(MOMENT.replace(tzinfo=UTC)))
     monkeypatch.setattr(dashboard, "utc_now", lambda: MOMENT)
@@ -450,6 +452,25 @@ def test_the_health_of_the_dashboard_reads_every_way_and_answers_naming_utc(tmp_
     overall = monitor.calculate_overall_health()
     assert overall.timestamp == MOMENT
     assert overall.model_dump()["timestamp"] == ZONED and json.loads(overall.model_dump_json())["timestamp"] == ZONED
+
+
+def test_the_health_of_the_dashboard_reads_a_stamp_of_another_offset_as_the_instant_it_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``2026-12-06T08:00:04.500000+02:00`` is 06:00:04.5 in UTC: the clock of the models keeps the instant, and the dump names UTC (T-428)."""
+    monkeypatch.setattr(dashboard, "utc_now", lambda: MOMENT)
+    monkeypatch.setattr(dashboard, "registered_scripts", lambda project_root: None)
+    two_hours_ahead = "2026-12-06T08:00:04.500000+02:00"
+    metrics = tmp_path / "data" / "metrics"
+    _write(metrics / "alpha" / "latest_metrics.json", {"etl_name": "alpha", "end_time": two_hours_ahead, "records_loaded": 3, "success_rate": 100.0})
+    _write(metrics / "etl_runs_latest.json", {"generated_at": "2026-12-06T06:00:04", "runs": {"alpha": {"etl_name": "alpha", "end_time": two_hours_ahead, "records_loaded": 3, "success": True}}})
+    monitor = dashboard.HealthMonitor(str(tmp_path / "data"))
+
+    health = monitor.calculate_etl_health("alpha")
+    summary = monitor.generate_metrics_summary()
+
+    assert health.last_run_time == MOMENT and health.last_run_time.tzinfo is None
+    assert summary.last_etl_run_times == {"alpha": MOMENT}
+    assert health.model_dump()["last_run_time"] == ZONED
+    assert summary.model_dump()["last_etl_run_times"] == {"alpha": ZONED}
 
 
 def test_an_entry_of_the_cache_read_from_a_dump_with_its_zone_expires_against_the_clock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

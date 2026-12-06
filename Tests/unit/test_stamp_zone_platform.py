@@ -67,6 +67,20 @@ def test_a_unix_time_read_by_the_tabs_is_the_epoch_of_utc_whatever_the_clock(clo
     assert dashboard_utils.parse_date_universal(str(int(MOMENT.replace(tzinfo=UTC).timestamp()))) == MOMENT.replace(tzinfo=UTC)
 
 
+def test_the_one_date_reader_of_the_tabs_reads_a_stamp_of_another_offset_as_the_instant_it_names() -> None:
+    """``2026-11-28T14:20:00+02:00`` is 12:20 in UTC: the reader converts instead of keeping the wall clock of the stamp (T-428)."""
+    assert dashboard_utils.parse_date_universal("2026-11-28T14:20:00+02:00") == MOMENT.replace(tzinfo=UTC)
+
+
+def test_the_one_date_reader_of_the_tabs_holds_stamps_of_both_kinds_side_by_side() -> None:
+    """The three ways in one list, sorted: every one comes out aware, so the sort raises nothing and orders by the instants."""
+    older = MOMENT - timedelta(hours=25)
+
+    parsed = sorted(dashboard_utils.parse_date_universal(text) for text in (said(MOMENT, "without a zone"), said(older, "with +00:00"), "2026-11-28T14:20:00+02:00"))
+
+    assert parsed == [older.replace(tzinfo=UTC), MOMENT.replace(tzinfo=UTC), MOMENT.replace(tzinfo=UTC)]
+
+
 # --- The tabs that read a date one value at a time ---------------------------------------------------------------
 
 
