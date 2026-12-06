@@ -85,8 +85,8 @@ Steps 1–5, plus:
 | Failure | a stage raises `ETLError` after its retries, so the script exits 1 | a failed request propagates and a run that read nothing raises before writing, so the script exits 1 (PR 108 and PR 109); an aggregator fails only when nothing at all could be read |
 | Fits when | the source is flaky or heavy and you want that machinery | fetch → normalize → write the files a tab reads |
 
-Of the 123 entries on 2026-12-05 — one watcher among them —
-the 122 ETLs split into 35 in the `BaseETL` family and 87 plain. Copy a
+Of the 124 entries on 2026-12-06 — one watcher among them —
+the 123 ETLs split into 35 in the `BaseETL` family and 88 plain. Copy a
 sibling of the subpackage you are editing: its style, output path and file
 name are the convention there.
 
