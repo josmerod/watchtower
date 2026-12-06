@@ -10,6 +10,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -129,6 +130,25 @@ def etl_without_a_run(module_path: str, class_name: str, output_dir: Path) -> An
     return etl
 
 
+def freeze_clock(module: Any, monkeypatch, moment: datetime) -> None:
+    """One moment for the clocks a module reads: ``utc_now`` and ``datetime.now``, when it has them.
+
+    For a step whose files carry the time of the run: one run then writes the bytes of the one before, and a file that differs
+    after a failed run was written where it should not have been. Not for a step that asks ``isinstance`` of its ``datetime``:
+    a value of the real class is not an instance of the clock.
+    """
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+
+    if hasattr(module, "utc_now"):
+        monkeypatch.setattr(module, "utc_now", lambda: moment)
+    if hasattr(module, "datetime"):
+        monkeypatch.setattr(module, "datetime", Clock)
+
+
 class Saver(NamedTuple):
     """A save step under test, with its output under ``tmp_path``.
 
@@ -137,6 +157,8 @@ class Saver(NamedTuple):
     good: The records of a run that can be saved; extra fields go into each record.
     refused: The records of a run ``json`` cannot encode, or None when the module writes such a value through ``str``.
     default: ``"str"`` when the module hands ``str`` to ``json.dump`` for a value it does not know; None when it refuses one.
+    raises_on_write: False when the step keeps the error of a write to a log line and goes on; the files then say what happened.
+    raises_on_refused: False when the step keeps the error of the encoder to a log line and goes on.
     """
 
     run: Callable[[list[Any]], Any]
@@ -144,10 +166,12 @@ class Saver(NamedTuple):
     good: Callable[..., list[Any]]
     refused: Callable[..., list[Any]] | None
     default: str | None
+    raises_on_write: bool = True
+    raises_on_refused: bool = True
 
 
-def saver(run: Callable[[list[Any]], Any], folder: Path, *, good: Callable[..., list[Any]] | None = None, refused: Callable[..., list[Any]] | None = None, default: str | None = None) -> Saver:
+def saver(run: Callable[[list[Any]], Any], folder: Path, *, good: Callable[..., list[Any]] | None = None, refused: Callable[..., list[Any]] | None = None, default: str | None = None, raises_on_write: bool = True, raises_on_refused: bool = True) -> Saver:
     """A ``Saver`` of dictionary records, unless its records are given."""
     make = good or (lambda **extra: [dict_record(**extra)])
     turn_away = refused or (None if default else (lambda **extra: [*make(**extra), refused_dict_record()]))
-    return Saver(run, folder, make, turn_away, default)
+    return Saver(run, folder, make, turn_away, default, raises_on_write, raises_on_refused)

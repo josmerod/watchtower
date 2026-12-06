@@ -79,12 +79,60 @@ def _weekly_digest(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(lambda records: module.save_digest({**digest, "top_terms": records}, output_dir=out), out)
 
 
+# --- arxiv ---
+
+
+def _alphaxiv(root: Path, monkeypatch) -> whole.Saver:
+    """``save_trending_papers``: the latest file alone, under ``data/arxiv/``."""
+    module = _module("src.etl.arxiv.alphaxiv_trending_etl")
+    _under(root, module, monkeypatch)
+    return whole.saver(module.save_trending_papers, root / "data" / "arxiv")
+
+
+def _hf_daily_papers(root: Path, monkeypatch) -> whole.Saver:
+    """``save_daily_papers``: a dated copy and the latest one under ``data/arxiv/``."""
+    module = _module("src.etl.arxiv.hf_daily_papers_etl")
+    _under(root, module, monkeypatch)
+    return whole.saver(module.save_daily_papers, root / "data" / "arxiv")
+
+
+def _hf_citation_cache(root: Path, monkeypatch) -> whole.Saver:
+    """``save_citation_cache``: the cache of the citations, one file under ``data/arxiv/``. A write that fails is a warning
+    there, never the error of the run; a value ``json`` refuses is still raised."""
+    module = _module("src.etl.arxiv.hf_daily_papers_etl")
+    _under(root, module, monkeypatch)
+    return whole.saver(lambda records: module.save_citation_cache({str(number): record for number, record in enumerate(records)}), root / "data" / "arxiv", raises_on_write=False)
+
+
+def _arxiv(root: Path, monkeypatch) -> whole.Saver:
+    """``ArxivETL.load``: a dated copy and the latest one under ``arxiv/output/json/``, the latest file of the dashboard and its
+    ten splits by category under ``data/``, and the cluster statistics under ``arxiv/processed/``. A write that fails is an
+    error line there and the run goes on, as it does today. The clock is frozen: the statistics carry ``generated_at``."""
+    etl = whole.etl_without_a_run("src.etl.arxiv.arxiv_etl", "ArxivETL", root / "data" / "arxiv" / "output")
+    etl.data_dir = root / "data"
+    whole.freeze_clock(_module("src.etl.arxiv.arxiv_etl"), monkeypatch, STAMP)
+
+    def good(**extra) -> list[dict]:
+        return [whole.dict_record(categories=["cs.LG"], cluster_id=1, cluster_label="learning", **extra)]
+
+    def refused(**extra) -> list[dict]:
+        # One record, as the good run: the statistics count the papers and their clusters, and are written after the files
+        # json refused. With no category it reaches none of the splits by category either.
+        return [whole.refused_dict_record(categories=[], cluster_id=1, cluster_label="learning", **extra)]
+
+    return whole.saver(etl.load, root / "data", good=good, refused=refused, raises_on_write=False, raises_on_refused=False)
+
+
 BUILDERS = {
     "ai_platforms/ollama_library_etl.py": _ollama_library,
     "ai_platforms/replicate_models_etl.py": _replicate_models,
     "ai_platforms/replicate_explore_playwright_etl.py": _replicate_explore,
     "analytics/trends_etl.py": _trends,
     "analytics/weekly_digest_etl.py": _weekly_digest,
+    "arxiv/alphaxiv_trending_etl.py": _alphaxiv,
+    "arxiv/arxiv_etl.py::load": _arxiv,
+    "arxiv/hf_daily_papers_etl.py::save_daily_papers": _hf_daily_papers,
+    "arxiv/hf_daily_papers_etl.py::save_citation_cache": _hf_citation_cache,
 }
 
 
@@ -125,8 +173,12 @@ def test_every_write_that_cannot_be_finished_leaves_the_previous_files_as_they_w
     for call in range(1, len(names) + 1):
         names = whole.writes_fail_on(monkeypatch, call)
 
-        with pytest.raises(OSError, match="disk full"):
-            saver.run(good)
+        if saver.raises_on_write:
+            with pytest.raises(OSError, match="disk full"):
+                saver.run(good)
+            assert len(names) == call, names  # the run stopped at the write that failed
+        else:
+            saver.run(good)  # the step keeps the error to a log line and goes on: its files say what happened
 
         after = whole.json_files(saver.folder)
         for name, content in before.items():
@@ -138,14 +190,18 @@ def test_every_write_that_cannot_be_finished_leaves_the_previous_files_as_they_w
 
 @pytest.mark.parametrize("key", sorted(BUILDERS))
 def test_data_that_cannot_be_encoded_leaves_the_previous_files_as_they_were(tmp_path, monkeypatch, key):
-    """The error is raised, every file of the run before is still there as it was, and no temporary file is left behind."""
+    """The error is raised (or logged, where the step only logs it), every file of the run before is still there as it was, and
+    no temporary file is left behind."""
     saver = _saver(key, tmp_path, monkeypatch)
     assert saver.refused is not None, "the module writes a value json does not know through str: it has its own test"
     saver.run(saver.good())
     before = whole.json_files(saver.folder)
 
-    with pytest.raises(TypeError):
-        saver.run(saver.refused())
+    if saver.raises_on_refused:
+        with pytest.raises(TypeError):
+            saver.run(saver.refused())
+    else:
+        saver.run(saver.refused())  # the step keeps the error to a log line and goes on
 
     after = whole.json_files(saver.folder)
     for name, content in before.items():

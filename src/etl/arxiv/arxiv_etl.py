@@ -17,6 +17,7 @@ except Exception:
     PapersWithCodeClient = None
 
 from src.etl.base import BaseETL
+from src.utils.file_system import write_json_whole
 from src.utils.github_utils import find_github_links_in_text, get_github_repo_info, get_github_repo_info_batch
 from src.utils.nlp_classifier import NLPContentClassifier
 from src.watchers.arxiv_watcher import ArxivWatcher
@@ -277,10 +278,7 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         # Save as JSON
         json_file = json_dir / f"papers_{timestamp}.json"
         try:
-            json_file.write_text(
-                json.dumps(transformed_papers, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            write_json_whole(json_file, transformed_papers)
             self.logger.info(f"Saved JSON to {json_file}")
         except Exception as e:
             self.logger.error(f"Error saving JSON: {e!s}")
@@ -314,20 +312,14 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         # Save latest aliases for easy access (dashboard)
         try:
             latest_json = json_dir / "latest_papers.json"
-            latest_json.write_text(
-                json.dumps(transformed_papers, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            write_json_whole(latest_json, transformed_papers)
 
             latest_csv = csv_dir / "latest_papers.csv"
             df.to_csv(latest_csv, index=False, encoding="utf-8")
 
             # Canonical latest files for dashboard tabs
             dashboard_latest_all = self.data_dir / "arxiv_papers_latest.json"
-            dashboard_latest_all.write_text(
-                json.dumps(transformed_papers, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            write_json_whole(dashboard_latest_all, transformed_papers)
 
             # Simple per-category splits
             def by_cat(prefix: str):
@@ -347,7 +339,7 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
                 "arxiv_data_engineering_latest.json": by_cat("cs.DB") + by_cat("cs.DS") + by_cat("cs.IR"),
             }
             for filename, items in splits.items():
-                (self.data_dir / filename).write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+                write_json_whole(self.data_dir / filename, items)
 
             self.logger.info("Updated latest ArXiv dashboard files")
         except Exception as e:
@@ -412,7 +404,7 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         processed_dir.mkdir(parents=True, exist_ok=True)
         stats_file = processed_dir / "cluster_statistics.json"
         try:
-            stats_file.write_text(json.dumps(statistics, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_json_whole(stats_file, statistics)
             self.logger.info(f"Saved cluster statistics to {stats_file}")
         except Exception as e:
             self.logger.error(f"Error saving cluster statistics: {e!s}")
