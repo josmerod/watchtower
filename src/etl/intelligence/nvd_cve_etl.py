@@ -5,7 +5,6 @@ Monitors real-time CVEs and cybersecurity threats via NVD REST API 2.0.
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,6 +13,7 @@ from src.etl.base import BaseETL
 from src.etl.proxy_manager import ProxyManager
 from src.exceptions.etl import LoadError
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 CVES_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
@@ -193,10 +193,8 @@ class NVDEtl(BaseETL):
         latest_file = self.output_dir / "nvd_cve_latest.json"
 
         try:
-            with open(output_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, default=str)
-            with open(latest_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, default=str)
+            write_json_whole(output_file, data, default=str)
+            write_json_whole(latest_file, data, default=str)
 
             self.metrics.records_loaded = len(data)
             self.logger.info(f"Successfully saved {len(data)} records to {latest_file}")

@@ -31,7 +31,6 @@ Output:
     ``stack_matches`` the per-repo KEV cross matches.
 """
 
-import json
 import os
 import re
 from collections.abc import Callable
@@ -46,7 +45,7 @@ from src.alerts import rules_store
 from src.alerts.rules_store import sync_stack_cve_rules
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.security.stack_cves import match_stack_to_kev, total_stack_matches
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -214,8 +213,7 @@ def save_security_entries(entries: list[dict[str, Any]], stack_matches: list[dic
     latest = os.path.join(output_dir, "security_latest.json")
     snapshot = os.path.join(output_dir, f"security_{timestamp}.json")
     for path in (snapshot, latest):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, payload)
     logger.info(f"Saved {len(entries)} security entries ({total_stack_matches(payload['stack_matches'])} stack matches) to {latest}")
 
 

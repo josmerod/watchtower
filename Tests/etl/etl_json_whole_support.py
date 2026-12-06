@@ -9,6 +9,7 @@ import importlib
 import json
 import logging
 import os
+import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ TITLE = "Ñandú · 木"  # not ASCII on purpose: it tells a dump that keeps it 
 # Taken before any test patches them: a patch made inside a loop then wraps the real ones, not the patch of the round before.
 _REAL_DUMP = json.dump
 _REAL_WRITE_TEXT = Path.write_text
+_REAL_COPY = {"copy": shutil.copy, "copy2": shutil.copy2}
 
 
 class Model:
@@ -84,9 +86,10 @@ def temporary_files(folder: Path) -> list[str]:
 def writes_fail_on(monkeypatch, call: int | None) -> list[str]:
     """Make the ``call``-th JSON write from now on stop after one brace and raise ``OSError``, as on a full disk; the others run.
 
-    Both ways of writing are watched, and ``json`` is one module object, so this reaches ``write_json_whole`` and a dump in place
-    alike, whatever module writes: ``json.dump`` onto a handle, and ``Path.write_text`` with the text of a JSON document. Returns
-    the list the names of the files written so far go to: after a run, its ``call``-th name is the file whose write failed.
+    The ways of writing are all watched, and ``json`` is one module object, so this reaches ``write_json_whole`` and a dump in
+    place alike, whatever module writes: ``json.dump`` onto a handle, ``Path.write_text`` with the text of a JSON document, and
+    a file copy (``shutil.copy`` and ``shutil.copy2``), which the two stack ETLs made their latest file with.
+    Returns the list the names of the files written so far go to: after a run, its ``call``-th name is the file whose write failed.
 
     Args:
         monkeypatch: The test's, undone when the test ends.
@@ -113,8 +116,22 @@ def writes_fail_on(monkeypatch, call: int | None) -> list[str]:
         counted(path.name)
         return _REAL_WRITE_TEXT(path, text, *args, **options)
 
+    def copy(real: Callable[..., Any]) -> Callable[..., Any]:
+        # A copy onto the previous file truncates it first, as a dump does: it stops after one brace too. The two public names
+        # are patched, not ``copyfile``: on Windows ``copy2`` goes through ``CopyFile2`` and never reaches it.
+        def watching(source: Any, destination: Any, *args: Any, **options: Any) -> Any:
+            if call is not None and len(written) + 1 == call:
+                with open(destination, "wb") as cut:
+                    cut.write(b"{")
+            counted(os.path.basename(os.fspath(destination)))
+            return real(source, destination, *args, **options)
+
+        return watching
+
     monkeypatch.setattr(file_system.json, "dump", dump)
     monkeypatch.setattr(Path, "write_text", write_text)
+    for name, real in _REAL_COPY.items():
+        monkeypatch.setattr(shutil, name, copy(real))
     return written
 
 

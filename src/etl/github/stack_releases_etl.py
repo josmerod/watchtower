@@ -26,10 +26,8 @@ nothing, as before.
 """
 
 import html
-import json
 import os
 import re
-import shutil
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -41,7 +39,7 @@ import requests
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.run_summary import build_run_summary, note_failed_run, the_error_itself, write_run_summaries
 from src.utils.datetime_utils import utc_now
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -291,11 +289,10 @@ def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], s
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     snapshot_file = os.path.join(output_dir, f"stack_releases_{timestamp}.json")
-    with open(snapshot_file, "w", encoding="utf-8") as f:
-        json.dump(releases, f, indent=2, ensure_ascii=False)
+    write_json_whole(snapshot_file, releases)
 
     latest_file = os.path.join(output_dir, "stack_releases_latest.json")
-    shutil.copy2(snapshot_file, latest_file)
+    write_json_whole(latest_file, releases)
 
     end_time = datetime.now(UTC)
     started = start_time or end_time
@@ -313,8 +310,7 @@ def save_stack_releases(releases: list[dict[str, Any]], stats: dict[str, Any], s
         **_counts(stats),
         "output_dir": output_dir,
     }
-    with open(os.path.join(output_dir, "run_summary_latest.json"), "w", encoding="utf-8") as f:
-        json.dump(run_summary, f, indent=2, ensure_ascii=False)
+    write_json_whole(os.path.join(output_dir, "run_summary_latest.json"), run_summary)
     write_run_summaries(output_dir, _run_summary("ok", started, len(releases), stats.get("errors_detail", []), _counts(stats), output_dir))
 
     logger.info(f"Saved {len(releases)} stack releases to {latest_file}")

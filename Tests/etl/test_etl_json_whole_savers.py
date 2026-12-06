@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from Tests.etl import etl_json_whole_support as whole
+from src.exceptions.etl import ETLError
 
 STAMP = datetime(2026, 12, 6, 6, 0, 0)
 
@@ -199,6 +200,101 @@ def _fourchan(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(etl.load, root / "data" / "4chan_generals", default="str")
 
 
+# --- github ---
+
+
+def _github_trending(root: Path, monkeypatch) -> whole.Saver:
+    """``save_github_trending``: a dated copy and the latest one under ``data/github/``. The clock is frozen: the dated copy
+    is named after the time of the run."""
+    module = _module("src.etl.github.github_trending_etl")
+    _under(root, module, monkeypatch)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(module.save_github_trending, root / "data" / "github")
+
+
+def _stack_eol(root: Path, monkeypatch) -> whole.Saver:
+    """``save_stack_eol``: a dated copy, ``eol_latest.json`` and the summary of the run beside them under ``data/stack/``, and
+    the summary of the base class under ``output/``. The clocks are frozen: the envelope and the summaries carry the time of
+    the run, and two of the files are named after it. The figures are those of a run where the one tracked product answered."""
+    module = _module("src.etl.github.stack_eol_etl")
+    _under(root, module, monkeypatch)
+    for clock in (module, _module("src.etl.run_summary")):
+        whole.freeze_clock(clock, monkeypatch, STAMP)
+    stats = {"products_ok": 1, "products_tracked_expected": 1, "errors": {}, "errors_detail": []}
+    return whole.saver(lambda records: module.save_stack_eol(records, dict(stats)), root / "data" / "stack")
+
+
+def _stack_releases(root: Path, monkeypatch) -> whole.Saver:
+    """``save_stack_releases``: a dated copy, ``stack_releases_latest.json`` and the summary of the run beside them under
+    ``data/github/``, and the summary of the base class under ``output/``. The clocks are frozen: the summaries carry the time
+    of the run, and two of the files are named after it. The figures are those of a run where the one repository answered."""
+    module = _module("src.etl.github.stack_releases_etl")
+    _under(root, module, monkeypatch)
+    for clock in (module, _module("src.etl.run_summary")):
+        whole.freeze_clock(clock, monkeypatch, STAMP)
+    stats = {"repos_ok": 1, "repos_total": 1, "errors_detail": []}
+    return whole.saver(lambda records: module.save_stack_releases(records, dict(stats)), root / "data" / "github")
+
+
+# --- intelligence ---
+
+
+def _lesswrong(root: Path, monkeypatch) -> whole.Saver:
+    """``save_lesswrong``: a dated copy and the latest one under ``data/lesswrong/``. The clock is frozen: the dated copy is
+    named after the time of the run."""
+    module = _module("src.etl.intelligence.lesswrong_etl")
+    _under(root, module, monkeypatch)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(module.save_lesswrong, root / "data" / "lesswrong")
+
+
+def _nvd(root: Path, monkeypatch) -> whole.Saver:
+    """``NVDEtl.load``: a dated copy and the latest one under ``nvd_cve/output/``. A write that fails raises the ETL's own
+    ``LoadError``. The clock is frozen: the dated copy is named after the time of the run. The folder is the base class that
+    makes it, when the ETL is built."""
+    etl = whole.etl_without_a_run("src.etl.intelligence.nvd_cve_etl", "NVDEtl", root / "data" / "nvd_cve" / "output")
+    etl.output_dir.mkdir(parents=True)
+    whole.freeze_clock(_module("src.etl.intelligence.nvd_cve_etl"), monkeypatch, STAMP)
+    return whole.saver(etl.load, root / "data" / "nvd_cve", default="str")
+
+
+# --- markets ---
+
+
+def _coingecko(root: Path, monkeypatch) -> whole.Saver:
+    """``save_markets``: a dated copy and the latest one under ``data/markets/``. The clock is frozen: the dated copy is named
+    after the time of the run."""
+    module = _module("src.etl.markets.coingecko_etl")
+    _under(root, module, monkeypatch)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(module.save_markets, root / "data" / "markets")
+
+
+# --- security ---
+
+
+def _osv_stack(root: Path, monkeypatch) -> whole.Saver:
+    """``save_stack_advisories``: the envelope, a dated copy and the latest one under ``data/security/``. The clock is frozen:
+    the envelope carries the time of the run and names its dated copy after it. Each record is a service with one advisory."""
+    module = _module("src.etl.security.osv_stack_advisories_etl")
+    _under(root, module, monkeypatch)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(
+        module.save_stack_advisories,
+        root / "data" / "security",
+        good=lambda **extra: [whole.dict_record(advisories=[{"id": "GHSA-0000-0000-0000"}], **extra)],
+    )
+
+
+def _security_entries(root: Path, monkeypatch) -> whole.Saver:
+    """``save_security_entries``: the envelope, a dated copy and the latest one under ``data/security/``. The clock is frozen:
+    the envelope carries the time of the run and names its dated copy after it."""
+    module = _module("src.etl.security.security_feeds_etl")
+    _under(root, module, monkeypatch)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(module.save_security_entries, root / "data" / "security")
+
+
 BUILDERS = {
     "ai_platforms/ollama_library_etl.py": _ollama_library,
     "ai_platforms/replicate_models_etl.py": _replicate_models,
@@ -216,6 +312,14 @@ BUILDERS = {
     "courses/linkedin_learning_etl.py::load": _linkedin,
     "deals/lifetimo_etl.py": _lifetimo,
     "fourchan/fourchan_generals_etl.py": _fourchan,
+    "github/github_trending_etl.py": _github_trending,
+    "github/stack_eol_etl.py::save_stack_eol": _stack_eol,
+    "github/stack_releases_etl.py::save_stack_releases": _stack_releases,
+    "intelligence/lesswrong_etl.py": _lesswrong,
+    "intelligence/nvd_cve_etl.py::load": _nvd,
+    "markets/coingecko_etl.py": _coingecko,
+    "security/osv_stack_advisories_etl.py": _osv_stack,
+    "security/security_feeds_etl.py::save_security_entries": _security_entries,
 }
 
 # The save steps that write a value ``json`` does not know through ``str``, as their dump in place did: they refuse nothing.
@@ -225,6 +329,7 @@ THROUGH_STR = {
     "courses/udemy_spreadsheet_etl.py",
     "courses/linkedin_learning_etl.py::load",
     "fourchan/fourchan_generals_etl.py",
+    "intelligence/nvd_cve_etl.py::load",
 }
 
 
@@ -266,7 +371,7 @@ def test_every_write_that_cannot_be_finished_leaves_the_previous_files_as_they_w
         names = whole.writes_fail_on(monkeypatch, call)
 
         if saver.raises_on_write:
-            with pytest.raises(OSError, match="disk full"):
+            with pytest.raises((OSError, ETLError), match="disk full"):  # an ETL may raise its own error around the OSError
                 saver.run(good)
             assert len(names) == call, names  # the run stopped at the write that failed
         elif saver.raises_on_write is False:
