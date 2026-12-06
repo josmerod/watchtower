@@ -27,6 +27,7 @@ from src.etl.cinema.common import Listing, ListingResult, PageFetcher, SourceUna
 from src.models.cinema import CinemaSession, session_id, session_key
 from src.watchers.data_freshness_watcher import SOURCE_FILES, assess_freshness
 from Tests.etl import etl_log_types_support as s
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REFERENCE_DAY = date(2026, 11, 28)  # a Saturday: the day the fixture pages were saved
@@ -1103,3 +1104,26 @@ class TestCinemaSessionsETL:
         assert [source for source, _, _ in SOURCES] == ["exhicine", "babel", "filmoteca", "filmaffinity"]
         assert [host for _, host, _ in SOURCES] == ["exhicine.es", "cinesbabel.com", "ivc.gva.es", "filmaffinity.com"]
         assert (etl.name, etl.max_retries, etl.enable_checkpointing, etl.enable_deduplication) == ("cinema", 0, False, False)
+
+    @pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["under Madrid's clock", "under UTC's clock"])
+    def test_sessions_known_from_a_file_of_every_kind_of_stamp_are_written_again_with_the_zone(self, etl, monkeypatch, clock):
+        """The merge path (T-409): the previous file carries ``first_detected_at`` and ``created_at`` as the runs wrote them
+        before the models named the zone, and as they write them now. A session kept comes out with the zone, at its own
+        instant; a new one takes the clock, and it names its zone too."""
+        monkeypatch.setattr(cinema_sessions_etl, "datetime", clock(datetime(2026, 12, 6, 17, 5, tzinfo=timezone.utc)))
+        seen = datetime(2026, 11, 28, 6, 0, 0, 123456, tzinfo=timezone.utc)
+        as_written = {"A": "2026-11-28T06:00:00.123456+00:00", "B": "2026-11-28T06:00:00.123456Z", "C": "2026-11-28 06:00:00.123456", "D": "2026-11-28T06:00:00.123456"}  # one instant, as four files could write it
+        records = [session(title, "17:00") for title in as_written] + [session("E", "17:00")]
+        previous = [{"id": session_id(cinema_sessions_etl.sessions_key_of(record)), "first_detected_at": as_written[record["title"]], "created_at": as_written[record["title"]]} for record in records[:-1]]
+        etl.output_file.parent.mkdir(parents=True, exist_ok=True)
+        etl.output_file.write_text(json.dumps(previous), encoding="utf-8")
+
+        etl.load(etl.transform(records))
+
+        stored = {record["title"]: record for record in json.loads(etl.output_file.read_text(encoding="utf-8"))}
+        for title in as_written:
+            assert (stored[title]["first_detected_at"], stored[title]["created_at"]) == ("2026-11-28T06:00:00.123456+00:00", "2026-11-28T06:00:00.123456+00:00")
+            assert datetime.fromisoformat(stored[title]["first_detected_at"]) == seen
+        assert stored["E"]["first_detected_at"] == "2026-12-06T17:05:00+00:00"  # the clock of the run
+        assert stored["E"]["created_at"].endswith("+00:00")  # the model's own stamp: the real clock, and it names its zone
+        assert all(record["updated_at"].endswith("+00:00") for record in stored.values())
