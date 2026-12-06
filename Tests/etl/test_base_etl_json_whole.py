@@ -175,7 +175,7 @@ def _run_on_a_full_disk(full_disk: Callable[..., _Disk], write: int, *, after_a_
             etl.run()
     else:
         etl.run()
-        assert "Failed to write ETL run summary: [Errno 28] No space left on device" in caplog.text  # said, never raised
+        assert "Failed to write ETL run summary: OSError: [Errno 28] No space left on device" in caplog.text  # said, never raised
     return target, before, disk
 
 
@@ -283,7 +283,7 @@ def test_the_summaries_and_the_metrics_hold_the_bytes_the_dump_in_place_wrote(du
     assert files[DATED_METRICS].read_bytes() == files[LATEST_METRICS].read_bytes()
     latest = files[LATEST_SUMMARY].read_bytes()
     assert b'"status": "failed"' in latest
-    assert '"falló la carga ñ"'.encode() in latest
+    assert '"ETLError: falló la carga ñ"'.encode() in latest  # the class of the local error, and its message with its «ñ» as it is
 
 
 def test_the_output_file_holds_the_bytes_the_dump_in_place_wrote(dumped_in_place: dict[str, bytes]) -> None:

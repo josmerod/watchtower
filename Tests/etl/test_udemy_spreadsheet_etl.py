@@ -54,7 +54,7 @@ def test_a_failed_download_fails_the_run_and_keeps_the_previous_file(tmp_path: P
     with pytest.raises(ETLError) as failed:
         _etl().run()
 
-    assert isinstance(failed.value.__cause__, requests.exceptions.ConnectionError)
+    assert isinstance(failed.value.cause, requests.exceptions.ConnectionError)  # ``__cause__`` is None since T-410: the base class raises its error from None
     assert json.loads(previous.read_text(encoding="utf-8")) == PREVIOUS
 
 
@@ -66,7 +66,7 @@ def test_a_refusal_fails_the_run_too(tmp_path: Path, monkeypatch: pytest.MonkeyP
     with pytest.raises(ETLError) as failed:
         _etl().run()
 
-    assert isinstance(failed.value.__cause__, pd.errors.ParserError)
+    assert isinstance(failed.value.cause, pd.errors.ParserError)
     assert json.loads(previous.read_text(encoding="utf-8")) == PREVIOUS
 
 
