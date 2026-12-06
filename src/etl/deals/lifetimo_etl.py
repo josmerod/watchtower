@@ -97,11 +97,10 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                     source="lifetimo",
                 )
                 deal_dict = deal.model_dump()
-                # Convert datetime to string for JSON serialization
+                # ``last_checked_at`` is typed ``Stamp``: the dump already holds its text, with its zone (T-409).
+                # ``published_at`` is the source's date, a datetime in the dump.
                 if deal_dict.get("published_at"):
                     deal_dict["published_at"] = deal_dict["published_at"].isoformat()
-                if deal_dict.get("last_checked_at"):
-                    deal_dict["last_checked_at"] = deal_dict["last_checked_at"].isoformat()
 
                 transformed.append(deal_dict)
             except Exception as e:

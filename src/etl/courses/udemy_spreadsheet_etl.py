@@ -85,8 +85,7 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
                 # Dashboard specifically expects this dictionary
                 course_dict = course.model_dump()
-                # Ensure scraped_at is string for JSON
-                course_dict["scraped_at"] = course.scraped_at.isoformat()
+                # ``scraped_at`` is typed ``Stamp``: the dump already holds its text, with its zone (T-409).
                 if course.published_date:
                     course_dict["published_date"] = course.published_date.isoformat()
 
