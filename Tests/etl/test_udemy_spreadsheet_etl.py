@@ -131,7 +131,11 @@ OURS = ("scraped_at", "created_at", "updated_at")
 
 @pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["under Madrid's clock", "under UTC's clock"])
 def test_scraped_at_keeps_the_zone_the_model_wrote_whatever_the_clock_of_the_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock) -> None:
-    """One row with the day the sheet states and one without: both stamps say UTC, and the file is read back with the real ``datetime``."""
+    """Three rows: the day the sheet states, no day, and a day that cannot be read. ``scraped_at`` says UTC in the three.
+
+    ``published_date`` takes the same value. The day the sheet states is the source's date and comes out as it came; with no
+    day from the sheet the value is our clock, and it names its zone.
+    """
     monkeypatch.setattr(udemy_spreadsheet_etl, "datetime", clock(FROZEN))
     monkeypatch.setattr(udemy_spreadsheet_etl, "utc_now", lambda: FROZEN)
     monkeypatch.setattr(
@@ -141,6 +145,7 @@ def test_scraped_at_keeps_the_zone_the_model_wrote_whatever_the_clock_of_the_mac
             [
                 {"Course ID": "4890048", "Course Title": "Docker for beginners", "Date Added": "2026-11-02", "Collection Language": "English", "Category": "Development", "Subcategory": "DevOps"},
                 {"Course ID": "4890049", "Course Title": "A course the sheet dates no day", "Collection Language": "English", "Category": "Development", "Subcategory": "DevOps"},
+                {"Course ID": "4890050", "Course Title": "A course whose day cannot be read", "Date Added": "the other day", "Collection Language": "English", "Category": "Development", "Subcategory": "DevOps"},
             ]
         ),
     )
@@ -148,6 +153,7 @@ def test_scraped_at_keeps_the_zone_the_model_wrote_whatever_the_clock_of_the_mac
     _etl().run()
 
     saved = json.loads((tmp_path / DASHBOARD_FILE).read_text(encoding="utf-8"))
-    assert [course["scraped_at"] for course in saved] == ["2026-11-02T00:00:00+00:00", "2026-12-06T17:05:00+00:00"]  # the same texts under both clocks
-    assert [datetime.fromisoformat(course["scraped_at"]) for course in saved] == [datetime(2026, 11, 2, tzinfo=UTC), FROZEN.replace(tzinfo=UTC)]
+    assert [course["scraped_at"] for course in saved] == ["2026-11-02T00:00:00+00:00", "2026-12-06T17:05:00+00:00", "2026-12-06T17:05:00+00:00"]  # the same texts under both clocks
+    assert [datetime.fromisoformat(course["scraped_at"]) for course in saved] == [datetime(2026, 11, 2, tzinfo=UTC), FROZEN.replace(tzinfo=UTC), FROZEN.replace(tzinfo=UTC)]
+    assert [course["published_date"] for course in saved] == ["2026-11-02T00:00:00", "2026-12-06T17:05:00+00:00", "2026-12-06T17:05:00+00:00"]
     assert all(course[field].endswith("+00:00") for course in saved for field in OURS if course[field] is not None), "every stamp of ours that is written names its zone"

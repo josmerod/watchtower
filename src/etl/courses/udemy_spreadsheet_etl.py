@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from src.etl.base import BaseETL
 from src.models.course import CourseModel
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 
 
@@ -60,12 +60,15 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
             # Parse date if possible
             scraped_at = utc_now()
+            dated_by_the_sheet = False  # the sheet states a day: it is the source's date, not our clock
             if date_added:
                 try:
                     scraped_at = datetime.strptime(str(date_added).strip(), "%Y-%m-%d")
+                    dated_by_the_sheet = True
                 except ValueError:
                     try:
                         scraped_at = datetime.strptime(str(date_added).strip(), "%m/%d/%Y")
+                        dated_by_the_sheet = True
                     except ValueError:
                         pass  # keep utc_now()
 
@@ -87,7 +90,8 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
                 course_dict = course.model_dump()
                 # ``scraped_at`` is typed ``Stamp``: the dump already holds its text, with its zone (T-409).
                 if course.published_date:
-                    course_dict["published_date"] = course.published_date.isoformat()
+                    # The day the sheet states is the source's date, written as it came; with no day from the sheet the value is our clock, and it names its zone
+                    course_dict["published_date"] = course.published_date.isoformat() if dated_by_the_sheet else utc_stamp(course.published_date)
 
                 transformed.append(course_dict)
             except ValidationError as e:
