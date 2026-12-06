@@ -31,6 +31,7 @@ from src.etl.games import games_get_ggdeals_bundles as gg
 from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_humblebundles as humble
 from src.etl.games import games_get_isthereanydeal_api as itad
+from src.etl.games import games_get_itchio_trending as itchio
 from src.etl.games import games_get_key_shops as keys
 from src.etl.games import games_tracker_common as common
 from src.exceptions.base import error_text
@@ -678,4 +679,48 @@ def test_ggdeals_an_api_that_cannot_be_read_ends_the_run_and_its_line_names_the_
     assert stopped.value.code == 1
     assert asked == [f"{ADDRESS}/bundles/"]  # asked once: no retry
     assert [line.message for line in s.loud(caplog, GGDEALS)] == [f"{GGDEALS_FAILED}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- itch.io trending: the top sellers of one page ---#
+
+ITCHIO = itchio.logger.name
+ITCHIO_FAILED = "Itch.io trending ETL failed"
+ITCHIO_ANSWERS = [(no_answer, "SourceError: did not answer (ConnectionError)"), (lambda: 403, "SourceError: answered HTTP 403"), (lambda: 500, "SourceError: answered HTTP 500")]
+NOT_A_LISTING = b"<html><body>Just a moment...</body></html>"
+
+
+@pytest.mark.parametrize(("answer", "said"), ITCHIO_ANSWERS, ids=["no-answer", "refused", "server-error"])
+def test_itchio_a_page_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int], said: str) -> None:
+    """The line that ends a failed run quoted the message of the error of the source, with the name of the site in front. It says now the class of that error and what happened; the line names the site already."""
+    monkeypatch.setattr(itchio, "ITC_URL", ADDRESS)
+    asked = site_that(monkeypatch, itchio.requests, answer())
+
+    with caplog.at_level(logging.WARNING, logger=ITCHIO):
+        with pytest.raises(SystemExit) as stopped:
+            itchio.main()
+
+    assert stopped.value.code == 1
+    assert asked == [ADDRESS]  # asked once: nothing is retried
+    assert [line.message for line in s.loud(caplog, ITCHIO)] == [f"{ITCHIO_FAILED}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_itchio_a_page_that_lists_no_game_ends_the_run_and_its_line_keeps_the_reason(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The message of this error began with the name of the site too, and the reason came after: nothing was read, and why. The line says the class of the error now and keeps the reason."""
+
+    def answering(url: str, **options: object) -> requests.Response:
+        response = requests.Response()
+        response.status_code = 200
+        response._content = NOT_A_LISTING
+        return response
+
+    monkeypatch.setattr(itchio.requests, "get", answering)
+
+    with caplog.at_level(logging.WARNING, logger=ITCHIO):
+        with pytest.raises(SystemExit) as stopped:
+            itchio.main()
+
+    assert stopped.value.code == 1
+    assert [line.message for line in s.loud(caplog, ITCHIO)] == [f"{ITCHIO_FAILED}: SourceError: read nothing: the page lists no game; nothing was saved and the previous files are kept"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
