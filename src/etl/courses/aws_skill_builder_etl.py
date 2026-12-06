@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from bs4 import BeautifulSoup
+from pydantic import ValidationError
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
@@ -125,6 +126,19 @@ def describe(course: dict[str, Any]) -> str | None:
     return " · ".join(part for part in parts if part) or None
 
 
+def written_again(course: dict[str, Any]) -> dict[str, Any] | None:
+    """A course of the previous file as the model writes it again: its stamps name their zone (T-409).
+
+    ``None`` when the model no longer takes the course. ``updated_at`` left empty is not handed back: given as ``None``, the
+    model would stamp it with the clock of now, and nothing of the course changed.
+    """
+    fields = {key: value for key, value in course.items() if key != "updated_at" or value is not None}
+    try:
+        return AwsSkillBuilderModel(**fields).model_dump(mode="json")
+    except ValidationError:
+        return None
+
+
 class AwsSkillBuilderETL(BaseETL[dict[str, Any], dict[str, Any]]):
     """AWS Skill Builder courses as Class Central lists them, in Spanish and in English.
 
@@ -195,11 +209,23 @@ class AwsSkillBuilderETL(BaseETL[dict[str, Any], dict[str, Any]]):
         return {course["url"]: course for course in old_data if course.get("url") and course.get("language") in LANGUAGES}
 
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Keep the courses in Spanish or English, add them to the ones already known, and keep `first_detected_at` by URL."""
+        """Keep the courses in Spanish or English, add them to the ones already known, and keep `first_detected_at` by URL.
+
+        The ones already known go through the model once more, so that every stamp of the file names its zone.
+        """
         previous = self._load_previous_records()
         detected_times = {url: course.get("first_detected_at") for url, course in previous.items()}
         now = datetime.now(UTC)
-        records: dict[str, dict[str, Any]] = dict(previous)
+        records: dict[str, dict[str, Any]] = {}
+        kept_as_they_came = 0
+        for url, course in previous.items():
+            rebuilt = written_again(course)
+            if rebuilt is None:  # a stamp is no reason to lose a course, nor to fail a run
+                kept_as_they_came += 1
+                rebuilt = course
+            records[url] = rebuilt
+        if kept_as_they_came:
+            logger.warning("Courses of the previous file kept as they came, not written again through the model: %d", kept_as_they_came)
         dropped = new = 0
         for course in data:
             if not course["url"] or not course["title"] or not is_in_language(course["title"], course["language"]):

@@ -16,7 +16,7 @@ from bs4 import BeautifulSoup
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
 from src.models.course import LinkedInLearningCourseModel
-from src.utils.datetime_utils import sortable_date, utc_now
+from src.utils.datetime_utils import sortable_date, utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 
 # Class Central provider page for LinkedIn Learning
@@ -131,7 +131,7 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
 
         # Last run info
         last_run = {
-            "timestamp": utc_now().isoformat(),
+            "timestamp": utc_stamp(utc_now()),
             "courses_count": len(final_courses),
             "new_courses_added": len(courses_data),
             "duplicates_removed": len(all_courses) - len(final_courses),
@@ -308,7 +308,8 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
 
             # Provider — always LinkedIn Learning for this ETL
             course_data["provider"] = "LinkedIn Learning"
-            course_data["scraped_at"] = utc_now().isoformat()
+            # A stamp of ours, written with its zone (T-409); the model reads it into the clock of the models
+            course_data["scraped_at"] = utc_stamp(utc_now())
 
         except Exception as e:
             self.logger.error("Error extracting course info: %s", e)
