@@ -109,6 +109,9 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # paper is about four and a half days old on the morning after a holiday Monday and twelve days at the end of its Christmas
     # break (19 h old when the files of 2026-12-01 were written; 395 of their 564 papers were dated on a Monday, none on a Sunday).
     # A week without a newer paper is stale (around Christmas that is the holiday, not a fault) and two weeks critical.
+    # A category is asked for on its own, or shares the hundred papers of the main query; until 2026-12-06 cs.NE only
+    # shared them, got one paper of the 571 of a run, and the category went stale on that one, a week old, on its way
+    # to critical. It has its own query since.
     {
         "key": "arxiv",
         "label": "ArXiv papers",

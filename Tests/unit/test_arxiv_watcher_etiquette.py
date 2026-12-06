@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import pytest
 import requests
@@ -22,8 +23,8 @@ from src.watchers import arxiv_watcher, base_watcher
 from src.watchers.arxiv_watcher import ArxivWatcher
 
 
-def _feed(*numbers: int) -> str:
-    """An Atom feed with one entry per arXiv number; none gives an empty feed."""
+def _feed(*numbers: int, term: str = "cs.AI") -> str:
+    """An Atom feed with one entry per arXiv number, all filed under ``term``; none gives an empty feed."""
     entries = "".join(
         f"""
   <entry>
@@ -32,7 +33,7 @@ def _feed(*numbers: int) -> str:
     <summary>Its abstract.</summary>
     <author><name>An Author</name></author>
     <link rel="alternate" type="text/html" href="http://arxiv.org/abs/2401.{number:05d}v1"/>
-    <category term="cs.AI"/>
+    <category term="{term}"/>
     <published>2024-01-01T00:00:00Z</published>
     <updated>2024-01-01T00:00:00Z</updated>
   </entry>"""
@@ -106,6 +107,26 @@ class _Api:
         return [later - earlier for earlier, later in zip(self.sent_at, self.sent_at[1:], strict=False)]
 
 
+class _ByCategory(_Api):
+    """Answers by the query and not in order: an empty feed to every request but the one that asks for a category, which gets the page it asked for, all of that category."""
+
+    def __init__(self, clock: _Clock, category: str) -> None:
+        super().__init__(clock)
+        self.category = category
+
+    def _get(self, url: str, timeout: float | None = None) -> Response:
+        self.sent_at.append(self.clock.now)
+        self.urls.append(url)
+        start = int(re.search(r"start=(\d+)", url).group(1))
+        size = int(re.search(r"max_results=(\d+)", url).group(1))
+        asked = f"cat:({self.category})" in unquote(url)
+        response = Response()
+        response.status_code = 200
+        response._content = (_feed(*range(start, start + size), term=self.category) if asked else _feed()).encode("utf-8")
+        response.url = url
+        return response
+
+
 @pytest.fixture
 def watcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Builds an ArxivWatcher rooted at the temporary directory, over a clock and an API of the test's own."""
@@ -139,14 +160,14 @@ def test_the_client_says_who_it_is(watcher) -> None:
 
 
 def test_one_session_one_connection_for_the_whole_run(watcher) -> None:
-    """Six requests (the main query and five groups), all over the one session the run opened."""
+    """Seven requests (the main query and six groups), all over the one session the run opened."""
     built, api = watcher()
 
     papers = built.fetch_and_extract_all()
 
-    assert api.sessions == 1 and len(api.sent_at) == 6
+    assert api.sessions == 1 and len(api.sent_at) == 7
     assert built.session is not None and built.session.headers["User-Agent"] == ARXIV_API_USER_AGENT
-    assert len(papers) == 50 + 5 * 100  # every group answered a full page: one request each
+    assert len(papers) == 50 + 6 * 100  # every group answered a full page: one request each
 
 
 def test_no_two_requests_closer_than_three_seconds_and_no_wait_after_the_last(watcher) -> None:
@@ -154,9 +175,9 @@ def test_no_two_requests_closer_than_three_seconds_and_no_wait_after_the_last(wa
 
     built.fetch_and_extract_all()
 
-    assert len(api.sent_at) == 6
+    assert len(api.sent_at) == 7
     assert all(gap == pytest.approx(3.0) for gap in api.gaps())  # the clock moves only by the sleeps: exactly the interval
-    assert len(api.gaps()) == 5  # the first request goes at once, the last one waits for nothing
+    assert len(api.gaps()) == 6  # the first request goes at once, the last one waits for nothing
     assert all(sleep == pytest.approx(3.0) for sleep in arxiv_watcher.time.sleeps)
 
 
@@ -166,8 +187,28 @@ def test_a_429_is_retried_after_the_interval_never_at_once(watcher) -> None:
 
     papers = built.fetch_and_extract_all()
 
-    assert len(papers) == 50 + 5 * 100  # both refusals were followed by a good page
+    assert len(papers) == 50 + 6 * 100  # both refusals were followed by a good page
     assert api.sent_at[:3] == [1000.0, 1003.0, 1006.0]
+
+
+def test_neural_networks_are_asked_on_their_own(watcher) -> None:
+    """``cs.NE`` has its own group since 2026-12-06.
+
+    Fed from the main query alone, where ``cs.LG`` takes most of the hundred papers asked for, one paper of the 571 of
+    a run carried the category: its file held that one paper, and the freshness watcher saw the category go stale a
+    week after it, on its way to critical. Every request of the run is answered an empty feed but the group's, which
+    is answered the hundred papers it asked for.
+    """
+    built, _api = watcher()
+    api = _ByCategory(_api.clock, "cs.NE")
+    built.proxy_manager = api  # type: ignore[assignment]
+
+    papers = built.fetch_and_extract_all()
+
+    assert len(papers) == 100 and {paper["categories"][0] for paper in papers} == {"cs.NE"}  # none came from the main query
+    assert [(paper["title"], paper["categories"]) for paper in papers[:2]] == [("Paper 0", ["cs.NE"]), ("Paper 1", ["cs.NE"])]
+    asked = [unquote(url).split("search_query=")[1].split("&")[0] for url in api.urls]
+    assert asked[-1] == "cat:(cs.NE)" and asked.count("cat:(cs.NE)") == 1  # asked once, on its own: the main query, which also lists it, is not that request
 
 
 def test_a_retry_after_longer_than_the_interval_is_honoured(watcher) -> None:
@@ -197,7 +238,7 @@ def test_a_403_is_a_refusal_and_is_never_retried(watcher) -> None:
 def test_a_network_error_gets_the_same_two_tries(watcher) -> None:
     built, api = watcher(_Answer(error=requests.ConnectionError("name not resolved")), _Answer(error=requests.Timeout("slow")))
 
-    assert len(built.fetch_and_extract_all()) == 50 + 5 * 100
+    assert len(built.fetch_and_extract_all()) == 50 + 6 * 100
     assert api.sent_at[:3] == [1000.0, 1003.0, 1006.0]
 
 
@@ -212,11 +253,11 @@ def test_the_session_of_the_run_has_no_retry_of_its_own(watcher) -> None:
 
 
 def test_a_check_that_runs_records_no_skip(watcher, tmp_path: Path) -> None:
-    """End to end through ``check``: the state is written from the papers of the six requests."""
+    """End to end through ``check``: the state is written from the papers of the seven requests."""
     built, api = watcher()
 
     built.check()
 
     assert built.last_check_skipped is None
-    assert len(built.previous_state["last_value"]) == 550
-    assert len(api.sent_at) == 6 and api.sessions == 1
+    assert len(built.previous_state["last_value"]) == 650
+    assert len(api.sent_at) == 7 and api.sessions == 1
