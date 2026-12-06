@@ -8,17 +8,23 @@ the class of the error; and the run ends as it ended before (the same exception,
 that exits without raising the error again carries the frames of the error, where its traceback used to be printed.
 
 Every address is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``). No request leaves this file,
-and every file a module writes goes to tmp_path, never data/.
+no browser is launched, and every file a module writes goes to tmp_path, never data/.
 """
 
+import asyncio
 import logging
-from typing import TypeVar
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, NamedTuple, TypeVar
 from urllib.parse import urlsplit
 
 import pytest
 import requests
+from playwright.async_api import Error as PlaywrightError
 
+from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import humble_books_etl as books_etl
 from src.utils.logging import StructuredFormatter, get_logger
 
@@ -60,13 +66,36 @@ def says_nothing_of_it(*texts: str) -> None:
 
 
 def functions_in(frames: str) -> list[str]:
-    """The function of each frame of ``frames``, the most recent call first."""
+    """The function of each frame of ``frames``, the outermost call first and the most recent call last, as a traceback prints them."""
     return [line.rstrip().rsplit(" ", 1)[-1] for line in frames.splitlines() if line.startswith('  File "')]
 
 
 def as_logged(caplog: pytest.LogCaptureFixture) -> list[str]:
     """Every record captured, as the rotating file of the project writes it."""
     return [StructuredFormatter().format(record) for record in caplog.records]
+
+
+def a_local_error() -> ValueError:
+    """An error of the parser, whose message names no address."""
+    return raised(ValueError("the answer holds no price"))
+
+
+def an_error_naming_the_address() -> ValueError:
+    """A local error whose message quotes the address that was asked for, the key included."""
+    return raised(ValueError(f"the answer of {ADDRESS} is not a list"))
+
+
+def over_a_request_error() -> KeyError:
+    """A local error raised while the error of a request was being handled: the chain holds the two."""
+    try:
+        raise no_answer()
+    except requests.exceptions.ConnectionError as request_error:
+        with pytest.raises(KeyError) as caught:
+            raise KeyError("prices") from request_error
+        return caught.value
+
+
+THREE_WAYS = pytest.mark.parametrize(("failing", "text"), [(a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["local-error", "naming-the-address", "over-a-request-error"])
 
 
 # --- Humble books: a bundle whose page cannot be read costs that bundle alone ---#
@@ -135,3 +164,175 @@ def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by
     assert books == []  # the page that was read holds no book: the run goes on as before
     assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to read bundle Tech Bundle A: unrecognised page"]  # a local error keeps its message
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The scrapers of a catalog: Class Central read in a browser ---#
+
+
+class Catalog(NamedTuple):
+    """A scraper of Class Central: its module, its class, the name of its logger, the words its last line starts with, and what it says when it read nothing."""
+
+    module: ModuleType
+    scraper: type
+    logger: str
+    failed: str
+    read_nothing: str
+
+
+COURSERA = Catalog(coursera, coursera.CourseraScraper, coursera.logger.name, "Coursera courses ETL failed", "Coursera courses ETL read nothing: no course was read from the Class Central catalog; nothing was saved and the previous file is kept")
+CATALOGS = [pytest.param(COURSERA, id="coursera")]
+
+
+def navigation_that_times_out() -> PlaywrightError:
+    """What the browser raises when a page does not load, as Playwright writes it: its call log names the address, the key included."""
+    return raised(PlaywrightError(f'Page.goto: Timeout 60000ms exceeded.\nCall log:\n  - navigating to "{ADDRESS}", waiting until "load"'))
+
+
+class Browser:
+    """The browser a scraper of a catalog drives, all of it: the manager, its chromium, the context and the one page.
+
+    The first ``answered`` navigations answer an empty page; every one after them raises ``error``.
+    """
+
+    def __init__(self, error: BaseException | None, answered: int = 0) -> None:
+        self.error = error
+        self.answered = answered
+        self.chromium = self
+        self.visited: list[str] = []
+
+    async def __aenter__(self) -> "Browser":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def launch(self, **options: Any) -> "Browser":
+        return self
+
+    async def new_context(self, **options: Any) -> "Browser":
+        return self
+
+    async def add_init_script(self, script: str) -> None:
+        return None
+
+    async def new_page(self) -> "Browser":
+        return self
+
+    async def goto(self, url: str, timeout: int | None = None) -> None:
+        self.visited.append(url)
+        if len(self.visited) > self.answered:
+            raise self.error
+
+    async def wait_for_timeout(self, ms: int) -> None:
+        return None
+
+    async def content(self) -> str:
+        return "<html><body></body></html>"
+
+    async def screenshot(self, path: str | None = None) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.fixture()
+def catalog_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path`` for the scrapers of a catalog: their folders land there, never under data/ of the checkout."""
+    monkeypatch.setattr(coursera, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(coursera, "ensure_directories", lambda directories: None)
+    return tmp_path
+
+
+def browser_that(monkeypatch: pytest.MonkeyPatch, error: BaseException, answered: int = 0) -> Browser:
+    """Make ``async_playwright()`` answer a browser whose first ``answered`` navigations succeed and whose later ones raise ``error``."""
+    browser = Browser(error, answered)
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: browser)
+    return browser
+
+
+def run_that(mistake: BaseException) -> Callable[..., Any]:
+    """A ``run`` for a scraper that raises ``mistake``: what reaches the last handler of a run when a stage fails in another way than a request."""
+
+    async def run(self: object) -> None:
+        raise mistake
+
+    return run
+
+
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog) -> None:
+    """The line of a page quoted the error of the browser, whose call log names the address of the page. The crawl ends at that page, as before."""
+    browser = browser_that(monkeypatch, navigation_that_times_out(), answered=1)  # the visit that establishes the cookies answers
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        courses = run_coroutine(catalog.scraper(max_pages=3).scrape_courses())
+
+    assert courses == [] and len(browser.visited) == 2  # the visit that establishes the cookies, then the first page: the crawl ends there
+    assert [line.message for line in s.loud(caplog, catalog.logger)] == ["Error processing page 1: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_visit_that_cannot_be_made_is_logged_by_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog) -> None:
+    """The visit that establishes the cookies is outside the loop of the pages: its error reaches the other handler, whose line quoted it too. The crawl reads nothing, as before."""
+    browser = browser_that(monkeypatch, navigation_that_times_out())
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        courses = run_coroutine(catalog.scraper(max_pages=3).scrape_courses())
+
+    assert courses == [] and len(browser.visited) == 1
+    assert [line.message for line in s.loud(caplog, catalog.logger)] == ["Error in scrape_courses: Error"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_run_whose_request_fails_names_the_type_keeps_the_frames_and_exits_one(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog) -> None:
+    """The run ends with ``sys.exit(1)``, as before. Its last line printed the message with a traceback next to it: it says now what ``error_text`` gives, and carries the frames of the error that ends the run."""
+    browser_that(monkeypatch, navigation_that_times_out(), answered=1)  # the visit that establishes the cookies answers; the first page does not
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # main() runs its loop through the helper, in a thread
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        with pytest.raises(SystemExit) as stopped:
+            catalog.module.main(max_pages=1)
+
+    assert stopped.value.code == 1
+    said = s.loud(caplog, catalog.logger)
+    assert [line.message.split("\n", 1)[0] for line in said] == ["Error processing page 1: Error", f"{catalog.failed}: RuntimeError: {catalog.read_nothing}"]
+    assert all(line.traceback is False for line in said)  # no traceback object on a record either: it quotes every message of the chain
+    frames = said[-1].message
+    assert frames.startswith(f"{catalog.failed}: RuntimeError: {catalog.read_nothing}\nTraceback (most recent call last):\n")
+    # Through the entry point, to the stage that raised (the thread of the helper sits between the two, in a test)
+    assert functions_in(frames)[0] == "main" and functions_in(frames)[-2:] == ["main_async", "run"]
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+@pytest.mark.parametrize("catalog", CATALOGS)
+def test_a_scraper_whose_stage_fails_in_another_way_keeps_the_frames_and_exits_one(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(catalog.scraper, "run", run_that(failing()))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+
+    with caplog.at_level(logging.WARNING, logger=catalog.logger):
+        with pytest.raises(SystemExit) as stopped:
+            catalog.module.main(max_pages=1)
+
+    assert stopped.value.code == 1
+    said = s.loud(caplog, catalog.logger)
+    assert [line.message.split("\n", 1)[0] for line in said] == [f"{catalog.failed}: {text}"]
+    assert said[0].traceback is False
+    frames = said[0].message
+    assert frames.startswith(f"{catalog.failed}: {text}\nTraceback (most recent call last):\n")
+    # Through the entry point, to the stage that raised (the thread of the helper sits between, in a test); a chain shows the error beneath first
+    separator = "\nThe above exception was the direct cause of the following exception:\n"
+    assert frames.count("\nTraceback (most recent call last):\n") == (2 if text == "KeyError" else 1)
+    upper = frames.rsplit(separator, 1)[-1]
+    assert functions_in(upper)[0] == "main" and functions_in(upper)[-3:-1] == ["main_async", "run"]
+    assert functions_in(upper)[-1] == ("over_a_request_error" if text == "KeyError" else "raised")
+    if text == "KeyError":
+        below = frames.split(separator, 1)[0]
+        assert functions_in(below) == ["over_a_request_error", "raised"]  # the error of the request first
+        assert "requests.exceptions.ConnectionError: ConnectionError" in below  # its class, never its message
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
