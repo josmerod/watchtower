@@ -599,13 +599,13 @@ def test_checkpointing_load_and_save(mock_load_checkpoint, mock_save_checkpoint,
 
     # Simulate data processing that would trigger checkpoint save
     # For this test, we'll directly call _save_checkpoint after a mock "processing" step
-    # In a real scenario, process_in_batches or similar would call _save_checkpoint.
+    # In a real scenario, a stage that walks its records by slices would call _save_checkpoint.
 
     # Initial run part (extract)
     simple_etl.extract()
 
     # Simulate a checkpoint being created/updated during processing
-    # (e.g., inside process_in_batches, which we are not fully running here)
+    # (e.g., inside such a walk over slices, which we are not fully running here)
     # We need to manually create a checkpoint object to save
     if simple_etl.enable_checkpointing:
         # Create a dummy current_checkpoint as if processing started
@@ -633,41 +633,6 @@ def test_checkpointing_load_and_save(mock_load_checkpoint, mock_save_checkpoint,
     # would involve mocking extract/transform to behave differently based on checkpoint.
 
 
-
-# Test process_in_batches
-def test_process_in_batches(simple_etl):
-    simple_etl.batch_size = 2
-    all_data = [{"id": i} for i in range(5)]  # 5 items
-
-    mock_process_func = MagicMock(side_effect=lambda batch: [item["id"] * 2 for item in batch])
-
-    results = simple_etl.process_in_batches(all_data, mock_process_func)
-
-    assert mock_process_func.call_count == 3  # ceil(5/2) = 3 batches
-    assert results == [0, 2, 4, 6, 8]  # Each id * 2
-
-    # Test with error in a batch — ETLError is NOT a stop-on-error class
-    # (should_stop_on_error returns False for it), so the batch error is logged
-    # and swallowed, the loop continues, and error_count is incremented.
-    simple_etl.metrics.error_count = 0  # Reset
-    mock_process_func_with_error = MagicMock(side_effect=[[0, 2], ETLError("batch error"), [8]])  # Error on 2nd batch
-
-    results = simple_etl.process_in_batches(all_data, mock_process_func_with_error)
-    # The failed batch contributes nothing; the other batches' results come through.
-    assert simple_etl.metrics.error_count > 0  # Error should be counted
-
-
-def test_a_failed_batch_says_the_type_of_the_error_never_its_message(simple_etl, caplog):
-    """The function of a batch may ask a source: the line of a batch that failed names the type of the error, because the
-    message of a request error repeats its address, key included (T-410)."""
-    caplog.set_level(logging.ERROR, logger=simple_etl.logger.name)
-    address = "https://example.invalid/batch?key=NOT-A-REAL-KEY"  # made up, and so is its key
-    refusing = MagicMock(side_effect=requests.ConnectionError(f"connection refused for url: {address}"))
-
-    assert simple_etl.process_in_batches([{"id": 1}], refusing) == []  # a request error is not one to stop on
-
-    assert [record.getMessage() for record in caplog.records] == ["Batch processing failed: ConnectionError"]
-    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
 def test_a_failed_enrichment_says_the_type_of_the_error_never_its_message(simple_etl, caplog, monkeypatch):

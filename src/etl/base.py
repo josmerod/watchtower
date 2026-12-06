@@ -528,23 +528,6 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         """
         pass
 
-    def process_in_batches(self, data: list[Any], process_func) -> list[Any]:
-        results = []
-        for i in range(0, len(data), self.batch_size):
-            batch = data[i : i + self.batch_size]
-            try:
-                results.extend(process_func(batch))
-                if self.current_checkpoint and batch:
-                    self.current_checkpoint.processed_count += len(batch)
-                    self._save_checkpoint(self.current_checkpoint)
-            except Exception as e:
-                # The type of the error: the function of a batch may ask a source, and the message repeats its address (T-410)
-                self.logger.error(f"Batch processing failed: {error_text(e)}")
-                self.metrics.error_count += 1
-                if self.should_stop_on_error(e):
-                    raise
-        return results
-
     def should_stop_on_error(self, error: Exception) -> bool:
         return isinstance(error, (KeyboardInterrupt, MemoryError, SystemExit))
 

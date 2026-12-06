@@ -414,34 +414,3 @@ def configure_logging(settings=None) -> None:
         settings: Optional settings override.
     """
     WatchtowerLogger.configure_logging(settings)
-
-
-def log_function_call(func):
-    """Decorator to log function calls with timing.
-
-    Args:
-        func: Function to decorate.
-
-    Returns:
-        Decorated function.
-    """
-
-    def wrapper(*args, **kwargs):
-        logger = get_logger(func.__module__)
-        perf_logger = PerformanceLogger(logger)
-
-        func_name = f"{func.__module__}.{func.__name__}"
-        perf_logger.start(func_name)
-
-        try:
-            result = func(*args, **kwargs)
-            perf_logger.end(success=True)
-            return result
-        except Exception as e:
-            perf_logger.end(
-                success=False,
-                extra_data={"error": str(e), "error_type": type(e).__name__},
-            )
-            raise
-
-    return wrapper
