@@ -11,6 +11,7 @@ import logging
 import pytest
 
 from src.etl.intelligence import lesswrong_etl as etl
+from Tests.etl import etl_log_types_support as s
 
 PREVIOUS = b'[{"guid": "yesterday"}]\n'  # the file of the last good run, byte for byte
 
@@ -138,3 +139,56 @@ def test_a_source_with_posts_is_saved_as_before(monkeypatch, tmp_path):
     assert first["fetched_at"] and second["fetched_at"]  # stamped per post, as the module always did
     (dated,) = [path for path in folder.glob("lesswrong_2*.json")]
     assert json.loads(dated.read_text(encoding="utf-8")) == saved  # the timestamped copy of the same run
+
+
+# --- T-410 (points 3 and 5): what the line says of a request that failed ----------------------------------
+# The message of a request error repeats the whole address that was asked for, and an address can carry a key in its
+# query. The line says of the error what ``error_text`` says: its class and its status, never its message; a local
+# error keeps its class and its message. The address here is made up (https://example.invalid/...) and so is its key.
+KEYED = "https://example.invalid/graphql?key=NOT-A-REAL-KEY"
+
+# How every request ends, and what the line says of the error it ends in.
+_ENDS = {
+    "a 503": (lambda: s.http_error(KEYED, status=503), "HTTPError 503"),
+    "no answer": (lambda: s.http_error(KEYED, kind=etl.requests.ConnectionError), "ConnectionError"),
+    "a page that cannot be read": (lambda: TypeError("changed input"), "TypeError: changed input"),
+}
+
+
+class _PageThatCannotBeRead:
+    """What ``requests.post`` answers: a status, and a body that raises ``error`` when it is read."""
+
+    status_code = 200
+
+    def __init__(self, error):
+        self._error = error
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        raise self._error
+
+
+@pytest.mark.parametrize("kind", list(_ENDS))
+def test_the_line_of_a_failed_request_names_the_class_of_the_error_and_its_status_never_its_address(monkeypatch, tmp_path, caplog, kind):
+    """One line for the error of a request, as before; it names the class of the error, and neither the address nor its key."""
+    make_error, said = _ENDS[kind]
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl, "GRAPHQL_URL", KEYED)
+    caplog.set_level(logging.WARNING, logger="LessWrongETL")
+
+    def post(url, **kwargs):
+        error = make_error()
+        if isinstance(error, etl.requests.RequestException):  # a request error is raised, as the library raises it
+            raise error
+        return _PageThatCannotBeRead(error)  # a local error is raised where the body is read
+
+    attempts = _post_answering(monkeypatch, post)
+
+    with pytest.raises(type(make_error())):
+        etl.main()
+
+    assert attempts == [KEYED]
+    assert s.loud(caplog, "LessWrongETL") == [s.Said("ERROR", f"Failed to fetch LessWrong GraphQL: {said}", False)]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text

@@ -45,6 +45,7 @@ from src.alerts import rules_store
 from src.alerts.rules_store import sync_stack_cve_rules
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.security.stack_cves import match_stack_to_kev, total_stack_matches
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -72,7 +73,7 @@ def fetch_kev() -> list[dict[str, Any]]:
         response.raise_for_status()
         vulns = response.json().get("vulnerabilities", [])
     except (requests.RequestException, ValueError) as exc:
-        logger.error(f"Could not fetch CISA KEV: {exc}")
+        logger.error(f"Could not fetch CISA KEV: {error_text(exc)}")  # the class and the status: the message of a request error repeats the address (T-410)
         raise
 
     vulns.sort(key=lambda v: v.get("dateAdded", ""), reverse=True)
@@ -135,7 +136,7 @@ def _fetch_rss_feed(feed: dict[str, str]) -> list[dict[str, Any]]:
         if parsed.bozo:
             logger.warning(f"Feed parse warning ({feed['source']}): {parsed.bozo_exception}")
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch {feed['source']}: {exc}")
+        logger.error(f"Could not fetch {feed['source']}: {error_text(exc)}")  # the class and the status: the message of a request error repeats the address (T-410)
         raise
 
     for entry in parsed.entries:
@@ -257,7 +258,7 @@ def main() -> None:
         save_security_entries(entries, stack_matches)
         logger.info(f"Security feeds ETL complete: {len(entries)} items, {total_stack_matches(stack_matches)} stack matches.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + alert sync + save)
-        logger.error(f"Security feeds ETL failed: {exc}")
+        logger.error(f"Security feeds ETL failed: {error_text(exc)}")  # the class and the status: the message of a request error repeats the address (T-410)
         raise
 
 

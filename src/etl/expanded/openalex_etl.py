@@ -15,6 +15,7 @@ from typing import Any
 import requests
 
 from src.etl.base import BaseETL
+from src.exceptions.base import error_frames, error_text
 from src.models.openalex import (
     OpenAlexMetricsModel,
     OpenAlexWorkModel,
@@ -99,7 +100,7 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
                 all_works.extend(works)
                 self.logger.info(f"Fetched {len(works)} works for concept: {concept}")
             except Exception as e:
-                self.logger.error(f"Failed to fetch concept '{concept}': {e}")
+                self.logger.error(f"Failed to fetch concept '{concept}': {error_text(e)}")  # the class and the status: the message of a request error repeats the address (T-410)
                 self.metrics.add_error_detail(
                     error_message=f"Concept failed: {concept}",
                     error_type=type(e).__name__,
@@ -356,7 +357,9 @@ def main():
         logger.info(f"Duration: {metrics.duration_seconds:.2f}s")
 
     except Exception as e:
-        logger.error(f"ETL failed: {e}", exc_info=True)
+        # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+        # chain, and the one of a failed request repeats the address and its key (T-410).
+        logger.error(f"ETL failed: {error_text(e)}\n{error_frames(e)}")
         raise
 
 

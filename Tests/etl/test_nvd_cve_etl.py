@@ -23,6 +23,7 @@ import requests
 from src.etl.base import ETLError
 from src.etl.intelligence import nvd_cve_etl
 from src.etl.intelligence.nvd_cve_etl import NVDEtl, cves_endpoint
+from Tests.etl import etl_log_types_support as s
 
 LATEST = "nvd_cve_latest.json"
 PREVIOUS = b'[{"id": "CVE-2026-0000", "title": "[UNKNOWN] CVE-2026-0000: CVSS 0.0"}]'
@@ -37,7 +38,7 @@ class _Response:
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
-            raise requests.exceptions.HTTPError(f"{self.status_code} Error")
+            raise requests.exceptions.HTTPError(f"{self.status_code} Error", response=self)  # the response carries the status, as the one of requests does
 
     def json(self) -> dict[str, Any]:
         return self.payload
@@ -151,8 +152,8 @@ def test_transform_drops_the_cves_that_nvd_rejected():
 @pytest.mark.parametrize(
     ("failed", "line"),
     [
-        (lambda: requests.exceptions.ConnectionError("Name or service not known"), "Extraction failed: Name or service not known"),
-        (lambda: _Response({}, status_code=500), "Extraction failed: 500 Error"),
+        (lambda: requests.exceptions.ConnectionError("Name or service not known"), "Extraction failed: ConnectionError"),  # the class of the error, never its message (T-410)
+        (lambda: _Response({}, status_code=500), "Extraction failed: HTTPError 500"),
         (lambda: _Response({}, status_code=404), "NVD API returned 404 — service may be temporarily unavailable."),  # the module's own line for a 404
     ],
     ids=["connection error", "HTTP 500", "HTTP 404"],
@@ -200,3 +201,63 @@ def test_the_cves_of_the_window_are_saved_as_before(monkeypatch: pytest.MonkeyPa
     assert [record["id"] for record in saved] == ["CVE-2026-0008", "CVE-2026-0007"]  # newest first, as extract sorts them
     dated = list(etl.output_dir.glob("nvd_cve_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved  # the dated copy of the run
+
+
+# --- T-410 (points 3 and 5): what the line says of a request that failed ----------------------------------
+# The message of a request error repeats the whole address that was asked for, and an address can carry a key in its
+# query. The line says of the error what ``error_text`` says: its class and its status, never its message; a local
+# error keeps its class and its message. The address here is made up (https://example.invalid/...) and so is its key.
+KEYED_CVES = "https://example.invalid/cves/2.0?resultsPerPage=50&key=NOT-A-REAL-KEY"
+
+# How every request ends, and what the line says of the error it ends in.
+_ENDS = {
+    "a 503": (lambda: s.http_error(KEYED_CVES, status=503), "HTTPError 503"),
+    "no answer": (lambda: s.http_error(KEYED_CVES, kind=requests.exceptions.ConnectionError), "ConnectionError"),
+    "a page that cannot be read": (lambda: TypeError("changed input"), "TypeError: changed input"),
+}
+
+
+class _PageThatCannotBeRead(_Response):
+    """An answer of 200 whose body raises ``error`` when it is read."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__({})
+        self._error = error
+
+    def json(self) -> dict[str, Any]:
+        raise self._error
+
+
+class _SessionEndingInError:
+    """A session whose every request ends in the error it was made with: a request error is raised, and a page that cannot be read is answered."""
+
+    def __init__(self, make_error) -> None:
+        self._make_error = make_error
+        self.urls: list[str] = []
+
+    def get(self, url: str, **kwargs: Any) -> Any:
+        self.urls.append(url)
+        error = self._make_error()
+        if isinstance(error, requests.RequestException):
+            raise error
+        return _PageThatCannotBeRead(error)
+
+
+@pytest.mark.parametrize("kind", list(_ENDS))
+def test_the_line_of_a_failed_request_names_the_class_of_the_error_and_its_status_never_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, kind: str) -> None:
+    """The line of ``extract``: the class of the error and its status, neither the address nor its key; and the error is raised, as before."""
+    make_error, said = _ENDS[kind]
+    etl, _ = _etl_with(monkeypatch, [])
+    monkeypatch.delenv("NVD_API_KEY", raising=False)  # no key is read, so none can be printed
+    monkeypatch.setattr(etl, "endpoints", {"cves": KEYED_CVES})
+    session = _SessionEndingInError(make_error)
+    monkeypatch.setattr(etl.proxy_manager, "get_session", lambda **_: session)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(type(make_error())):
+        etl.extract()
+
+    assert session.urls == [KEYED_CVES]
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", f"Extraction failed: {said}", False)]
+    assert etl.metrics.records_failed == 1
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
