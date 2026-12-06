@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_frames, error_text
 
 # Ensure project root is on path
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
@@ -370,7 +371,8 @@ class HumbleBundleScraper:
             if bundles_found_bs == 0 or bundle_type == "all":  # "all" type might have more JS data
                 await self._extract_bundles_from_js(page, bundle_type, all_bundles, keep_debug=not stated)
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            logger.error(f"Error scraping {bundle_type} bundles from {url}: {e}")
+            # The type of the error, never its message nor the address: both may name the address that was asked for (T-410)
+            logger.error(f"Error scraping {bundle_type} bundles: {error_text(e)}")
 
     async def scrape_bundles(self) -> list[dict[str, Any]]:
         """Scrape active bundles from Humble Bundle website using Playwright.
@@ -412,7 +414,8 @@ class HumbleBundleScraper:
             self._post_process_bundles(all_bundles)
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            logger.error(f"Error in scrape_bundles main try-block: {e!s}", exc_info=True)
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            logger.error(f"Error in scrape_bundles main try-block: {error_text(e)}\n{error_frames(e)}")
         finally:
             if page:
                 try:
@@ -850,7 +853,7 @@ def get_humblebundle_data() -> list[dict[str, Any]]:
 
         return asyncio.run(get_humblebundle_data_async())
     except Exception as e:  # broad by design: asyncio entry point incl. event-loop policy setup
-        logger.error(f"Error in get_humblebundle_data: {e!s}")
+        logger.error(f"Error in get_humblebundle_data: {error_text(e)}")
         raise  # the run fails: no placeholder bundle takes the place of the data
 
 
@@ -863,7 +866,7 @@ async def main_async() -> None:
         save_humblebundle_bundles(bundles)
         logger.info("Humble Bundle ETL process completed successfully")
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Error during Humble Bundle ETL process: {e!s}")
+        logger.error(f"Error during Humble Bundle ETL process: {error_text(e)}")
         sys.exit(1)
 
 
@@ -879,7 +882,8 @@ def main() -> None:
         logger.info("Script interrupted by user")
         sys.exit(0)
     except Exception as e:  # broad by design: script entry point
-        logger.error(f"Unhandled exception: {e}")
+        # The run ends here without raising the error again: its frames stay, where its traceback used to be printed (T-410)
+        logger.error(f"Unhandled exception: {error_text(e)}\n{error_frames(e)}")
         sys.exit(1)
 
 
