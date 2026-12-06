@@ -12,6 +12,8 @@ No test touches the network: ``requests.get`` is faked, and the real one refuses
 import json
 import logging
 import socket
+import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -118,7 +120,7 @@ GOLDEN = [
         "title": "Third: café & code",
         "url": "https://blog.alpha.example.com/2026/12/third/",
         "description": "Body three & more",
-        "published_at": "2026-12-04T17:30:00",
+        "published_at": "2026-12-04T17:30:00+00:00",
         "source": "RSS (Alpha)",
         "author": "N. N.",
     },
@@ -126,7 +128,7 @@ GOLDEN = [
         "title": "Second: una niña",
         "url": "https://blog.alpha.example.com/2026/12/second/",
         "description": "Body two & more",
-        "published_at": "2026-12-03T09:00:00",
+        "published_at": "2026-12-03T09:00:00+00:00",
         "source": "RSS (Alpha)",
         "author": "Alpha",
     },
@@ -134,7 +136,7 @@ GOLDEN = [
         "title": "First",
         "url": "https://blog.alpha.example.com/2026/12/first/",
         "description": "Body one & more",
-        "published_at": "2026-12-02T22:15:00",
+        "published_at": "2026-12-02T22:15:00+00:00",
         "source": "RSS (Alpha)",
         "author": "Alpha",
     },
@@ -142,7 +144,7 @@ GOLDEN = [
         "title": "Čtvrtý příspěvek",
         "url": "https://beta.example.com/2026/12/fourth/",
         "description": "Tělo čtyři & more",
-        "published_at": "2026-12-01T08:00:00",
+        "published_at": "2026-12-01T08:00:00+00:00",
         "source": "RSS (Beta)",
         "author": "someone",
     },
@@ -150,11 +152,11 @@ GOLDEN = [
         "title": "Pátý",
         "url": "https://beta.example.com/2026/12/fifth/",
         "description": "Body five & more",
-        "published_at": "2026-12-01T03:45:00",
+        "published_at": "2026-12-01T03:45:00+00:00",
         "source": "RSS (Beta)",
         "author": "Beta",
     },
-]  # captured on the unchanged module (4f48ad2b), through feedparser's own fetch, before T-374: every field of every entry of latest.json
+]  # captured on the unchanged module (4f48ad2b), through feedparser's own fetch, before T-374: every field of every entry of latest.json, but published_at: it said 2026-12-04T17:30:00, the wall clock alone, and it names its zone since T-426. The instant is the same: feedparser hands the date over in UTC, and Beta's entry written 30 Nov 22:45 -0500 is 1 Dec 03:45 here
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answers: Any) -> list[dict[str, Any]]:
@@ -497,7 +499,7 @@ def test_feeds_with_entries_are_saved_as_before(monkeypatch: pytest.MonkeyPatch)
         "title": "One entry",
         "url": "https://example.com/one",
         "description": "A summary",
-        "published_at": "2026-12-04T10:00:00",
+        "published_at": "2026-12-04T10:00:00+00:00",  # with its zone since T-426: the instant did not change
         "source": "RSS (Alpha)",
         "author": "Alpha",
     }
@@ -600,3 +602,19 @@ def test_a_silent_feed_is_asked_three_times_in_a_run_never_twelve(monkeypatch: p
 
 # What counts as a refusal is the helper's rule, pinned once for the three modules in ``Tests/unit/test_feed_fetch.py``; the runs above
 # are the same rule seen from this module: a 404 and a 403 once, a 429, a 5xx and a connection failure three times, a challenge once.
+
+# --- The stamp of an entry names its zone (T-426) ---
+
+
+def test_published_at_names_its_zone_and_the_instant_of_the_feed() -> None:
+    """T-426: ``published_parsed`` is the date of the feed, in UTC, taken to pieces by feedparser. The module built a ``datetime`` from
+    the pieces without a zone and wrote it as it was (``2026-12-04T10:00:00``): whoever read it gave it a zone of their own. It names its
+    zone now, and the instant is the one the feed gave."""
+    pieces = time.struct_time((2026, 12, 4, 10, 0, 0, 4, 338, 0))  # what feedparser hands over for the 4th of December of 2026, 10:00, in UTC
+    etl = _etl()
+    entry = {"title": "One entry", "link": "https://example.invalid/one", "published_parsed": pieces, "_feed_name": "Alpha"}  # the address is made up
+
+    (article,) = etl.transform([entry])
+
+    assert article["published_at"] == "2026-12-04T10:00:00+00:00"
+    assert datetime.fromisoformat(article["published_at"]) == datetime(*pieces[:6], tzinfo=UTC)  # the same instant, with its zone
