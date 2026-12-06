@@ -253,5 +253,5 @@ class TestTheRun:
             etl.main()
 
         assert str(failed.value) == READ_NOTHING
-        assert f"Smithery ETL failed: {READ_NOTHING}" in caplog.text
+        assert f"Smithery ETL failed: RuntimeError: {READ_NOTHING}" in caplog.text
         assert _tree(tmp_path) == before

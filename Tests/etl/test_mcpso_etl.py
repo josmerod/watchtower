@@ -226,5 +226,5 @@ class TestTheRun:
             etl.main()
 
         assert str(failed.value) == READ_NOTHING
-        assert f"mcp.so ETL failed: {READ_NOTHING}" in caplog.text
+        assert f"mcp.so ETL failed: RuntimeError: {READ_NOTHING}" in caplog.text
         assert _tree(tmp_path) == before

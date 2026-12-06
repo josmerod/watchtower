@@ -221,7 +221,7 @@ class TestTheRun:
             etl.main()
 
         assert str(failed.value) == READ_NOTHING
-        assert f"GitHub MCP Registry ETL failed: {READ_NOTHING}" in caplog.text
+        assert f"GitHub MCP Registry ETL failed: RuntimeError: {READ_NOTHING}" in caplog.text
         assert _tree(tmp_path) == before
 
     def test_main_runs_the_ranking(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

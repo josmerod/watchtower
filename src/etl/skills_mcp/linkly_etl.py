@@ -35,6 +35,7 @@ from typing import Any
 
 from src.etl.skills_mcp.common import Ranking, datetime_or_none, fail_if_nothing_read, first_seen_key, float_or_none, report, run_rankings
 from src.etl.skills_mcp.common import text as _text
+from src.exceptions.base import error_text
 from src.models.skills_mcp import LinklyRepoModel, LinklySkillModel
 from src.utils.logging import get_logger
 
@@ -228,7 +229,7 @@ def main() -> None:
     try:
         run()
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Linkly ETL failed: {exc}")
+        logger.error(f"Linkly ETL failed: {error_text(exc)}")  # the class and the status, never the message of a request error: it repeats the address (T-410); a local error keeps its message
         raise
 
 

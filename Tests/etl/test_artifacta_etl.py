@@ -204,7 +204,7 @@ class TestTheRun:
             etl.main()
 
         assert str(failed.value) == READ_NOTHING
-        assert f"artifacta ETL failed: {READ_NOTHING}" in caplog.text
+        assert f"artifacta ETL failed: RuntimeError: {READ_NOTHING}" in caplog.text
         assert _tree(tmp_path) == before
 
     def test_the_files_under_the_data_domain_by_default(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
