@@ -14,14 +14,20 @@ and every file a module writes goes to tmp_path, never data/.
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, TypeVar
+from types import ModuleType
+from typing import Any, Callable, TypeVar
+from urllib.parse import urlsplit
 
 import pytest
+import requests
 from playwright.async_api import Error as PlaywrightError
 
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from src.etl.games import games_get_eshop_jp as eshop
 from src.etl.games import games_get_humblebundles as humble
+from src.etl.games import games_tracker_common as common
+from src.exceptions.base import error_text
 from src.utils.logging import StructuredFormatter
 
 HOST = "example.invalid"
@@ -190,3 +196,132 @@ def test_the_wrapper_of_the_script_keeps_the_frames_and_exits_one(monkeypatch: p
     assert functions_in(frames) == ["main", "refusing", "raised"]  # through main, from the loop runner, where the error was raised
     assert frames.rstrip("\n").endswith("playwright._impl._errors.Error: Error")
     says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+# --- The trackers of games_tracker_common: a source that cannot be read ends the run ---#
+
+TRACKERS = common.logger.name  # the trackers of the package log under the name of their shared helpers
+
+
+def no_answer() -> requests.exceptions.ConnectionError:
+    """The error of a request nobody answered, as ``requests`` writes it: its message names the path that was asked for, the key included."""
+    text = f"HTTPSConnectionPool(host='{HOST}', port=443): Max retries exceeded with url: {urlsplit(ADDRESS).path}?key={KEY} (Caused by NameResolutionError('<urllib3.connection.HTTPSConnection object>: Failed to resolve '{HOST}' ([Errno 11001] getaddrinfo failed)'))"
+    return raised(requests.exceptions.ConnectionError(text))
+
+
+def site_that(monkeypatch: pytest.MonkeyPatch, client: ModuleType, answer: BaseException | int) -> list[str]:
+    """Make ``client.get`` (the module ``requests`` a tracker asks through) raise ``answer``, or answer with it as the status; returns what was asked."""
+    asked: list[str] = []
+
+    def asking(url: str, **options: object) -> requests.Response:
+        asked.append(url)
+        if isinstance(answer, BaseException):
+            raise answer
+        response = requests.Response()
+        response.status_code = answer
+        return response
+
+    monkeypatch.setattr(client, "get", asking)
+    monkeypatch.setattr(common.time, "sleep", lambda seconds: None)  # the pause before a request is not waited for here
+    return asked
+
+
+def fails_with(mistake: BaseException) -> Callable[..., list[dict[str, Any]]]:
+    """A ``collect`` for a tracker that raises ``mistake``: what reaches the last handler of a run when a stage fails in another way than a source."""
+
+    def collect(previous: object, now_iso: str, *rest: object, **options: object) -> list[dict[str, Any]]:
+        raise mistake
+
+    return collect
+
+
+def a_local_error() -> ValueError:
+    """An error of the parser, whose message names no address."""
+    return raised(ValueError("the answer holds no price"))
+
+
+def an_error_naming_the_address() -> ValueError:
+    """A local error whose message quotes the address that was asked for, the key included."""
+    return raised(ValueError(f"the answer of {ADDRESS} is not a list"))
+
+
+def over_a_request_error() -> KeyError:
+    """A local error raised while the error of a request was being handled: the chain holds the two."""
+    try:
+        raise no_answer()
+    except requests.exceptions.ConnectionError as request_error:
+        with pytest.raises(KeyError) as caught:
+            raise KeyError("prices") from request_error
+        return caught.value
+
+
+@pytest.fixture()
+def tracker_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The project root is ``tmp_path`` for the shared helpers of the trackers: the previous file is looked for there, and nothing lands under data/ of the checkout."""
+    monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(common, "ensure_directories", lambda directories: None)
+    return tmp_path
+
+
+def wrapped(etl: ModuleType, words: str, text: str, caplog: pytest.LogCaptureFixture) -> tuple[int, str]:
+    """Run ``etl`` whose stage raises, and give the exit code and the one line the run ends with: ``words``, then ``text``, then the frames of the error."""
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            etl.main()
+
+    assert stopped.value.code == 1
+    said = s.loud(caplog, TRACKERS)
+    assert [line.message.split("\n", 1)[0] for line in said] == [f"{words}: {text}"]
+    assert said[0].traceback is False  # no traceback object on the record either: it quotes every message of the chain
+    frames = said[0].message
+    assert frames.startswith(f"{words}: {text}\nTraceback (most recent call last):\n")
+    assert functions_in(frames)[-3:-1] == ["main", "collect"]  # the error that ends the run came through the entry point, from the stage that raised
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+    return stopped.value.code, frames
+
+
+# --- eShop JP sales ---#
+
+ESHOP = "eShop JP sales ETL failed"
+
+
+def test_a_source_that_does_not_answer_raises_its_error_without_the_request_error_beneath_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The error of the request used to be chained under the error of the source. Chained, it made ``error_text`` give the class alone, and a traceback printed its message, which names the address."""
+    site_that(monkeypatch, common.requests, no_answer())
+
+    with pytest.raises(common.SourceError, match=r"no answer \(ConnectionError\)") as failed:
+        common.fetch_page(ADDRESS)
+
+    assert failed.value.__cause__ is None and failed.value.__suppress_context__
+    assert error_text(failed.value) == "SourceError: no answer (ConnectionError)"  # the address cut, the class of the request error kept
+
+
+@pytest.mark.parametrize(("answer", "said"), [(no_answer, "SourceError: no answer (ConnectionError)"), (lambda: 403, "SourceRefused: HTTP 403")], ids=["no-answer", "refused"])
+def test_eshop_a_store_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int], said: str) -> None:
+    """The last line of the run named the store by its address, the key included. The run exits 1, as before, and the line says the class of the source error and what it says once its address is cut."""
+    monkeypatch.setattr(eshop, "LISTING_URL", ADDRESS)
+    asked = site_that(monkeypatch, common.requests, answer())
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            eshop.main()
+
+    assert stopped.value.code == 1
+    assert asked == [f"{ADDRESS}?{eshop.LISTING_PARAMS}&page=1"]  # it stops at the first page: no retry, no price call, no rate either
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [f"{ESHOP}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize(("failing", "text"), [(a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["local-error", "naming-the-address", "over-a-request-error"])
+def test_eshop_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_one(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(eshop, "collect", fails_with(failing()))
+
+    _, frames = wrapped(eshop, ESHOP, text, caplog)
+
+    if text == "KeyError":
+        assert functions_in(frames) == ["over_a_request_error", "raised", "main", "collect", "over_a_request_error"]  # the error of the request first, then the error raised over it
+        assert frames.count("\nTraceback (most recent call last):\n") == 2 and "requests.exceptions.ConnectionError: ConnectionError" in frames  # the class of the request error, never its message
+    else:
+        assert functions_in(frames) == ["main", "collect", "raised"]
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says

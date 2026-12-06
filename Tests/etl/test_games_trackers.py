@@ -414,7 +414,7 @@ def test_a_price_api_answer_without_its_list_fails_the_run_and_keeps_the_last_fi
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: no list of prices in the answer" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: no list of prices in the answer" in caplog.text  # the class of the error is named, and the address of the request is cut from what it says (T-410)
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
@@ -433,7 +433,7 @@ def test_a_price_api_answer_that_is_not_json_fails_the_run_with_one_line(monkeyp
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: the answer is not JSON (JSONDecodeError)" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: the answer is not JSON (JSONDecodeError)" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)  # one clean line: nothing is printed as a traceback
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
@@ -478,7 +478,7 @@ def test_a_price_list_whose_entries_state_no_sale_fails_the_run_and_keeps_the_la
         eshop.main()
 
     assert excinfo.value.code == 1  # the scheduler counts an answer that states no sale as failed
-    assert "eShop JP sales ETL failed: price API: the list holds 2 entries and none states a sale price" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: the list holds 2 entries and none states a sale price" in caplog.text
     assert "to record" not in caplog.text  # the line that said nothing about which way it failed
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
@@ -502,7 +502,7 @@ def test_sale_prices_that_none_could_be_read_fail_the_run_and_keeps_the_last_fil
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: 3 titles state a sale price and none could be read as a deal" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: 3 titles state a sale price and none could be read as a deal" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1), price_call(IDS)]
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
@@ -536,7 +536,7 @@ def test_a_product_list_whose_items_state_no_id_fails_the_run_and_keeps_the_last
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: sale listing: the product list holds 2 items and none states its id" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: sale listing: the product list holds 2 items and none states its id" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1)]  # the run stops there: no price call, no rate either
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
@@ -556,7 +556,7 @@ def test_a_price_list_whose_entries_state_no_title_fails_the_run_and_keeps_the_l
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: the list holds 2 entries and none states a title id" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: the list holds 2 entries and none states a title id" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
