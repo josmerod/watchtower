@@ -2,6 +2,10 @@
 
 Until this row the layout had no component with the id the callback wrote to, so the renderer refused it whole and the
 details never opened. Fixtures only: the tab reads a temporary data root built here, nothing under ``data/``.
+
+Since T-421 the context of an error is painted one key per line, and the first view keeps what explains a failed run of the
+base class (``TestTheContextOfAnError``). Its fixture is the summary of one real run of ``BaseETL``, made under the directory
+of the test by an ETL that asks nothing; the root is moved there before the ETL is built.
 """
 
 import json
@@ -10,12 +14,15 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import dash
 import pytest
 from dash import html
 from dash.development.base_component import Component
 
+from src.config.settings import get_settings
+from src.etl.base import BaseETL, ETLError, ETLMetrics
 from src.web.dashboard.components import metrics_tab as tab
 
 ERRORS = [{"message": "HTTP 503 al pedir el feed", "timestamp": "2026-12-02T06:00:00", "context": "extract"}, {"timestamp": "2026-12-02T06:05:00"}]
@@ -98,6 +105,21 @@ def _texts(node) -> list[str]:
     if isinstance(node, dict):
         return _texts(node.get("props", {}).get("children"))
     return []
+
+
+def _lines(node) -> list[str]:
+    """One string per line (``Li``) of a rendered tree: what the line says of itself, the lines nested under it apart."""
+    lines = []
+    for item in _components(node):
+        if type(item).__name__ == "Li":
+            children = item.children if isinstance(item.children, (list, tuple)) else [item.children]
+            lines.append("".join(text for child in children if type(child).__name__ != "Ul" for text in _shown(child)))
+    return lines
+
+
+def _of_kind(node, kind: str) -> list[Component]:
+    """Every component of a rendered tree whose class is ``kind``, in document order."""
+    return [item for item in _components(node) if type(item).__name__ == kind]
 
 
 def _rows(manager) -> list[dict]:
@@ -220,3 +242,138 @@ class TestTheActiveCellFollowsTheDetails:
         assert _table(manager).style_data_conditional == tab._table_rules()
         (active, *rest) = tab._table_rules()
         assert active == {"if": {"state": "active"}, "backgroundColor": tab.ACTIVE_OPEN} and rest == [tab.TABLE_STRIPES, tab.LOW_RATE_RULE]
+
+
+# --- The context of an error: one key per line, and a first view that keeps what explains a failed run (T-421) ---
+
+NAME = "open_source_intelligence"  # the source of the row, as it was seen on screen on 2026-12-06
+# The keys of the dump of ``metrics`` that stay in the first view: the three counts of records say where the run stopped
+# (nothing read, read and not transformed, transformed and not loaded) and the other two say what came before.
+SHOWN = ("records_extracted", "records_transformed", "records_loaded", "records_failed", "error_count")
+
+
+class _DyingETL(BaseETL[dict[str, Any], dict[str, Any]]):
+    """Asks nothing: ``extract`` notes one error for a concept as ``openalex_etl`` does, and then dies. It never gets past it."""
+
+    def extract(self) -> list[dict[str, Any]]:
+        self.metrics.add_error_detail(error_message="Concept failed: machine learning", error_type="HTTPError", context={"concept": "machine learning"})
+        raise RuntimeError("no answer")
+
+    def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        raise AssertionError("the run dies in extract")
+
+    def load(self, data: list[dict[str, Any]]) -> None:
+        raise AssertionError("the run dies in extract")
+
+
+@pytest.fixture
+def failed_run(tmp_path, monkeypatch) -> dict:
+    """The summary of a run of the base class that died in ``extract``, under the directory of the test.
+
+    The project root is moved there before the ETL is built, because it makes its folders then (what ``Tests/etl/conftest.py``
+    does for every ETL test): nothing is asked, and nothing under ``data/`` of the checkout is read or written. The summary
+    holds the two kinds of context the tab reads, each on its own error: one key (the concept) and the dump of ``metrics``
+    that ``run()`` of ``src/etl/base.py`` leaves on the error that ended the run.
+    """
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    with pytest.raises(ETLError):
+        _DyingETL(name=NAME, max_retries=0, retry_delay=0, enable_deduplication=False).run()
+    summary = tmp_path / "data" / NAME / "output" / "run_summary_latest.json"
+    return json.loads(summary.read_text(encoding="utf-8"))
+
+
+class TestTheContextOfAnError:
+    """T-421: the context of an error is painted one key per line, and the first view of a failed run keeps what explains it.
+
+    A text and none read as they did. A dictionary goes under the line of the time, one ``li`` per key. Of the dump of ``metrics``
+    only ``SHOWN`` stay in the first view and the whole context sits one click away; every other dictionary is painted whole.
+    """
+    @staticmethod
+    def _alert(error: dict) -> Component:
+        """The alert of one error, as the section paints it."""
+        (alert,) = _of_kind(tab.create_error_details_section(NAME, [error]), "Alert")
+        return alert
+
+    def test_the_premise_is_what_a_failed_run_of_the_base_class_writes(self, failed_run):
+        concept, own = failed_run["errors_detail"]
+
+        assert concept["context"] == {"concept": "machine learning"}
+        assert list(own["context"]) == ["etl_name", "metrics"]  # two keys, as the board read in its run summary
+        assert set(own["context"]["metrics"]) == set(ETLMetrics.model_fields)  # the whole model: fourteen keys today
+        assert len(own["context"]["metrics"]) > len(SHOWN)
+
+    def test_the_dump_of_metrics_of_a_failed_run_is_one_key_per_line(self, failed_run):
+        (own,) = failed_run["errors_detail"][1:]
+        dump = own["context"]
+        alert = self._alert(own)
+
+        texts = _shown(alert)
+        assert not any("{'" in text for text in texts), texts  # the context came on the line of the time, as a dictionary
+
+        (line,) = [text for text in texts if text.startswith("Hora:")]
+        assert re.fullmatch(r"Hora: .+ UTC \| Contexto:", line)  # the time and the label; the context follows under them
+        assert _lines(alert) == ["etl_name: " + NAME, "metrics:", *[f"{key}: {dump['metrics'][key]}" for key in SHOWN]]  # and nothing else: the nine others are left out
+
+    def test_the_whole_context_stays_one_click_away(self, failed_run):
+        (own,) = failed_run["errors_detail"][1:]
+        alert = self._alert(own)
+
+        disclosures = _of_kind(alert, "Details")
+        assert len(disclosures) == 1, f"the whole context is not one disclosure away: {len(disclosures)}"  # none without the fix
+        (details,) = disclosures
+        assert getattr(details, "open", None) is None, "closed: the first view is the short one, and no prop reopens it"  # Dash keeps an unset prop off the component
+
+        (summary,) = _of_kind(details, "Summary")
+        assert _shown(summary) == ["Todo el contexto"]
+        (whole,) = _of_kind(details, "Pre")
+        assert json.loads(whole.children) == own["context"]  # nothing is dropped from the data, only from the first view
+
+    def test_a_context_of_one_key_is_one_line_of_its_own(self, failed_run):
+        (concept,) = failed_run["errors_detail"][:1]
+        alert = self._alert(concept)
+
+        assert not any("{'" in text for text in _shown(alert))  # it came on the line of the time, as a dictionary
+        assert _lines(alert) == ["concept: machine learning"]
+        assert _of_kind(alert, "Details") == []  # nothing was left out, so there is nothing to disclose
+
+    @pytest.mark.parametrize("context", ["extract", ["a", "b"]], ids=["a text", "a list"])
+    def test_a_context_that_is_no_dictionary_stays_on_the_line_of_the_time(self, context):
+        alert = self._alert({"timestamp": None, "context": context})
+
+        assert _shown(alert) == ["Error 1:", "Error desconocido", f"Hora: — | Contexto: {context}"]
+
+    @pytest.mark.parametrize("context", [None, {}, ""], ids=["None", "an empty dictionary", "an empty text"])
+    def test_no_context_says_so(self, context):
+        alert = self._alert({"timestamp": None, "context": context})
+
+        assert _shown(alert) == ["Error 1:", "Error desconocido", "Hora: — | Contexto: Sin contexto"]
+
+    def test_a_value_is_shown_whole_however_long_and_a_dictionary_that_is_no_dump_is_not_cut(self):
+        message = "the site answered with a page that is not the one asked for, " * 8  # a long one: shown whole
+        context = {"site": "stackoverflow", "message": message, "tried": ["a", "b"], "attempts": {"first": 1, "second": 2}, "empty": {}, "missing": None}
+        alert = self._alert({"timestamp": None, "context": context})
+
+        assert _lines(alert) == ["site: stackoverflow", f"message: {message}", 'tried: ["a", "b"]', "attempts:", "first: 1", "second: 2", "empty: {}", "missing: —"]
+        assert _of_kind(alert, "Details") == []  # the first view is the whole of it
+
+    def test_a_key_called_metrics_that_is_no_dump_of_a_run_is_not_cut(self):
+        alert = self._alert({"timestamp": None, "context": {"etl_name": "x", "metrics": {"other": 1}}})
+
+        assert _lines(alert) == ["etl_name: x", "metrics:", "other: 1"]
+        assert _of_kind(alert, "Details") == []
+
+    def test_the_browser_receives_the_lines_from_the_summary_on_disk(self, failed_run, tmp_path, monkeypatch):
+        """One root for the run and for the tab: the section comes out of the files the run wrote, through the callback."""
+        monkeypatch.setattr(tab, "DATA_DIR", str(tmp_path / "data"))
+        monkeypatch.setattr(tab, "metrics_manager", tab.MetricsManager())
+        rows = _rows(tab.metrics_manager)
+        row = next(index for index, item in enumerate(rows) if item["name"] == NAME)
+
+        response = _fire(_app(), rows, cell={"row": row, "column": 0}, clicks=None, changed=["metrics-table.active_cell"])
+
+        texts = _texts(response["error-details"]["children"])
+        assert not any("{'" in text for text in texts), texts  # the context came on the line of the time, as a dictionary
+        assert "Todo el contexto" in texts
+        assert "concept: machine learning" in "".join(texts) and f"etl_name: {NAME}" in "".join(texts)  # each key on a line of its own
+        (whole,) = [text for text in texts if text.startswith("{")]
+        assert json.loads(whole) == failed_run["errors_detail"][1]["context"]
