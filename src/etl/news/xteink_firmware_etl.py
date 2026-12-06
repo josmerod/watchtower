@@ -191,7 +191,8 @@ def fetch_firmware_releases() -> tuple[list[dict[str, Any]], list[str]]:
         try:
             records.extend(parse(_fetch(url)))
         except (requests.RequestException, ValueError) as exc:  # a refused host, or an answer that holds no release
-            logger.error(f"Could not read the releases of {name} from {url}: {exc}")
+            # The type of the error alone: its message may quote an address (T-397). The source is named, never by its address
+            logger.error(f"Could not read the releases of {name}: {type(exc).__name__}")
             failed.append(name)
     records.sort(key=lambda record: record["published"], reverse=True)
     logger.info(f"Fetched {len(records)} firmware releases from {len(asks) - len(failed)}/{len(asks)} sources")

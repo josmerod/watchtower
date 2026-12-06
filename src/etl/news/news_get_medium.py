@@ -275,7 +275,8 @@ def main() -> int:
         articles = get_medium_articles()
         save_medium_articles(process_medium_articles(articles))
     except MediumFeedsUnavailable as exc:
-        logger.error(f"Medium ETL failed: {exc}. medium_general.json is left as it was")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Medium ETL failed: {type(exc).__name__}. medium_general.json is left as it was")
         return 1
     logger.info("Medium ETL process completed")
     return 0

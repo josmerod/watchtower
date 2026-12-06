@@ -157,6 +157,18 @@ def test_the_dead_game_feeds_are_gone_and_the_keyed_trackers_are_listed() -> Non
     assert {"src/etl/games/games_get_fanatical.py", "src/etl/games/games_get_isthereanydeal_api.py"} <= set(orch.ETL_SCRIPTS)
 
 
+def test_the_bundles_of_ggdeals_are_listed_next_to_the_other_games_scripts() -> None:
+    """T-405: the active bundles of GG.deals feed the Packs subtab and the freshness watcher judges their file.
+
+    The ETL skips itself without ``GGDEALS_API_KEY``, as the two keyed trackers do, so it stays listed: the key the user
+    opts into activates it.
+    """
+    script = "src/etl/games/games_get_ggdeals_bundles.py"
+
+    assert script in orch.ETL_SCRIPTS
+    assert orch.ETL_SCRIPTS.count(script) == 1  # once: a second entry would spend the quota of the key twice a cycle
+
+
 def test_freshness_watcher_not_in_pool() -> None:
     """The MUST BE LAST watcher must not compete inside the pool (T-111)."""
     assert "src/watchers/data_freshness_watcher.py" not in orch.ETL_SCRIPTS

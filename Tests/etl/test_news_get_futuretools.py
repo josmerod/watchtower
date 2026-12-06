@@ -11,6 +11,7 @@ value are the page's own. Nothing here touches the network.
 
 import csv
 import json
+import logging
 import re
 import runpy
 import time
@@ -31,6 +32,7 @@ SNAPSHOT = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 SNAPSHOT_TEXT = "2026-11-30T12:00:00+00:00"
 SCRIPT = "src/etl/news/news_get_futuretools.py"
 NEWS_URL = "https://www.futuretools.io/news"
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 
 # The entries of the fixture, in page order: title, publisher, published, paywalled.
 ENTRIES = [
@@ -519,10 +521,25 @@ def test_a_page_that_changed_leaves_the_previous_file_as_it_was(monkeypatch: pyt
     with caplog.at_level("ERROR", logger=futuretools.logger.name):
         assert futuretools.main() == 1
 
-    assert "FutureTools ETL failed: https://www.futuretools.io/news has no date heading" in caplog.text
-    assert "futuretoolsnews.json is left as it was" in caplog.text
+    assert "FutureTools ETL failed: FutureToolsUnavailable. futuretoolsnews.json is left as it was" in caplog.text  # the type of the error: its message quotes the address of the page (T-397)
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"title": "the news of yesterday"}]
     assert [path.name for path in folder.iterdir()] == ["futuretoolsnews.json"]
+
+
+def test_the_error_line_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, isolated_output: Path, caplog: pytest.LogCaptureFixture):
+    """The line interpolated the exception itself, whose message quotes the address of the page. It names the type alone (T-397)."""
+
+    def changed(*_: Any, **__: Any) -> list[dict[str, Any]]:
+        raise futuretools.FutureToolsUnavailable(MARK)
+
+    monkeypatch.setattr(futuretools, "fetch_news_pages", changed)
+    caplog.set_level(logging.WARNING, logger=futuretools.logger.name)
+
+    assert futuretools.main() == 1
+
+    errors = [record.getMessage() for record in caplog.records if record.name == futuretools.logger.name and record.levelname == "ERROR"]
+    assert errors == ["FutureTools ETL failed: FutureToolsUnavailable. futuretoolsnews.json is left as it was"]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
 
 
 def test_an_unexpected_error_is_not_swallowed(monkeypatch: pytest.MonkeyPatch, isolated_output: Path):

@@ -51,7 +51,8 @@ def fetch_lobsters() -> list[dict[str, Any]]:
         if feed.bozo:
             logger.warning(f"Lobsters feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as e:
-        logger.error(f"Failed to fetch Lobsters RSS: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Failed to fetch Lobsters RSS: {type(e).__name__}")
         raise
 
     for entry in getattr(feed, "entries", []) or []:

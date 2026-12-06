@@ -95,7 +95,8 @@ def load_state() -> dict:
             with open(STATE_FILE) as f:
                 return json.load(f)
         except (OSError, json.JSONDecodeError, ValueError) as e:
-            logger.error(f"Error loading state file: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error loading state file: {type(e).__name__}")
     return {}
 
 
@@ -109,7 +110,8 @@ def save_state(state: dict) -> None:
         ensure_directories([os.path.dirname(STATE_FILE)])
         write_json_whole(STATE_FILE, state)
     except (OSError, TypeError, ValueError) as e:
-        logger.error(f"Error saving state file: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error saving state file: {type(e).__name__}")
 
 
 def fetch_subreddit_rss(subreddit: str, stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -166,7 +168,8 @@ def fetch_subreddit_rss(subreddit: str, stats: dict[str, Any] | None = None) -> 
         return posts
 
     except Exception as e:  # broad by design: whole per-subreddit fetch wrapper incl. network
-        logger.error(f"Error fetching r/{subreddit} via RSS: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Error fetching r/{subreddit} via RSS: {type(e).__name__}")
         return []
 
 
@@ -310,7 +313,8 @@ def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
                 feed_stats["rate_limited"] = False
 
         except Exception as e:  # broad by design: per-subreddit processing incl. network fetch
-            logger.error(f"Error processing r/{subreddit}: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error processing r/{subreddit}: {type(e).__name__}")
             all_posts[subreddit] = []
 
     if fell_back:
@@ -393,8 +397,9 @@ def main():
     try:
         all_posts = fetch_all_subreddits()
         save_reddit_data(all_posts)
-    except Exception:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.exception("Fatal error in Reddit Unified ETL")
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
+        # The type of the error alone: its message may quote an address (T-397). It is raised: the log of the script keeps its traceback
+        logger.error(f"Fatal error in Reddit Unified ETL: {type(e).__name__}")
         raise
 
     logger.info("Unified Reddit ETL process completed")

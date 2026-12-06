@@ -6,10 +6,8 @@ Outputs to data/valencia_local/; the News tab's "Valencia Local" subtab reads it
 Sources: 20minutos Comunidad Valenciana, Metro Valencia service alerts
 """
 
-import json
 import os
 import re
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,7 +15,8 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root, replace_file
+from src.etl.news._feed import utc_name_as_offset
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("ValenciaLocalETL")
@@ -39,11 +38,16 @@ def _parse_date(date_str: str) -> str:
     and shows as before. The freshness watcher is the exception (PR 121): it never takes ``fetched_at`` for a date, so an entry
     without one dates nothing for it. The dated entries of the file decide, and a file whose entries carry no date is judged by
     the age of the file alone.
+
+    A date that names UTC (``GMT``, ``UTC``, ``UT``, ``Z``) is saved as the offset it is. Until T-390 (2) it went through ``%Z``, which
+    drops the zone (and does not know ``UT``, which stayed raw): the stamp came out without one.
     """
     if not date_str:
         return ""
+    # The zone name as the offset it is ("Sat, 05 Dec 2026 10:00:00 GMT" becomes "... +00:00"): strptime reads that with %z, and with its zone
+    text = utc_name_as_offset(date_str)
     try:
-        return datetime.fromisoformat(date_str).isoformat()
+        return datetime.fromisoformat(text).isoformat()
     except ValueError:
         pass
     for fmt in [
@@ -52,7 +56,7 @@ def _parse_date(date_str: str) -> str:
         "%Y-%m-%dT%H:%M:%S%z",
     ]:
         try:
-            return datetime.strptime(date_str, fmt).isoformat()
+            return datetime.strptime(text, fmt).isoformat()
         except ValueError:
             continue
     return date_str
@@ -95,32 +99,12 @@ def fetch_feeds() -> list[dict[str, Any]]:
                 )
 
         except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch {source}: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Failed to fetch {source}: {type(e).__name__}")
             continue
 
     logger.info(f"Retrieved {len(entries)} items from Valencia local feeds")
     return entries
-
-
-def _write_json(path: str, entries: list[dict[str, Any]]) -> None:
-    """Write ``entries`` to ``path`` whole: the text goes to a temporary file next to it that then replaces it.
-
-    ``open(path, "w")`` empties the file before the first byte of the new text is there, so a run that dies mid-write
-    (a full disk) leaves the start of the new text in place of the previous file, and a reader can read it half written.
-    The temporary file goes when the write fails.
-
-    Raises:
-        OSError: The file or its directory cannot be written.
-    """
-    temporary = f"{path}.tmp"
-    try:
-        with open(temporary, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
-        replace_file(temporary, path)
-    except BaseException:
-        with suppress(OSError):
-            os.remove(temporary)
-        raise
 
 
 def save_entries(entries: list[dict[str, Any]]) -> None:
@@ -132,7 +116,7 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
     ensure_directories([output_dir])
 
     latest = os.path.join(output_dir, "valencia_local_latest.json")
-    _write_json(latest, entries)
+    write_json_whole(latest, entries)
 
     logger.info(f"Saved {len(entries)} entries to {latest}")
 
@@ -146,7 +130,8 @@ def main():
         save_entries(entries)
         logger.info(f"Done. {len(entries)} items.")
     except Exception as e:  # broad by design: whole-pipeline wrapper (feeds fetch + parse + save)
-        logger.error(f"Valencia Local ETL failed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Valencia Local ETL failed: {type(e).__name__}")
         raise
 
 

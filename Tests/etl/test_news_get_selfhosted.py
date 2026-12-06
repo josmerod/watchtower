@@ -26,6 +26,7 @@ SELFHST, LINUXSERVER = (feed["url"] for feed in etl.RSS_FEEDS)
 FOLDER = Path("data") / "selfhosted"
 LATEST = "selfhosted_latest.json"
 PREVIOUS = b'[{"title": "the post of yesterday"}]\r\n'
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 
 
 def _rss(*items: str) -> bytes:
@@ -96,14 +97,16 @@ def _previous(root: Path) -> Path:
 
 def test_a_failed_request_of_every_feed_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
     previous = _previous(tmp_path)
-    calls = _serve(monkeypatch, {url: requests.ConnectionError("Name or service not known") for url in (SELFHST, LINUXSERVER)})
+    calls = _serve(monkeypatch, {url: requests.ConnectionError(MARK) for url in (SELFHST, LINUXSERVER)})
 
     with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(RuntimeError, match="Self-Hosted ETL read nothing"):
         etl.main()
 
     assert calls.count(SELFHST) == 4 and calls.count(LINUXSERVER) == 4  # 1 request + 3 retries per feed, from src/utils/retry.py
     assert len(no_waits) == 6
-    assert "Could not fetch selfh.st feed: Name or service not known" in caplog.text  # the cause stays in the log
+    records = [record for record in caplog.records if record.name == etl.logger.name]  # the lines of the retry policy are src/utils/retry.py's
+    assert [record.getMessage() for record in records] == [f"Could not fetch {feed['platform']} feed: ConnectionError" for feed in etl.RSS_FEEDS for _ in range(4)] + ["Selfh.st ETL failed: RuntimeError"]  # the type of the error: its message quotes the address (T-397)
+    assert not any(MARK in record.getMessage() for record in records)
     assert previous.read_bytes() == PREVIOUS
     assert [path.name for path in previous.parent.iterdir()] == [LATEST]  # no dated copy of a failure
 

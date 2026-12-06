@@ -110,7 +110,8 @@ def get_infoq_articles(max_retries: int = 3, retry_delay: int = 5) -> list[dict[
                 }
             )
         except (AttributeError, KeyError, TypeError) as e:
-            logger.error(f"Error parsing InfoQ entry: {e!s}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error parsing InfoQ entry: {type(e).__name__}")
 
     logger.info(f"Retrieved {len(articles)} InfoQ articles")
     return articles

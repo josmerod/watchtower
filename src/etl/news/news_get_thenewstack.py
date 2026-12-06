@@ -111,7 +111,8 @@ def get_thenewstack_articles(max_retries: int = 3, retry_delay: int = 5) -> list
                 }
             )
         except (AttributeError, KeyError, TypeError) as e:
-            logger.error(f"Error parsing The New Stack entry: {e!s}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error parsing The New Stack entry: {type(e).__name__}")
 
     logger.info(f"Retrieved {len(articles)} The New Stack articles")
     return articles

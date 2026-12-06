@@ -1,8 +1,9 @@
 """The ETL modules outside ``news`` that carry a ``_write_json`` write through ``write_json_whole`` (T-392).
 
-Twelve definitions of ``_write_json`` were under ``src``: four in ``news``, which belong to another change, and
-the eight here. Each of the eight keeps its name, so its callers are as they were, and hands the write to
-``src.utils.file_system.write_json_whole``. What each did on its own before:
+Twelve definitions of ``_write_json`` were under ``src``: the eight here, and four in ``news``, which call
+``write_json_whole`` where their copy stood since T-392 (2) and are gone. Each of the eight keeps its name, so its
+callers are as they were, and hands the write to ``src.utils.file_system.write_json_whole``. What each did on
+its own before:
 
 - ``livebench``, ``model_leaderboard`` and ``openrouter_models`` dumped straight onto the file, which truncates
   it first: a dump that failed halfway left an empty file where the previous one was.

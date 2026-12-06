@@ -64,7 +64,8 @@ def _fetch_single_feed(feed_info: dict[str, str]) -> list[dict[str, Any]]:
         if feed.bozo:
             logger.warning(f"{platform} feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch {platform} feed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Could not fetch {platform} feed: {type(exc).__name__}")
         raise
 
     for entry in feed.entries:
@@ -140,7 +141,8 @@ def main() -> None:
         save_selfhosted_entries(entries)
         logger.info(f"Selfh.st ETL complete: {len(entries)} articles.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Selfh.st ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Selfh.st ETL failed: {type(exc).__name__}")
         raise
 
 

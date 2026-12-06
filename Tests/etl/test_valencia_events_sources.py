@@ -9,13 +9,16 @@ records are in the shape the composer reads (``records.build_record``).
 """
 
 import importlib
+import logging
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT, SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news.valencia_events import dates, http
+from src.etl.news.valencia_events import sources as sources_module
 from src.etl.news.valencia_events.records import CITY_VALENCIA
 from src.etl.news.valencia_events.sources import LEGACY_SOURCE_KEYS, SOURCE_BY_KEY, SOURCES
 from src.etl.news.valencia_events.sources import ayuntamiento, escalante, eventbrite, feriavalencia, filmoteca, ivam, larambleta, lesarts, loco_club, meetup, meetup_tech, palau_musica, teatre_principal, toneladas, upv, visitvalencia, visitvalencia_monthly
@@ -689,3 +692,64 @@ def test_the_upv_feed_is_read_once_with_the_identifiable_user_agent(monkeypatch)
     monkeypatch.setattr(http.requests, "get", _get)
     assert len(upv.fetch()) == 2
     assert seen == [(upv.FEED_URL, SCRAPER_BRANDED_USER_AGENT)]
+
+
+# --- the lines of a card or a month that cannot be read name the type of the error, never its message (T-397) ------
+
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+@pytest.mark.parametrize("module, line, card", [(eventbrite, "Error parsing Eventbrite event", 'class="event-card"'), (meetup, "Error parsing Meetup event", 'data-testid="event-card"')], ids=["eventbrite", "meetup"])
+def test_the_line_of_a_card_that_cannot_be_parsed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, module, line: str, card: str) -> None:
+    """The static cards, for a page without its structured data: one is left out, as before. The line interpolated the error."""
+    def lost(tag: Any) -> str:
+        raise TypeError(MARK)
+
+    monkeypatch.setattr(module, "href_str", lost)
+    log = logging.getLogger(f"valencia_events.test.{module.SOURCE}")
+    page = f'<html><body><div {card}><h3>Un evento</h3><a href="/e/un-evento-1">Ver</a></div></body></html>'.encode()
+
+    assert module.parse(page, log) == []  # the listing is there: nothing published, not a changed page
+
+    assert [record.getMessage() for record in caplog.records if record.name == log.name and record.levelno == logging.ERROR] == [f"{line}: TypeError"]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_a_month_whose_page_changed_names_the_month_and_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A month whose page lost its cards is logged and skipped while the other one answers; when neither does, the page is reported as changed.
+    The line of a month was the message of the error, which quotes the address of the page."""
+    monkeypatch.setattr(sources_module, "months_now_and_next", lambda: ("2026-12", "2027-01"))
+    monkeypatch.setattr(sources_module, "pause", lambda: None)
+
+    def lost(month: str, logger: logging.Logger | None = None) -> list[dict]:
+        raise http.PageChangedError(MARK + f"?date={month}", "standard-card or dated heading")
+
+    monkeypatch.setattr(visitvalencia, "fetch_month", lost)
+    log = logging.getLogger("valencia_events.test.featured")
+    caplog.set_level(logging.WARNING, logger=log.name)
+
+    with pytest.raises(http.PageChangedError):
+        sources_module._fetch_featured(log)
+
+    assert [record.getMessage() for record in caplog.records if record.name == log.name and record.levelno == logging.WARNING] == ["The agenda of 2026-12: PageChangedError", "The agenda of 2027-01: PageChangedError"]
+    assert MARK not in caplog.text
+
+
+def test_the_lines_of_the_four_parsers_of_the_featured_agenda_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A card whose link cannot be read is left out by the listing parser and then by each fallback parser in turn; a page left without an
+    event is reported as changed, as before. The four lines interpolated the error."""
+    def lost(tag: Any) -> str:
+        raise TypeError(MARK)
+
+    monkeypatch.setattr(visitvalencia, "href_str", lost)
+    _answer(monkeypatch, visitvalencia, page=b'<html><body><div class="standard-card"><h3 class="standard-card__heading">Concierto de prueba</h3><p class="standard-card__dates">17/12/2026 - 30/12/2026</p><a class="standard-card__link" href="/agenda-valencia/concierto-de-prueba">Ver</a></div></body></html>')
+    log = logging.getLogger("valencia_events.test.visitvalencia")
+    caplog.set_level(logging.ERROR, logger=log.name)
+
+    with pytest.raises(http.PageChangedError):
+        visitvalencia.fetch_month("2026-12", log)
+
+    lines = [record.getMessage() for record in caplog.records if record.name == log.name and record.levelno == logging.ERROR]
+    assert lines[0] == "Error parsing standard-card event: TypeError"  # the listing card first, as the page lists it
+    assert set(lines) == {"Error parsing standard-card event: TypeError", "Error in Approach 1 parsing event: TypeError", "Error in Approach 2 parsing event: TypeError", "Error in Approach 3 parsing event: TypeError"}  # then each fallback parser
+    assert MARK not in caplog.text

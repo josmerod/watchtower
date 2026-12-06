@@ -7,7 +7,7 @@ file where the previous one was, and the dashboard, the API and the freshness wa
 
 This guard reads the source. The syntax tree of every module under ``src/etl/news`` (and of the two JSON writes of the Humble Bundle
 scraper) is walked, and a ``json.dump`` onto a file, or a ``json.dumps`` handed straight to ``write_text``, fails with its line,
-unless it is in WHOLE_ALREADY: the five modules that wrote whole before the helper existed, each onto a temporary file of its own
+unless it is in WHOLE_ALREADY: the one module that wrote whole before the helper existed, onto a temporary file of its own
 that the same function swaps in. An exception whose function no longer dumps, or no longer swaps, fails too, so the list cannot rot.
 The behaviour itself is run by ``Tests/etl/test_news_json_whole.py``.
 """
@@ -21,23 +21,21 @@ CHECKOUT = Path(__file__).resolve().parents[2]
 NEWS = CHECKOUT / "src" / "etl" / "news"
 HUMBLEBUNDLES = CHECKOUT / "src" / "etl" / "games" / "games_get_humblebundles.py"
 
-# The five that wrote whole before the helper existed, by the function that dumps onto its own temporary file.
+# The one that wrote whole before the helper existed, by the function that dumps onto its own temporary file. Four more carried a copy of their
+# own, ``_write_json``, until T-392 (2): they call the helper where it stood, and stand in WRITTEN_WHOLE.
 WHOLE_ALREADY = {
     "news_get_kagi.py": {"save_kagi_articles"},
-    "news_get_techcrunch.py": {"_write_json"},
-    "news_get_valencia_local.py": {"_write_json"},
-    "news_get_cloud_updates.py": {"_write_json"},
-    "news_get_venturebeat.py": {"_write_json"},
 }
 
 # The modules that dumped onto the previous file until T-391. The 36 of the row, and microsiervos, whose latest file went the same
-# way through ``write_text``.
+# way through ``write_text``; and the four that wrote whole through a copy of the helper until T-392 (2).
 WRITTEN_WHOLE = [
     "microsiervos_etl.py",
     "news_get_arstechnica.py",
     "news_get_azure_blog.py",
     "news_get_bensbites.py",
     "news_get_changelog.py",
+    "news_get_cloud_updates.py",
     "news_get_devto.py",
     "news_get_futuretools.py",
     "news_get_genai_medium.py",
@@ -60,11 +58,14 @@ WRITTEN_WHOLE = [
     "news_get_selfhosted.py",
     "news_get_spanish_tech.py",
     "news_get_sth.py",
+    "news_get_techcrunch.py",
     "news_get_thenewstack.py",
     "news_get_tldr.py",
     "news_get_uneed.py",
     "news_get_unraid_forums.py",
+    "news_get_valencia_local.py",
     "news_get_verge_ai.py",
+    "news_get_venturebeat.py",
     "news_get_wired.py",
     "news_get_xataka.py",
     "news_get_ycombinator.py",
@@ -136,7 +137,7 @@ MODULES = sorted(path for path in NEWS.rglob("*.py") if "__pycache__" not in pat
 def test_no_module_of_news_writes_json_onto_the_file_it_opens(path: Path):
     """A ``json.dump`` onto a file the module opens itself, or a ``json.dumps`` handed to ``write_text``, is a half file waiting to happen.
 
-    The five that already wrote whole keep their own copy (T-392 gathers it): there the dump goes to a temporary file, and the
+    The one that already wrote whole keeps its own copy (T-392 gathers it): there the dump goes to a temporary file, and the
     function that dumps is the one that swaps it in, through ``replace_file``.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))

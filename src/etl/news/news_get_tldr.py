@@ -132,7 +132,8 @@ def get_tldr_articles(max_retries: int = 3, retry_delay: int = 5) -> list[dict[s
                     }
                 )
             except (AttributeError, KeyError, TypeError) as e:
-                logger.error(f"Error parsing entry from {source_name}: {e!s}")
+                # The type of the error alone: its message may quote an address (T-397).
+                logger.error(f"Error parsing entry from {source_name}: {type(e).__name__}")
 
     # Deduplicate by URL (same story can appear in several editions)
     seen: set[str] = set()

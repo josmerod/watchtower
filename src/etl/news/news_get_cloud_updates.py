@@ -6,10 +6,8 @@ Outputs to data/cloud_updates/ for a new cloud-updates category.
 Sources: AWS What's New, CNCF Blog, GitHub Blog
 """
 
-import json
 import os
 import re
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,7 +16,7 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import utc_name_as_offset
-from src.utils.file_system import ensure_directories, get_project_root, replace_file
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("CloudUpdatesETL")
@@ -107,32 +105,12 @@ def fetch_feeds() -> list[dict[str, Any]]:
                 )
 
         except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch {source}: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Failed to fetch {source}: {type(e).__name__}")
             continue
 
     logger.info(f"Retrieved {len(entries)} items from cloud feeds")
     return entries
-
-
-def _write_json(path: str, entries: list[dict[str, Any]]) -> None:
-    """Write ``entries`` to ``path`` whole: the text goes to a temporary file next to it that then replaces it.
-
-    ``open(path, "w")`` empties the file before the first byte of the new text is there, so a run that dies mid-write
-    (a full disk) leaves the start of the new text in place of the previous file, and a reader can read it half written.
-    The temporary file goes when the write fails.
-
-    Raises:
-        OSError: The file or its directory cannot be written.
-    """
-    temporary = f"{path}.tmp"
-    try:
-        with open(temporary, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
-        replace_file(temporary, path)
-    except BaseException:
-        with suppress(OSError):
-            os.remove(temporary)
-        raise
 
 
 def save_entries(entries: list[dict[str, Any]]) -> None:
@@ -144,12 +122,12 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
     ensure_directories([output_dir])
 
     latest = os.path.join(output_dir, "cloud_updates_latest.json")
-    _write_json(latest, entries)
+    write_json_whole(latest, entries)
 
     # Timestamped snapshot for history/trend analyses (spec 13 M5)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     snapshot = os.path.join(output_dir, f"cloud_updates_{timestamp}.json")
-    _write_json(snapshot, entries)
+    write_json_whole(snapshot, entries)
 
     logger.info(f"Saved {len(entries)} entries to {latest}")
 
@@ -163,7 +141,8 @@ def main():
         save_entries(entries)
         logger.info(f"Done. {len(entries)} items.")
     except Exception as e:  # broad by design: whole-pipeline wrapper (feeds fetch + parse + save)
-        logger.error(f"Cloud Updates ETL failed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Cloud Updates ETL failed: {type(e).__name__}")
         raise
 
 

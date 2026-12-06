@@ -81,7 +81,8 @@ def _fetch_featured(logger: logging.Logger | None = None) -> list[dict]:
             records.extend(visitvalencia.fetch_month(month, log))
         except PageChangedError as error:
             silent.append(error)
-            log.warning(f"{error}")
+            # The type of the error alone: its message may quote an address (T-397).
+            log.warning(f"The agenda of {month}: {type(error).__name__}")
     if not records:
         raise silent[0] if silent else PageChangedError(visitvalencia.BASE_URL + "/agenda-valencia", "standard-card or dated heading")
     return records

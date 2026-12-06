@@ -88,7 +88,8 @@ def get_newsapi_articles(
             time.sleep(1)  # Respect API rate limits if any (NewsAPI developer plan has no strict per-second limit but good practice)
 
         except requests.exceptions.HTTPError as e:
-            logger.error(f"HTTP error occurred: {e} - Response: {e.response.text}")
+            # The type of the error alone: its message may quote an address (T-397). The body of the answer stays on the line
+            logger.error(f"HTTP error occurred: {type(e).__name__} - Response: {e.response.text}")
             if e.response.status_code == 401:  # Unauthorized
                 logger.error("NewsAPI key is invalid or unauthorized. Please check your API key.")
                 return []  # Stop trying if API key is bad
@@ -96,10 +97,12 @@ def get_newsapi_articles(
                 logger.warning("Rate limited by NewsAPI. Consider increasing delay between requests or reducing page_size/max_articles.")
             break
         except requests.exceptions.RequestException as e:
-            logger.error(f"Request failed: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Request failed: {type(e).__name__}")
             break
         except json.JSONDecodeError as e:
-            logger.error(f"Failed to decode JSON response: {e} - Response text: {response.text}")
+            # The type of the error alone: its message may quote an address (T-397). The text of the answer stays on the line
+            logger.error(f"Failed to decode JSON response: {type(e).__name__} - Response text: {response.text}")
             break
 
     logger.info(f"Finished fetching. Total articles retrieved: {len(all_articles)}")
@@ -142,7 +145,8 @@ def transform_articles_to_model(raw_articles: list[dict[str, Any]], query_source
                         published_at_str = published_at_str[:-1] + "+00:00"
                     published_at_dt = datetime.fromisoformat(published_at_str)
                 except ValueError as e:
-                    logger.warning(f"Could not parse publishedAt date '{published_at_str}' for article '{title}': {e}")
+                    # The type of the error alone: its message may quote an address (T-397).
+                    logger.warning(f"Could not parse publishedAt date '{published_at_str}' for article '{title}': {type(e).__name__}")
                     # Fallback or skip: For now, allow None, but it might be an issue for DB constraints
 
             author = raw_article.get("author")
@@ -185,10 +189,8 @@ def transform_articles_to_model(raw_articles: list[dict[str, Any]], query_source
             )
             transformed_articles.append(article_model)
         except (ValueError, TypeError, KeyError, AttributeError) as e:
-            logger.error(
-                f"Error transforming article: {raw_article.get('title', 'N/A')}. Error: {e}",
-                exc_info=True,
-            )
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error transforming article: {raw_article.get('title', 'N/A')}. Error: {type(e).__name__}")
 
     logger.info(f"Successfully transformed {len(transformed_articles)} articles out of {len(raw_articles)} raw articles.")
     return transformed_articles
@@ -265,9 +267,10 @@ def save_data(data: list[dict[str, Any]], output_dir: str, source_name: str = "n
             logger.info("No data provided to save_data function.")
 
     except OSError as e:
-        logger.error(f"IOError saving data: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"IOError saving data: {type(e).__name__}")
     except Exception as e:  # broad by design: save fallback after OSError (mixed csv/json/pandas ops)
-        logger.error(f"Unexpected error saving data: {e}", exc_info=True)  # Added exc_info for better debugging
+        logger.error(f"Unexpected error saving data: {type(e).__name__}")
         # Consider re-raising critical errors if needed, or handle more gracefully
         # For now, we log and continue, but for critical save operations, re-raising might be better.
 

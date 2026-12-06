@@ -107,7 +107,8 @@ def fetch_arstechnica(max_retries: int = 3, retry_delay: int = 5) -> list[dict[s
     try:
         feed = _fetch_feed(FEED_URL, host(FEED_URL), max_retries, retry_delay)
     except ArsTechnicaFeedUnavailable as e:  # the message is the host and the cause: never the address
-        logger.error(f"Failed to fetch Ars Technica RSS: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Failed to fetch Ars Technica RSS: {type(e).__name__}")
         raise
 
     for entry in getattr(feed, "entries", []) or []:

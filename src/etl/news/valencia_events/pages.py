@@ -323,7 +323,8 @@ class PageReader:
                 break
             except requests.RequestException as error:
                 self.failed.append(url)
-                self.logger.warning(f"Could not read the event page {url}: {type(error).__name__}: {error}")
+                # The type of the error alone: its message may quote an address (T-397).
+                self.logger.warning(f"Could not read the event page {url}: {type(error).__name__}")
                 continue
             facts = parse_page(body) or PageFacts()
             self._pages[url] = replace(facts, asked_at=iso(now))

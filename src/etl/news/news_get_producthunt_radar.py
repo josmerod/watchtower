@@ -27,6 +27,7 @@ import feedparser
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -51,7 +52,8 @@ def fetch_producthunt() -> list[dict[str, Any]]:
         if feed.bozo:
             logger.warning(f"Feed parse warning: {feed.bozo_exception}")
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch the Product Hunt feed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Could not fetch the Product Hunt feed: {type(exc).__name__}")
         raise
 
     for entry in feed.entries[:MAX_ITEMS]:
@@ -99,16 +101,20 @@ def _clean_summary(raw_html: str) -> str:
 
 
 def _parse_date(published_raw: str) -> str:
-    """Parse an Atom/RSS date string to ISO format, falling back to the raw value."""
+    """Parse an Atom/RSS date string to ISO format, falling back to the raw value.
+
+    A date that names UTC (``GMT``, ``UT``, ``UTC``, ``Z``) keeps its zone, ``+00:00`` (T-390).
+    """
     if not published_raw:
         return ""
+    offset_form = utc_name_as_offset(published_raw)
     for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z"):
         try:
-            return datetime.strptime(published_raw, fmt).isoformat()
+            return datetime.strptime(offset_form, fmt).isoformat()
         except ValueError:
             continue
     try:
-        return datetime.fromisoformat(published_raw.replace("Z", "+00:00")).isoformat()
+        return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()
     except ValueError:
         return published_raw
 
@@ -138,7 +144,8 @@ def main() -> None:
         save_producthunt_entries(entries)
         logger.info(f"Product Hunt radar ETL complete: {len(entries)} launches.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Product Hunt radar ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Product Hunt radar ETL failed: {type(exc).__name__}")
         raise
 
 

@@ -425,10 +425,10 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 26,
         "content_critical_hours": 168,
     },
-    # Fanatical and IsThereAnyDeal write only with a key the user may not have set (FANATICAL_API_KEY, API_ITAD_KEY), and a
-    # file they wrote stays after the key is gone: it grew old inside the table of the key shops and nothing named it
-    # (T-394). The file itself decides whether the entry exists: "requires" leaves it out while there is no file, so an
-    # installation without the keys never alarms; once the file is there it is judged as the trackers above.
+    # Fanatical, IsThereAnyDeal and GG.deals write only with a key the user may not have set (FANATICAL_API_KEY, API_ITAD_KEY,
+    # GGDEALS_API_KEY), and a file they wrote stays after the key is gone: it grew old inside the table of the key shops and
+    # nothing named it (T-394). The file itself decides whether the entry exists: "requires" leaves it out while there is no
+    # file, so an installation without the keys never alarms; once the file is there it is judged as the trackers above.
     {
         "key": "games_fanatical_deals",
         "label": "Fanatical deals",
@@ -450,6 +450,17 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_warn_hours": 26,
         "content_critical_hours": 168,
         "requires": "games/isthereanydeal_deals.json",
+    },
+    {
+        "key": "games_ggdeals_bundles",
+        "label": "GG.deals bundles",
+        "path": "games/ggdeals_bundles.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "last_seen_at",
+        "content_warn_hours": 26,
+        "content_critical_hours": 168,
+        "requires": "games/ggdeals_bundles.json",
     },
     # Epic's free games (Shopping + Scavenging, T-157). The ETL rewrites the file after every run, so its age only
     # says whether the mirror was still read; the offers rotate on Thursdays at 16:00 UTC, so the newest offer

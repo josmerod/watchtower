@@ -13,6 +13,7 @@ import logging
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -38,6 +39,7 @@ T1 = datetime(2026, 11, 28, 6, 0, tzinfo=MADRID)  # a Saturday
 T2 = T1 + timedelta(days=1)
 T1_ISO = "2026-11-28T06:00:00+01:00"
 T2_ISO = "2026-11-29T06:00:00+01:00"
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 
 
 class _Answer:
@@ -115,9 +117,9 @@ def _silent_a(monkeypatch, *b_records: dict) -> None:
 def test_extract_asks_every_source_once_and_reports_each_status(monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     ok = _source("ok", [_raw("Concierto", "2026-12-10", "ok")])
-    failed = _source("failed", error=TimeoutError("no answer"))
+    failed = _source("failed", error=TimeoutError(f"no answer from {MARK}"))
     empty = _source("empty", [])
-    refused = _source("refused", error=http.SourceBlockedError("https://refused.example.invalid/agenda", 429, "3600"))
+    refused = _source("refused", error=http.SourceBlockedError(MARK + "/agenda", 429, "3600"))
     _use(monkeypatch, ok, failed, empty, refused)
     etl = _etl()
 
@@ -126,11 +128,12 @@ def test_extract_asks_every_source_once_and_reports_each_status(monkeypatch, cap
     assert [record["title"] for record in records] == ["Concierto"]  # only what the source that answered gave
     assert etl.source_status == {"ok": "ok", "failed": "failed", "empty": "empty", "refused": "blocked"}
     assert [source.fetch.calls for source in (ok, failed, empty, refused)] == [1, 1, 1, 1]  # one request per source per run
-    assert "Failed to fetch Agenda failed: no answer" in caplog.text
+    # The type of the error alone (T-397): the message of the error quotes an address. The status and the Retry-After stay in sources_status.json
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Failed to fetch Agenda failed: ")] == ["Failed to fetch Agenda failed: TimeoutError"]
     assert "Agenda failed: failed, 0 events" in caplog.text
     assert "Agenda empty: empty, 0 events" in caplog.text
-    assert "Agenda refused: HTTP 429 from refused.example.invalid (Retry-After: 3600)" in caplog.text
-    assert "Agenda refused: blocked, 0 events" in caplog.text
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Agenda refused: ")] == ["Agenda refused: SourceBlockedError. The host is not asked again in this run.", "Agenda refused: blocked, 0 events"]
+    assert MARK not in caplog.text
 
 
 def test_extract_goes_on_when_one_source_answers(monkeypatch):
@@ -166,11 +169,12 @@ def test_a_changed_page_is_failed_and_says_why(monkeypatch, caplog):
 
 def test_a_legacy_source_that_goes_dark_is_failed_not_empty(monkeypatch, caplog):
     """Meetup and Eventbrite used to catch every error and return nothing: a dead network read as "no events published"."""
-    monkeypatch.setattr(http.requests, "get", lambda url, headers=None, timeout=None: (_ for _ in ()).throw(requests.ConnectionError("network down")))
+    monkeypatch.setattr(http.requests, "get", lambda url, headers=None, timeout=None: (_ for _ in ()).throw(requests.ConnectionError(MARK)))
     meetup_source = next(source for source in composer.SOURCES if source.key == "meetup.com")
 
     assert _etl()._fetch_source(meetup_source) == ([], "failed")
-    assert "Failed to fetch Meetup: network down" in caplog.text
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Failed to fetch Meetup: ")] == ["Failed to fetch Meetup: ConnectionError"]
+    assert MARK not in caplog.text
 
 
 def test_a_run_where_nobody_answers_is_a_failure_and_asks_nobody_twice(monkeypatch, caplog):
@@ -842,3 +846,55 @@ def test_the_stored_events_of_a_file_that_cannot_be_read_are_simply_none(monkeyp
     assert etl._previous_events() == []
     write_text_atomic(etl.output_dir / EVENTS_FILE, json.dumps([{"title": "una"}, "basura", 3]))
     assert etl._previous_events() == [{"title": "una"}]
+
+
+# --- The lines of the module name the type of an error, never its message (T-397) ---
+
+
+def test_the_line_of_an_event_that_cannot_be_processed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The event is left out, as before. The line interpolated the error."""
+    def lost(value: Any) -> str:
+        raise ValueError(MARK)
+
+    monkeypatch.setattr(composer, "_to_iso_date", lost)
+    etl = _etl()
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.process_valencia_events([_raw("Concierto", "2026-12-10", "ok")]) == []
+
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.ERROR] == [("Error processing event: ValueError", None)]
+
+
+def test_the_line_of_a_record_that_cannot_be_normalised_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The event is left out, as before, and the run goes on. The line interpolated the error."""
+    def lost(*args: Any, **kwargs: Any) -> dict:
+        raise ValueError(MARK)
+
+    monkeypatch.setattr(composer, "normalise_record", lost)
+    monkeypatch.setattr(pages, "fetch_page", lost)  # the record asks no page here: this must not be reached
+    _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]))
+    etl = _etl()
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.transform(etl.extract()) == []
+
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.ERROR] == [("Failed to create model for event: ValueError", None)]
+
+
+def test_the_line_of_a_run_that_fails_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The run still ends with the error, uncaught: the log of the script in the orchestrator keeps its traceback. The line of the wrapper printed one too."""
+    class Broken:
+        """An ETL whose run fails: the line of the wrapper is what matters here, not the pipeline."""
+
+        logger = logging.getLogger("valencia_events.test.wrapper")
+
+        def run(self) -> Any:
+            raise OSError(f"[Errno 28] No space left on device: {MARK}")
+
+    monkeypatch.setattr(composer, "ValenciaEventsETL", Broken)
+    caplog.set_level(logging.ERROR, logger=Broken.logger.name)
+
+    with pytest.raises(OSError):
+        composer.main()
+
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records if record.name == Broken.logger.name] == [("ETL failed: OSError", None)]
