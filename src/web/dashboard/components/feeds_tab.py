@@ -23,6 +23,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output, State, dcc, html
 
+from src.exceptions.base import error_text
 from src.services.data_loader import FEEDS_SOURCES_CONFIG, format_article_date, get_sortable_date, load_data_from_file
 from src.utils.logging import get_logger
 from src.web.dashboard.components import knowledge_garden_tab as garden
@@ -441,8 +442,8 @@ def register_feeds_callbacks(app) -> None:
                     return IDLE
                 return _feeds_page(key, (search_term or "").strip(), trigger, current_page, search_id, get_feeds_data())
             except Exception as e:  # broad by design: the page must answer even when a record cannot be rendered
-                logger.error(f"Error updating the feed {search_id}: {e}")
-                return dbc.Alert(f"Error al cargar el feed: {e}", color="danger"), dash.no_update, dash.no_update
+                logger.error(f"Error updating the feed {search_id}: {error_text(e)}")
+                return dbc.Alert(f"Error al cargar el feed: {error_text(e)}", color="danger"), dash.no_update, dash.no_update
 
         @app.callback(
             Output(search_id, "value", allow_duplicate=True),
@@ -466,7 +467,7 @@ def register_feeds_callbacks(app) -> None:
         try:
             return subtab_csv(dash.ctx.triggered_id["keys"], FEEDS_SOURCES_CONFIG, get_feeds_data(), "watchtower_feeds") or dash.no_update
         except Exception as e:
-            logger.error(f"Error exporting a feed: {e}")
+            logger.error(f"Error exporting a feed: {error_text(e)}")
             return dash.no_update
 
     @app.callback(
@@ -479,8 +480,8 @@ def register_feeds_callbacks(app) -> None:
         try:
             return global_search_content(search_term, date_range, get_feeds_data())
         except Exception as e:
-            logger.error(f"Error in the Feeds global search: {e}")
-            return dbc.Alert(f"Error en la búsqueda global: {e}", color="danger")
+            logger.error(f"Error in the Feeds global search: {error_text(e)}")
+            return dbc.Alert(f"Error en la búsqueda global: {error_text(e)}", color="danger")
 
     # Star clicks, sent by kg_state.js to this tab's request store (see knowledge_garden_tab.KG_SAVE_REQUEST_ID)
     @app.callback(

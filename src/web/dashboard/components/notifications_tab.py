@@ -11,6 +11,7 @@ from dash import ALL, Input, Output, State, callback_context, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.alerts import rules_store
+from src.exceptions.base import error_text
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
 from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
@@ -583,7 +584,7 @@ def rules_list_content() -> Any:
         logger.error("The list of alert rules could not be read (%s)", type(exc).__name__)  # the type alone: it is what the log keeps of the failure
         return dbc.Alert(STORE_UNREADABLE, color="danger", dismissable=True, className="mb-0")
     except Exception as e:
-        logger.error("The list of alert rules could not be read: %s", e)
+        logger.error("The list of alert rules could not be read: %s", error_text(e))
         return dbc.Alert(f"Error al cargar las reglas: {type(e).__name__}", color="danger", dismissable=True, className="mb-0")
 
 
@@ -596,8 +597,8 @@ def daily_summary_content() -> Any:
     try:
         return render_daily_summary_section(build_daily_summary())
     except Exception as e:
-        logger.error("The daily resumen could not be built: %s", e)
-        return dbc.Alert(f"Error al cargar el resumen diario: {e!s}", color="danger", dismissable=True, className="mb-0")
+        logger.error("The daily resumen could not be built: %s", error_text(e))
+        return dbc.Alert(f"Error al cargar el resumen diario: {error_text(e)}", color="danger", dismissable=True, className="mb-0")
 
 
 def _clicked_action() -> dict[str, Any] | None:
@@ -760,7 +761,7 @@ def register_notifications_callbacks(app):
             )
         except Exception as e:
             return dbc.Alert(
-                f"Error al guardar la regla: {e!s}",
+                f"Error al guardar la regla: {error_text(e)}",
                 color="danger",
                 dismissable=True,
                 duration=5000,

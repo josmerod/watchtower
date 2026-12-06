@@ -341,7 +341,7 @@ class TestRenderFunctions:
 
         monkeypatch.setattr(notifications_tab, "build_daily_summary", broken)
 
-        assert "Error al cargar el resumen diario: sin eventos" in list(_iter_text(render_notifications_tab()))
+        assert "Error al cargar el resumen diario: RuntimeError: sin eventos" in list(_iter_text(render_notifications_tab()))  # the type and, for a local error, the message (T-410)
 
 
 def _iter_text(component: Any) -> Any:
@@ -831,7 +831,7 @@ class TestSpanishCopy:
 
         status = self._save()
 
-        assert list(_json_texts(status)) == ["Error al guardar la regla: boom"]
+        assert list(_json_texts(status)) == ["Error al guardar la regla: RuntimeError: boom"]  # the type and, for a local error, the message (T-410)
 
     def test_message_when_the_daily_summary_fails(self, isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         def broken() -> None:
@@ -841,7 +841,7 @@ class TestSpanishCopy:
 
         summary = _post(_app(), "daily-summary-container", "children", {"daily-summary-refresh-btn": ("n_clicks", None)})
 
-        assert list(_json_texts(summary)) == ["Error al cargar el resumen diario: sin eventos"]
+        assert list(_json_texts(summary)) == ["Error al cargar el resumen diario: RuntimeError: sin eventos"]
 
 
 def _daily_summary(groups: list[EventGroup] | None = None) -> WatcherEventsSummary:

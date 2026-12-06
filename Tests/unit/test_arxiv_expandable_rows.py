@@ -323,4 +323,4 @@ def test_an_error_while_filtering_is_said_in_spanish(monkeypatch):
 
     monkeypatch.setattr(tab, "create_arxiv_category_tab_content", boom)
     content, _, _ = tab._arxiv_category_update(tab.ARXIV_SEARCH_ID, f"{tab.ARXIV_TAB_ID_PREFIX}all_arxiv", "x")
-    assert _texts(content) == ["Error al filtrar los artículos: boom"]
+    assert _texts(content) == ["Error al filtrar los artículos: RuntimeError: boom"]  # the type before the message (T-410)

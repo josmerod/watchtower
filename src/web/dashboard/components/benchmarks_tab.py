@@ -22,6 +22,7 @@ from typing import Any, TypedDict
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
@@ -364,7 +365,7 @@ def _load_json_file(name: str) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
-        logger.warning("Benchmarks: %s could not be read (%s); its section shows no data.", name, exc)
+        logger.warning("Benchmarks: %s could not be read (%s); its section shows no data.", name, error_text(exc))
         return {}
     if not isinstance(data, dict):
         logger.warning("Benchmarks: %s is not a JSON object; its section shows no data.", name)
@@ -1331,4 +1332,4 @@ def register_benchmarks_callbacks(app):
                 return _render_no_data("🤖 Ranking de LLM")
             return _build_llm_leaderboard_body(leaderboard, search=search, sort_by=sort_by, filter_open=filter_open)
         except Exception as e:
-            return dbc.Alert(f"Error al actualizar el ranking: {e}", color="danger")
+            return dbc.Alert(f"Error al actualizar el ranking: {error_text(e)}", color="danger")

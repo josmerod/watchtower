@@ -9,6 +9,8 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 from dash import Input, Output, State, dcc, html
 
+from src.exceptions.base import error_text
+
 # Import repository pattern (NEW)
 from src.repositories import BaseRepository
 
@@ -391,7 +393,7 @@ def load_deals_data():
         print(f"Info (Deals): Loaded {len(df)} deals.")
 
     except Exception as e:
-        print(f"Error (Deals): {e}")
+        print(f"Error (Deals): {error_text(e)}")
         ALL_GAMES_DATA["deals"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["deals"] = False
 
@@ -488,9 +490,9 @@ def load_bundles_data():
             print(f"Info (Bundles): Loaded {len(df)} bundles from {os.path.basename(file_path)}.")
 
         except ValueError as e:
-            print(f"Error (Bundles): Could not decode JSON from {file_path}. Error: {e}")
+            print(f"Error (Bundles): Could not decode JSON from {file_path}. Error: {error_text(e)}")
         except Exception as e:
-            print(f"Error (Bundles): Failed to read or process {file_path}. Error: {e}")
+            print(f"Error (Bundles): Failed to read or process {file_path}. Error: {error_text(e)}")
 
     if not all_bundles_dfs:
         ALL_GAMES_DATA["bundles"] = pd.DataFrame()
@@ -546,12 +548,12 @@ def load_trending_data():
     try:
         df = pd.read_json(file_path)
     except ValueError as e:
-        print(f"Error (Trending): Could not decode JSON from {file_path}. Error: {e}")
+        print(f"Error (Trending): Could not decode JSON from {file_path}. Error: {error_text(e)}")
         ALL_GAMES_DATA["trending"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["trending"] = False
         return
     except Exception as e:
-        print(f"Error (Trending): Failed to read or process {file_path}. Error: {e}")
+        print(f"Error (Trending): Failed to read or process {file_path}. Error: {error_text(e)}")
         ALL_GAMES_DATA["trending"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["trending"] = False
         return
@@ -628,7 +630,7 @@ def load_giveaways_data():
         print(f"Info (Giveaways): Loaded {len(df)} giveaways.")
 
     except Exception as e:
-        print(f"Error (Giveaways): {e}")
+        print(f"Error (Giveaways): {error_text(e)}")
         ALL_GAMES_DATA["giveaways"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["giveaways"] = False
 
@@ -1020,7 +1022,7 @@ def _tracker_frame(key: str, now: pd.Timestamp | None = None) -> tuple[pd.DataFr
         try:
             data = repo.get()
         except Exception as e:  # broad by design: a file the dashboard cannot read is left out of the table
-            print(f"Error ({tracker['name']} tracker, {file_name}): {e}")
+            print(f"Error ({tracker['name']} tracker, {file_name}): {error_text(e)}")
             continue
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list):

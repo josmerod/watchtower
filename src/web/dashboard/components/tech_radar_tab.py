@@ -34,6 +34,7 @@ from dash import ALL, Input, Output, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.etl.github.stack_eol_etl import eol_badge
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import sortable_date
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
@@ -1478,8 +1479,8 @@ def register_tech_radar_callbacks(app):
             momentum = _render_momentum_panel(force_refresh=bool(is_refresh))
             return sections + [figure, feed, momentum]
         except Exception as e:
-            logger.error(f"Error in tech radar update: {e}")
-            return [[dbc.Alert(f"Error searching: {e}", color="danger")] for _ in RADAR_SOURCES] + [dash.no_update, dash.no_update, dash.no_update]
+            logger.error(f"Error in tech radar update: {error_text(e)}")
+            return [[dbc.Alert(f"Error searching: {error_text(e)}", color="danger")] for _ in RADAR_SOURCES] + [dash.no_update, dash.no_update, dash.no_update]
 
     @app.callback(
         Output("tech-radar-search", "value", allow_duplicate=True),

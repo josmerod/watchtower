@@ -43,6 +43,7 @@ from zoneinfo import ZoneInfo
 import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, callback_context, dcc, html
 
+from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository, RepositoryError
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
@@ -153,7 +154,7 @@ def load_sessions() -> list[dict[str, Any]]:
     try:
         return sessions_repo.get()
     except RepositoryError as exc:
-        logger.warning("Cine: could not load the sessions: %s", exc)
+        logger.warning("Cine: could not load the sessions: %s", error_text(exc))
         return []
 
 
@@ -162,7 +163,7 @@ def load_status() -> dict[str, Any]:
     try:
         return status_repo.get()
     except RepositoryError as exc:
-        logger.warning("Cine: could not load the sources status: %s", exc)
+        logger.warning("Cine: could not load the sources status: %s", error_text(exc))
         return {}
 
 
@@ -775,5 +776,5 @@ def register_cinema_callbacks(app: Dash) -> None:
         try:
             return results_view(load_sessions(), day or "", cinema_now(), cinema or ALL, version or ALL, window or SOON, bool(releases), day_changed=day_changed(callback_context.triggered_prop_ids))
         except Exception as exc:  # show the failure in the tab instead of breaking the app
-            logger.exception("Cine: could not update the list")
-            return dbc.Alert(f"No se pudo actualizar la lista: {exc}", color="danger")
+            logger.error(f"Cine: could not update the list: {error_text(exc)}\n{error_frames(exc)}")
+            return dbc.Alert(f"No se pudo actualizar la lista: {error_text(exc)}", color="danger")

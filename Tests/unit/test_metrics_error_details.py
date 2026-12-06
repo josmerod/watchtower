@@ -181,7 +181,7 @@ class TestWhatItShows:
             response = _fire(app, rows, cell={"row": 0, "column": 0}, clicks=None, changed=["metrics-table.active_cell"])
 
         assert response == {}
-        assert "Error showing error details: no hay disco" in caplog.text
+        assert "Error showing error details: RuntimeError: no hay disco" in caplog.text  # the type before the message (T-410)
 
 
 class TestTheHint:

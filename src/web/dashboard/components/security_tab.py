@@ -30,6 +30,7 @@ import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, html
 
 from src.etl.security.stack_cves import total_stack_matches
+from src.exceptions.base import error_frames, error_text
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
@@ -344,7 +345,7 @@ def _load_cves() -> list[dict[str, Any]]:
     try:
         data = json.loads(read_text(path))
     except (OSError, ValueError) as exc:
-        logger.warning("NVD CVE file not readable at %s: %s", path, exc)
+        logger.warning("NVD CVE file not readable at %s: %s", path, error_text(exc))
         return []
     if not isinstance(data, list):
         logger.warning("NVD CVE file at %s is not a list of records", path)
@@ -536,8 +537,8 @@ def register_security_callbacks(app: Dash) -> None:
         """Redraw «Últimos CVE» for the severity chosen: the file is read again, as on every render."""
         try:
             return _render_cve_results(_load_cves(), minimum or DEFAULT_MIN_SEVERITY)
-        except Exception:  # show the failure in the tab instead of breaking the app
-            logger.exception("Security CVE filter failed")
+        except Exception as e:  # show the failure in the tab instead of breaking the app
+            logger.error(f"Security CVE filter failed: {error_text(e)}\n{error_frames(e)}")
             return dbc.Alert("No se pudo leer el fichero de CVE.", color="danger")
 
 

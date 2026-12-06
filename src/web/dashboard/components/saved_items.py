@@ -18,6 +18,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output
 
+from src.exceptions.base import error_frames, error_text
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
 
@@ -182,8 +183,8 @@ def toggle_response(h: str) -> tuple[Any, Any, Any]:
         if toggle_saved(record):
             return "★", "warning", "Quitar de guardados"
         return "☆", "outline-secondary", "Guardar para luego"
-    except Exception:
-        logger.exception("Error computing saved-item toggle response")
+    except Exception as e:
+        logger.error(f"Error computing saved-item toggle response: {error_text(e)}\n{error_frames(e)}")
         return dash.no_update, dash.no_update, dash.no_update
 
 

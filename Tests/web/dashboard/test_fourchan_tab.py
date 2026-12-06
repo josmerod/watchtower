@@ -426,7 +426,7 @@ class TestSearch:
             raise RuntimeError("boom")
 
         monkeypatch.setattr(tab, "load_4chan_data", boom)
-        assert list(_json_texts(_search(_search_app(), "general"))) == ["Error en la búsqueda: boom"]
+        assert list(_json_texts(_search(_search_app(), "general"))) == ["Error en la búsqueda: RuntimeError: boom"]  # the type before the message (T-410)
 
     def test_the_search_does_not_fire_on_mount(self):
         app = _search_app()

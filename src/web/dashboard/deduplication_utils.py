@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -272,7 +273,7 @@ def load_and_filter_data(file_path: str, show_duplicates: bool = False, max_item
         logger.warning(f"Data file not found: {file_path}")
         return []
     except Exception as e:
-        logger.error(f"Error loading data from {file_path}: {e}")
+        logger.error(f"Error loading data from {file_path}: {error_text(e)}")
         return []
 
 

@@ -556,7 +556,7 @@ def test_a_controller_error_is_said_in_spanish(app, monkeypatch):
     monkeypatch.setattr(tab, "_kg_stl_view", broken)
     answer = _actuate(app, search="x", page=1, changed=f"{SEARCH}.value")
 
-    assert "Error al buscar: disk full" in _text(answer[f"{SEARCH}-results"]["children"])
+    assert "Error al buscar: RuntimeError: disk full" in _text(answer[f"{SEARCH}-results"]["children"])  # the type and, for a local error, the message (T-410)
     assert answer[f"{SEARCH}-page"] == {"data": 1} and answer[f"{SEARCH}-prev"] == {"disabled": True}
     assert not set(BUTTONS.values()) & set(answer)  # the listing on screen is not touched by an error
 

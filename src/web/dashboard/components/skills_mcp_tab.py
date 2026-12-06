@@ -28,6 +28,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output, State, dcc, html
 
+from src.exceptions.base import error_text
 from src.services.data_loader import SKILLS_MCP_SOURCES_CONFIG
 from src.utils.logging import get_logger
 from src.web.dashboard.components import knowledge_garden_tab as garden
@@ -731,8 +732,8 @@ def register_skills_mcp_callbacks(app: dash.Dash) -> None:
                 ranking_values = (on_screen, *("primary" if name == on_screen else "secondary" for name in rankings)) if buttons else ()
                 return (built["content"], built["pager"], built["page"], *ranking_values, view, VIEW_TOGGLE_LABELS[view])
             except Exception as e:  # broad by design: the page must answer even when a record cannot be rendered
-                logger.error(f"Error updating the ranking {search_id}: {e}")
-                return (dbc.Alert(f"Error al cargar {label}: {e}", color="danger"), *idle[1:])
+                logger.error(f"Error updating the ranking {search_id}: {error_text(e)}")
+                return (dbc.Alert(f"Error al cargar {label}: {error_text(e)}", color="danger"), *idle[1:])
 
         @app.callback(
             Output(search_id, "value", allow_duplicate=True),

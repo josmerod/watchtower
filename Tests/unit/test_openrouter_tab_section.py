@@ -368,7 +368,7 @@ class TestTheTabSpeaksSpanish:
         with patch.object(tab, "_load_json_file", return_value={}):
             assert "Ranking de LLM: sin datos" in " ".join(flat(update("", "intelligence_index", "all")))
         with patch.object(tab, "_load_json_file", side_effect=RuntimeError("boom")):
-            assert flat(update("", "intelligence_index", "all")) == ["Error al actualizar el ranking: boom"]
+            assert flat(update("", "intelligence_index", "all")) == ["Error al actualizar el ranking: RuntimeError: boom"]  # the type before the message (T-410)
         with patch.object(tab, "_load_json_file", side_effect=self._leaderboard_files()):
             assert "Modelo" in flat(update(None, None, None))
 

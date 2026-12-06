@@ -20,6 +20,7 @@ import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
+from src.exceptions.base import error_frames, error_text
 from src.models.spanish_public_aid import BDNS_ATTRIBUTION, BDNS_LEGAL_NOTICE_URL, AidKind, AidTerritory, PortalCallStatus
 from src.repositories import BaseRepository
 from src.services.data_loader import SPANISH_AID_SOURCES_CONFIG
@@ -129,8 +130,8 @@ def load_aid_records(force_refresh: bool = False) -> tuple[list[dict[str, Any]],
                 info["updated"] = repository.get_last_modified()
                 records.extend({**item, "source_key": key} for item in items)
         except Exception as exc:  # a broken file is reported in the tab, not raised
-            logger.warning("Ayudas: %s could not be read: %s", key, exc)
-            info["error"] = str(exc)
+            logger.warning("Ayudas: %s could not be read: %s", key, error_text(exc))
+            info["error"] = error_text(exc)
         status[key] = info
     return records, status
 
@@ -546,8 +547,8 @@ def _no_data_alert() -> dbc.Alert:
     )
 
 
-def _error_alert(action: str, error: Exception) -> dbc.Alert:
-    return dbc.Alert([html.H5(f"No se pudo {action}", className="alert-heading"), html.P(str(error), className="mb-0 small")], color="danger", className="mt-3")
+def _error_alert(action: str, detail: str) -> dbc.Alert:
+    return dbc.Alert([html.H5(f"No se pudo {action}", className="alert-heading"), html.P(detail, className="mb-0 small")], color="danger", className="mt-3")
 
 
 def _per_page(value: Any) -> int:
@@ -604,8 +605,8 @@ def render_spanish_public_aid_tab() -> html.Div:
             className="p-4",
         )
     except Exception as e:
-        logger.exception("Ayudas: the tab could not be rendered")
-        return html.Div([dbc.Alert(f"No se pudieron cargar las ayudas: {e!s}", color="danger")], className="p-4")
+        logger.error(f"Ayudas: the tab could not be rendered: {error_text(e)}\n{error_frames(e)}")
+        return html.Div([dbc.Alert(f"No se pudieron cargar las ayudas: {error_text(e)}", color="danger")], className="p-4")
 
 
 # --- The controller ----------------------------------------------------------------------------------
@@ -680,8 +681,8 @@ def register_spanish_aid_callbacks(app: Dash) -> None:
         except PreventUpdate:
             raise
         except Exception as exc:  # show the failure in the tab instead of breaking the app
-            logger.exception("Ayudas: the results could not be rebuilt")
-            return (_error_alert("actualizar la lista de ayudas", exc), *([unchanged] * 7))
+            logger.error(f"Ayudas: the results could not be rebuilt: {error_text(exc)}\n{error_frames(exc)}")
+            return (_error_alert("actualizar la lista de ayudas", error_text(exc)), *([unchanged] * 7))
         # A filter change leaves the controls as they are; "Limpiar filtros" sets them back.
         shown: list[Any] = [unchanged] * 5 if new_controls is None else [controls[key] for key in (SEARCH_ID, TERRITORY_ID, KIND_ID, SOURCE_ID, OPEN_ID)]
         if search_cleared:

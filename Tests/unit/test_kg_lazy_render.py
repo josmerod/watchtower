@@ -390,7 +390,7 @@ def test_controller_reports_an_error_in_place_of_the_table(patched_data, monkeyp
 
     content, page, view, toggle, info, prev_disabled, next_disabled = _run_controller(monkeypatch)
 
-    assert "Error al buscar: boom" in _texts(content)
+    assert "Error al buscar: RuntimeError: boom" in _texts(content)  # the type and, for a local error, the message (T-410)
     assert (page, prev_disabled, next_disabled) == (1, True, True)  # no page to go to
     assert (view, toggle, info) == (dash.no_update, dash.no_update, dash.no_update)
 

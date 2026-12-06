@@ -17,6 +17,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, dash_table, dcc, html
 from dash.dash_table.Format import Format, Group, Scheme
 
+from src.exceptions.base import error_text
 from src.utils.etl_runs import dead_rows, registered_scripts
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
@@ -203,7 +204,7 @@ class MetricsManager:
             except Exception as e:
                 # Whatever was loaded before stays on screen, and nothing is cached against
                 # files that could not be read: the next call tries again.
-                logger.error(f"Error loading metrics data: {e}")
+                logger.error(f"Error loading metrics data: {error_text(e)}")
                 self._stamp = None
                 self.loaded = True
                 return
@@ -365,7 +366,7 @@ class MetricsManager:
                     )
                 files_read += 1
             except Exception as e:
-                logger.debug(f"Skipping metrics file {path}: {e}")
+                logger.debug(f"Skipping metrics file {path}: {error_text(e)}")
                 continue
         return events
 
@@ -734,13 +735,13 @@ def register_metrics_callbacks(app):
             return time_series_fig, error_fig, metrics_table
 
         except Exception as e:
-            logger.error(f"Error updating metrics data: {e}")
+            logger.error(f"Error updating metrics data: {error_text(e)}")
             # Return empty components on error
             empty_fig = go.Figure().update_layout(**DARK_FIGURE)
             return (
                 empty_fig,
                 empty_fig,
-                dbc.Alert(f"Error al cargar las métricas: {e}", color="danger"),
+                dbc.Alert(f"Error al cargar las métricas: {error_text(e)}", color="danger"),
             )
 
     @app.callback(
@@ -758,7 +759,7 @@ def register_metrics_callbacks(app):
         try:
             return _error_details_for(dash.ctx.triggered_id, active_cell, close_clicks, table_data)
         except Exception as e:
-            logger.error(f"Error showing error details: {e}")
+            logger.error(f"Error showing error details: {error_text(e)}")
             return (dash.no_update,) * 3
 
 

@@ -15,6 +15,7 @@ from flask import has_request_context, request
 
 from src.etl.goldigging import channel_topics
 from src.etl.goldigging.theme_groups import GROUPS, entry_script
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 from src.web.dashboard.components.items_per_page_selector import register_items_per_page_callback
 from src.web.dashboard.components.shared.cache import read_text
@@ -384,7 +385,7 @@ def _video_modal_update() -> tuple:
             title, body, footer = _build_video_modal_content(video)
             return True, title, body, footer
     except Exception as e:
-        logger.error(f"Error toggling video preview modal: {e}")
+        logger.error(f"Error toggling video preview modal: {error_text(e)}")
     return untouched
 
 
@@ -466,7 +467,7 @@ class VideoManager:
                     logger.info(f"Loaded {len(df)} videos for {channel_dir.name}")
 
             except Exception as e:
-                logger.error(f"Error loading {json_file}: {e}")
+                logger.error(f"Error loading {json_file}: {error_text(e)}")
 
         logger.info(f"Total channels loaded: {len(self.video_data)}")
         logger.info(f"Available channels: {list(self.video_data.keys())}")
@@ -882,7 +883,7 @@ def _video_cards(videos: list[dict]) -> list:
         try:
             cards.append(create_video_card(video))
         except Exception as e:
-            logger.error("Video card failed for %s: %s", video.get("url") or video.get("title"), e)
+            logger.error("Video card failed for %s: %s", video.get("url") or video.get("title"), error_text(e))
             cards.append(
                 dbc.Col(
                     dbc.Card(
@@ -890,7 +891,7 @@ def _video_cards(videos: list[dict]) -> list:
                             [
                                 html.H6("No se pudo cargar el vídeo", className="card-title"),
                                 html.P(f"Con este registro: {video.get('title') or 'Sin título'}", className="card-text"),
-                                html.Small(f"Error: {e}", className="text-danger"),
+                                html.Small(f"Error: {error_text(e)}", className="text-danger"),
                             ]
                         ),
                         className="h-100",
@@ -1492,8 +1493,8 @@ def register_video_callbacks(app):
             return _video_page(selected_channel, selected_theme, search_term, date_filter, sort_by, items_per_page, page)
 
         except Exception as e:
-            logger.error(f"Error updating videos: {e}")
-            return [dbc.Alert(f"Error al cargar los vídeos: {e}", color="danger")], None, 1
+            logger.error(f"Error updating videos: {error_text(e)}")
+            return [dbc.Alert(f"Error al cargar los vídeos: {error_text(e)}", color="danger")], None, 1
 
     # Embed-preview modal (spec 04 F3): one callback owns every modal output.
     # Pattern-matching Input on the per-card ▶ overlay buttons + the modal's
@@ -1573,7 +1574,7 @@ def register_video_callbacks(app):
             options = [{"label": n, "value": n} for n in presets]
             return presets, options, name
         except Exception as e:
-            logger.error(f"Error saving videos preset: {e}")
+            logger.error(f"Error saving videos preset: {error_text(e)}")
             return dash.no_update, dash.no_update, dash.no_update
 
     @app.callback(
@@ -1621,7 +1622,7 @@ def register_video_callbacks(app):
                 per_page if per_page is not None else dash.no_update,
             )
         except Exception as e:
-            logger.error(f"Error applying videos preset: {e}")
+            logger.error(f"Error applying videos preset: {error_text(e)}")
             return (dash.no_update,) * 6
 
     # The filters stay across reloads (T-138, T-174): every change is written to a cookie, which the layout reads back

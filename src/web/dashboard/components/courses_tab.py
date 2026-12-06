@@ -17,6 +17,7 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 from dash import Input, Output, State, dcc, html
 
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.table import TABLE_SCROLL_STYLE, paginate, pagination_controls, render_items_table
 from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
@@ -138,7 +139,7 @@ def load_coursera_data():
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (Coursera): Failed to load or parse {file_path}. Error: {e}")
+        print(f"Error (Coursera): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["coursera"] = pd.DataFrame()
         COURSES_DATA_LOADED["coursera"] = True
         return
@@ -211,7 +212,7 @@ def load_udemy_data():
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (Udemy): Failed to load or parse {file_path}. Error: {e}")
+        print(f"Error (Udemy): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["udemy"] = pd.DataFrame()
         COURSES_DATA_LOADED["udemy"] = True
         return
@@ -300,7 +301,7 @@ def load_ms_applied_skills_data():
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (MS Skills): Failed to load or parse {file_path}. Error: {e}")
+        print(f"Error (MS Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["ms_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["ms_skills"] = True
         return
@@ -328,7 +329,7 @@ def load_aws_skill_builder_data():
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (AWS Skills): Failed to load or parse {file_path}. Error: {e}")
+        print(f"Error (AWS Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["aws_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["aws_skills"] = True
         return
@@ -356,7 +357,7 @@ def load_gcp_skills_boost_data():
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (GCP Skills): Failed to load or parse {file_path}. Error: {e}")
+        print(f"Error (GCP Skills): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["gcp_skills"] = pd.DataFrame()
         COURSES_DATA_LOADED["gcp_skills"] = True
         return
@@ -413,7 +414,7 @@ def load_linkedin_learning_data():
     try:
         df = pd.read_json(file_path)
     except Exception as e:
-        print(f"Error (LinkedIn Learning): Failed to load or parse {file_path}. Error: {e}")
+        print(f"Error (LinkedIn Learning): Failed to load or parse {file_path}. Error: {error_text(e)}")
         ALL_COURSES_DATA["linkedin_learning"] = pd.DataFrame()
         COURSES_DATA_LOADED["linkedin_learning"] = True
         return
@@ -1310,8 +1311,8 @@ def _register_pager_controller(app, prefix: str, results_id: str, filters: list[
             built = build(*values, page)
             return built["content"], built["page"], _page_info(built), built["page"] <= 1, built["page"] >= built["total_pages"]
         except Exception as e:
-            logger.error(f"Error in the {prefix} table: {e}")
-            return dbc.Alert(_load_error(label, e), color="danger"), 1, "", True, True
+            logger.error(f"Error in the {prefix} table: {error_text(e)}")
+            return dbc.Alert(_load_error(label, error_text(e)), color="danger"), 1, "", True, True
 
 
 def _register_numbered_pager_controller(app, prefix: str, filters: list[tuple[str, str]], build, label: str) -> None:
@@ -1348,13 +1349,13 @@ def _register_numbered_pager_controller(app, prefix: str, filters: list[tuple[st
             shown = dash.no_update if str(typed_page) == str(built["page"]) else built["page"]
             return built["content"], built["page"], showing, str(built["total_pages"]), built["total_pages"], shown, built["page"] <= 1, built["page"] >= built["total_pages"]
         except Exception as e:
-            logger.error(f"Error in the {prefix} table: {e}")
-            return dbc.Alert(_load_error(label, e), color="danger"), 1, "", "1", 1, dash.no_update, True, True
+            logger.error(f"Error in the {prefix} table: {error_text(e)}")
+            return dbc.Alert(_load_error(label, error_text(e)), color="danger"), 1, "", "1", 1, dash.no_update, True, True
 
 
-def _load_error(label: str, error: Exception) -> str:
-    """What a controller answers when it could not build its page: whose data, and why."""
-    return f"Error al cargar los datos de {label}: {error!s}"
+def _load_error(label: str, detail: str) -> str:
+    """What a controller answers when it could not build its page: whose data, and what was said of the failure (its type)."""
+    return f"Error al cargar los datos de {label}: {detail}"
 
 
 def _register_ms_credentials_callback(app, kind: str):
@@ -1384,8 +1385,8 @@ def _register_ms_credentials_callback(app, kind: str):
                 return dbc.Alert("Sin resultados.", color="info")
             return _ms_credentials_table(df, kind, with_retired=bool(show_retired))
         except Exception as e:
-            logger.error(f"Error in the {prefix} table: {e}")
-            return dbc.Alert(_load_error(spec["label"], e), color="danger")
+            logger.error(f"Error in the {prefix} table: {error_text(e)}")
+            return dbc.Alert(_load_error(spec["label"], error_text(e)), color="danger")
 
 
 def register_courses_callbacks(app):
