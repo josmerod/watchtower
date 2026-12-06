@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+import requests
 
 from src.etl.news.valencia_events import geocode, zones
 from src.etl.news.valencia_events.geocode import GEOCODE_CACHE_FILE, NEGATIVE_TTL_DAYS, PAUSE_SECONDS, USER_AGENT, VIEWBOX, Ask, Geocoder, ask_forms, pick
@@ -302,6 +303,20 @@ def test_an_unreachable_service_is_not_retried_either(asked, tmp_path: Path) -> 
     assert geocoder.locate(venue="Sala Moon", address="", zone="Jesús").precision == "zone" and _queries(asked) == ["Teatre Talia, València"]
     assert "could not be reached (ConnectionError: no route)" in geocoder.refused
     assert geocoder.save() is True and json.loads((tmp_path / GEOCODE_CACHE_FILE).read_text(encoding="utf-8"))["places"] == {}
+
+
+def test_an_error_whose_message_quotes_an_address_leaves_the_address_out_of_the_reason(asked, tmp_path: Path, caplog) -> None:
+    """The reason of the geocoder is logged and kept for the run: it names what happened, never the address a request error repeats (T-410)."""
+    caplog.set_level(logging.WARNING)
+    address = "https://nominatim.example.invalid/search?q=Teatre+Talia"  # made up, as is the whole message
+    asked.answers["Teatre Talia, València"] = requests.exceptions.ConnectionError(f"connection refused for url: {address}")
+    geocoder = Geocoder(tmp_path / GEOCODE_CACHE_FILE, logger=logging.getLogger("test"))
+
+    assert geocoder.locate(venue="Teatre Talia", address="", zone="Ciutat Vella").precision == "zone"
+    assert _queries(asked) == ["Teatre Talia, València"] and geocoder.asked == 1  # not asked again in this run
+
+    assert "Nominatim could not be reached (ConnectionError). No place is asked again in this run" in geocoder.refused
+    assert geocoder.refused in caplog.text and "example.invalid" not in caplog.text and "connection refused" not in caplog.text
 
 
 def test_a_run_asks_at_most_the_quota(asked, monkeypatch, tmp_path: Path) -> None:

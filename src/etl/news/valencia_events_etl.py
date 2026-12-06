@@ -52,6 +52,7 @@ from src.etl.news.valencia_events.pages import PAGE_CACHE_FILE, PAGES_PER_RUN, P
 from src.etl.news.valencia_events.sources import SOURCE_BY_KEY, SOURCES, Source, eventbrite, meetup, visitvalencia
 from src.etl.news.valencia_events.stamps import STAMPS_FILE, Stamps, load_stamps, save_stamps, update_stamps
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.exceptions.base import error_text
 from src.models.base import TimestampedModel
 
 EVENTS_FILE = "valencia_events.json"
@@ -209,16 +210,18 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         except SourceBlockedError as error:
             # The type of the error alone: its message may quote an address (T-397). The status and the Retry-After are kept in sources_status.json
             self.logger.error(f"{source.label}: {type(error).__name__}. The host is not asked again in this run.")
-            self._source_detail[source.key] = str(error)
+            # The reason names the status and the Retry-After, never the address of the message: an address can carry a key (T-410)
+            self._source_detail[source.key] = f"HTTP {error.status_code}" + (f" (Retry-After: {error.retry_after})" if error.retry_after else "")
             return [], "blocked"
         except PageChangedError as error:
             self.logger.error(f"{source.label}: failed - {PAGE_CHANGED_REASON} ({error.url})")
-            self._source_detail[source.key] = str(error)
+            # The reason names what the page no longer shows: the source is named beside it, and its address stays out of the file (T-410)
+            self._source_detail[source.key] = f"answered but showed no {error.what}: {PAGE_CHANGED_REASON}"
             return [], "failed"
         except Exception as e:  # broad by design: per-source fetch wrapper (network + scraping)
             # The type of the error alone: its message may quote an address (T-397). The reason is kept in sources_status.json
             self.logger.error(f"Failed to fetch {source.label}: {type(e).__name__}")
-            self._source_detail[source.key] = f"{type(e).__name__}: {e}"
+            self._source_detail[source.key] = error_text(e)
             return [], "failed"
         if not records:
             # Only a source that can see its listing empty returns nothing (T-219).
