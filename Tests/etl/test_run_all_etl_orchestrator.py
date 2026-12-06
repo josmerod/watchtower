@@ -222,6 +222,26 @@ def test_the_empty_runs_of_the_cycle_reach_the_cycle_log(tmp_path: Path, monkeyp
     assert "No records" not in capsys.readouterr().out
 
 
+def test_the_empty_runs_are_read_whichever_way_the_summary_names_its_zone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-409: a run summary names its zone since this wave, and the files of before do not. Both are read as the same clock, next to the naive one of the cycle."""
+    monkeypatch.chdir(tmp_path)
+    cycle_start = datetime(2026, 12, 6, 6, 0)
+
+    def summary(name: str, ended: str) -> None:
+        folder = tmp_path / "data" / name / "output"
+        folder.mkdir(parents=True)
+        (folder / "run_summary_latest.json").write_text(json.dumps({"etl_name": name, "status": "empty", "end_time": ended, "empty_streak": 1}), encoding="utf-8")
+
+    summary("zoned", "2026-12-06T06:40:00+00:00")  # written since T-409
+    summary("zulu", "2026-12-06T06:41:00Z")
+    summary("madrid", "2026-12-06T07:41:00+01:00")  # the same instant, said in another zone
+    summary("plain", "2026-12-06T06:39:00")  # a file of before, or a module that keeps its clock naive
+    summary("earlier", "2026-12-05T06:41:00+00:00")  # an earlier cycle
+    summary("unreadable", "yesterday")  # a summary that names no moment is skipped, as a broken one is
+
+    assert orch.report_empty_runs(cycle_start) == [("madrid", 1), ("plain", 1), ("zoned", 1), ("zulu", 1)]
+
+
 # ---------------------------------------------------------------------------
 # Runs that ended well and logged ERROR lines (T-397, item 3)
 # ---------------------------------------------------------------------------
