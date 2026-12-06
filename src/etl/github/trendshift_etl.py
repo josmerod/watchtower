@@ -497,7 +497,7 @@ def main() -> None:
     try:
         run()
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Trendshift ETL failed: {exc}")
+        logger.error(f"Trendshift ETL failed: {error_text(exc)}")
         raise
 
 

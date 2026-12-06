@@ -6,11 +6,14 @@ never happened and the cycle printed ``SUCCESS`` while the source was dead. No t
 """
 
 import json
+import logging
 
 import pytest
+import requests
 import tenacity
 
 from src.etl.github import github_trending_etl as etl
+from Tests.etl import etl_log_types_support as s
 
 PREVIOUS = b'[{"repo": "yesterday"}]\n'  # the file of the last good run, byte for byte
 
@@ -92,6 +95,29 @@ def test_a_failed_request_fails_the_run_keeps_the_previous_file_and_is_tried_fou
     assert len(attempts) == 4  # 1 + the 3 retries of @with_retry: real now that the error propagates
     assert previous.read_bytes() == PREVIOUS
     assert _files(tmp_path) == before  # no dated copy of a failure, no empty file
+
+
+def test_a_failed_request_is_logged_by_its_type_and_its_status_never_by_its_address_and_the_run_raises_as_before(monkeypatch, tmp_path, caplog):
+    """The line of the page that could not be read and the line of the wrapper say what ``error_text`` says: neither the address that was asked for, nor the key in it, nor the message that repeats both (T-410). The run raises the error and keeps the previous file, as before."""
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    previous = _with_previous_file(tmp_path)
+    before = _files(tmp_path)
+    _no_wait(monkeypatch)
+    monkeypatch.setattr(etl, "TRENDING_URL", "https://example.invalid/trending?key=NOT-A-REAL-KEY")  # made up, and so is its key
+
+    def refusing(url, **kwargs):
+        raise s.http_error(url, status=503)
+
+    attempts = _answer(monkeypatch, refusing)
+
+    with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(requests.HTTPError):
+        etl.main()
+
+    said = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert said == ["Could not fetch the GitHub trending page: HTTPError 503"] * 4 + ["GitHub trending ETL failed: HTTPError 503"]  # once per attempt, then the wrapper
+    assert not any(record.exc_info for record in caplog.records)  # no traceback in the log: the raise brings it
+    assert len(attempts) == 4 and previous.read_bytes() == PREVIOUS and _files(tmp_path) == before
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
 
 
 @pytest.mark.parametrize("page", ["<html><body><main></main></body></html>", "<html><body>Just a moment...</body></html>"], ids=["no row", "another page"])

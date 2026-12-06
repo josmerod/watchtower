@@ -190,7 +190,8 @@ def test_every_feed_refused_fails_the_run_and_keeps_the_previous_files(tmp_path:
         etl.main()
 
     assert str(failed.value) == READ_NOTHING
-    assert f"Mi-stack ETL failed: {READ_NOTHING}" in caplog.text
+    said = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("Mi-stack ETL failed")]
+    assert said == [f"Mi-stack ETL failed: RuntimeError: {READ_NOTHING}"]  # a local error keeps its message, after its class: what error_text says (T-410)
     assert list(dict.fromkeys(asked)) == REPOS  # every repository is asked, in order; how many times is the shared retry's policy, pinned in Tests/unit/test_retry.py
     assert last_good == [etl.FEED_DELAY_SECONDS] * (len(REPOS) - 1)  # the pause between two repositories stays
     summary = _failed_run_summary(tmp_path, before)  # no data file written; the run's own summary says how it ended
@@ -364,7 +365,30 @@ def test_a_feed_whose_error_repeats_its_address_is_logged_by_its_repository_and_
     assert set(asked) == {f"https://example.invalid/{cfg['owner']}/{cfg['repo']}/releases.atom?key=NOT-A-REAL-KEY"}  # asked for where the feed is; how many times is the shared retry's policy
     assert s.loud(caplog, etl.logger.name) == [("ERROR", f"Could not fetch the releases feed of {REPOS[0]}: HTTPError 503", False)]
     assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
-    assert [(detail["type"], detail["context"]) for detail in stats["errors_detail"]] == [("HTTPError", {"repo": REPOS[0]})]
+    assert [(detail["type"], detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [("HTTPError", f"Could not fetch the releases feed of {REPOS[0]}: HTTPError 503", {"repo": REPOS[0]})]  # the record says what the log says (T-410)
+    recorded = json.dumps(stats)  # the record of the failed reading, as the run summary carries it
+    assert "example.invalid" not in recorded and "NOT-A-REAL-KEY" not in recorded and "Server Error" not in recorded
+
+
+def test_the_wrapper_says_of_a_request_error_what_error_text_says_and_raises_as_before(tmp_path: Path, last_good: list[float], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """The wrapper of the script, over an error whose message repeats an address and its key: it says what ``error_text`` says and raises it as before; neither the address nor the key is in the log nor in the run summary (T-410)."""
+    address = "https://example.invalid/n8n-io/n8n/releases.atom?key=NOT-A-REAL-KEY"  # made up, and so is its key
+
+    def failing() -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        raise s.http_error(address, status=503)
+
+    monkeypatch.setattr(etl, "fetch_stack_releases", failing)
+
+    with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(requests.HTTPError) as failed:
+        etl.main()
+
+    assert failed.value.response.status_code == 503
+    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == ["Mi-stack ETL failed: HTTPError 503"]
+    summary = _summary(tmp_path)
+    assert (summary["success"], summary["status"]) == (False, "failed")
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("HTTPError", "HTTPError 503")]
+    for text in (caplog.text, json.dumps(summary)):
+        assert "example.invalid" not in text and "NOT-A-REAL-KEY" not in text and "Server Error" not in text
 
 
 # The ETL as a process: the real entry point, with ``requests.get`` replaced before a request leaves and every wait taken out. The arguments
