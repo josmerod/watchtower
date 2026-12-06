@@ -28,6 +28,7 @@ import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_frames, error_text
 from src.exceptions.etl import ETLError
 from src.models.kaggle import KaggleDatasetModel, KaggleMetricsModel
 from src.utils.datetime_utils import utc_now
@@ -191,7 +192,9 @@ def main() -> None:
         metrics = etl.run()
         logger.info(f"ETL completed: {metrics.records_loaded} records loaded")
     except Exception as e:
-        logger.error(f"ETL failed: {e}", exc_info=True)
+        # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+        # chain, and the one of a failed request repeats the address and its key (T-410).
+        logger.error(f"ETL failed: {error_text(e)}\n{error_frames(e)}")
         raise
 
 

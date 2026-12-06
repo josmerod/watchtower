@@ -5,6 +5,7 @@ from a dict keyed by the page it is asked for, and the run is rooted at ``tmp_pa
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from src.etl.expanded import kaggle_etl
 from src.etl.expanded.kaggle_etl import LIST_URL, KaggleETL, dataset_record
 from src.exceptions.etl import ETLError
 from src.services.data_loader import EXPANDED_SOURCES_CONFIG
+from Tests.etl import etl_log_types_support as s
 
 
 def _api_item(number: int, **extra: Any) -> dict[str, Any]:
@@ -190,6 +192,32 @@ def test_the_record_follows_the_model_and_keeps_the_api_fields_once() -> None:
     assert metadata["listings"] == ["hottest"] and metadata["isFeatured"] is False and metadata["currentVersionNumber"] == 4
     assert not [key for key in metadata if key.endswith("Nullable") or key.startswith("has")]  # the mirrors of the API are dropped
     assert "Sample" not in json.dumps(record)
+
+
+# What is said of a request that failed (T-410, points 3 and 5): the line that closes the run, at the end of the real flow above.
+KEYED_LIST = "https://example.invalid/datasets/list?key=NOT-A-REAL-KEY"  # made up, and so is its key: it stands in for the listing
+
+
+def test_the_line_that_closes_a_failed_run_says_the_class_of_what_was_raised_and_its_frames_never_the_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A refused listing fails the run. The base class wraps the error of the stage and raises its own with the class of that error alone: ``main`` says that class and the frames of where it happened, and prints no traceback."""
+    monkeypatch.setattr(kaggle_etl, "LIST_URL", KEYED_LIST)
+    monkeypatch.setattr(kaggle_etl.time, "sleep", lambda seconds: None)  # the base class waits between two attempts of a stage: nobody waits here
+
+    def refusing(self, url: str, timeout: float | None = None) -> Any:
+        raise s.http_error(url, status=503)
+
+    monkeypatch.setattr(requests.Session, "get", refusing)
+    with caplog.at_level(logging.WARNING), pytest.raises(ETLError) as failed:
+        kaggle_etl.main()
+
+    assert str(failed.value) == "ETL process 'kaggle' failed: ETLError"
+    loud = s.loud(caplog, kaggle_etl.logger.name)
+    assert len(loud) == 1 and not loud[0].traceback, loud
+    lines = loud[0].message.splitlines()
+    assert lines[0] == "ETL failed: ETLError: ETL process 'kaggle' failed: ETLError" and lines[1] == "Traceback (most recent call last):"
+    assert any(entry.rstrip().endswith("in _get_page") for entry in lines if entry.startswith('  File "'))
+    assert lines[-1] == "src.exceptions.etl.ETLError: ETLError: ETL process 'kaggle' failed: ETLError"  # the class, then what error_text says of the error: its class again
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
 def test_the_run_writes_real_records_under_the_isolated_root(session: _Session, tmp_path: Path) -> None:
