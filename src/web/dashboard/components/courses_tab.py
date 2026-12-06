@@ -430,7 +430,8 @@ def load_linkedin_learning_data():
     for col in ("title", "url", "description", "subject", "duration", "rating", "is_free", "scraped_at"):
         if col not in df.columns:
             df[col] = None
-    # "scraped_at" is when the course was last seen on the site, in UTC without a zone. The ETL writes the
+    # "scraped_at" is when the course was last seen on the site, in UTC: with its zone since T-409 (the model writes
+    # the stamp), and without one in a file the ETL wrote before. The ETL writes the
     # newest first already; the sort only keeps it so, and never fails on a stamp it cannot read: that one goes
     # last. utc=True takes a stamp without a zone as the UTC it is, and one with a zone at it: without it pandas
     # refuses the whole column when the two meet, whatever errors says, and the courses after this never load.
