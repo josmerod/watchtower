@@ -90,6 +90,38 @@ def test_the_card_shows_the_name_on_its_badge(monkeypatch):
     assert [badge.children for badge in badges] == ["LessWrong"]
 
 
+# The Bootstrap classes that make the browser print a text in a case of its own.
+CASE_CLASSES = ("text-lowercase", "text-uppercase", "text-capitalize")
+
+
+def _classes(node) -> set[str]:
+    return set((getattr(node, "className", "") or "").split())
+
+
+@pytest.mark.parametrize(("key", "raw", "name"), KEYS_OF_THE_SOURCE)
+def test_the_badge_of_a_card_keeps_the_case_of_the_name(monkeypatch, key, raw, name):
+    """The badge of the grid prints the name as it is written, neither in lower case nor in capitals.
+
+    The badge carried ``text-lowercase`` from T-074, when it held a key: the tree said ``Lobsters`` and the browser printed
+    ``lobsters``, the same as before the name came. The text is read from the tree, so the class is what a test can see.
+    """
+    _serve(monkeypatch, **{key: [_entry(raw)]})
+
+    badges = [node for node in _walk(tab._knowledge_view([key], display_name=KNOWLEDGE_SOURCES_CONFIG[key]["name"], view="cards")["content"]) if isinstance(node, dbc.Badge)]
+
+    assert [(badge.children, sorted(_classes(badge) & set(CASE_CLASSES))) for badge in badges] == [(name, [])]
+
+
+def test_the_badge_of_a_listings_card_keeps_the_case_too(monkeypatch):
+    """The card of «Impresión 3D» reads the site on a badge of its own: the same case."""
+    _serve(monkeypatch, printables_popular=[_entry("Printables", 1), _entry("lobsters", 2)])
+    articles = tab.get_all_knowledge_data()["printables_popular"]
+
+    badges = [[node for node in _walk(tab._kg_stl_card(article)) if isinstance(node, dbc.Badge)] for article in articles]
+
+    assert [[(badge.children, sorted(_classes(badge) & set(CASE_CLASSES))) for badge in found] for found in badges] == [[("Printables", [])], [("Lobsters", [])]]
+
+
 def test_the_saved_list_names_the_keys_the_other_tabs_saved(monkeypatch, tmp_path):
     """A record saved from the Tech Radar carries its key as the source, and an old one of the garden too: the list says the name."""
     saved_file = tmp_path / "saved_items.json"

@@ -552,7 +552,7 @@ def _knowledge_card(article: dict, search_term: str = "") -> dbc.Col:
     header = html.Div(
         [
             _save_button(article),
-            dbc.Badge(article.get("source_display_name", "Knowledge"), color="secondary", pill=True, className="text-lowercase ms-auto"),
+            dbc.Badge(article.get("source_display_name", "Knowledge"), color="secondary", pill=True, className="ms-auto"),  # no text-lowercase: the name keeps its case
         ],
         className="d-flex align-items-center mb-1",
     )
@@ -1098,7 +1098,7 @@ def _kg_stl_card(article: dict[str, Any], search_term: str = "") -> dbc.Col:
     small = {"fontSize": "0.75rem"}
     clamp = {"overflow": "hidden", "textOverflow": "ellipsis", "display": "-webkit-box", "-webkitLineClamp": "2", "-webkitBoxOrient": "vertical"}
     body: list[Any] = [
-        html.Div([_save_button(article), dbc.Badge(site, color="secondary", pill=True, className="text-lowercase ms-auto")], className="d-flex align-items-center mb-1"),
+        html.Div([_save_button(article), dbc.Badge(site, color="secondary", pill=True, className="ms-auto")], className="d-flex align-items-center mb-1"),
         html.H6(
             html.A(title_children, href=url, target="_blank", style={"color": "#A37FFF", "textDecoration": "none"}) if url else html.Span(title_children),
             className="card-title mb-1",
