@@ -260,6 +260,39 @@ def test_no_answer_fails_the_run_and_never_names_the_key(root: Path, caplog: pyt
     assert KEY not in caplog.text
 
 
+def _as_printed(record: logging.LogRecord) -> str:
+    """What a handler writes for a record: its message and, when it carries an exception, the traceback under it."""
+    return logging.Formatter().format(record)
+
+
+def test_an_error_the_module_does_not_expect_fails_the_run_with_its_type_alone(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An exception that is no SourceError (T-397, its point 2): one line with its type, and neither its message nor a traceback.
+
+    The wrapper quoted the message with the key replaced by hand, and printed the traceback, whose last line is the message as it
+    was: a key or an address in it reached the common log. Now the type alone is written, the exit code is 1 and the previous file stays.
+    """
+    address = f"https://example.test/products?apiKey={KEY}"
+
+    def down(url, params=None, headers=None, timeout=None) -> None:
+        raise OSError(f"cannot read {address}")
+
+    monkeypatch.setattr(requests, "get", down)
+    previous = root / "data" / "games" / f"{fanatical.OUTPUT_NAME}.json"
+    previous.write_text('[{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]', encoding="utf-8")
+
+    with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as excinfo:
+        run(monkeypatch)
+
+    assert excinfo.value.code == 1  # the scheduler counts it as a failed run
+    printed = [_as_printed(record) for record in caplog.records]
+    assert not any(KEY in text for text in printed), "the key reached the common log"  # the traceback printed the message as it was
+    assert not any("example.test" in text for text in printed), "an address reached the common log"
+    assert [record.getMessage() for record in caplog.records if record.levelname == "ERROR"] == ["Fanatical deals ETL failed: OSError"]  # the type, alone
+    assert all(record.exc_info is None for record in caplog.records)  # no traceback in the common log
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
+    assert sorted(path.name for path in previous.parent.iterdir()) == [f"{fanatical.OUTPUT_NAME}.json"]  # nothing half is left next to it
+
+
 def test_the_exception_that_carried_the_key_is_not_kept_as_the_cause(monkeypatch: pytest.MonkeyPatch) -> None:
     def down(*_args, **_kw) -> None:
         raise requests.exceptions.Timeout(f"timed out on /api/v1/products?apiKey={KEY}")

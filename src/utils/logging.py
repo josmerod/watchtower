@@ -48,7 +48,8 @@ class StructuredFormatter(logging.Formatter):
             Formatted JSON string.
         """
         log_data = {
-            "timestamp": datetime.fromtimestamp(record.created).isoformat(),
+            # The wall clock of the process, as before, with its zone at the end: without it the stamp cannot be placed on a timeline
+            "timestamp": datetime.fromtimestamp(record.created).astimezone().isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),

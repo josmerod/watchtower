@@ -67,6 +67,7 @@ from src.exceptions.etl import CheckpointError, ETLError
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
 from src.utils.etl_runs import entry_script, record_run
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger, get_performance_logger
 
 # The logger of the tenacity retry callbacks, which run before any instance exists. It comes from get_logger like
@@ -776,15 +777,10 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     **self.run_verdict,  # status, empty_streak, last_records_at (T-214)
                     "output_dir": str(self.output_dir),
                 }
-                # Write timestamped and latest summaries in ETL output dir
-                (self.output_dir / f"run_summary_{ts}.json").write_text(
-                    json.dumps(run_summary, ensure_ascii=False, indent=2, default=str),
-                    encoding="utf-8",
-                )
-                (self.output_dir / "run_summary_latest.json").write_text(
-                    json.dumps(run_summary, ensure_ascii=False, indent=2, default=str),
-                    encoding="utf-8",
-                )
+                # Write timestamped and latest summaries in ETL output dir, whole: a write that fails leaves the previous file for
+                # the Metrics tab. ``default=str`` writes the datetimes the context of an error holds, as the dump in place did.
+                write_json_whole(self.output_dir / f"run_summary_{ts}.json", run_summary, default=str)
+                write_json_whole(self.output_dir / "run_summary_latest.json", run_summary, default=str)
 
                 # Update global aggregated metrics (project_root is validator-backfilled, never None). One writer at
                 # a time under a lock, and the dead rows dropped (T-300, T-303); the row names its script.
@@ -823,17 +819,11 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     "story_1_1_enhanced": True,
                 }
 
-                per_etl_metrics_file.write_text(
-                    json.dumps(metrics_data, ensure_ascii=False, indent=2, default=str),
-                    encoding="utf-8",
-                )
+                write_json_whole(per_etl_metrics_file, metrics_data, default=str)
 
                 # Also update latest file for this ETL
                 latest_metrics_file = etl_metrics_dir / "latest_metrics.json"
-                latest_metrics_file.write_text(
-                    json.dumps(metrics_data, ensure_ascii=False, indent=2, default=str),
-                    encoding="utf-8",
-                )
+                write_json_whole(latest_metrics_file, metrics_data, default=str)
 
                 self.logger.debug(f"Per-ETL metrics saved to {per_etl_metrics_file}")
             except Exception as e:
@@ -905,10 +895,8 @@ class SimpleETL(BaseETL[dict, dict]):
 
     def load(self, data: list[dict[str, Any]]) -> None:
         out_f = self.output_dir / f"{self.name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-        out_f.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2, default=str),
-            encoding="utf-8",
-        )
+        # Whole, never onto the previous file; ``default=str`` as before, so the bytes are the same
+        write_json_whole(out_f, data, default=str)
         self.logger.info(f"Data saved to {out_f}")
 
 

@@ -10,7 +10,8 @@ gives it to partners of its affiliate programme (Awin, "Fanatical Global") and a
 Without ``FANATICAL_API_KEY`` the run skips: one line in the log, the exit code 0, nothing written; the line
 is a warning when ``fanatical_deals.json`` is still there from a run that had the key, because that file has
 outlived its key and nothing renews it. With a key the API refuses, the run fails: the exit code tells the
-scheduler so. The prices are the ones of the Spanish
+scheduler so. An error the module does not describe itself is logged by its type alone (T-397): its message
+may carry the key, and no traceback is printed. The prices are the ones of the Spanish
 storefront (``cc=ES``), in euros. The API says nothing about the region a key is sold for, and neither does
 the record. The link is kept as the API returns it, tracking included: that is the programme's side of the
 deal, and nothing here republishes the data: the dashboard shows the deals and links back to Fanatical.
@@ -174,7 +175,8 @@ def main() -> None:
         logger.error(f"Fanatical deals ETL failed: {e}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (fetch + parse + save)
-        logger.error(f"Fanatical deals ETL failed: {type(e).__name__}: {str(e).replace(api_key, '<key>')}", exc_info=True)
+        # The type alone (T-397): the message may carry the key or an address, and a traceback prints it as it was
+        logger.error(f"Fanatical deals ETL failed: {type(e).__name__}")
         sys.exit(1)
     finish(records, OUTPUT_NAME, "Fanatical deals")
     logger.info("Fanatical deals ETL completed")
