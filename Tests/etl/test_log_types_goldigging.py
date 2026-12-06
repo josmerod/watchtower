@@ -13,6 +13,7 @@ no browser is launched, and every file a module writes goes to tmp_path, never d
 
 import asyncio
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, NamedTuple, TypeVar
@@ -21,11 +22,13 @@ from urllib.parse import urlsplit
 import pytest
 import requests
 from playwright.async_api import Error as PlaywrightError
+from yt_dlp.utils import DownloadError
 
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
 from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
+from src.etl.goldigging import goldigging_youtube_posts as youtube
 from src.etl.goldigging import humble_books_etl as books_etl
 from src.utils.logging import StructuredFormatter, get_logger
 
@@ -263,6 +266,15 @@ def run_that(mistake: BaseException) -> Callable[..., Any]:
     return run
 
 
+def fails_with(mistake: BaseException) -> Callable[..., Any]:
+    """A stage that raises ``mistake``: what reaches the last handler of a run when a stage fails in another way than a request."""
+
+    def stage(*args: object, **options: object) -> None:
+        raise mistake
+
+    return stage
+
+
 @pytest.mark.parametrize("catalog", CATALOGS)
 def test_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_root: Path, caplog: pytest.LogCaptureFixture, catalog: Catalog) -> None:
     """The line of a page quoted the error of the browser, whose call log names the address of the page. The crawl ends at that page, as before."""
@@ -333,6 +345,115 @@ def test_a_scraper_whose_stage_fails_in_another_way_keeps_the_frames_and_exits_o
     upper = frames.rsplit(separator, 1)[-1]
     assert functions_in(upper)[0] == "main" and functions_in(upper)[-3:-1] == ["main_async", "run"]
     assert functions_in(upper)[-1] == ("over_a_request_error" if text == "KeyError" else "raised")
+    if text == "KeyError":
+        below = frames.split(separator, 1)[0]
+        assert functions_in(below) == ["over_a_request_error", "raised"]  # the error of the request first
+        assert "requests.exceptions.ConnectionError: ConnectionError" in below  # its class, never its message
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+    says_nothing_of_it(frames, caplog.text, *as_logged(caplog))
+
+
+# --- YouTube videos by theme: yt-dlp over the channels of a theme ---#
+
+YOUTUBE = youtube.logger.name
+YOUTUBE_FAILED = "Error en el proceso ETL de YouTube"
+THEME = {"toy": {"description": "a theme made for this file", "channels": ["toy-channel"]}}  # the theme table, in place of channels.json
+
+
+def refused_by_youtube() -> DownloadError:
+    """What yt-dlp raises when a page of YouTube cannot be read, as it writes it: the message names the address that was asked for, the key included."""
+    return raised(DownloadError(f"ERROR: [youtube:tab] toy-channel: Unable to download webpage: HTTPSConnectionPool(host='{HOST}', port=443): Max retries exceeded with url: /@toy-channel/videos?key={KEY}"))
+
+
+class Downloader:
+    """``yt_dlp.YoutubeDL`` as the module uses it: a context manager whose every call raises ``error``."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+        self.asked: list[str] = []
+
+    def __enter__(self) -> "Downloader":
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+    def extract_info(self, url: str, download: bool = False) -> dict:
+        self.asked.append(url)
+        raise self.error
+
+
+@pytest.fixture()
+def youtube_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
+    """The project root is ``tmp_path``, the theme table is one theme with one channel, and none of the caches of the module is filled."""
+    monkeypatch.setattr(youtube, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(youtube, "ensure_directories", lambda directories: [Path(tmp_path, directory).mkdir(parents=True, exist_ok=True) for directory in directories])
+    monkeypatch.setattr(youtube, "CHANNEL_TOPICS", THEME)
+    for cache in (youtube._FETCHED, youtube._CLAIMED, youtube.CHANNEL_CACHE, youtube.VIDEO_CACHE):
+        cache.clear()
+    yield tmp_path
+    for cache in (youtube._FETCHED, youtube._CLAIMED, youtube.CHANNEL_CACHE, youtube.VIDEO_CACHE):
+        cache.clear()
+
+
+def test_youtube_a_channel_that_cannot_be_read_is_logged_at_debug_by_its_handle_and_the_type_of_the_error(youtube_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The three address forms of a channel are tried in turn, and each line at DEBUG quoted the error of yt-dlp, whose message names the address. The channel counts as not found, as before."""
+    downloader = Downloader(refused_by_youtube())
+
+    with caplog.at_level(logging.DEBUG, logger=YOUTUBE):
+        assert youtube.get_cached_channel_info("toy-channel", downloader) is None
+
+    assert len(downloader.asked) == 3
+    debug = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
+    assert len(debug) == 3 and all(line.startswith("Failed URL ") and line.endswith(" for toy-channel: DownloadError") for line in debug)  # the address of the channel stays at DEBUG, the message goes
+    assert [line.message for line in s.loud(caplog, YOUTUBE)] == ["No channel info found for toy-channel"]  # the channel by its handle
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_youtube_a_video_whose_details_cannot_be_read_is_logged_at_debug_by_its_type(youtube_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """An error of the details that yt-dlp does not raise for a video went to a line at DEBUG with its message, which can name the address asked for. No video is cached, as before."""
+    downloader = Downloader(an_error_naming_the_address())
+
+    with caplog.at_level(logging.DEBUG, logger=YOUTUBE):
+        assert youtube.get_cached_video_info("abcdefghijk", downloader) is None
+
+    assert downloader.asked == ["https://www.youtube.com/watch?v=abcdefghijk"]
+    assert [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG] == ["Failed to fetch video info for abcdefghijk: ValueError"]
+    assert s.loud(caplog, YOUTUBE) == []
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_youtube_a_channel_whose_reading_fails_is_logged_by_its_handle_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, youtube_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of a channel whose processing failed quoted the error. The channel counts as not resolved, as before."""
+    monkeypatch.setattr(youtube.yt_dlp, "YoutubeDL", lambda options: Downloader(refused_by_youtube()))
+    monkeypatch.setattr(youtube, "get_cached_channel_info", fails_with(refused_by_youtube()))
+
+    with caplog.at_level(logging.WARNING, logger=YOUTUBE):
+        fetched = youtube.get_channel_videos_by_id("toy-channel", "2026-11-01T00:00:00+00:00")
+
+    assert fetched == youtube.ChannelFetch([], resolved=False)
+    assert [line.message for line in s.loud(caplog, YOUTUBE)] == ["Error al obtener videos para toy-channel: DownloadError"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize(("failing", "text"), [(refused_by_youtube, "DownloadError"), (a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["request-error", "local-error", "naming-the-address", "over-a-request-error"])
+def test_youtube_a_crash_ends_the_run_with_the_type_and_the_frames_of_the_error(monkeypatch: pytest.MonkeyPatch, youtube_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``return 1`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setattr(youtube, "process_topic", fails_with(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=YOUTUBE):
+        code = youtube.main(["toy"])
+
+    assert code == 1
+    said = s.loud(caplog, YOUTUBE)
+    assert [line.message.split("\n", 1)[0] for line in said] == [f"{YOUTUBE_FAILED}: {text}"]
+    assert said[0].traceback is False  # no traceback object on the record either: it quotes every message of the chain
+    frames = said[0].message
+    separator = "\nThe above exception was the direct cause of the following exception:\n"
+    assert frames.startswith(f"{YOUTUBE_FAILED}: {text}\nTraceback (most recent call last):\n")
+    assert frames.count("\nTraceback (most recent call last):\n") == (2 if text == "KeyError" else 1)
+    upper = frames.rsplit(separator, 1)[-1]
+    assert functions_in(upper) == ["main", "stage", "over_a_request_error" if text == "KeyError" else "raised"]  # through the entry point, from the stage that raised
     if text == "KeyError":
         below = frames.split(separator, 1)[0]
         assert functions_in(below) == ["over_a_request_error", "raised"]  # the error of the request first
