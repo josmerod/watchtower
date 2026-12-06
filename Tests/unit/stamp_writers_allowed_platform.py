@@ -18,6 +18,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("launcher/health_monitor.py", "LOCAL", "self.last_recovery_actions[action.name] = current_time"): "That cooldown, kept in memory.",
     ("utils/logging.py", "LOCAL", "self.start_time = datetime.now()"): "A duration: the two clocks of the machine are subtracted when the timer ends, and the zone cancels.",
     ("utils/logging.py", "LOCAL", "duration = (datetime.now() - self.start_time).total_seconds()"): "The second clock of that duration.",
+    ("utils/backup_utils.py", "LOCAL", 'return f"backup_data_logs_{timestamp}"'): "The name of an archive, with the day and the hour of the machine: the name of a file keeps the clock it has, and the method is called by nobody, so nothing of the line reaches a file as an instant.",
     (
         "utils/etl_runs.py",
         "HANDED",

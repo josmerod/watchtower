@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from src.utils.datetime_utils import naive_utc, utc_now
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
@@ -309,12 +310,13 @@ def run_retention(data_dir: str | Path, keep_last: int = 30, dry_run: bool = Tru
         data_dir: Root data directory to prune.
         keep_last: Number of newest files to retain per prefix group (>= 1).
         dry_run: When True (default) nothing is deleted.
-        now: Optional reference time recorded in the report.
+        now: Optional reference time recorded in the report, as the instant it names on the clock of UTC; the
+            clock of UTC when none is given.
 
-    Returns:
+        Returns:
         :class:`PruneReport` including the unparseable-skip count.
 
-    Raises:
+        Raises:
         ValueError: If ``keep_last`` is less than 1.
     """
     resolved = Path(data_dir).resolve()
@@ -323,7 +325,9 @@ def run_retention(data_dir: str | Path, keep_last: int = 30, dry_run: bool = Tru
     report = apply_prune(actions, dry_run=dry_run)
     report.keep_last = keep_last
     report.skipped_unparseable = skipped_unparseable
-    report.planned_at = now or datetime.now()
+    # One clock in the report, UTC's: a clock given in another zone keeps its instant, and the stamps of the files
+    # (their names) keep the clock they have (T-409).
+    report.planned_at = naive_utc(now or utc_now())
     return report
 
 
