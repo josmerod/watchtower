@@ -297,7 +297,7 @@ def test_the_stamp_of_a_failed_reading_names_utc_with_its_zone(monkeypatch: pyte
     releases: dict[str, Any] = {"errors_detail": []}
     cycles: dict[str, Any] = {"errors": {}, "errors_detail": []}
 
-    srl._note_error(releases, {"owner": "a", "repo": "b"}, ADDRESS, TimeoutError("no answer"))
+    srl._note_error(releases, {"owner": "a", "repo": "b"}, TimeoutError("no answer"))
     eol._note_error(cycles, "debian", TimeoutError("no answer"), "no answer")
 
     assert (releases["errors_detail"][0]["timestamp"], cycles["errors_detail"][0]["timestamp"]) == (ZONED_END, ZONED_END)
