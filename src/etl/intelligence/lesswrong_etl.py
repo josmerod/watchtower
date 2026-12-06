@@ -13,6 +13,7 @@ from typing import Any
 
 import requests
 
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
@@ -121,7 +122,7 @@ def fetch_lesswrong() -> list[dict[str, Any]]:
         return entries
 
     except Exception as e:  # broad by design: whole GraphQL fetch wrapper incl. network
-        logger.error(f"Failed to fetch LessWrong GraphQL: {e}")
+        logger.error(f"Failed to fetch LessWrong GraphQL: {error_text(e)}")  # the class and the status: the message of a request error repeats the address (T-410)
         raise
 
 
