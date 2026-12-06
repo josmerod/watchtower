@@ -225,14 +225,15 @@ def test_etl_log_summary_on_success(simple_etl, caplog):
 
 
 def test_etl_log_summary_on_failure(caplog):
+    """T-410: ``handle_exception`` names the stage and the class of the error, and a local error keeps its message. The extra fields of its line hold what is safe only."""
     etl_fail = SimpleTestETL(name="fail_summary_etl")
     etl_fail.load_error = True
     with pytest.raises(ETLError):  # error is expected
         etl_fail.run()
-    log_output_fail = caplog.text
-    # handle_exception logs the original message; the wrapped "ETL process '...' failed"
-    # form lives only on the raised ETLError, not in caplog.
-    assert "Simulated load error" in log_output_fail  # Check for original error
+    # The wrapped "ETL process '...' failed" form lives only on the raised ETLError, not in caplog.
+    lines = [record for record in caplog.records if record.getMessage().startswith("Exception occurred")]
+    assert [record.getMessage() for record in lines] == ["Exception occurred in fail_summary_etl: ETLError: Simulated load error"]
+    assert lines[0].extra_fields == {"error_code": "WT_ETL_ERROR", "exception_type": "ETLError", "etl_name": "fail_summary_etl"}
 
 
 def test_a_failed_run_still_writes_its_row_in_the_metrics(tmp_path):

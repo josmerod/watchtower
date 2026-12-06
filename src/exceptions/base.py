@@ -482,6 +482,13 @@ def handle_exception(
 ) -> WatchtowerError | None:
     """Handle and optionally convert exceptions to WatchtowerError.
 
+    When a logger is given, one ERROR line is logged. It says the class of the exception, with its HTTP status, and the
+    stage when ``add_context`` holds ``etl_name``: ``Exception occurred in feed_etl: HTTPError 503``. Its extra fields are
+    the code, the type and the name of the ETL, nothing more. Never the message of the error as a request raised it, nor its
+    traceback, nor its cause: the message repeats the address that was asked for, and an address can carry a key (T-410). A
+    local error keeps its message in the line. The WatchtowerError returned or raised keeps its own message and its cause,
+    as it always did.
+
     Args:
         exception: The exception to handle.
         logger: Logger to use for logging the exception.
@@ -511,9 +518,10 @@ def handle_exception(
 
     # Log the exception if logger is provided
     if logger:
+        stage = (add_context or {}).get("etl_name")
         logger.error(
-            f"Exception occurred: {watchtower_error.message}",
-            extra={"extra_fields": watchtower_error.to_dict()},
+            f"Exception occurred in {stage}: {error_text(exception)}" if stage else f"Exception occurred: {error_text(exception)}",
+            extra={"extra_fields": {"error_code": watchtower_error.error_code, "exception_type": type(watchtower_error).__name__, "etl_name": stage}},
         )
 
     if reraise:
