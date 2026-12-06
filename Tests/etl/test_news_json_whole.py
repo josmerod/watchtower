@@ -195,10 +195,15 @@ MODULES = [
     _Module("src.etl.news.news_get_xataka", save="save_xataka_entries", writes=2, files=2),
     _Module("src.etl.news.news_get_ycombinator", read=["get_ycombinator_data", "process_ycombinator_articles"], writes=1, files=1),
     _Module("src.etl.news.xteink_firmware_etl", save="save_firmware_releases", writes=2, files=2),
+    # The four of news that wrote whole through a copy of their own until T-392 (2), and call the helper now
+    _Module("src.etl.news.news_get_cloud_updates", save="save_entries", writes=2, files=2),
+    _Module("src.etl.news.news_get_techcrunch", save="save_techcrunch_entries", writes=2, files=2),
+    _Module("src.etl.news.news_get_valencia_local", save="save_entries", writes=1, files=1),
+    _Module("src.etl.news.news_get_venturebeat", save="save_venturebeat_entries", writes=2, files=2),
     # Not of news: the two JSON writes of the games module that T-391 names, through its save function
     _Module("src.etl.games.games_get_humblebundles", save="save_humblebundle_bundles", writes=1, files=1),
 ]
-assert len({module.name for module in MODULES}) == len(MODULES) == 37
+assert len({module.name for module in MODULES}) == len(MODULES) == 41
 
 
 def _by_name(module: _Module) -> str:

@@ -34,7 +34,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_venturebeat as etl
 from src.services import content_search
 from src.services.content_search import ContentSearchIndex
-from src.utils import datetime_utils
+from src.utils import datetime_utils, file_system
 from src.watchers.data_freshness_watcher import newest_item_epoch
 from Tests.etl.clocks import madrid_clock
 
@@ -311,7 +311,7 @@ def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> No
         file.write("[{")  # type: ignore[attr-defined]
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(etl.json, "dump", dump)
+    monkeypatch.setattr(file_system.json, "dump", dump)  # the helper dumps: write_json_whole, of src/utils/file_system
 
 
 @pytest.mark.parametrize("failing", ["the dated copy", "the latest file"])

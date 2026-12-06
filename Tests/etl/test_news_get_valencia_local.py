@@ -24,6 +24,7 @@ import pytest
 import requests
 
 from src.etl.news import news_get_valencia_local as etl
+from src.utils import file_system
 
 REFUSED = requests.ConnectionError("the feed: connection refused")
 MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
@@ -107,7 +108,7 @@ def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> No
         file.write("[{")  # type: ignore[attr-defined]
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(etl.json, "dump", dump)
+    monkeypatch.setattr(file_system.json, "dump", dump)  # the helper dumps: write_json_whole, of src/utils/file_system
 
 
 def test_a_write_that_fails_halfway_keeps_the_previous_file_and_leaves_no_half_one(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

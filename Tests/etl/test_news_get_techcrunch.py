@@ -29,6 +29,7 @@ import tenacity
 
 from src.etl.news import news_get_techcrunch as etl
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.utils import file_system
 
 PUBLISHED = "2026-08-28T06:15:13-04:00"
 NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -277,7 +278,7 @@ def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> No
         file.write("[{")  # type: ignore[attr-defined]
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(etl.json, "dump", dump)
+    monkeypatch.setattr(file_system.json, "dump", dump)  # the helper dumps: write_json_whole, of src/utils/file_system
 
 
 @pytest.mark.parametrize("failing", ["the dated copy", "the latest file"])
