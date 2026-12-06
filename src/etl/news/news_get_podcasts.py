@@ -1,3 +1,4 @@
+import json
 import os
 import time
 from datetime import UTC, datetime
@@ -35,14 +36,19 @@ PODCAST_FEEDS: dict[str, str] = {
     "ADHDExperts": "https://feeds.libsyn.com/44408/rss",
     "LexFridman": "https://lexfridman.com/feed/podcast/",
 }
+OUTPUT_DIR = os.path.join("data", "podcasts")
+LATEST_FILE = "podcasts_latest.json"
 
 
-def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5) -> list[dict[str, Any]]:
+def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5, missing: list[str] | None = None) -> list[dict[str, Any]]:
     """Fetches latest podcast episodes from defined RSS feeds.
 
     Args:
         max_retries: Maximum number of retry attempts on connection failure.
         retry_delay: Delay in seconds between retry attempts.
+        missing: A list the caller owns. The name of each feed that gave no episode in this run, because its request failed
+            on every attempt or because it answered with nothing every time, is appended to it, for ``keep_missing_feeds``
+            (T-413). Nothing is appended when it is None.
 
     Returns:
         List of podcast episode dictionaries.
@@ -50,6 +56,7 @@ def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5) -> list[dic
     episodes: list[dict[str, Any]] = []
     for source, rss_url in PODCAST_FEEDS.items():
         logger.info(f"Processing podcast feed {source}: {rss_url}")
+        read = len(episodes)
         for attempt in range(max_retries):
             try:
                 # Fetch feed via requests with timeout and headers to avoid 403s
@@ -87,6 +94,8 @@ def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5) -> list[dic
                     time.sleep(retry_delay)
                 else:
                     logger.error(f"Error fetching podcast feed {source} after {max_retries} attempts: {type(e).__name__}")
+        if len(episodes) == read and missing is not None:
+            missing.append(source)  # the feed gave no episode in this run, as the lines above say (T-413)
     # Deduplicate based on episode_id and title
     unique: dict[str, dict[str, Any]] = {}
     seen_titles = set()
@@ -130,25 +139,82 @@ def process_podcast_episodes(
     return processed
 
 
+def keep_missing_feeds(episodes: list[dict[str, Any]], missing: list[str]) -> list[dict[str, Any]]:
+    """The episodes of the run with those of the feeds that gave none, kept from the previous file (T-413).
+
+    A feed that gave no episode took its episodes out of the file until it answered again, and the run ended well. Each
+    feed of ``missing`` now gives the episodes it has in the previous ``podcasts_latest.json``, as they are there, dates
+    and all, in its place: the file goes by feed, in the order of ``PODCAST_FEEDS``, as every run. One warning per feed
+    names it and says how many were kept: never the address of the feed. The previous file is not read while ``missing``
+    is empty.
+
+    Args:
+        episodes: The episodes that were read, processed.
+        missing: The names of the feeds that gave no episode in this run.
+
+    Returns:
+        ``episodes`` with the kept ones, by feed.
+    """
+    if not missing:
+        return episodes
+    previous = _previous_episodes()
+    by_feed: dict[str, list[dict[str, Any]]] = {}
+    for episode in episodes:
+        by_feed.setdefault(str(episode.get("source")), []).append(episode)
+    for source in missing:
+        by_feed[source] = [episode for episode in previous if episode.get("source") == source]
+        count = len(by_feed[source])
+        logger.warning(f"Kept {count} {'episode' if count == 1 else 'episodes'} of {source} from the previous file: the feed gave no episode in this run")
+    order = [source for source in PODCAST_FEEDS if source in by_feed] + [source for source in by_feed if source not in PODCAST_FEEDS]
+    return [episode for source in order for episode in by_feed[source]]
+
+
+def _previous_episodes() -> list[dict[str, Any]]:
+    """The episodes of the previous ``podcasts_latest.json``.
+
+    An empty list when there is no file, and one when it cannot be read, which is said: a run that could read a feed
+    does not fail for it, and rewrites the file with what it read.
+    """
+    path = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            previous = json.load(handle)
+    except FileNotFoundError:
+        return []  # the first run: nothing to keep
+    except (OSError, ValueError) as exc:
+        # The type of the error alone (T-397).
+        logger.warning(f"Could not read the previous file to keep the episodes of a feed that gives none: {type(exc).__name__}")
+        return []
+    if not isinstance(previous, list):
+        logger.warning("Could not read the previous file to keep the episodes of a feed that gives none: the file holds no list of episodes")
+        return []
+    return [episode for episode in previous if isinstance(episode, dict)]
+
+
 def main():
-    """Main entry point for the podcasts ETL process."""
+    """Main entry point for the podcasts ETL process.
+
+    A feed that gave no episode keeps its episodes of the previous file in the file of the run (T-413).
+    """
     logger.info("Starting Podcasts ETL process")
     try:
         project_root = get_project_root()
-        output_dir = os.path.join(project_root, "data/podcasts")
-        ensure_directories(["data/podcasts"])
+        output_dir = os.path.join(project_root, OUTPUT_DIR)
+        ensure_directories([OUTPUT_DIR])
 
-        episodes = get_podcast_episodes()
+        missing: list[str] = []  # the feeds that gave no episode: their episodes of the previous file are kept (T-413)
+        episodes = get_podcast_episodes(missing=missing)
         if not episodes:
             logger.warning("No podcast episodes retrieved, ETL process will exit")
             raise RuntimeError("Podcasts ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
 
         processed = process_podcast_episodes(episodes)
+        processed = keep_missing_feeds(processed, missing)  # what was read alone decides whether the run fails: a kept episode never saves it
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         json_file = os.path.join(output_dir, f"podcasts_{timestamp}.json")
         write_json_whole(json_file, processed)
-        latest_json = os.path.join(output_dir, "podcasts_latest.json")
+        latest_json = os.path.join(output_dir, LATEST_FILE)
         write_json_whole(latest_json, processed)
 
         # Also save CSV versions

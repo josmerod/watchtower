@@ -3,12 +3,17 @@
 The module reads its feeds into one file. A feed that fails is logged and skipped as before; a run fails only when no
 feed gave an episode. Until the change such a run logged a warning and exited 0, and the cycle said SUCCESS.
 
+Since T-413 the file of a run where a feed gave no episode keeps the episodes that feed had in the previous file, with
+their dates as they are, and a warning says so: until then they were gone from the file until the feed answered again.
+
 No test touches the network: ``requests.get`` is faked. No test reads or writes a real ``data/``: the project root is
 ``tmp_path``.
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import socket
@@ -227,3 +232,229 @@ def test_the_lines_of_a_feed_that_cannot_be_read_name_the_feed_and_the_type_of_t
     lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert lines == [f"Attempt {attempt}/3 failed for {FIRST}: ConnectionError" for attempt in (1, 2, 3)] + [f"Error fetching podcast feed {FIRST} after 3 attempts: ConnectionError"]
     assert MARK not in "\n".join(record.getMessage() for record in caplog.records)
+
+
+# ---- T-413: the episodes of a feed that gave none stay in the file ----
+
+FEED_NAMES = list(etl.PODCAST_FEEDS)  # the order of the file: by feed, as the module reads them
+OTHERS = FEED_NAMES[1:]  # every feed but the first
+READ_TITLES = [f"Episode of {source}" for source in OTHERS]  # what a run reads when the first feed gives none
+KEPT = "Kept {} episode{} of {} from the previous file: the feed gave no episode in this run"
+
+
+def _episode_of_the_file(source: str, number: int, published: str = PUBLISHED) -> dict[str, Any]:
+    """An episode as the file holds it: the shape ``process_podcast_episodes`` gives it."""
+    link = f"https://example.invalid/{source}/{number}"  # a made-up address: nothing is asked for it
+    return {
+        "title": f"Episode {number} of {source}",
+        "url": link,
+        "source": source,
+        "published_at": published,
+        "metadata": {"api_source": "rss", "processed_at": "2026-12-05T18:06:00+00:00", "episode_id": link, "feed_source": f"https://example.invalid/{source}/feed"},
+    }
+
+
+# What the run before left: three episodes of the first feed (the last one without a date) and one of the second.
+SECOND = FEED_NAMES[1]
+THE_RUN_BEFORE = [_episode_of_the_file(FIRST, 1), _episode_of_the_file(FIRST, 2, "Wed, 03 Dec 2026 09:00:00 GMT"), _episode_of_the_file(SECOND, 1), _episode_of_the_file(FIRST, 3, "")]
+KEPT_TITLES = [f"Episode {number} of {FIRST}" for number in (1, 2, 3)]
+
+
+def _write_previous(root: Path, episodes: list[dict[str, Any]] | bytes) -> bytes:
+    """The ``latest`` file of the run before. Returns its bytes: a run that fails must leave them as they are."""
+    path = root.joinpath(*FOLDERS, "podcasts_latest.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(episodes if isinstance(episodes, bytes) else json.dumps(episodes, indent=2, ensure_ascii=False).encode("utf-8"))
+    return path.read_bytes()
+
+
+def _file(root: Path) -> list[dict[str, Any]]:
+    """The episodes of the ``latest`` file."""
+    return json.loads(root.joinpath(*FOLDERS, "podcasts_latest.json").read_text(encoding="utf-8"))
+
+
+def _titles(episodes: list[dict[str, Any]]) -> list[str]:
+    return [episode["title"] for episode in episodes]
+
+
+def _lines(caplog: pytest.LogCaptureFixture, level: str, start: str = "") -> list[str]:
+    """The lines of the module's logger at ``level`` that begin with ``start``."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == level and record.getMessage().startswith(start)]
+
+
+def _kept_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return _lines(caplog, "WARNING", "Kept ")
+
+
+def _no_address(caplog: pytest.LogCaptureFixture) -> None:
+    """No warning and no error names an address."""
+    assert not any("http" in record.getMessage() for record in caplog.records if record.levelname in ("WARNING", "ERROR"))
+
+
+def test_a_feed_that_cannot_be_read_keeps_its_episodes_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """T-413: a feed whose request fails on every attempt left its episodes out of the file until it answered again, and the run ended well.
+    They are kept now, as the previous file holds them; the episodes of the feeds that answered are what they answered, each once.
+
+    The file goes by feed, as every run. The dated copy and the latest file are the same bytes, and the CSV copies hold the kept
+    episodes too. One warning names the feed and the count; no warning and no error names an address.
+    """
+    previous = _write_previous(root, THE_RUN_BEFORE)
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    latest = root.joinpath(*FOLDERS, "podcasts_latest.json")
+    saved = _file(root)
+    assert _titles(saved) == KEPT_TITLES + READ_TITLES
+    assert saved[:3] == [episode for episode in THE_RUN_BEFORE if episode["source"] == FIRST]  # as they were, dates and all
+    assert latest.read_bytes() != previous
+    (dated,) = list(latest.parent.glob("podcasts_2*.json"))
+    assert dated.read_bytes() == latest.read_bytes()
+    for name in ("podcasts_latest.csv", dated.with_suffix(".csv").name):
+        rows = list(csv.DictReader(io.StringIO(root.joinpath(*FOLDERS, name).read_text(encoding="utf-8"))))
+        assert _titles(rows) == KEPT_TITLES + READ_TITLES, name
+    assert _kept_lines(caplog) == [KEPT.format(3, "s", FIRST)]
+    assert _lines(caplog, "ERROR") == [f"Error fetching podcast feed {FIRST} after 3 attempts: ConnectionError"]  # the line that says the feed failed, as it was
+    _no_address(caplog)
+
+
+def test_a_feed_that_answers_with_nothing_keeps_its_episodes_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The module asks again for a feed that answers with nothing, and gives up with an error, as for a feed whose request fails: it gave
+    no episode either. Its episodes of the previous file are kept the same way."""
+    _write_previous(root, THE_RUN_BEFORE)
+    asked = _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: _rss()}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert asked.count(etl.PODCAST_FEEDS[FIRST]) == 3 and sleeps == [5, 5]  # asked three times, as before
+    assert _titles(_file(root)) == KEPT_TITLES + READ_TITLES
+    assert _kept_lines(caplog) == [KEPT.format(3, "s", FIRST)]
+
+
+def test_the_kept_episodes_take_the_place_of_their_feed_in_the_order_of_the_feeds(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
+    """The file goes by feed, in the order of ``PODCAST_FEEDS``, as every run: the kept episodes are where the feed that gave none would be."""
+    middle = FEED_NAMES[2]
+    _write_previous(root, [_episode_of_the_file(middle, 1), _episode_of_the_file(middle, 2)])
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[middle]: requests.ConnectionError}))
+
+    etl.main()
+
+    assert _titles(_file(root)) == [f"Episode of {source}" for source in FEED_NAMES[:2]] + [f"Episode 1 of {middle}", f"Episode 2 of {middle}"] + [f"Episode of {source}" for source in FEED_NAMES[3:]]
+
+
+@pytest.mark.parametrize("broken", ["raises", "no entries"], ids=["no feed can be read", "no feed gives an episode"])
+def test_a_run_that_reads_nothing_fails_and_the_previous_files_stay_however_much_they_could_give(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture, broken: str) -> None:
+    """A run that reads nothing is a failed one, as before (T-362 / T-363). The previous file holds episodes here, enough to write a file
+    from: they are not written as a run of their own. The run ends with an error, the previous files stay as they were, there is no dated
+    copy, and no line says that episodes were kept."""
+    previous_json = _write_previous(root, THE_RUN_BEFORE)
+    previous_csv = b'title,url,source\r\n"an episode of yesterday",x,y\r\n'
+    root.joinpath(*FOLDERS, "podcasts_latest.csv").write_bytes(previous_csv)
+    _answer(monkeypatch, dict.fromkeys(etl.PODCAST_FEEDS.values(), requests.ConnectionError if broken == "raises" else _rss()))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match="Podcasts ETL read nothing"):
+        etl.main()
+
+    folder = root.joinpath(*FOLDERS)
+    assert (folder / "podcasts_latest.json").read_bytes() == previous_json and (folder / "podcasts_latest.csv").read_bytes() == previous_csv
+    assert sorted(path.name for path in folder.iterdir()) == ["podcasts_latest.csv", "podcasts_latest.json"]
+    assert _kept_lines(caplog) == []
+
+
+def test_a_first_run_with_a_feed_that_cannot_be_read_writes_what_it_read_and_says_it(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says how much was kept: nothing."""
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert _titles(_file(root)) == READ_TITLES
+    assert _kept_lines(caplog) == [KEPT.format(0, "s", FIRST)]
+
+
+def test_a_run_where_every_feed_answers_writes_what_it_read_without_a_line_of_warning(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The previous file holds episodes of two feeds: the file of this run is what the feeds answered, each episode once."""
+    _write_previous(root, THE_RUN_BEFORE)
+    _answer(monkeypatch, _healthy({}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert _titles(_file(root)) == [f"Episode of {source}" for source in FEED_NAMES]
+    assert _lines(caplog, "WARNING") == []
+
+
+def test_the_episodes_kept_by_a_run_are_in_the_next_one_once_and_are_gone_when_the_feed_answers_again(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """Run after run while a feed is down, and the run when it answers again. Its episodes are in every file once, with the dates they had:
+    nothing is carried from a file into the next one twice, and what the feed answers replaces what was kept for it."""
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _answer(monkeypatch, _healthy({}))
+    etl.main()
+    its = [episode for episode in _file(root) if episode["source"] == FIRST]
+
+    for _ in range(2):  # the first feed is down in two runs one after the other
+        _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
+        etl.main()
+        saved = _file(root)
+        assert _titles(saved) == [f"Episode of {FIRST}"] + READ_TITLES
+        assert [episode for episode in saved if episode["source"] == FIRST] == its
+
+    assert _kept_lines(caplog) == [KEPT.format(1, "", FIRST)] * 2  # one line per run
+    _answer(monkeypatch, _healthy({}))
+    etl.main()
+    assert _titles(_file(root)) == [f"Episode of {source}" for source in FEED_NAMES]  # what the feed answers replaces what was kept for it
+    assert len(_kept_lines(caplog)) == 2  # the run where every feed answers says nothing of kept episodes
+
+
+@pytest.mark.parametrize(
+    ("previous", "why"),
+    [
+        (b'[{"title": "half of an episode"', "JSONDecodeError"),  # the file of a write that failed before T-391, or of a restore cut short
+        (b'{"episodes": []}', "the file holds no list of episodes"),  # JSON, and not the shape of the file
+    ],
+    ids=["not JSON", "not a list"],
+)
+def test_a_previous_file_that_cannot_be_read_keeps_nothing_and_says_it(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture, previous: bytes, why: str) -> None:
+    """The previous file is read to keep episodes from it: one that cannot be read gives none. The run goes on with what it read, as a first
+    run would, and a warning says so by its cause; the type of the error alone, as everywhere since T-410."""
+    _write_previous(root, previous)
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert _titles(_file(root)) == READ_TITLES
+    assert _kept_lines(caplog) == [KEPT.format(0, "s", FIRST)]
+    assert _lines(caplog, "WARNING", "Could not read the previous file") == [f"Could not read the previous file to keep the episodes of a feed that gives none: {why}"]
+
+
+def test_what_is_not_an_episode_in_the_previous_file_is_left_alone(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """Only the episodes of the previous file that are episodes count: anything else in it gives nothing, and keeps the run from failing.
+    One episode kept, and the warning says one."""
+    _write_previous(root, [_episode_of_the_file(FIRST, 1), "a line of text", None, 3])
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert _titles(_file(root)) == [f"Episode 1 of {FIRST}"] + READ_TITLES
+    assert _kept_lines(caplog) == [KEPT.format(1, "", FIRST)]
+
+
+def test_a_feed_whose_episodes_the_file_holds_under_another_feed_gave_episodes_and_nothing_is_kept_for_it(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The file holds an episode once however many feeds give it (the rule of the module, as before). A feed whose every episode
+    is one the file already holds under another feed gave them: it is not a feed that gave none, and its episodes of the
+    previous file are not kept."""
+    _write_previous(root, [_episode_of_the_file(SECOND, 9)])
+    link = "https://example.invalid/shared/1"  # a made-up address: nothing is asked for it
+    shared = f"<item><title>One episode, two feeds</title><link>{link}</link><guid>{link}</guid><pubDate>{PUBLISHED}</pubDate></item>"
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[SECOND]: _rss(shared), etl.PODCAST_FEEDS[FIRST]: _rss(_episode(FIRST), shared)}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert _titles(_file(root)) == [f"Episode of {FIRST}", "One episode, two feeds"] + [f"Episode of {source}" for source in FEED_NAMES[2:]]
+    assert _kept_lines(caplog) == []
