@@ -12,10 +12,11 @@ This guard reads the syntax tree of every module of the package, the subpackage 
 entry whose module no longer names its constant fails: the table cannot rot. What a module sends is run by the tests of the
 module, where they double the request.
 
-The three sources of Valencia that named a constant were outside the census of T-406, which walked the top folder alone, and
-asked as Chrome 120 (T-418). On 2026-12-06 each was asked for twice, six seconds apart, under both agents: Eventbrite gave
-the same 15 events, Meetup the same 8 and Visit València the same 6 of the month of December: the three send the project's
-own since then. ``fetch_page()`` keeps the agent it had: it is the default for the sources that give none.
+The sources of Valencia were outside the census of T-406, which walked the top folder alone: three named a constant and
+asked as Chrome 120, and the other fourteen gave ``fetch_page`` no agent, so they asked as its default. On 2026-12-06 each
+of the seventeen was asked for twice, six seconds apart, under both agents, and each gave the same records (T-418):
+Eventbrite 15 events, Meetup 8 and Visit València 6 of the month of December. The three send the project's own since
+then, and ``fetch_page()`` takes it as its default for the rest.
 
 Not this guard's: the sixty modules outside ``news`` that still name the browser's constant, one by one with their source.
 """
@@ -56,8 +57,8 @@ ASKING_AS = {
     "valencia_events/sources/eventbrite.py": "WATCHTOWER_USER_AGENT",  # the same 15 events under both agents (2026-12-06)
     "valencia_events/sources/meetup.py": "WATCHTOWER_USER_AGENT",  # the same 8 events under both agents (2026-12-06)
     "valencia_events/sources/visitvalencia.py": "WATCHTOWER_USER_AGENT",  # the same 6 events of the month under both agents (2026-12-06)
+    "valencia_events/http.py": "WATCHTOWER_USER_AGENT",  # the default of fetch_page(): the fourteen sources that give no agent ask under it
     # Keep the agent they had.
-    "valencia_events/http.py": "SCRAPER_BRANDED_USER_AGENT",  # the default of fetch_page(): every source of the package that gives no agent asks under it, not compared yet
     "news_get_venturebeat.py": "SCRAPER_DEFAULT_USER_AGENT",  # 429 on each of its six feeds to the project's own agent, 200 to the browser's (2026-12-06, twice)
     "reddit_unified_etl.py": "SCRAPER_DEFAULT_USER_AGENT",  # its feeds come from a configuration: not compared, and Reddit answers nothing since T-260
     "news_get_uneed.py": "SCRAPER_DEFAULT_USER_AGENT",  # the name of a browser in the context of a browser of its own, which the site's challenge asks for

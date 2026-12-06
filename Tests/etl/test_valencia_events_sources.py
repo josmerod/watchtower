@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from src.constants.etl import SCRAPER_BRANDED_USER_AGENT, WATCHTOWER_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news.valencia_events import dates, http
 from src.etl.news.valencia_events import sources as sources_module
 from src.etl.news.valencia_events.records import CITY_VALENCIA
@@ -491,7 +491,7 @@ def test_the_three_new_agendas_make_one_request_each_with_the_identifiable_user_
     monkeypatch.setattr(http.requests, "get", _get)
     assert [len(source.fetch(fetch_day=FETCH_DAY) if source is toneladas else source.fetch()) for source in (palau_musica, loco_club, toneladas)] == [5, 5, 7]
     assert [url for url, _ in seen] == [palau_musica.LISTING_URL, loco_club.HOME_URL, toneladas.LISTING_URL]
-    assert all(agent == SCRAPER_BRANDED_USER_AGENT for _, agent in seen)
+    assert all(agent == WATCHTOWER_USER_AGENT for _, agent in seen)
     assert (palau_musica.SOURCE, loco_club.SOURCE, toneladas.SOURCE) == ("palauvalencia.com", "lococlub.es", "16toneladas.com")
 
 
@@ -705,7 +705,7 @@ def test_the_upv_feed_is_read_once_with_the_identifiable_user_agent(monkeypatch)
 
     monkeypatch.setattr(http.requests, "get", _get)
     assert len(upv.fetch()) == 2
-    assert seen == [(upv.FEED_URL, SCRAPER_BRANDED_USER_AGENT)]
+    assert seen == [(upv.FEED_URL, WATCHTOWER_USER_AGENT)]
 
 
 # --- the lines of a card or a month that cannot be read name the type of the error, never its message (T-397) ------
