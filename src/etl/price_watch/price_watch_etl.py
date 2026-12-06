@@ -58,6 +58,7 @@ from src.etl.price_watch import common, history, state
 from src.etl.price_watch.adapters import ADAPTERS
 from src.etl.price_watch.adapters.base import Adapter, Offer
 from src.etl.price_watch.common import SourceError, logger
+from src.exceptions.base import error_text
 from src.models.price_watch import PriceRow, WatchProduct
 
 Fetcher = Callable[..., str]
@@ -280,7 +281,8 @@ def run_cycle(products: list[WatchProduct], *, now: datetime, fetcher: Fetcher, 
                 except SourceError as exc:
                     page = None
                     result.refused.append(key)
-                    logger.warning(f"{product.name} on {adapter.label} ({key}) was not read: {exc}; the previous data stays")
+                    # What happened, by its class and its status: the errors of fetch are built with the address, which can carry a key (T-410)
+                    logger.warning(f"{product.name} on {adapter.label} ({key}) was not read: {error_text(exc)}; the previous data stays")
                     if exc.status in REFUSAL_STATUSES:
                         refusing.add(platform)
             if page is None:  # a reading not made: the previous row stays and the platform is asked again tomorrow, not next cycle
