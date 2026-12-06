@@ -440,9 +440,24 @@ class TestExtractFeedAndListing:
         web.pages[FEED_URL] = "<feed></feed>"
         web.pages[RSS_URL] = "<rss><channel></channel></rss>"
 
-        with pytest.raises(ETLError, match="no feed entry"):
+        with pytest.raises(ETLError) as failed:
             etl.extract()
+        assert str(failed.value) == "opensourceprojects.dev gave no feed entry: its Atom feed: no entry; its RSS feed: no entry"  # each feed by its name, never by its address (T-410)
         assert web.requests == [FEED_URL, RSS_URL]
+
+    def test_two_refused_feeds_are_reported_by_their_names_and_the_status_alone(self, etl, monkeypatch):
+        """Each feed answers with an error whose message repeats an address and its key: the error of the run names each feed and what ``error_text`` says of its answer (T-410)."""
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = s.http_error("https://example.invalid/feed.xml?key=NOT-A-REAL-KEY", status=503)  # made up, and so is its key
+        web.pages[RSS_URL] = s.http_error("https://example.invalid/rss?key=NOT-A-REAL-KEY", status=429)  # made up, and so is its key
+
+        with pytest.raises(ETLError) as failed:
+            etl.extract()
+
+        assert str(failed.value) == "opensourceprojects.dev gave no feed entry: its Atom feed: HTTPError 503; its RSS feed: HTTPError 429"
+        assert web.requests == [FEED_URL, RSS_URL]
+        assert "example.invalid" not in str(failed.value) and "NOT-A-REAL-KEY" not in str(failed.value) and "Server Error" not in str(failed.value)
 
     def test_feed_posts_that_name_no_repository_are_an_error_not_an_empty_day(self, etl, monkeypatch):
         """A feed whose repository link the parser loses would end every cycle at zero, as between April and November 2026."""
@@ -464,9 +479,25 @@ class TestExtractFeedAndListing:
         web.install(etl, monkeypatch)
         web.down = {FEED_URL, RSS_URL}
 
-        with pytest.raises(ETLError, match="did not answer"):
+        with pytest.raises(ETLError) as failed:
             etl.extract()
+        assert str(failed.value) == "opensourceprojects.dev gave no feed entry from its Atom feed: ConnectionError"  # the feed by its name and the error by its class: never the message that repeats the address (T-410)
+        assert isinstance(failed.value.__cause__, requests.ConnectionError)  # the chain stays, and the run fails as before
         assert web.requests == [FEED_URL]  # the RSS feed lives on the same host: not asked (T-401)
+
+    def test_a_feed_that_does_not_answer_with_an_address_and_a_key_in_its_message_is_reported_by_its_name_alone(self, etl, monkeypatch):
+        """The error of the transport repeats the address that was asked for, a key in it included: the error of the run says which feed did not answer and the class of the error, and nothing else (T-410)."""
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = s.http_error("https://example.invalid/feed.xml?key=NOT-A-REAL-KEY", kind=requests.ConnectionError)  # made up, and so is its key
+        web.pages[RSS_URL] = s.http_error("https://example.invalid/rss?key=NOT-A-REAL-KEY", kind=requests.ConnectionError)  # made up, and so is its key
+
+        with pytest.raises(ETLError) as failed:
+            etl.extract()
+
+        assert str(failed.value) == "opensourceprojects.dev gave no feed entry from its Atom feed: ConnectionError"
+        assert web.requests == [FEED_URL]  # the RSS feed lives on the same host: not asked (T-401)
+        assert "example.invalid" not in str(failed.value) and "NOT-A-REAL-KEY" not in str(failed.value)
 
     def test_rss_is_still_asked_when_the_atom_feed_is_refused(self, etl, monkeypatch):
         """A feed that answers with an error is another matter from a site that does not answer: the fallback keeps its turn (T-401)."""
@@ -510,6 +541,22 @@ class TestExtractFeedAndListing:
         web.down = {BASE_URL}
 
         assert len(etl.extract()) == 2
+
+    def test_a_listing_page_whose_error_repeats_an_address_and_a_key_is_logged_by_its_number_and_the_status_alone(self, etl, monkeypatch, caplog):
+        """The page answers with an error whose message repeats an address and its key: the line names the page and what ``error_text`` says, and the walk ends as before (T-410)."""
+        stored(etl, stored_record("old", "one", "2026-11-01 02:00:00", github_checked_at=checked_now()))
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = fixture("opensource_feed.xml")
+        web.pages[BASE_URL] = s.http_error("https://example.invalid/?page=1?key=NOT-A-REAL-KEY", status=503)  # made up, and so is its key
+
+        with caplog.at_level(logging.ERROR, logger=etl.logger.name):
+            records = etl.extract()
+
+        assert len(records) == 2  # the feed's posts still come through
+        assert [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("Listing page")] == ["Listing page 1 could not be read, the walk stops here: HTTPError 503"]
+        assert web.asked_listing() == [BASE_URL]  # the walk stops at the page that could not be read
+        assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
 
 
 # --- extract: completion -------------------------------------------------------------------
@@ -562,6 +609,22 @@ class TestExtractCompletion:
         assert raw["id"] == old["id"]
         assert raw["created_at"] == old["created_at"]
         assert raw["published_at"] == datetime(2026, 11, 27, 1, 47, 25, 430000, tzinfo=timezone.utc)  # the post page's date replaces the older one
+
+    def test_a_post_page_whose_error_repeats_an_address_and_a_key_is_logged_by_its_page_and_the_status_alone(self, etl, monkeypatch, caplog):
+        """The post page answers with an error whose message repeats an address and its key: the line names the page and what ``error_text`` says, and the record waits for the next run as before (T-410)."""
+        r = repo("antfu", "node-modules-inspector", "2026-11-27T02:47:25.430000")
+        stored(etl, stored_record(r["owner"], r["name"], "2026-11-27 02:00:00", post_url=post_url(r), detail_fetched=False, github_checked_at=checked_now()))
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = fixture("opensource_feed.xml")
+        web.pages[post_url(r)] = s.http_error("https://example.invalid/post/x?key=NOT-A-REAL-KEY", status=503)  # made up, and so is its key
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            records = etl.extract()
+
+        assert not [item for item in records if item["url"] == r["url"] and item.get("detail_fetched")]  # the record is not marked read: it waits for the next run
+        assert [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("Post page")] == [f"Post page {post_url(r)} could not be read, the rest waits for the next run: HTTPError 503"]
+        assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
 
     def test_github_is_asked_newest_first_within_the_budget(self, etl, monkeypatch):
         etl.github_lookups_per_run = 2
@@ -640,6 +703,20 @@ class TestExtractCompletion:
 
         assert sorted(r["url"] for r in records) == sorted([TRILIUM, MYGO])
         assert all("stars_count" not in r for r in records)
+
+    def test_a_github_request_that_fails_is_logged_by_the_repository_and_the_class_of_its_error(self, etl, monkeypatch, caplog):
+        """The request to GitHub fails with a message that repeats an address and its key: the line names the repository and what ``error_text`` says, and the step goes on as before (T-410)."""
+
+        def failing(url, **kwargs):
+            raise s.http_error("https://example.invalid/o/r?key=NOT-A-REAL-KEY", status=503)  # made up, and so is its key
+
+        monkeypatch.setattr(etl.http_session, "get", failing)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            assert etl._github_request("https://github.com/o/r") is None  # the caller reads it as a step that ends, not as a failed run
+
+        assert s.loud(caplog, etl.logger.name) == [("WARNING", "GitHub could not be asked about o/r: HTTPError 503", False)]
+        assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
 
     def test_a_repository_gone_from_github_is_not_asked_about_again(self, etl, monkeypatch):
         stored(etl, stored_record("o", "gone", "2026-11-26 02:00:00"))

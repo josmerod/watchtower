@@ -40,6 +40,7 @@ from bs4 import BeautifulSoup, Tag
 from pydantic import ValidationError
 
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.opensource_model import OpenSourceProjectItem
 from src.utils.text import plain_excerpt
@@ -371,7 +372,7 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
         try:
             return self.http_session.get(f"{GITHUB_API}/{owner_repo}", headers=headers, timeout=15)
         except requests.RequestException as error:
-            self.logger.warning(f"GitHub could not be asked about {owner_repo}: {error}")
+            self.logger.warning(f"GitHub could not be asked about {owner_repo}: {error_text(error)}")  # the repository and the class of the error: the message of a failed request repeats the address (T-410)
             return None
 
     # -- stored records ----------------------------------------------------------------
@@ -448,21 +449,25 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
         work[record["_key"]] = record
 
     def _read_feed(self) -> list[dict[str, Any]]:
-        """The latest posts from the Atom feed, or from the RSS one; a site that offers neither is an error, not an empty day."""
+        """The latest posts from the Atom feed, or from the RSS one; a site that offers neither is an error, not an empty day.
+
+        Each feed is named by its name, never by its address, and a failed request by what ``error_text`` says: the
+        message of a failed request repeats the address, a key in it included (T-410).
+        """
         failures: list[str] = []
-        for url in (FEED_URL, RSS_URL):
+        for url, kind in ((FEED_URL, "Atom"), (RSS_URL, "RSS")):
             try:
                 items = parse_feed(self._get(url))
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
                 # The site does not answer, and its other feed lives on the same host: asking it is the same three
                 # attempts again (T-401).
-                raise ETLError(f"opensourceprojects.dev gave no feed entry: {url}: {error}", etl_name=self.name, phase="extract") from error
+                raise ETLError(f"opensourceprojects.dev gave no feed entry from its {kind} feed: {error_text(error)}", etl_name=self.name, phase="extract") from error
             except requests.RequestException as error:
-                failures.append(f"{url}: {error}")
+                failures.append(f"its {kind} feed: {error_text(error)}")
                 continue
             if items:
                 return items
-            failures.append(f"{url}: no entry")
+            failures.append(f"its {kind} feed: no entry")
         raise ETLError(f"opensourceprojects.dev gave no feed entry: {'; '.join(failures)}", etl_name=self.name, phase="extract")
 
     def _boundaries(self, stored: dict[str, dict[str, Any]], feed_items: list[dict[str, Any]]) -> tuple[datetime | None, datetime | None]:
@@ -502,7 +507,7 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
             try:
                 items = parse_listing(self._get(url), self.base_url)
             except requests.RequestException as error:
-                self.logger.error(f"Listing page {page} could not be read, the walk stops here: {error}")
+                self.logger.error(f"Listing page {page} could not be read, the walk stops here: {error_text(error)}")
                 break
             if not items:
                 if page == 1:
@@ -537,7 +542,7 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
             try:
                 page = parse_post_page(self._get(record["post_url"]))
             except requests.RequestException as error:
-                self.logger.warning(f"Post page {record['post_url']} could not be read, the rest waits for the next run: {error}")
+                self.logger.warning(f"Post page {record['post_url']} could not be read, the rest waits for the next run: {error_text(error)}")
                 break
             record["detail_fetched"] = True
             for field in ("description", "views_count", "published_at"):
