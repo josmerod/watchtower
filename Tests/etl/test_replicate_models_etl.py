@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 import requests
 
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.ai_platforms import replicate_models_etl as replicate
 
 OUTPUT = Path("data") / "ai_platforms"
@@ -47,12 +48,12 @@ def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return tmp_path
 
 
-def answer(monkeypatch: pytest.MonkeyPatch, status: int, body: str) -> list[str]:
-    """Replace requests.get: every call is answered with the status and the body, and its address recorded."""
-    calls: list[str] = []
+def answer(monkeypatch: pytest.MonkeyPatch, status: int, body: str) -> list[tuple[str, dict]]:
+    """Replace requests.get: every call is answered with the status and the body, and its address and headers recorded."""
+    calls: list[tuple[str, dict]] = []
 
     def get(url, headers=None, timeout=None) -> Answer:
-        calls.append(url)
+        calls.append((url, headers))
         return Answer(status, body)
 
     monkeypatch.setattr(replicate.requests, "get", get)
@@ -145,7 +146,7 @@ def test_the_models_are_saved_dated_and_latest_never_with_the_key(root: Path, mo
 
     replicate.main()
 
-    assert calls == [replicate.BASE_URL]
+    assert calls == [(replicate.BASE_URL, {"Authorization": f"Token {KEY}", "User-Agent": WATCHTOWER_USER_AGENT})]  # the agent of the project, as every reader
     files = written(root)
     assert len(files) == 2
     assert re.fullmatch(r"replicate_trending_\d{8}_\d{6}\.json", files[0].name)

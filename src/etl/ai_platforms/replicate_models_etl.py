@@ -14,6 +14,7 @@ from typing import Any
 
 import requests
 
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
@@ -33,7 +34,7 @@ def fetch_replicate_trending() -> list[dict[str, Any]]:
     if not token:
         logger.info(f"{ENV_KEY} not set; skipping Replicate ETL.")
         return []
-    headers = {"Authorization": f"Token {token}", "User-Agent": "Watchtower/1.0"}
+    headers = {"Authorization": f"Token {token}", "User-Agent": WATCHTOWER_USER_AGENT}
     try:
         resp = requests.get(BASE_URL, headers=headers, timeout=30)
     except requests.RequestException as e:
