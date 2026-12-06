@@ -11,10 +11,11 @@ the run fails as before.
 A run where every site fails used to end as an empty one: ``extract`` caught the error of each site, said its line and
 returned an empty list, and the base class counted an empty run (it fails at the third in a row) instead of failing for
 its cause. Now ``extract`` raises when no site answered, as the aggregators of several feeds do: through the base class
-the run fails, its summary says ``failed`` with the class of the error, and the previous file is kept byte for byte. A
-site that answers with no question has answered: a run where every site answers with nothing stays an empty run, and a
-site that fails beside one that answers costs its line and its detail, as before. An ``HTTPError`` raised without a
-response used to crash on ``e.response.status_code``; it is raised as it is.
+the run fails, its summary says ``failed`` with the class of the error, and the previous file is kept byte for byte. The
+stage also says its request gave up, as ``fetch_url`` says it (T-401), so the base class starts it once and not four
+times. A site that answers with no question has answered: a run where every site answers with nothing stays an empty run,
+and a site that fails beside one that answers costs its line and its detail, as before. An ``HTTPError`` raised without
+a response used to crash on ``e.response.status_code``; it is raised as it is.
 
 Every address here is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``). No request
 leaves this file: the session of the ETL is replaced, and the folders of the ETL go to the isolated root that
@@ -218,6 +219,19 @@ def _files_a_reader_opens(etl: StackExchangeETL) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in etl.output_dir.glob("stackexchange*.json")}
 
 
+def _counting_the_stage(etl: StackExchangeETL, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Wrap ``extract`` so that each time the base class starts the stage leaves a mark. The list is the passes of the stage."""
+    started: list[int] = []
+    extract = etl.extract
+
+    def counting() -> list[dict[str, Any]]:
+        started.append(1)
+        return extract()
+
+    monkeypatch.setattr(etl, "extract", counting)
+    return started
+
+
 def test_when_no_site_answers_the_stage_raises_after_saying_the_line_of_each_site(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """Every request raised: nothing was read. Each site keeps its line and its detail, and the stage raises instead of returning an empty list."""
     session = _Session(stackoverflow=_refusing("stackoverflow"), serverfault=_refusing("serverfault"))
@@ -250,18 +264,44 @@ def test_through_run_a_run_where_no_site_answers_fails_says_so_in_its_summary_an
             etl.run()
 
     assert str(failed.value) == f"ETL process 'stackexchange' failed: RuntimeError: {_nothing_read(len(SITES))}"
-    assert refusing.asked == SITES * 4  # the base class starts the stage again three times before it gives up
+    assert refusing.asked == SITES  # each site was asked once: the stage said its request gave up, and the base class started it no more
     summary, summary_text = _summary(etl)
     assert (summary["status"], summary["success"], summary["records_loaded"]) == ("failed", False, 0)
     said = [(entry["type"], entry["message"]) for entry in summary["errors_detail"]]
     assert said[-1] == ("RuntimeError", f"RuntimeError: {_nothing_read(len(SITES))}")  # the class of the error, and its message: a local one keeps it
-    assert said[:-1] == [("HTTPError", f"Site failed: {site}") for _ in range(4) for site in SITES]  # one detail per site and per attempt, each with the class of its cause
+    assert said[:-1] == [("HTTPError", f"Site failed: {site}") for site in SITES]  # one detail per site, with the class of its cause
     assert "in extract" in summary["errors_detail"][-1]["stack_trace"]  # and the frames of where it was raised
     assert _files_a_reader_opens(etl) == written  # byte for byte, and no dated copy more
     assert etl.circuit_breaker.state.failure_count == 1  # a failed run counts for the breaker; an empty run left it as it was
     metrics_texts = [path.read_text(encoding="utf-8") for path in (etl.data_dir.parent / "metrics").rglob("*.json")]
     assert len(metrics_texts) >= 3  # the aggregate, and the per-ETL metrics: the timestamped one and the latest one
     _says_nothing_of_it(caplog.text, str(failed.value), summary_text, *metrics_texts, *(str(record.__dict__) for record in caplog.records))
+
+
+def test_through_run_a_total_outage_asks_its_sites_once_and_the_stage_is_not_started_again(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The stage says its request gave up (T-401), and the base class, which starts a failed stage again three times, starts it once.
+
+    Every site was asked and none answered: a new pass would ask all of them again and fail the same way. Without that word from the stage, a run asked each
+    site four times, and left four lines and four details per site in the log and in the summary.
+    """
+    refusing = _Session(stackoverflow=_refusing("stackoverflow"), serverfault=_refusing("serverfault"))
+    etl = _etl(refusing, monkeypatch)
+    started = _counting_the_stage(etl, monkeypatch)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ETLError) as failed:
+            etl.run()
+
+    assert started == [1]  # the stage was started once
+    assert refusing.asked == SITES  # each site was asked one time
+    assert _site_lines(caplog) == [f"Failed to fetch site '{site}': HTTPError 503" for site in SITES]  # one line per site
+    # The line of the base class when it does not start the stage again, and no other that speaks of a new attempt
+    said = [record.getMessage() for record in caplog.records if record.getMessage().startswith("extract failed")]
+    assert said == [f"extract failed, its request gave up: RuntimeError: {_nothing_read(len(SITES))}"]
+    summary, summary_text = _summary(etl)
+    assert summary["status"] == "failed"
+    assert [(entry["type"], entry["message"]) for entry in summary["errors_detail"]] == [("HTTPError", f"Site failed: {site}") for site in SITES] + [("RuntimeError", f"RuntimeError: {_nothing_read(len(SITES))}")]
+    _says_nothing_of_it(caplog.text, str(failed.value), summary_text, *(str(record.__dict__) for record in caplog.records))
 
 
 def test_a_site_that_fails_beside_one_that_answers_costs_its_line_and_its_detail_and_the_run_goes_on(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
