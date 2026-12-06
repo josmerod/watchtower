@@ -99,6 +99,7 @@ CONTAINER_ENV_KEYS = (
     "REPLICATE_API_TOKEN",
     "API_ITAD_KEY",
     "FANATICAL_API_KEY",
+    "GGDEALS_API_KEY",
     "IPT_USER_ID",
     "IPT_PASSKEY",
     "ABTORRENTS_RSS_URL",
@@ -371,7 +372,9 @@ def connect(settings: DeploySettings) -> Any:
         connect_kwargs["key_filename"] = os.path.expanduser("~/.ssh/id_ed25519")
     ssh.connect(settings.server_ip, **connect_kwargs)
     # The remote build runs for minutes; keep the channel alive through NAT timeouts.
-    ssh.get_transport().set_keepalive(30)
+    transport = ssh.get_transport()
+    if transport is not None:
+        transport.set_keepalive(30)
     return ssh
 
 

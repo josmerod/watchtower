@@ -18,7 +18,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -596,6 +596,39 @@ def test_remote_streams_output_and_returns_the_exit_code(capsys: pytest.CaptureF
     assert channel.stderr_merged
 
 
+def _connect_against(monkeypatch: pytest.MonkeyPatch, transport: object) -> SimpleNamespace:
+    """``deploy.connect`` with paramiko replaced by a stand-in whose client hands over ``transport``; the client it opened, ``opened`` holding what it was asked."""
+    client = SimpleNamespace(opened=None, set_missing_host_key_policy=lambda policy: None, get_transport=lambda: transport)
+
+    def connect(host: str, **kwargs) -> None:
+        client.opened = {"host": host, **kwargs}
+
+    client.connect = connect
+    paramiko = ModuleType("paramiko")
+    paramiko.SSHClient = lambda: client
+    paramiko.AutoAddPolicy = object
+    monkeypatch.setitem(sys.modules, "paramiko", paramiko)
+    assert deploy.connect(SETTINGS) is client
+    return client
+
+
+def test_connect_keeps_the_session_alive_once_it_is_open(monkeypatch: pytest.MonkeyPatch):
+    """The remote build runs for minutes: a keepalive every 30 s carries the session through the NAT timeouts."""
+    keepalives: list[int] = []
+
+    client = _connect_against(monkeypatch, SimpleNamespace(set_keepalive=keepalives.append))
+
+    assert keepalives == [30]
+    assert client.opened == {"host": "unraid.invalid", "username": "root", "timeout": 30, "key_filename": os.path.expanduser("~/.ssh/id_ed25519")}  # no password: the default key
+
+
+def test_connect_hands_the_session_over_when_it_has_no_transport(monkeypatch: pytest.MonkeyPatch):
+    """``SSHClient.get_transport()`` is typed as optional: a session that has none is returned all the same, and nothing is asked of it."""
+    client = _connect_against(monkeypatch, None)
+
+    assert client.opened["host"] == "unraid.invalid"
+
+
 def test_remote_layer_matches_the_real_paramiko_interface():
     """The fakes above are hand-written; with paramiko installed this pins them to the library.
 
@@ -616,6 +649,7 @@ def test_remote_layer_matches_the_real_paramiko_interface():
     for pattern, real in (
         (r"\bchannel\.(\w+)\(", paramiko.Channel),
         (r"\bget_transport\(\)\.(\w+)\(", paramiko.Transport),
+        (r"\btransport\.(\w+)\(", paramiko.Transport),
         (r"\bssh\.(\w+)\(", paramiko.SSHClient),
         (r"\bsftp\.(\w+)\(", paramiko.SFTPClient),
     ):
@@ -997,6 +1031,15 @@ def test_the_two_opt_in_keys_of_the_game_trackers_are_forwarded():
     assert game_keys <= read  # the cycle really reads both names
     assert game_keys <= set(deploy.CONTAINER_ENV_KEYS)  # so both travel to the container
     assert game_keys <= _env_example_names()  # and .env.example tells the user which names to fill in
+
+
+def test_the_ggdeals_key_is_forwarded():
+    """T-405: the bundles of GG.deals are read only with a key the user opts into; without it the ETL skips forever."""
+    read = _env_names_read_by_the_cycle()
+
+    assert "GGDEALS_API_KEY" in read  # the cycle really reads the name
+    assert "GGDEALS_API_KEY" in deploy.CONTAINER_ENV_KEYS  # so it travels to the container
+    assert "GGDEALS_API_KEY" in _env_example_names()  # and .env.example tells the user which name to fill in
 
 
 def test_the_abtorrents_feed_address_is_forwarded():

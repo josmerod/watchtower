@@ -117,6 +117,7 @@ ETL_SCRIPTS = [
     "src/etl/games/games_get_eshop_jp.py",
     "src/etl/games/games_get_key_shops.py",
     "src/etl/games/games_get_fanatical.py",  # feeds the Key Shops tracker; skips itself without FANATICAL_API_KEY (T-225)
+    "src/etl/games/games_get_ggdeals_bundles.py",  # feeds the Packs subtab; skips itself without GGDEALS_API_KEY (T-405)
     "src/etl/games/games_get_gift_cards.py",
     # Entertainment
     "src/etl/cinema/cinema_sessions_etl.py",  # Cine Tívoli, Babel, Filmoteca, FilmAffinity — feeds dashboard Cine tab (T-151)

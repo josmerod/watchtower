@@ -115,6 +115,11 @@ def _eshop_note(frame: pd.DataFrame) -> str:
 _KEY_SHOP_SOURCES = {"daily_deal": "Instant Gaming (la selección del día)", "trending_deal": "Fanatical (las ofertas en tendencia)", "best_price": "las tiendas que compara IsThereAnyDeal"}
 _ITAD_URL = "https://isthereanydeal.com"
 
+# GG.deals asks for the credit, with a link to its site, wherever its bundles are shown (T-405): one line under the
+# table of the Packs, and only while one of its bundles is on it. The file of its ETL names the store in every record.
+_GGDEALS_STORE = "GG.deals"
+_GGDEALS_URL = "https://gg.deals/"
+
 # A file that needs a key and that nothing renews any more (T-394). Fanatical and IsThereAnyDeal write their file
 # only with a key the user opts into. The day the key is gone the file stays where it is (nothing deletes data) and
 # nothing rewrites it: its items were last seen by the last run that had the key. The table shows the deals of now,
@@ -401,6 +406,7 @@ def load_bundles_data():
             "EUR",  # IsThereAnyDeal serves the ES/EUR feed
         ),
         (get_data_path("games", "humblebundles.json"), "Humble Bundle", "USD"),
+        (get_data_path("games", "ggdeals_bundles.json"), "GG.deals", "EUR"),  # there only with GGDEALS_API_KEY (T-405); the file states both in every record
     ]
 
     all_bundles_dfs = []
@@ -420,6 +426,7 @@ def load_bundles_data():
 
             # Standardize columns - adjust based on actual keys
             # bundles.json: title, link, published, price, games. humblebundles.json: title, link, end_date, price, games.
+            # ggdeals_bundles.json: all of those and store, currency, items_count (T-405).
             df.rename(
                 columns={
                     "url": "link",
@@ -438,7 +445,7 @@ def load_bundles_data():
             if "store" not in df.columns:
                 df["store"] = store_name_default
             else:  # Fill NaN stores with default if column exists but value is missing
-                df["store"].fillna(store_name_default, inplace=True)
+                df["store"] = df["store"].fillna(store_name_default)
 
             if "currency" not in df.columns:
                 df["currency"] = currency_default
@@ -686,6 +693,13 @@ def _bundle_price(row) -> str:
     return words if words and words.lower() not in {"none", "nan", "n/a"} else "N/A"
 
 
+def _ggdeals_credit(shown: pd.DataFrame) -> html.P | None:
+    """«Datos de packs de GG.deals», the name a link that opens the site in a tab of its own; None while none of its bundles is on the table."""
+    if "store" not in shown.columns or not shown["store"].eq(_GGDEALS_STORE).any():
+        return None
+    return html.P(["Datos de packs de ", html.A(_GGDEALS_STORE, href=_GGDEALS_URL, target="_blank", rel="noopener")], className="text-muted small mt-2 mb-0")
+
+
 def _quiet_source_note(frame, date_col: str, subject: str, now=None):
     """A line for above a table when the source's newest item is two days old or more.
 
@@ -727,8 +741,10 @@ def render_bundles_sub_tab(df, now=None):
         )
     ]
     table_body_rows = []
-    # Both sources together are under a hundred; fifty hid the IsThereAnyDeal bundles behind Humble's dated rows
-    for row in df.head(100).to_dict("records"):
+    shown = df.head(100)
+    # The two keyless sources together are under a hundred; fifty hid the IsThereAnyDeal bundles behind Humble's dated
+    # rows. The bundles of GG.deals (T-405) share the same hundred.
+    for row in shown.to_dict("records"):
         table_body_rows.append(
             html.Tr(
                 [
@@ -757,10 +773,16 @@ def render_bundles_sub_tab(df, now=None):
         color="dark",
         className="table-responsive mt-3",
     )
-    # IsThereAnyDeal dates its bundles by publication (Humble's rows have no such date): the note is about that source
-    euro_rows = df[df["currency"] == "EUR"] if "currency" in df.columns else df
+    # IsThereAnyDeal dates its bundles by publication (Humble's rows have no such date): the note is about that feed.
+    # GG.deals dates its bundles and prices them in euros as well, so its rows are left out: a bundle of today there
+    # would pass a feed that went quiet for a live one.
+    own = df.loc[df["store"].ne(_GGDEALS_STORE)] if "store" in df.columns else df
+    euro_rows = own[own["currency"] == "EUR"] if "currency" in own.columns else own
     note = _quiet_source_note(euro_rows, "published_date", "El pack más reciente", now)
-    return [note, table] if note is not None else table
+    credit = _ggdeals_credit(shown)
+    parts = [part for part in (note, table, credit) if part is not None]
+    # A list when a note goes above the table or a credit comes below it; the table alone otherwise, as it always was
+    return parts if len(parts) > 1 else parts[0]
 
 
 def render_deals_sub_tab(df, now=None):
@@ -1316,7 +1338,7 @@ def build_test_app() -> dash.Dash:
     files = {
         "deals": "deals.json",
         "giveaways": "giveaways.json",
-        "bundles": "bundles.json and humblebundles.json",
+        "bundles": "bundles.json, humblebundles.json and ggdeals_bundles.json",
         "trending": "itchio_trending.json",
     }
     for key, df in ALL_GAMES_DATA.items():
