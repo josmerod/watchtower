@@ -644,7 +644,7 @@ def test_a_failed_request_is_logged_by_its_type_and_status_never_by_its_message(
         hf_etl.main()
 
     said = s.loud(caplog, "HFDailyPapersETL")
-    assert [(line.level, line.message) for line in said] == [("ERROR", "Could not fetch HF daily papers: HTTPError (HTTP 503)")] * 4 + [("ERROR", "HF daily papers ETL failed: HTTPError")]
+    assert [(line.level, line.message) for line in said] == [("ERROR", "Could not fetch HF daily papers: HTTPError 503")] * 4 + [("ERROR", "HF daily papers ETL failed: HTTPError 503")]
     assert not any(line.traceback for line in said)
 
 

@@ -244,7 +244,8 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
                         github_info.update(earlier)
                         kept_count += 1
                     else:
-                        self.logger.warning(f"Failed to fetch GitHub info for {urls[0]}")
+                        # The paper is named, never the address of its repository: an address may carry a credential (T-410)
+                        self.logger.warning(f"Failed to fetch GitHub info for paper {paper.get('id')}")
                 github_url_idx += 1
 
             # Create transformed paper with classification and GitHub data
