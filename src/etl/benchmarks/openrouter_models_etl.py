@@ -39,6 +39,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -77,7 +78,7 @@ def fetch_models_catalog() -> list[dict[str, Any]] | None:
     try:
         body = _fetch_raw()
     except Exception as e:  # broad by design: fetch seam is patchable; contract is "never raise" (see test_failure_returns_none)
-        logger.error(f"OpenRouter catalog fetch failed: {type(e).__name__}: {e}")
+        logger.error(f"OpenRouter catalog fetch failed: {error_text(e)}")
         return None
     data = body.get("data") if isinstance(body, dict) else None
     if not isinstance(data, list) or not data:
