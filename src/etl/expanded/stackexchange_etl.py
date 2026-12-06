@@ -17,6 +17,7 @@ import requests
 
 from src.config.settings import get_settings
 from src.etl.base import BaseETL
+from src.exceptions.base import error_frames, error_text
 from src.models.stackexchange import (
     StackExchangeMetricsModel,
     StackExchangeQuestionModel,
@@ -113,7 +114,9 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
                 _time.sleep(2)  # Rate limit: avoid 429 from Stack Exchange API
                 self.logger.info(f"Fetched {len(questions)} questions from {site}")
             except Exception as e:
-                self.logger.error(f"Failed to fetch site '{site}': {e}")
+                # The class of the error with its HTTP status, never its message: the key travels in the query string of the address
+                # a failed request repeats (T-410).
+                self.logger.error(f"Failed to fetch site '{site}': {error_text(e)}")
                 self.metrics.add_error_detail(
                     error_message=f"Site failed: {site}",
                     error_type=type(e).__name__,
@@ -349,7 +352,9 @@ def main():
         logger.info(f"Duration: {metrics.duration_seconds:.2f}s")
 
     except Exception as e:
-        logger.error(f"ETL failed: {e}", exc_info=True)
+        # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+        # chain, and the one of a failed request repeats the address and its key (T-410).
+        logger.error(f"ETL failed: {error_text(e)}\n{error_frames(e)}")
         raise
 
 
