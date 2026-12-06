@@ -18,6 +18,7 @@ from src.etl.opensource import opensource_projects_etl as m
 from src.etl.opensource.opensource_projects_etl import BASE_URL, FEED_URL, GITHUB_API, RSS_URL, OpenSourceProjectsETL
 from src.exceptions.etl import ETLError
 from src.models.opensource_model import OpenSourceProjectItem
+from src.utils.datetime_utils import read_stamp
 from src.watchers.data_freshness_watcher import newest_item_epoch
 from Tests.etl import etl_log_types_support as s
 
@@ -855,7 +856,8 @@ class TestTransformAndLoad:
         assert [r["url"] for r in records if isinstance(r, dict) and "url" in r] == ["https://github.com/new/one", "https://GitHub.com/old/one/", "https://github.com/old/two"]
         assert records[0]["description"] == "Read from the feed."
         assert records[1]["description"] == "Completed later."
-        assert records[2]["created_at"] == "2026-01-10 08:00:00"  # the other stored record, untouched
+        assert records[2]["created_at"] == "2026-01-10T08:00:00+00:00"  # the other stored record: untouched but for its stamp, written again with its zone (T-409)
+        assert read_stamp(records[2]["created_at"]) == datetime(2026, 1, 10, 8, 0)  # the same instant the file held
         assert len(records) == 5
         assert all(junk in records[3:] for junk in ({"not": "a record"}, ["a", "list"]))  # what is not a record stays at the end
         assert sorted(path.name for path in etl.output_dir.iterdir()) == ["latest.json"]  # one file: no copy per run
@@ -945,7 +947,7 @@ class TestTransformAndLoad:
 
         records = {record["url"]: record for record in latest(etl)}
         assert (records["https://github.com/old/lib"]["title"], records["https://github.com/old/lib"]["description"]) == ("Lib & tool", "Fast ’n light")
-        assert records["https://github.com/old/lib"]["id"] == legacy["id"] and records["https://github.com/old/lib"]["created_at"] == legacy["created_at"]
+        assert records["https://github.com/old/lib"]["id"] == legacy["id"] and read_stamp(records["https://github.com/old/lib"]["created_at"]) == read_stamp(legacy["created_at"])  # the same instant: the file names its zone now (T-409)
         assert records["https://github.com/old/plain"]["title"] == "Plain & simple"
         assert "kept an HTML entity: 1 (decoded)" in caplog.text
 
