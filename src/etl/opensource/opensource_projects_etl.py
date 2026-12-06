@@ -309,6 +309,14 @@ def _github_due(record: dict[str, Any], now: datetime) -> bool:
     return now - checked >= _GITHUB_RECHECK_AFTER
 
 
+def _blocked_repository(status_code: int, payload: Any) -> bool:
+    """Whether GitHub took the repository down: a 451 whose body names the block, final for this repository as a 404 is.
+
+    Any other 451 may be about this client and not about the repository: the step then ends as it does before a refusal.
+    """
+    return status_code == 451 and isinstance(payload, dict) and payload.get("message") == "Repository access blocked"
+
+
 def _sort_key(item: OpenSourceProjectItem) -> datetime:
     """The date a record sorts by, in UTC. One written without a zone is on the site's clock (every record before T-204)."""
     if not item.published_at:
@@ -573,6 +581,11 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
                 payload = response.json()
             except ValueError:
                 payload = None
+            if _blocked_repository(response.status_code, payload):
+                record["github_checked_at"] = now  # as a 404: nothing to ask again this week
+                self._touch(work, record)
+                self.logger.warning(f"GitHub answered 451 for {record['url']}: the repository is blocked there; asked again in a week")
+                continue
             if response.status_code != 200 or not isinstance(payload, dict):
                 self.logger.warning(f"GitHub answered {response.status_code} for {record['url']}; the rest waits for the next run")
                 break
