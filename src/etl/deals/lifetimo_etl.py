@@ -1,5 +1,4 @@
 import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -10,7 +9,7 @@ from bs4 import BeautifulSoup
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.ecommerce import LifetimeDeal
-from src.utils.file_system import ensure_directories
+from src.utils.file_system import ensure_directories, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("LifetimoETL")
@@ -117,8 +116,7 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
         output_path = Path(self.data_dir).parent.parent / "data" / "deals" / "lifetimo_deals.json"
         ensure_directories([str(output_path.parent)])
 
-        with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        write_json_whole(output_path, data)
 
         self.logger.info(f"Loaded {len(data)} deals to {output_path}")
 

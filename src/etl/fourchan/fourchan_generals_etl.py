@@ -10,7 +10,6 @@ Output files (one dated and one `latest.json`) are written to
 
 from __future__ import annotations
 
-import json
 import re
 import warnings
 from pathlib import Path
@@ -20,6 +19,7 @@ import requests
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
 
 from src.etl.base import SimpleETL
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 # Filter out BeautifulSoup warnings for URL-like content
@@ -145,10 +145,7 @@ class FourChanGeneralsETL(SimpleETL):
 
         # Overwrite/update `latest.json` for quick access by Streamlit
         latest_path: Path = self.output_dir / "latest.json"
-        latest_path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2, default=str),
-            encoding="utf-8",
-        )
+        write_json_whole(latest_path, data, default=str)
         self.logger.info(f"Latest snapshot saved to {latest_path}")
 
 

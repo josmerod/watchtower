@@ -178,6 +178,27 @@ def _linkedin(root: Path, monkeypatch) -> whole.Saver:
     )
 
 
+# --- deals ---
+
+
+def _lifetimo(root: Path, monkeypatch) -> whole.Saver:
+    """``LifetimoETL.load``: the deals file alone, under ``data/deals/``, two levels above the folder of the ETL."""
+    etl = whole.etl_without_a_run("src.etl.deals.lifetimo_etl", "LifetimoETL", root / "data" / "lifetimo_etl" / "output")
+    return whole.saver(etl.load, root / "data" / "deals")
+
+
+# --- fourchan ---
+
+
+def _fourchan(root: Path, monkeypatch) -> whole.Saver:
+    """``FourChanGeneralsETL.load``: the dated copy the base class writes, and ``latest.json`` under ``output/``. The folder is
+    the base class that makes it, when the ETL is built."""
+    etl = whole.etl_without_a_run("src.etl.fourchan.fourchan_generals_etl", "FourChanGeneralsETL", root / "data" / "4chan_generals" / "output")
+    etl.name = "4chan_generals"
+    etl.output_dir.mkdir(parents=True)
+    return whole.saver(etl.load, root / "data" / "4chan_generals", default="str")
+
+
 BUILDERS = {
     "ai_platforms/ollama_library_etl.py": _ollama_library,
     "ai_platforms/replicate_models_etl.py": _replicate_models,
@@ -193,6 +214,8 @@ BUILDERS = {
     "courses/ms_applied_skills_etl.py": _ms_applied,
     "courses/udemy_spreadsheet_etl.py": _udemy,
     "courses/linkedin_learning_etl.py::load": _linkedin,
+    "deals/lifetimo_etl.py": _lifetimo,
+    "fourchan/fourchan_generals_etl.py": _fourchan,
 }
 
 # The save steps that write a value ``json`` does not know through ``str``, as their dump in place did: they refuse nothing.
@@ -201,6 +224,7 @@ THROUGH_STR = {
     "courses/gcp_skills_boost_etl.py",
     "courses/udemy_spreadsheet_etl.py",
     "courses/linkedin_learning_etl.py::load",
+    "fourchan/fourchan_generals_etl.py",
 }
 
 
