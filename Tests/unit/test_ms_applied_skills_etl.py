@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from src.config.settings import get_settings
+from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has used its retries
 from src.etl.courses import ms_applied_skills_etl as ms
 from src.etl.courses.ms_applied_skills_etl import MsAppliedSkillsETL
+from Tests.etl import etl_log_types_support as s
 
 
 @pytest.fixture(autouse=True)
@@ -186,3 +190,79 @@ def test_load_writes_the_retirement_fields_of_every_record(tmp_path: Path) -> No
     assert [(row["retired"], row["retirement_date"]) for row in written] == [(True, "2026-08-31"), (True, None), (False, None), (True, None)]
     assert all("<" not in row["description"] for row in written)
     assert etl.output_file == tmp_path / "data" / "courses" / "ms_applied_skills.json"
+
+
+# --- What is said of a request that failed (T-410, points 3 and 5) ------------------------------------------------
+#
+# The two handlers of a failed request say of the error its class and, for an error status, the status: never its message,
+# which repeats the address that was asked for, a key in it included. A local error keeps its class and its message. Whether
+# the run fails does not change.
+
+KEYED_CATALOG = "https://example.invalid/catalog?key=NOT-A-REAL-KEY"  # a made-up address and key: no service is asked
+
+
+def _get_raising(error: Exception):
+    """``requests.get`` raising ``error``."""
+
+    def get(url, timeout):
+        raise error
+
+    return get
+
+
+def _get_answering(response):
+    """``requests.get`` answering with ``response``."""
+
+    def get(url, timeout):
+        return response
+
+    return get
+
+
+class _BodyThatIsNotJSON:
+    """A 200 whose body is not JSON: ``json()`` raises the error ``requests`` raises for it."""
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict[str, Any]:
+        raise requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
+
+
+@pytest.mark.parametrize(
+    ("get", "line", "said"),
+    [
+        (lambda: _get_raising(s.http_error(KEYED_CATALOG, status=503)), "HTTP error fetching Microsoft Learn catalog", "HTTPError 503"),
+        (lambda: _get_raising(s.http_error(KEYED_CATALOG, kind=requests.ConnectionError)), "Unexpected error fetching Microsoft Learn catalog", "ConnectionError"),
+        (lambda: _get_answering(_BodyThatIsNotJSON()), "Unexpected error fetching Microsoft Learn catalog", "JSONDecodeError"),  # an error of requests itself: its class alone
+    ],
+    ids=["an error status", "no answer", "a body that is not JSON"],
+)
+def test_a_failed_request_is_logged_by_its_class_and_its_status_never_by_its_address_and_is_raised_as_before(monkeypatch, caplog, get, line, said):
+    """The catalog is asked for at a made-up address that carries a key; the two handlers say what error_text says and raise."""
+    monkeypatch.setattr(ms.requests, "get", get())
+    etl = MsAppliedSkillsETL()
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(requests.RequestException):
+        etl.extract()
+
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", f"{line}: {said}", False)]
+    assert etl.metrics.error_count == 1
+
+
+def test_through_a_run_the_record_says_the_class_and_the_status_and_the_previous_file_stays(monkeypatch):
+    """A failed request ends the run as before; the summary of the run says of the error what error_text says."""
+    monkeypatch.setattr(ms.requests, "get", _get_raising(s.http_error(KEYED_CATALOG, status=503)))
+    etl = MsAppliedSkillsETL()
+    etl.max_retries = 0  # one attempt of the stage, so nobody waits before a retry
+    etl.output_file.parent.mkdir(parents=True)
+    etl.output_file.write_text('[{"title": "Kept"}]', encoding="utf-8")
+
+    with pytest.raises(ETLError, match="ms_applied_skills_etl"):
+        etl.run()
+
+    summary = json.loads((Path(etl.output_dir) / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert (summary["success"], summary["status"]) == (False, "failed")
+    assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("HTTPError", "HTTPError 503")]
+    assert "example.invalid" not in json.dumps(summary) and "NOT-A-REAL-KEY" not in json.dumps(summary)
+    assert etl.output_file.read_text(encoding="utf-8") == '[{"title": "Kept"}]'

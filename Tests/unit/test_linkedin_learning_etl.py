@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from src.config.settings import get_settings
 from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
 from src.models.course import LinkedInLearningCourseModel
+from Tests.etl import etl_log_types_support as s
 
 MADRID_IN_WINTER = timezone(timedelta(hours=1))
 
@@ -274,3 +276,111 @@ def test_two_courses_stamped_with_one_instant_keep_the_order_of_the_file(tmp_pat
     etl.load([LinkedInLearningCourseModel(title="The newest", url="https://example.com/new", scraped_at=datetime(2026, 12, 7, 6, 0))])
 
     assert [course["title"] for course in _file(etl)] == ["The newest", "Without the fraction", "With it"]
+
+
+# --- What is said of a page that could not be opened (T-410) ------------------------------------------------------
+#
+# A browser error names the address it could not open, a key in it included. The two handlers of the scraper say of such an
+# error its class alone, and of a local error its class and its message. The walk stops as before, and ``extract`` returns
+# what it read. No test launches a browser: ``async_playwright()`` answers a fake.
+
+KEYED_PROVIDER = "https://example.invalid/provider?key=NOT-A-REAL-KEY"  # a made-up address and key
+
+
+def _browser_error(url: str) -> RuntimeError:
+    """What the browser raises for a page it cannot open: its message names the address."""
+    return RuntimeError(f'Page.goto: net::ERR_NAME_NOT_RESOLVED at {url}\nCall log:\n  - navigating to "{url}"')
+
+
+class _FakePage:
+    """A page whose ``goto`` raises a browser error for the openings at the positions in ``fails`` (counted from 1); any other opens an empty page."""
+
+    def __init__(self, fails: frozenset[int] = frozenset(), content_error: Exception | None = None) -> None:
+        self.fails = fails
+        self.content_error = content_error
+        self.opened: list[str] = []
+
+    async def goto(self, url: str, timeout: int | None = None) -> None:
+        self.opened.append(url)
+        if len(self.opened) in self.fails:
+            raise _browser_error(url)
+
+    async def wait_for_timeout(self, milliseconds: int) -> None:
+        return None
+
+    async def content(self) -> str:
+        if self.content_error is not None:
+            raise self.content_error
+        return "<html><body></body></html>"
+
+
+class _FakePlaywright:
+    """``async_playwright()`` as the scraper uses it: the browser, its context and its page are one object."""
+
+    def __init__(self, page: _FakePage) -> None:
+        self._page = page
+
+    async def __aenter__(self) -> _FakePlaywright:
+        return self
+
+    async def __aexit__(self, *exc_info) -> bool:
+        return False
+
+    @property
+    def chromium(self) -> _FakePlaywright:
+        return self
+
+    async def launch(self, **kwargs) -> _FakePlaywright:
+        return self
+
+    async def new_context(self, **kwargs) -> _FakePlaywright:
+        return self
+
+    async def add_init_script(self, script: str) -> None:
+        return None
+
+    async def new_page(self) -> _FakePage:
+        return self._page
+
+    async def close(self) -> None:
+        return None
+
+
+def _scraper_with(monkeypatch, page: _FakePage) -> LinkedInLearningETL:
+    """An ETL of three pages whose browser is ``page``, and whose listing is at a made-up address that carries a key."""
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _FakePlaywright(page))
+    etl = LinkedInLearningETL(max_pages=3)
+    etl.base_url = KEYED_PROVIDER
+    return etl
+
+
+@pytest.mark.parametrize(
+    ("fails", "opened", "line"),
+    [
+        (frozenset({1}), 1, "Error in async extraction: RuntimeError"),  # the first visit, made to establish cookies: nothing is read
+        (frozenset({2}), 2, "Error on page 1: RuntimeError"),  # the first page of the listing: the walk stops there
+    ],
+    ids=["the first visit", "a page of the listing"],
+)
+def test_a_page_that_cannot_be_opened_is_logged_by_the_class_of_its_error_never_by_its_address(monkeypatch, caplog, fails, opened, line):
+    page = _FakePage(fails=fails)
+    etl = _scraper_with(monkeypatch, page)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        courses = etl.extract()
+
+    assert courses == []
+    assert len(page.opened) == opened
+    if opened == 2:
+        assert page.opened[1] == f"{KEYED_PROVIDER}?sort=created-down&page=1"
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", line, False)]
+
+
+def test_a_local_error_on_a_page_is_logged_by_its_class_and_its_message(monkeypatch, caplog):
+    """An error of this machine, not of a request: said with its class and its message, as a local error always is."""
+    etl = _scraper_with(monkeypatch, _FakePage(content_error=OSError("disk full")))
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        assert etl.extract() == []
+
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", "Error on page 1: OSError: disk full", False)]

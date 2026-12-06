@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.course import AwsSkillBuilderModel
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
@@ -147,10 +148,11 @@ class AwsSkillBuilderETL(BaseETL[dict[str, Any], dict[str, Any]]):
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 raise ClassCentralRateLimited(f"Class Central rate-limited page {page} of the {lang} listing (HTTP 429).") from e
-            logger.error(f"Failed to fetch Class Central page {page} of the {lang} listing: {e}")
+            # The class and the status, never the message: a request error names the address that was asked for (T-410)
+            logger.error(f"Failed to fetch Class Central page {page} of the {lang} listing: {error_text(e)}")
             raise
         except urllib.error.URLError as e:
-            logger.error(f"Failed to fetch Class Central page {page} of the {lang} listing: {e}")
+            logger.error(f"Failed to fetch Class Central page {page} of the {lang} listing: {error_text(e)}")
             raise
         return body.decode("utf-8", "replace")
 
