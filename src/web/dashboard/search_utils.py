@@ -5,6 +5,7 @@ Reusable search functionality for all dashboard components
 import re
 from typing import Any
 
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -56,7 +57,7 @@ def highlight_matches(text: str, query: str) -> str:
 
         return highlighted
     except Exception as e:
-        logger.warning(f"Error highlighting matches: {e}")
+        logger.warning(f"Error highlighting matches: {error_text(e)}")
         return str(text)
 
 

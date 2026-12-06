@@ -72,10 +72,15 @@ def what_must_be_named(kind: str, as_type: type[Exception] | None = None) -> str
 
 
 class Broken:
-    """A collaborator of a tab (a repository, a service, a manager) whose every method raises the failure."""
+    """A collaborator of a tab (a repository, a service, a manager, a library) whose every method raises the failure.
 
-    def __init__(self, error: BaseException) -> None:
+    ``keeps`` names the attributes that stay what they are: a library (``pandas``) whose one function raises while
+    the rest must still work, or a repository whose file is there (``is_available``) and cannot be read (``get``).
+    """
+
+    def __init__(self, error: BaseException, keeps: dict[str, Any] | None = None) -> None:
         self._error = error
+        self.__dict__.update(keeps or {})
 
     def __getattr__(self, name: str) -> Callable[..., Any]:
         return refuse(self._error)
@@ -225,7 +230,7 @@ def what_was_said(module: ModuleType, invoke: Callable[[], Any], caplog, capsys)
 
 def the_texts(returned: list[str]) -> list[str]:
     """Of the strings of what came back, those that speak of a failure, when there are; else the first ones."""
-    spoken = [text for text in returned if "rror" in text]
+    spoken = [text for text in returned if "rror" in text or "fall" in text]
     return (spoken or returned)[:6]
 
 
@@ -273,33 +278,44 @@ class Case:
     as_type: type[Exception] | None = None
 
 
-def failing(module: ModuleType, names: Iterable[str] = (), broken: Iterable[str] = ()) -> Callable[[Any, BaseException, Path | None], None]:
+def failing(module: ModuleType, names: Iterable[str] = (), broken: Iterable[str] = (), keeps: dict[str, dict[str, Any]] | None = None) -> Callable[[Any, BaseException, Path | None], None]:
     """Make the module fail: each name of ``names`` becomes a callable that raises the failure, and each collaborator of ``broken`` a ``Broken``.
 
-    The handler's ``try`` meets the failure there. ``workdir`` is the directory of the test, for the failures that need one.
+    The handler's ``try`` meets the failure there. ``keeps`` maps the name of a collaborator of ``broken`` to the
+    attributes its stand-in keeps (see ``Broken``). ``workdir`` is the directory of the test, for the failures that
+    need one.
     """
 
     def fail(monkeypatch: Any, error: BaseException, workdir: Path | None) -> None:
         for name in names:
             monkeypatch.setattr(module, name, refuse(error))
         for name in broken:
-            monkeypatch.setattr(module, name, Broken(error))
+            monkeypatch.setattr(module, name, Broken(error, (keeps or {}).get(name)))
 
     return fail
 
 
-def direct(case_id: str, module: ModuleType, function: Callable[[], Any], names: Iterable[str] = (), broken: Iterable[str] = (), fail: Callable[[Any, BaseException, Path | None], None] | None = None, **speaks: Any) -> Case:
+def direct(case_id: str, module: ModuleType, function: Callable[[], Any], names: Iterable[str] = (), broken: Iterable[str] = (), fail: Callable[[Any, BaseException, Path | None], None] | None = None, keeps: dict[str, dict[str, Any]] | None = None, **speaks: Any) -> Case:
     """A function of the module, called as it is, once ``names`` (or ``broken``, or ``fail``) raise the failure."""
-    return Case(case_id, module, fail or failing(module, names, broken), function, **speaks)
+    return Case(case_id, module, fail or failing(module, names, broken, keeps), function, **speaks)
 
 
-def fired(case_id: str, module: ModuleType, register: Callable[[dash.Dash], Any], marker: str, values: dict[str, Any] | None = None, changed: str | None = None, inputs: list[dict[str, Any]] | None = None, through: str | None = None, exact: bool = False, names: Iterable[str] = (), broken: Iterable[str] = (), fail: Callable[[Any, BaseException, Path | None], None] | None = None, **speaks: Any) -> Case:
+def fired(case_id: str, module: ModuleType, register: Callable[[dash.Dash], Any], marker: str, values: dict[str, Any] | None = None, changed: str | None = None, inputs: list[dict[str, Any]] | None = None, through: str | None = None, exact: bool = False, names: Iterable[str] = (), broken: Iterable[str] = (), fail: Callable[[Any, BaseException, Path | None], None] | None = None, keeps: dict[str, dict[str, Any]] | None = None, **speaks: Any) -> Case:
     """A callback of the module, called through the endpoint of a bare app (so ``dash.ctx`` is Dash's own)."""
 
     def call() -> Any:
         return fire(bare_app(register), marker, values, changed, inputs, through, exact)
 
-    return Case(case_id, module, fail or failing(module, names, broken), call, **speaks)
+    return Case(case_id, module, fail or failing(module, names, broken, keeps), call, **speaks)
+
+
+def fired_on(case_id: str, module: ModuleType, app: dash.Dash, marker: str, values: dict[str, Any] | None = None, changed: str | None = None, inputs: list[dict[str, Any]] | None = None, through: str | None = None, exact: bool = False, names: Iterable[str] = (), broken: Iterable[str] = (), fail: Callable[[Any, BaseException, Path | None], None] | None = None, keeps: dict[str, dict[str, Any]] | None = None, **speaks: Any) -> Case:
+    """A callback of the module that ``app`` already holds: the dashboard's own app, built once when it is imported."""
+
+    def call() -> Any:
+        return fire(app, marker, values, changed, inputs, through, exact)
+
+    return Case(case_id, module, fail or failing(module, names, broken, keeps), call, **speaks)
 
 
 def check(case: Case, kind: str, monkeypatch: Any, caplog: Any, capsys: Any, workdir: Path | None = None) -> tuple[Said, Any]:

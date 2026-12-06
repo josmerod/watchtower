@@ -28,6 +28,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output, html
 
+from src.exceptions.base import error_text
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
@@ -56,7 +57,7 @@ def load_changelog(path: Path | None = None) -> dict[str, Any] | None:
     try:
         raw = json.loads(read_text(target))
     except (OSError, json.JSONDecodeError) as exc:
-        logger.warning("Changelog not loadable at %s: %s", target, exc)
+        logger.warning("Changelog not loadable at %s: %s", target, error_text(exc))
         return None
     if not isinstance(raw, dict):
         return None

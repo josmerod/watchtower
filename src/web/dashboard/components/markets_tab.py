@@ -19,6 +19,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output, State, dcc, html
 
+from src.exceptions.base import error_frames, error_text
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components import portfolio, saved_items
@@ -539,8 +540,8 @@ def register_markets_callbacks(app: dash.Dash) -> None:
             verb = "Actualizado" if merged else "Añadido"
             message = f"{verb} {coin.get('symbol') or coin.get('name')}: {_fmt_amount(amount)} @ {_fmt_price(price)}."
             return new_holdings, _portfolio_feedback(message, True), None, None, None
-        except Exception:
-            logger.exception("Error mutating Mi cartera store")
+        except Exception as e:
+            logger.error(f"Error mutating Mi cartera store: {error_text(e)}\n{error_frames(e)}")
             return dash.no_update, _portfolio_feedback("No se pudo actualizar la cartera (revisa el log del dashboard).", False), dash.no_update, dash.no_update, dash.no_update
 
     @app.callback(
@@ -559,6 +560,6 @@ def register_markets_callbacks(app: dash.Dash) -> None:
         try:
             holdings = portfolio.normalize_holdings(store_data)
             return _render_portfolio_content(holdings, _load_coins())
-        except Exception:
-            logger.exception("Error rendering Mi cartera table")
+        except Exception as e:
+            logger.error(f"Error rendering Mi cartera table: {error_text(e)}\n{error_frames(e)}")
             return dbc.Alert("No se pudo renderizar la cartera (revisa el log del dashboard).", color="danger", className="small mb-0")

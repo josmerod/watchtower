@@ -88,6 +88,8 @@ def _palette_shortcuts_json() -> str:
         return "[]"
 
 
+from src.exceptions.base import error_frames, error_text
+
 # Removed notifications tab import as per UI cleanup
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.icons import icon
@@ -665,8 +667,8 @@ def _watch_slow_renders(interval: float) -> None:
     while not _render_watchdog_stop.wait(interval):
         try:
             _write_stacks_of_slow_renders()
-        except Exception:  # the watch must outlive a bad round
-            logger.exception("The slow-render watch failed on one round and goes on.")
+        except Exception as e:  # the watch must outlive a bad round
+            logger.error(f"The slow-render watch failed on one round and goes on: {error_text(e)}\n{error_frames(e)}")
 
 
 def start_slow_render_watchdog(interval: float = 0.5) -> threading.Thread:
@@ -723,7 +725,7 @@ def health():
                     "status": "down",
                     "timestamp": datetime.now(UTC).isoformat(),
                     "version": "1.0.0",
-                    "error": str(e),
+                    "error": error_text(e),
                 }
             ),
             500,
@@ -762,7 +764,7 @@ def metrics():
             jsonify(
                 {
                     "generated_at": datetime.now(UTC).isoformat(),
-                    "error": str(e),
+                    "error": error_text(e),
                     "total_sources": 0,
                     "total_items": 0,
                     "last_etl_run_times": {},
@@ -916,7 +918,7 @@ def update_ops_summary(_n_intervals, is_open):
                 _summary_card(
                     "Estado del sistema",
                     html.Span(_status_text("down"), className="status-pill status-pill--down"),
-                    f"El resumen de salud falló: {exc}",
+                    f"El resumen de salud falló: {error_text(exc)}",
                 )
             ],
             className="g-3",

@@ -124,7 +124,8 @@ def test_a_bad_round_costs_one_line_not_the_watch(caplog, monkeypatch) -> None:
         with caplog.at_level(logging.ERROR, logger=LOGGER):
             while "goes on" not in caplog.text and time.monotonic() < deadline:
                 time.sleep(0.01)
-        assert "The slow-render watch failed on one round and goes on." in caplog.text
+        assert "The slow-render watch failed on one round and goes on: RuntimeError: no frames today" in caplog.text  # the type before the message (T-410)
+        assert "Traceback (most recent call last):" in caplog.text and "in boom" in caplog.text  # the frames of the failure, as text of the line
         assert thread.is_alive()  # and it keeps looking
     finally:
         app_module.stop_slow_render_watchdog()

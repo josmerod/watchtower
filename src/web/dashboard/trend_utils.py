@@ -5,6 +5,7 @@ from pathlib import Path
 import dash_bootstrap_components as dbc
 from dash import html
 
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
 
@@ -21,7 +22,7 @@ def load_latest_trends() -> list[dict]:
         with open(trends_path, encoding="utf-8") as f:
             return json.load(f)
     except Exception as e:
-        logger.error(f"Error loading trends: {e}")
+        logger.error(f"Error loading trends: {error_text(e)}")
         return []
 
 
