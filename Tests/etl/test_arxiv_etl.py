@@ -7,6 +7,7 @@ packages NLTK 3.10 no longer serves. In the image the data is baked in; here not
 
 import json
 import logging
+import re
 from datetime import UTC, datetime
 
 import nltk
@@ -190,3 +191,125 @@ def test_the_stamp_of_the_cluster_statistics_names_its_zone_whatever_the_clock_o
 
     statistics = json.loads((etl.output_dir.parent / "processed" / "cluster_statistics.json").read_text(encoding="utf-8"))
     assert statistics["generated_at"] == "2026-12-06T12:00:00+00:00"
+
+
+# --- The files the dashboard reads are the run's own output: one that cannot be written fails the run ---
+
+PAPERS = [{"id": "2401.00001v1", "title": "A paper", "categories": ["cs.LG"], "authors": ["A. Author"], "cluster_id": 1, "cluster_label": "cs.LG"}]
+DASHBOARD_FILE = "arxiv_papers_latest.json"
+PREVIOUS = [{"id": "the paper of the previous run"}]
+
+
+def _etl_for_load(tmp_path):
+    """An ETL with what ``load`` reads: its two folders and the logger. ``__init__`` builds the watcher and the classifier."""
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    etl = ArxivETL.__new__(ArxivETL)
+    etl.data_dir = tmp_path / "data" / "arxiv"
+    etl.output_dir = etl.data_dir / "output"
+    etl.logger = logging.getLogger("test.arxiv_etl")
+    etl.data_dir.mkdir(parents=True)
+    (etl.data_dir / DASHBOARD_FILE).write_text(json.dumps(PREVIOUS), encoding="utf-8")
+    return etl
+
+
+def _said(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+def _write_refusing(name: str):
+    """``write_json_whole`` as the module has it, which raises on the file called ``name``."""
+    real_write = arxiv_etl.write_json_whole
+
+    def write(path, *args, **kwargs):
+        if path.name == name:
+            raise OSError("disk full")
+        real_write(path, *args, **kwargs)
+
+    return write
+
+
+@pytest.mark.parametrize("name", [DASHBOARD_FILE, "arxiv_machine_learning_latest.json", "arxiv_robotics_latest.json"], ids=["all the papers", "the first category", "the last category"])
+def test_a_file_of_the_dashboard_that_cannot_be_written_fails_the_run(tmp_path, monkeypatch, caplog, name):
+    """Until 2026-12-06 ``load`` logged the error and went on: SUCCESS in the cycle over the previous file, which grew old."""
+    etl = _etl_for_load(tmp_path)
+    monkeypatch.setattr(arxiv_etl, "write_json_whole", _write_refusing(name))
+    with caplog.at_level(logging.INFO, logger="test.arxiv_etl"), pytest.raises(OSError, match="disk full"):
+        etl.load(PAPERS)
+
+    for path in etl.data_dir.glob("*.json"):  # whole files only: what the run wrote before the failure, and the previous ones
+        json.loads(path.read_text(encoding="utf-8"))
+    if name == DASHBOARD_FILE:
+        assert sorted(path.name for path in etl.data_dir.glob("*.json")) == [DASHBOARD_FILE]
+        assert json.loads((etl.data_dir / DASHBOARD_FILE).read_text(encoding="utf-8")) == PREVIOUS
+    assert _said(caplog) == []
+
+
+def _break(monkeypatch, what: str) -> None:
+    """Make one file of the archive impossible to write, as a full disk or a value ``pandas`` refuses would."""
+    if what == "csv":
+
+        def to_csv(*args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(arxiv_etl.pd.DataFrame, "to_csv", to_csv)
+        return
+    if what == "frame":
+
+        def frame(*args, **kwargs):
+            raise ValueError("a frame the papers refuse")
+
+        monkeypatch.setattr(arxiv_etl.pd, "DataFrame", frame)
+        return
+
+    names = {"dated json": None, "latest json": "latest_papers.json", "statistics": "cluster_statistics.json"}
+    real_write = arxiv_etl.write_json_whole
+
+    def write(path, *args, **kwargs):
+        dated = path.parent.name == "json" and path.name != "latest_papers.json"  # the dated copy under output/json/
+        if path.name == names[what] or (names[what] is None and dated):
+            raise OSError("disk full")
+        real_write(path, *args, **kwargs)
+
+    monkeypatch.setattr(arxiv_etl, "write_json_whole", write)
+
+
+@pytest.mark.parametrize(
+    ("what", "said"),
+    [
+        ("dated json", r"The archive papers_\d{8}_\d{6}\.json was not written \(OSError\)"),
+        ("latest json", r"The archive latest_papers\.json was not written \(OSError\)"),
+        ("csv", r"The archive papers_\d{8}_\d{6}\.csv was not written \(OSError\)\nThe archive latest_papers\.csv was not written \(OSError\)"),
+        ("frame", r"The archive papers_\d{8}_\d{6}\.csv was not written \(ValueError\)\nThe archive latest_papers\.csv was not written \(ValueError\)"),
+        ("statistics", r"The archive cluster_statistics\.json was not written \(OSError\)"),
+    ],
+)
+def test_an_archive_file_that_cannot_be_written_is_said_and_the_run_goes_on(tmp_path, monkeypatch, caplog, what, said):
+    """Nothing under ``output/`` and ``processed/`` has a reader, so the dashboard gets its files all the same. Until 2026-12-06 the
+    error was an error line; and a frame ``pandas`` could not build also cost the file of the dashboard, which came after it."""
+    etl = _etl_for_load(tmp_path)
+    _break(monkeypatch, what)
+    with caplog.at_level(logging.INFO, logger="test.arxiv_etl"):
+        etl.load(PAPERS)
+
+    assert json.loads((etl.data_dir / DASHBOARD_FILE).read_text(encoding="utf-8")) == PAPERS
+    assert re.fullmatch(said, "\n".join(_said(caplog))), _said(caplog)
+
+
+def test_a_good_run_writes_the_dashboard_files_and_the_archive(tmp_path, caplog):
+    """Eleven whole files for the dashboard, the dated JSON and its latest twin, both CSVs and the statistics, and nothing is said."""
+    etl = _etl_for_load(tmp_path)
+    with caplog.at_level(logging.INFO, logger="test.arxiv_etl"):
+        etl.load(PAPERS)
+
+    assert len(sorted(etl.data_dir.glob("*.json"))) == 11
+    assert json.loads((etl.data_dir / DASHBOARD_FILE).read_text(encoding="utf-8")) == PAPERS
+    assert json.loads((etl.data_dir / "arxiv_machine_learning_latest.json").read_text(encoding="utf-8")) == PAPERS
+    assert json.loads((etl.data_dir / "arxiv_robotics_latest.json").read_text(encoding="utf-8")) == []
+    dated = list((etl.output_dir / "json").glob("papers_*.json"))
+    assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == PAPERS
+    assert json.loads((etl.output_dir / "json" / "latest_papers.json").read_text(encoding="utf-8")) == PAPERS
+    assert len(list((etl.output_dir / "csv").glob("*.csv"))) == 2
+    assert "A. Author" in (etl.output_dir / "csv" / "latest_papers.csv").read_text(encoding="utf-8")
+    assert (etl.output_dir.parent / "processed" / "cluster_statistics.json").exists()
+    assert _said(caplog) == []

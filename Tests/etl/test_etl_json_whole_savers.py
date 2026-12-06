@@ -127,22 +127,23 @@ def _hf_citation_cache(root: Path, monkeypatch) -> whole.Saver:
 
 
 def _arxiv(root: Path, monkeypatch) -> whole.Saver:
-    """``ArxivETL.load``: a dated copy and the latest one under ``arxiv/output/json/``, the latest file of the dashboard and its
-    ten splits by category under ``data/``, and the cluster statistics under ``arxiv/processed/``. A write that fails is an
-    error line there and the run goes on, as it does today. The clock is frozen: the statistics carry ``generated_at``."""
+    """``ArxivETL.load``: the latest file of the dashboard and its ten splits by category under ``data/``, then a dated copy and
+    ``latest_papers.json`` under ``arxiv/output/json/``, and the cluster statistics under ``arxiv/processed/``. A write of the
+    dashboard that fails is the error of the run; one of the archive, which no reader opens, is a warning. The clock is frozen:
+    the dated copy and the statistics carry the time of the run."""
     etl = whole.etl_without_a_run("src.etl.arxiv.arxiv_etl", "ArxivETL", root / "data" / "arxiv" / "output")
     etl.data_dir = root / "data"
+    etl.data_dir.mkdir(parents=True)  # the base class makes it when the ETL is built
     whole.freeze_clock(_module("src.etl.arxiv.arxiv_etl"), monkeypatch, STAMP)
 
     def good(**extra) -> list[dict]:
         return [whole.dict_record(categories=["cs.LG"], cluster_id=1, cluster_label="learning", **extra)]
 
     def refused(**extra) -> list[dict]:
-        # One record, as the good run: the statistics count the papers and their clusters, and are written after the files
-        # json refused. With no category it reaches none of the splits by category either.
+        # The first write, the file of the dashboard with all the papers, refuses it: nothing of the run reaches a file.
         return [whole.refused_dict_record(categories=[], cluster_id=1, cluster_label="learning", **extra)]
 
-    return whole.saver(etl.load, root / "data", good=good, refused=refused, raises_on_write=False, raises_on_refused=False)
+    return whole.saver(etl.load, root / "data", good=good, refused=refused, raises_on_write=None)
 
 
 # --- courses ---
