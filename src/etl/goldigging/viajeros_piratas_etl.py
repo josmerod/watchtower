@@ -173,14 +173,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 except Exception as e:  # broad by design: Playwright page.content() debug dump
                     self.logger.warning(f"Failed to save debug HTML: {e}")
 
-            # Wait for deal elements to be present
-            try:
-                await page.wait_for_selector("article, .deal, .offer, .post", timeout=self.wait_timeout)
-            except Exception as e:  # broad by design: Playwright navigation on external site
-                self.logger.warning(f"Timeout waiting for selectors: {e}")
-                # Continue to try parsing anyway, as content might be there just not matching selectors exactly
-
-            # Try multiple selectors to find deal elements
+            # The selectors the page is read with, in order: the first that finds deal cards wins
             deal_selectors = [
                 "a[href*='/vacaciones/']",
                 "a[href*='/hoteles/']",
@@ -190,6 +183,14 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 "article",
                 ".deal",
             ]
+
+            # Wait for the deals to be present, with the selectors the page is then read with (T-417). Until 2026-12-06 the wait asked for
+            # "article, .deal, .offer, .post": the page no longer had them, so the wait ran out on every page, ten seconds each.
+            try:
+                await page.wait_for_selector(", ".join(deal_selectors), timeout=self.wait_timeout)
+            except Exception as e:  # broad by design: Playwright navigation on external site
+                self.logger.warning(f"Timeout waiting for selectors: {e}")
+                # Continue to try parsing anyway, as content might be there just not matching selectors exactly
 
             deal_elements = []
             for selector in deal_selectors:
