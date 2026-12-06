@@ -179,7 +179,9 @@ def _constant_level(node: ast.AST | None) -> str | None:
 
 
 def quotes(node: ast.AST | None, names: set[str]) -> bool:
-    """Whether ``node`` is the text of a name of ``names``: the name, its text, its args, in an f-string, a ``%``, a ``format()``, a sum."""
+    """Whether ``node`` is the text of a name of ``names``: the name, its text, its args, in an f-string, a ``%``, a ``format()``, a sum,
+    a conditional or a container, or with a method called on it (``str(e).strip()``). A call to any other function gives nothing
+    on: it may name the type (``_fault(e)``, ``type(e).__name__``)."""
     if node is None:
         return False
     if isinstance(node, ast.Name):
@@ -191,13 +193,22 @@ def quotes(node: ast.AST | None, names: set[str]) -> bool:
     if isinstance(node, ast.Call):
         to_text = isinstance(node.func, ast.Name) and node.func.id in TO_TEXT
         formatting = isinstance(node.func, ast.Attribute) and node.func.attr == "format"
-        return (to_text or formatting) and any(quotes(argument, names) for argument in node.args)
+        on_the_text = isinstance(node.func, ast.Attribute) and quotes(node.func.value, names)
+        return on_the_text or (to_text or formatting) and any(quotes(argument, names) for argument in node.args)
     if isinstance(node, ast.BinOp):
         return quotes(node.left, names) or quotes(node.right, names)
     if isinstance(node, ast.JoinedStr):
         return any(quotes(value.value, names) for value in node.values if isinstance(value, ast.FormattedValue))
-    if isinstance(node, (ast.Tuple, ast.List)):
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         return any(quotes(item, names) for item in node.elts)
+    if isinstance(node, ast.Dict):
+        return any(quotes(value, names) for value in node.values if value is not None)
+    if isinstance(node, ast.BoolOp):
+        return any(quotes(value, names) for value in node.values)
+    if isinstance(node, ast.IfExp):
+        return quotes(node.body, names) or quotes(node.orelse, names)
+    if isinstance(node, (ast.Starred, ast.Await)):
+        return quotes(node.value, names)
     return False
 
 

@@ -160,6 +160,17 @@ def named_well(url):
     return url
 
 
+def by_a_conditional(url):
+    try:
+        response = requests.get(url, timeout=5)
+    except Exception as e:
+        reason = str(e) if isinstance(e, requests.RequestException) else "no answer"
+        logger.error(f"gave up: {reason}")
+        logger.error(f"cut: {str(e).split(':')[0]}")
+        logger.error(f"the type: {_fault(e)} and {type(e).__name__}")
+    return response
+
+
 def local_only(path):
     try:
         text = path.read_text(encoding="utf-8")
@@ -288,6 +299,15 @@ def test_what_names_the_type_and_the_status_is_not_a_failure(tmp_path):
     assert _line('logger.error(f"could not read the listing ({type(e).__name__}') not in lines
 
 
+def test_a_conditional_and_a_method_on_the_text_are_followed(tmp_path):
+    """``reason = str(e) if … else "no answer"`` and ``str(e).split(':')[0]``: the text of the exception behind a conditional or a
+    method, in a log line. The type next to them is not a failure."""
+    path, source = _sample(tmp_path)
+    said = {finding.call.line: finding.kind for finding in s.say("sample.py", s.place(path, source)) if finding.call.holder == "by_a_conditional"}
+
+    assert said == {_line('logger.error(f"gave up: {reason}")'): s.REQUEST, _line("cut: {str(e).split"): s.REQUEST}
+
+
 def test_a_traceback_next_to_a_request_or_where_the_run_dies_fails(tmp_path):
     """``logger.exception`` and ``exc_info=True`` in a handler whose ``try`` holds a request; ``exc_info`` in the wrapper of an
     entry point, under a message that quotes nothing: the traceback still prints the rest. A traceback under a local error stays."""
@@ -348,8 +368,9 @@ def test_a_method_of_a_library_object_is_not_the_method_of_a_class_of_the_module
 
 def test_the_whole_sample_fails_where_it_should_and_nowhere_else(tmp_path):
     """Every finding of the sample: the seven of the handler, the two through a helper, the two through a class of the module, the four
-    with a traceback, the one of ETLError, the three wrappers (two of them over a request, so a REQUEST finding too) and the two
-    addresses. A log call of ``local_only``, of ``mixed``, of ``attribute_of`` or of ``of_a_dict``, and the one at INFO, are not among them."""
+    with a traceback, the one of ETLError, the three wrappers (two of them over a request, so a REQUEST finding too), the two
+    addresses and the two behind a conditional or a method. A log call of ``local_only``, of ``mixed``, of ``attribute_of`` or of
+    ``of_a_dict``, the one at INFO and the one that names the type are not among them."""
     path, source = _sample(tmp_path)
     said = s.say("sample.py", s.place(path, source))
     first_wrapper, last_wrapper = _line('logger.error(f"Sample ETL failed: {e}")', 1), _line('logger.error(f"Sample ETL failed: {e}")', 2)
@@ -372,6 +393,8 @@ def test_the_whole_sample_fails_where_it_should_and_nowhere_else(tmp_path):
         (_line('logger.warning(f"bundle {bundle.url} was skipped")'), s.ADDRESS_LINE),
         (_line('logger.error(f"asked: {e}")'), s.REQUEST),
         (_line('logger.error(f"made: {e}")'), s.REQUEST),
+        (_line('logger.error(f"gave up: {reason}")'), s.REQUEST),
+        (_line("cut: {str(e).split"), s.REQUEST),
     ])
 
 
