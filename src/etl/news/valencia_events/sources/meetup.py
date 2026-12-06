@@ -95,7 +95,8 @@ def _card_events(soup: BeautifulSoup, log: logging.Logger) -> list[dict]:
             )
             events.append({"title": title, "url": event_url, "date_text": date_text, "category": category, "description": description, "source": SOURCE})
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            log.error(f"Error parsing Meetup event: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            log.error(f"Error parsing Meetup event: {type(e).__name__}")
             continue
     return events
 

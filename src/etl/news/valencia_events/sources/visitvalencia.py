@@ -109,7 +109,8 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
                 }
             )
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            log.error(f"Error parsing standard-card event: {e!s}")
+            # The type of the error alone: its message may quote an address (T-397).
+            log.error(f"Error parsing standard-card event: {type(e).__name__}")
             continue
 
     log.debug(f"Approach 0: extracted {len(events)} events from standard cards")
@@ -218,7 +219,8 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
                 )
                 log.debug(f"Approach 1: Extracted event: {title}")
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            log.error(f"Error in Approach 1 parsing event: {e!s}")
+            # The type of the error alone: its message may quote an address (T-397).
+            log.error(f"Error in Approach 1 parsing event: {type(e).__name__}")
             continue
 
     # APPROACH 2: Look for specific event pattern from the example
@@ -328,7 +330,8 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
                     )
                     log.debug(f"Approach 2: Extracted event: {title}")
             except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-                log.error(f"Error in Approach 2 parsing event: {e!s}")
+                # The type of the error alone: its message may quote an address (T-397).
+                log.error(f"Error in Approach 2 parsing event: {type(e).__name__}")
                 continue
 
     # APPROACH 3: Direct extraction from the observed pattern in the HTML source
@@ -411,7 +414,8 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
                 )
                 log.debug(f"Approach 3: Extracted event: {title}")
             except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-                log.error(f"Error in Approach 3 parsing event: {e!s}")
+                # The type of the error alone: its message may quote an address (T-397).
+                log.error(f"Error in Approach 3 parsing event: {type(e).__name__}")
                 continue
 
     if not events:

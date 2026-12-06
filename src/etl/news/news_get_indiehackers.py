@@ -264,7 +264,8 @@ def main() -> int:
     try:
         posts = fetch_newest_posts()
     except IndieHackersUnavailable as exc:
-        logger.error(f"Indie Hackers ETL failed: {exc}. posts.json is left as it was")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Indie Hackers ETL failed: {type(exc).__name__}. posts.json is left as it was")
         return 1
     save_posts(posts)
     logger.info(f"Indie Hackers ETL complete: {len(posts)} posts")

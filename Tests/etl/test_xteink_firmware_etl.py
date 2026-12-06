@@ -10,6 +10,7 @@ refuses every address before a request leaves.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -261,9 +262,33 @@ def test_a_refused_source_fails_the_run_and_the_previous_file_stays(monkeypatch:
         etl.main()
 
     assert [url for url, _, _ in calls] == [DUET_URL, VCODEX_URL, etl.BUILD_INDEX_URL, etl.BUILD_INDEX_URL, etl.BUILD_INDEX_URL, etl.BUILD_INDEX_URL]
-    assert f"Could not read the releases of BookFusion Ink from {etl.BUILD_INDEX_URL}" in caplog.text
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Could not read the releases of ")] == ["Could not read the releases of BookFusion Ink: HTTPError"]
     assert sorted(path.name for path in previous.parent.iterdir()) == ["xteink_firmware_latest.json"]
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"title": "from the last good run"}]
+
+
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+def test_the_line_of_a_source_that_cannot_be_read_names_the_source_and_the_type_of_the_error_and_never_an_address(monkeypatch: pytest.MonkeyPatch, waits: list[float], root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of a source that cannot be read carried its address and the message of the error, which quotes one too. It names the source and the type."""
+    serve(monkeypatch, etl.BUILD_INDEX_URL)
+    answering = etl.requests.get
+
+    def refusing(url: str, headers: dict[str, str] | None = None, timeout: int | None = None) -> SimpleNamespace:
+        if url == etl.BUILD_INDEX_URL:
+            raise requests.ConnectionError(MARK)
+        return answering(url, headers=headers, timeout=timeout)
+
+    monkeypatch.setattr(etl.requests, "get", refusing)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    records, failed = etl.fetch_firmware_releases()
+
+    assert failed == ["BookFusion Ink"] and {record["source"] for record in records} == {"Duet", "VCodex"}  # the two feeds answered, as before
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.ERROR]
+    assert lines == ["Could not read the releases of BookFusion Ink: ConnectionError"]
+    assert MARK not in "\n".join(record.getMessage() for record in caplog.records if record.name == etl.logger.name)  # the lines of the retry policy are src/utils/retry.py's
 
 
 def test_a_run_with_a_refused_source_exits_1(tmp_path: Path) -> None:

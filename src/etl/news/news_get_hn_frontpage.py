@@ -68,7 +68,8 @@ def fetch_hn_frontpage() -> list[dict[str, Any]]:
         response.raise_for_status()
         answer = response.json()
     except (requests.RequestException, ValueError) as exc:
-        logger.error(f"Could not fetch HN front page: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Could not fetch HN front page: {type(exc).__name__}")
         raise
 
     hits, in_all = _page_of(answer)
@@ -136,7 +137,8 @@ def main() -> None:
         save_hn_entries(entries)
         logger.info(f"HN front-page ETL complete: {len(entries)} stories.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"HN front-page ETL failed: {exc}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"HN front-page ETL failed: {type(exc).__name__}")
         raise
 
 

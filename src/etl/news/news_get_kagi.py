@@ -149,7 +149,8 @@ def get_kagi_rss_data(max_retries: int = 3, retry_delay: int = 5) -> dict[str, l
                         logger.debug(f"Extracted Kagi {category} article: {title}")
 
                     except (AttributeError, KeyError, TypeError) as e:
-                        logger.error(f"Error parsing Kagi {category} RSS entry: {e}")
+                        # The type of the error alone: its message may quote an address (T-397).
+                        logger.error(f"Error parsing Kagi {category} RSS entry: {type(e).__name__}")
                         continue
 
         # Add a small delay between RSS feed requests to be respectful to the server
@@ -200,7 +201,8 @@ def process_kagi_articles(
                 logger.debug(f"Processed Kagi {category} article: {processed_article['title']}")
 
             except (KeyError, TypeError, ValueError, AttributeError) as e:
-                logger.error(f"Error processing Kagi {category} article: {e}")
+                # The type of the error alone: its message may quote an address (T-397).
+                logger.error(f"Error processing Kagi {category} article: {type(e).__name__}")
                 continue
 
         processed_data[category] = processed_articles
@@ -243,7 +245,8 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
         except (OSError, TypeError, ValueError) as e:
             if os.path.exists(temporary_file):
                 os.remove(temporary_file)
-            logger.error(f"Error saving Kagi {category} articles to JSON: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error saving Kagi {category} articles to JSON: {type(e).__name__}")
             raise  # nothing reads a Kagi category without this file: the run has failed, and main() re-raises
 
         # Also save as CSV for easier viewing. No reader opens it, but its JSON is written by then: a copy that stays
@@ -256,7 +259,8 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
             df.to_csv(csv_file, index=False, encoding="utf-8")
             logger.info(f"Saved Kagi {category} articles to {csv_file}")
         except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data, and its import
-            logger.error(f"Error saving Kagi {category} articles to CSV: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Error saving Kagi {category} articles to CSV: {type(e).__name__}")
             raise  # the JSON is written and this copy is not: the run has failed, and main() re-raises
 
 

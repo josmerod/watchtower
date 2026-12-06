@@ -18,14 +18,20 @@ The tests never touch the network (``requests.get`` is faked) and never read or 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import requests
 
 from src.etl.news import news_get_valencia_local as etl
+from src.services.content_search import ContentSearchIndex
+from src.utils import datetime_utils, file_system
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 REFUSED = requests.ConnectionError("the feed: connection refused")
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Local news</title><link>https://example.test</link><description>Local news and transport updates</description></channel></rss>
 """
@@ -106,7 +112,7 @@ def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> No
         file.write("[{")  # type: ignore[attr-defined]
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(etl.json, "dump", dump)
+    monkeypatch.setattr(file_system.json, "dump", dump)  # the helper dumps: write_json_whole, of src/utils/file_system
 
 
 def test_a_write_that_fails_halfway_keeps_the_previous_file_and_leaves_no_half_one(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -172,25 +178,27 @@ def test_feeds_without_entries_in_every_feed_fail_the_run_and_keep_the_previous_
 
 def test_one_failed_feed_costs_only_that_feed(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     failed, *others = etl.FEEDS
-    calls = _answer(monkeypatch, **{source: _one_entry(source) for source in others}, **{failed: REFUSED})
+    calls = _answer(monkeypatch, **{source: _one_entry(source) for source in others}, **{failed: requests.ConnectionError(MARK)})
 
     etl.main()
 
     assert calls == list(etl.FEEDS.values())
     assert [entry["source"] for entry in _saved(root)] == [f"valencia_{source}" for source in others]  # the other feed is saved, as before
     lines = [record.getMessage() for record in caplog.records if record.name == "ValenciaLocalETL"]
-    assert f"Failed to fetch {failed}: {REFUSED}" in lines  # the failed feed is logged, as before
+    assert f"Failed to fetch {failed}: ConnectionError" in lines  # the failed feed is logged, as before: the type of the error, never its message (T-397)
+    assert not any(MARK in line for line in lines)
 
 
 def test_a_run_that_reads_nothing_logs_the_error_before_it_ends(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
-    _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, REFUSED))
+    _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, requests.ConnectionError(MARK)))
 
     with pytest.raises(RuntimeError, match="read nothing"):
         etl.main()
 
-    # The scheduler learns it from the exit code; the common log learns it from this line, as from the other feeds of the folder
+    # The scheduler learns it from the exit code; the common log learns that the run failed from this line, as from the other feeds of the folder
     errors = [record.getMessage() for record in caplog.records if record.name == "ValenciaLocalETL" and record.levelname == "ERROR"]
-    assert any(line.startswith("Valencia Local ETL failed: Valencia Local ETL read nothing") for line in errors)
+    assert errors == [f"Failed to fetch {source}: ConnectionError" for source in etl.FEEDS] + ["Valencia Local ETL failed: RuntimeError"]  # the type of the error: its message quotes the address (T-397)
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "ValenciaLocalETL")
 
 
 def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -220,3 +228,43 @@ def test_every_feed_is_requested_with_the_certificate_verified(monkeypatch: pyte
     etl.main()
 
     assert verify_by_feed == dict.fromkeys(etl.FEEDS.values(), True)  # every feed once, none with the check off
+
+
+# --- The zone of a date that names UTC (T-390) ---
+
+# How the feed dates ten o'clock in UTC by the name of the zone. ``strptime`` read ``GMT`` through ``%Z``, which drops the zone, and did not know ``UT``.
+TEN_UTC = [pytest.param("Sat, 05 Dec 2026 10:00:00 GMT", id="GMT"), pytest.param("Sat, 05 Dec 2026 10:00:00 UT", id="UT")]
+CLOCKS = [pytest.param(madrid_clock, id="madrid"), pytest.param(utc_clock, id="utc")]  # the zone of the machine: the container's, and the runner of CI's
+THE_DAY_AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+def _dated_feed(dated_ten: str) -> bytes:
+    """The feed with two entries: one dated half past nine by its offset, and one dated ten as ``dated_ten`` writes the zone."""
+    items = ""
+    for title, slug, pubdate in (("Dated half past nine", "half-past-nine", "Sat, 05 Dec 2026 09:30:00 +0000"), ("Dated ten", "ten", dated_ten)):
+        items += f'<item><title>{title}</title><link>https://example.test/{slug}</link><guid isPermaLink="false">https://example.test/{slug}</guid><pubDate>{pubdate}</pubDate></item>'
+    head, _, rest = ONE_ENTRY_FEED.partition(b"<item>")
+    _, _, tail = rest.partition(b"</item>")
+    return head + items.encode("ascii") + tail
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+@pytest.mark.parametrize("dated_ten", TEN_UTC)
+def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_the_zone_of_the_machine(
+    monkeypatch: pytest.MonkeyPatch, root: Path, clock: Callable[[datetime], type[datetime]], dated_ten: str
+) -> None:
+    """An entry the feed dated ten in UTC by the name of the zone is newer than one dated with an offset at half past nine, in its stamp and in a search (T-390).
+
+    ``GMT`` gave a stamp without its zone, and ``UT`` stayed as the feed wrote it. The search service takes a stamp without a zone as UTC (T-390), and cannot
+    read the other one at all: that entry ranked last.
+    """
+    feed, *others = etl.FEEDS
+    _answer(monkeypatch, **{feed: _dated_feed(dated_ten)}, **dict.fromkeys(others, EMPTY_FEED))
+    monkeypatch.setattr(etl, "datetime", clock(THE_DAY_AFTER))  # the clock of the run
+
+    etl.main()
+
+    saved = _saved(root)
+    monkeypatch.setattr(datetime_utils, "datetime", clock(THE_DAY_AFTER))  # the clock of the search service
+    assert [result["title"] for result in ContentSearchIndex(data_dir=root / "data").search("dated")] == ["Dated ten", "Dated half past nine"]
+    assert [(entry["title"], entry["published"]) for entry in saved] == [("Dated half past nine", "2026-12-05T09:30:00+00:00"), ("Dated ten", "2026-12-05T10:00:00+00:00")]

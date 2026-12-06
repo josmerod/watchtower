@@ -29,6 +29,7 @@ import tenacity
 
 from src.etl.news import news_get_techcrunch as etl
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.utils import file_system
 
 PUBLISHED = "2026-08-28T06:15:13-04:00"
 NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -39,6 +40,9 @@ NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
 </rss>
 """
 PREVIOUS = b'[{"title": "yesterday"}]'
+
+
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 
 
 def _feed(source: str) -> bytes:
@@ -130,7 +134,7 @@ def _saved(root: Path) -> list[dict]:
 
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: Path) -> None:
     """Every feed refuses the connection: nothing was read, so the run ends with an error. Each failure reached ``with_retry``, which asked again."""
-    asked = _serve(monkeypatch, **{url: requests.ConnectionError("network down") for url in etl.RSS_FEEDS.values()})
+    asked = _serve(monkeypatch, **{url: requests.ConnectionError(MARK) for url in etl.RSS_FEEDS.values()})
     caplog.set_level(logging.ERROR, logger="TechCrunchETL")
 
     with pytest.raises(RuntimeError, match="TechCrunch ETL read nothing"):
@@ -138,8 +142,9 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(root: Path, 
 
     assert list(dict.fromkeys(asked)) == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed, in order
     assert min(asked.count(url) for url in asked) >= 2  # asked again by with_retry, every one (how many times is the policy's)
-    assert caplog.text.count("Could not fetch or parse feed from") == len(FEEDS)  # said once for each feed, after its last attempt
-    assert "Could not read 6 of the 6 feeds; feeds read: 0" in caplog.text
+    lines = [record.getMessage() for record in caplog.records if record.name == "TechCrunchETL"]  # the lines of the retry policy are src/utils/retry.py's
+    assert lines == [f"Could not fetch or parse feed from {source}: ConnectionError" for source in FEEDS] + ["Could not read 6 of the 6 feeds; feeds read: 0", "TechCrunch ETL failed: RuntimeError"]  # said once for each feed and for the run, with the type of the error: its message quotes the address (T-397)
+    assert not any(MARK in line for line in lines)
     _kept(previous)
 
 
@@ -181,7 +186,7 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeyp
     assert list(dict.fromkeys(asked)) == [etl.RSS_FEEDS[source] for source in FEEDS]  # every feed, in order
     assert asked.count(dead) >= 2  # the failure left the decorated function and reached with_retry, which asked again
     assert caplog.text.count("Could not fetch or parse feed from techcrunch_ai") == 1  # said once, after its last attempt
-    assert "Could not fetch or parse feed from techcrunch_ai: network down" in caplog.text
+    assert "Could not fetch or parse feed from techcrunch_ai: ConnectionError" in caplog.text  # the type of the error, never its message (T-397)
     assert "Could not read 1 of the 6 feeds; feeds read: 5" in caplog.text
     assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "techcrunch_ai"]
 
@@ -273,7 +278,7 @@ def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> No
         file.write("[{")  # type: ignore[attr-defined]
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(etl.json, "dump", dump)
+    monkeypatch.setattr(file_system.json, "dump", dump)  # the helper dumps: write_json_whole, of src/utils/file_system
 
 
 @pytest.mark.parametrize("failing", ["the dated copy", "the latest file"])
@@ -325,6 +330,23 @@ def test_a_date_that_takes_the_iso_branch_and_cannot_be_read_there_stays_raw(roo
     (entry,) = [item for item in _saved(root) if item["source"] == "techcrunch_main"]
     assert entry["published"] == malformed
     assert f"Could not parse publication date '{malformed}' for entry 'malformed' from techcrunch_main" in caplog.text
+
+
+def test_the_line_of_a_date_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the error of the date. It names its type: the message quotes the text the feed wrote (T-397)."""
+
+    def unreadable(*_: object) -> str:
+        raise ValueError(MARK)
+
+    monkeypatch.setattr(etl, "published_date", unreadable)
+    _serve(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="TechCrunchETL")
+
+    etl.main()
+
+    warnings = [record.getMessage() for record in caplog.records if record.name == "TechCrunchETL" and record.levelname == "WARNING"]
+    assert warnings == [f"Could not parse publication date 'Fri, 28 Aug 2026 06:15:13 -0400' for entry '{source} story' from {source}: ValueError. Using raw value." for source in FEEDS]
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "TechCrunchETL")
 
 
 SHAPES = [  # (the pubDate on the wire, the "published" it gives)

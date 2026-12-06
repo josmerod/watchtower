@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import logging
 import socket
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,11 +30,14 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_google_ai_blog as etl
-from src.utils import file_system
+from src.services.content_search import ContentSearchIndex
+from src.utils import datetime_utils, file_system
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 FEED = "https://blog.google/technology/ai/rss/"  # the address the module asks (T-389): written here as a literal, so that a test pins it
 DEAD_ADDRESS = "https://ai.googleblog.com/feeds/posts/default?alt=rss"  # the feed Blogger served: it answers 404, and the module asks it no more
 HOST = "blog.google"
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 LINK = "https://blog.google/technology/ai/a-story/"
 PREVIOUS = b'[{"title": "yesterday"}]'
@@ -163,11 +168,11 @@ GOLDEN_ATOM = [
 
 GOLDEN_BLOG = [
     ["Third: a model for the weekend", "https://blog.google/technology/ai/a-model-for-the-weekend/", "2026-12-04T17:30:00+00:00", "Body three.", ["AI", "Research"], "Ada Lovelace", "https://blog.google/technology/ai/a-model-for-the-weekend/"],
-    ["Second: una niña builds a robot", "https://blog.google/technology/ai/una-nina-builds-a-robot/", "2026-12-03T09:00:00", "Body two &amp; a half", ["Products"], "", "https://blog.google/technology/ai/una-nina-builds-a-robot/"],
+    ["Second: una niña builds a robot", "https://blog.google/technology/ai/una-nina-builds-a-robot/", "2026-12-03T09:00:00+00:00", "Body two &amp; a half", ["Products"], "", "https://blog.google/technology/ai/una-nina-builds-a-robot/"],
     ["First", "https://blog.google/technology/ai/first/", "2026-12-02T23:15:00+01:00", "Body one", [], "", "https://blog.google/technology/ai/first/"],
-]  # captured on the unchanged module of T-389, while it read this document as its fallback.
-# The second post is dated ``GMT``: the module reads such a date through ``%Z``, which drops the zone, and every reader takes the stamp as UTC
-# (T-390 (2) named five other modules; this one keeps its copy). The summary of that post keeps the ``&amp;`` the document wrote inside CDATA.
+]  # captured on the unchanged module of T-389, while it read this document as its fallback; the date of the second post is the one it gives since T-390 (2).
+# The second post is dated ``GMT``: until T-390 (2) the module read such a date through ``%Z``, which drops the zone, and the record said
+# ``2026-12-03T09:00:00``. It keeps its ``+00:00`` now, as every reader already took it. The summary of that post keeps the ``&amp;`` the document wrote inside CDATA.
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answers: Any) -> list[dict[str, Any]]:
@@ -369,6 +374,24 @@ def test_a_connection_failure_once_is_tried_again_and_the_feed_is_read(monkeypat
     assert post["title"] == "A story"
 
 
+def test_the_line_of_a_feed_that_could_not_be_read_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the exception itself. It names its type alone: the message of an exception may quote an address (T-397)."""
+    _previous(root)
+
+    def unreachable(*_: Any) -> feedparser.FeedParserDict:
+        raise etl.GoogleAIBlogFeedUnavailable(MARK)
+
+    monkeypatch.setattr(etl, "_fetch_feed", unreachable)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match="Google AI Blog ETL read nothing"):
+        etl.main()
+
+    errors = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
+    assert errors == ["Failed to fetch Google AI Blog feed: GoogleAIBlogFeedUnavailable", etl.NOTHING_READ_MESSAGE]
+    assert not any(MARK in record.getMessage() for record in caplog.records)
+
+
 @pytest.mark.parametrize("status", [403, 404])
 def test_a_refusal_ends_the_run_with_the_cause_in_the_log(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
     """HTTP 403 or 404: the address once, the cause in the log, the run ends with an error and the previous file is kept."""
@@ -491,3 +514,30 @@ def test_an_entry_with_no_date_of_publication_keeps_the_date_of_its_last_change(
     (post,) = etl.fetch_google_ai_blog()
 
     assert post["published"] == "2026-12-03T09:00:00-05:00"
+
+
+# --- The zone of a date that names UTC (T-390) ---
+
+# How the feed dates ten o'clock in UTC by the name of the zone. The module read such an RSS date through ``%Z`` too: it drops the zone of ``GMT``, and does not know ``UT``.
+TEN_UTC = [pytest.param("Sat, 05 Dec 2026 10:00:00 GMT", id="GMT"), pytest.param("Sat, 05 Dec 2026 10:00:00 UT", id="UT")]
+CLOCKS = [pytest.param(madrid_clock, id="madrid"), pytest.param(utc_clock, id="utc")]  # the zone of the machine: the container's, and the runner of CI's
+THE_DAY_AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+@pytest.mark.parametrize("dated_ten", TEN_UTC)
+def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_the_zone_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, clock: Callable[[datetime], type[datetime]], dated_ten: str) -> None:
+    """A post the feed dated ten in UTC by the name of the zone is newer than one dated with an offset at half past nine, in its stamp and in a search (T-390).
+
+    ``GMT`` gave a stamp without its zone, and ``UT`` stayed as the feed wrote it. The search service takes a stamp without a zone as UTC (T-390), and cannot
+    read the other one at all: that post ranked last.
+    """
+    _serve(monkeypatch, _Answer(_rss(_story("Dated half past nine", "https://example.test/dated/half-past-nine", "Sat, 05 Dec 2026 09:30:00 +0000"), _story("Dated ten", "https://example.test/dated/ten", dated_ten))))
+    monkeypatch.setattr(etl, "datetime", clock(THE_DAY_AFTER))  # the clock of the run
+
+    etl.main()
+
+    saved = _saved(root)
+    monkeypatch.setattr(datetime_utils, "datetime", clock(THE_DAY_AFTER))  # the clock of the search service
+    assert [result["title"] for result in ContentSearchIndex(data_dir=root / "data").search("dated")] == ["Dated ten", "Dated half past nine"]
+    assert [(post["title"], post["published"]) for post in saved] == [("Dated half past nine", "2026-12-05T09:30:00+00:00"), ("Dated ten", "2026-12-05T10:00:00+00:00")]

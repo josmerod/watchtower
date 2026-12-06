@@ -138,7 +138,8 @@ def _card_events(soup: BeautifulSoup, log: logging.Logger) -> list[dict]:
                 )
 
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            log.error(f"Error parsing Eventbrite event: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            log.error(f"Error parsing Eventbrite event: {type(e).__name__}")
             continue
     return events
 

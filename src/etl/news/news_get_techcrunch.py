@@ -12,9 +12,7 @@ Output:
     - CSV file: data/news/techcrunch_latest.csv
 """
 
-import json
 import os
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,7 +21,7 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import published_date
-from src.utils.file_system import ensure_directories, get_project_root, replace_file
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -88,7 +86,8 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
         try:
             feed = fetch_techcrunch_feed(source, url)
         except (requests.RequestException, ValueError, TypeError) as e:
-            logger.error(f"Could not fetch or parse feed from {source}: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Could not fetch or parse feed from {source}: {type(e).__name__}")
             failed_feeds += 1
             continue
 
@@ -97,7 +96,8 @@ def fetch_techcrunch_feeds() -> list[dict[str, Any]]:
             try:
                 published = published_date(published_raw)
             except (ValueError, TypeError, OverflowError, OSError) as e:
-                logger.warning(f"Could not parse publication date '{published_raw}' for entry '{entry.get('title')}' from {source}: {e}. Using raw value.")
+                # The type of the error alone: its message may quote an address (T-397).
+                logger.warning(f"Could not parse publication date '{published_raw}' for entry '{entry.get('title')}' from {source}: {type(e).__name__}. Using raw value.")
                 published = published_raw
 
             # Extract categories/tags
@@ -330,27 +330,6 @@ def _extract_company_mentions(text: str) -> list[str]:
     return mentioned_companies
 
 
-def _write_json(path: str, entries: list[dict[str, Any]]) -> None:
-    """Write ``entries`` to ``path`` whole: the text goes to a temporary file next to it that then replaces it.
-
-    ``open(path, "w")`` empties the file before the first byte of the new text is there, so a run that dies mid-write
-    (a full disk) leaves the start of the new text in place of the previous file, and a reader can read it half written.
-    The temporary file goes when the write fails.
-
-    Raises:
-        OSError: The file or its directory cannot be written.
-    """
-    temporary = f"{path}.tmp"
-    try:
-        with open(temporary, "w", encoding="utf-8") as f:
-            json.dump(entries, f, indent=2, ensure_ascii=False)
-        replace_file(temporary, path)
-    except BaseException:
-        with suppress(OSError):
-            os.remove(temporary)
-        raise
-
-
 def save_techcrunch_entries(entries: list[dict[str, Any]]) -> None:
     """Saves TechCrunch RSS feed entries to JSON and CSV in the data/news directory.
 
@@ -377,9 +356,9 @@ def save_techcrunch_entries(entries: list[dict[str, Any]]) -> None:
     latest_csv = os.path.join(output_dir, "techcrunch_latest.csv")
 
     # Save JSON files
-    _write_json(json_file, entries)
+    write_json_whole(json_file, entries)
 
-    _write_json(latest_json, entries)
+    write_json_whole(latest_json, entries)
 
     # Save CSV files
     if entries:
@@ -438,7 +417,8 @@ def main():
         logger.info(f"Industry categories covered: {', '.join(sorted(categories))}")
 
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"TechCrunch ETL failed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"TechCrunch ETL failed: {type(e).__name__}")
         raise
 
 

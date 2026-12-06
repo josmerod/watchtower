@@ -330,15 +330,19 @@ def test_a_run_that_reads_the_feeds_saves_the_files_the_readers_open(monkeypatch
     assert json.loads((folder / "etl_state.json").read_text(encoding="utf-8")) == CHECKPOINT  # the RSS run leaves the checkpoint where it was
 
 
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
 def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The clause of an aggregator: a feed that cannot be read is logged as before and the run saves the others."""
-    attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: requests.ConnectionError("refused") if subreddit == FEEDS[0] else _http_answer(200, ONE_POST_FEED))
+    attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: requests.ConnectionError(MARK) if subreddit == FEEDS[0] else _http_answer(200, ONE_POST_FEED))
     caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
 
     reddit.main()
 
     assert attempts == [(name, 1) for name in FEEDS]
-    assert f"Error fetching r/{FEEDS[0]} via RSS: refused" in caplog.text
+    assert f"Error fetching r/{FEEDS[0]} via RSS: ConnectionError" in caplog.text  # the type of the error alone (T-397): its message quotes an address
+    assert MARK not in caplog.text
     folder = run_root / "data" / "reddit_unified"
     assert [post["subreddit"] for post in json.loads((folder / "reddit_unified_latest.json").read_text(encoding="utf-8"))] == FEEDS[1:]
     assert not (folder / f"{FEEDS[0]}_latest.json").exists()  # no file of a feed that gave nothing, as before
@@ -676,3 +680,64 @@ def test_the_files_of_a_json_run_feed_the_garden_the_radar_and_the_api(monkeypat
     # The radar's community pulse: its line out of the score and the comments, as the dead JSON fetcher's records gave it
     homelab = json.loads((folder / "homelab_latest.json").read_text(encoding="utf-8"))
     assert tech_radar_tab._normalize_article(dict(homelab[0]))["summary"] == "⬆ 42 · 💬 3 · r/homelab"
+
+
+# --- The lines of the module name the type of an error, never its message (T-397) ---
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[tuple[str, bool]]:
+    """The error lines of the module, each with whether a traceback follows it."""
+    return [(record.getMessage(), record.exc_info is not None) for record in caplog.records if record.name == "RedditUnifiedETL" and record.levelno == logging.ERROR]
+
+
+def test_the_lines_of_a_checkpoint_that_cannot_be_read_or_written_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Both are swallowed, as before: a run on a checkpoint it cannot read starts from an empty one, and one it cannot write is logged.
+    The lines interpolated the error."""
+    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+
+    def refusing_open(*args: Any, **kwargs: Any) -> Any:
+        raise OSError(f"[Errno 13] Permission denied: {MARK}")
+
+    monkeypatch.setattr(reddit, "open", refusing_open, raising=False)
+    assert reddit.load_state() == {}
+
+    def lost(*args: Any, **kwargs: Any) -> None:
+        raise OSError(f"[Errno 28] No space left on device: {MARK}")
+
+    monkeypatch.setattr(reddit, "write_json_whole", lost)
+    reddit.save_state({"a": "b"})
+    assert json.loads(Path(reddit.STATE_FILE).read_text(encoding="utf-8")) == CHECKPOINT  # the checkpoint of the last good run stays
+
+    assert _errors(caplog) == [("Error loading state file: OSError", False), ("Error saving state file: OSError", False)]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_a_group_that_cannot_be_processed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, caplog: pytest.LogCaptureFixture) -> None:
+    """The wrapper of a group logs and goes on with the others: the group is saved as empty, and the run does not fail."""
+    def fake(subreddit: str, stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        if subreddit == FEEDS[0]:
+            raise RuntimeError(MARK)
+        return [{"title": f"from r/{subreddit}"}]
+
+    monkeypatch.setattr(reddit, "fetch_subreddit_rss", fake)
+    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+
+    posts = reddit.fetch_all_subreddits()
+
+    assert [name for name, group in posts.items() if group] == FEEDS[1:] and posts[FEEDS[0]] == []
+    assert _errors(caplog) == [(f"Error processing r/{FEEDS[0]}: RuntimeError", False)]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_a_run_that_fails_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The run still ends with the error, uncaught: the log of the script in the orchestrator keeps its traceback. The line of the module printed one too."""
+    def lost() -> dict[str, list[dict[str, Any]]]:
+        raise RuntimeError(MARK)
+
+    monkeypatch.setattr(reddit, "fetch_all_subreddits", lost)
+    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+
+    with pytest.raises(RuntimeError):
+        reddit.main()
+
+    assert _errors(caplog) == [("Fatal error in Reddit Unified ETL: RuntimeError", False)]

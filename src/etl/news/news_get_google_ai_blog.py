@@ -31,7 +31,7 @@ from typing import Any
 import feedparser
 import requests
 
-from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
+from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal, utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
@@ -56,10 +56,11 @@ def _parse_date(date_str: str | None) -> str | None:
             return datetime.fromisoformat(date_str).isoformat()
     except (ValueError, TypeError, OverflowError):
         pass
-    # Fallbacks for RSS-like strings
+    # Fallbacks for RSS-like strings. A date that names UTC (``GMT``, ``UT``) keeps its zone, ``+00:00``: ``strptime`` drops it through
+    # ``%Z``, and does not know ``UT`` (T-390)
     for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z"):
         try:
-            return datetime.strptime(date_str, fmt).isoformat()
+            return datetime.strptime(utc_name_as_offset(date_str), fmt).isoformat()
         except (ValueError, TypeError, OverflowError):
             continue
     # Give up, return raw
@@ -83,7 +84,8 @@ def fetch_google_ai_blog(max_retries: int = 3, retry_delay: int = 5) -> list[dic
         if getattr(feed, "bozo", False):
             logger.warning(f"Feed parse error: {getattr(feed, 'bozo_exception', 'unknown')}")
     except GoogleAIBlogFeedUnavailable as e:  # the message is the host and the cause: never the address
-        logger.error(f"Failed to fetch Google AI Blog feed: {e}")
+        # The type of the error alone: its message may quote an address (T-397).
+        logger.error(f"Failed to fetch Google AI Blog feed: {type(e).__name__}")
         return []
 
     entries: list[dict[str, Any]] = []

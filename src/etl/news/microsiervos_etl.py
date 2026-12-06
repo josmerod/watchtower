@@ -1,8 +1,9 @@
-from datetime import UTC
+from datetime import UTC, datetime
 
 import feedparser
 
 from src.etl.base import SimpleETL
+from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
@@ -29,19 +30,17 @@ class MicrosiervosETL(SimpleETL):
         logger.info(f"Latest data saved to {latest}")
 
     def parse_date(self, date_str: str) -> str:
-        """Parses date string to ISO format."""
-        from datetime import datetime
+        """The date in ISO 8601 and in UTC, or the text of the feed when it names no way known here.
 
+        A date that names UTC (``GMT``, ``UT``, ``UTC``, ``Z``) is read once, with its zone, as the offset the name stands for. Until T-390 (2) ``GMT``
+        went through ``%Z`` and got its zone back by hand, and ``UT`` and ``Z`` stayed as the feed wrote them. A date that names any other zone still does.
+        """
         try:
             # Common RSS formats
-            dt = datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %z")
+            dt = datetime.strptime(utc_name_as_offset(date_str), "%a, %d %b %Y %H:%M:%S %z")
             return dt.astimezone(UTC).isoformat()
         except ValueError:
-            try:
-                dt = datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %Z")
-                return dt.replace(tzinfo=UTC).isoformat()
-            except ValueError:
-                return date_str
+            return date_str
 
     def extract(self) -> list[dict]:
         """Fetch and parse RSS feed using requests session with proxy support."""
@@ -55,7 +54,8 @@ class MicrosiervosETL(SimpleETL):
         except Exception as e:  # broad by design: proxied session fetch via BaseETL infra (transport/proxy failures)
             # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
             # a failed request counted as an empty run (T-214) and only the third cycle in a row failed
-            logger.error(f"Failed to fetch feed: {e}")
+            # The type of the error alone: its message may quote an address (T-397).
+            logger.error(f"Failed to fetch feed: {type(e).__name__}")
             raise
 
         feed = feedparser.parse(content)
@@ -81,7 +81,8 @@ class MicrosiervosETL(SimpleETL):
                 }
                 entries.append(item)
             except (AttributeError, KeyError, TypeError) as e:
-                logger.error(f"Error processing entry {entry.get('title', 'Unknown')}: {e}")
+                # The type of the error alone: its message may quote an address (T-397).
+                logger.error(f"Error processing entry {entry.get('title', 'Unknown')}: {type(e).__name__}")
 
         return entries
 

@@ -14,6 +14,9 @@ The tests never touch the network (``requests.get`` is faked) and never read or 
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -21,8 +24,11 @@ import requests
 import tenacity
 
 from src.etl.news import news_get_lemmy as etl
+from src.utils import datetime_utils
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 REFUSED = requests.ConnectionError("the Lemmy feed: connection refused")
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 EMPTY_FEED = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>A community</title><link>https://example.test</link><description>Posts of the community</description></channel></rss>
 """
@@ -94,14 +100,18 @@ def _saved(root: Path) -> list[dict[str, object]]:
     return json.loads((root / "data" / "news" / "lemmy_latest.json").read_text(encoding="utf-8"))
 
 
-def test_a_failed_request_of_every_community_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+def test_a_failed_request_of_every_community_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     previous = _previous(root)
-    calls = _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, REFUSED))
+    calls = _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, requests.ConnectionError(MARK)))
+    caplog.set_level(logging.WARNING, logger="LemmyETL")
 
     with pytest.raises(RuntimeError, match="read nothing"):
         etl.main()
 
     assert calls == list(etl.FEEDS.values())  # each community once: the failures are logged inside the fetch, so nothing propagates to retry
+    lines = [record.getMessage() for record in caplog.records if record.name == "LemmyETL"]
+    assert lines == [f"Could not fetch the Lemmy {community} feed: ConnectionError" for community in etl.FEEDS] + ["Lemmy ETL failed: RuntimeError"]  # the type of the error: its message quotes the address (T-397)
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "LemmyETL")
     assert previous.read_bytes() == PREVIOUS
     assert [path.name for path in previous.parent.iterdir()] == ["lemmy_latest.json"]  # no timestamped copy of a failure
 
@@ -120,14 +130,14 @@ def test_feeds_without_entries_in_every_community_fail_the_run_and_keep_the_prev
 
 def test_one_failed_community_costs_only_that_community(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     failed, *others = etl.FEEDS
-    calls = _answer(monkeypatch, **{community: _one_entry(community) for community in others}, **{failed: REFUSED})
+    calls = _answer(monkeypatch, **{community: _one_entry(community) for community in others}, **{failed: requests.ConnectionError(MARK)})
 
     etl.main()
 
     assert calls == list(etl.FEEDS.values())  # the failed community is asked once: the error is logged, not propagated
     assert [(entry["community"], entry["title"]) for entry in _saved(root)] == [(community, f"A post of {community}") for community in others]
     lines = [record.getMessage() for record in caplog.records if record.name == "LemmyETL"]
-    assert f"Could not fetch the Lemmy {failed} feed: {REFUSED}" in lines  # the other community is saved, as before
+    assert f"Could not fetch the Lemmy {failed} feed: ConnectionError" in lines  # the type of the error, never its message (T-397); the other community is saved, as before
 
 
 def test_a_feed_with_one_entry_in_every_community_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -142,3 +152,41 @@ def test_a_feed_with_one_entry_in_every_community_is_saved_as_before(monkeypatch
     assert {entry["published"] for entry in saved} == {"2026-12-05T10:00:00+00:00"}
     dated = list((root / "data" / "news").glob("lemmy_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
+
+
+# --- The zone of a date that names UTC (T-390) ---
+
+# How a community dates ten o'clock in UTC by the name of the zone. ``strptime`` read ``GMT`` through ``%Z``, which drops the zone, and did not know ``UT``.
+TEN_UTC = [pytest.param("Sat, 05 Dec 2026 10:00:00 GMT", id="GMT"), pytest.param("Sat, 05 Dec 2026 10:00:00 UT", id="UT")]
+CLOCKS = [pytest.param(madrid_clock, id="madrid"), pytest.param(utc_clock, id="utc")]  # the zone of the machine: the container's, and the runner of CI's
+THE_DAY_AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+def _dated_feed(community: str, dated_ten: str) -> bytes:
+    """The feed of ``community`` with two posts: one dated half past nine by its offset, and one dated ten as ``dated_ten`` writes the zone."""
+    items = ""
+    for title, number, pubdate in (("Dated half past nine", 1, "Sat, 05 Dec 2026 09:30:00 +0000"), ("Dated ten", 2, dated_ten)):
+        items += f"<item><title>{title}</title><link>https://example.test/{community}/{number}</link><guid>https://example.test/{community}/{number}</guid><pubDate>{pubdate}</pubDate></item>"
+    head, _, rest = _one_entry(community).partition(b"<item>")
+    _, _, tail = rest.partition(b"</item>")
+    return head + items.encode("ascii") + tail
+
+
+@pytest.mark.parametrize("clock", CLOCKS)
+@pytest.mark.parametrize("dated_ten", TEN_UTC)
+def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_the_zone_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, clock: Callable[[datetime], type[datetime]], dated_ten: str) -> None:
+    """A post the feed dated ten in UTC by the name of the zone is newer than one dated with an offset at half past nine, in its stamp and for a reader (T-390).
+
+    ``GMT`` gave a stamp without its zone, and ``UT`` stayed as the feed wrote it. The API and the radar tab read a stamp without a zone as UTC (T-390), and
+    cannot read the other one at all: that post sorted last. The file keeps the order of the module, which is the one of the dates feedparser read itself.
+    """
+    community, *others = etl.FEEDS
+    _answer(monkeypatch, **{community: _dated_feed(community, dated_ten)}, **dict.fromkeys(others, EMPTY_FEED))
+    monkeypatch.setattr(etl, "datetime", clock(THE_DAY_AFTER))  # the clock of the run
+
+    etl.main()
+
+    saved = _saved(root)
+    monkeypatch.setattr(datetime_utils, "datetime", clock(THE_DAY_AFTER))  # the clock of the reader
+    assert [entry["title"] for entry in sorted(saved, key=lambda entry: datetime_utils.sortable_date(entry["published"]), reverse=True)] == ["Dated ten", "Dated half past nine"]
+    assert [(entry["title"], entry["published"]) for entry in saved] == [("Dated ten", "2026-12-05T10:00:00+00:00"), ("Dated half past nine", "2026-12-05T09:30:00+00:00")]

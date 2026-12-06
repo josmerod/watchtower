@@ -34,7 +34,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_venturebeat as etl
 from src.services import content_search
 from src.services.content_search import ContentSearchIndex
-from src.utils import datetime_utils
+from src.utils import datetime_utils, file_system
 from src.watchers.data_freshness_watcher import newest_item_epoch
 from Tests.etl.clocks import madrid_clock
 
@@ -47,6 +47,7 @@ NO_ENTRIES = b"""<?xml version="1.0" encoding="UTF-8"?>
 </rss>
 """
 PREVIOUS = b'[{"title": "yesterday"}]'
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
 
 
 def _feed(source: str) -> bytes:
@@ -154,14 +155,16 @@ def _saved(root: Path) -> list[dict]:
 
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: Path) -> None:
     """Every feed refuses the connection: nothing was read, so the run ends with an error. Each feed is asked once: a failure is logged and the run goes on, as before."""
-    client = _serve(monkeypatch, **{url: requests.ConnectionError("network down") for url in etl.RSS_FEEDS.values()})
+    client = _serve(monkeypatch, **{url: requests.ConnectionError(MARK) for url in etl.RSS_FEEDS.values()})
     caplog.set_level(logging.ERROR, logger="VentureBeatETL")
 
     with pytest.raises(RuntimeError, match="VentureBeat ETL read nothing"):
         etl.main()
 
     assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
-    assert caplog.text.count("Could not fetch or parse feed from") == len(FEEDS)  # said for each feed, as before
+    lines = [record.getMessage() for record in caplog.records if record.name == "VentureBeatETL"]
+    assert lines == [f"Could not fetch or parse feed from {source}: ConnectionError" for source in FEEDS] + ["VentureBeat ETL failed: RuntimeError"]  # said for each feed and for the run, with the type of the error: its message quotes the address (T-397)
+    assert not any(MARK in line for line in lines)
     _kept(previous)
 
 
@@ -201,7 +204,7 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeyp
     etl.main()
 
     assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
-    assert "Could not fetch or parse feed from venturebeat_security: network down" in caplog.text
+    assert "Could not fetch or parse feed from venturebeat_security: ConnectionError" in caplog.text  # the type of the error, never its message (T-397)
     assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "venturebeat_security"]
 
 
@@ -220,7 +223,7 @@ def test_the_feeds_are_read_with_requests_and_the_project_user_agent(root: Path,
 
 
 def test_a_refused_feed_is_asked_once_and_the_others_are_saved(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The gaming feed answers 403: it is not asked again in the run, the line says the status, and the five others are saved.
+    """The gaming feed answers 403: it is not asked again in the run, the line says the type of the error, and the five others are saved.
 
     A refusal is left alone until the next cycle: the site answers 429 to a burst of requests, so asking again at once
     would cost the run the feeds that come next.
@@ -232,7 +235,7 @@ def test_a_refused_feed_is_asked_once_and_the_others_are_saved(root: Path, monke
     etl.main()
 
     assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]  # the refused feed once, like the others
-    assert "Could not fetch or parse feed from venturebeat_gaming: 403 Client Error for the feed" in caplog.text
+    assert "Could not fetch or parse feed from venturebeat_gaming: HTTPError" in caplog.text  # the type of the error: the message says the status (T-397)
     assert [item["source"] for item in _saved(root)] == [source for source in FEEDS if source != "venturebeat_gaming"]
 
 
@@ -308,7 +311,7 @@ def _run_out_of_space(monkeypatch: pytest.MonkeyPatch, writes_before: int) -> No
         file.write("[{")  # type: ignore[attr-defined]
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(etl.json, "dump", dump)
+    monkeypatch.setattr(file_system.json, "dump", dump)  # the helper dumps: write_json_whole, of src/utils/file_system
 
 
 @pytest.mark.parametrize("failing", ["the dated copy", "the latest file"])
@@ -360,6 +363,23 @@ def test_a_date_that_takes_the_iso_branch_and_cannot_be_read_there_stays_raw(roo
     (entry,) = [item for item in _saved(root) if item["source"] == "venturebeat_main"]
     assert entry["published"] == malformed
     assert f"Could not parse publication date '{malformed}' for entry 'malformed' from venturebeat_main" in caplog.text
+
+
+def test_the_line_of_a_date_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the error of the date. It names its type: the message quotes the text the feed wrote (T-397)."""
+
+    def unreadable(*_: object) -> str:
+        raise ValueError(MARK)
+
+    monkeypatch.setattr(etl, "published_date", unreadable)
+    _serve(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+
+    etl.main()
+
+    warnings = [record.getMessage() for record in caplog.records if record.name == "VentureBeatETL" and record.levelname == "WARNING"]
+    assert warnings == [f"Could not parse publication date 'Fri, 28 Aug 2026 06:15:13 -0400' for entry '{source} story' from {source}: ValueError. Using raw value." for source in FEEDS]
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "VentureBeatETL")
 
 
 SHAPES = [  # (the pubDate on the wire, the "published" it gives)

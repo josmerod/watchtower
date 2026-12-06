@@ -235,3 +235,41 @@ def test_the_wrapper_of_the_fetch_names_the_type_of_the_error_and_never_its_mess
 
     lines = [record for record in caplog.records if record.getMessage().startswith("Error fetching data from Hacker News API: ")]
     assert [logging.Formatter("%(message)s").format(record) for record in lines] == ["Error fetching data from Hacker News API: OSError"]
+
+
+class _SessionLosingOneStory(_Session):
+    """The API that cannot answer the second story."""
+
+    def get(self, url: str, timeout: int | None = None) -> _Response:
+        if url.endswith("/item/2.json"):
+            raise requests.ConnectionError(MARK)
+        return super().get(url, timeout)
+
+
+def test_the_line_of_a_story_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The story is lost and the rest of the list is read, as before. The line that says so interpolated the error of the request."""
+    session = _SessionLosingOneStory({LIST_URL: [1, 2], f"{API}/item/1.json": STORY})
+    monkeypatch.setattr(etl, "create_session", lambda: session)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    assert [article["hn_id"] for article in etl.get_ycombinator_data()] == ["1"]
+
+    warnings = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "WARNING"]
+    assert warnings == ["Error fetching story 2: ConnectionError"]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_an_article_that_cannot_be_processed_names_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
+    """An article no reader can look at is lost, as before. The line that says so interpolated the error."""
+
+    class Unreadable:
+        def get(self, key: str, default: Any = None) -> Any:
+            raise TypeError(MARK)
+
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl.process_ycombinator_articles([Unreadable()]) == []
+
+    errors = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert errors == ["Error processing article: TypeError"]
+    assert MARK not in caplog.text

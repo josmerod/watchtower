@@ -473,3 +473,56 @@ def test_process_data_drops_a_record_it_cannot_read() -> None:
         "data_source": "uneed_scrape_playwright",
         "topics": ["tech", "tools"],
     }
+
+
+# --- What the log says when something fails: the type of the error, never its message, which may quote an address (T-397) ---
+
+
+MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address
+
+
+class _Unreadable(dict):
+    """A record no reader can look at: every lookup raises, with the address in the message."""
+
+    def __getitem__(self, key: str) -> Any:
+        raise KeyError(MARK)
+
+
+def test_the_line_of_a_product_that_cannot_be_processed_names_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the error of the record. It names its type: the message quotes what the page carried."""
+    caplog.set_level(logging.WARNING, logger="UneedETL")
+
+    processed = etl.process_data([{"name": "Kept", "url": "https://example.test/tool/kept", "description": ""}, _Unreadable(name="Lost")])
+
+    assert [record["name"] for record in processed] == ["Kept"]
+    assert _lines(caplog) == ["Error processing item 1: KeyError"]
+    assert MARK not in caplog.text
+
+
+def test_the_lines_of_a_run_that_reads_nothing_and_cannot_keep_the_page_name_the_types_of_the_errors_and_never_their_messages(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The page cannot be kept for the next look: the line of the dump and the line of the run name the type of each error."""
+
+    def refusing_open(*_: Any, **__: Any) -> Any:
+        raise OSError(MARK)
+
+    _browser(monkeypatch, _FakePage([GOOD], []))
+    monkeypatch.setattr(etl, "open", refusing_open, raising=False)  # the ``open`` the module calls is the builtin
+    caplog.set_level(logging.WARNING, logger="UneedETL")
+
+    with pytest.raises(RuntimeError, match="No products scraped"):
+        etl.main()
+
+    assert _lines(caplog) == [f"No product link in the page after {etl.LINK_TIMEOUT_MS // 1000} s", "No products scraped.", "Debug HTML dump failed: OSError", "ETL failed: RuntimeError"]
+    assert MARK not in caplog.text
+
+
+def test_the_line_of_the_run_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """The navigation fails with the address in the message of its error: the line of the run names the type alone."""
+    _browser(monkeypatch, _FakePage([GOOD], _links(), navigation_error=PlaywrightError(MARK)))
+    caplog.set_level(logging.WARNING, logger="UneedETL")
+
+    with pytest.raises(PlaywrightError):
+        etl.main()
+
+    assert _lines(caplog) == ["ETL failed: Error"]
+    assert MARK not in caplog.text
