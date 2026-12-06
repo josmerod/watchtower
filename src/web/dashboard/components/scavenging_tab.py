@@ -34,6 +34,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output, State, dcc, html
 
+from src.exceptions.base import error_text
 from src.services.data_loader import (
     format_article_date as format_article_date_shared,
 )
@@ -314,7 +315,7 @@ def discover_categories() -> dict[str, Path]:
         logger.info(f"Discovered {len(categories)} scavenging categories: {list(categories.keys())}")
         return categories
     except Exception as e:
-        logger.error(f"Error discovering categories: {e}")
+        logger.error(f"Error discovering categories: {error_text(e)}")
         return {}
 
 
@@ -607,8 +608,8 @@ def register_scavenging_callbacks(app) -> None:
                 records.sort(key=get_sortable_date, reverse=True)
                 return _scavenging_page(records, search_term, trigger, current_page, search_id)
             except Exception as e:  # broad by design: the page must answer even when a record cannot be rendered
-                logger.error(f"Error updating scavenging results for {search_id}: {e}")
-                return dbc.Alert(f"Error al actualizar los resultados: {e}", color="danger"), dash.no_update, dash.no_update
+                logger.error(f"Error updating scavenging results for {search_id}: {error_text(e)}")
+                return dbc.Alert(f"Error al actualizar los resultados: {error_text(e)}", color="danger"), dash.no_update, dash.no_update
 
         @app.callback(
             Output(search_id, "value", allow_duplicate=True),

@@ -11,6 +11,7 @@ from dash import Input, Output, State, dcc, html
 
 # Import shared utilities
 # Import repository pattern (NEW)
+from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository, CacheEntry
 from src.services.data_loader import (
     KNOWLEDGE_SOURCES_CONFIG,
@@ -825,8 +826,10 @@ def toggle_saved_item(request: Any) -> tuple[Any, Any]:
         # since the page was rendered) toggles nothing.
         record = saved_items.lookup_candidate(h)
         saved = saved_items.toggle_saved(record) if record is not None else saved_items.is_saved(h)
-    except Exception:
-        logger.exception(f"Error toggling saved item {h}")
+    except Exception as e:
+        # The frames go into the line as text: a traceback prints the message too, which names the address a
+        # failed request asked for (T-410).
+        logger.error(f"Error toggling saved item {h}: {error_text(e)}\n{error_frames(e)}")
         saved = saved_items.is_saved(h)
     return _render_saved_subtab().children, f"{request.get('n')}|{h}|{int(saved)}"
 
@@ -960,8 +963,8 @@ def _register_period_subtab_callbacks(app, tab_def: dict[str, Any]) -> None:
                 *("primary" if name == on_screen else "secondary" for name in periods),
             )
         except Exception as e:
-            logger.error(f"Error in knowledge controller for {label}: {e}")
-            return dbc.Alert(f"Error al buscar: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
+            logger.error(f"Error in knowledge controller for {label}: {error_text(e)}")
+            return dbc.Alert(f"Error al buscar: {error_text(e)}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
 
     @app.callback(
         Output(search_id, "value", allow_duplicate=True),
@@ -1247,8 +1250,8 @@ def _register_list_subtab_callbacks(app, tab_def: dict[str, Any]) -> None:
                 *("primary" if name == on_screen else "secondary" for name in lists),
             )
         except Exception as e:
-            logger.error(f"Error in knowledge controller for {label}: {e}")
-            return dbc.Alert(f"Error al buscar: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
+            logger.error(f"Error in knowledge controller for {label}: {error_text(e)}")
+            return dbc.Alert(f"Error al buscar: {error_text(e)}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True, *idle[7:]
 
     @app.callback(
         Output(search_id, "value", allow_duplicate=True),
@@ -1318,8 +1321,8 @@ def register_knowledge_garden_callbacks(app):
                 built = _knowledge_view(keys, search_term=(search_term or "").strip(), display_name=label, page=page, view=view)
                 return built["content"], built["page"], view, KG_VIEW_TOGGLE_LABELS[view], _page_info(built), built["page"] <= 1, built["page"] >= built["total_pages"]
             except Exception as e:
-                logger.error(f"Error in knowledge controller for {label}: {e}")
-                return dbc.Alert(f"Error al buscar: {e}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True
+                logger.error(f"Error in knowledge controller for {label}: {error_text(e)}")
+                return dbc.Alert(f"Error al buscar: {error_text(e)}", color="danger"), 1, dash.no_update, dash.no_update, dash.no_update, True, True
 
         @app.callback(
             Output(search_id, "value", allow_duplicate=True),
@@ -1437,8 +1440,8 @@ def register_knowledge_garden_callbacks(app):
                 )
             return html.Div(sections)
         except Exception as e:
-            logger.error(f"Error in KG global search: {e}")
-            return dbc.Alert(f"Error en la búsqueda global: {e}", color="danger")
+            logger.error(f"Error in KG global search: {error_text(e)}")
+            return dbc.Alert(f"Error en la búsqueda global: {error_text(e)}", color="danger")
 
 
 # Main function to render the knowledge garden tab
