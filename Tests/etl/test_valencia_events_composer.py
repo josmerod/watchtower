@@ -20,7 +20,7 @@ import pytest
 import requests
 
 from src.config.settings import get_settings
-from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.base import ETLError
 from src.etl.news.valencia_events import geocode, http, pages
 from src.etl.news.valencia_events.categories import CATEGORIES
@@ -256,11 +256,11 @@ def _patch_get(monkeypatch, answers: dict[str, int]) -> list[tuple]:
     return calls
 
 
-def test_fetch_page_sends_a_branded_user_agent_and_returns_the_body(monkeypatch):
+def test_fetch_page_sends_the_project_s_user_agent_and_returns_the_body(monkeypatch):
     calls = _patch_get(monkeypatch, {"https://www.example.invalid/a": 200})
 
     assert http.fetch_page("https://www.example.invalid/a") == b""
-    assert calls == [("https://www.example.invalid/a", {"User-Agent": SCRAPER_BRANDED_USER_AGENT}, http.REQUEST_TIMEOUT_SECONDS)]
+    assert calls == [("https://www.example.invalid/a", {"User-Agent": WATCHTOWER_USER_AGENT}, http.REQUEST_TIMEOUT_SECONDS)]
 
 
 def test_a_refused_host_is_not_asked_again_in_the_run(monkeypatch):

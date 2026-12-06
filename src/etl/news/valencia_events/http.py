@@ -1,9 +1,11 @@
 """One plain HTTP GET per page, shared by the Valencia event sources.
 
 Nothing here keeps a session or rotates proxies: a source is a public page read
-once per run with an identifiable User-Agent. A 403 or 429 is not retried and
-does not trip a retry loop: it means the host does not want the traffic, so the
-rest of the run leaves that host alone and the composer reports it.
+once per run under the project's own User-Agent (``WATCHTOWER_USER_AGENT``
+since T-418: the seventeen sources read the same records under it and under
+the agent they had on 2026-12-06). A 403 or 429 is not retried and does not
+trip a retry loop: it means the host does not want the traffic, so the rest of
+the run leaves that host alone and the composer reports it.
 
 A page that answers but no longer shows its listing is reported too
 (:class:`PageChangedError`): "the page changed" and "no events published" are
@@ -15,7 +17,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 
 REQUEST_TIMEOUT_SECONDS = 30
 PAUSE_BETWEEN_REQUESTS_SECONDS = 1.0
@@ -92,7 +94,7 @@ def pause() -> None:
     time.sleep(PAUSE_BETWEEN_REQUESTS_SECONDS)
 
 
-def fetch_page(url: str, *, user_agent: str = SCRAPER_BRANDED_USER_AGENT) -> bytes:
+def fetch_page(url: str, *, user_agent: str = WATCHTOWER_USER_AGENT) -> bytes:
     """GET ``url`` once and return the raw body.
 
     ``requests.get`` is looked up on the module when the call is made, not
