@@ -152,6 +152,9 @@ def load_coursera_data():
 
     # Standardize columns
     # title, url, description, institution, subject, language, duration, start_date, is_free, certificate_offered, scraped_at
+    # The added date, under the first of its names the file carries: ``scraped_at``, which both Coursera ETLs write on every course, and else
+    # ``retrieved_at`` or ``last_updated``. Only that one is renamed: two of them in one column would hand the read below a frame, not a stamp.
+    added_date = next((name for name in ("scraped_at", "retrieved_at", "last_updated") if name in df.columns), "scraped_at")
     df.rename(
         columns={
             "name": "title",  # common alternative
@@ -161,8 +164,7 @@ def load_coursera_data():
             "startDate": "start_date_str",
             "isFree": "is_free",
             "hasCertificate": "certificate_offered",
-            "retrieved_at": "scraped_at_str",  # If this is the scrape date
-            "last_updated": "scraped_at_str",  # Another common name for scrape date
+            added_date: "scraped_at_str",  # the added date, whichever of its names the file gives it
         },
         inplace=True,
     )
@@ -491,9 +493,13 @@ def ensure_courses_data(force_refresh: bool = False):
 
 # --- Layout Rendering Functions ---
 def format_coursera_display_date(dt_obj):
-    if pd.isna(dt_obj) or dt_obj is None:
+    """The day a row's stamp names, as the Udemy table shows it: ISO, and "N/A" for a row without a stamp."""
+    if dt_obj is None or pd.isna(dt_obj):
         return "N/A"
-    return dt_obj.strftime("%Y-%m-%d")
+    try:
+        return dt_obj.strftime("%Y-%m-%d")
+    except Exception:  # not a moment (a text the loader could not read): its first ten characters, as the Udemy table shows
+        return str(dt_obj)[:10]
 
 
 def create_coursera_table(df_subset):
@@ -509,6 +515,7 @@ def create_coursera_table(df_subset):
                     html.Th("Tema"),
                     html.Th("Idioma"),
                     html.Th("Duración"),
+                    html.Th("Fecha de alta"),
                 ]
             )
         )
@@ -530,6 +537,7 @@ def create_coursera_table(df_subset):
                     html.Td(row.get("subject", "N/A")),
                     html.Td(row.get("language", "N/A")),
                     html.Td(row.get("duration", "N/A")),
+                    html.Td(format_coursera_display_date(row.get("scraped_at"))),
                 ]
             )
         )
