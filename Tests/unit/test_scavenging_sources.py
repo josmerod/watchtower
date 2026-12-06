@@ -5,6 +5,10 @@ data/scavenging/ legacy fallback when a canonical is missing, adapter
 normalization of canonical model dumps, empty-state rendering, and
 multi-source rendering. All paths point at tmp_path fixtures — no real
 data/ files are touched.
+
+Viajeros Piratas is the one source without a fallback (T-417): its entry
+names the file its ETL writes alone, and the old file under data/scavenging/,
+which nothing has rewritten since 2026-08-28, no longer reaches the tab.
 """
 
 import json
@@ -137,9 +141,52 @@ def test_travel_deal_adapter_maps_canonical_model_dump():
     assert adapted["currency"] == "EUR"
 
 
-def test_travel_deal_adapter_passes_legacy_shape_through():
-    legacy = {"title": "T", "link": "l", "published": "p", "summary": "s", "category": "viajeros_piratas", "source": "viajeros_piratas_etl", "price": "99€", "deal_type": "hotel"}
-    assert _adapt_travel_deal(dict(legacy)) == legacy
+# --- Viajeros Piratas: its file alone (T-417) --------------------------------------
+
+# What data/scavenging/viajeros_piratas_deals.json holds: the display shape of before, ``published`` where the deals of
+# today carry ``published_at``. Its addresses are made up.
+OLD_VIAJEROS_OFFERS = [
+    {"title": "Hotel en la playa de antes", "link": "https://example.invalid/oferta/antigua/1", "published": "2026-08-28T10:00:00", "summary": "Una oferta de agosto", "category": "viajeros_piratas", "source": "viajeros_piratas_etl", "price": "99€", "deal_type": "hotel"},
+    {"title": "Vuelo a Roma de antes", "link": "https://example.invalid/oferta/antigua/2", "published": "2026-08-27T10:00:00", "summary": "Otra de agosto", "category": "viajeros_piratas", "source": "viajeros_piratas_etl", "price": "39€", "deal_type": "flight"},
+]
+
+
+def _below_data(path: str) -> Path:
+    """The part of a path the configuration declares that comes below ``data/``."""
+    parts = Path(path).parts
+    return Path(*parts[len(parts) - parts[::-1].index("data") :])
+
+
+def _viajeros_entry_under(root: Path) -> dict:
+    """The entry of Viajeros Piratas as the configuration declares it, with what its paths name below ``data/`` under ``root``: the real data/ is never read."""
+    (source,) = [source for source in scavenging_tab.SCAVENGING_SOURCES if source["key"] == "viajeros_piratas"]
+    return {**source, "paths": [str(root / _below_data(path)) for path in source["paths"]]}
+
+
+def test_the_viajeros_entry_names_its_file_alone():
+    """One path, the file its ETL writes, and none under scavenging/. Paths by name only: the real data/ is never read here."""
+    paths = _viajeros_entry_under(Path("nowhere"))["paths"]
+
+    assert [Path(path).relative_to("nowhere").as_posix() for path in paths] == ["viajeros_piratas/output/viajeros_piratas_deals.json"]
+
+
+def test_without_its_file_viajeros_is_a_source_without_data_even_where_the_old_scavenging_file_is(tmp_path, monkeypatch):
+    """T-417. The old file under scavenging/ was the fallback of the entry: whenever the canonical file was missing, the subtab showed
+    the offers of August. As any other source without its file, Viajeros now has no records and no subtab. The old file stays on disk:
+    deleting it is the user's decision (T-379)."""
+    old_file = tmp_path / "scavenging" / "viajeros_piratas_deals.json"
+    _write_json(old_file, OLD_VIAJEROS_OFFERS)  # where it has been since August; the canonical file is missing
+    monkeypatch.setattr(scavenging_tab, "SCAVENGING_SOURCES", [_viajeros_entry_under(tmp_path)])
+
+    assert get_scavenging_data("viajeros_piratas") == []  # the empty state, not the old offers
+    assert discover_categories() == {}
+    rendered = str(render_scavenging_tab())
+    assert "Viajeros piratas" not in rendered and "No hay datos de ofertas" in rendered
+    assert json.loads(old_file.read_text(encoding="utf-8")) == OLD_VIAJEROS_OFFERS  # historical: nothing of the tab touches it
+
+    _write_json(tmp_path / "viajeros_piratas" / "output" / "viajeros_piratas_deals.json", [VIAJEROS_DUMP])  # the file of today, where its ETL writes it
+    assert [record["title"] for record in get_scavenging_data("viajeros_piratas")] == ["Hotel Maldivas"]
+    assert "Viajeros piratas" in str(render_scavenging_tab())
 
 
 def test_gumroad_adapter_maps_canonical_model_dump():

@@ -3,11 +3,13 @@ Improved with premium table layout, clickable links, and search functionality.
 
 Sources are config-driven via SCAVENGING_SOURCES (mirroring the News tab
 pattern): each entry declares the canonical output file written by its
-goldigging ETL, plus a deprecated legacy fallback under data/scavenging/ so
-historical server data keeps rendering until each ETL's next run refreshes
-the canonical file. Epic free reads the free games of the week through the
-JSON API of Free To Keep, the route that answers a client without a browser
-(T-157).
+goldigging ETL, and most of them a deprecated legacy fallback under
+data/scavenging/ as well, so historical server data keeps rendering until
+each ETL's next run refreshes the canonical file. Viajeros Piratas has no
+fallback (T-417): nothing had rewritten its old file since 2026-08-28, and
+the tab showed those offers whenever the canonical file was missing. Epic
+free reads the free games of the week through the JSON API of Free To Keep,
+the route that answers a client without a browser (T-157).
 
 Since T-148 (2026-11-30) the tab is «Shopping + Scavenging»: what used to be
 the Deals tab of its own (Lifetimo) is a subtab here, and so is Product Hunt,
@@ -73,11 +75,11 @@ def _iso(value: Any) -> str:
 def _adapt_travel_deal(item: dict[str, Any]) -> dict[str, Any]:
     """Normalize a TravelDeal dump (canonical viajeros_piratas output) for display.
 
-    Legacy scavenging-shaped records (the deprecated fallback file) pass
-    through unchanged so both paths render identically.
+    The file holds one shape only: every record is a TravelDeal, with its
+    ``deal_id`` and its ``published_at``. The display shape of before came from
+    the deprecated file under data/scavenging/, which the tab no longer reads
+    (T-417), so no record is passed through unchanged.
     """
-    if "deal_id" not in item and "published_at" not in item:
-        return item
     price = item.get("price")
     price_label = f"{price}€" if isinstance(price, (int, float)) and price > 0 else item.get("raw_price", "")
     return {
@@ -171,7 +173,8 @@ def _adapt_uneed_product(item: dict[str, Any]) -> dict[str, Any]:
 
 # Canonical path first; the data/scavenging/ entry is the deprecated legacy
 # fallback (T-067, 2026-08) kept only so historical server files keep
-# rendering until each ETL's next run writes its canonical output.
+# rendering until each ETL's next run writes its canonical output. Viajeros
+# Piratas alone has none (T-417), as its entry says.
 SCAVENGING_SOURCES: list[dict[str, Any]] = [
     {
         "key": "audiobooks",
@@ -222,14 +225,13 @@ SCAVENGING_SOURCES: list[dict[str, Any]] = [
         ],
     },
     {
+        # No fallback (T-417): the old file under data/scavenging/ has had no writer since 2026-08-28, and read whenever this
+        # one was missing it showed the offers of August. Without its file the source is empty, like any other.
         "key": "viajeros_piratas",
         "label": "Viajeros piratas",
         "category": "viajeros_piratas",
         "adapter": _adapt_travel_deal,
-        "paths": [
-            get_data_path("viajeros_piratas", "output", "viajeros_piratas_deals.json"),
-            get_data_path("scavenging", "viajeros_piratas_deals.json"),  # deprecated fallback
-        ],
+        "paths": [get_data_path("viajeros_piratas", "output", "viajeros_piratas_deals.json")],
     },
     {
         "key": "humble_books",
