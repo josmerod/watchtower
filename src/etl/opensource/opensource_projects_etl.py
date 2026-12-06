@@ -556,6 +556,10 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
         def is_github(record: dict[str, Any]) -> bool:
             return (urlparse(str(record.get("url") or "")).hostname or "").lower() == "github.com"
 
+        def key_of(record: dict[str, Any]) -> str:
+            """The repository's key (``github.com/owner/repo``): a log line names a record so, never by its address (T-410)."""
+            return normalize_repo_url(record["url"])
+
         candidates = [*work.values(), *(record for key, record in stored.items() if key not in work)]
         pending = sorted(
             (record for record in candidates if record.get("url") and is_github(record) and _github_due(record, now)),
@@ -584,10 +588,10 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
             if _blocked_repository(response.status_code, payload):
                 record["github_checked_at"] = now  # as a 404: nothing to ask again this week
                 self._touch(work, record)
-                self.logger.warning(f"GitHub answered 451 for {record['url']}: the repository is blocked there; asked again in a week")
+                self.logger.warning(f"GitHub answered 451 for {key_of(record)}: the repository is blocked there; asked again in a week")
                 continue
             if response.status_code != 200 or not isinstance(payload, dict):
-                self.logger.warning(f"GitHub answered {response.status_code} for {record['url']}; the rest waits for the next run")
+                self.logger.warning(f"GitHub answered {response.status_code} for {key_of(record)}; the rest waits for the next run")
                 break
             done += 1
             info = parse_github_repo(payload)
@@ -607,7 +611,7 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
 
     # -- transform ---------------------------------------------------------------------
     def transform(self, data: list[dict[str, Any]]) -> list[OpenSourceProjectItem]:
-        """Raw records as models, their title and description plain text; one that does not fit is dropped with its URL in the log. A date keeps the zone it came with."""
+        """Raw records as models, their title and description plain text; one that does not fit is dropped, named by its key in the log (T-410: never by its address, which can carry a key). A date keeps the zone it came with."""
         transformed: list[OpenSourceProjectItem] = []
         for raw in data:
             fields = {field: value for field, value in raw.items() if not field.startswith("_")}
@@ -617,7 +621,7 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
             try:
                 transformed.append(OpenSourceProjectItem(**fields))
             except ValidationError as error:
-                self.logger.warning(f"Record dropped, it does not fit the model ({raw.get('url')}): {error.error_count()} invalid field(s)")
+                self.logger.warning(f"Record dropped, it does not fit the model ({raw.get('_key') or raw.get('title')}): {error.error_count()} invalid field(s)")
         return transformed
 
     # -- load --------------------------------------------------------------------------

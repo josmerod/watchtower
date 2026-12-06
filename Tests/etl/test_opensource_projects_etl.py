@@ -19,6 +19,7 @@ from src.etl.opensource.opensource_projects_etl import BASE_URL, FEED_URL, GITHU
 from src.exceptions.etl import ETLError
 from src.models.opensource_model import OpenSourceProjectItem
 from src.watchers.data_freshness_watcher import newest_item_epoch
+from Tests.etl import etl_log_types_support as s
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TRILIUM = "https://github.com/triliumnext/trilium"
@@ -624,7 +625,9 @@ class TestExtractCompletion:
 
         assert len(records) == 2
         assert all("stars_count" not in r and "github_checked_at" not in r for r in records)
-        assert "answered 403" in caplog.text
+        said = [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("GitHub answered")]
+        assert said == ["GitHub answered 403 for github.com/triliumnext/trilium; the rest waits for the next run"]  # the repository by its key: never by its address (T-410)
+        assert "https://" not in caplog.text
         assert web.asked_github() == [f"{GITHUB_API}/triliumnext/trilium"]
 
     def test_a_github_that_does_not_answer_ends_the_step_and_not_the_run(self, etl, monkeypatch):
@@ -669,7 +672,9 @@ class TestExtractCompletion:
         assert by_url[TRILIUM]["github_checked_at"]
         assert "stars_count" not in by_url[TRILIUM]
         assert by_url[MYGO]["stars_count"] == 1200
-        assert "answered 451" in caplog.text
+        said = [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("GitHub answered")]
+        assert said == ["GitHub answered 451 for github.com/triliumnext/trilium: the repository is blocked there; asked again in a week"]  # the repository by its key: never by its address (T-410)
+        assert "https://" not in caplog.text
         # Not asked again before a week, as a repository gone from GitHub is not; asked again after it.
         stored(etl, *latest_after(etl, list(by_url.values())))
         web.requests.clear()
@@ -698,6 +703,24 @@ class TestExtractCompletion:
         assert all("github_checked_at" not in r and "stars_count" not in r for r in records)
         assert "answered 451" in caplog.text
 
+    def test_githubs_answers_name_the_repository_by_its_key_never_by_an_address_that_carries_a_key(self, etl, monkeypatch, caplog):
+        """What production met when a record's address carries a key: the two warnings name the repository by its key and say the status, and neither the address nor the key is in the log (T-410). The step goes on past a blocked repository and stops at a refusal, as before."""
+        blocked = {"title": "A project", "url": "https://github.com/o/blocked?key=NOT-A-REAL-KEY", "published_at": "2026-11-28 02:00:00"}  # made up: no such repository, and no such key
+        refused = {"title": "Another", "url": "https://github.com/o/refused?key=NOT-A-REAL-KEY", "published_at": "2026-11-27 02:00:00"}  # made up as well
+        work = {"github.com/o/blocked": blocked, "github.com/o/refused": refused}
+        answers = {blocked["url"]: FakeResponse(451, {}, {"message": "Repository access blocked"}), refused["url"]: FakeResponse(403, {}, {})}
+        monkeypatch.setattr(etl, "_github_request", lambda url: answers[url])
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            etl._complete_github({}, work)
+
+        assert s.loud(caplog, etl.logger.name) == [
+            ("WARNING", "GitHub answered 451 for github.com/o/blocked: the repository is blocked there; asked again in a week", False),
+            ("WARNING", "GitHub answered 403 for github.com/o/refused; the rest waits for the next run", False),
+        ]
+        assert "https://" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
+        assert blocked["github_checked_at"] is not None and refused.get("github_checked_at") is None
+
     def test_a_token_raises_the_budget(self, etl, monkeypatch):
         etl.github_token = "not-a-real-token"
         assert etl.github_lookups_per_run * 10 == 300
@@ -724,7 +747,7 @@ class TestGithubDue:
 
 # --- transform and load --------------------------------------------------------------------
 class TestTransformAndLoad:
-    def test_a_record_that_does_not_fit_is_dropped_with_its_url(self, etl, caplog):
+    def test_a_record_that_does_not_fit_is_dropped_with_its_key(self, etl, caplog):
         good = {"title": "A project", "url": "https://github.com/a/b", "published_at": datetime(2026, 11, 28)}
         bad = {"title": "No url", "url": None, "_key": "x"}
 
@@ -732,7 +755,17 @@ class TestTransformAndLoad:
             transformed = etl.transform([good, bad])
 
         assert [item.url for item in transformed] == ["https://github.com/a/b"]
-        assert "does not fit the model (None)" in caplog.text
+        assert s.loud(caplog, etl.logger.name) == [("WARNING", "Record dropped, it does not fit the model (x): 1 invalid field(s)", False)]  # the record by its key: never by its address (T-410)
+
+    def test_a_record_whose_address_carries_a_key_is_dropped_by_its_key_and_the_key_is_not_in_the_log(self, etl, caplog):
+        """The line of a record that does not fit names it by its key and counts the invalid fields: neither the address of the record nor the key in it is in the log (T-410)."""
+        bad = {"title": "Broken", "url": "https://example.invalid/o/r?key=NOT-A-REAL-KEY", "_key": "example.invalid/o/r", "views_count": "many"}  # made up, and so is its key
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            assert etl.transform([bad]) == []
+
+        assert s.loud(caplog, etl.logger.name) == [("WARNING", "Record dropped, it does not fit the model (example.invalid/o/r): 1 invalid field(s)", False)]
+        assert "https://" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
     def test_load_merges_newest_first_and_keeps_what_it_did_not_touch(self, etl):
         stored(etl, stored_record("old", "one", "2026-04-01 07:26:03.537000"), stored_record("old", "two", "2026-03-01 07:26:03"), {"not": "a record"}, ["a", "list"])
