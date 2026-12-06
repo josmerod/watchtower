@@ -3,7 +3,8 @@
 ``api/public.py``, ``alerts/rules_store.py``, ``repositories/base_repository.py`` and the readers of the two models
 have no line to change: the guard of the stamps finds nothing in them, and each reader either reads no stamp at all,
 or reads one value at a time into an aware instant whatever way the stamp says it. ``data_quality/deduplication.py``
-and the Metrics tab are measured in their own test files.
+and the Metrics tab are measured in their own test files. The search index and the radar read no stamp into a
+``datetime``: an item takes an epoch from ``sortable_date()``, so a file may mix the ways of saying an instant.
 
 Each test drives a reader with one instant said the three ways a file says it (with ``+00:00``, with ``Z``, without its
 zone), under the clock of Madrid and under the clock of UTC where the reader has one, so that a change that breaks one
@@ -18,7 +19,8 @@ from typing import Any
 import pytest
 
 from src.alerts import rules_store
-from src.web.dashboard.components import benchmarks_tab, price_watch_tab, security_tab, spanish_public_aid_tab
+from src.services.content_search import build_index
+from src.web.dashboard.components import benchmarks_tab, price_watch_tab, security_tab, spanish_public_aid_tab, tech_radar_tab
 from src.web.dashboard import utils as dashboard_utils
 from Tests.etl.clocks import madrid_clock, utc_clock
 
@@ -118,3 +120,52 @@ def test_the_sentence_of_a_stale_source_names_utc_whatever_the_clock(monkeypatch
     rule = rules_store.build_freshness_rule({"key": "cursos", "label": "Cursos", "age_hours": 8, "status": "stale"}, now=evening.timestamp())
 
     assert rule["description"] == "Fuente Cursos sin datos desde 2026-12-06 10:00 UTC (8 h)"
+
+
+# --- The search index and the radar: an epoch per item (services/content_search.py:153, :172, :189; tech_radar_tab.py:204, :275) -----
+# The files whose stamps began to carry their zone under T-409 are read here: a channel of YouTube, the alphaXiv feed and the
+# Ollama library of the radar. An item takes an epoch from sortable_date(), never a datetime, so a file may say one instant
+# with its zone and the next without, and nothing meets a clock of the process.
+
+INDEX_INSTANTS = [datetime(2026, 11, 28, 12, 20), datetime(2026, 11, 26, 23, 30), datetime(2026, 11, 25, 9, 0)]  # newest first
+INDEX_EPOCHS = [instant.replace(tzinfo=UTC).timestamp() for instant in INDEX_INSTANTS]
+OLLAMA = next(source for source in tech_radar_tab.RADAR_SOURCES if source["key"] == "ollama")
+
+
+def _write(root, relative: str, rows: list[dict[str, Any]]) -> None:
+    """Write ``rows`` as the JSON file ``relative`` under a temporary data root."""
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(rows), encoding="utf-8")
+
+
+@pytest.mark.parametrize("way", WAY_IDS)
+def test_the_search_index_dates_and_orders_an_item_by_its_instant_whichever_way_it_is_said(tmp_path, way: str) -> None:
+    """``services/content_search.py:146-189``: a paper, a video, a coin and a release without a date, each with its epoch."""
+    stamps = [said(instant, way) for instant in INDEX_INSTANTS]
+    _write(tmp_path, "arxiv/alphaxiv_trending_latest.json", [{"title": "Paper", "link": "https://example.invalid/paper", "published": stamps[0]}])
+    _write(tmp_path, "youtube/Chan/youtube_videos.json", [{"title": "Video", "url": "https://example.invalid/video", "published_at": stamps[1]}])
+    _write(tmp_path, "markets/coingecko_latest.json", [{"id": "coin", "name": "Coin", "symbol": "cnt", "fetched_at": stamps[2]}])
+    _write(tmp_path, "github/stack_releases_latest.json", [{"title": "Release", "link": "https://example.invalid/release"}])
+
+    items = build_index(tmp_path)
+
+    assert {item["title"]: item["_epoch"] for item in items} == {"Paper": INDEX_EPOCHS[0], "Video": INDEX_EPOCHS[1], "Coin (CNT)": INDEX_EPOCHS[2], "Release": 0.0}
+    assert [item["title"] for item in sorted(items, key=lambda item: item["_epoch"], reverse=True)] == ["Paper", "Video", "Coin (CNT)", "Release"]
+
+
+@pytest.mark.parametrize("way", WAY_IDS)
+@pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
+def test_the_radar_orders_the_ollama_library_by_the_instants_whichever_way_each_is_said(monkeypatch: pytest.MonkeyPatch, way: str, clock: str) -> None:
+    """``tech_radar_tab.py:204/:228/:275``: the library of Ollama, dated by ``published`` and else by ``fetched_at``, newest first."""
+    monkeypatch.setattr(tech_radar_tab, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
+    stamps = [said(instant, way) for instant in INDEX_INSTANTS]
+    rows = [
+        {"title": "Model b", "link": "https://example.invalid/b", "published": stamps[1]},
+        {"title": "Model a", "link": "https://example.invalid/a", "published": stamps[0]},
+        {"title": "Model c", "link": "https://example.invalid/c", "fetched_at": stamps[2]},
+    ]
+
+    texts = _texts(tech_radar_tab._render_source_section(OLLAMA, all_data={OLLAMA["file"]: rows}))
+
+    assert [text for text in texts if text.startswith("Model ") or text[:4] == "2026"] == ["Model a", "2026-11-28", "Model b", "2026-11-26", "Model c", "2026-11-25"]
