@@ -584,7 +584,7 @@ def rules_list_content() -> Any:
         return dbc.Alert(STORE_UNREADABLE, color="danger", dismissable=True, className="mb-0")
     except Exception as e:
         logger.error("The list of alert rules could not be read: %s", e)
-        return dbc.Alert(f"Error al cargar las reglas: {e!s}", color="danger", dismissable=True, className="mb-0")
+        return dbc.Alert(f"Error al cargar las reglas: {type(e).__name__}", color="danger", dismissable=True, className="mb-0")
 
 
 def daily_summary_content() -> Any:

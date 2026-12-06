@@ -37,6 +37,7 @@ from src.web.dashboard.search_utils import (
     filter_content,
     highlight_segments,
 )
+from src.web.dashboard.source_names import source_name
 from src.web.dashboard.utils import clicked_prop  # Trendshift (T-224): which period button was clicked
 
 logger = get_logger(__name__)
@@ -54,6 +55,28 @@ def _kg_sort_key(article: dict) -> Any:
 # Stamp of a file that is not there (T-249). No real (modification time, size) pair equals it, so the empty answer
 # cached under it ends the moment the file appears, as a loaded answer ends when its file is rewritten (T-197).
 _NO_FILE_STAMP = (-1, -1)
+
+
+def _display_source(item: dict[str, Any], fallback_name: str) -> Any:
+    """What the garden shows as the source of ``item``: the name of its ``source`` when that is a key, else what it carries, else ``fallback_name``.
+
+    Which name is right, per source:
+
+    - The key of the source is the source. Lobsters, Dev.to and LessWrong write the key of their registry as the ``source``
+      of every entry, and Open Source Projects the host of its site in a field of its model: the entry shows the name of
+      the registry (``Lobsters``, ``Dev.to``, ``LessWrong``, ``Open Source Projects``), which is also what an entry of theirs
+      that carried no ``source`` would show.
+    - The file mixes several feeds, and its reader says which one gave the entry: the entry keeps what the reader wrote.
+      Good Devs writes the host of the feed (and ``unknown`` when it could not read it), XTeink Firmware the name of the
+      firmware (``Duet``, ``VCodex``, ``BookFusion Ink``), RSS Feeds ``RSS (<feed>)``, Substack ``Substack (<newsletter>)``,
+      and each listing of «Impresión 3D» its site (``Printables``, ``MakerWorld``).
+    - An entry that carries no ``source`` (HN Ask, the Reddit listings) shows the name of its source.
+
+    A key no map names shows as it comes. The key is data and stays on the entry: the search of a subtab reads it as it
+    is, and so does the line that tells a repository of Open Source Projects from one of Trendshift.
+    """
+    source = item.get("source", fallback_name)
+    return source_name(source) if isinstance(source, str) else source
 
 
 class KnowledgeGardenRepository(BaseRepository[list[dict[str, Any]]]):
@@ -141,7 +164,7 @@ class KnowledgeGardenRepository(BaseRepository[list[dict[str, Any]]]):
         else:
             items = []
         fallback_name = self.source_name or self.data_path.stem
-        enriched = [{**item, "_kg_sort": get_sortable_date(item), "source_display_name": item.get("source", fallback_name)} for item in items if isinstance(item, dict)]
+        enriched = [{**item, "_kg_sort": get_sortable_date(item), "source_display_name": _display_source(item, fallback_name)} for item in items if isinstance(item, dict)]
         enriched.sort(key=_kg_sort_key, reverse=True)
         return enriched
 
@@ -375,7 +398,7 @@ def _render_saved_subtab() -> html.Div:
             [
                 html.Td(_save_button({"url": s.get("url"), "title": s.get("title"), "source": s.get("source")})),
                 html.Td(html.A(s.get("title", ""), href=s.get("url"), target="_blank")),
-                html.Td(s.get("source", "")),
+                html.Td(_display_source(s, "")),
                 html.Td(_saved_tab_badge(s.get("tab"))),
                 html.Td(s.get("saved_at", "")),
             ]
@@ -529,7 +552,7 @@ def _knowledge_card(article: dict, search_term: str = "") -> dbc.Col:
     header = html.Div(
         [
             _save_button(article),
-            dbc.Badge(article.get("source_display_name", "Knowledge"), color="secondary", pill=True, className="text-lowercase ms-auto"),
+            dbc.Badge(article.get("source_display_name", "Knowledge"), color="secondary", pill=True, className="ms-auto"),  # no text-lowercase: the name keeps its case
         ],
         className="d-flex align-items-center mb-1",
     )
@@ -609,7 +632,7 @@ def _knowledge_view(source_keys, search_term: str = "", display_name: str = "Kno
 
     page_items, total_pages, page = paginate(all_articles_for_tab, page, MAX_ARTICLES_PER_SOURCE)
     # The items come from a cache every subtab shares: they are tagged on copies.
-    page_items = [article if "source_display_name" in article else {**article, "source_display_name": article.get("source", display_name)} for article in page_items]
+    page_items = [article if "source_display_name" in article else {**article, "source_display_name": _display_source(article, display_name)} for article in page_items]
     built = {"page": page, "showing": len(page_items), "total": len(all_articles_for_tab), "total_pages": total_pages}
     found_alert = dbc.Alert(f"🌱 {len(all_articles_for_tab)} resultados para «{search_term}»", color="success", className="mb-3") if search_term else None
 
@@ -1067,7 +1090,7 @@ def _kg_stl_card(article: dict[str, Any], search_term: str = "") -> dbc.Col:
     """
     title = str(article.get("title") or "Sin título")
     url = article.get("url")
-    site = article.get("source_display_name") or article.get("source") or ""
+    site = article.get("source_display_name") or _display_source(article, "") or ""
     meta, by = _kg_stl_meta(article), _kg_stl_by_line(article)
     snippet = _plain_text(str(article.get("summary") or ""))
     title_children = highlight_segments(title, search_term) if search_term else title
@@ -1075,7 +1098,7 @@ def _kg_stl_card(article: dict[str, Any], search_term: str = "") -> dbc.Col:
     small = {"fontSize": "0.75rem"}
     clamp = {"overflow": "hidden", "textOverflow": "ellipsis", "display": "-webkit-box", "-webkitLineClamp": "2", "-webkitBoxOrient": "vertical"}
     body: list[Any] = [
-        html.Div([_save_button(article), dbc.Badge(site, color="secondary", pill=True, className="text-lowercase ms-auto")], className="d-flex align-items-center mb-1"),
+        html.Div([_save_button(article), dbc.Badge(site, color="secondary", pill=True, className="ms-auto")], className="d-flex align-items-center mb-1"),
         html.H6(
             html.A(title_children, href=url, target="_blank", style={"color": "#A37FFF", "textDecoration": "none"}) if url else html.Span(title_children),
             className="card-title mb-1",
@@ -1126,7 +1149,7 @@ def _kg_stl_view(source_keys: list[str], search_term: str = "", page: int = 1, v
         columns = [
             {"header": "", "cell": lambda article: _save_button(article), "td_kwargs": {"style": {"width": "2rem"}}},
             {"header": "Título", "cell": lambda article: _kg_stl_title_cell(article, search_term)},
-            {"header": "Sitio", "cell": lambda article: article.get("source_display_name") or article.get("source") or ""},
+            {"header": "Sitio", "cell": lambda article: article.get("source_display_name") or _display_source(article, "") or ""},
             # On one line: the date broke over "04:33 UTC" in a column as narrow as this one.
             {"header": "Fecha", "cell": lambda article: format_article_date(article), "td_kwargs": {"className": "text-nowrap"}},
         ]

@@ -53,6 +53,7 @@ from src.web.dashboard.search_utils import (
     create_search_input,
     filter_content,
 )
+from src.web.dashboard.source_names import source_name
 from src.web.dashboard.utils import get_data_path
 
 # Set up logging
@@ -357,6 +358,38 @@ def _tab_id(key: str) -> str:
     return f"tab-scavenging-{key}"
 
 
+def _source_name(item: dict[str, Any]) -> str:
+    """The name of the source of ``item`` when its ``source`` is a key the map knows, and what it carries otherwise; nothing without one.
+
+    The aggregator of Audiobooks and Courses writes the key of its listing as the source, and the ETL of Audible the name
+    of its module. The key is data and stays on the entry: the card and the search read the name beside it.
+    """
+    source = item.get("source")
+    return source_name(source) if isinstance(source, str) and source else ""
+
+
+def _source_line(item: dict[str, Any]) -> str | None:
+    """«Fuente: …», the line under the title of an entry: the name of its source when its ``source`` is a key, and no line without one."""
+    source = item.get("source")
+    if not source:
+        return None
+    return f"Fuente: {_source_name(item) if isinstance(source, str) else source}"
+
+
+def _searched(records: list[dict[str, Any]], term: str) -> list[dict[str, Any]]:
+    """The records a search of a subtab shows: those the shared filter finds over the fields, and those found by the name of their source.
+
+    The card says «IPTorrents» where the entry carries ``ipt``, and a word of that name is in no field: the search reads
+    it besides the key. The order of ``records`` is kept, and no record is written.
+    """
+    found = filter_content(term, records, SEARCHABLE_FIELDS)
+    if len(found) == len(records):
+        return found
+    matched = {id(record) for record in found}
+    lowered = term.lower()
+    return [record for record in records if id(record) in matched or lowered in _source_name(record).lower()]
+
+
 def create_scavenging_table(items, search_term: str = ""):
     """Create the scavenging table via the shared builder (spec 15 M1).
 
@@ -371,7 +404,7 @@ def create_scavenging_table(items, search_term: str = ""):
                 search_term,
                 title_fields=("title",),
                 url_fields=("link", "url"),
-                subtitle=f"Fuente: {item['source']}" if item.get("source") else None,
+                subtitle=_source_line(item),
             ),
         },
         {"header": "Detalles", "cell": lambda item: _details_cell(item, search_term)},
@@ -594,7 +627,7 @@ def _scavenging_page(records: list[dict[str, Any]] | None, search_term: str | No
         return dbc.Alert("Sin datos.", color="info"), _pager(search_id, 1, 0), 1
 
     term = (search_term or "").strip()
-    shown = filter_content(term, records, SEARCHABLE_FIELDS) if term else records
+    shown = _searched(records, term) if term else records
     total_pages = _total_pages(len(shown))
     page = _target_page(triggered_id, search_id, current_page, total_pages)
     page_items = shown[(page - 1) * MAX_ITEMS_PER_TAB : page * MAX_ITEMS_PER_TAB]
