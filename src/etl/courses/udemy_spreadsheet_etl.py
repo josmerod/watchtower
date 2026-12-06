@@ -20,18 +20,23 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
         self.csv_url = "https://docs.google.com/spreadsheets/d/1AZ3pw48rDAHZM3C_5S-GkKS7t8dkX9PiGLy39VAYe2U/export?format=csv&gid=2134015255"
 
     def extract(self) -> list[dict[str, Any]]:
-        """Download and parse the CSV from Google Sheets."""
+        """Download and parse the CSV from Google Sheets.
+
+        A request that fails propagates, and ``run()`` fails the run with it. Caught here and turned into an empty
+        list, it counted as an empty run, and only the third in a row failed. An empty body is read as an empty
+        answer, as it was before.
+        """
         self.logger.info(f"Downloading Udemy courses from {self.csv_url}")
         try:
             df = pd.read_csv(self.csv_url)
-            # Create a list of dicts. Fill na with empty string or None.
-            df = df.where(pd.notna(df), None)
-            records = cast("list[dict[str, Any]]", df.to_dict(orient="records"))  # a CSV's columns are str
-            self.logger.info(f"Extracted {len(records)} records.")
-            return records
-        except Exception as e:
-            self.logger.error(f"Failed to extract Data: {e}")
+        except pd.errors.EmptyDataError:
+            self.logger.info("The spreadsheet exports an empty body: no rows.")
             return []
+        # Create a list of dicts. Fill na with empty string or None.
+        df = df.where(pd.notna(df), None)
+        records = cast("list[dict[str, Any]]", df.to_dict(orient="records"))  # a CSV's columns are str
+        self.logger.info(f"Extracted {len(records)} records.")
+        return records
 
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Transform spreadsheet rows to CourseModel structures."""
@@ -116,8 +121,8 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
         latest_file = self.output_dir / "latest.json"
         try:
             write_json_whole(latest_file, data, default=str)
-        except Exception:
-            pass
+        except Exception as e:  # an archive no reader opens: the dashboard file is whole already, so the run goes on and says it
+            self.logger.warning(f"The archive latest.json was not written ({type(e).__name__})")
 
 
 if __name__ == "__main__":
