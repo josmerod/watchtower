@@ -20,6 +20,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("utils/logging.py", "LOCAL", "duration = (datetime.now() - self.start_time).total_seconds()"): "The second clock of that duration.",
     ("utils/backup_utils.py", "LOCAL", 'return f"backup_data_logs_{timestamp}"'): "The name of an archive, with the day and the hour of the machine: the name of a file keeps the clock it has, and the method is called by nobody, so nothing of the line reaches a file as an instant.",
     (
+        "watchers/base_watcher.py",
+        "HANDED",
+        "self.last_check = last_check or datetime.now(UTC)",
+    ): "The constructor of WatcherState, a class that nothing builds: the state a watcher writes is the dictionary of check(), whose last_check goes out as datetime.now(UTC).isoformat() with its zone, so nothing of this line reaches a file.",
+    (
         "utils/etl_runs.py",
         "HANDED",
         "dead = dead_rows(runs, registered_scripts(project_root), now)",
