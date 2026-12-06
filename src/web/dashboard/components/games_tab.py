@@ -1008,8 +1008,8 @@ def _tracker_frame(key: str, now: pd.Timestamp | None = None) -> tuple[pd.DataFr
     """The records of a tracker as one frame, the best discount first, and the files of it that nothing renews.
 
     The frame is None when none of its files could be read. The key shops read one file per source. A file that is
-    not there is a source whose key the user has not set, not an error; a file that cannot be read says so and is
-    left out while the others are shown.
+    not there is a source whose key the user has not set, not an error; a file that cannot be read, or whose being
+    there cannot be told, says so and is left out while the others are shown.
 
     A file that needs a key (``more_files``) whose items were last seen ``KEYED_FILE_STALE_AFTER_HOURS`` ago or
     more is not merged: its deals are not the deals of now. It is the second value instead, by file name with the
@@ -1020,9 +1020,9 @@ def _tracker_frame(key: str, now: pd.Timestamp | None = None) -> tuple[pd.DataFr
     frames = []
     not_renewed: dict[str, pd.Timestamp] = {}
     for file_name, repo in tracker["repos"].items():
-        if not repo.is_available():
-            continue
         try:
+            if not repo.is_available():
+                continue
             data = repo.get()
         except Exception as e:  # broad by design: a file the dashboard cannot read is left out of the table
             logger.error(f"Error ({tracker['name']} tracker, {file_name}): {error_text(e)}")

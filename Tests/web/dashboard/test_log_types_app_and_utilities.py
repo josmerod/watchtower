@@ -117,6 +117,11 @@ def a_tracker_file_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, error: B
     monkeypatch.setitem(games_tab.GAME_TRACKERS["eshop_jp"], "repos", {"eshop_jp_deals.json": say.Broken(error, {"is_available": lambda: True})})
 
 
+def a_tracker_file_whose_being_there_cannot_be_told(monkeypatch: pytest.MonkeyPatch, error: BaseException, workdir: Path | None) -> None:
+    """The repository of a tracker of prices fails before its file is read: even ``is_available`` raises."""
+    monkeypatch.setitem(games_tab.GAME_TRACKERS["eshop_jp"], "repos", {"eshop_jp_deals.json": say.Broken(error)})
+
+
 GAMES = [
     say.direct("games:394", games_tab, games_tab.load_deals_data, broken=("deals_repo",), log=True),
     say.direct("games:491", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
@@ -125,6 +130,8 @@ GAMES = [
     say.direct("games:554", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, log=True),
     say.direct("games:631", games_tab, games_tab.load_giveaways_data, broken=("giveaways_repo",), log=True),
     say.direct("games:1023", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_that_cannot_be_read, log=True),
+    # Asked inside the same try since T-422: a repository that fails before its file is read reaches the same line.
+    say.direct("games:1020", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_whose_being_there_cannot_be_told, log=True),
 ]
 
 
