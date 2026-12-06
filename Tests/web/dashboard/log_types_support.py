@@ -18,7 +18,7 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any, NamedTuple
 
 import dash
@@ -79,6 +79,30 @@ class Broken:
 
     def __getattr__(self, name: str) -> Callable[..., Any]:
         return refuse(self._error)
+
+
+class Unreadable:
+    """A file that is there and cannot be read: ``read_text`` raises the failure."""
+
+    def __init__(self, error: BaseException) -> None:
+        self._error = error
+
+    def exists(self) -> bool:
+        return True
+
+    def read_text(self, *args: Any, **kwargs: Any) -> str:
+        raise self._error
+
+
+class Unwritable:
+    """A file whose folder can be made and that cannot be written: ``write_text`` raises the failure."""
+
+    def __init__(self, error: BaseException) -> None:
+        self._error = error
+        self.parent = SimpleNamespace(mkdir=lambda *args, **kwargs: None)
+
+    def write_text(self, *args: Any, **kwargs: Any) -> int:
+        raise self._error
 
 
 
@@ -199,6 +223,12 @@ def what_was_said(module: ModuleType, invoke: Callable[[], Any], caplog, capsys)
     return said, returned
 
 
+def the_texts(returned: list[str]) -> list[str]:
+    """Of the strings of what came back, those that speak of a failure, when there are; else the first ones."""
+    spoken = [text for text in returned if "rror" in text]
+    return (spoken or returned)[:6]
+
+
 def assert_named(said: Said, kind: str, *, as_type: type[Exception] | None = None, log: bool = False, page: bool = False, printed: bool = False, frames: bool = False, level: int = logging.ERROR) -> None:
     """What a handler must say of a failure of this ``kind``, wherever it speaks of it.
 
@@ -213,7 +243,7 @@ def assert_named(said: Said, kind: str, *, as_type: type[Exception] | None = Non
     if printed:
         assert any(named in text for text in said.printed), f"the console does not name the type: {said.printed}"
     if page:
-        assert any(named in text for text in said.returned), f"the page does not name the type: {said.returned[:6]}"
+        assert any(named in text for text in said.returned), f"the page does not name the type: {the_texts(said.returned)}"
     if log or frames:
         quoting = [message for number, message in said.lines if named in message and number == level]
         assert quoting, f"the log does not name the type at {logging.getLevelName(level)}: {said.lines}"

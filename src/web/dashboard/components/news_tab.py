@@ -5,6 +5,7 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import ALL, Input, Output, State, dcc, html
 
+from src.exceptions.base import error_text
 from src.services.data_loader import (
     CLOUD_UPDATES_SOURCES_CONFIG,
     FEEDS_SOURCES_CONFIG,
@@ -666,8 +667,8 @@ def register_news_search_callbacks(app):
             )
             return results_children, page
         except Exception as e:
-            logger.error(f"Error in Top Tech view callback: {e}")
-            return dbc.Alert(f"Error loading Top Tech articles: {e}", color="danger"), dash.no_update
+            logger.error(f"Error in Top Tech view callback: {error_text(e)}")
+            return dbc.Alert(f"Error loading Top Tech articles: {error_text(e)}", color="danger"), dash.no_update
 
     # Top Tech's clear-search button (same contract as the generic loop's,
     # kept out of the loop because this subtab registers its own controller)
@@ -701,8 +702,8 @@ def register_news_search_callbacks(app):
                 return _render_news_results(source_keys, search_term)
 
             except Exception as e:
-                logger.error(f"Error in news search callback for {current_search_id}: {e}")
-                return dbc.Alert(f"Error searching articles: {e}", color="danger")
+                logger.error(f"Error in news search callback for {current_search_id}: {error_text(e)}")
+                return dbc.Alert(f"Error searching articles: {error_text(e)}", color="danger")
 
         # Clear search callback
         @app.callback(
@@ -772,8 +773,8 @@ def register_news_search_callbacks(app):
             table = _build_global_results_table(results[:200], term)
             return html.Div([header_alert, html.Div(table, style={"maxHeight": "700px", "overflowY": "auto", "paddingRight": "15px"})])
         except Exception as e:
-            logger.error(f"Error in news global search: {e}")
-            return dbc.Alert(f"Error en la búsqueda global: {e}", color="danger")
+            logger.error(f"Error in news global search: {error_text(e)}")
+            return dbc.Alert(f"Error en la búsqueda global: {error_text(e)}", color="danger")
 
     # Per-subtab CSV export (spec 01 F3)
     @app.callback(
@@ -789,7 +790,7 @@ def register_news_search_callbacks(app):
             # triggered_id is a dict: .keys would be its method, and the export never ran on a click
             return subtab_csv(dash.ctx.triggered_id["keys"], _ALL_NEWS_SOURCES, get_all_news_data(), "watchtower_news") or dash.no_update
         except Exception as e:
-            logger.error(f"Error exporting news subtab: {e}")
+            logger.error(f"Error exporting news subtab: {error_text(e)}")
             return dash.no_update
 
     # ⭐ Save/unsave toggles for the "🔎 Global" results (T-053): pattern-

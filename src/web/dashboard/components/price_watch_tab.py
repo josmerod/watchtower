@@ -27,6 +27,7 @@ from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.alerts.rules_store import format_amount
+from src.exceptions.base import error_frames, error_text
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
@@ -492,8 +493,8 @@ def register_price_watch_callbacks(app: Dash) -> None:
             products = products_from(load_snapshot())
             return page_view(products, (search or "").strip(), 1, current_page, dash.ctx.triggered_id)
         except Exception as exc:  # show the failure in the tab instead of breaking the app
-            logger.exception("Precios: could not update the list")
-            return dbc.Alert(f"No se pudo actualizar la lista: {exc}", color="danger"), dash.no_update, dash.no_update, dash.no_update
+            logger.error(f"Precios: could not update the list: {error_text(exc)}\n{error_frames(exc)}")
+            return dbc.Alert(f"No se pudo actualizar la lista: {error_text(exc)}", color="danger"), dash.no_update, dash.no_update, dash.no_update
 
     @app.callback(
         Output(SEARCH_ID, "value", allow_duplicate=True),

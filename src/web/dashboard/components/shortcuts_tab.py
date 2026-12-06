@@ -16,6 +16,7 @@ import dash_bootstrap_components as dbc
 from dash import ALL, Input, Output, State, dcc, html
 
 # Import repository pattern (NEW)
+from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository
 from src.utils.logging import get_logger
 
@@ -76,7 +77,7 @@ def _load_custom_raw() -> dict[str, list[dict[str, Any]]]:
         data = json.loads(CUSTOM_SHORTCUTS_PATH.read_text(encoding="utf-8"))
         return _normalize_shortcuts_dict(data)
     except (OSError, ValueError) as e:
-        logger.warning(f"Could not read custom shortcuts: {e}")
+        logger.warning(f"Could not read custom shortcuts: {error_text(e)}")
         return {}
 
 
@@ -88,7 +89,7 @@ def _persist_custom(data: dict[str, list[dict[str, Any]]]) -> bool:
         custom_shortcuts_repo.clear_cache()
         return True
     except OSError as e:
-        logger.error(f"Could not write custom shortcuts: {e}")
+        logger.error(f"Could not write custom shortcuts: {error_text(e)}")
         return False
 
 
@@ -458,8 +459,8 @@ def register_shortcuts_callbacks(app):
             return re_render(), *[no_change] * 9
 
         except Exception as e:
-            logger.error(f"Error in shortcuts controller: {e}", exc_info=True)
-            return html.Div(dbc.Alert(f"Error: {e}", color="danger")), *[no_change] * 9
+            logger.error(f"Error in shortcuts controller: {error_text(e)}\n{error_frames(e)}")
+            return html.Div(dbc.Alert(f"Error: {error_text(e)}", color="danger")), *[no_change] * 9
 
 
 def get_all_shortcuts():
@@ -472,7 +473,7 @@ def get_all_shortcuts():
             for category_name, items in (data or {}).items():
                 shortcuts_by_category.setdefault(category_name, []).extend(items or [])
         except Exception as e:
-            logger.warning(f"Failed to load shortcuts from {repo.data_path}: {e}")
+            logger.warning(f"Failed to load shortcuts from {repo.data_path}: {error_text(e)}")
 
     return shortcuts_by_category
 

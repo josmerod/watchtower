@@ -55,6 +55,7 @@ import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
+from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository
 from src.utils.logging import get_logger
 from src.utils.text import plain_excerpt
@@ -111,7 +112,7 @@ def load_valencia_events() -> list[dict[str, Any]]:
         logger.info(f"Loaded {len(events)} Valencia events from {VALENCIA_EVENTS_FILE}")
         return events
     except Exception as e:
-        logger.error(f"Error loading Valencia events: {e}")
+        logger.error(f"Error loading Valencia events: {error_text(e)}")
         return []
 
 
@@ -927,8 +928,8 @@ def _no_data_alert() -> dbc.Alert:
     )
 
 
-def _error_alert(action: str, error: Exception) -> dbc.Alert:
-    return dbc.Alert([html.H5(f"No se pudo {action}", className="alert-heading"), html.P(str(error), className="mb-0 small")], color="danger", className="mt-3")
+def _error_alert(action: str, detail: str) -> dbc.Alert:
+    return dbc.Alert([html.H5(f"No se pudo {action}", className="alert-heading"), html.P(detail, className="mb-0 small")], color="danger", className="mt-3")
 
 
 def build_new_notice(events: list[dict[str, Any]], stamp: datetime | None, now: datetime) -> tuple[Any, str]:
@@ -1891,8 +1892,8 @@ def render_valencia_events_tab() -> html.Div:
             className="p-4",
         )
     except Exception as e:
-        logger.error(f"Error rendering Valencia events tab: {e}")
-        return html.Div([dbc.Alert(f"Error al cargar los eventos de València: {e!s}", color="danger")], className="p-4")
+        logger.error(f"Error rendering Valencia events tab: {error_text(e)}")
+        return html.Div([dbc.Alert(f"Error al cargar los eventos de València: {error_text(e)}", color="danger")], className="p-4")
 
 
 def _visit_stamp(data: Any) -> datetime | None:
@@ -2209,8 +2210,8 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         except PreventUpdate:
             raise
         except Exception as exc:  # show the failure in the tab instead of breaking the app
-            logger.exception("Valencia events: the results could not be rebuilt")
-            return (_error_alert("actualizar la lista de eventos", exc), *([unchanged] * 32))
+            logger.error(f"Valencia events: the results could not be rebuilt: {error_text(exc)}\n{error_frames(exc)}")
+            return (_error_alert("actualizar la lista de eventos", error_text(exc)), *([unchanged] * 32))
         # A filter change leaves the controls as they are; the buttons set them back, the preferences store sets the switch, the page size and the view.
         shown = [unchanged] * 11 if new_controls is None else [controls[key] for key in (SEARCH_ID, PERIOD_ID, FROM_ID, TO_ID, CATEGORY_ID, ZONE_ID, SOURCE_ID, FREE_ID, ONLY_NEW_ID, ONGOING_ID, SORT_ID)]
         if search_cleared:
@@ -2237,8 +2238,8 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         try:
             notice, label = build_new_notice(load_valencia_events(), stamp, _now())
         except Exception as exc:  # show the failure in the tab instead of breaking the app
-            logger.exception("Valencia events: the notice could not be built")
-            return _error_alert("calcular los eventos nuevos", exc), False, dash.no_update
+            logger.error(f"Valencia events: the notice could not be built: {error_text(exc)}\n{error_frames(exc)}")
+            return _error_alert("calcular los eventos nuevos", error_text(exc)), False, dash.no_update
         if not notice:
             return "", True, dash.no_update
         return notice, False, label
@@ -2260,8 +2261,8 @@ def register_valencia_events_callbacks(app: Dash) -> None:
         try:
             record = saved_items.lookup_candidate(h)
             saved = saved_items.toggle_saved(record) if record is not None else saved_items.is_saved(h)
-        except Exception:  # the star stays as the file says
-            logger.exception(f"Valencia events: the star {h} could not be toggled")
+        except Exception as e:  # the star stays as the file says
+            logger.error(f"Valencia events: the star {h} could not be toggled: {error_text(e)}\n{error_frames(e)}")
             saved = saved_items.is_saved(h)
         return f"{request.get('n')}|{h}|{int(saved)}"
 

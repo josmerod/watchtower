@@ -238,7 +238,7 @@ def test_a_page_the_controller_could_not_draw_says_so_in_spanish(fixture_videos,
     monkeypatch.setattr(dash, "callback_context", SimpleNamespace(triggered=[{"prop_id": "video-search-input-new.value", "value": "x"}]))
     page, pager, page_number = controller("all", "main", "x", "all", "date_desc", 48, None, None, 1)
 
-    assert _read(page).startswith("Error al cargar los vídeos: boom")
+    assert _read(page).startswith("Error al cargar los vídeos: RuntimeError: boom")  # the type before the message (T-410)
     assert pager is None and page_number == 1
 
 
