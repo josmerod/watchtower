@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from src.config.settings import get_settings
 from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
 from src.models.course import LinkedInLearningCourseModel
+
+MADRID_IN_WINTER = timezone(timedelta(hours=1))
 
 
 @pytest.fixture(autouse=True)
@@ -195,3 +200,77 @@ def test_load_deduplicates_by_url(tmp_path) -> None:
     assert len(data) == 2
     course_a = next(d for d in data if d["url"] == "https://example.com/a")
     assert course_a["title"] == "New Course A"
+
+
+def _etl_writing_under(tmp_path) -> LinkedInLearningETL:
+    """An ETL whose folders are under ``tmp_path``, as the two tests of ``load`` above build it."""
+    etl = LinkedInLearningETL(max_pages=1)
+    etl.data_dir = tmp_path / "linkedin_learning"
+    etl.output_dir = etl.data_dir / "output"
+    etl.data_dir.mkdir(parents=True, exist_ok=True)
+    etl.output_dir.mkdir(parents=True, exist_ok=True)
+    return etl
+
+
+def _file(etl: LinkedInLearningETL) -> list[dict]:
+    return json.loads((etl.data_dir / "linkedin_learning_courses.json").read_text(encoding="utf-8"))
+
+
+def _stored(etl: LinkedInLearningETL, courses: list[dict]) -> None:
+    """The file of the run before. Its stamps are the text ``str`` makes of a datetime, as ``load`` writes them."""
+    (etl.data_dir / "linkedin_learning_courses.json").write_text(json.dumps(courses), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "kept, offered, replaces",
+    [
+        pytest.param("2026-12-06 05:30:00.000000", datetime(2026, 12, 6, 6, 0, tzinfo=MADRID_IN_WINTER), False, id="a stamp with an offset next to one without"),
+        pytest.param("2026-12-06 06:00:00.000000", datetime(2026, 12, 6, 6, 0), False, id="a stamp with microseconds next to one without"),
+        pytest.param("2026-12-06 05:30:00.000000", datetime(2026, 12, 6, 6, 0), True, id="a later instant"),
+    ],
+)
+def test_a_course_replaces_the_record_of_its_url_only_when_its_stamp_is_a_later_instant(tmp_path, kept, offered, replaces) -> None:
+    """The merge compared the stamps as text: 06:00:00+01:00 is more than 05:30:00 as text, and half an hour less as an instant.
+
+    A stamp without a zone is an instant in UTC, as every reader of a date takes it (T-390); two that are one instant tie.
+    """
+    etl = _etl_writing_under(tmp_path)
+    _stored(etl, [{"title": "In the file", "url": "https://example.com/a", "scraped_at": kept}])
+
+    etl.load([LinkedInLearningCourseModel(title="Offered", url="https://example.com/a", scraped_at=offered)])
+
+    assert _file(etl)[0]["title"] == ("Offered" if replaces else "In the file")
+
+
+def test_the_file_is_ordered_by_the_instants_of_the_stamps(tmp_path) -> None:
+    """Newest first. As text 06:00:00+01:00 came before 05:30:00; as instants it is half an hour earlier. No stamp, last."""
+    etl = _etl_writing_under(tmp_path)
+    _stored(
+        etl,
+        [
+            {"title": "With an offset", "url": "https://example.com/offset", "scraped_at": "2026-12-06 06:00:00+01:00"},
+            {"title": "Half past five", "url": "https://example.com/half-past-five", "scraped_at": "2026-12-06 05:30:00.000000"},
+            {"title": "Four o'clock", "url": "https://example.com/four", "scraped_at": "2026-12-06 04:00:00.000000"},
+            {"title": "Without a stamp", "url": "https://example.com/undated"},
+        ],
+    )
+
+    etl.load([LinkedInLearningCourseModel(title="The newest", url="https://example.com/new", scraped_at=datetime(2026, 12, 7, 6, 0))])
+
+    assert [course["title"] for course in _file(etl)] == ["The newest", "Half past five", "With an offset", "Four o'clock", "Without a stamp"]
+
+
+def test_two_courses_stamped_with_one_instant_keep_the_order_of_the_file(tmp_path) -> None:
+    """``06:00:00.000000`` and ``06:00:00`` are one instant. As text the first is more; by instants they tie and the sort is stable."""
+    etl = _etl_writing_under(tmp_path)
+    _stored(
+        etl,
+        [
+            {"title": "Without the fraction", "url": "https://example.com/plain", "scraped_at": "2026-12-06 06:00:00"},
+            {"title": "With it", "url": "https://example.com/fraction", "scraped_at": "2026-12-06 06:00:00.000000"},
+        ],
+    )
+
+    etl.load([LinkedInLearningCourseModel(title="The newest", url="https://example.com/new", scraped_at=datetime(2026, 12, 7, 6, 0))])
+
+    assert [course["title"] for course in _file(etl)] == ["The newest", "Without the fraction", "With it"]
