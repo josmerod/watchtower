@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.ecommerce import LifetimeDeal
 from src.utils.file_system import ensure_directories, write_json_whole
 from src.utils.logging import get_logger
@@ -33,7 +34,8 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
             response.raise_for_status()
             soup = BeautifulSoup(response.content, "html.parser")
         except Exception as e:
-            self.logger.error(f"Failed to fetch Lifetimo page: {e}")
+            # The class and the status, never the message: a request error repeats the address that was asked for (T-410)
+            self.logger.error(f"Failed to fetch Lifetimo page: {error_text(e)}")
             return []
 
         articles = soup.find_all("article", class_="elementor-post")
