@@ -28,11 +28,12 @@ from yt_dlp.utils import DownloadError
 import src.etl.base as etl_base
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
-from src.etl.goldigging import audible_releases_etl as audible
 from src.etl.goldigging import abtorrents_etl as abtorrents
+from src.etl.goldigging import audible_releases_etl as audible
 from src.etl.goldigging import epic_free_games_etl as epic
 from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
+from src.etl.goldigging import goldigging_pluralsight_courses as pluralsight
 from src.etl.goldigging import goldigging_youtube_posts as youtube
 from src.etl.goldigging import humble_books_etl as books_etl
 from src.exceptions.base import error_text
@@ -754,4 +755,90 @@ def test_audible_a_page_that_cannot_be_read_ends_the_window_and_its_line_names_t
     assert asked == [1, 2]  # the reading ends at the page that failed: the third is never asked for, as before
     assert [release["title"] for release in releases] == ["La escuela que quiero"]  # what the first page gave is kept, as before
     assert [line.message for line in s.loud(caplog, AUDIBLE)] == [f"Failed fetching page 2: {text}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- Pluralsight: a catalog read in a browser, page by page ---#
+
+PLURALSIGHT = "ETL.pluralsight_courses"  # the name the base class gives the logger of the ETL
+
+
+def fails_with_async(mistake: BaseException) -> Callable[..., Any]:
+    """A stage its caller awaits, which raises ``mistake``."""
+
+    async def stage(*args: object, **options: object) -> None:
+        raise mistake
+
+    return stage
+
+
+@pytest.fixture()
+def catalog_in_a_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pluralsight.PluralsightETL:
+    """The ETL of Pluralsight with its folders under ``tmp_path``, two pages at most and no wait between two pages."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
+    monkeypatch.setattr(pluralsight.random, "uniform", lambda low, high: 0)
+    return pluralsight.PluralsightETL(max_pages=2)
+
+
+def browser_that_answers(monkeypatch: pytest.MonkeyPatch) -> Browser:
+    """Make ``async_playwright()`` answer a browser whose every navigation answers an empty page."""
+    browser = Browser(None, answered=100)
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: browser)
+    return browser
+
+
+# Where a page of the catalog fails, and what the line says of it: in the navigation (the call log of the browser names the
+# address of the page), or in its content.
+PLURALSIGHT_PAGES = [
+    pytest.param("navigation", navigation_that_times_out, "Error", id="navigation"),
+    pytest.param("content", a_local_error, "ValueError: the answer holds no price", id="local-error"),
+    pytest.param("content", an_error_naming_the_address, "ValueError", id="naming-the-address"),
+    pytest.param("content", over_a_request_error, "KeyError", id="over-a-request-error"),
+]
+
+
+@pytest.mark.parametrize(("where", "failing", "text"), PLURALSIGHT_PAGES)
+def test_pluralsight_a_page_that_cannot_be_read_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, where: str, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler of a page quoted the error, and the call log of a navigation that failed names the address that was asked for, the key included. The page gives no course and the next one is read, as before."""
+    mistake = failing()
+    browser = browser_that_answers(monkeypatch)
+    if where == "navigation":
+        browser.error, browser.answered = mistake, 0  # every navigation raises
+    else:
+        monkeypatch.setattr(browser, "content", fails_with_async(mistake))
+
+    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+        courses = catalog_in_a_browser.extract()
+
+    assert courses == [] and len(browser.visited) == 2  # both pages are asked for: a page that fails costs that page alone, as before
+    said = s.loud(caplog, PLURALSIGHT)
+    assert [line.message for line in said if line.level == "ERROR"] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+def test_pluralsight_a_browser_that_cannot_be_launched_is_logged_by_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler around the whole reading quoted the error of the browser. Nothing is read, as before."""
+    browser = browser_that_answers(monkeypatch)
+    monkeypatch.setattr(browser, "launch", fails_with_async(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+        courses = catalog_in_a_browser.extract()
+
+    assert courses == [] and browser.visited == []  # no page is asked for, as before
+    assert [line.message for line in s.loud(caplog, PLURALSIGHT)] == [f"Error in async extraction: {text}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@THREE_WAYS
+def test_pluralsight_a_page_whose_reading_raises_out_of_its_handler_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler of the loop over the pages quoted the error of a page whose reading raised out of the handler of the page. The next page is read, as before."""
+    browser = browser_that_answers(monkeypatch)
+    monkeypatch.setattr(catalog_in_a_browser, "_extract_page_async", fails_with_async(failing()))
+
+    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+        courses = catalog_in_a_browser.extract()
+
+    assert courses == [] and browser.visited == []  # no navigation is made: the reading of every page raises before it
+    assert [line.message for line in s.loud(caplog, PLURALSIGHT)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
