@@ -28,6 +28,7 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -70,18 +71,19 @@ def parse_pulls(raw: str) -> int:
 
 
 def relative_to_iso(raw: str, now: datetime) -> str:
-    """Convert a relative updated date to an approximate ISO timestamp.
+    """Convert a relative updated date to an approximate ISO timestamp, an instant in UTC that names its zone.
 
     Months count as 30 days and years as 365 — the site only exposes this
-    granularity, which is plenty for newest-first ordering.
+    granularity, which is plenty for newest-first ordering. A ``now`` without
+    its zone is the wall clock of UTC.
     """
     cleaned = _strip_tags(raw).lower()
     if cleaned == "yesterday":
-        return (now - timedelta(days=1)).isoformat()
+        return utc_stamp(now - timedelta(days=1))
     match = _REL_RE.match(cleaned)
     if match:
         amount, unit = match.groups()
-        return (now - timedelta(days=int(amount) * _UNIT_DAYS[unit])).isoformat()
+        return utc_stamp(now - timedelta(days=int(amount) * _UNIT_DAYS[unit]))
     return ""
 
 
@@ -127,7 +129,7 @@ def parse_library_html(html: str, now: datetime | None = None) -> list[dict[str,
                 "content_type": "model",
                 "language": "en",
                 "region": "global",
-                "fetched_at": now.isoformat(),
+                "fetched_at": utc_stamp(now),
             }
         )
     records.sort(key=lambda r: (r["published"] or "", r["pulls_count"]), reverse=True)

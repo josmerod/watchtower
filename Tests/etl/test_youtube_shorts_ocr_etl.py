@@ -14,6 +14,7 @@ on its command line alone, and a flat listing states no upload date for any shor
 import argparse
 import json
 import logging
+from datetime import UTC, datetime
 
 import pytest
 import yt_dlp
@@ -21,6 +22,9 @@ from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.utils import DateRange, DownloadError
 
 from src.etl import youtube_shorts_ocr_etl as etl
+from Tests.etl.clocks import madrid_clock, utc_clock
+
+FETCHED = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)  # the moment of the run in the tests of the stamps
 
 OUTPUT = "data/youtube/setupsaitony/youtube_videos.json"  # the folder the module derives from TARGET_CHANNEL_URL
 FAILED_LINE = "YouTube Shorts Metadata ETL failed: the channel's shorts could not be read; nothing was saved and the previous file is kept"
@@ -193,6 +197,26 @@ def test_a_channel_with_videos_is_saved_as_before(monkeypatch, tmp_path):
     }
     assert _FakeYoutubeDL.calls == [(etl.TARGET_CHANNEL_URL, False)]
     assert _files(tmp_path) == {OUTPUT}  # the one output file: no dated copy
+
+
+@pytest.mark.parametrize("clock", [madrid_clock(FETCHED), utc_clock(FETCHED)], ids=["a machine in Madrid", "a machine in UTC"])
+def test_the_stamp_of_a_short_read_in_this_run_names_utc_with_its_zone_whatever_the_clock_of_the_machine(monkeypatch, tmp_path, clock):
+    """``fetched_at`` of a short read in this run is an aware instant in UTC: the search and the API read it as one.
+
+    It was the wall clock of the machine without a zone: in the container the hour of Madrid, written as if it were UTC.
+    A short outside this read keeps the stamp it came with.
+    """
+    _fake(monkeypatch, tmp_path, PLAYLIST)
+    previous = _with_previous_file(tmp_path)
+    monkeypatch.setattr(etl, "datetime", clock)
+    monkeypatch.setattr(etl, "utc_now", lambda: FETCHED.replace(tzinfo=None))
+
+    etl.main(_args())
+
+    saved = json.loads(previous.read_text(encoding="utf-8"))
+    assert [video["id"] for video in saved] == ["old", "fresh", "new"]
+    assert saved[0] == PREVIOUS[0]  # outside this read: untouched, with the stamp it came with
+    assert {video["fetched_at"] for video in saved[1:]} == {"2026-12-06T12:00:00+00:00"}
 
 
 def test_the_read_asks_for_a_flat_listing_and_no_date_window(monkeypatch, tmp_path):

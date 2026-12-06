@@ -94,6 +94,19 @@ def test_relative_date_conversion():
     assert etl.relative_to_iso("sometime", _NOW) == ""
 
 
+@pytest.mark.parametrize("now", [_NOW, _NOW.replace(tzinfo=None)], ids=["an aware clock", "the wall clock of UTC alone"])
+def test_the_dates_of_a_record_name_utc_with_its_zone_whatever_clock_is_handed_in(now):
+    """``published`` and ``fetched_at`` name UTC with its zone, whether the clock handed in is aware or its wall clock alone.
+
+    The module reads an aware clock; ``relative_to_iso`` is a function of the module, and a caller with the naive one
+    (``utc_now()``) got dates without their zone, which a reader takes in the hour of the machine.
+    """
+    [record] = etl.parse_library_html(_page([_card("llama", updated="yesterday")]), now=now)
+
+    assert record["published"] == "2026-08-27T12:00:00+00:00"
+    assert record["fetched_at"] == "2026-08-28T12:00:00+00:00"
+
+
 def test_parse_sorts_newest_first_undated_last():
     html = _page([_card("ancient", updated="2 years ago"), _card("fresh", updated="16 hours ago"), _card("nodate", updated="")])
     names = [r["name"] for r in etl.parse_library_html(html, now=_NOW)]
