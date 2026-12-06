@@ -18,6 +18,7 @@ import requests
 from src.etl.news import news_get_selfhosted as etl
 from src.services import content_search
 from src.services.content_search import ContentSearchIndex
+from src.utils import datetime_utils
 from Tests.etl.clocks import madrid_clock
 from src.constants.etl import WATCHTOWER_USER_AGENT
 
@@ -199,7 +200,7 @@ def test_an_entry_dated_gmt_is_the_newer_one_whatever_the_zone_of_the_machine(mo
     saved = json.loads((tmp_path / FOLDER / LATEST).read_text(encoding="utf-8"))
     assert [entry["title"] for entry in saved] == ["Dated ten", "Dated half past nine"]  # newest first in the file
 
-    monkeypatch.setattr(content_search, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
+    monkeypatch.setattr(datetime_utils, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
     results = ContentSearchIndex(data_dir=tmp_path / "data").search("dated")
 
     assert [result["title"] for result in results] == ["Dated ten", "Dated half past nine"]

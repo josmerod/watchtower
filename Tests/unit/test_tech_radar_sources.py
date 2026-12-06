@@ -43,7 +43,7 @@ def test_hn_normalization_prefers_article_url(monkeypatch):
         "author": "herbertl",
         "created_at": "2026-08-18T13:22:38Z",
     }
-    monkeypatch.setattr(hn_etl.requests, "get", lambda *a, **kw: _FakeResponse({"hits": [hit]}))
+    monkeypatch.setattr(hn_etl.requests, "get", lambda *a, **kw: _FakeResponse({"hits": [hit], "nbHits": 1}))
     entries = hn_etl.fetch_hn_frontpage()
     assert len(entries) == 1
     entry = entries[0]
@@ -55,7 +55,7 @@ def test_hn_normalization_prefers_article_url(monkeypatch):
 
 def test_hn_normalization_falls_back_to_hn_discussion_link(monkeypatch):
     hit = {"objectID": "42", "title": "Ask HN: no url", "points": 5, "num_comments": 1, "author": "a", "created_at": "2026-08-19T00:00:00Z"}
-    monkeypatch.setattr(hn_etl.requests, "get", lambda *a, **kw: _FakeResponse({"hits": [hit]}))
+    monkeypatch.setattr(hn_etl.requests, "get", lambda *a, **kw: _FakeResponse({"hits": [hit], "nbHits": 1}))
     entry = hn_etl.fetch_hn_frontpage()[0]
     assert entry["link"] == "https://news.ycombinator.com/item?id=42"
 

@@ -34,6 +34,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.news import news_get_venturebeat as etl
 from src.services import content_search
 from src.services.content_search import ContentSearchIndex
+from src.utils import datetime_utils
 from src.watchers.data_freshness_watcher import newest_item_epoch
 from Tests.etl.clocks import madrid_clock
 
@@ -414,7 +415,7 @@ def test_an_entry_dated_gmt_is_the_newer_one_whatever_the_zone_of_the_machine(ro
     assert {item["title"]: item["published"] for item in saved if item["source"] == "venturebeat_main"} == {"dated half past nine": "2026-12-05T09:30:00+00:00", "dated ten": "2026-12-05T10:00:00+00:00"}
     assert newest_item_epoch(path, "published") == datetime(2026, 12, 5, 10, 0, tzinfo=UTC).timestamp()
 
-    monkeypatch.setattr(content_search, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
+    monkeypatch.setattr(datetime_utils, "datetime", madrid_clock(datetime(2026, 12, 6, 12, 0, tzinfo=UTC)))
     results = ContentSearchIndex(data_dir=root / "data").search("dated")
 
     assert [result["title"] for result in results] == ["dated ten", "dated half past nine"]
