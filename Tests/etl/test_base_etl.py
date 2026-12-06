@@ -1,4 +1,5 @@
 import json
+import logging
 import sys
 import time
 from datetime import datetime
@@ -999,6 +1000,40 @@ def test_fetch_url_asks_a_source_that_never_answers_three_times(monkeypatch):
 
     assert new_conn.call_count == 3
     assert time.sleep.call_count == 2  # two seconds and four: before the second attempt and before the third
+
+
+ADDRESS = "https://example.invalid/feed?key=NOT-A-REAL-KEY"  # made up, the key included: no request leaves this file
+
+
+def _answered(status: int) -> requests.Response:
+    """What ``requests`` answers with ``status``: ``raise_for_status`` raises for it an ``HTTPError`` that repeats the address."""
+    response = requests.Response()
+    response.status_code = status
+    response.reason = "Service Unavailable" if status >= 400 else "OK"
+    response.url = ADDRESS
+    return response
+
+
+def test_the_notice_of_a_retry_of_a_request_names_the_etl_and_never_the_address(monkeypatch, caplog):
+    """T-410: the notice printed the address asked for, and an address can carry a key. It names the ETL, the attempt, the seconds and the class of the error."""
+    with pytest.raises(requests.HTTPError) as raised:
+        _answered(503).raise_for_status()
+    assert ADDRESS in str(raised.value)  # the premise: the message of the error repeats the address, the key included
+
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    monkeypatch.setattr(time, "sleep", MagicMock())
+    get = MagicMock(side_effect=[_answered(503), _answered(503), _answered(200)])
+    monkeypatch.setattr(requests.Session, "get", get)
+
+    with caplog.at_level(logging.WARNING, logger="ETL.retry"):
+        etl.fetch_url(ADDRESS)
+
+    assert get.call_count == 3
+    assert [slept.args[0] for slept in time.sleep.call_args_list] == [2.0, 2.0]  # what the policy waits: the line says the same
+    notices = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert notices == ["Retrying the request of fetching_etl (attempt 1/3), waiting 2.0s: HTTPError 503", "Retrying the request of fetching_etl (attempt 2/3), waiting 2.0s: HTTPError 503"]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text, caplog.text
 
 
 def test_a_stage_whose_request_gave_up_is_not_started_again(monkeypatch, caplog):

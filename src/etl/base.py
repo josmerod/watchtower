@@ -41,16 +41,19 @@ _FETCH_TIMEOUT = (10, 30)
 
 
 def _before_sleep_log_retry(retry_state: Any) -> None:
-    """Log before sleeping on a retry, showing URL and attempt count."""
-    # retry_state.args[0] is self (bound method), args[1] is url
-    url = retry_state.args[1] if len(retry_state.args) > 1 else "?"
-    attempt = retry_state.attempt_number
-    sleep_time = getattr(retry_state.next_action, "sleep", 0)
+    """Log before sleeping on a retry: the ETL that asked, the attempt, the seconds waited and the class of the error.
+
+    Never the address that was asked for: it can carry a key, and the line printed it until T-410.
+    """
+    # retry_state.args[0] is self (the bound method), and an ETL has a name
+    etl = retry_state.args[0] if retry_state.args else None
+    failure = retry_state.outcome.exception() if retry_state.outcome is not None else None
     _retry_logger.warning(
-        "Retrying %s (attempt %d/3), waiting %.1fs…",
-        url,
-        attempt,
-        sleep_time,
+        "Retrying the request of %s (attempt %d/3), waiting %.1fs: %s",
+        getattr(etl, "name", "?"),
+        retry_state.attempt_number,
+        getattr(retry_state.next_action, "sleep", 0),
+        error_text(failure) if failure is not None else "no error",
     )
 
 
@@ -62,7 +65,7 @@ from src.config.settings import get_settings
 from src.data_quality.deduplication import DeduplicationEngine
 from src.etl.circuit_breaker import CircuitBreaker
 from src.etl.proxy_manager import ProxyManager
-from src.exceptions.base import WatchtowerError, handle_exception
+from src.exceptions.base import WatchtowerError, error_text, handle_exception
 from src.exceptions.etl import CheckpointError, ETLError
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import utc_now
