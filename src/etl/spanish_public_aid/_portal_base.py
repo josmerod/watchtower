@@ -48,6 +48,7 @@ from src.etl.base import BaseETL
 from src.etl.circuit_breaker import CircuitBreaker
 from src.exceptions.etl import ETLError
 from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel, PortalCallStatus
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 # Every portal ETL shares the subpackage's data directory (sibling convention): the records of the
@@ -329,8 +330,7 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
         payload = {"metadata": self.build_metadata(data), "items": [model.model_dump(mode="json") for model in data]}
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         for target in (self.records_dir / f"{self.file_stem}_{timestamp}.json", self.latest_file):
-            with open(target, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, ensure_ascii=False, indent=2)
+            write_json_whole(target, payload)
         self.logger.info("Saved %s %s records to %s", len(data), self.portal, self.latest_file)
 
 

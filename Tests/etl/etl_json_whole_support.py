@@ -135,20 +135,24 @@ def writes_fail_on(monkeypatch, call: int | None) -> list[str]:
     return written
 
 
-def etl_without_a_run(module_path: str, class_name: str, output_dir: Path) -> Any:
-    """An ETL built with ``__new__``, with what ``load`` reads to write: its two folders, a logger and the metrics of a run.
+def etl_of_class(cls: type, output_dir: Path) -> Any:
+    """An ETL of ``cls`` built with ``__new__``, with what ``load`` reads to write: its two folders, a logger and the metrics of a run.
 
     Nothing else is set: ``__init__`` makes folders, reads the settings and may build a session, and ``load`` makes no request.
     ``output_dir`` is under ``data_dir``, as the base class places them.
     """
-    module = importlib.import_module(module_path)
-    cls = getattr(module, class_name)
     etl = cls.__new__(cls)
     etl.data_dir = output_dir.parent
     etl.output_dir = output_dir
-    etl.logger = logging.getLogger(f"test.json_whole.{class_name}")
+    etl.logger = logging.getLogger(f"test.json_whole.{cls.__name__}")
     etl.metrics = ETLMetrics(start_time=datetime(2026, 12, 6, 6, 0, 0))
     return etl
+
+
+def etl_without_a_run(module_path: str, class_name: str, output_dir: Path) -> Any:
+    """The ETL class ``class_name`` of the module ``module_path``, as :func:`etl_of_class` builds it. An abstract class cannot be
+    built, even this way: a concrete subclass of it goes to ``etl_of_class``."""
+    return etl_of_class(getattr(importlib.import_module(module_path), class_name), output_dir)
 
 
 def freeze_clock(module: Any, monkeypatch, moment: datetime) -> None:

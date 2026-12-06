@@ -17,7 +17,9 @@ from typing import Any
 import pytest
 
 from Tests.etl import etl_json_whole_support as whole
+from src.etl.spanish_public_aid._portal_base import PortalAidETL
 from src.exceptions.etl import ETLError
+from src.models.spanish_public_aid import AidKind, AidTerritory
 
 STAMP = datetime(2026, 12, 6, 6, 0, 0)
 
@@ -429,6 +431,18 @@ def _adhd_locations(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(etl.load, root / "data" / "adhd_friendly_locations", good=lambda **extra: [whole.dict_record(**LOCATION, **extra)], default="str")
 
 
+# --- rss_feeds ---
+
+
+def _rss_feeds(root: Path, monkeypatch) -> whole.Saver:
+    """``RSSFeedETL.load``: a dated copy and ``latest.json`` under ``rss_feeds/output/``; the step makes its folder. The clock is
+    frozen: the dated copy is named after the time of the run."""
+    module = _module("src.etl.rss_feeds.rss_feed_etl")
+    etl = whole.etl_without_a_run("src.etl.rss_feeds.rss_feed_etl", "RSSFeedETL", root / "data" / "rss_feeds" / "output")
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(etl.load, root / "data" / "rss_feeds")
+
+
 # --- security ---
 
 
@@ -452,6 +466,78 @@ def _security_entries(root: Path, monkeypatch) -> whole.Saver:
     _under(root, module, monkeypatch)
     whole.freeze_clock(module, monkeypatch, STAMP)
     return whole.saver(module.save_security_entries, root / "data" / "security")
+
+
+# --- spanish_public_aid ---
+
+
+class _Portal(PortalAidETL):
+    """The base of the portals made concrete: its ``load`` is what is under test."""
+
+    def extract(self) -> list[dict[str, Any]]:
+        return []
+
+
+class _Aid:
+    """A record as ``PortalAidETL.load`` reads one: its kind, an ``AidKind``, which its dump gives as JSON does."""
+
+    def __init__(self, **fields: Any) -> None:
+        self.__dict__.update(fields)
+
+    def model_dump(self, mode: str = "python") -> dict[str, Any]:
+        return {name: value.value if isinstance(value, AidKind) else value for name, value in self.__dict__.items()}
+
+
+def _public_aid(root: Path, monkeypatch) -> whole.Saver:
+    """``PortalAidETL.load``, the base of the seven portal ETLs: a dated copy and the latest file under
+    ``spanish_public_aid/output/``, with the metadata beside the items. The clock is frozen: the metadata carries the time
+    of the run and names the dated copy after it."""
+    module = _module("src.etl.spanish_public_aid._portal_base")
+    etl = whole.etl_of_class(_Portal, root / "data" / "spanish_public_aid" / "test" / "output")
+    etl.portal, etl.file_stem, etl.source_name, etl.attribution = "test", "aid_test", "A portal", None
+    etl.territory = AidTerritory.VALENCIA
+    etl.records_dir = root / "data" / "spanish_public_aid" / "output"
+    etl.records_dir.mkdir(parents=True)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(
+        etl.load,
+        root / "data" / "spanish_public_aid",
+        good=lambda **extra: [_Aid(id="test:1", kind=AidKind.CALL, title=whole.TITLE, **extra)],
+        refused=lambda **extra: [_Aid(id="test:1", kind=AidKind.CALL, title=whole.TITLE, **extra), _Aid(id="test:2", kind=AidKind.CALL, title="long " * 50, tags={1, 2})],
+    )
+
+
+# --- substack ---
+
+
+def _substack(root: Path, monkeypatch) -> whole.Saver:
+    """``SubstackETL.load``: a dated copy and ``latest.json`` under ``substack/output/``; the step makes its folder. The clock is
+    frozen: the dated copy is named after the time of the run."""
+    module = _module("src.etl.substack.substack_etl")
+    etl = whole.etl_without_a_run("src.etl.substack.substack_etl", "SubstackETL", root / "data" / "substack" / "output")
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(etl.load, root / "data" / "substack")
+
+
+# --- youtube_shorts_ocr ---
+
+
+def _youtube_shorts(root: Path, monkeypatch) -> whole.Saver:
+    """``main``: ``youtube_videos.json`` under ``data/youtube/<channel>/``, merged by id with the file of the run before; the same
+    short twice gives the file of the run before. The channel is read through a fake that answers the records."""
+    module = _module("src.etl.youtube_shorts_ocr_etl")
+    _under(root, module, monkeypatch)
+
+    def run(records: list) -> None:
+        monkeypatch.setattr(module, "get_video_metadata", lambda url, limit: records)
+        module.main(SimpleNamespace(limit=50))
+
+    return whole.saver(
+        run,
+        root / "data" / "youtube",
+        good=lambda **extra: [whole.dict_record(id="1", **extra)],
+        refused=lambda **extra: [whole.dict_record(id="1", **extra), whole.refused_dict_record(id="2", **extra)],
+    )
 
 
 BUILDERS = {
@@ -488,8 +574,12 @@ BUILDERS = {
     "intelligence/nvd_cve_etl.py::load": _nvd,
     "markets/coingecko_etl.py": _coingecko,
     "neurodivergent/adhd_friendly_locations_etl.py::load": _adhd_locations,
+    "rss_feeds/rss_feed_etl.py::load": _rss_feeds,
     "security/osv_stack_advisories_etl.py": _osv_stack,
     "security/security_feeds_etl.py::save_security_entries": _security_entries,
+    "spanish_public_aid/_portal_base.py::load": _public_aid,
+    "substack/substack_etl.py::load": _substack,
+    "youtube_shorts_ocr_etl.py::main": _youtube_shorts,
 }
 
 # The save steps that write a value ``json`` does not know through ``str``, as their dump in place did: they refuse nothing.
