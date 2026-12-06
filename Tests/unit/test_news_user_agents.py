@@ -8,10 +8,14 @@ six seconds apart, once under the agent of its module and once under the project
 both (the same status, and the same body or the same bytes and entries), and now send the project's. Two readers keep the agent
 they had, and ``ASKING_AS`` says why.
 
-This guard reads the syntax tree of every module of the package: the agent constant a module imports from ``src.constants.etl``
-is the one the table gives. A module that names two of them fails, a module outside the table that names one fails, and an
+This guard reads the syntax tree of every module of the package, the subpackage of Valencia included: the agent constant a module imports from ``src.constants.etl`` is the one the table gives. A module that names two of them fails, a module outside the table that names one fails, and an
 entry whose module no longer names its constant fails: the table cannot rot. What a module sends is run by the tests of the
 module, where they double the request.
+
+The three sources of Valencia that named a constant were outside the census of T-406, which walked the top folder alone, and
+asked as Chrome 120 (T-418). On 2026-12-06 each was asked for twice, six seconds apart, under both agents: Eventbrite gave
+the same 15 events, Meetup the same 8 and Visit València the same 6 of the month of December: the three send the project's
+own since then. ``fetch_page()`` keeps the agent it had: it is the default for the sources that give none.
 
 Not this guard's: the sixty modules outside ``news`` that still name the browser's constant, one by one with their source.
 """
@@ -22,7 +26,7 @@ from pathlib import Path
 NEWS = Path(__file__).resolve().parents[2] / "src" / "etl" / "news"
 AGENTS = ("WATCHTOWER_USER_AGENT", "SCRAPER_DEFAULT_USER_AGENT", "SCRAPER_BRANDED_USER_AGENT")
 
-# The agent each module imports from ``src.constants.etl``.
+# The agent each module imports from ``src.constants.etl``. A module of a subpackage is keyed by its path under ``news``.
 ASKING_AS = {
     # The project's own.
     "_feed.py": "WATCHTOWER_USER_AGENT",
@@ -49,7 +53,11 @@ ASKING_AS = {
     "news_get_wired.py": "WATCHTOWER_USER_AGENT",
     "news_get_xataka.py": "WATCHTOWER_USER_AGENT",
     "xteink_firmware_etl.py": "WATCHTOWER_USER_AGENT",
+    "valencia_events/sources/eventbrite.py": "WATCHTOWER_USER_AGENT",  # the same 15 events under both agents (2026-12-06)
+    "valencia_events/sources/meetup.py": "WATCHTOWER_USER_AGENT",  # the same 8 events under both agents (2026-12-06)
+    "valencia_events/sources/visitvalencia.py": "WATCHTOWER_USER_AGENT",  # the same 6 events of the month under both agents (2026-12-06)
     # Keep the agent they had.
+    "valencia_events/http.py": "SCRAPER_BRANDED_USER_AGENT",  # the default of fetch_page(): every source of the package that gives no agent asks under it, not compared yet
     "news_get_venturebeat.py": "SCRAPER_DEFAULT_USER_AGENT",  # 429 on each of its six feeds to the project's own agent, 200 to the browser's (2026-12-06, twice)
     "reddit_unified_etl.py": "SCRAPER_DEFAULT_USER_AGENT",  # its feeds come from a configuration: not compared, and Reddit answers nothing since T-260
     "news_get_uneed.py": "SCRAPER_DEFAULT_USER_AGENT",  # the name of a browser in the context of a browser of its own, which the site's challenge asks for
@@ -57,13 +65,13 @@ ASKING_AS = {
 
 
 def named() -> dict[str, list[str]]:
-    """The agent constants each module of the package imports from ``src.constants.etl``, by module."""
+    """The agent constants each module of the package imports from ``src.constants.etl``, by module (its path under ``news``)."""
     found: dict[str, list[str]] = {}
-    for path in sorted(NEWS.glob("*.py")):
+    for path in sorted(NEWS.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         imported = [alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == "src.constants.etl" for alias in node.names if alias.name in AGENTS]
         if imported:
-            found[path.name] = imported
+            found[path.relative_to(NEWS).as_posix()] = imported
     return found
 
 
