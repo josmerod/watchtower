@@ -790,6 +790,7 @@ def catalog_in_a_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> plu
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
     monkeypatch.setattr(pluralsight.random, "uniform", lambda low, high: 0)
     monkeypatch.setattr("playwright.async_api.async_playwright", no_browser)
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # extract() runs its loop through the helper, in a thread
     return pluralsight.PluralsightETL(max_pages=2)
 
 
