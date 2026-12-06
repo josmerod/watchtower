@@ -36,7 +36,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -147,7 +147,7 @@ def merge_tag_feeds(feeds: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
 @with_retry
 def _get(url: str) -> requests.Response:
     """One GET. Network and server errors are retried with a backoff; a refusal is returned as it is."""
-    response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
+    response = requests.get(url, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
     if response.status_code >= 500:
         response.raise_for_status()
     return response

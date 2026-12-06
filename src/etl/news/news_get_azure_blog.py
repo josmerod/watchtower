@@ -20,7 +20,7 @@ from typing import Any
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -41,7 +41,7 @@ def fetch_azure_blog() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     logger.info(f"Fetching Azure blog RSS feed from {RSS_FEED}")
     try:
-        response = requests.get(RSS_FEED, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
+        response = requests.get(RSS_FEED, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=30)
         response.raise_for_status()
         feed = feedparser.parse(response.content)
         if feed.bozo:

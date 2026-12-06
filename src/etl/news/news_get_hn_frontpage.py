@@ -19,7 +19,7 @@ from typing import Any
 
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -62,7 +62,7 @@ def fetch_hn_frontpage() -> list[dict[str, Any]]:
         response = requests.get(
             HN_ALGOLIA_URL,
             params=params,
-            headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT},
+            headers={"User-Agent": WATCHTOWER_USER_AGENT},
             timeout=30,
         )
         response.raise_for_status()

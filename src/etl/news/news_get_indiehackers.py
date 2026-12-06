@@ -1,7 +1,8 @@
 """Indie Hackers ETL — the newest posts of indiehackers.com, read from the site itself.
 
 What the source gives (checked on 2026-11-30 with ``requests`` and a browser's
-User-Agent: no key, no login, no browser):
+User-Agent: no key, no login, no browser; the same page under the project's own
+agent, compared on 2026-12-06, which the module sends since T-406):
 
 - ``https://www.indiehackers.com/newest`` is a plain HTML page, "Every post,
   newest first.", that the server renders with 20 posts. The site runs on
@@ -45,7 +46,7 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup, Tag
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -190,7 +191,7 @@ def parse_newest_page(html: str, *, now: datetime | None = None) -> list[dict[st
 @with_retry
 def _get(url: str) -> requests.Response:
     """One GET. Network and server errors are retried with a backoff; a refusal is returned as it is."""
-    response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
+    response = requests.get(url, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
     if response.status_code >= 500:
         response.raise_for_status()
     return response

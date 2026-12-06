@@ -160,8 +160,14 @@ What `run()` does (`src/etl/base.py`):
 
 ### Plain module — `fetch_*` → `save_*` → `main()` under a `__main__` guard
 
-- **Fetch**: `requests` with a timeout, sending `SCRAPER_DEFAULT_USER_AGENT`
-  (`src/constants/etl.py`), or `feedparser` for RSS. Retry with `@with_retry`
+- **Fetch**: `requests` with a timeout, sending `WATCHTOWER_USER_AGENT`
+  (`src/constants/etl.py`): the project's own name, a machine with an address
+  to write to, not a browser. A new source is asked under it once, next to the
+  browser's agent (`SCRAPER_DEFAULT_USER_AGENT`, which the sixty modules
+  outside `news` that predate it still send): a source that answers otherwise
+  keeps the agent it had and its module says so (VentureBeat answers 429 to
+  the project's own, T-406). `Tests/unit/test_news_user_agents.py` names the
+  agent of each reader of `news`. Or `feedparser` for RSS. Retry with `@with_retry`
   or `fetch_with_retry(url, timeout=...)` from `src/utils/retry.py`: 4 attempts (the first
   and three retries) with ~1/2/4 s backoff on a connection error, a timeout, a 429 and a
   5xx. Any other 4xx, and a challenge page, is asked once (since PR 116).

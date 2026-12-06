@@ -25,7 +25,7 @@ from typing import Any
 import feedparser
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -44,7 +44,7 @@ MAX_ITEMS = 25
 def _fetch_feed(url: str) -> list[dict[str, Any]]:
     """Fetch and normalize one Invision RSS feed into raw feedparser entries."""
     logger.info(f"Fetching Unraid feed {url}")
-    response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
+    response = requests.get(url, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=30)
     response.raise_for_status()
     feed = feedparser.parse(response.content)
     if feed.bozo:

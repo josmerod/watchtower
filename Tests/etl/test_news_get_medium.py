@@ -26,7 +26,7 @@ import pandas as pd
 import pytest
 import requests
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_medium as medium
 from src.utils import file_system
 
@@ -313,8 +313,8 @@ def test_the_feeds_are_requested_in_turn_with_a_browser_user_agent_and_a_pause(m
 
     assert [article["title"] for article in medium.get_medium_articles()] == TITLES
     assert calls == [
-        {"url": TECHNOLOGY_FEED, "headers": {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, "timeout": 30},
-        {"url": PROGRAMMING_FEED, "headers": {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, "timeout": 30},
+        {"url": TECHNOLOGY_FEED, "headers": {"User-Agent": WATCHTOWER_USER_AGENT}, "timeout": 30},
+        {"url": PROGRAMMING_FEED, "headers": {"User-Agent": WATCHTOWER_USER_AGENT}, "timeout": 30},
     ]
     assert no_waits == [1.0]  # one second between two feeds, and none before the first
 

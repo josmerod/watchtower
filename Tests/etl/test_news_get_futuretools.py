@@ -23,7 +23,7 @@ import pytest
 import requests
 from bs4 import BeautifulSoup
 
-from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_futuretools as futuretools
 from src.utils import file_system
 
@@ -378,8 +378,8 @@ def test_the_pages_are_requested_in_turn_with_a_browser_user_agent(monkeypatch: 
 
     assert [entry["title"] for entry in futuretools.fetch_news_pages()] == TITLES + [TITLES[0]]
     assert calls == [
-        {"url": NEWS_URL, "headers": {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, "timeout": 30},
-        {"url": f"{NEWS_URL}?page=2", "headers": {"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, "timeout": 30},
+        {"url": NEWS_URL, "headers": {"User-Agent": WATCHTOWER_USER_AGENT}, "timeout": 30},
+        {"url": f"{NEWS_URL}?page=2", "headers": {"User-Agent": WATCHTOWER_USER_AGENT}, "timeout": 30},
     ]
     assert no_waits == [1.0]  # one second between two pages, and none before the first
 
