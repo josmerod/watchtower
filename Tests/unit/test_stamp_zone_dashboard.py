@@ -265,6 +265,20 @@ def test_skills_and_mcps_reads_the_stamp_of_a_ranking_whichever_way_it_is_said(t
     assert skills_mcp_tab._header("skills_sh_trending", records, A_MOMENT_AFTER, "skills.sh").children[0].children == "Actualizado: 2026-11-28 12:20 UTC · 1 elementos"
 
 
+def test_skills_and_mcps_reads_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``_parse_iso`` reads through ``read_stamp()`` and names the zone with ``in_utc()`` (T-428): ``+02:00`` answers on the clock of UTC.
+
+    It used to answer a stamp with another offset on the clock of the stamp (``14:20+02:00``). The day, the line of the header and
+    the comparison with ``now`` converted on their own, so the page was right.
+    """
+    parsed = skills_mcp_tab._parse_iso(ANOTHER_ZONE)
+
+    assert parsed == datetime(2026, 11, 28, 12, 20, tzinfo=UTC) and parsed.utcoffset() == timedelta(0)
+    assert skills_mcp_tab._format_date(ANOTHER_ZONE) == "2026-11-28"
+    line = skills_mcp_tab._header("skills_sh_trending", [{"snapshot_at": ANOTHER_ZONE}], A_MOMENT_AFTER, "skills.sh").children[0].children
+    assert line == "Actualizado: 2026-11-28 12:20 UTC · 1 elementos"
+
+
 def test_the_line_of_a_ranking_takes_the_newest_of_a_mixed_list() -> None:
     """Two records, one stamped without its zone and one with another offset: the newest is the second, and nothing raises."""
     records = [{"snapshot_at": "2026-11-28T13:20:00+01:00"}, {"snapshot_at": "2026-11-28T11:20:00"}]  # 12:20 UTC, then an hour before

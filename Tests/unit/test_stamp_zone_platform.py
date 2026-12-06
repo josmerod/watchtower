@@ -1,4 +1,4 @@
-"""Readers of the platform measured with stamps of both kinds, and left as they are (T-409, the fifth family).
+"""Readers of the platform measured with stamps of both kinds (T-409, the fifth family).
 
 ``api/public.py``, ``alerts/rules_store.py``, ``repositories/base_repository.py`` and the readers of the two models
 have no line to change: the guard of the stamps finds nothing in them, and each reader either reads no stamp at all,
@@ -6,10 +6,14 @@ or reads one value at a time into an aware instant whatever way the stamp says i
 and the Metrics tab are measured in their own test files. The search index and the radar read no stamp into a
 ``datetime``: an item takes an epoch from ``sortable_date()``, so a file may mix the ways of saying an instant.
 
-Each test drives a reader with one instant said the three ways a file says it (with ``+00:00``, with ``Z``, without its
-zone), under the clock of Madrid and under the clock of UTC where the reader has one, so that a change that breaks one
-of the three, or one of the two clocks, fails here. Fixtures only: nothing under ``data/`` is read, and no request
-leaves this file (the addresses of the fixtures are https://example.invalid/…).
+Since T-428 the readers that read a stamp of ours go through ``read_stamp()``: the one date reader of the tabs, the
+Benchmarks tab and the tab of prices. The security tab and the aids tab read the date of a source and stay as they are.
+
+Each test drives a reader with one instant said the ways a file says it (with ``+00:00``, with ``Z``, without its
+zone, and in another zone where the reader is one of T-428), under the clock of Madrid and under the clock of UTC
+where the reader has one, so that a change that breaks one of the ways, or one of the two clocks, fails here.
+Fixtures only: nothing under ``data/`` is read, and no request leaves this file (the addresses of the fixtures are
+https://example.invalid/…).
 """
 
 import json
@@ -56,7 +60,7 @@ def _texts(component: Any) -> list[str]:
     return _texts(children) if children is not None else []
 
 
-# --- The one date reader of the tabs: web/dashboard/utils.py:93, :96, :137, :138, :147 ----------------------------------
+# --- The one date reader of the tabs: web/dashboard/utils.py, through read_stamp() since T-428; :137 and :147 read a source ---
 
 
 @pytest.mark.parametrize("way", WAY_IDS)
@@ -105,11 +109,22 @@ def test_the_security_tab_reads_the_date_of_an_entry_as_one_instant(way: str) ->
 
 @pytest.mark.parametrize("way", WAY_IDS)
 def test_the_price_tab_says_when_the_prices_were_read_the_same(way: str) -> None:
-    """``price_watch_tab.py:183/:186``: ``generated_at`` of the snapshot, read and shown in UTC."""
+    """``price_watch_tab.read_moment``: ``generated_at`` of the snapshot, read through ``read_stamp()`` and shown in UTC."""
     text = said(MOMENT, way)
 
     assert price_watch_tab.read_moment(text) == MOMENT.replace(tzinfo=UTC)
     assert price_watch_tab.footer_text({"generated_at": text}, []) == "Última lectura: 28 nov 2026 12:20 UTC · 0 productos · 0 plataformas"
+
+
+def test_the_price_tab_reads_a_stamp_of_another_offset_at_its_instant() -> None:
+    """``read_moment`` reads through ``read_stamp()`` and keeps its aware clock of UTC (T-428).
+
+    It used to answer a stamp with another offset on the clock of the stamp, and the footer said ``14:20 UTC`` for the instant 12:20.
+    """
+    moment = price_watch_tab.read_moment(stamped(MOMENT, ANOTHER_ZONE))
+
+    assert moment == MOMENT.replace(tzinfo=UTC) and moment.utcoffset() == timedelta(0)
+    assert price_watch_tab.footer_text({"generated_at": stamped(MOMENT, ANOTHER_ZONE)}, []) == "Última lectura: 28 nov 2026 12:20 UTC · 0 productos · 0 plataformas"
 
 
 @pytest.mark.parametrize("way", WAY_IDS)
