@@ -20,9 +20,9 @@ and how it is changed is in the docstring of ``Tests/unit/stamp_writers_support.
 - ``NAKED_READ``: the epoch or the zone taken without naming the zone.
 - ``MIXED``: a date read and a clock on the two sides of one comparison.
 
-Left alone on purpose: the name of a file (``run_20261206_140000.json``), a day (``date.today()``: the business day of a
-source is the one of its country), a text shown on a page (``f"{now:%H:%M}"``), a duration (two clocks subtracted), and a
-source's date republished as it came.
+Left alone on purpose: the name of a file (``run_20261206_140000.json``), a day (``date.today()``, or ``datetime.now()`` read as one:
+``.date()``, ``.year``, a ``strftime`` with no time: the business day of a source is the one of its country, and it is not turned into
+UTC), a text shown on a page (``f"{now:%H:%M}"``), a duration (two clocks subtracted), and a source's date republished as it came.
 
 A line that stays needs an entry with its reason: ``ALLOWED`` in ``stamp_writers_allowed_etl`` (the ETLs) and in
 ``stamp_writers_allowed_platform`` (the rest). An entry that matches no finding any more fails too: it is removed.
@@ -39,7 +39,7 @@ from Tests.unit.stamp_writers_allowed_platform import ALLOWED as ALLOWED_PLATFOR
 ALLOWED = {**ALLOWED_PLATFORM, **ALLOWED_ETL}
 MODULES = [guard.relative(path, guard.CHECKOUT / "src") for path in guard.walked()]
 HOW_TO_FIX = {
-    "LOCAL": "a stamp of ours takes utc_now(); a day of a source keeps date.today(); allow the line with its reason when two clocks of the machine cancel or it never reaches a file",
+    "LOCAL": "a stamp of ours takes utc_now(); a day of a source keeps the clock of its country, read as a day alone (.date(), .year, a strftime with no time); allow the line with its reason when two clocks of the machine cancel or it never reaches a file",
     "NAIVE": "write it with utc_stamp(…), or into a field typed Stamp",
     "HANDED": "type the field it lands in as Stamp, or allow the line with the reason why nothing of it reaches a file",
     "NAKED_READ": "read through read_stamp(), or name the zone first with in_utc() or .replace(tzinfo=UTC)",
@@ -120,6 +120,21 @@ CASES = [
     ("in_utc", "x = in_utc(datetime.now()).isoformat()", []),
     ("its epoch", "x = datetime.now().timestamp()", []),
     ("its file name", 'stamp = datetime.now().strftime("%Y%m%d_%H%M%S")\npath = folder / f"run_{stamp}.json"', []),
+    # A day of the machine: the business day of a source is the one of its country, and it is not turned into UTC.
+    ("the day of the machine", 'x = {"day": datetime.now().strftime("%Y-%m-%d")}', []),
+    ("the date of the machine", "x = datetime.now().date()", []),
+    ("the year of the machine", "x = datetime.now().year", []),
+    ("the weekday of the machine", "x = datetime.now().weekday()", []),
+    ("the day of the machine under a name, then written", 'day = datetime.now().strftime("%Y-%m-%d")\nreturn {"day": day}', []),
+    ("the day of the machine under a name", 'now = datetime.now()\ntoday = now.strftime("%Y-%m-%d")', []),
+    ("the date of the machine under a name", "now = datetime.now()\ntoday = now.date()", []),
+    ("the month of the machine", 'now = datetime.now()\nreturn f"{now.year}-{now.month:02d}"', []),
+    ("a parameter or the machine, read as a day", "def f(now=None):\n    now = now or datetime.now()\n    return datetime(now.year, now.month, 1)", []),
+    ("the day of the machine at the top of a module", "_NOW = datetime.now()\n_YEARS = {str(_NOW.year), str(_NOW.year + 1)}", []),
+    ("a name of the machine never read", "now = datetime.now()", [("LOCAL", 1)]),
+    ("the same name in a nested function", "def outer():\n    now = datetime.now()\n    day = now.year\n\n    def inner(now):\n        return now.isoformat()\n\n    return day", []),
+    ("a day of the machine and then a moment", 'now = datetime.now()\nday = now.year\nreturn {"at": now.isoformat()}', [("LOCAL", 1), ("LOCAL", 3)]),
+    ("a day of the machine and then the hour", 'now = datetime.now()\nday = now.year\nstamp = now.strftime("%Y-%m-%d %H:%M")', [("LOCAL", 1)]),
     # A read that takes the epoch or the zone.
     ("a read takes the epoch", "moment = datetime.fromisoformat(text)\nepoch = moment.timestamp()", [("NAKED_READ", 2)]),
     ("a read takes the zone", "moment = datetime.fromisoformat(text)\nepoch = moment.astimezone(UTC).timestamp()", [("NAKED_READ", 2)]),

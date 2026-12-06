@@ -10,8 +10,11 @@ Five kinds of line fail:
   ``datetime.fromtimestamp(x)`` without a zone read the hour of the process: another one in the container
   (``Europe/Madrid``) and in CI. A stamp of ours is UTC: ``utc_now()``. Left alone: a clock that names only a FILE
   (``papers_20261206_140000.json``: the name is compact, unique, and nothing reads it as an instant), one made aware
-  on the line (``in_utc()``, ``.replace(tzinfo=…)``, ``.astimezone()``, ``.timestamp()``), and a DAY (``date.today()``),
-  which is the business day of its source and of its country, not an instant.
+  on the line (``in_utc()``, ``.replace(tzinfo=…)``, ``.astimezone()``, ``.timestamp()``), and a DAY, which is the
+  business day of its source and of its country, not an instant: ``date.today()``, or a clock read as one
+  (``.date()``, ``.year``, ``.month``, ``.weekday()``, a ``strftime`` whose format has no time). A clock kept under a
+  name is a day when the name is read after, and every read reads one (``now = datetime.now()``, then ``now.year``): the
+  day is the one of the machine the source calls home, so the line stays as it is and is not turned into UTC.
 - ``NAIVE``: a clock without its zone written as it is, directly or through a name the function filled first:
   ``utc_now().isoformat()``, ``str(utc_now())``, ``f"{utc_now()}"``, ``{"scraped_at": utc_now()}``, and the same of a
   ``datetime`` received as a parameter, whose clock is the caller's. A stamp goes through ``utc_stamp()`` or into a field
@@ -56,6 +59,11 @@ TEXT_BY_CALL = {"str", "format"}
 LOOKS = {"isinstance", "getattr", "hasattr", "callable", "type"}
 # The methods through which a clock is still a clock, or the text of one: every other call makes something else of it.
 STILL_A_CLOCK = {"replace", "strftime"}
+# The parts of a clock that are a day alone, and the methods that return one.
+PARTS_OF_A_DAY = {"year", "month", "day"}
+DATES = {"date", "weekday", "isoweekday", "isocalendar", "toordinal"}
+# What ``use`` says of a clock read as a day alone.
+READ_A_DAY = {f".{part}" for part in PARTS_OF_A_DAY} | {f".{method}()" for method in DATES}
 A_MOMENT = re.compile(r"%[HIMSfTv]")
 FILE_NAME = re.compile(r"\.(json|csv|parquet|log|md|txt|xlsx|html|zip|bak|jsonl)\b")
 JOIN = {"join", "joinpath"}
@@ -159,7 +167,7 @@ class Module:
                     (kind for inner in ast.walk(node.value) if (kind := self.clock(inner) or ("read" if self.read(inner) else None)) and not _names_zone(self, inner) and self.reaches(scope, inner, node.value)),
                     None,
                 )
-                if held == "naive" and _a_day(self, next(inner for inner in ast.walk(node.value) if self.clock(inner) == "naive")):
+                if held in ("naive", "local") and _a_day(self, next(inner for inner in ast.walk(node.value) if self.clock(inner) == held)):
                     held = "date"
                 if held == "aware":
                     held = None
@@ -294,6 +302,52 @@ def _a_day(module: Module, node: ast.AST) -> bool:
     return False
 
 
+def _read_as_a_day(module: Module, node: ast.AST) -> bool:
+    """Whether a clock, or a name that holds one, is read as a day alone: ``.year``, ``.month``, ``.day``, ``.date()``,
+    ``.weekday()``, or a ``strftime`` whose format has no time. ``.replace()`` on the way keeps it a clock."""
+    current = module.parents.get(node)
+    while isinstance(current, ast.Attribute) and current.value is node:
+        call = module.parents.get(current)
+        if not isinstance(call, ast.Call) or call.func is not current:
+            return current.attr in PARTS_OF_A_DAY
+        if _leaf(current) == "strftime":
+            return not _a_moment(call)
+        if _leaf(current) in DATES:
+            return True
+        if _leaf(current) not in STILL_A_CLOCK:
+            return False
+        node, current = call, module.parents.get(call)
+    return False
+
+
+def _bound_by_its_own_scope(module: Module, scope: object, read: ast.Name) -> bool:
+    """Whether the function that holds ``read`` binds the name itself before the read: it is no read of the name filled in
+    ``scope``."""
+    own = module.scope_of(read)
+    filled = any(line < read.lineno for line, _ in module.filled.get(own, {}).get(read.id, []))
+    return own is not scope and (filled or any(isinstance(node, ast.arg) and node.arg == read.id for node in ast.walk(own.args)))
+
+
+def _only_a_day_after(module: Module, scope: object, assignment: ast.AST) -> bool:
+    """Whether the names that ``assignment`` fills are read after it, and every read is a day alone and nothing else. A name
+    nobody reads in the module is not a day: who reads it elsewhere, the reader cannot see."""
+    targets = assignment.targets if isinstance(assignment, ast.Assign) else [assignment.target]
+    if not all(isinstance(target, ast.Name) for target in targets):
+        return False
+    reads = [
+        read
+        for target in targets
+        for read in ast.walk(scope)
+        if isinstance(read, ast.Name)
+        and read.id == target.id
+        and isinstance(read.ctx, ast.Load)
+        and read.lineno > assignment.lineno
+        and module.holds(scope, read, "local") == assignment.lineno
+        and not _bound_by_its_own_scope(module, scope, read)
+    ]
+    return bool(reads) and all(_read_as_a_day(module, read) for read in reads)
+
+
 def _in_the_name_of_a_file(module: Module, node: ast.AST) -> bool:
     """Whether a call is written straight into the name of a file: inside an f-string that names one, or joined, or divided
     into a path."""
@@ -414,7 +468,7 @@ def _findings(module: Module, lines: list[str], stamped: set[tuple[str, str]], s
 
     def written(kind: str, node: ast.AST, what: str) -> None:
         """A clock, the text of one, a date read or a ``datetime`` received as a parameter, on its way to a file, an epoch or another holder."""
-        if _names_zone(module, node) or (kind == "naive" and _a_day(module, node)):
+        if _names_zone(module, node) or (kind in ("naive", "local") and _a_day(module, node)):
             return  # the zone is named on the line, or the clock prints a day alone
         top, value, text, difference = holder(node)
         if difference:
@@ -426,7 +480,11 @@ def _findings(module: Module, lines: list[str], stamped: set[tuple[str, str]], s
             if kind != "local":  # the epoch of the clock of the machine is right: it is read in the zone it was taken in
                 note("NAKED_READ", node, f"{what} takes {why}: the zone of the machine")
             return
+        if verdict == "OTHER" and why in READ_A_DAY:
+            return  # the year, the month, the day of a clock: a day alone names no zone
         if kind == "local":
+            if verdict == "NAME" and _only_a_day_after(module, module.scope_of(node), top):
+                return  # the name is read as a day, and as nothing else
             note("LOCAL", node, f"{what} is the clock of the machine: it names no zone")
             return
         if kind == "read" or (verdict == "TEXT" and kind == "naive" and not _a_moment(top)):
