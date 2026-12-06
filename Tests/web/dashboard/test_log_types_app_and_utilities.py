@@ -6,12 +6,12 @@ printed to the console. The first names the type and holds neither the address n
 message.
 
 ``app.py`` has four lines: the watch of the slow renders, the fallback of ``/health`` and of ``/metrics`` (the
-error goes into the JSON), and the cards of the header. The loaders of Learning and of Games have no logger:
-thirteen lines only print, and two of Games catch ``ValueError`` only, so they are met with a failure of that class
-that carries the request error's message. Five lines printed a traceback without naming their exception (Mi cartera
-twice, the star of the saved items, the filter of the CVEs, the watch): each handler takes one, keeps its words and
-carries the frames of ``error_frames``. Two files are read behind a handler of ``(OSError, ValueError)``: the
-changelog and the CVEs of NVD, both at WARNING, which stays their level.
+error goes into the JSON), and the cards of the header. The loaders of Learning have no logger: six lines only
+print. The loaders of Games log through the logger of their module (T-422), and two of them catch ``ValueError``
+only, so they are met with a failure of that class that carries the request error's message. Five lines printed a
+traceback without naming their exception (Mi cartera twice, the star of the saved items, the filter of the CVEs, the
+watch): each handler takes one, keeps its words and carries the frames of ``error_frames``. Two files are read behind
+a handler of ``(OSError, ValueError)``: the changelog and the CVEs of NVD, both at WARNING, which stays their level.
 
 The callbacks are called the way the browser calls them, POST /_dash-update-component through Flask's test client:
 those of the tabs on a bare Dash app, the cards of the header on the dashboard's own app. The watch is run in the
@@ -117,13 +117,13 @@ def a_tracker_file_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, error: B
 
 
 GAMES = [
-    say.direct("games:394", games_tab, games_tab.load_deals_data, broken=("deals_repo",), printed=True),
-    say.direct("games:491", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, printed=True),
-    say.direct("games:493", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, printed=True),
-    say.direct("games:549", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, printed=True),
-    say.direct("games:554", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, printed=True),
-    say.direct("games:631", games_tab, games_tab.load_giveaways_data, broken=("giveaways_repo",), printed=True),
-    say.direct("games:1023", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_that_cannot_be_read, printed=True),
+    say.direct("games:394", games_tab, games_tab.load_deals_data, broken=("deals_repo",), log=True),
+    say.direct("games:491", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
+    say.direct("games:493", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, log=True),
+    say.direct("games:549", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
+    say.direct("games:554", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, log=True),
+    say.direct("games:631", games_tab, games_tab.load_giveaways_data, broken=("giveaways_repo",), log=True),
+    say.direct("games:1023", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_that_cannot_be_read, log=True),
 ]
 
 
@@ -207,7 +207,7 @@ def test_the_line_names_the_type_and_never_the_address(case: say.Case, kind: str
 
 
 def test_the_check_sees_a_console_line_that_still_quotes_the_error(caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
-    """Thirteen lines of this unit only print: the console is read as the log is, and a line that quotes the error fails."""
+    """Six lines of this unit, the loaders of Learning, only print: the console is read as the log is, and a line that quotes the error fails."""
     printed = ModuleType("a_loader_that_quotes")
     said, _ = say.what_was_said(printed, lambda: print(f"Error (Deals): {say.request_error()}"), caplog, capsys)
     with pytest.raises(AssertionError, match="the address of the request is in"):

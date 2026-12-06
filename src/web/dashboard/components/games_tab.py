@@ -14,9 +14,12 @@ from src.exceptions.base import error_text
 # Import repository pattern (NEW)
 from src.repositories import BaseRepository
 from src.utils.datetime_utils import in_utc
+from src.utils.logging import get_logger
 
 # Import shared utilities
 from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
+
+logger = get_logger(__name__)
 
 # --- Constants ---
 DATA_BASE_PATH = get_data_path("games", "")  # Relative to this file
@@ -391,10 +394,10 @@ def load_deals_data():
 
         ALL_GAMES_DATA["deals"] = df
         DATA_LOADED_SUCCESSFULLY["deals"] = True
-        print(f"Info (Deals): Loaded {len(df)} deals.")
+        logger.info(f"Info (Deals): Loaded {len(df)} deals.")
 
     except Exception as e:
-        print(f"Error (Deals): {error_text(e)}")
+        logger.error(f"Error (Deals): {error_text(e)}")
         ALL_GAMES_DATA["deals"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["deals"] = False
 
@@ -417,13 +420,13 @@ def load_bundles_data():
 
     for file_path, store_name_default, currency_default in file_paths_with_store:
         if not file_exists(file_path):
-            print(f"Warning (Bundles): File not found at {file_path}")
+            logger.warning(f"Warning (Bundles): File not found at {file_path}")
             continue  # Skip this file
 
         try:
             df = pd.read_json(file_path)
             if df.empty:
-                print(f"Info (Bundles): File {file_path} was empty.")
+                logger.info(f"Info (Bundles): File {file_path} was empty.")
                 any_file_processed_successfully = True  # File existed and was valid
                 continue
 
@@ -488,19 +491,19 @@ def load_bundles_data():
 
             all_bundles_dfs.append(df)
             any_file_processed_successfully = True
-            print(f"Info (Bundles): Loaded {len(df)} bundles from {os.path.basename(file_path)}.")
+            logger.info(f"Info (Bundles): Loaded {len(df)} bundles from {os.path.basename(file_path)}.")
 
         except ValueError as e:
-            print(f"Error (Bundles): Could not decode JSON from {file_path}. Error: {error_text(e)}")
+            logger.error(f"Error (Bundles): Could not decode JSON from {file_path}. Error: {error_text(e)}")
         except Exception as e:
-            print(f"Error (Bundles): Failed to read or process {file_path}. Error: {error_text(e)}")
+            logger.error(f"Error (Bundles): Failed to read or process {file_path}. Error: {error_text(e)}")
 
     if not all_bundles_dfs:
         ALL_GAMES_DATA["bundles"] = pd.DataFrame()
         # If any file was processed (even if empty), consider it a "successful" load attempt for this category
         DATA_LOADED_SUCCESSFULLY["bundles"] = any_file_processed_successfully
         if not any_file_processed_successfully:
-            print("Warning (Bundles): No bundle files found or processed.")
+            logger.warning("Warning (Bundles): No bundle files found or processed.")
         return
 
     # Filter out empty DataFrames to avoid FutureWarning
@@ -533,7 +536,7 @@ def load_bundles_data():
 
     ALL_GAMES_DATA["bundles"] = combined_df
     DATA_LOADED_SUCCESSFULLY["bundles"] = True
-    print(f"Info (Bundles): Combined total of {len(combined_df)} bundles.")
+    logger.info(f"Info (Bundles): Combined total of {len(combined_df)} bundles.")
 
 
 def load_trending_data():
@@ -541,7 +544,7 @@ def load_trending_data():
     file_path = get_data_path("games", "itchio_trending.json")
 
     if not file_exists(file_path):
-        print(f"Warning (Trending): File not found at {file_path}")
+        logger.warning(f"Warning (Trending): File not found at {file_path}")
         ALL_GAMES_DATA["trending"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["trending"] = False
         return
@@ -549,12 +552,12 @@ def load_trending_data():
     try:
         df = pd.read_json(file_path)
     except ValueError as e:
-        print(f"Error (Trending): Could not decode JSON from {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (Trending): Could not decode JSON from {file_path}. Error: {error_text(e)}")
         ALL_GAMES_DATA["trending"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["trending"] = False
         return
     except Exception as e:
-        print(f"Error (Trending): Failed to read or process {file_path}. Error: {error_text(e)}")
+        logger.error(f"Error (Trending): Failed to read or process {file_path}. Error: {error_text(e)}")
         ALL_GAMES_DATA["trending"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["trending"] = False
         return
@@ -562,7 +565,7 @@ def load_trending_data():
     if df.empty:
         ALL_GAMES_DATA["trending"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["trending"] = True  # File existed, valid, but empty
-        print("Info (Trending): itchio_trending.json was empty.")
+        logger.info("Info (Trending): itchio_trending.json was empty.")
         return
 
     # Standardize columns: 'title', 'link', 'author', 'price', 'published_date' (if available)
@@ -602,7 +605,7 @@ def load_trending_data():
 
     ALL_GAMES_DATA["trending"] = df
     DATA_LOADED_SUCCESSFULLY["trending"] = True
-    print(f"Info (Trending): Loaded {len(df)} trending Itch.io games.")
+    logger.info(f"Info (Trending): Loaded {len(df)} trending Itch.io games.")
 
 
 def load_giveaways_data():
@@ -628,10 +631,10 @@ def load_giveaways_data():
 
         ALL_GAMES_DATA["giveaways"] = df
         DATA_LOADED_SUCCESSFULLY["giveaways"] = True
-        print(f"Info (Giveaways): Loaded {len(df)} giveaways.")
+        logger.info(f"Info (Giveaways): Loaded {len(df)} giveaways.")
 
     except Exception as e:
-        print(f"Error (Giveaways): {error_text(e)}")
+        logger.error(f"Error (Giveaways): {error_text(e)}")
         ALL_GAMES_DATA["giveaways"] = pd.DataFrame()
         DATA_LOADED_SUCCESSFULLY["giveaways"] = False
 
@@ -644,7 +647,7 @@ def load_all_games_data():
     load_trending_data()
     # load_new_releases_data() # Removed
     # GiantBomb games/reviews removed
-    print("Attempted to load all games data.")
+    logger.debug("Attempted to load all games data.")
 
 
 # Load data dynamically instead of at import time
@@ -1022,7 +1025,7 @@ def _tracker_frame(key: str, now: pd.Timestamp | None = None) -> tuple[pd.DataFr
         try:
             data = repo.get()
         except Exception as e:  # broad by design: a file the dashboard cannot read is left out of the table
-            print(f"Error ({tracker['name']} tracker, {file_name}): {error_text(e)}")
+            logger.error(f"Error ({tracker['name']} tracker, {file_name}): {error_text(e)}")
             continue
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list):
@@ -1332,7 +1335,7 @@ def render_games_tab():
 def build_test_app() -> dash.Dash:
     """A stand-alone app with this tab alone, for ``python -m src.web.dashboard.components.games_tab``.
 
-    Loads every source first and prints what it found: the tab renders the
+    Loads every source first and logs what it found: the tab renders the
     module-level frames.
     """
     load_all_games_data()
@@ -1345,9 +1348,9 @@ def build_test_app() -> dash.Dash:
     }
     for key, df in ALL_GAMES_DATA.items():
         status = "loaded" if DATA_LOADED_SUCCESSFULLY[key] else "not loaded or empty"
-        print(f"Games Test: Data for '{key}' {status} - {len(df)} records.")
+        logger.debug(f"Games Test: Data for '{key}' {status} - {len(df)} records.")
         if key in files and not DATA_LOADED_SUCCESSFULLY[key] and df.empty:
-            print(f"  Check if {DATA_BASE_PATH}{files[key]} exists and is valid.")
+            logger.debug(f"  Check if {DATA_BASE_PATH}{files[key]} exists and is valid.")
 
     app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
     app.layout = dbc.Container(render_games_tab(), fluid=True, className="py-4")
