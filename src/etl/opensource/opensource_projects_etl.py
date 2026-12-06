@@ -460,8 +460,9 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
                 items = parse_feed(self._get(url))
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
                 # The site does not answer, and its other feed lives on the same host: asking it is the same three
-                # attempts again (T-401).
-                raise ETLError(f"opensourceprojects.dev gave no feed entry from its {kind} feed: {error_text(error)}", etl_name=self.name, phase="extract") from error
+                # attempts again (T-401). Chained to nothing: with the request error beneath, ``error_text`` keeps the
+                # class alone and the run says ``ETLError``, and a traceback prints the request's message (T-410).
+                raise ETLError(f"opensourceprojects.dev gave no feed entry from its {kind} feed: {error_text(error)}", etl_name=self.name, phase="extract") from None
             except requests.RequestException as error:
                 failures.append(f"its {kind} feed: {error_text(error)}")
                 continue

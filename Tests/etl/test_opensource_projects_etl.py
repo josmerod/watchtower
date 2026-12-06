@@ -16,6 +16,7 @@ import requests
 from src.config.settings import get_settings
 from src.etl.opensource import opensource_projects_etl as m
 from src.etl.opensource.opensource_projects_etl import BASE_URL, FEED_URL, GITHUB_API, RSS_URL, OpenSourceProjectsETL
+from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.opensource_model import OpenSourceProjectItem
 from src.watchers.data_freshness_watcher import newest_item_epoch
@@ -484,7 +485,8 @@ class TestExtractFeedAndListing:
         assert (
             str(failed.value) == "opensourceprojects.dev gave no feed entry from its Atom feed: ConnectionError"
         )  # the feed by its name and the error by its class: never the message that repeats the address (T-410)
-        assert isinstance(failed.value.__cause__, requests.ConnectionError)  # the chain stays, and the run fails as before
+        assert failed.value.__cause__ is None and failed.value.__suppress_context__  # chained to nothing: with the request error beneath, error_text keeps the class alone, and a traceback prints the request's message
+        assert error_text(failed.value) == "ETLError: opensourceprojects.dev gave no feed entry from its Atom feed: ConnectionError"
         assert web.requests == [FEED_URL]  # the RSS feed lives on the same host: not asked (T-401)
 
     def test_a_feed_that_does_not_answer_with_an_address_and_a_key_in_its_message_is_reported_by_its_name_alone(self, etl, monkeypatch):
@@ -990,3 +992,20 @@ class TestRun:
         assert metrics.records_extracted == 0
         assert path.stat().st_mtime_ns == first_write
         assert web.requests == [FEED_URL]
+
+    def test_a_site_that_does_not_answer_is_named_in_the_summary_with_the_class_of_its_error(self, etl, monkeypatch):
+        """The error of the stage is built from its own words and chains nothing, so the run summary says which feed did not answer and with what error. Chained to the request error, ``error_text`` would say ``ETLError`` alone (T-410)."""
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.down = {FEED_URL, RSS_URL}
+        said = "ETLError: opensourceprojects.dev gave no feed entry from its Atom feed: ConnectionError"
+
+        with pytest.raises(ETLError) as failed:
+            etl.run()
+
+        assert str(failed.value) == f"ETL process 'open_source_intelligence' failed: {said}"
+        summary = json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+        (detail,) = summary["errors_detail"]
+
+        assert detail["message"] == said and detail["type"] == "ETLError"
+        assert "did not answer" not in detail["stack_trace"] and FEED_URL not in detail["stack_trace"]  # the frames say the class of the request's error, never its message

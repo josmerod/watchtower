@@ -226,6 +226,25 @@ def test_extract_fails_when_no_page_could_be_read(monkeypatch):
         etl.extract()
 
 
+def test_aws_a_rate_limit_on_the_first_page_is_named_in_the_summary_with_the_words_of_the_module(monkeypatch, tmp_path):
+    """``ClassCentralRateLimited`` is built from the module's own words and chains nothing, so the summary of the run keeps them: which page and which listing. Chained to the request error, ``error_text`` would keep the class alone (T-410)."""
+
+    def limited(request):
+        raise urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
+
+    asked = _urlopen_that(monkeypatch, limited)
+    etl = aws.AwsSkillBuilderETL(name="aws_test", max_retries=0)
+    said = "ClassCentralRateLimited: Class Central rate-limited page 1 of the spanish listing (HTTP 429)."
+
+    with pytest.raises(ETLError) as failed:
+        etl.run()
+
+    assert str(failed.value) == f"ETL process 'aws_test' failed: {said}" and len(asked) == 1
+    summary = json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert summary["errors_detail"][0]["message"] == said
+    assert KEY not in json.dumps(summary) and KEYED not in json.dumps(summary)
+
+
 def test_extract_fails_when_the_first_page_lists_no_course(monkeypatch):
     etl, _ = _aws_etl(monkeypatch, {("spanish", "created-up", 1): "<html>Just a moment...</html>"})
 
