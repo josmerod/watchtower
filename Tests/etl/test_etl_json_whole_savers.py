@@ -53,10 +53,38 @@ def _replicate_explore(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(module.save_replicate_explore, root / "data" / "ai_platforms")
 
 
+# --- analytics ---
+
+
+def _trends(root: Path, monkeypatch) -> whole.Saver:
+    """``save_trends``: a dated copy and the latest one. Its folder is a constant of the module, taken from the root at import."""
+    module = _module("src.etl.analytics.trends_etl")
+    out = root / "data" / "analytics" / "trends"
+    monkeypatch.setattr(module, "OUTPUT_DIR", out)
+    return whole.saver(module.save_trends, out)
+
+
+def _weekly_digest(root: Path, monkeypatch) -> whole.Saver:
+    """``save_digest``: the dated copy, the latest one and its summary under ``data/insights/``, then the run summary of the base
+    class under ``output/``. The digest is built once, without inputs (every section degrades to empty), and only its top terms
+    change from one run to the other: a digest built per run would carry a new ``generated_at``, and the latest file would
+    rightly differ from the one of the run before. Its clocks are frozen for the same reason: the run summary carries the time
+    of the run, and names its dated copy after it."""
+    module = _module("src.etl.analytics.weekly_digest_etl")
+    for clock in (module, _module("src.etl.run_summary")):
+        monkeypatch.setattr(clock, "utc_now", lambda: STAMP)
+    out = root / "data" / "insights"
+    digest = module.build_digest(data_root=root / "nowhere")
+    assert digest["top_terms"] == []  # the records of the test are its only items
+    return whole.saver(lambda records: module.save_digest({**digest, "top_terms": records}, output_dir=out), out)
+
+
 BUILDERS = {
     "ai_platforms/ollama_library_etl.py": _ollama_library,
     "ai_platforms/replicate_models_etl.py": _replicate_models,
     "ai_platforms/replicate_explore_playwright_etl.py": _replicate_explore,
+    "analytics/trends_etl.py": _trends,
+    "analytics/weekly_digest_etl.py": _weekly_digest,
 }
 
 

@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 from src.etl.analytics.trends_etl import tokenize_title
 from src.etl.run_summary import build_run_summary, note_failed_run, previous_run_summary, the_error_itself, write_run_summaries
 from src.utils.datetime_utils import in_utc, sortable_date, utc_now
-from src.utils.file_system import get_project_root
+from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("WeeklyDigestETL")
@@ -339,7 +339,7 @@ def save_digest(digest: dict[str, Any], output_dir: Path | None = None, start_ti
     paths = []
     for name in (f"digest_{digest['date'].replace('-', '')}.json", "digest_latest.json"):
         path = out / name
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json_whole(path, payload)
         paths.append(path)
     summary = {
         "ran_at": digest["generated_at"],
@@ -355,7 +355,7 @@ def save_digest(digest: dict[str, Any], output_dir: Path | None = None, start_ti
         "outputs": [str(p) for p in paths],
     }
     summary_path = out / "run_summary_latest.json"
-    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_whole(summary_path, summary)
     paths.append(summary_path)
     write_run_summaries(out, _run_summary(out, started, _digest_items(digest), summary))
     return paths
