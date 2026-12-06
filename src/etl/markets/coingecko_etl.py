@@ -18,6 +18,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -51,7 +52,7 @@ def fetch_markets() -> list[dict[str, Any]]:
         response.raise_for_status()
         coins = response.json()
     except (requests.RequestException, ValueError) as exc:
-        logger.error(f"Could not fetch CoinGecko markets: {exc}")
+        logger.error(f"Could not fetch CoinGecko markets: {error_text(exc)}")  # the class and the status: the message of a failed request repeats the address (T-410)
         raise
 
     for coin in coins:
@@ -110,7 +111,7 @@ def main() -> None:
         save_markets(records)
         logger.info(f"CoinGecko markets ETL complete: {len(records)} coins.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"CoinGecko markets ETL failed: {exc}")
+        logger.error(f"CoinGecko markets ETL failed: {error_text(exc)}")  # as above; a local error keeps its class and its message
         raise
 
 
