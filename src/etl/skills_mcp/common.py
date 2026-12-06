@@ -34,6 +34,7 @@ import requests
 from pydantic import BaseModel
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -97,7 +98,8 @@ def fetch(url: str, *, source: str, accept: str | None = None) -> str | None:
     try:
         response = http_get(url, accept=accept)
     except requests.RequestException as exc:
-        logger.warning(f"Could not fetch {url}: {exc}")
+        # The ranking by its source and the type of the error, never the address nor the message: both name the address that was asked for (T-410)
+        logger.warning(f"Could not fetch the {source} ranking: {error_text(exc)}")
         return None
     reason = blocked_reason(response)
     if reason:
@@ -286,7 +288,8 @@ def run_rankings(rankings: tuple[Ranking, ...], *, source: str, now: datetime | 
             # A JSON document that does not decode (the parser's own contract is to answer empty on a changed shape).
             entries = []
         if not entries:
-            logger.warning(f"The {ranking.label} ranking of {source} at {ranking.url} carries no usable list: the page changed or is blocked; {latest.name} is left as it was")
+            # The address of the ranking has no place at WARNING: the line names it by its label and its file (T-410)
+            logger.warning(f"The {ranking.label} ranking of {source} carries no usable list: the page changed or is blocked; {latest.name} is left as it was")
             written[ranking.stem] = 0
             continue
         records = ranking.build(entries, snapshot_at=snapshot_at, first_seen=stamps)

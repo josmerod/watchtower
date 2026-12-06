@@ -162,7 +162,8 @@ class TestTheRefusalRule:
         with caplog.at_level(logging.WARNING, logger=common.logger.name):
             assert common.fetch(URL_A, source="example.test") is None
 
-        assert "Could not fetch" in caplog.text and "name or service not known" in caplog.text
+        assert "Could not fetch the example.test ranking: ConnectionError" in caplog.text  # the source and the type of the error: the message quotes the address, and is not said (T-410)
+        assert "name or service not known" not in caplog.text
 
     @pytest.mark.parametrize(
         ("answer", "attempts", "line"),
