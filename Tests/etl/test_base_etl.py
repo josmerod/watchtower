@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 import requests
 import urllib3
+from tenacity import RetryCallState
 
 from src.config.settings import get_settings
 from src.data_quality.deduplication import DeduplicationEngine
@@ -1004,7 +1005,25 @@ def test_fetch_url_asks_a_source_that_never_answers_three_times(monkeypatch):
         etl.fetch_url("https://source.invalid/feed")
 
     assert new_conn.call_count == 3
-    assert time.sleep.call_count == 2  # two seconds and four: before the second attempt and before the third
+    assert time.sleep.call_count == 2  # two seconds each: before the second attempt and before the third
+
+
+def test_fetch_url_waits_two_seconds_before_each_of_its_two_new_attempts():
+    """The docstring of ``fetch_url`` promised «two and four seconds» apart (T-423).
+
+    The waits are read from the wait strategy of its own decorator, as tenacity reads one before each new attempt:
+    two seconds and two seconds. ``multiplier=1`` with ``min=2``: the wait doubles with the attempt, and is never
+    under two. A strategy changed without the docstring fails here, and so does a docstring changed without it.
+    """
+    retrying = BaseETL._request.retry
+    state = RetryCallState(retry_object=retrying, fn=None, args=(), kwargs={})
+    waits = []
+    for _ in range(2):  # before the second attempt and before the third
+        waits.append(retrying.wait(state))
+        state.prepare_for_next_attempt()
+
+    assert waits == [2.0, 2.0]
+    assert "two seconds and two seconds" in BaseETL.fetch_url.__doc__
 
 
 ADDRESS = "https://example.invalid/feed?key=NOT-A-REAL-KEY"  # made up, the key included: no request leaves this file

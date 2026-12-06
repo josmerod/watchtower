@@ -409,10 +409,11 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         """Fetch a URL, asking again the requests that fail in a way worth it.
 
         This is the recommended method for all HTTP GET requests in ETL subclasses. A connection error, a timeout,
-        a 429 and a 5xx are asked again, three attempts in all, two and four seconds apart; it is the only level of
-        retries of the request (T-401). A connection has ten seconds to be established and a body thirty to arrive
-        unless the caller says otherwise: each address of a name is tried in turn with the whole connect timeout, and
-        a site that was down answered nothing for a minute per request with thirty.
+        a 429 and a 5xx are asked again, three attempts in all, two seconds and two seconds apart: the wait doubles
+        with the attempt and is never under two (``multiplier=1`` with ``min=2``). It is the only level of retries of
+        the request (T-401). A connection has ten seconds to be established and a body thirty to arrive unless the
+        caller says otherwise: each address of a name is tried in turn with the whole connect timeout, and a site
+        that was down answered nothing for a minute per request with thirty.
 
         When the third attempt fails the request has given up, and the stage that asked (``extract``, ``transform``,
         ``load``) is not started again by the base class: every request of a new attempt would fail the same way.
