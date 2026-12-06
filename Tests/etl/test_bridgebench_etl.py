@@ -459,7 +459,9 @@ class TestRun:
         assert etl.run([]) == 1
 
         _assert_kept(root, kept)
-        assert [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR] == [f"The BridgeBench render timed out after {etl.REQUEST_TIMEOUT} s (TimeoutError); the last good files are kept"]
+        assert [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR] == [
+            f"The BridgeBench render timed out after {etl.REQUEST_TIMEOUT} s (TimeoutError); the last good files are kept"
+        ]
         assert etl.LEADERBOARD_URL not in caplog.text
 
     def test_the_render_is_used_only_when_the_plain_answer_has_no_row(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

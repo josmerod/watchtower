@@ -619,7 +619,9 @@ class TestFetchTrendshiftPeriod:
             entries = etl.fetch_trendshift_period("daily")
 
         assert entries == []
-        assert s.loud(caplog, etl.logger.name) == [("WARNING", "The trendshift.io daily ranking carries no repository list: the page changed or is blocked", False)]  # the ranking by its name, never by its address (T-410)
+        assert s.loud(caplog, etl.logger.name) == [
+            ("WARNING", "The trendshift.io daily ranking carries no repository list: the page changed or is blocked", False)
+        ]  # the ranking by its name, never by its address (T-410)
 
     def test_a_failed_request_is_logged_by_its_ranking_and_the_type_of_its_error_never_by_its_address(self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         """The warning of a ranking whose request failed names the ranking and what ``error_text`` says of the error: neither the address that was asked for, nor the key in it, nor the message that repeats both (T-410). The ranking is left to the caller, as before."""
@@ -869,7 +871,9 @@ class TestMain:
         with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(RuntimeError, match="disk full"):
             etl.main()
 
-        assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == ["Trendshift ETL failed: RuntimeError: disk full"]  # a local error keeps its message, after its class: what error_text says (T-410)
+        assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == [
+            "Trendshift ETL failed: RuntimeError: disk full"
+        ]  # a local error keeps its message, after its class: what error_text says (T-410)
 
     def test_a_request_error_is_logged_by_its_type_and_its_status_never_by_its_address_and_is_raised_as_before(self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         """The wrapper, over an error whose message repeats an address and its key: it says what ``error_text`` says and raises it as before; neither the address nor the key is in the log (T-410)."""

@@ -343,7 +343,9 @@ def test_a_failed_run_leaves_a_summary_that_counts_as_failed_and_no_digest(tmp_p
         wde.run()
 
     assert "Weekly digest ETL failed: TypeError" in caplog.text  # the type is named, without a traceback: the raise brings it
-    assert [record.getMessage() for record in caplog.records if record.name == wde.logger.name] == ["Weekly digest ETL failed: TypeError: a changed input"]  # a local error keeps its message: what error_text says (T-410)
+    assert [record.getMessage() for record in caplog.records if record.name == wde.logger.name] == [
+        "Weekly digest ETL failed: TypeError: a changed input"
+    ]  # a local error keeps its message: what error_text says (T-410)
     assert not any(record.exc_info for record in caplog.records)
     summary = json.loads((out / "output" / "run_summary_latest.json").read_text(encoding="utf-8"))
     assert summary.keys() >= RUN_SUMMARY_FIELDS and (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)

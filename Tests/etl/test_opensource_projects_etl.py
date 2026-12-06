@@ -481,7 +481,9 @@ class TestExtractFeedAndListing:
 
         with pytest.raises(ETLError) as failed:
             etl.extract()
-        assert str(failed.value) == "opensourceprojects.dev gave no feed entry from its Atom feed: ConnectionError"  # the feed by its name and the error by its class: never the message that repeats the address (T-410)
+        assert (
+            str(failed.value) == "opensourceprojects.dev gave no feed entry from its Atom feed: ConnectionError"
+        )  # the feed by its name and the error by its class: never the message that repeats the address (T-410)
         assert isinstance(failed.value.__cause__, requests.ConnectionError)  # the chain stays, and the run fails as before
         assert web.requests == [FEED_URL]  # the RSS feed lives on the same host: not asked (T-401)
 
@@ -623,7 +625,9 @@ class TestExtractCompletion:
             records = etl.extract()
 
         assert not [item for item in records if item["url"] == r["url"] and item.get("detail_fetched")]  # the record is not marked read: it waits for the next run
-        assert [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("Post page")] == [f"Post page {post_url(r)} could not be read, the rest waits for the next run: HTTPError 503"]
+        assert [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("Post page")] == [
+            f"Post page {post_url(r)} could not be read, the rest waits for the next run: HTTPError 503"
+        ]
         assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
 
     def test_github_is_asked_newest_first_within_the_budget(self, etl, monkeypatch):

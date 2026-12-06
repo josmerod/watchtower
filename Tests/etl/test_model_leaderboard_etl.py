@@ -1023,7 +1023,9 @@ class TestRun:
         with caplog.at_level(logging.WARNING):
             assert etl.run() == 0
 
-        assert _warnings(caplog) == [f"LMArena {etl.ARENA_TEXT_CONFIG}/coding: failed once (Timeout) and used up the {etl.ARENA_TABLE_BUDGET:.0f} s a table may cost, so it is not asked again; the run goes on without what it gives."]
+        assert _warnings(caplog) == [
+            f"LMArena {etl.ARENA_TEXT_CONFIG}/coding: failed once (Timeout) and used up the {etl.ARENA_TABLE_BUDGET:.0f} s a table may cost, so it is not asked again; the run goes on without what it gives."
+        ]
         assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "read timed out" not in caplog.text
 
     def test_a_board_whose_names_join_nothing_warns_once_and_is_written_all_the_same(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

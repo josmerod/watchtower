@@ -198,7 +198,9 @@ def test_the_wrapper_of_the_script_says_what_error_text_says_and_raises_as_befor
 
     said = [record.getMessage() for record in caplog.records if record.name == logger]
     boards = len(fourchan_generals_etl.DEFAULT_BOARDS)
-    assert [line for line in said if line.startswith("ETL failed with error")] == [f"ETL failed with error: ETLError: ETL process '4chan_generals' failed: RuntimeError: 4chan Generals ETL read nothing: none of the {boards} catalogs asked could be read; nothing was saved and the previous file is kept"]
+    assert [line for line in said if line.startswith("ETL failed with error")] == [
+        f"ETL failed with error: ETLError: ETL process '4chan_generals' failed: RuntimeError: 4chan Generals ETL read nothing: none of the {boards} catalogs asked could be read; nothing was saved and the previous file is kept"
+    ]
     refused = [line for line in said if line.startswith("Failed to fetch")]
     assert len(refused) == boards * 4  # every catalog, at each of the 4 attempts of extract
     assert set(refused) == {f"Failed to fetch /{board}/: HTTPError 503" for board in fourchan_generals_etl.DEFAULT_BOARDS}
