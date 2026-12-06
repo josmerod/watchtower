@@ -15,6 +15,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import dash_bootstrap_components as dbc
 from dash import ALL, Dash, Input, Output, html
@@ -34,6 +35,7 @@ logger = get_logger(__name__)
 DATA_FILE = "insights/digest_latest.json"
 # The events of the Valencia Events tab, read for the «Hoy en València» block.
 VALENCIA_EVENTS_FILE = "valencia_events/valencia_events.json"
+_MADRID = ZoneInfo("Europe/Madrid")
 
 
 def _load_digest() -> dict[str, Any]:
@@ -72,18 +74,22 @@ def _fmt_pct(value: Any) -> str:
 def _fmt_dt(raw: Any) -> str:
     """Human-friendly '28 Aug 2026 10:06' from an ISO string (fallback: raw).
 
-    Deliberately NOT built on ``utils.parse_date_universal``: this renders the
-    datetime's own wall clock with no tz conversion, and digest inputs mix
-    naive-local ETL stamps with aware-UTC watcher stamps — the shared parser
-    normalizes both to UTC, which would shift the displayed strings.
+    An instant that carries its zone is printed in the time of València, as
+    Cinema and Valencia print theirs: the digest and the watchers write their
+    stamps in UTC. A stamp without one keeps its own wall clock, which is the
+    local one. Deliberately NOT built on ``utils.parse_date_universal``, which
+    reads a naive stamp as UTC and would shift it.
     """
     text = str(raw or "")
     if not text:
         return ""
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).strftime("%d %b %Y %H:%M")
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return text
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(_MADRID)
+    return moment.strftime("%d %b %Y %H:%M")
 
 
 def _card(title: str, body: Any, badge_text: str | None = None, color: str = "primary") -> dbc.Card:

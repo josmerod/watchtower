@@ -193,3 +193,42 @@ def test_the_valencia_block_is_there_without_a_digest_and_says_so_without_events
     assert "Todavía no hay eventos de València" in text and "Abrir Valencia Events" in text
     assert any(props.get("data-wt-open-tab") == "tab-valencia" for props in _walk(layout))
     assert not [props for props in _walk(layout) if props.get("className") == "valencia-figure"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "printed"),
+    [
+        ("2026-12-06T03:30:00+00:00", "06 Dec 2026 04:30"),  # winter: one hour
+        ("2026-12-06T03:30:00Z", "06 Dec 2026 04:30"),
+        ("2026-07-01T09:00:00+00:00", "01 Jul 2026 11:00"),  # summer: two
+        ("2026-08-28T11:56:43.193774", "28 Aug 2026 11:56"),  # a stamp without a zone keeps its wall clock
+        ("", ""),
+        ("ayer", "ayer"),
+    ],
+)
+def test_an_instant_with_its_zone_is_printed_in_valencias_time(raw, printed):
+    """The digest is written with its instants in UTC: one that carries its zone is printed in the time of València.
+
+    Cinema and Valencia do the same. Before, an aware stamp printed the hour of UTC: the tab said «Generado: … 03:30» at
+    half past four in the container.
+    """
+    assert digest_tab._fmt_dt(raw) == printed
+
+
+def test_the_digest_prints_its_moments_in_valencias_time(tmp_path, monkeypatch):
+    """The footer and the subtitle read the instants of the file; a digest written before its stamps carried a zone reads as before."""
+    payload = _digest_payload()
+    payload.update({"generated_at": "2026-12-06T03:30:00+00:00", "period": {"start": "2026-11-29T03:30:00+00:00", "end": "2026-12-06T03:30:00+00:00", "days": 7}})
+    payload["freshness"]["checked_at"] = "2026-12-06T03:15:00+00:00"
+    _write_digest(tmp_path, payload)
+    monkeypatch.setattr(digest_tab, "get_project_root", lambda: str(tmp_path))
+
+    content = _text(digest_tab._render_content(digest_tab._load_digest()))
+    layout = _text(digest_tab.render_digest_tab())
+
+    assert "Generado: 06 Dec 2026 04:30" in content
+    assert "Comprobado: 06 Dec 2026 04:15" in content
+    assert "Semana del 29 Nov 2026 04:30 al 06 Dec 2026 04:30" in layout
+
+    (tmp_path / "data" / "insights" / "digest_latest.json").write_text(json.dumps(_digest_payload()), encoding="utf-8")  # the file of an older digest
+    assert "Generado: 28 Aug 2026 10:00" in _text(digest_tab._render_content(digest_tab._load_digest()))
