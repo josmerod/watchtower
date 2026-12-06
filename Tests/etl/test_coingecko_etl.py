@@ -163,4 +163,6 @@ def test_the_line_that_closes_the_run_says_a_local_error_by_its_class_and_its_me
     with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match="read nothing"):
         etl.main()
 
-    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", "CoinGecko markets ETL failed: RuntimeError: CoinGecko markets ETL read nothing: the API answered with no coins; nothing was saved and the previous file is kept", False)]
+    assert s.loud(caplog, etl.logger.name) == [
+        s.Said("ERROR", "CoinGecko markets ETL failed: RuntimeError: CoinGecko markets ETL read nothing: the API answered with no coins; nothing was saved and the previous file is kept", False)
+    ]

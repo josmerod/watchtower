@@ -365,7 +365,9 @@ def test_a_feed_whose_error_repeats_its_address_is_logged_by_its_repository_and_
     assert set(asked) == {f"https://example.invalid/{cfg['owner']}/{cfg['repo']}/releases.atom?key=NOT-A-REAL-KEY"}  # asked for where the feed is; how many times is the shared retry's policy
     assert s.loud(caplog, etl.logger.name) == [("ERROR", f"Could not fetch the releases feed of {REPOS[0]}: HTTPError 503", False)]
     assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
-    assert [(detail["type"], detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [("HTTPError", f"Could not fetch the releases feed of {REPOS[0]}: HTTPError 503", {"repo": REPOS[0]})]  # the record says what the log says (T-410)
+    assert [(detail["type"], detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [
+        ("HTTPError", f"Could not fetch the releases feed of {REPOS[0]}: HTTPError 503", {"repo": REPOS[0]})
+    ]  # the record says what the log says (T-410)
     recorded = json.dumps(stats)  # the record of the failed reading, as the run summary carries it
     assert "example.invalid" not in recorded and "NOT-A-REAL-KEY" not in recorded and "Server Error" not in recorded
 

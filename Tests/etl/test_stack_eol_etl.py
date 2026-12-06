@@ -411,7 +411,9 @@ class TestFetchStackEol:
         assert (stats["products_ok"], stats["products_tracked_expected"]) == (0, len(fetchable)) and list(stats["errors"]) == fetchable
         assert [(detail["type"], detail.get("context")) for detail in stats["errors_detail"]] == [("HTTPError", {"product": product}) for product in fetchable]
         assert list(stats["errors"].values()) == [f"HTTPError {status}"] * len(fetchable)  # the type and the status: never the message of the request (T-410)
-        assert [(detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [(line.format(product=product), {"product": product}) for product in fetchable]  # the record says what the log says
+        assert [(detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [
+            (line.format(product=product), {"product": product}) for product in fetchable
+        ]  # the record says what the log says
         assert no_waiting == [etl.REQUEST_DELAY_SECONDS] * (len(fetchable) - 1)
         logged = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelname in {"ERROR", "WARNING"}]
         assert logged == [(level, line.format(product=product)) for product in fetchable]
@@ -431,8 +433,10 @@ class TestFetchStackEol:
 
         by_slug = {product["product"]: product for product in products}
         assert [(by_slug[product]["tracked"], by_slug[product]["error"]) for product in fetchable] == [(True, "HTTP 503")] * len(fetchable)
-        assert stats["errors"] == {product: "HTTPError 503" for product in fetchable}
-        assert [(detail["type"], detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [("HTTPError", f"HTTP 503 fetching {product}: HTTPError 503", {"product": product}) for product in fetchable]
+        assert stats["errors"] == dict.fromkeys(fetchable, "HTTPError 503")
+        assert [(detail["type"], detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [
+            ("HTTPError", f"HTTP 503 fetching {product}: HTTPError 503", {"product": product}) for product in fetchable
+        ]
         assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == [f"HTTP 503 fetching {product}: HTTPError 503" for product in fetchable]
         assert no_waiting == [etl.REQUEST_DELAY_SECONDS] * (len(fetchable) - 1)  # the pause between two products stays
         for text in (caplog.text, json.dumps(products), json.dumps(stats)):

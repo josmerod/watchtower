@@ -23,8 +23,9 @@ root that ``Tests/etl/conftest.py`` gives every test.
 import importlib
 import json
 import logging
+from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 import requests
@@ -117,7 +118,9 @@ def _records(etl: Any) -> list[tuple[Any, Any, Any]]:
 
 
 @pytest.mark.parametrize("make_error, said, raised", [entry[1:] for entry in ENDS], ids=HOW)
-def test_github_analytics_says_of_a_platform_that_could_not_be_read_the_class_of_its_error_never_the_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, make_error: Callable[[], BaseException], said: str, raised: bool) -> None:
+def test_github_analytics_says_of_a_platform_that_could_not_be_read_the_class_of_its_error_never_the_address(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, make_error: Callable[[], BaseException], said: str, raised: bool
+) -> None:
     """The line of ``extract``: the platform is lost and the run goes on, as before."""
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)  # no token is read, so none can be printed
@@ -158,7 +161,9 @@ def test_hashnode_says_of_a_tag_that_ended_in_a_local_error_its_class_and_its_me
 
 
 @pytest.mark.parametrize("make_error, said, raised", [entry[1:] for entry in ENDS], ids=HOW)
-def test_package_registry_says_of_a_registry_that_could_not_be_read_the_class_of_its_error_never_the_address(caplog: pytest.LogCaptureFixture, make_error: Callable[[], BaseException], said: str, raised: bool) -> None:
+def test_package_registry_says_of_a_registry_that_could_not_be_read_the_class_of_its_error_never_the_address(
+    caplog: pytest.LogCaptureFixture, make_error: Callable[[], BaseException], said: str, raised: bool
+) -> None:
     """The line of ``extract``: the registry is lost and the run goes on, as before."""
     etl = _asking_through(PackageRegistryETL(registries=["npm"], keywords=["react"]), make_error, raised)
 
@@ -187,7 +192,9 @@ CLOSES = [
 
 @pytest.mark.parametrize("make_error, first, last", [entry[1:] for entry in CLOSES], ids=[entry[0] for entry in CLOSES])
 @pytest.mark.parametrize("name", list(RUNS))
-def test_the_line_that_closes_a_failed_run_says_the_class_of_the_error_and_its_frames(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, name: str, make_error: Callable[[], BaseException], first: str, last: str) -> None:
+def test_the_line_that_closes_a_failed_run_says_the_class_of_the_error_and_its_frames(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, name: str, make_error: Callable[[], BaseException], first: str, last: str
+) -> None:
     """The line of ``main``: the class of the error, then the frames of where it happened, on a record without a traceback; and the error is raised again."""
     module = importlib.import_module(f"src.etl.expanded.{name}")
     etl_class, logger_name = RUNS[name]

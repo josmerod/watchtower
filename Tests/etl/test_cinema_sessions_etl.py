@@ -874,7 +874,10 @@ class TestFilmAffinityReleases:
             assert (releases.by_id, releases.by_title, result.ok, result.sessions) == ({}, {}, False, [])
             errors.append(result.error)
             assert failed.urls_requested == [filmaffinity.RELEASES.url]
-        assert errors == ["SourceUnavailable: HTTP 403, the site refuses automated reads", "SourceUnavailable: not a cinema cartelera page"]  # the class of the error and its reason: what error_text says (T-410)
+        assert errors == [
+            "SourceUnavailable: HTTP 403, the site refuses automated reads",
+            "SourceUnavailable: not a cinema cartelera page",
+        ]  # the class of the error and its reason: what error_text says (T-410)
 
     def test_the_movie_id_is_read_off_the_address_of_a_film_page(self):
         assert filmaffinity.movie_id_of("https://www.filmaffinity.com/es/film766877.html") == "766877"
@@ -914,8 +917,20 @@ def test_each_source_reads_its_pages_once_and_reports_the_one_that_failed(monkey
 
     assert [len(result.sessions) for result in results] == [5, 50, 0, 0, 7, 24, 0]
     assert [result.ok for result in results] == [True, True, False, False, True, True, False]
-    assert (results[2].error, results[3].error, results[6].error) == ("SourceUnavailable: not the programme page", "SourceUnavailable: not the index of the cinemas", "SourceUnavailable: not a cinema cartelera page")
-    assert [result.cinema for result in results] == ["Cine Tívoli", "Cines Babel", "Filmoteca València", "FilmAffinity · cines de València", "Yelmo Cines Mercado de Campanar", "Kinépolis Valencia", "Cinesa Bonaire"]  # a page that failed keeps its listing's name
+    assert (results[2].error, results[3].error, results[6].error) == (
+        "SourceUnavailable: not the programme page",
+        "SourceUnavailable: not the index of the cinemas",
+        "SourceUnavailable: not a cinema cartelera page",
+    )
+    assert [result.cinema for result in results] == [
+        "Cine Tívoli",
+        "Cines Babel",
+        "Filmoteca València",
+        "FilmAffinity · cines de València",
+        "Yelmo Cines Mercado de Campanar",
+        "Kinépolis Valencia",
+        "Cinesa Bonaire",
+    ]  # a page that failed keeps its listing's name
     # One request per listing page, each page asked for exactly once.
     assert fetcher.urls_requested == [exhicine.LISTINGS[0].url, babel.LISTINGS[0].url, filmoteca.LISTINGS[0].url, filmaffinity.INDEX.url, YELMO.url, KINEPOLIS.url, listing_of("291").url]
 
