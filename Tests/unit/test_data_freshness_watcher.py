@@ -142,6 +142,63 @@ def test_a_file_written_with_a_key_is_watched_once_it_is_on_disk(tmp_path):
     assert [(record["key"], record["status"], record["exists"], round(record["content_age_hours"])) for record in assessed] == [("games_fanatical_deals", "critical", True, 200)]
 
 
+def _ggdeals_file(file: Path, seen_hours: float, written_hours: float | None = None, active: bool = True) -> None:
+    """The file the ETL writes: built by the ETL itself, with its bundle last seen ``seen_hours`` ago, and written ``written_hours`` ago.
+
+    One run stamps and writes, so the two are the same unless the test says otherwise. ``active`` false is the file of a day when no bundle
+    is active: the empty list.
+    """
+    from src.etl.games import games_get_ggdeals_bundles as ggdeals
+
+    seen = datetime.fromtimestamp(NOW - seen_hours * 3600, tz=timezone.utc).isoformat()
+    bundles = [{"title": "Indie Gems Bundle", "url": None, "dateFrom": "2026-12-01 10:00:00", "dateTo": None, "tiers": [{"price": "1.49", "currency": "EUR", "gamesCount": 1, "games": [{"title": "Aldrin's Reach", "url": None}]}]}] if active else []
+    records = [record for record in map(ggdeals.build_record, bundles) if record is not None]
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps(ggdeals.stamp(records, [], seen)), encoding="utf-8")
+    stamp = NOW - (seen_hours if written_hours is None else written_hours) * 3600
+    os.utime(file, (stamp, stamp))
+
+
+def test_the_bundles_of_ggdeals_are_watched_once_their_file_is_on_disk(tmp_path):
+    """T-405: GG.deals writes its bundles only with a key the user may not have set (GGDEALS_API_KEY), so nothing alarms while the file is absent.
+
+    Once the file is there it is judged like the two keyed trackers above: by the age of the file and by when its bundles were last seen, the
+    worse of the two verdicts winning. The file is the ETL's own (T-395: a rule once named a date no record carried). The ETL writes an empty
+    list when no bundle is active; that file is judged by its age alone.
+    """
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    (entry,) = [source for source in SOURCE_FILES if source["key"] == "games_ggdeals_bundles"]
+
+    assert (entry["label"], entry["path"], entry["requires"]) == ("GG.deals bundles", "games/ggdeals_bundles.json", "games/ggdeals_bundles.json")
+    assert entry["content_date"] == "last_seen_at"
+    assert (entry["warn_hours"], entry["content_warn_hours"], entry["critical_hours"], entry["content_critical_hours"]) == (26, 26, 168, 168)
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"] == []  # no file: no entry in the assessment, no alarm
+
+    file = tmp_path / "games" / "ggdeals_bundles.json"
+    _ggdeals_file(file, 1)
+    (record,) = json.loads(file.read_text(encoding="utf-8"))
+    assert entry["content_date"] in record, f"the rule names {entry['content_date']!r}: no record of the ETL carries it"
+    # (when its bundles were last seen, when the file was written) → status; the age that decided is the older of the two
+    for seen_hours, written_hours, status in (
+        (1, 1, "fresh"),  # a run of an hour ago
+        (30, 30, "stale"),  # a day and a quarter without a run
+        (200, 200, "critical"),  # more than a week
+        (30, 1, "stale"),  # the file rewritten, its bundles not seen again since: the items decide
+        (200, 1, "critical"),
+        (1, 30, "stale"),  # bundles of an hour ago on a file a day old: the file decides
+        (1, 200, "critical"),
+    ):
+        _ggdeals_file(file, seen_hours, written_hours)
+        assessed = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"]
+        assert [(seen["key"], seen["status"], seen["exists"], round(seen["content_age_hours"]), seen["age_hours"]) for seen in assessed] == [("games_ggdeals_bundles", status, True, seen_hours, max(seen_hours, written_hours))], (seen_hours, written_hours)
+
+    for written_hours, status in ((1, "fresh"), (30, "stale"), (200, "critical")):
+        _ggdeals_file(file, written_hours, active=False)  # no bundle is active: nothing to date, so the age of the file decides
+        seen = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+        assert (seen["status"], "content_age_hours" in seen) == (status, False), written_hours
+
+
 def test_the_price_watch_is_registered_and_requires_the_products_list():
     entry = next(source for source in SOURCE_FILES if source["key"] == "price_watch")
     assert entry["path"] == "price_watch/price_watch_latest.json" and entry["requires"] == "price_watch/products.json"
