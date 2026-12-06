@@ -6,11 +6,11 @@ column:
 - selfh.st (curated self-hosted app news)
 - LinuxServer.io blog (the docker images that power most homelabs)
 
-Two feeds go into one file. A feed whose request fails costs that feed alone:
-the file of the run keeps the entries that feed had in the previous
-``selfhosted_latest.json``, with their dates as they are, and a warning says
-how many (T-413). A run where no feed could be read fails and keeps the
-previous file.
+Two feeds go into one file. A feed whose request fails, or that answers with
+no entry, costs that feed alone: the file of the run keeps the entries that
+feed had in the previous ``selfhosted_latest.json``, with their dates as they
+are, and a warning says how many were kept and which of the two it was
+(T-413). A run where no feed gave an entry fails and keeps the previous file.
 
 Usage:
     uv run python -m src.etl.news.news_get_selfhosted
@@ -42,14 +42,18 @@ RSS_FEEDS: list[dict[str, str]] = [
 ]
 OUTPUT_DIR = os.path.join("data", "selfhosted")
 LATEST_FILE = "selfhosted_latest.json"
+# How the warning of a feed that gave nothing ends, by the way it gave nothing (T-413).
+COULD_NOT_BE_READ = "the feed could not be read in this run"
+GAVE_NO_ENTRY = "the feed gave no entry in this run"
 
 
-def fetch_selfhosted_feed(missing: list[str] | None = None) -> list[dict[str, Any]]:
+def fetch_selfhosted_feed(missing: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Fetch and parse all self-hosting RSS feeds, merged and date-sorted.
 
     Args:
-        missing: A list the caller owns. The platform of each feed whose request failed is appended to it, for
-            ``keep_missing_feeds`` (T-413). Nothing is appended when it is None.
+        missing: A dict the caller owns. Each feed that gave no entry in this run, because its request failed or because
+            it answered with nothing, gets an item: its platform, and the words that end its warning, for
+            ``keep_missing_feeds`` (T-413). Nothing is written when it is None.
 
     Returns:
         The entries that were read, newest first.
@@ -61,8 +65,10 @@ def fetch_selfhosted_feed(missing: list[str] | None = None) -> list[dict[str, An
         except requests.RequestException:
             # logged by the feed: one feed down costs that feed alone, and main() fails the run when nothing at all was read
             if missing is not None:
-                missing.append(feed_info["platform"])
+                missing[feed_info["platform"]] = COULD_NOT_BE_READ
             continue
+        if not entries and missing is not None:
+            missing[feed_info["platform"]] = GAVE_NO_ENTRY  # an answer with no entry gives none either; the line of INFO of the feed says how many it read
         all_entries.extend(entries)
 
     # Newest first across feeds; entries without a parseable date sort last.
@@ -135,17 +141,18 @@ def _parse_date(published_raw: str) -> str:
         return published_raw
 
 
-def keep_missing_feeds(entries: list[dict[str, Any]], missing: list[str]) -> list[dict[str, Any]]:
-    """The entries of the run with those of the feeds that could not be read, kept from the previous file (T-413).
+def keep_missing_feeds(entries: list[dict[str, Any]], missing: dict[str, str]) -> list[dict[str, Any]]:
+    """The entries of the run with those of the feeds that gave nothing, kept from the previous file (T-413).
 
-    A feed that was down took its entries out of the file until it answered again, and the run ended well. Each platform
-    of ``missing`` now gives the entries it has in the previous ``selfhosted_latest.json``, as they are there, dates and
-    all. One warning per feed names it and says how many were kept: never the address of the feed. The previous file is
-    not read while ``missing`` is empty.
+    A feed that was down, or that answered with no entry, took its entries out of the file until it gave entries again,
+    and the run ended well. Each platform of ``missing`` now gives the entries it has in the previous
+    ``selfhosted_latest.json``, as they are there, dates and all. One warning per feed names it and says how many were
+    kept, and which of the two it was: never the address of the feed. The previous file is not read while ``missing`` is
+    empty.
 
     Args:
         entries: The entries that were read.
-        missing: The platforms of the feeds whose request failed in this run.
+        missing: The platform of each feed that gave nothing in this run, with the words that end its warning.
 
     Returns:
         ``entries`` with the kept ones, newest first: an entry without a readable date sorts last.
@@ -154,9 +161,9 @@ def keep_missing_feeds(entries: list[dict[str, Any]], missing: list[str]) -> lis
         return entries
     previous = _previous_entries()
     kept: list[dict[str, Any]] = []
-    for platform in missing:
+    for platform, why in missing.items():
         its = [entry for entry in previous if entry.get("platform") == platform]
-        logger.warning(f"Kept {len(its)} {'entry' if len(its) == 1 else 'entries'} of {platform} from the previous file: the feed could not be read in this run")
+        logger.warning(f"Kept {len(its)} {'entry' if len(its) == 1 else 'entries'} of {platform} from the previous file: {why}")
         kept.extend(its)
     entries = entries + kept
     # Newest first across feeds; entries without a parseable date sort last.
@@ -205,7 +212,7 @@ def main() -> None:
     """Run the selfh.st ETL."""
     logger.info("Starting selfh.st RSS ETL")
     try:
-        missing: list[str] = []  # the feeds whose request failed: their entries of the previous file are kept (T-413)
+        missing: dict[str, str] = {}  # the feeds that gave nothing, and why: their entries of the previous file are kept (T-413)
         entries = fetch_selfhosted_feed(missing)
         if not entries:
             logger.warning("No entries fetched from selfh.st. Exiting.")
