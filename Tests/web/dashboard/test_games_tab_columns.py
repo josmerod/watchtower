@@ -8,6 +8,7 @@ Fixtures only: the loaders read files written under tmp_path, never data/.
 
 import inspect
 import json
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -260,6 +261,48 @@ def test_the_bundles_of_ggdeals_join_the_packs_table_as_the_etl_writes_them(monk
     assert none.children == "Build Your Own Winter Bundle" and (none.href is None or pd.isna(none.href))  # still a row, with no article to open
 
 
+def test_a_pack_whose_record_states_no_store_takes_the_store_of_its_file(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path) -> None:
+    """The store of a file is the store of every pack in it. Under pandas 3 the chained ``fillna(inplace=True)`` wrote to a copy: the pack kept no store and showed none."""
+    _bundle_files(monkeypatch, tmp_path, [])
+    records = json.loads(_ggdeals_file(*GG_BUNDLES))
+    records[1]["store"] = None
+    (tmp_path / "ggdeals_bundles.json").write_text(json.dumps(records), encoding="utf-8")
+
+    games_tab.load_bundles_data()
+
+    frame = games_tab.ALL_GAMES_DATA["bundles"]
+    assert frame["store"].tolist() == ["GG.deals", "GG.deals"]
+    row = frame.set_index("title").loc[["Build Your Own Winter Bundle"]].reset_index()
+    assert _texts(_table(games_tab.render_bundles_sub_tab(row, now=NOW)))[5:10] == ["Build Your Own Winter Bundle", "GG.deals", "€2.99", "3", "N/A"]
+
+
+def test_a_file_whose_records_state_no_store_is_loaded_under_the_store_of_its_file(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path) -> None:
+    """A ``store`` column with nothing in it reads as numbers: filling it in place raised ``Invalid value 'GG.deals' for dtype 'float64'`` and the loader dropped the whole file."""
+    _bundle_files(monkeypatch, tmp_path, [])
+    records = json.loads(_ggdeals_file(*GG_BUNDLES))
+    for record in records:
+        record["store"] = None
+    (tmp_path / "ggdeals_bundles.json").write_text(json.dumps(records), encoding="utf-8")
+
+    games_tab.load_bundles_data()
+
+    assert games_tab.DATA_LOADED_SUCCESSFULLY["bundles"] is True
+    assert games_tab.ALL_GAMES_DATA["bundles"]["store"].tolist() == ["GG.deals", "GG.deals"]
+
+
+def test_loading_a_file_that_states_the_store_writes_to_the_frame_not_to_a_copy(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path) -> None:
+    """GG.deals is the first bundle file with a ``store`` column, so the branch that fills a gap in it runs on every load: ``df["store"].fillna(..., inplace=True)`` wrote to a copy and pandas warned each time."""
+    _bundle_files(monkeypatch, tmp_path, [])
+    (tmp_path / "ggdeals_bundles.json").write_text(_ggdeals_file(*GG_BUNDLES), encoding="utf-8")
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        games_tab.load_bundles_data()
+
+    chained = [warning for warning in caught if issubclass(warning.category, pd.errors.ChainedAssignmentError)]
+    assert chained == [] and len(games_tab.ALL_GAMES_DATA["bundles"]) == 2
+
+
 def test_the_credit_of_ggdeals_is_a_link_under_the_table_and_only_while_one_of_its_bundles_is_on_it(fresh_games_data) -> None:
     rendered = games_tab.render_bundles_sub_tab(_packs(["Varios", "GG.deals"]), now=NOW)
 
@@ -303,6 +346,27 @@ def test_the_bundles_of_ggdeals_are_read_by_the_tab_and_never_served_by_the_api(
 
     api_files = {Path(source["path"]).name for source in GAMES_SOURCES_CONFIG.values()}
     assert "ggdeals_bundles.json" not in api_files
+
+
+def test_the_standalone_app_names_every_bundle_file_the_loader_reads(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path, capsys) -> None:
+    """``python -m src.web.dashboard.components.games_tab`` says which files to check when the packs did not load: its list is the loader's, so a source cannot fall out of it."""
+    asked: list[str] = []
+
+    def missing(path) -> bool:
+        asked.append(Path(path).name)
+        return False
+
+    _bundle_files(monkeypatch, tmp_path, [])
+    monkeypatch.setattr(games_tab, "file_exists", missing)
+    games_tab.load_bundles_data()
+    monkeypatch.setattr(games_tab, "file_exists", lambda path: False)  # the tab itself then finds no file at all, as on a checkout without data
+    monkeypatch.setattr(games_tab, "load_all_games_data", lambda: None)
+
+    games_tab.build_test_app()
+
+    (line,) = [text for text in capsys.readouterr().out.splitlines() if "Check if" in text and "bundles" in text]
+    assert asked == ["bundles.json", "humblebundles.json", "ggdeals_bundles.json"]  # one question per file, in the order of the loader
+    assert all(name in line for name in asked)
 
 
 # --- Giveaways: the ETL keeps the live ones in giveaways.json and nothing read them ---

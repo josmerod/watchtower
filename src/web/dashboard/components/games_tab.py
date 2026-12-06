@@ -445,7 +445,7 @@ def load_bundles_data():
             if "store" not in df.columns:
                 df["store"] = store_name_default
             else:  # Fill NaN stores with default if column exists but value is missing
-                df["store"].fillna(store_name_default, inplace=True)
+                df["store"] = df["store"].fillna(store_name_default)
 
             if "currency" not in df.columns:
                 df["currency"] = currency_default
@@ -1338,7 +1338,7 @@ def build_test_app() -> dash.Dash:
     files = {
         "deals": "deals.json",
         "giveaways": "giveaways.json",
-        "bundles": "bundles.json and humblebundles.json",
+        "bundles": "bundles.json, humblebundles.json and ggdeals_bundles.json",
         "trending": "itchio_trending.json",
     }
     for key, df in ALL_GAMES_DATA.items():
