@@ -22,13 +22,13 @@ import importlib.util
 import json
 import os
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from filelock import FileLock
 
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import naive_utc, read_stamp, utc_now, utc_stamp
 from src.utils.file_system import replace_file
 
 # The file, under ``data/metrics/``; the lock sits next to it with this suffix.
@@ -96,22 +96,18 @@ def entry_script(project_root: Path, argv0: str | None = None) -> str | None:
     return candidate if candidate in registered else None
 
 
-def _naive_utc(moment: datetime) -> datetime:
-    """A datetime as naive UTC, the clock of the data files (aware values drop their zone after conversion)."""
-    if moment.tzinfo is None:
-        return moment
-    return moment.astimezone(UTC).replace(tzinfo=None)
-
-
 def _parse_stamp(value: Any) -> datetime | None:
-    """A ``last_updated`` stamp as a naive UTC ``datetime`` (the clock of the data files), or None."""
+    """A ``last_updated`` stamp as a naive UTC ``datetime``, or None when it names no moment.
+
+    The stamp reads the same whichever way the row says it (T-409): with its offset, with ``Z`` or without its zone,
+    which is UTC.
+    """
     if not isinstance(value, str):
         return None
     try:
-        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return read_stamp(value)
     except ValueError:
         return None
-    return _naive_utc(stamp)
 
 
 def dead_rows(runs: dict[str, Any], registered: list[str] | None, now: datetime | None = None) -> list[str]:
@@ -122,7 +118,7 @@ def dead_rows(runs: dict[str, Any], registered: list[str] | None, now: datetime 
     Args:
         runs: The ``runs`` object of the aggregate, keyed by ETL name.
         registered: ``ETL_SCRIPTS``, or None when the registry is unknown: then nothing is dead.
-        now: The clock to measure the grace with; the current time by default.
+        now: The clock to measure the grace with, as the caller keeps it, naive or aware; the current time by default.
 
     Returns:
         The dead keys, sorted.
@@ -130,7 +126,7 @@ def dead_rows(runs: dict[str, Any], registered: list[str] | None, now: datetime 
     if registered is None:
         return []
     known = set(registered)
-    now = _naive_utc(now or utc_now())
+    now = naive_utc(now or utc_now())
     dead = []
     for name, row in runs.items():
         if not isinstance(row, dict):
@@ -180,11 +176,13 @@ def record_run(project_root: Path, name: str, run_summary: dict[str, Any], scrip
         if dead:
             runs = {key: row for key, row in runs.items() if key not in set(dead)}
         row = dict(run_summary)
-        row["last_updated"] = now.isoformat(timespec="seconds")
+        # The two stamps of the aggregate name their zone, to the second as before (T-409).
+        stamped = utc_stamp(now.replace(microsecond=0))
+        row["last_updated"] = stamped
         if script:
             row["script"] = script
         runs[name] = row
-        aggregate = {"generated_at": now.isoformat(timespec="seconds"), "runs": runs}
+        aggregate = {"generated_at": stamped, "runs": runs}
         temporary = path.with_name(path.name + ".tmp")
         temporary.write_text(json.dumps(aggregate, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
         replace_file(temporary, path)

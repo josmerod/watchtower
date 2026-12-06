@@ -19,6 +19,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("utils/logging.py", "LOCAL", "self.start_time = datetime.now()"): "A duration: the two clocks of the machine are subtracted when the timer ends, and the zone cancels.",
     ("utils/logging.py", "LOCAL", "duration = (datetime.now() - self.start_time).total_seconds()"): "The second clock of that duration.",
     (
+        "utils/etl_runs.py",
+        "HANDED",
+        "dead = dead_rows(runs, registered_scripts(project_root), now)",
+    ): "The clock goes to dead_rows(), which brings it to naive UTC with naive_utc() before it measures the age of a row; it answers a list of names, and the two stamps record_run() writes go through utc_stamp(), so nothing of this line reaches a file without its zone.",
+    (
         "web/dashboard/components/notifications_tab.py",
         "NAKED_READ",
         '"id": f"rule_{int(utc_now().timestamp())}",',

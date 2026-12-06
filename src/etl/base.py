@@ -67,8 +67,8 @@ from src.etl.circuit_breaker import CircuitBreaker
 from src.etl.proxy_manager import ProxyManager
 from src.exceptions.base import error_frames, error_text, handle_exception
 from src.exceptions.etl import CheckpointError, ETLError
-from src.models.base import TimestampedModel
-from src.utils.datetime_utils import utc_now
+from src.models.base import Stamp, TimestampedModel
+from src.utils.datetime_utils import in_utc, utc_now, utc_stamp
 from src.utils.etl_runs import entry_script, record_run
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger, get_performance_logger
@@ -86,10 +86,13 @@ class ETLMetrics(BaseModel):
     """Model for ETL execution metrics.
 
     Enhanced in Epic 1, Story 1.1 to include detailed error tracking and checkpoint status.
+
+    The times of a run are stamps of ours (T-409): the naive UTC clock of ``utc_now()`` in memory, and the zone named in
+    every dump, the one a summary is written from.
     """
 
-    start_time: datetime
-    end_time: datetime | None = None
+    start_time: Stamp
+    end_time: Stamp | None = None
     duration_seconds: float | None = None
     records_extracted: int = 0
     records_transformed: int = 0
@@ -153,7 +156,7 @@ class ETLMetrics(BaseModel):
             input_data: Input data that caused the error (sanitized)
         """
         error_detail: dict[str, Any] = {
-            "timestamp": utc_now().isoformat(),
+            "timestamp": utc_stamp(utc_now()),
             "message": error_message,
             "type": error_type,
         }
@@ -176,13 +179,17 @@ class ETLMetrics(BaseModel):
 
 
 class ETLCheckpoint(BaseModel):
-    """Model for ETL checkpointing."""
+    """Model for ETL checkpointing.
+
+    The two times are stamps of ours (T-409): a checkpoint read from a file comes in without its zone however the file
+    says it, and the file is written again naming it.
+    """
 
     etl_name: str
     checkpoint_id: str
-    timestamp: datetime
+    timestamp: Stamp
     last_processed_id: str | None = None
-    last_processed_timestamp: datetime | None = None
+    last_processed_timestamp: Stamp | None = None
     processed_count: int = 0
     metadata: dict[str, Any] = {}
 
@@ -544,7 +551,10 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             days = self.settings.etl.cleanup_old_data_days
             if days <= 0:
                 return
-            cutoff = utc_now().timestamp() - (days * 86400)
+            # The epoch of the cutoff is taken in UTC: read without its zone, the clock of ``utc_now()`` is taken as the
+            # time of the machine, and in a zone east of Greenwich the cutoff falls an hour early, so a file half an hour
+            # past its time stayed (T-409).
+            cutoff = in_utc(utc_now()).timestamp() - (days * 86400)
             for file_path in self.output_dir.glob("**/*"):
                 if not file_path.is_file():
                     continue
@@ -667,8 +677,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         # Story 7.1: Check Circuit Breaker
         if not self.circuit_breaker.can_proceed():
             self.logger.warning(f"ETL {self.name} skipped due to open circuit breaker.")
+            recovery_time = self.circuit_breaker.state.recovery_time
             self.metrics.add_error_detail(
-                error_message="Circuit breaker is open. ETL execution skipped.", error_type="CircuitBreakerOpen", context={"recovery_time": str(self.circuit_breaker.state.recovery_time)}
+                error_message="Circuit breaker is open. ETL execution skipped.", error_type="CircuitBreakerOpen", context={"recovery_time": utc_stamp(recovery_time) if recovery_time else None}
             )
             self.metrics.finish()
             return self.metrics
@@ -764,8 +775,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 ts = utc_now().strftime("%Y%m%d_%H%M%S")
                 run_summary = {
                     "etl_name": self.name,
-                    "start_time": self.metrics.start_time.isoformat(),
-                    "end_time": (self.metrics.end_time.isoformat() if self.metrics.end_time else None),
+                    "start_time": utc_stamp(self.metrics.start_time),
+                    "end_time": utc_stamp(self.metrics.end_time) if self.metrics.end_time else None,
                     "duration_seconds": self.metrics.duration_seconds,
                     "records_extracted": self.metrics.records_extracted,
                     "records_transformed": self.metrics.records_transformed,
@@ -794,16 +805,17 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 etl_metrics_dir = metrics_dir / self.name
                 etl_metrics_dir.mkdir(parents=True, exist_ok=True)
 
-                # Create timestamped metrics file as specified in AC2
-                timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
-                per_etl_metrics_file = etl_metrics_dir / f"{timestamp}_metrics.json"
+                # Create timestamped metrics file as specified in AC2. The name of the file keeps the clock it has, as every
+                # file name does; the ``timestamp`` the file holds is the same moment, written as a stamp that names its zone.
+                stamped = utc_now()
+                per_etl_metrics_file = etl_metrics_dir / f"{stamped:%Y%m%d_%H%M%S}_metrics.json"
 
                 # Store full metrics object with enhanced details
                 metrics_data = {
                     "etl_name": self.name,
-                    "timestamp": timestamp,
-                    "start_time": self.metrics.start_time.isoformat(),
-                    "end_time": (self.metrics.end_time.isoformat() if self.metrics.end_time else None),
+                    "timestamp": utc_stamp(stamped),
+                    "start_time": utc_stamp(self.metrics.start_time),
+                    "end_time": utc_stamp(self.metrics.end_time) if self.metrics.end_time else None,
                     "duration_seconds": self.metrics.duration_seconds,
                     "records_extracted": self.metrics.records_extracted,
                     "records_transformed": self.metrics.records_transformed,
@@ -870,7 +882,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             self.run_verdict = {"status": "failed", "empty_streak": 0, "last_records_at": last_records_at}
             return None
         if self.metrics.records_loaded > 0:
-            self.run_verdict = {"status": "ok", "empty_streak": 0, "last_records_at": self.metrics.end_time.isoformat() if self.metrics.end_time else None}
+            self.run_verdict = {"status": "ok", "empty_streak": 0, "last_records_at": utc_stamp(self.metrics.end_time) if self.metrics.end_time else None}
             return None
 
         streak = (streak_before if isinstance(streak_before, int) else 0) + 1

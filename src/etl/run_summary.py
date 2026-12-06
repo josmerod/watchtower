@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from src.exceptions.base import error_text
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import naive_utc, utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 
 SUMMARY_SUBDIR = "output"  # under an ETL's data folder: where the Metrics tab reads the run summaries of every ETL
@@ -55,25 +55,29 @@ def build_run_summary(
 
     Args:
         etl_name: The name the Metrics tab knows the ETL by.
-        started: When the run began. An aware value loses its offset: every time under ``output/`` is naive UTC, as
-            ``utc_now()`` gives it and the orchestrator compares it.
-        ended: When the run ended, naive UTC (``utc_now()``).
+        started: When the run began, as the caller keeps its clock: an aware value is brought to UTC. The summary
+            names the zone of the instant it says.
+        ended: When the run ended, as the caller keeps its clock.
         status: ``ok``, ``empty`` or ``failed``.
         records: What the run saved.
         records_failed: What the run could not save, by the ETL's own count.
         errors: One entry per failure, as ``errors_detail``.
-        last_records_at: The end of the last run that saved something; a run that saved nothing keeps the one before.
+        last_records_at: The end of the last run that saved something, as the summary before carries it: a run that
+            saved nothing keeps the one before, with the zone it came with.
         empty_streak: Empty runs in a row.
 
     Returns:
         The summary: the fifteen fields of the base class, in its order.
     """
-    begin = started.replace(tzinfo=None) if started.tzinfo else started
+    # The two times come as each caller keeps its clock, naive or aware; the summary is written from the naive UTC
+    # one, and names the zone (T-409).
+    begin = naive_utc(started)
+    end = naive_utc(ended)
     return {
         "etl_name": etl_name,
-        "start_time": begin.isoformat(),
-        "end_time": ended.isoformat(),
-        "duration_seconds": (ended - begin).total_seconds(),
+        "start_time": utc_stamp(begin),
+        "end_time": utc_stamp(end),
+        "duration_seconds": (end - begin).total_seconds(),
         "records_extracted": records,
         "records_transformed": records,
         "records_loaded": records,
@@ -94,8 +98,10 @@ def the_error_itself(exc: Exception, moment: datetime) -> dict[str, Any]:
     The message is what :func:`src.exceptions.base.error_text` says of the error: its class with its HTTP status, and
     its message only when the error is a local one. The message of a request error repeats the address that was asked
     for, key included, and the summary is a file the Metrics tab reads (T-410).
+
+    The moment is written naming its zone, whichever clock the caller keeps (T-409).
     """
-    return {"timestamp": moment.isoformat(), "message": error_text(exc), "type": type(exc).__name__}
+    return {"timestamp": utc_stamp(moment), "message": error_text(exc), "type": type(exc).__name__}
 
 
 def previous_run_summary(output_dir: str | Path) -> dict[str, Any]:
