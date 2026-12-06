@@ -240,8 +240,9 @@ def test_a_refused_key_fails_the_run_and_keeps_the_last_file(root: Path, caplog:
 
     assert excinfo.value.code == 1  # the scheduler counts a key the API does not take as a failed run
     assert len(calls) == 1  # no retry
-    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: HTTP 401, the key was not accepted" in caplog.text
+    assert "Fanatical deals ETL failed: SourceError: HTTP 401, the key was not accepted" in caplog.text  # the class and what happened (T-410)
     assert KEY not in caplog.text
+    assert fanatical.API_URL not in caplog.text  # the address, whose query string carries the key, is not written either
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
 
 
@@ -256,7 +257,7 @@ def test_no_answer_fails_the_run_and_never_names_the_key(root: Path, caplog: pyt
         run(monkeypatch)
 
     assert excinfo.value.code == 1
-    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: no answer (ConnectionError)" in caplog.text
+    assert "Fanatical deals ETL failed: SourceError: no answer (ConnectionError)" in caplog.text  # the class of the error, never its message (T-410)
     assert KEY not in caplog.text
 
 
@@ -350,7 +351,7 @@ def test_products_that_none_is_a_deal_fail_the_run_and_keep_the_last_file(root: 
         run(monkeypatch)
 
     assert excinfo.value.code == 1  # the scheduler counts an answer from which nothing could be read as failed
-    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: 6 products match the request and none is a game at a discount" in caplog.text  # 7 listed: one is padding
+    assert "Fanatical deals ETL failed: SourceError: 6 products match the request and none is a game at a discount" in caplog.text  # 7 listed: one is padding
     assert "to record" not in caplog.text  # the line that said nothing about which way it failed
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
     assert not list(previous.parent.glob("*.partial"))
@@ -380,7 +381,7 @@ def test_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_last_fi
         run(monkeypatch)
 
     assert excinfo.value.code == 1  # the scheduler counts an answer that holds no product as a failed run
-    assert f"Fanatical deals ETL failed: {fanatical.products_url()}: the list holds 3 entries and none is an object" in caplog.text
+    assert "Fanatical deals ETL failed: SourceError: the list holds 3 entries and none is an object" in caplog.text
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "fanatical:football-manager-2023", "title": "the previous file"}]
     assert not list(previous.parent.glob("*.partial"))
 

@@ -20,8 +20,9 @@ it comes from. Four kinds of log call fail, with their line:
 What is left as it is: a log call that quotes a local exception, in a handler whose ``try`` holds no request, or that catches
 local exceptions alone. It holds no address. ``local_quotes`` lists those, for the report.
 
-Not this guard's, each with its own or with none yet: ``news`` (T-397) and ``games_get_fanatical.py`` (another agent's).
-The base class and ``expanded/newsapi_etl.py`` are walked like any other module, the second since its lines were fixed.
+Not this guard's: ``news``, with its own guards (T-397). The base class, ``expanded/newsapi_etl.py`` and
+``games/games_get_fanatical.py`` are walked like any other module: the stages of the first make the requests of most ETLs, the second
+is out of the cycle, and the third carries its key in the query string of its address.
 """
 
 from pathlib import Path
@@ -91,15 +92,15 @@ def test_an_allowed_line_is_still_there_and_allowed_for_a_said_reason(key):
     assert len(ALLOWED[key]) > 20, f"{key}: say why it stays"
 
 
-def test_news_and_the_fanatical_browser_are_not_walked():
-    """``news`` has T-397 and its own guards; the browser of ``games_get_fanatical.py`` is another agent's. The base class and
-    the NewsAPI ETL are walked: the stages of the first make the requests of most ETLs, and the second is out of the cycle,
-    so this guard and its own test are all that hold its lines."""
+def test_news_alone_is_not_walked():
+    """``news`` has T-397 and its own guards. The base class and the NewsAPI ETL are walked: the stages of the first make the
+    requests of most ETLs, and the second is out of the cycle, so this guard and its own test are all that hold its lines. So is
+    the Fanatical ETL, whose key travels in the query string of its address."""
     names = [s.relative(path) for path in MODULES]
 
     assert not any(name.startswith("news/") for name in names)
-    assert not s.NOT_WALKED & set(names)
     assert "games/games_get_deals.py" in names and "base.py" in names and "expanded/newsapi_etl.py" in names
+    assert "games/games_get_fanatical.py" in names
 
 
 FETCHING = """

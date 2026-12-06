@@ -41,6 +41,7 @@ from src.etl.games.games_tracker_common import (
     to_amount,
     utc_now_iso,
 )
+from src.exceptions.base import error_text
 
 ENV_KEY = "FANATICAL_API_KEY"
 API_URL = "https://da.fanatical.com/api/v1/products"
@@ -171,8 +172,9 @@ def main() -> None:
     try:
         records = collect(api_key, previous_records(OUTPUT_NAME), utc_now_iso())
     except SourceError as e:
-        # A source that refused (a key it does not take included) or did not answer: a failed run, not a quiet one
-        logger.error(f"Fanatical deals ETL failed: {e}")
+        # A source that refused (a key it does not take included) or did not answer: a failed run, not a quiet one.
+        # The class of the source error and what its message says once its address is cut (T-410)
+        logger.error(f"Fanatical deals ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (fetch + parse + save)
         # The type alone (T-397): the message may carry the key or an address, and a traceback prints it as it was

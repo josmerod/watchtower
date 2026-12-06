@@ -5,8 +5,8 @@ The message of a failed request repeats the whole address that was asked for, an
 another place the text went: ``{"message": str(e)}`` under ``errors_detail``, ``add_error_detail(error_message=str(e))``, a field
 assigned through a subscript. Six stores in four modules of ``news`` were under no guard.
 
-The tree is read, not run: ``Tests/etl/etl_errors_detail_support.py`` walks every module under ``src/etl`` but two. ``news`` and the
-base class are walked here. Inside each ``except`` handler whose ``try`` holds a request, and in the rest of its function after the
+The tree is read, not run: ``Tests/etl/etl_errors_detail_support.py`` walks every module under ``src/etl``. ``news`` and the base
+class are walked here. Inside each ``except`` handler whose ``try`` holds a request, and in the rest of its function after the
 ``try``, seven kinds of store fail, with their line:
 
 - ``RECORD``: a record holds the text of the exception.
@@ -80,14 +80,14 @@ def test_an_allowed_store_is_still_there_and_allowed_for_a_said_reason(key):
     assert len(ALLOWED[key]) > 20, f"{key}: say why it stays"
 
 
-def test_news_and_the_base_class_are_walked_and_the_fanatical_browser_is_not():
-    """``news`` has guards for its log lines alone, and the stages of the base class make the requests: both are walked here. The
-    browser of ``games_get_fanatical.py`` is another agent's."""
+def test_news_the_base_class_and_the_fanatical_etl_are_walked():
+    """``news`` has guards for its log lines alone, and the stages of the base class make the requests: both are walked here. So is
+    ``games_get_fanatical.py``, whose key travels in the query string of its address."""
     names = [s.relative(path) for path in MODULES]
 
     assert "base.py" in names and "run_summary.py" in names and "expanded/newsapi_etl.py" in names
     assert any(name.startswith("news/") for name in names)
-    assert not g.NOT_WALKED & set(names)
+    assert "games/games_get_fanatical.py" in names
 
 
 def test_each_storing_function_is_still_defined():

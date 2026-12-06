@@ -1,8 +1,8 @@
 """What the guard of "an error line names the type of an error, never its message" reads from the source.
 
 A log line inside an ``except`` handler that quotes the exception object prints its message, and the message of a failed request
-carries the whole address that was asked for. The tree is read, not run. For every module under ``src/etl`` outside ``news`` and
-the one that waits, each log call is placed: in its handler, if it stands in one, and with what the ``try`` of
+carries the whole address that was asked for. The tree is read, not run. For every module under ``src/etl`` outside ``news``,
+each log call is placed: in its handler, if it stands in one, and with what the ``try`` of
 that handler holds, read straight in its body or followed through a helper into the module the helper comes from.
 
 :class:`Placed` says of one log call what makes it a failure of the guard:
@@ -34,9 +34,6 @@ import requests
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 ETL = CHECKOUT / "src" / "etl"
-
-# Not walked: news has its own guards, and the browser of this one is another agent's.
-NOT_WALKED = {"games/games_get_fanatical.py"}
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 LEVELS = {"debug": "DEBUG", "info": "INFO", "warning": "WARNING", "warn": "WARNING", "error": "ERROR", "exception": "ERROR", "critical": "CRITICAL"}
@@ -145,8 +142,8 @@ class Hit(NamedTuple):
 
 
 def walked() -> list[Path]:
-    """Every module under ``src/etl`` but ``news``, the base class and the two that are another agent's or wait for the user."""
-    return sorted(path for path in ETL.rglob("*.py") if "__pycache__" not in path.parts and "news" not in path.relative_to(ETL).parts[:-1] and path.relative_to(ETL).as_posix() not in NOT_WALKED)
+    """Every module under ``src/etl`` outside ``news``, which has its own guards (T-397)."""
+    return sorted(path for path in ETL.rglob("*.py") if "__pycache__" not in path.parts and "news" not in path.relative_to(ETL).parts[:-1])
 
 
 def relative(path: Path) -> str:
