@@ -27,6 +27,7 @@ from Tests.etl import etl_log_types_support as s
 from src.etl.games import games_get_eshop_jp as eshop
 from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_humblebundles as humble
+from src.etl.games import games_get_isthereanydeal_api as itad
 from src.etl.games import games_get_key_shops as keys
 from src.etl.games import games_tracker_common as common
 from src.exceptions.base import error_text
@@ -548,3 +549,53 @@ def test_keys_a_game_that_comes_without_a_title_is_named_by_a_fixed_word_and_nev
 
     assert error_text(failed.value) == "SourceError: Instant Gaming: an unknown game has no product model"
     says_nothing_of_it(str(failed.value))
+
+
+# --- IsThereAnyDeal: the deals of its list, behind a key the user opts into ---#
+
+ITAD = "IsThereAnyDeal ETL failed"
+APIS = [(no_answer, "SourceError: no answer (ConnectionError)"), (lambda: 403, "SourceError: HTTP 403, the key was not accepted"), (lambda: 429, "SourceError: HTTP 429, the API is limiting this key"), (lambda: 500, "SourceError: HTTP 500")]
+
+
+@pytest.mark.parametrize(("answer", "said"), APIS, ids=["no-answer", "key-not-accepted", "limiting", "server-error"])
+def test_itad_an_api_that_cannot_be_read_ends_the_run_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int], said: str) -> None:
+    """The last line of the run named the API by its address. The run exits 1, as before, and the line says the class of the source error and what it says once its address is cut: a key the API does not take is still told from a limit."""
+    monkeypatch.setenv(itad.ENV_KEY, KEY)  # made up as well: the key of the API travels in a header, and no line may hold it either
+    monkeypatch.setattr(itad, "API_URL", ADDRESS)
+    asked = site_that(monkeypatch, itad.requests, answer())
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            itad.main()
+
+    assert stopped.value.code == 1
+    assert len(asked) == 1  # no retry
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [f"{ITAD}: {said}"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+def test_itad_a_request_error_that_quotes_the_key_is_named_by_its_class_alone(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """``requests`` refuses a header it cannot take by an error whose message can quote the value: the key. The module keeps the class of that error, and chains none of it under the error of the source."""
+    monkeypatch.setenv(itad.ENV_KEY, KEY)
+    monkeypatch.setattr(itad, "API_URL", ADDRESS)
+    site_that(monkeypatch, itad.requests, raised(requests.exceptions.InvalidHeader(f"Invalid leading whitespace in header value: 'ITAD-API-Key': {KEY}, asked for {ADDRESS}")))
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        with pytest.raises(SystemExit) as stopped:
+            itad.main()
+
+    assert stopped.value.code == 1
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [f"{ITAD}: SourceError: no answer (InvalidHeader)"]
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+@pytest.mark.parametrize(("failing", "text"), [(a_local_error, "ValueError: the answer holds no price"), (an_error_naming_the_address, "ValueError"), (over_a_request_error, "KeyError")], ids=["local-error", "naming-the-address", "over-a-request-error"])
+def test_itad_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_one(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The last handler of the run ends with ``sys.exit(1)`` without raising the error again, and its line printed the message, with a traceback next to it. The frames stay; a local error keeps its message, one that names an address or has a request error beneath it gives its class alone."""
+    monkeypatch.setenv(itad.ENV_KEY, KEY)
+    monkeypatch.setattr(itad, "collect", fails_with(failing()))
+
+    _, frames = wrapped(itad, ITAD, text, caplog)
+
+    assert functions_in(frames) == (["over_a_request_error", "raised", "main", "collect", "over_a_request_error"] if text == "KeyError" else ["main", "collect", "raised"])
+    assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says

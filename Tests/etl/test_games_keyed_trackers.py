@@ -575,7 +575,7 @@ def test_itad_a_refused_request_fails_the_run_and_keeps_the_last_file(root: Path
 
     assert excinfo.value.code == 1  # the scheduler counts a key the API does not take as a failed run
     assert len(calls) == 1  # no retry
-    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: {line}" in caplog.text
+    assert f"IsThereAnyDeal ETL failed: SourceError: {line}" in caplog.text  # the API by the line itself: never its address (T-410)
     assert KEY not in caplog.text
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
 
@@ -590,7 +590,7 @@ def test_itad_no_answer_fails_the_run_and_never_names_the_key(root: Path, caplog
         run_itad(monkeypatch)
 
     assert excinfo.value.code == 1
-    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: no answer (ConnectionError)" in caplog.text
+    assert "IsThereAnyDeal ETL failed: SourceError: no answer (ConnectionError)" in caplog.text  # the class of the request error, and no address (T-410)
     assert KEY not in caplog.text
 
 
@@ -645,7 +645,7 @@ def test_itad_a_list_whose_deals_none_could_be_recorded_fails_the_run_and_keeps_
         run_itad(monkeypatch)
 
     assert excinfo.value.code == 1  # the scheduler counts an answer from which nothing could be read as failed
-    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: the list holds 2 deals and none could be recorded" in caplog.text
+    assert "IsThereAnyDeal ETL failed: SourceError: the list holds 2 deals and none could be recorded" in caplog.text  # never the address of the API (T-410)
     assert sum("is not recorded" in record.getMessage() for record in caplog.records) == 2  # each deal says why, in its own line
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
     assert not list(previous.parent.glob("*.partial"))
@@ -661,7 +661,7 @@ def test_itad_a_list_whose_entries_are_no_objects_fails_the_run_and_keeps_the_la
         run_itad(monkeypatch)
 
     assert excinfo.value.code == 1  # the scheduler counts an answer that holds no deal as a failed run
-    assert f"IsThereAnyDeal ETL failed: {itad.deals_url()}: the list holds 3 entries and none is an object" in caplog.text
+    assert "IsThereAnyDeal ETL failed: SourceError: the list holds 3 entries and none is an object" in caplog.text  # never the address of the API (T-410)
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"deal_id": "isthereanydeal:x:61", "title": "the previous file"}]
     assert not list(previous.parent.glob("*.partial"))
 
