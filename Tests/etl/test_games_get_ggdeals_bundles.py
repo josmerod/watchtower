@@ -38,7 +38,8 @@ KEYS = {"title", "link", "store", "price", "currency", "items_count", "games", "
 
 # --- The pages, as the documentation describes them ---
 def game(title: str) -> dict:
-    return {"title": title, "url": f"https://gg.deals/game/{title.lower().replace(' ', '-').replace("'", '')}/"}
+    slug = title.lower().replace(" ", "-").replace("'", "")  # built apart: Python 3.11 reads no quote of an f-string again
+    return {"title": title, "url": f"https://gg.deals/game/{slug}/"}
 
 
 def tier(price, *titles: str, currency: str = "EUR", picks: int | None = None) -> dict:
