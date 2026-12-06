@@ -2,7 +2,7 @@
 
 A log line inside an ``except`` handler that quotes the exception object prints its message, and the message of a failed request
 carries the whole address that was asked for. The tree is read, not run. For every module under ``src/etl`` outside ``news`` and
-the three that are another agent's, each log call is placed: in its handler, if it stands in one, and with what the ``try`` of
+the two that wait, each log call is placed: in its handler, if it stands in one, and with what the ``try`` of
 that handler holds, read straight in its body or followed through a helper into the module the helper comes from.
 
 :class:`Placed` says of one log call what makes it a failure of the guard:
@@ -35,8 +35,8 @@ import requests
 CHECKOUT = Path(__file__).resolve().parents[2]
 ETL = CHECKOUT / "src" / "etl"
 
-# Not walked: news has its own guards, and these three are another agent's or wait for the user.
-NOT_WALKED = {"base.py", "games/games_get_fanatical.py", "expanded/newsapi_etl.py"}
+# Not walked: news has its own guards, and these two wait for another agent or for the user.
+NOT_WALKED = {"games/games_get_fanatical.py", "expanded/newsapi_etl.py"}
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 LEVELS = {"debug": "DEBUG", "info": "INFO", "warning": "WARNING", "warn": "WARNING", "error": "ERROR", "exception": "ERROR", "critical": "CRITICAL"}

@@ -33,9 +33,13 @@ from Tests.etl import etl_errors_detail_support as g
 from Tests.etl import etl_log_types_support as s
 
 # What stays, by the module, the function that holds the store and the start of its text, with the reason. A store that no longer
-# fails, or that moved or changed, fails the second test: the list cannot rot.
+# fails, or that moved or changed, fails the second test: the list cannot rot. The text is the line as the interpreter prints
+# its syntax tree (single quotes), cut at the same sixty characters as the key of a finding.
 ALLOWED = {
+    ("base.py", "process_in_batches", "self.should_stop_on_error(e)"): "an isinstance check on the three classes that stop the run: it keeps nothing of the error, and no line of the function is written from what it answers",
+    ("base.py", "run", "handle_exception(e, logger=self.logger, reraise=False, add_context=err_ctx)"[:60]): "handle_exception writes one ERROR line with the class of the error and the stage, and never its message as a request raised it; the error it returns is dropped here, and the raise below keeps the cause as an attribute, not as __cause__",
     ("goldigging/goldigging_youtube_posts.py", "fetch_video_details", "youtube_wont_serve(str(exc))"): "it reads the text to tell whether YouTube will not serve the video to everyone: youtube_wont_serve answers a yes or a no, and nothing of the text is kept",
+    ("news/reddit_unified_etl.py", "fetch_all_subreddits", "fell_back.append((subreddit, str(exc).removeprefix(f'r/{subreddit}: \")))))"[:60]): "RedditOAuthError is built only from the module's own words (the group, the type of a request error, an HTTP status, a fixed sentence: reddit_oauth.py), never from the message of a request nor an address; the reason is logged once, at WARNING, and kept nowhere else",
     ("news/valencia_events/sources/__init__.py", "_fetch_featured", "silent.append(error)"): "the error of the parser that says a public page changed: its message names the page and carries no address of a request, and the first one is raised again when nothing was read",
 }
 
