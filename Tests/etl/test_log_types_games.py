@@ -12,6 +12,7 @@ and every file a module writes goes to tmp_path, never data/.
 """
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from types import ModuleType
@@ -24,6 +25,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
+from src.etl.games import exchange_rates as rates
 from src.etl.games import games_get_eshop_jp as eshop
 from src.etl.games import games_get_gift_cards as cards
 from src.etl.games import games_get_humblebundles as humble
@@ -54,7 +56,7 @@ def says_nothing_of_it(*texts: str) -> None:
 
 
 def functions_in(frames: str) -> list[str]:
-    """The function of each frame of ``frames``, the most recent call first."""
+    """The function of each frame of ``frames``, the outermost call first and the most recent call last, as a traceback prints them."""
     return [line.rstrip().rsplit(" ", 1)[-1] for line in frames.splitlines() if line.startswith('  File "')]
 
 
@@ -599,3 +601,56 @@ def test_itad_what_else_fails_the_run_keeps_the_frames_of_the_error_and_exits_on
 
     assert functions_in(frames) == (["over_a_request_error", "raised", "main", "collect", "over_a_request_error"] if text == "KeyError" else ["main", "collect", "raised"])
     assert frames.rstrip("\n").endswith(f": {text}")  # the class, then what error_text says
+
+
+# --- The exchange rate of the eShop JP prices: a rate that could not be read is a warning, never a failed run ---#
+
+NOW_RATE = "2026-12-06T10:00:00+00:00"
+KEPT = {"base": "JPY", "quote": "EUR", "rate": 0.0057205, "date": "2026-11-27", "source": "ecb", "fetched_at": "2026-12-05T10:00:00+00:00"}  # the rate a run before kept on disk
+RATE_READINGS = [
+    pytest.param(lambda: 403, "SourceRefused: HTTP 403", id="refused"),
+    pytest.param(no_answer, "SourceError: no answer (ConnectionError)", id="no-answer"),
+    pytest.param(lambda: b"<html>a page in place of the rate</html>", "unexpected answer (JSONDecodeError)", id="not-json"),  # a local error of the parser, which stays as it was
+]
+
+
+def rate_api_that(monkeypatch: pytest.MonkeyPatch, answer: BaseException | int | bytes) -> list[str]:
+    """Make the rate API refuse with the status ``answer``, raise it, or answer 200 with it as the body; returns what was asked."""
+    asked: list[str] = []
+
+    def asking(url: str, **options: object) -> requests.Response:
+        asked.append(url)
+        if isinstance(answer, BaseException):
+            raise answer
+        response = requests.Response()
+        response.status_code = 200 if isinstance(answer, bytes) else answer
+        response._content = answer if isinstance(answer, bytes) else b""
+        return response
+
+    monkeypatch.setattr(common.requests, "get", asking)
+    monkeypatch.setattr(common.time, "sleep", lambda seconds: None)
+    return asked
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["a-rate-kept", "no-rate-kept"])
+@pytest.mark.parametrize(("answer", "said"), RATE_READINGS)
+def test_rates_a_rate_that_cannot_be_read_is_logged_by_what_the_api_did_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, tracker_root: Path, caplog: pytest.LogCaptureFixture, answer: Callable[[], BaseException | int | bytes], said: str, kept: bool) -> None:
+    """A rate that could not be read is one warning, by whether a rate was kept on disk or none was, and each of the two quoted the message of the error of the source, which was built with the address of the rate API. The line says now what ``error_text`` keeps of it; the run converts with the rate kept on disk, or leaves the prices in yen, as before."""
+    path = tracker_root / "data" / "games" / f"{rates.RATE_NAME}.json"
+    if kept:
+        path.write_text(json.dumps(KEPT), encoding="utf-8")
+    monkeypatch.setattr(rates, "RATE_URL", ADDRESS)  # the address the module asks, made up as the rest: the key in its query string
+    asked = rate_api_that(monkeypatch, answer())
+
+    with caplog.at_level(logging.WARNING, logger=TRACKERS):
+        rate = rates.current_rate(NOW_RATE)
+
+    assert asked == [ADDRESS]  # asked once: nothing is retried
+    expected = f"exchange rate: {said}; converting with the {rates.SOURCE} rate of 2026-11-27 kept on disk" if kept else f"exchange rate: {said}, and no rate kept on disk: prices stay in yen"
+    assert [line.message for line in s.loud(caplog, TRACKERS)] == [expected]
+    if kept:
+        assert rate is not None and (rate.rate, rate.date) == (0.0057205, "2026-11-27")  # the run converts with the rate it kept
+        assert path.read_text(encoding="utf-8") == json.dumps(KEPT)  # and the file on disk is as it was
+    else:
+        assert rate is None and not path.exists()  # the prices stay in yen
+    says_nothing_of_it(caplog.text, *as_logged(caplog))

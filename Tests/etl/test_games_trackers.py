@@ -597,7 +597,8 @@ def test_while_the_rate_api_is_down_the_run_converts_with_the_rate_it_kept(monke
     with caplog.at_level(logging.WARNING):
         eshop.main()  # not a failed run: the exit code is 0
 
-    assert f"exchange rate: {rates.RATE_URL}: HTTP 403; converting with the ecb rate of 2026-11-27 kept on disk" in caplog.text
+    assert "exchange rate: SourceRefused: HTTP 403; converting with the ecb rate of 2026-11-27 kept on disk" in caplog.text  # what the API answered, never its address (T-410)
+    assert rates.RATE_URL not in caplog.text
     records = _records(root, eshop.OUTPUT_NAME)
     assert all(r["last_seen_at"] == LATER and r["fx_rate"] == 0.0057205 and r["fx_rate_date"] == RATE_DAY and r["sale_price_eur"] is not None for r in records)
     assert kept_rate(root)["fetched_at"] == NOW  # a refused API never overwrites the last good rate
@@ -612,7 +613,8 @@ def test_until_a_rate_has_been_read_the_prices_stay_in_yen(monkeypatch: pytest.M
     with caplog.at_level(logging.WARNING):
         eshop.main()  # not a failed run either: the store was read
 
-    assert f"exchange rate: {rates.RATE_URL}: no answer (ConnectionError), and no rate kept on disk: prices stay in yen" in caplog.text
+    assert "exchange rate: SourceError: no answer (ConnectionError), and no rate kept on disk: prices stay in yen" in caplog.text  # the class of the error of the request, never its address (T-410)
+    assert rates.RATE_URL not in caplog.text
     records = _records(root, eshop.OUTPUT_NAME)
     assert len(records) == 3
     assert all(r["sale_price_eur"] is None and r["fx_rate"] is None and r["fx_rate_date"] is None and r["fx_rate_source"] is None for r in records)
