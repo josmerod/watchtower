@@ -507,6 +507,22 @@ def test_a_date_without_a_zone_is_utc_for_the_dashboard_as_it_is_here():
     assert parse_date_universal("2026-11-28T10:48:00+01:00") == datetime(2026, 11, 28, 9, 48, tzinfo=timezone.utc)  # a zone is honoured as before
 
 
+def test_a_date_with_another_offset_is_its_instant_here_as_it_is_for_the_dashboard():
+    """T-428: ``_date_epoch`` reads an ISO date through ``read_stamp()``. ``+02:00`` is the instant it names: the same epoch as in
+    UTC or without a zone; stamps of every kind side by side are epochs, sorted by their instants, and nothing raises.
+    """
+    from src.web.dashboard.utils import parse_date_universal
+
+    two_hours_ahead = datetime(2026, 11, 28, 14, 20, tzinfo=timezone(timedelta(hours=2)))
+    the_instant = datetime(2026, 11, 28, 12, 20, tzinfo=timezone.utc).timestamp()
+
+    assert [_date_epoch(text) for text in (two_hours_ahead.isoformat(), "2026-11-28T12:20:00+00:00", "2026-11-28T12:20:00")] == [the_instant] * 3
+    assert parse_date_universal(two_hours_ahead.isoformat()).timestamp() == _date_epoch(two_hours_ahead.isoformat())
+    texts = ["2026-11-27T12:20:00", two_hours_ahead.isoformat(), "2026-11-28T12:20:00+00:00", "2026-11-26T12:20:00.000Z"]
+
+    assert sorted(_date_epoch(text) for text in texts) == [datetime(2026, 11, day, 12, 20, tzinfo=timezone.utc).timestamp() for day in (26, 27, 28, 28)]
+
+
 def test_a_date_that_names_a_month_is_its_first_instant_for_the_dashboard_too():
     """T-398: the dashboard read no date out of "2026-11", so the record sorted last and showed «Sin fecha». A month is now the instant it
     began, as this watcher reads it; a record that carries one sorts and shows by it, through the loader.
