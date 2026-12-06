@@ -374,10 +374,8 @@ class MetricsManager:
     def _parse_datetime(self, date_str):
         """Parse an ISO datetime string into a timezone-aware UTC datetime.
 
-        Deliberately NOT ``utils.parse_date_universal``: run summaries are
-        written by ``BaseETL`` via naive ``utc_now().isoformat()``, so naive
-        strings mean UTC here — the shared parser would reinterpret them as
-        server-local and shift every run time by the host offset.
+        A stamp without its zone is UTC: ``BaseETL`` wrote its run summaries so
+        until T-409, and writes them with their zone since.
         """
         if not date_str or not isinstance(date_str, str):
             return None

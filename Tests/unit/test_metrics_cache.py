@@ -242,6 +242,26 @@ class TestRunHistory:
         metric = manager.get_source_by_name("delta")
         assert (metric["success_rate"], metric["runs_7d"], metric["error_count"], metric["avg_duration"]) == (66.7, 3, 1, 4.0)
 
+    def test_a_run_left_twice_in_two_shapes_of_one_stamp_counts_once(self, root):
+        """T-409: the run summaries say ``…+00:00`` since the wave, next to the stamps without their zone the files keep.
+
+        The timestamped file of alpha keeps the stamp as it was written, and its ``run_summary_latest.json`` says the
+        same instant with its zone; for beta it is the other way round, with ``Z``. A run is told by its instant.
+        """
+        ended = _now().replace(microsecond=0) - timedelta(hours=6)
+        _write(root.alpha / "run_summary_2.json", _record("alpha", ended.replace(tzinfo=None).isoformat(), loaded=200, errors=1))
+        _write(root.alpha / "run_summary_latest.json", _record("alpha", ended.isoformat(), loaded=200, errors=1))
+        beta_run = json.loads((root.beta / "run_summary_1.json").read_text(encoding="utf-8"))
+        zoned = beta_run["end_time"] + "Z"  # the run beta already left, as its latest file says it
+        _write(root.beta / "run_summary_latest.json", {**beta_run, "start_time": zoned, "end_time": zoned})
+        manager = tab.MetricsManager()
+
+        manager.load_data()
+
+        assert len(_runs(manager, "alpha")) == 2  # not 3: the run of six hours ago once
+        assert len(_runs(manager, "beta")) == 1  # not 2
+        assert manager.get_source_by_name("alpha")["error_count"] == 1
+
 
 class TestBounds:
     def test_after_the_ttl_it_loads_again_though_nothing_changed(self, root):
