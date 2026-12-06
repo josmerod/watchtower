@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import Field
 
 from src.models.base import Stamp, TimestampedModel
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import naive_utc, utc_now
 
 
 class TrendDirection(StrEnum):
@@ -102,11 +102,13 @@ class GithubRepoModel(TimestampedModel):
     def age_days(self) -> int | None:
         """Calculate repository age in days.
 
+        The creation date is the source's and names its zone or not (T-409): both give the same age.
+
         Returns:
             Age in days or None.
         """
         if self.created_at:
-            delta = utc_now() - self.created_at
+            delta = utc_now() - naive_utc(self.created_at)
             return delta.days
         return None
 
