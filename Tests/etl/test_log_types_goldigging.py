@@ -25,6 +25,7 @@ from playwright.async_api import Error as PlaywrightError
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
 from src.etl.goldigging import goldigging_coursera_courses as coursera
+from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
 from src.etl.goldigging import humble_books_etl as books_etl
 from src.utils.logging import StructuredFormatter, get_logger
 
@@ -180,7 +181,8 @@ class Catalog(NamedTuple):
 
 
 COURSERA = Catalog(coursera, coursera.CourseraScraper, coursera.logger.name, "Coursera courses ETL failed", "Coursera courses ETL read nothing: no course was read from the Class Central catalog; nothing was saved and the previous file is kept")
-CATALOGS = [pytest.param(COURSERA, id="coursera")]
+DEEPLEARNINGAI = Catalog(deeplearningai, deeplearningai.ClassCentralScraper, deeplearningai.logger.name, "Class Central courses ETL failed", "Class Central Coursera courses ETL read nothing: no course was read from the provider catalog; nothing was saved and the previous file is kept")
+CATALOGS = [pytest.param(COURSERA, id="coursera"), pytest.param(DEEPLEARNINGAI, id="deeplearningai")]
 
 
 def navigation_that_times_out() -> PlaywrightError:
@@ -239,8 +241,9 @@ class Browser:
 @pytest.fixture()
 def catalog_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """The project root is ``tmp_path`` for the scrapers of a catalog: their folders land there, never under data/ of the checkout."""
-    monkeypatch.setattr(coursera, "get_project_root", lambda: str(tmp_path))
-    monkeypatch.setattr(coursera, "ensure_directories", lambda directories: None)
+    for module in (coursera, deeplearningai):
+        monkeypatch.setattr(module, "get_project_root", lambda: str(tmp_path))
+        monkeypatch.setattr(module, "ensure_directories", lambda directories: None)
     return tmp_path
 
 
