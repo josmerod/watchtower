@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ except Exception:
     PapersWithCodeClient = None
 
 from src.etl.base import BaseETL
+from src.utils.file_system import write_json_whole
 from src.utils.github_utils import find_github_links_in_text, get_github_repo_info, get_github_repo_info_batch
 from src.utils.nlp_classifier import NLPContentClassifier
 from src.watchers.arxiv_watcher import ArxivWatcher
@@ -63,6 +65,17 @@ def _previous_github_info(path: Path) -> dict[str, dict[str, Any]]:
         if isinstance(paper, dict) and paper.get("github_html_url"):
             kept.setdefault(_paper_key(paper.get("id")), {field: paper.get(field) for field in _GITHUB_FIELDS})
     return kept
+
+
+def _papers_as_csv(csv_file: Path, papers: list[dict[str, Any]]) -> None:
+    """Write the papers as CSV: a list is joined, and the languages of a repository become ``key:value`` pairs, as the file always read."""
+    df = pd.DataFrame(papers)
+    for col in ("authors", "categories", "cluster_keywords", "extracted_keywords", "github_topics"):
+        if col in df.columns:
+            df[col] = df[col].apply(lambda x: ", ".join(map(str, x)) if isinstance(x, list) else x)
+    if "github_languages" in df.columns:
+        df["github_languages"] = df["github_languages"].apply(lambda x: ", ".join([f"{k}:{v}" for k, v in x.items()]) if isinstance(x, dict) else x)
+    df.to_csv(csv_file, index=False, encoding="utf-8")
 
 
 class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
@@ -256,6 +269,13 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
     def load(self, transformed_papers: list[dict[str, Any]]) -> None:
         """Load the transformed papers into various formats.
 
+        The files the dashboard reads come first: ``arxiv_papers_latest.json`` and one file per category, the eleven the
+        tabs and the freshness watcher read. A write that fails propagates, and ``run()`` fails the run with it. Until
+        2026-12-06 the three blocks of this method logged their error and went on, so the cycle printed SUCCESS over files
+        that grew old. The archive under ``output/`` comes next, which no reader opens: the same papers dated and as CSV,
+        with their ``latest`` twins. A file of it that cannot be written is a warning, said with the type alone, and the
+        run goes on.
+
         Args:
             transformed_papers: Transformed papers with classification and GitHub info
         """
@@ -265,96 +285,49 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
         self.logger.info(f"Loading {len(transformed_papers)} transformed papers")
 
-        # Generate timestamp for filenames
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        # The files the dashboard reads: all the papers, then one per category
+        write_json_whole(self.data_dir / "arxiv_papers_latest.json", transformed_papers)
 
-        # Create processed subdirectories
+        def by_cat(prefix: str):
+            return [p for p in transformed_papers if any(prefix in c for c in p.get("categories", []))]
+
+        splits = {
+            "arxiv_machine_learning_latest.json": by_cat("cs.LG") + by_cat("stat.ML"),
+            "arxiv_computer_vision_latest.json": by_cat("cs.CV"),
+            "arxiv_natural_language_latest.json": by_cat("cs.CL"),
+            "arxiv_neural_networks_latest.json": by_cat("cs.NE"),
+            "arxiv_robotics_latest.json": by_cat("cs.RO"),
+            "arxiv_reinforcement_learning_latest.json": by_cat("cs.AI"),
+            # Added high-value research areas aligned with Watchtower's mission
+            "arxiv_security_latest.json": by_cat("cs.CR") + by_cat("cs.CY"),
+            "arxiv_systems_cloud_latest.json": by_cat("cs.DC") + by_cat("cs.AR") + by_cat("cs.OS"),
+            "arxiv_quantum_latest.json": by_cat("quant-ph"),
+            "arxiv_data_engineering_latest.json": by_cat("cs.DB") + by_cat("cs.DS") + by_cat("cs.IR"),
+        }
+        for filename, items in splits.items():
+            write_json_whole(self.data_dir / filename, items)
+        self.logger.info("Updated latest ArXiv dashboard files")
+
+        # The archive under output/: no reader opens it
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         json_dir = self.output_dir / "json"
         csv_dir = self.output_dir / "csv"
         json_dir.mkdir(parents=True, exist_ok=True)
         csv_dir.mkdir(parents=True, exist_ok=True)
-
-        # Save as JSON
-        json_file = json_dir / f"papers_{timestamp}.json"
-        try:
-            json_file.write_text(
-                json.dumps(transformed_papers, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            self.logger.info(f"Saved JSON to {json_file}")
-        except Exception as e:
-            self.logger.error(f"Error saving JSON: {e!s}")
-
-        # Save as CSV
-        try:
-            df = pd.DataFrame(transformed_papers)
-
-            # Handle nested/complex fields for CSV (flatten lists/dicts to strings)
-            cols_to_flatten_simple_list = [
-                "authors",
-                "categories",
-                "cluster_keywords",
-                "extracted_keywords",
-                "github_topics",
-            ]
-            for col in cols_to_flatten_simple_list:
-                if col in df.columns:
-                    df[col] = df[col].apply(lambda x: ", ".join(map(str, x)) if isinstance(x, list) else x)
-
-            if "github_languages" in df.columns:
-                df["github_languages"] = df["github_languages"].apply(lambda x: ", ".join([f"{k}:{v}" for k, v in x.items()]) if isinstance(x, dict) else x)
-
-            # Save DataFrame
-            csv_file = csv_dir / f"papers_{timestamp}.csv"
-            df.to_csv(csv_file, index=False, encoding="utf-8")
-            self.logger.info(f"Saved CSV to {csv_file}")
-        except Exception as e:
-            self.logger.error(f"Error saving CSV: {e!s}")
-
-        # Save latest aliases for easy access (dashboard)
-        try:
-            latest_json = json_dir / "latest_papers.json"
-            latest_json.write_text(
-                json.dumps(transformed_papers, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-
-            latest_csv = csv_dir / "latest_papers.csv"
-            df.to_csv(latest_csv, index=False, encoding="utf-8")
-
-            # Canonical latest files for dashboard tabs
-            dashboard_latest_all = self.data_dir / "arxiv_papers_latest.json"
-            dashboard_latest_all.write_text(
-                json.dumps(transformed_papers, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-
-            # Simple per-category splits
-            def by_cat(prefix: str):
-                return [p for p in transformed_papers if any(prefix in c for c in p.get("categories", []))]
-
-            splits = {
-                "arxiv_machine_learning_latest.json": by_cat("cs.LG") + by_cat("stat.ML"),
-                "arxiv_computer_vision_latest.json": by_cat("cs.CV"),
-                "arxiv_natural_language_latest.json": by_cat("cs.CL"),
-                "arxiv_neural_networks_latest.json": by_cat("cs.NE"),
-                "arxiv_robotics_latest.json": by_cat("cs.RO"),
-                "arxiv_reinforcement_learning_latest.json": by_cat("cs.AI"),
-                # Added high-value research areas aligned with Watchtower's mission
-                "arxiv_security_latest.json": by_cat("cs.CR") + by_cat("cs.CY"),
-                "arxiv_systems_cloud_latest.json": by_cat("cs.DC") + by_cat("cs.AR") + by_cat("cs.OS"),
-                "arxiv_quantum_latest.json": by_cat("quant-ph"),
-                "arxiv_data_engineering_latest.json": by_cat("cs.DB") + by_cat("cs.DS") + by_cat("cs.IR"),
-            }
-            for filename, items in splits.items():
-                (self.data_dir / filename).write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
-
-            self.logger.info("Updated latest ArXiv dashboard files")
-        except Exception as e:
-            self.logger.error(f"Error updating latest files: {e!s}")
+        self._archive(json_dir / f"papers_{timestamp}.json", write_json_whole, transformed_papers)
+        self._archive(json_dir / "latest_papers.json", write_json_whole, transformed_papers)
+        self._archive(csv_dir / f"papers_{timestamp}.csv", _papers_as_csv, transformed_papers)
+        self._archive(csv_dir / "latest_papers.csv", _papers_as_csv, transformed_papers)
 
         # Generate cluster statistics
         self._generate_cluster_statistics(transformed_papers)
+
+    def _archive(self, path: Path, write: Callable[..., Any], *args: Any) -> None:
+        """Write one file no reader opens: a write that fails is said with the type alone, and the run goes on."""
+        try:
+            write(path, *args)
+        except Exception as e:
+            self.logger.warning(f"The archive {path.name} was not written ({type(e).__name__})")
 
     def _generate_cluster_statistics(self, papers: list[dict[str, Any]]):
         """Generate statistics about the paper clusters.
@@ -404,18 +377,13 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
                 }
                 for cluster_id, count in sorted(cluster_counts.items(), key=lambda x: x[1], reverse=True)
             ],
-            "generated_at": datetime.now().isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
         }
 
-        # Save statistics
+        # Save statistics: no reader opens the file
         processed_dir = self.output_dir.parent / "processed"
         processed_dir.mkdir(parents=True, exist_ok=True)
-        stats_file = processed_dir / "cluster_statistics.json"
-        try:
-            stats_file.write_text(json.dumps(statistics, ensure_ascii=False, indent=2), encoding="utf-8")
-            self.logger.info(f"Saved cluster statistics to {stats_file}")
-        except Exception as e:
-            self.logger.error(f"Error saving cluster statistics: {e!s}")
+        self._archive(processed_dir / "cluster_statistics.json", write_json_whole, statistics)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..
 # Import utilities
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.utils.course_deduplication import deduplicate_courses
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 # The logger's name is written out: the orchestrator runs this file by path, where ``__name__`` is ``__main__`` (T-378).
@@ -313,8 +313,7 @@ class CourseraScraper:
                 "duplicates_removed": removed_count,
             }
 
-            with open(self.last_run_file, "w", encoding="utf-8") as f:
-                json.dump(last_run_info, f, ensure_ascii=False, indent=2)
+            write_json_whole(self.last_run_file, last_run_info)
 
             # Save as CSV for easier viewing
             try:

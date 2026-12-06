@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from src.services.data_loader import NEWS_SOURCES_CONFIG
-from src.utils.file_system import get_project_root
+from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("TrendsETL")
@@ -353,7 +353,7 @@ def save_trends(records: list[dict[str, Any]]) -> list[Path]:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     for name in (f"trends_{stamp}.json", "latest_trends.json"):
         path = OUTPUT_DIR / name
-        path.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json_whole(path, records)
         written.append(path)
     return written
 

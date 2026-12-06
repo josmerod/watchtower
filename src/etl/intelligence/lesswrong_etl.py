@@ -7,14 +7,13 @@ Outputs canonical latest JSON under data/lesswrong/.
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import UTC, datetime
 from typing import Any
 
 import requests
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
@@ -142,10 +141,8 @@ def save_lesswrong(entries: list[dict[str, Any]]) -> None:
     json_file = os.path.join(output_dir, f"lesswrong_{ts}.json")
     latest_json = os.path.join(output_dir, "lesswrong_latest.json")
 
-    with open(json_file, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
-    with open(latest_json, "w", encoding="utf-8") as f:
-        json.dump(entries, f, indent=2, ensure_ascii=False)
+    write_json_whole(json_file, entries)
+    write_json_whole(latest_json, entries)
 
     logger.info(f"Saved {len(entries)} items to {latest_json}")
 

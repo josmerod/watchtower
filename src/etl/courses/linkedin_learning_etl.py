@@ -15,18 +15,11 @@ from bs4 import BeautifulSoup
 
 from src.etl.base import BaseETL
 from src.models.course import LinkedInLearningCourseModel
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import sortable_date, utc_now
+from src.utils.file_system import write_json_whole
 
 # Class Central provider page for LinkedIn Learning
 BASE_URL = "https://www.classcentral.com/provider/linkedin-learning"
-# Subject pages — soft skills + tech focus
-SUBJECT_PAGES = {
-    "software-development": "https://www.classcentral.com/subject/software-development",
-    "data-science": "https://www.classcentral.com/subject/data-science",
-    "business": "https://www.classcentral.com/subject/business",
-    "leadership-management": "https://www.classcentral.com/subject/leadership-management",
-    "communication": "https://www.classcentral.com/subject/communication",
-}
 MAX_PAGES_FIRST_RUN = 50
 MAX_PAGES_SUBSEQUENT = 5
 STEALTH_JS = "() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); }"
@@ -116,25 +109,23 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
             except (OSError, json.JSONDecodeError) as e:
                 self.logger.warning("Could not load existing courses: %s", e)
 
-        # Merge + dedupe by URL (keep newer scraped_at)
+        # Merge + dedupe by URL (keep newer scraped_at). The stamps are compared as instants, through the one date reader:
+        # as text, 06:00:00+01:00 was more than 05:30:00, and it is half an hour earlier.
         all_courses = existing + courses_data
         unique: dict[str, dict[str, Any]] = {}
         for course in all_courses:
             url = course.get("url")
-            if url and (url not in unique or str(course.get("scraped_at", "")) > str(unique[url].get("scraped_at", ""))):
+            if url and (url not in unique or sortable_date(course.get("scraped_at")) > sortable_date(unique[url].get("scraped_at"))):
                 unique[url] = course
 
         final_courses = sorted(
             unique.values(),
-            key=lambda x: str(x.get("scraped_at", "")),
+            key=lambda x: sortable_date(x.get("scraped_at")),
             reverse=True,
         )
 
         # Save JSON
-        output_file.write_text(
-            json.dumps(final_courses, ensure_ascii=False, indent=2, default=str),
-            encoding="utf-8",
-        )
+        write_json_whole(output_file, final_courses, default=str)
         self.logger.info("Saved %d unique courses to %s", len(final_courses), output_file)
 
         # Last run info
@@ -144,10 +135,7 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
             "new_courses_added": len(courses_data),
             "duplicates_removed": len(all_courses) - len(final_courses),
         }
-        (self.data_dir / "last_run_info.json").write_text(
-            json.dumps(last_run, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        write_json_whole(self.data_dir / "last_run_info.json", last_run)
 
         # CSV export
         try:

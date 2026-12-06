@@ -10,6 +10,7 @@ from typing import Any
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.course import GcpSkillsBoostModel
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("src.etl.courses.gcp_skills_boost_etl")
@@ -135,8 +136,7 @@ class GcpSkillsBoostETL(BaseETL[dict[str, Any], dict[str, Any]]):
     def load(self, data: list[dict[str, Any]]) -> None:
         """Save the catalog to JSON."""
         self.courses_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.courses_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, default=str)
+        write_json_whole(self.courses_file, data, default=str)
         logger.info(f"Saved {len(data)} GCP Skills Boost items to {self.courses_file}")
 
 

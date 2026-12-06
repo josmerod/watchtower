@@ -7,6 +7,7 @@ failure names the type of the error, and the HTTP status when there is one: neve
 which repeats the address that was asked.
 """
 
+import json
 import os
 import sys
 from datetime import UTC, datetime
@@ -18,7 +19,7 @@ from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.games.games_tracker_common import SourceError
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 
 # Add the project root to the path for imports
 from src.utils.logging import get_logger
@@ -164,7 +165,8 @@ def get_itchio_trending() -> None:
     json_path = os.path.join(output_dir, "itchio_trending.json")
     csv_path = os.path.join(output_dir, "itchio_trending.csv")
 
-    df.to_json(json_path, orient="records")
+    # The table goes through the text pandas makes of it, so the file holds what it always held, written whole
+    write_json_whole(json_path, json.loads(df.to_json(orient="records")))
     logger.info(f"Itch.io trending games saved to {json_path}")
     df.to_csv(csv_path, index=False, sep="|")
     logger.info(f"Itch.io trending games saved to {csv_path}")

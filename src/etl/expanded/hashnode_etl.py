@@ -9,7 +9,6 @@ Version: 1.0.0
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any, cast
 
@@ -20,6 +19,7 @@ from src.models.hashnode import (
     HashnodePublicationType,
 )
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 
@@ -325,18 +325,15 @@ class HashnodeETL(BaseETL[dict[str, Any], HashnodePostModel]):
 
         # Save main file
         main_file = self.output_dir / f"hashnode_{timestamp}.json"
-        with main_file.open("w", encoding="utf-8") as f:
-            json.dump(posts_data, f, indent=2, ensure_ascii=False)
+        write_json_whole(main_file, posts_data)
 
         # Save latest file
         latest_file = self.output_dir / "hashnode_latest.json"
-        with latest_file.open("w", encoding="utf-8") as f:
-            json.dump(posts_data, f, indent=2, ensure_ascii=False)
+        write_json_whole(latest_file, posts_data)
 
         # Save metrics
         metrics_file = self.output_dir / "hashnode_metrics.json"
-        with metrics_file.open("w", encoding="utf-8") as f:
-            json.dump(self.api_metrics.model_dump(mode="json"), f, indent=2)
+        write_json_whole(metrics_file, self.api_metrics.model_dump(mode="json"))
 
         self.logger.info(f"Saved {len(data)} posts to {main_file.name}")
         self.logger.info(f"Saved latest to {latest_file.name}")

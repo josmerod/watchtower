@@ -40,7 +40,7 @@ from urllib.parse import quote
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.openalex_auth import openalex_auth_headers
 from src.utils.retry import with_retry
@@ -131,8 +131,7 @@ def save_daily_papers(records: list[dict[str, Any]]) -> None:
     latest = os.path.join(output_dir, "hf_daily_papers_latest.json")
     snapshot = os.path.join(output_dir, f"hf_daily_papers_{timestamp}.json")
     for path in (snapshot, latest):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(records, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, records)
     logger.info(f"Saved {len(records)} HF daily papers to {latest}")
 
 
@@ -339,8 +338,7 @@ def save_citation_cache(cache: dict[str, dict[str, Any]]) -> None:
     path = citations_cache_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(cache, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, cache)
     except OSError as exc:
         logger.warning(f"Could not write citation cache {path}: {exc}")
 

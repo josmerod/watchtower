@@ -1,6 +1,5 @@
 """ETL pipeline for fetching Udemy courses from a Google Spreadsheet."""
 
-import json
 from datetime import datetime
 from typing import Any, cast
 
@@ -10,6 +9,7 @@ from pydantic import ValidationError
 from src.etl.base import BaseETL
 from src.models.course import CourseModel
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 
 
 class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
@@ -20,18 +20,23 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
         self.csv_url = "https://docs.google.com/spreadsheets/d/1AZ3pw48rDAHZM3C_5S-GkKS7t8dkX9PiGLy39VAYe2U/export?format=csv&gid=2134015255"
 
     def extract(self) -> list[dict[str, Any]]:
-        """Download and parse the CSV from Google Sheets."""
+        """Download and parse the CSV from Google Sheets.
+
+        A request that fails propagates, and ``run()`` fails the run with it. Caught here and turned into an empty
+        list, it counted as an empty run, and only the third in a row failed. An empty body is read as an empty
+        answer, as it was before.
+        """
         self.logger.info(f"Downloading Udemy courses from {self.csv_url}")
         try:
             df = pd.read_csv(self.csv_url)
-            # Create a list of dicts. Fill na with empty string or None.
-            df = df.where(pd.notna(df), None)
-            records = cast("list[dict[str, Any]]", df.to_dict(orient="records"))  # a CSV's columns are str
-            self.logger.info(f"Extracted {len(records)} records.")
-            return records
-        except Exception as e:
-            self.logger.error(f"Failed to extract Data: {e}")
+        except pd.errors.EmptyDataError:
+            self.logger.info("The spreadsheet exports an empty body: no rows.")
             return []
+        # Create a list of dicts. Fill na with empty string or None.
+        df = df.where(pd.notna(df), None)
+        records = cast("list[dict[str, Any]]", df.to_dict(orient="records"))  # a CSV's columns are str
+        self.logger.info(f"Extracted {len(records)} records.")
+        return records
 
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Transform spreadsheet rows to CourseModel structures."""
@@ -106,8 +111,7 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
         custom_path = self.data_dir / "udemy_courses.json"
 
         try:
-            with open(custom_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+            write_json_whole(custom_path, data, default=str)
             self.logger.info(f"Saved specific dashboard file: {custom_path}")
         except Exception as e:
             self.logger.error(f"Failed to save dashboard file {custom_path}: {e}")
@@ -116,10 +120,9 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
         # Also save a timestamped / latest in output_dir for archiving/tracking
         latest_file = self.output_dir / "latest.json"
         try:
-            with open(latest_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2, default=str)
-        except Exception:
-            pass
+            write_json_whole(latest_file, data, default=str)
+        except Exception as e:  # an archive no reader opens: the dashboard file is whole already, so the run goes on and says it
+            self.logger.warning(f"The archive latest.json was not written ({type(e).__name__})")
 
 
 if __name__ == "__main__":

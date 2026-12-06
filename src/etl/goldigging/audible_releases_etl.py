@@ -10,7 +10,6 @@ label instead of by its wording. The version row ("Versión íntegra",
 and is told by how it starts.
 """
 
-import json
 import re
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -22,6 +21,7 @@ from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("AudibleReleasesETL")
@@ -270,8 +270,7 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
         csv_file = self.output_dir / "audible_releases_latest.csv"
 
         try:
-            with open(json_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            write_json_whole(json_file, data)
             self.logger.info(f"Saved {len(data)} entries to {json_file}")
         except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"Failed creating JSON: {e}")

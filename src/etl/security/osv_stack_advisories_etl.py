@@ -40,7 +40,6 @@ Output:
     previous last-good file and ends with an error.
 """
 
-import json
 import math
 import os
 import re
@@ -53,7 +52,7 @@ import requests
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.github.stack_releases_etl import STACK_REPOS
 from src.etl.security.stack_cves import repo_key
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -419,8 +418,7 @@ def save_stack_advisories(services: list[dict[str, Any]]) -> bool:
     latest = os.path.join(output_dir, "osv_stack_latest.json")
     snapshot = os.path.join(output_dir, f"osv_stack_{timestamp}.json")
     for path in (snapshot, latest):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
+        write_json_whole(path, payload)
     logger.info(f"Saved {payload['total_advisories']} OSV stack advisories across {len(services)} services to {latest}")
     return True
 

@@ -160,6 +160,106 @@ def test_radar_orders_two_articles_of_the_same_rank_by_their_instants(tmp_path, 
     assert [a["title"] for a in best] == ["Ten without a zone", "Half past nine"]
 
 
+# --- The stamps of the digest name their zone, and its day is València's (T-390, outside ``news``) ---
+# Two moments of which the day after has already begun in València: an hour ahead of UTC in winter and two in summer.
+# A fixed offset would get one of the two wrong.
+LATE = [
+    pytest.param(datetime(2026, 12, 5, 23, 30, tzinfo=UTC), "2026-12-05T23:30:00+00:00", "2026-11-28T23:30:00+00:00", "2026-12-06", id="winter"),
+    pytest.param(datetime(2026, 8, 28, 22, 30, tzinfo=UTC), "2026-08-28T22:30:00+00:00", "2026-08-21T22:30:00+00:00", "2026-08-29", id="summer"),
+]
+CLOCKS = [madrid_clock, utc_clock]
+MACHINES = ["a machine in Madrid", "a machine in UTC"]
+
+
+@pytest.mark.parametrize("clock_of", CLOCKS, ids=MACHINES)
+@pytest.mark.parametrize(("moment", "stamp", "start", "day"), LATE)
+def test_the_stamps_of_the_digest_name_their_zone_whatever_the_clock_of_the_machine(tmp_path, monkeypatch, clock_of, moment, stamp, start, day):
+    """``generated_at`` and both ends of the period are aware instants in UTC, and ``date`` stays the calendar day of València.
+
+    The digest took the wall clock of the machine, without a zone: in the container the hour of Madrid, written as if
+    it were UTC.
+    """
+    monkeypatch.setattr(wde, "datetime", clock_of(moment))
+
+    digest = wde.build_digest(data_root=tmp_path / "nowhere")
+
+    assert digest["generated_at"] == stamp
+    assert digest["period"] == {"start": start, "end": stamp, "days": 7}
+    assert digest["date"] == day  # already the day after in València, and the name of the dated file
+
+
+def test_a_now_without_a_zone_that_a_caller_passes_is_read_as_an_instant_in_utc(tmp_path):
+    """A caller that passes ``now`` without a zone keeps working: it is an instant in UTC, as every stamp without a zone is read (T-390)."""
+    digest = wde.build_digest(data_root=_seed_data_root(tmp_path), now=NOW)
+
+    assert digest["generated_at"] == "2026-08-28T10:00:00+00:00"
+    assert digest["period"] == {"start": "2026-08-21T10:00:00+00:00", "end": "2026-08-28T10:00:00+00:00", "days": 7}
+    assert digest["date"] == "2026-08-28"
+
+
+def _event(events: Path, moment: datetime) -> None:
+    """A watcher event file named with ``moment``, as the courses watcher names them: in UTC (T-334)."""
+    events.mkdir(parents=True, exist_ok=True)
+    (events / f"{moment:%Y%m%d%H%M%S}_new_matching_course_001.json").write_text("{}", encoding="utf-8")
+
+
+def _now_without_a_zone_read_in_madrid() -> datetime:
+    """``AFTER`` as a ``now`` without a zone, whose epoch CPython reads in the hour of Madrid, as it does in the container (``Tests/etl/clocks.py``).
+
+    Its wall clock is ``AFTER``'s in UTC. Read in Madrid, it is an hour earlier than ``AFTER``, and the window with it.
+    """
+    return madrid_clock(AFTER)(2026, 12, 6, 12, 0, 0)
+
+
+@pytest.mark.parametrize("clock_of", CLOCKS, ids=MACHINES)
+def test_the_window_of_the_courses_events_starts_from_the_clock_with_its_zone(tmp_path, monkeypatch, clock_of):
+    """Seven days back from ``now`` as an instant: the event half an hour inside that edge is counted, the one half an hour before it is not."""
+    monkeypatch.setattr(wde, "datetime", clock_of(AFTER))
+    events = tmp_path / "watchers" / "courses" / "events"
+    _event(events, AFTER - timedelta(days=7) + timedelta(minutes=30))
+    _event(events, AFTER - timedelta(days=7) - timedelta(minutes=30))
+
+    assert wde.load_courses_context(data_root=tmp_path)["events_last_week"] == 1
+
+
+@pytest.mark.parametrize("clock_of", CLOCKS, ids=MACHINES)
+def test_the_window_of_the_radar_starts_from_the_clock_with_its_zone(tmp_path, monkeypatch, clock_of):
+    """The same edge for the radar: with the window full, the stale article is left out even with a badge, whatever its rank."""
+    monkeypatch.setattr(wde, "datetime", clock_of(AFTER))
+    root = tmp_path / "data"
+    _write(root / "analytics" / "trends" / "latest_trends.json", [])
+    _write(
+        root / "news" / "hn_frontpage_latest.json",
+        [
+            {"title": "Docker on the edge", "link": "https://x/edge", "published": (AFTER - timedelta(days=7, minutes=30)).isoformat()},
+            {"title": "A fresh story", "link": "https://x/fresh", "published": (AFTER - timedelta(minutes=30)).isoformat()},
+        ],
+    )
+
+    best = wde.load_radar_best(data_root=root, hot_terms={"docker": {"mentions": 3, "sources": 1}}, max_items=1)
+
+    assert [a["title"] for a in best] == ["A fresh story"]
+
+
+def test_a_now_without_a_zone_is_the_same_instant_for_both_loaders_whatever_the_machine(tmp_path):
+    """``timestamp()`` of a ``now`` without a zone follows the zone of the machine: read in Madrid, the window began an hour earlier
+    and the stale item on its edge was counted. It is read in UTC now, on every machine."""
+    root = tmp_path / "data"
+    _event(root / "watchers" / "courses" / "events", AFTER - timedelta(days=7, minutes=30))
+    _write(root / "analytics" / "trends" / "latest_trends.json", [])
+    _write(
+        root / "news" / "hn_frontpage_latest.json",
+        [
+            {"title": "Docker on the edge", "link": "https://x/edge", "published": (AFTER - timedelta(days=7, minutes=30)).isoformat()},
+            {"title": "A fresh story", "link": "https://x/fresh", "published": AFTER.isoformat()},
+        ],
+    )
+
+    assert wde.load_courses_context(data_root=root, now=_now_without_a_zone_read_in_madrid())["events_last_week"] == 0
+    best = wde.load_radar_best(data_root=root, hot_terms={"docker": {"mentions": 3, "sources": 1}}, max_items=1, now=_now_without_a_zone_read_in_madrid())
+    assert [a["title"] for a in best] == ["A fresh story"]
+
+
 def test_save_writes_latest_dated_and_summary(tmp_path):
     digest = wde.build_digest(data_root=_seed_data_root(tmp_path), now=NOW)
     out = tmp_path / "out"

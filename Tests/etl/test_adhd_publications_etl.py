@@ -948,9 +948,9 @@ def test_run_fails_when_a_write_fails(m_extract, m_transform, adhd_etl_instance)
     m_extract.return_value = [RAW_PAPER]
     m_transform.return_value = [TRANSFORMED_PAPER]
 
-    # The ``open`` of this module is the one that fails, for its file of papers. The base class writes the summary of the
-    # run through ``write_json_whole``, with the builtin too, and that summary must still be written for the assertions below.
-    with patch("src.etl.adhd.adhd_publications_etl.open", side_effect=OSError("Disk full"), create=True), pytest.raises(ETLError, match="Disk full"):
+    # The ``write_json_whole`` of this module is the one that fails, for its file of papers. The base class writes the summary of the
+    # run through its own import of the helper, and that summary must still be written for the assertions below.
+    with patch("src.etl.adhd.adhd_publications_etl.write_json_whole", side_effect=OSError("Disk full")), pytest.raises(ETLError, match="Disk full"):
         adhd_etl_instance.run()
 
     _assert_recorded_as_failed(adhd_etl_instance, "Disk full")

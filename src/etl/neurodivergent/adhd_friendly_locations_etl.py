@@ -12,12 +12,12 @@ Creating a neurodivergent-friendly world, one location at a time! 🧠✨
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 
 from src.etl.base import BaseETL
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 
@@ -823,13 +823,11 @@ class ADHDFriendlyLocationsETL(BaseETL):
         output_file = self.output_dir / f"adhd_friendly_locations_{utc_now().strftime('%Y%m%d_%H%M%S')}.json"
 
         try:
-            with open(output_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, default=str)
+            write_json_whole(output_file, data, default=str)
 
             # Save current recommendations
             latest_file = self.output_dir / "latest_adhd_locations.json"
-            with open(latest_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, default=str)
+            write_json_whole(latest_file, data, default=str)
 
             # Create specialized datasets
             self._create_specialized_datasets(data)
@@ -877,8 +875,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
 
         for filename, dataset in datasets.items():
             if dataset:
-                with open(self.output_dir / filename, "w", encoding="utf-8") as f:
-                    json.dump(dataset, f, indent=2, default=str)
+                write_json_whole(self.output_dir / filename, dataset, default=str)
 
 
 def run_adhd_friendly_locations_etl():

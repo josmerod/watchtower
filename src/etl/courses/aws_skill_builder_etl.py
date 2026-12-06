@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.course import AwsSkillBuilderModel
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("src.etl.courses.aws_skill_builder_etl")
@@ -224,8 +225,7 @@ class AwsSkillBuilderETL(BaseETL[dict[str, Any], dict[str, Any]]):
     def load(self, data: list[dict[str, Any]]) -> None:
         """Save the courses to JSON."""
         self.courses_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.courses_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, default=str)
+        write_json_whole(self.courses_file, data, default=str)
         logger.info(f"Saved {len(data)} AWS Skill Builder courses to {self.courses_file}")
 
 

@@ -30,7 +30,7 @@ import requests
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.exceptions.etl import ETLError
 from src.utils.datetime_utils import utc_now
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
@@ -155,8 +155,7 @@ def save_trending_papers(records: list[dict[str, Any]]) -> str:
     output_dir = os.path.join(get_project_root(), "data", "arxiv")
     ensure_directories([output_dir])
     path = os.path.join(output_dir, OUTPUT_FILENAME)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(records, f, indent=2, ensure_ascii=False)
+    write_json_whole(path, records)
     logger.info(f"Saved {len(records)} alphaXiv trending papers to {path}")
     return path
 

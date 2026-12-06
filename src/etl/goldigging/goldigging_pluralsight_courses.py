@@ -13,6 +13,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.course import PluralsightCourseModel
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 
 
 class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
@@ -376,8 +377,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
 
         # Save to JSON
         try:
-            with open(output_file, "w", encoding="utf-8") as f:
-                json.dump(final_courses, f, ensure_ascii=False, indent=2, default=str)
+            write_json_whole(output_file, final_courses, default=str)
 
             self.logger.info(f"Saved {len(final_courses)} unique courses to {output_file}")
 

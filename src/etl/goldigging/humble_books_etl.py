@@ -6,7 +6,6 @@ dates in ``data-start-date`` / ``data-end-date``; each bundle page lists its
 books, and every book has a page of its own on the site.
 """
 
-import json
 import re
 import time
 from datetime import datetime
@@ -18,6 +17,7 @@ from pydantic import BaseModel
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("HumbleBooksETL")
@@ -264,8 +264,7 @@ class HumbleBooksETL(BaseETL[HumbleBundlePage, HumbleBook]):
             return
 
         output_file = self.output_dir / "humble_books_latest.json"
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump([_record(book) for book in structured_data], f, indent=2, ensure_ascii=False)
+        write_json_whole(output_file, [_record(book) for book in structured_data])
 
         self.logger.info(f"Saved {len(structured_data)} books to {output_file}")
 

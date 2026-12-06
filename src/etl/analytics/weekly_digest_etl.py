@@ -27,14 +27,15 @@ ends well; a run that raises leaves only a summary saying that it failed.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from src.etl.analytics.trends_etl import tokenize_title
 from src.etl.run_summary import build_run_summary, note_failed_run, previous_run_summary, the_error_itself, write_run_summaries
-from src.utils.datetime_utils import sortable_date, utc_now
-from src.utils.file_system import get_project_root
+from src.utils.datetime_utils import in_utc, sortable_date, utc_now
+from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("WeeklyDigestETL")
@@ -44,6 +45,8 @@ LOOKBACK_DAYS = 7
 MAX_TERMS = 10
 MAX_RADAR_ITEMS = 10
 MAX_MOVERS = 3
+# The calendar day of the digest is València's; its stamps are aware instants in UTC, as every stamp since T-390.
+_VALENCIA = ZoneInfo("Europe/Madrid")
 
 # Radar source files mirrored from tech_radar_tab.RADAR_SOURCES (paths and
 # labels only). The ETL layer must not import dashboard components, so keep
@@ -105,6 +108,16 @@ def load_trends_terms(data_root: Path | None = None, max_terms: int = MAX_TERMS,
     return ([{"term": term, "mentions": stats["mentions"], "sources": stats["sources"]} for term, stats in top_terms[:max_terms]], hot_terms)
 
 
+def _now_in_utc(now: datetime | None) -> datetime:
+    """The moment of the digest with its zone: the clock's, in UTC, when none is given.
+
+    A ``now`` without a zone is an instant in UTC, as every stamp without a zone is read (T-390). ``timestamp()`` alone
+    would take it as the local time of the process: the window of the digest began an hour or two earlier in the
+    container (``Europe/Madrid``) than on a machine in UTC.
+    """
+    return datetime.now(UTC) if now is None else in_utc(now)
+
+
 def load_radar_best(
     data_root: Path | None = None, hot_terms: dict[str, dict[str, int]] | None = None, max_items: int = MAX_RADAR_ITEMS, now: datetime | None = None, missing: list[str] | None = None
 ) -> list[dict[str, Any]]:
@@ -116,7 +129,7 @@ def load_radar_best(
     stale files still contribute when the window is thin.
     """
     hot_terms = hot_terms or {}
-    now = now or datetime.now()
+    now = _now_in_utc(now)
     cutoff = now.timestamp() - LOOKBACK_DAYS * 86400
     root = _data_dir(data_root)
     trending_urls: dict[str, str] = {}
@@ -181,7 +194,7 @@ def load_market_movers(data_root: Path | None = None, max_movers: int = MAX_MOVE
 def load_courses_context(data_root: Path | None = None, now: datetime | None = None, missing: list[str] | None = None) -> dict[str, Any] | None:
     """Count courses-watcher events in the lookback window (None when absent)."""
     watcher_dir = _data_dir(data_root) / "watchers" / "courses"
-    now = now or datetime.now()
+    now = _now_in_utc(now)
     if not watcher_dir.exists():
         if missing is not None:
             missing.append(str(watcher_dir))
@@ -214,14 +227,23 @@ def load_freshness_context(data_root: Path | None = None, missing: list[str] | N
 
 
 def build_digest(data_root: Path | None = None, now: datetime | None = None) -> dict[str, Any]:
-    """Compile the full weekly digest document from local snapshots."""
-    now = now or datetime.now()
+    """Compile the full weekly digest document from local snapshots.
+
+    Args:
+        data_root: The ``data/`` folder to read; the project's by default.
+        now: The moment of the digest. The clock's in UTC by default; a ``now`` without a zone is an instant in UTC.
+
+    Returns:
+        The digest. ``generated_at`` and both ends of ``period`` are aware instants in UTC; ``date`` is the calendar
+        day of València, the one the dated copy is named after.
+    """
+    now = _now_in_utc(now)
     missing: list[str] = []
     top_terms, hot_terms = load_trends_terms(data_root, missing=missing)
     digest = {
         "generated_at": now.isoformat(),
-        "date": now.strftime("%Y-%m-%d"),
-        "period": {"start": datetime.fromtimestamp(now.timestamp() - LOOKBACK_DAYS * 86400).isoformat(), "end": now.isoformat(), "days": LOOKBACK_DAYS},
+        "date": now.astimezone(_VALENCIA).strftime("%Y-%m-%d"),
+        "period": {"start": (now - timedelta(days=LOOKBACK_DAYS)).isoformat(), "end": now.isoformat(), "days": LOOKBACK_DAYS},
         "top_terms": top_terms,
         "radar_best": load_radar_best(data_root, hot_terms=hot_terms, now=now, missing=missing),
         "market_movers": load_market_movers(data_root, missing=missing),
@@ -317,7 +339,7 @@ def save_digest(digest: dict[str, Any], output_dir: Path | None = None, start_ti
     paths = []
     for name in (f"digest_{digest['date'].replace('-', '')}.json", "digest_latest.json"):
         path = out / name
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_json_whole(path, payload)
         paths.append(path)
     summary = {
         "ran_at": digest["generated_at"],
@@ -333,7 +355,7 @@ def save_digest(digest: dict[str, Any], output_dir: Path | None = None, start_ti
         "outputs": [str(p) for p in paths],
     }
     summary_path = out / "run_summary_latest.json"
-    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_whole(summary_path, summary)
     paths.append(summary_path)
     write_run_summaries(out, _run_summary(out, started, _digest_items(digest), summary))
     return paths

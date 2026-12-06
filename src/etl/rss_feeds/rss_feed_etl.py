@@ -17,13 +17,13 @@ the other ETLs four times. A run in which every feed failed still fails on its o
 and ``failed`` in its summary.
 """
 
-import json
 import os
 from datetime import datetime
 from urllib.parse import urlsplit
 
 from src.etl.base import BaseETL
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
+from src.utils.file_system import write_json_whole
 from src.utils.text import html_to_text, plain_excerpt
 
 # Default feeds — add more as needed
@@ -185,12 +185,10 @@ class RSSFeedETL(BaseETL):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         ts_path = os.path.join(self.output_dir, f"rss_feeds_{timestamp}.json")
-        with open(ts_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        write_json_whole(ts_path, data)
 
         latest_path = os.path.join(self.output_dir, "latest.json")
-        with open(latest_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        write_json_whole(latest_path, data)
 
         self.logger.info(f"Saved {len(data)} entries → {latest_path}")
         self.metrics.records_loaded = len(data)

@@ -15,6 +15,7 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.models.ecommerce import GumroadProduct, GumroadRawData
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("GumroadETL")
@@ -508,8 +509,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         # Save as JSON
         json_file = self.output_dir / "gumroad_free_products.json"
         try:
-            with open(json_file, "w", encoding="utf-8") as f:
-                json.dump(products_data, f, indent=2, ensure_ascii=False, default=str)
+            write_json_whole(json_file, products_data, default=str)
             self.logger.info(f"Saved {len(products_data)} products to {json_file}")
         except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"Error saving JSON file: {e}")

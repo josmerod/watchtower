@@ -30,7 +30,7 @@ from urllib.parse import urlparse
 
 import yt_dlp
 
-from src.utils.file_system import ensure_directories, get_project_root
+from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("src.etl.youtube_shorts_ocr_etl")
@@ -226,8 +226,7 @@ def main(args: argparse.Namespace) -> None:
     final_list.sort(key=lambda x: x.get("published_at", ""), reverse=True)
 
     # Save
-    with open(output_file, "w", encoding="utf-8") as f:
-        json.dump(final_list, f, indent=2, ensure_ascii=False)
+    write_json_whole(output_file, final_list)
 
     logger.info(f"Saved {len(final_list)} videos to {output_file}")
 
