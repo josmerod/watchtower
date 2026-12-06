@@ -1173,3 +1173,55 @@ def test_gumroad_a_run_where_every_page_gives_products_reads_as_before_and_saves
     assert [product["product_id"] for product in saved] == ["0-1", "0-2", "2-1", "2-2", "kept"]  # what it read first, then the run before
     assert not (etl.checkpoint_dir / "latest.json").exists()  # a run that ends well leaves no checkpoint
     assert [line.message for line in s.loud(caplog, GUMROAD.etl) if line.level == "ERROR" or line.message.startswith("Offset ")] == []  # nothing is said of a dead offset
+
+
+def a_navigation_that_times_out() -> PlaywrightTimeoutError:
+    """What the browser raises when a page does not load in time, as Playwright writes it: a ``TimeoutError``, whose call log
+    names the address asked for, the key included."""
+    return raised(PlaywrightTimeoutError(f'Page.goto: Timeout 60000ms exceeded.\nCall log:\n  - navigating to "{ADDRESS}", waiting until "load"'))
+
+
+class Ending(NamedTuple):
+    """A way the reading ends without an error, as it always did: the pages of the search, what the browser saw until the end,
+    and what was said at WARNING or above."""
+
+    pages: Callable[[], dict[int, str | BaseException]]
+    trace: list[str]
+    said: list[tuple[str, str]]
+
+
+# What stays of the loop (T-414): a time-out ends the reading, and so does a page with no product when the search says there is
+# nothing more. Neither offset is asked again, and nothing of them is counted.
+ENDINGS = [
+    pytest.param(
+        Ending(
+            pages=lambda: {0: a_page_of(0, 2, total=500), 2: a_navigation_that_times_out()},
+            trace=["goto 0", "wait 2000", "wait 1000", "goto 2"],
+            said=[("ERROR", "Timeout at offset 2")],
+        ),
+        id="a-time-out",
+    ),
+    pytest.param(
+        Ending(
+            pages=lambda: {0: a_page_of(0, 2, total=500), 2: a_page_of(2, 0, total=2)},
+            trace=["goto 0", "wait 2000", "wait 1000", "goto 2", "wait 2000"],
+            said=[("WARNING", "No products found at offset 2")],
+        ),
+        id="a-page-with-no-product-and-nothing-more",
+    ),
+]
+
+
+@pytest.mark.parametrize("ending", ENDINGS)
+def test_gumroad_a_time_out_or_a_page_with_nothing_more_ends_the_reading_as_before_with_what_was_read_and_no_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, ending: Ending) -> None:
+    """A navigation that times out, and a page with no product when the search says there is nothing more, end the reading as they always did: the offset is asked once, what was read before it comes out, and no error does."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = paged_browser_that(monkeypatch, ending.pages())
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        products = a_scraper_with_a_previous_file().extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]  # what the first page gave, and the reading ended at the second
+    assert browser.events == ending.trace  # each offset once: neither is asked again
+    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == ending.said
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
