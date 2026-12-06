@@ -15,6 +15,7 @@ import dash_bootstrap_components as dbc
 import pytest
 from dash import html
 
+from src.etl.analytics import weekly_digest_etl
 from src.web.dashboard import source_names
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components import tech_radar_tab as tab
@@ -125,3 +126,11 @@ def test_the_label_of_kdnuggets_is_spelled_as_its_site_spells_it():
     label = next(source["label"] for source in tab.RADAR_SOURCES if source["key"] == "kdnuggets")
 
     assert label.split(" ", 1)[-1] == source_names.SOURCE_NAMES["kdnuggets.com"] == "KDnuggets"
+
+
+def test_the_digest_names_kdnuggets_as_the_radar_does():
+    """The weekly digest keeps its own copy of the labels of the radar: one spelling in both."""
+    radar = next(source["label"] for source in tab.RADAR_SOURCES if source["key"] == "kdnuggets").split(" ", 1)[-1]
+    digest = next(source["label"] for source in weekly_digest_etl.RADAR_FILES if source["key"] == "kdnuggets")
+
+    assert digest == radar == "KDnuggets"

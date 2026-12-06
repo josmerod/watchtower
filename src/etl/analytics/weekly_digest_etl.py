@@ -51,7 +51,7 @@ MAX_MOVERS = 3
 RADAR_FILES: list[dict[str, str]] = [
     {"key": "google_ai", "label": "Google AI Blog", "file": "news/google_ai_blog_latest.json"},
     {"key": "verge_ai", "label": "The Verge AI", "file": "news/verge_ai_latest.json"},
-    {"key": "kdnuggets", "label": "KDNuggets", "file": "kdnuggets/kdnuggets.json"},
+    {"key": "kdnuggets", "label": "KDnuggets", "file": "kdnuggets/kdnuggets.json"},
     {"key": "cloud_updates", "label": "Cloud Updates", "file": "cloud_updates/cloud_updates_latest.json"},
     {"key": "selfhosted", "label": "Self-Hosted", "file": "selfhosted/selfhosted_latest.json"},
     {"key": "reddit_selfhosted", "label": "r/SelfHosted", "file": "reddit_unified/SelfHosted_latest.json"},
