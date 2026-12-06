@@ -4,8 +4,10 @@ T-110: a script registered in ``ETL_SCRIPTS`` without an ``if __name__ ==``
 guard exits 0 doing nothing — the orchestrator reports fake SUCCESS while no
 data is written. T-111: the data-freshness watcher must run after the pool, not
 inside it. T-112: the timeout path must kill the whole child tree on every
-platform. T-106: the backup after the cycle reports what it did. No network:
-the kill test spawns a local sleep-only Python child.
+platform. T-106: the backup after the cycle reports what it did. T-397 (3):
+the runs that ended well with ERROR lines in their log are named in the
+cycle log, and the summary counts exit codes as before. No network: the kill
+test spawns a local sleep-only Python child.
 """
 
 from __future__ import annotations
@@ -206,6 +208,169 @@ def test_the_empty_runs_of_the_cycle_reach_the_cycle_log(tmp_path: Path, monkeyp
     assert "No records this cycle (a third empty run in a row counts as failed): kaggle (2), lifetimo_deals (1)" in capsys.readouterr().out
     assert orch.report_empty_runs(datetime(2026, 12, 1)) == []  # nothing of this cycle, and nothing printed
     assert "No records" not in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# Runs that ended well and logged ERROR lines (T-397, item 3)
+# ---------------------------------------------------------------------------
+
+ERROR_LINES = "Ended well but logged ERROR lines (not counted as failed): "
+HACKERNEWS_ASK = "src/etl/news/news_get_hackernews_ask.py"
+TECHCRUNCH = "src/etl/news/news_get_techcrunch.py"
+OSV = "src/etl/security/osv_stack_advisories_etl.py"
+WATCHER = "src/watchers/data_freshness_watcher.py"
+
+
+def _record(level: str, message: str, logger: str = "src.etl.news.news_get_hackernews_ask") -> str:
+    """One record as the project's logger writes it: time - logger - level - message."""
+    return f"2026-12-05 19:04:11,382 - {logger} - {level} - {message}"
+
+
+def _leave_log(root: Path, script: str, text: str) -> None:
+    """Leave under ``logs/`` the log of a run of ``script``: ``run_script`` names it after the script, without ``.py``."""
+    (root / "logs").mkdir(exist_ok=True)
+    (root / "logs" / f"{Path(script).stem}.log").write_text(text, encoding="utf-8")
+
+
+def _reported(out: str) -> list[str]:
+    """The lines of the cycle log that report error lines, without their timestamp: the whole line, to the last name."""
+    return [line.split("] ", 1)[1] for line in out.splitlines() if ERROR_LINES in line]
+
+
+def test_the_runs_that_ended_well_with_error_lines_reach_the_cycle_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """T-397 (3): a run that loses a story or a feed logs ERROR lines and still exits 0, so the cycle prints SUCCESS. The cycle log names it now."""
+    monkeypatch.chdir(tmp_path)  # the logs are read under logs/ of the working directory
+    _leave_log(tmp_path, HACKERNEWS_ASK, f"{_record('INFO', '40 stories')}\n{_record('ERROR', 'Story 1 was lost')}\n{_record('ERROR', 'Story 2 was lost')}\n")
+    _leave_log(tmp_path, TECHCRUNCH, f"{_record('INFO', '30 stories', 'src.etl.news.news_get_techcrunch')}\n")
+    _leave_log(tmp_path, OSV, f"{_record('ERROR', 'The feed did not answer', 'src.etl.security.osv_stack_advisories')}\n")
+    with_errors = (True, HACKERNEWS_ASK, 12.5)
+    clean = (True, TECHCRUNCH, 9.1)
+    failed = (False, OSV, 3.0)  # its exit code already made it a Failed
+
+    assert orch.report_error_lines([with_errors, clean, failed]) == [("news_get_hackernews_ask", 2)]
+    assert _reported(capsys.readouterr().out) == [ERROR_LINES + "news_get_hackernews_ask (2)"]
+
+    assert orch.report_error_lines([clean, failed]) == []  # nothing to name, and nothing printed
+    assert _reported(capsys.readouterr().out) == []
+
+
+def test_only_the_level_field_of_a_line_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The level is the third field of the record: the word in a message, a line of a traceback or a line another tool printed do not count."""
+    monkeypatch.chdir(tmp_path)
+    _leave_log(
+        tmp_path,
+        TECHCRUNCH,
+        "\n".join(
+            [
+                _record("WARNING", "error reading one entry: skipped"),
+                _record("ERROR", "Feed lost"),
+                "Traceback (most recent call last):",
+                '  File "src/etl/news/news_get_techcrunch.py", line 120, in fetch',
+                "ValueError: ERROR in the parser",
+                _record("WARNING", "upstream answered 503 - ERROR - retrying"),
+                "ERROR: 29 of 30 entries read",
+            ]
+        )
+        + "\n",
+    )
+
+    assert orch.report_error_lines([(True, TECHCRUNCH, 9.1)]) == [("news_get_techcrunch", 1)]
+
+
+def test_a_log_that_is_missing_or_cannot_be_read_is_passed_over(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The report never raises: a run without a log, or with one that cannot be read, is passed over and the others are still named."""
+    monkeypatch.chdir(tmp_path)
+
+    assert orch.report_error_lines([(True, TECHCRUNCH, 9.1)]) == []  # there is no logs/ folder yet
+    assert _reported(capsys.readouterr().out) == []
+
+    unreadable = tmp_path / "logs" / f"{Path(OSV).stem}.log"
+    unreadable.mkdir(parents=True)  # chmod makes nothing unreadable on Windows; a folder where the file should be cannot be read as text on any platform
+    _leave_log(tmp_path, HACKERNEWS_ASK, f"{_record('ERROR', 'Story 1 was lost')}\n")
+    no_log = (True, TECHCRUNCH, 9.1)
+    cannot_read = (True, OSV, 3.0)
+    with_errors = (True, HACKERNEWS_ASK, 12.5)
+
+    assert orch.report_error_lines([no_log, cannot_read, with_errors]) == [("news_get_hackernews_ask", 1)]
+    assert _reported(capsys.readouterr().out) == [ERROR_LINES + "news_get_hackernews_ask (1)"]
+
+
+def test_a_log_with_bytes_that_are_not_utf_8_is_still_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A script's log is the raw output of a process: a byte out of UTF-8 must not cost the ERROR lines around it."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / f"{Path(TECHCRUNCH).stem}.log").write_bytes(
+        f"{_record('ERROR', 'Feed lost')}\n".encode("utf-8") + b"\xff\xfe Windows-1252 output\n" + f"{_record('ERROR', 'Feed lost again')}\n".encode("utf-8")
+    )
+
+    assert orch.report_error_lines([(True, TECHCRUNCH, 9.1)]) == [("news_get_techcrunch", 2)]
+
+
+def test_a_script_log_holds_one_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``run_script`` opens a script's log with ``w``: what the previous cycle left is gone when the script starts, so the ERROR lines in it are this run's.
+
+    It is also where ``script_log`` says: the report reads the file ``run_script`` really wrote, not one it guesses.
+    """
+    monkeypatch.chdir(tmp_path)  # run_script writes its logs under the working directory
+    script = tmp_path / "quiet_etl.py"
+    script.write_text("", encoding="utf-8")
+    _leave_log(tmp_path, str(script), f"{_record('ERROR', 'last cycle')}\n")
+    monkeypatch.setattr(orch.subprocess, "Popen", lambda *args, **kwargs: MagicMock(returncode=0))
+
+    assert orch.run_script(str(script))[0] is True
+
+    log = orch.script_log(str(script))
+    assert log == Path("logs") / "quiet_etl.log"  # relative to the working directory, as run_script names it
+    assert log.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize("with_error_lines", [True, False])
+def test_the_summary_counts_exit_codes_whatever_the_logs_say(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], with_error_lines: bool) -> None:
+    """T-397 (3): the new line is information for the reader. The same runs with and without ERROR lines in their logs give the same ``Successful | Failed``."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["run_all_etl_orchestrator.py"])
+    outcomes = {HACKERNEWS_ASK: True, TECHCRUNCH: True, OSV: False}
+    monkeypatch.setattr(orch, "ETL_SCRIPTS", list(outcomes))
+
+    def run(script: str) -> tuple[bool, str, float]:
+        if with_error_lines:
+            _leave_log(tmp_path, script, f"{_record('ERROR', 'One entry was lost')}\n")
+        return outcomes[script], script, 1.0
+
+    monkeypatch.setattr(orch, "run_script", run)
+
+    orch.main()
+
+    out = capsys.readouterr().out
+    assert "Successful: 2 | Failed: 1" in out
+    if with_error_lines:
+        assert _reported(out) == [ERROR_LINES + "news_get_hackernews_ask (1), news_get_techcrunch (1)"]  # by name; the failed one is a Failed already
+    else:
+        assert _reported(out) == []
+
+
+def test_the_watcher_after_the_pool_is_in_the_line_because_its_log_is_one_cycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The data-freshness watcher is a script of the cycle that ``run_script`` runs like the others, so its log is read like the others, once it has run."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["run_all_etl_orchestrator.py"])
+    monkeypatch.setattr(orch, "ETL_SCRIPTS", [TECHCRUNCH])
+    watcher = tmp_path / WATCHER
+    watcher.parent.mkdir(parents=True)
+    watcher.write_text("", encoding="utf-8")  # the step only checks that the script is there before it runs it
+
+    def run(script: str) -> tuple[bool, str, float]:
+        _leave_log(tmp_path, script, f"{_record('ERROR', 'One entry was lost')}\n")
+        return True, script, 1.0
+
+    monkeypatch.setattr(orch, "run_script", run)
+
+    orch.main()
+
+    out = capsys.readouterr().out
+    assert _reported(out) == [ERROR_LINES + "data_freshness_watcher (1), news_get_techcrunch (1)"]  # by name, not by order of the pool
+    assert "Successful: 2 | Failed: 0" in out  # the watcher counts in the summary, as before
+    main_src = (REPO_ROOT / "run_all_etl_orchestrator.py").read_text(encoding="utf-8")
+    assert main_src.index("freshness_ok = run_freshness_watcher(") < main_src.index("report_error_lines(results)") < main_src.index('print(f"Successful: ')
 
 
 def test_a_script_that_exits_nonzero_is_a_failed_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

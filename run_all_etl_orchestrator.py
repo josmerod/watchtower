@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -295,6 +296,61 @@ def report_empty_runs(cycle_start: datetime) -> list[tuple[str, int]]:
     return empty
 
 
+def script_log(script_path: str) -> Path:
+    """The log ``run_script`` writes for a script: ``logs/<name>.log``, named after the script without ``.py``.
+
+    ``run_script`` truncates it at the start of every run, so it holds one run: this cycle's.
+    """
+    return Path("logs") / f"{os.path.basename(script_path).replace('.py', '')}.log"
+
+
+def _is_error_record(line: str) -> bool:
+    """Whether the line is a record of the project's logger at level ERROR.
+
+    The format is ``time - logger - LEVEL - message``, so the level is the third field: the word "error" in a
+    message, a line of a traceback and a line printed by another tool are not records at ERROR.
+    """
+    fields = line.split(" - ", 3)
+    return len(fields) == 4 and fields[2] == "ERROR"
+
+
+def report_error_lines(results: Iterable[tuple[bool, str, float]]) -> list[tuple[str, int]]:
+    """Name in the cycle log the runs that ended well and logged ERROR lines (T-397, item 3).
+
+    A script is judged by its exit code, so one that loses a story or a feed in a run, logs it at ERROR and
+    ends 0 is printed ``SUCCESS``: its error lines reached no reader of this log. It is no failure:
+    ``Successful | Failed`` counts exit codes and is not touched. Each log holds one run (``script_log``).
+    Read-only: a log that is missing or cannot be read is passed over. Only names and counts are printed,
+    never a line of the log: one may quote an address.
+
+    Args:
+        results: What ``run_script`` returned for each script of the cycle.
+
+    Returns:
+        The scripts that ended well with ERROR lines, and how many each, by name.
+    """
+    found: list[tuple[str, int]] = []
+    for success, script_path, _duration in results:
+        if not success:
+            continue
+        log = script_log(script_path)
+        try:
+            with log.open("r", encoding="utf-8", errors="replace") as lines:
+                count = sum(1 for line in lines if _is_error_record(line))
+        except (OSError, ValueError):
+            continue
+        if count:
+            found.append((log.stem, count))
+    found.sort()
+    if found:
+        print(f"[{datetime.now()}] Ended well but logged ERROR lines (not counted as failed): " + ", ".join(f"{name} ({count})" for name, count in found))
+    return found
+
+
+# The data-freshness watcher runs on its own after the pool (T-111).
+FRESHNESS_SCRIPT = "src/watchers/data_freshness_watcher.py"
+
+
 def run_freshness_watcher(exclude: list[str]) -> bool | None:
     """Run the data-freshness watcher once the pool is done; ``None`` when it did not run.
 
@@ -304,11 +360,10 @@ def run_freshness_watcher(exclude: list[str]) -> bool | None:
     still running. It also runs BEFORE snapshot retention, so it never reads a
     pruned tree.
     """
-    freshness_script = "src/watchers/data_freshness_watcher.py"
-    if not os.path.exists(freshness_script) or _is_excluded(freshness_script, exclude):
+    if not os.path.exists(FRESHNESS_SCRIPT) or _is_excluded(FRESHNESS_SCRIPT, exclude):
         return None
     print(f"[{datetime.now()}] Running data freshness watcher (after the pool)...")
-    success, _path, _duration = run_script(freshness_script)
+    success, _path, _duration = run_script(FRESHNESS_SCRIPT)
     if success:
         print(f"[{datetime.now()}] Data freshness watcher completed successfully.")
     else:
@@ -405,6 +460,7 @@ def main():
 
     excluded = []
     scripts = []
+    results = []  # the (success, path, duration) that run_script returns for each script of the cycle, for the report of the error lines
     for script in ETL_SCRIPTS:
         if _is_excluded(script, args.exclude):
             excluded.append(script)
@@ -419,7 +475,8 @@ def main():
         futures = {executor.submit(run_script, script): script for script in scripts}
 
         for future in as_completed(futures):
-            success, _script_path, _duration = future.result()
+            success, script_path, duration = future.result()
+            results.append((success, script_path, duration))
             if success:
                 success_count += 1
             else:
@@ -433,10 +490,16 @@ def main():
     # cycle, not only the ones that ran in the pool.
     freshness_ok = run_freshness_watcher(args.exclude)
     if freshness_ok is not None:
+        results.append((freshness_ok, FRESHNESS_SCRIPT, 0.0))
         if freshness_ok:
             success_count += 1
         else:
             fail_count += 1
+
+    # T-397 (3): the runs that ended well and logged ERROR lines are named for the reader of this log. It is no
+    # failure, and the summary counts exit codes. The watcher's run is read with the others: its log holds one
+    # cycle too, and this is the first point where it has run.
+    report_error_lines(results)
 
     total_duration = time.time() - start_time
     print("\n" + "=" * 50)
