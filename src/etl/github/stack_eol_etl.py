@@ -43,7 +43,7 @@ Output:
     data/stack/output/run_summary_{timestamp}.json + run_summary_latest.json
 
 The run summary the Metrics tab reads is the one under ``output/``: the fields
-``BaseETL`` writes, with the naive UTC times every summary there carries. A run
+``BaseETL`` writes, with the times every summary there carries, each naming its zone (T-409). A run
 that fails leaves only that one, saying that it failed; a partial run writes
 nothing, as before.
 """

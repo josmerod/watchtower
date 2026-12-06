@@ -19,7 +19,7 @@ Output:
     - data/insights/output/run_summary_<timestamp>.json + run_summary_latest.json
 
 The run summary the Metrics tab reads is the one under ``output/``: the fields
-``BaseETL`` writes, with the naive UTC times every summary there carries, around
+``BaseETL`` writes, with the times every summary there carries, each naming its zone (T-409), around
 the figures of the digest. A digest with not one item is an ``empty`` run that
 ends well; a run that raises leaves only a summary saying that it failed.
 """
@@ -267,7 +267,8 @@ def _run_summary(out: Path, started: datetime, items: int, digest_summary: dict[
     A digest with one item or more is ``ok``. One without is ``empty``: the run ends well, and the summary says
     so with the streak of empty runs in a row, read from the summary of the run before. ``last_records_at`` is an
     instant in UTC with its zone; a run without items keeps the one of the run before, as it came. The other
-    times are naive UTC, as in every summary under ``output/``: the orchestrator compares them with its own clock.
+    times name their zone too, as every summary under ``output/`` does (T-409): the orchestrator reads them
+    through ``read_stamp()`` before it compares them with its own clock.
     """
     ended = utc_now()
     previous = previous_run_summary(out)
