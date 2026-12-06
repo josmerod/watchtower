@@ -41,6 +41,7 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import in_utc
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.openalex_auth import openalex_auth_headers
@@ -359,12 +360,16 @@ def _citation_cache_key(record: dict[str, Any]) -> str | None:
 
 
 def _cache_entry_is_fresh(entry: object, now_ts: float) -> bool:
-    """Check whether a cache entry is within the TTL window."""
+    """Check whether a cache entry is within the TTL window.
+
+    ``checked_at`` that names no zone is an instant in UTC, as the cache wrote it before its stamps named one: read
+    without the zone here, in the container the entry was an hour older than it was.
+    """
     if not isinstance(entry, dict):
         return False
     checked_at = entry.get("checked_at")
     try:
-        checked_ts = datetime.fromisoformat(str(checked_at)).timestamp()
+        checked_ts = in_utc(datetime.fromisoformat(str(checked_at))).timestamp()
     except (TypeError, ValueError):
         return False
     count = entry.get("citation_count")

@@ -29,7 +29,7 @@ import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.exceptions.etl import ETLError
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -166,7 +166,7 @@ def main() -> None:
     articles = trending_articles(fetch_home_page())
     if len(articles) < MIN_TRENDING_PAPERS:
         raise ETLError(f"The alphaXiv trending list holds {len(articles)} articles, fewer than the {MIN_TRENDING_PAPERS} it is read by", etl_name=ETL_NAME, phase="extract")
-    fetched_at = utc_now().isoformat()
+    fetched_at = utc_stamp(utc_now())
     records = [paper_record(article, fetched_at) for article in articles]
     path = save_trending_papers(records)
     logger.info(f"alphaXiv trending papers ETL complete: {len(records)} papers ({sum(1 for r in records if r['arxiv_id'])} with an arXiv id) saved to {path}")

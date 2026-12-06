@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import read_stamp, utc_now
 
 ETL_SCRIPTS = [
     # News ETL
@@ -277,7 +277,7 @@ def report_empty_runs(cycle_start: datetime) -> list[tuple[str, int]]:
     Every ``BaseETL`` script leaves the summary of its last run under ``data/<name>/output/``. A
     run that ends with no record and no error exits 0 until the third in a row, so the first two
     would leave no trace in this log. Read-only. A summary from an earlier cycle is not reported:
-    a script that the circuit breaker skipped writes none.
+    a script that the circuit breaker skipped writes none. A summary names its zone or not (T-409): both are read as the same clock.
 
     Returns:
         The sources and their streak, by name.
@@ -286,7 +286,7 @@ def report_empty_runs(cycle_start: datetime) -> list[tuple[str, int]]:
     for summary_path in sorted(Path("data").glob("*/output/run_summary_latest.json")):
         try:
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
-            ended = datetime.fromisoformat(summary["end_time"])
+            ended = read_stamp(summary["end_time"])  # naive UTC like ``cycle_start``: an aware value does not compare with it
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if summary.get("status") == "empty" and ended >= cycle_start:

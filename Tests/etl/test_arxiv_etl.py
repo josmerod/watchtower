@@ -195,6 +195,22 @@ def test_the_stamp_of_the_cluster_statistics_names_its_zone_whatever_the_clock_o
     assert statistics["generated_at"] == "2026-12-06T12:00:00+00:00"
 
 
+@pytest.mark.parametrize("clock", [madrid_clock(AFTER), utc_clock(AFTER)], ids=["a machine in Madrid", "a machine in UTC"])
+def test_the_stamp_of_a_processed_paper_names_utc_with_its_zone_whatever_the_clock_of_the_machine(monkeypatch, clock):
+    """``processed_date`` of a paper is an aware instant in UTC, like ``generated_at`` of the statistics.
+
+    It was the wall clock of the machine without a zone.
+    """
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    _nltk(monkeypatch, has_data=True)
+    monkeypatch.setattr(arxiv_etl, "datetime", clock)
+
+    [paper] = _transform(monkeypatch, ArxivETL(), [_paper("2401.12345v1", None)], {})
+
+    assert paper["processed_date"] == "2026-12-06T12:00:00+00:00"
+
+
 # --- The files the dashboard reads are the run's own output: one that cannot be written fails the run ---
 
 PAPERS = [{"id": "2401.00001v1", "title": "A paper", "categories": ["cs.LG"], "authors": ["A. Author"], "cluster_id": 1, "cluster_label": "cs.LG"}]

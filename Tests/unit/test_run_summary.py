@@ -259,4 +259,45 @@ def test_the_three_etls_keep_the_summary_they_wrote_field_for_field(tmp_path: Pa
     assert (digest["records_failed"], digest["error_count"], digest["status"], digest["empty_streak"], digest["last_records_at"]) == (0, 0, "empty", 1, None)
     for summary in (releases, cycles, digest):  # the aware start of the stack ETLs and the naive one of the digest end the same way
         assert (summary["start_time"], summary["end_time"], summary["duration_seconds"]) == ("2026-12-05T06:00:00", "2026-12-05T06:00:04.500000", 4.5)
-    assert releases["last_records_at"] == cycles["last_records_at"] == "2026-12-05T06:00:04.500000"
+    assert releases["last_records_at"] == cycles["last_records_at"] == "2026-12-05T06:00:04.500000+00:00"
+
+
+# --- The stamps the three write themselves name their zone (T-409) ---
+
+ZONED_END = "2026-12-05T06:00:04.500000+00:00"  # ``ENDED`` in UTC, with its zone
+
+
+@pytest.mark.parametrize("module", [srl, eol, wde], ids=["the stack releases", "the stack EOL cycles", "the weekly digest"])
+def test_the_end_of_the_last_run_with_records_names_utc_with_its_zone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module):
+    """``last_records_at`` of a run that saved something is an aware instant in UTC. It was ``utc_now()`` written as it is."""
+    monkeypatch.setattr(module, "utc_now", lambda: ENDED)
+    if module is wde:
+        summary = wde._run_summary(tmp_path, NAIVE_STARTED, 3, {})
+    else:
+        summary = module._run_summary("ok", STARTED, 3, [], {}, str(tmp_path))
+
+    assert summary["last_records_at"] == ZONED_END
+
+
+@pytest.mark.parametrize("kept", ["2026-11-30T06:00:00", "2026-11-30T06:00:00+00:00"], ids=["without its zone", "with it"])
+def test_an_empty_run_of_the_digest_keeps_the_stamp_of_the_run_before_as_it_came(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept):
+    """A stamp kept from the summary of the run before is published again as it came: a reader takes one without a zone as UTC."""
+    monkeypatch.setattr(wde, "utc_now", lambda: ENDED)
+    monkeypatch.setattr(wde, "previous_run_summary", lambda output_dir: {"empty_streak": 1, "last_records_at": kept})
+
+    summary = wde._run_summary(tmp_path, NAIVE_STARTED, 0, {})
+
+    assert (summary["status"], summary["empty_streak"], summary["last_records_at"]) == ("empty", 2, kept)
+
+
+def test_the_stamp_of_a_failed_reading_names_utc_with_its_zone(monkeypatch: pytest.MonkeyPatch):
+    """When a feed could not be read is an aware instant in UTC, as the Metrics tab shows it. It was ``utc_now()`` written as it is."""
+    monkeypatch.setattr(srl, "utc_now", lambda: ENDED)
+    monkeypatch.setattr(eol, "utc_now", lambda: ENDED)
+    releases: dict[str, Any] = {"errors_detail": []}
+    cycles: dict[str, Any] = {"errors": {}, "errors_detail": []}
+
+    srl._note_error(releases, {"owner": "a", "repo": "b"}, TimeoutError("no answer"))
+    eol._note_error(cycles, "debian", TimeoutError("no answer"), "no answer")
+
+    assert (releases["errors_detail"][0]["timestamp"], cycles["errors_detail"][0]["timestamp"]) == (ZONED_END, ZONED_END)

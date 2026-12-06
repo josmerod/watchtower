@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 import yt_dlp
 
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
@@ -153,7 +154,7 @@ def get_video_metadata(channel_url: str, limit: int) -> list[dict[str, Any]] | N
                     "views": entry.get("view_count", 0),
                     "length": entry.get("duration", 0),
                     "channel": result.get("uploader", get_channel_name(channel_url)),
-                    "fetched_at": datetime.now().isoformat(),
+                    "fetched_at": utc_stamp(utc_now()),
                 }
 
                 videos.append(video_data)

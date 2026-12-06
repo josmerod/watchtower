@@ -20,7 +20,7 @@ Output:
     data/github/output/run_summary_{timestamp}.json + run_summary_latest.json
 
 The run summary the Metrics tab reads is the one under ``output/``: the fields
-``BaseETL`` writes, with the naive UTC times every summary there carries. A run
+``BaseETL`` writes, with the times every summary there carries, each naming its zone (T-409). A run
 that fails leaves only that one, saying that it failed; a partial run writes
 nothing, as before.
 """
@@ -39,7 +39,7 @@ import requests
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.run_summary import build_run_summary, note_failed_run, the_error_itself, write_run_summaries
 from src.exceptions.base import error_text
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -183,7 +183,7 @@ def _note_error(stats: dict[str, Any] | None, repo_cfg: dict[str, Any], exc: Exc
     """
     if stats is not None:
         repo = f"{repo_cfg['owner']}/{repo_cfg['repo']}"
-        stats["errors_detail"].append({"timestamp": utc_now().isoformat(), "message": f"Could not fetch the releases feed of {repo}: {error_text(exc)}", "type": type(exc).__name__, "context": {"repo": repo}})
+        stats["errors_detail"].append({"timestamp": utc_stamp(utc_now()), "message": f"Could not fetch the releases feed of {repo}: {error_text(exc)}", "type": type(exc).__name__, "context": {"repo": repo}})
 
 
 def fetch_repo_releases(repo_cfg: dict[str, Any], *, stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -239,9 +239,9 @@ def _run_summary(status: str, started: datetime, records: int, errors: list[dict
     """The run summary in the shape ``BaseETL.run()`` writes, plus the figures of this ETL (``counts``).
 
     ``status`` is ``ok`` (the releases were saved) or ``failed``: this ETL never ends a saved run empty, it fails
-    instead. The times are naive UTC, as in every summary under ``output/``: the orchestrator compares them with
-    its own clock. A saved run is a success even with errors in it, as the summary beside the data files says;
-    only a run that read nothing fails.
+    instead. The times are instants in UTC: ``start_time`` and ``end_time`` as ``build_run_summary`` writes them,
+    and ``last_records_at`` with its zone. A saved run is a success even with errors in it, as the summary beside
+    the data files says; only a run that reads nothing fails.
     """
     ended = utc_now()
     return {
@@ -253,7 +253,7 @@ def _run_summary(status: str, started: datetime, records: int, errors: list[dict
             records=records,
             records_failed=0,
             errors=errors,
-            last_records_at=ended.isoformat() if records else None,
+            last_records_at=utc_stamp(ended) if records else None,
         ),
         **counts,
         "output_dir": output_dir,

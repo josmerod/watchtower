@@ -22,6 +22,7 @@ from src.etl.news.news_get_newsapi import (
     save_data,  # We will mock this
     transform_articles_to_model,
 )
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 # Sample NewsAPI JSON response
 SAMPLE_NEWSAPI_RESPONSE = {
@@ -315,6 +316,25 @@ def test_the_lines_of_a_save_that_fails_name_the_type_of_the_error_and_never_its
 
     assert _lines(caplog, logging.ERROR) == [("IOError saving data: OSError", False), ("Unexpected error saving data: RuntimeError", False)]
     assert MARK not in caplog.text
+
+
+STAMPED = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("clock", [madrid_clock(STAMPED), utc_clock(STAMPED)], ids=["a machine in Madrid", "a machine in UTC"])
+def test_the_stamps_of_a_processed_article_name_utc_with_its_zone_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, clock) -> None:
+    """``fetched_at`` and the ``scraped_at`` of the model say the same instant in UTC with its zone, whatever clock the machine
+    has (T-409). The date of publication stays as the source gave it."""
+    monkeypatch.setattr(etl, "datetime", clock)
+    monkeypatch.setattr(etl, "utc_now", lambda: STAMPED.replace(tzinfo=None))
+    raw_articles = SAMPLE_NEWSAPI_RESPONSE["articles"]
+
+    processed = process_articles(transform_articles_to_model(raw_articles, query_source="a query", language_code="en"))
+
+    assert len(processed) == len(raw_articles)
+    assert {article["fetched_at"] for article in processed} == {"2026-12-06T12:00:00+00:00"}
+    assert {article["scraped_at"] for article in processed} == {"2026-12-06T12:00:00+00:00"}
+    assert [article["published_at"] for article in processed] == [article["publishedAt"] for article in raw_articles]
 
 
 if __name__ == "__main__":
