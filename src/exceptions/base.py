@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import traceback
 from datetime import datetime
 from functools import cache
@@ -304,10 +305,16 @@ _ADDRESS_MARKERS = (
 )
 
 # The classes whose message is built with an address, by NAME: the trackers under ``src/etl/games`` and ``src/etl/price_watch``
-# build theirs as ``f"{url}: no answer (…)"``. By name, because they live under the ETLs and importing them here would bring a
-# circular import. ``ETLError`` is not among them: a stage raises it by hand with the explanation written for the operator, and
-# the base class of the ETLs builds its own from what :func:`error_text` says.
+# build theirs as ``f"{url}: no answer (…)"``, and so does every subclass of theirs (``SourceUnreadable``). By the names in the
+# line of classes of the error, because they live under the ETLs and importing them here would bring a circular import.
+# ``ETLError`` is not among them: a stage raises it by hand with the explanation written for the operator, and the base class
+# of the ETLs builds its own from what :func:`error_text` says.
 _BUILT_WITH_AN_ADDRESS = frozenset({"SourceError", "SourceRefused"})
+
+# An address with its scheme, up to the first space; and a name written with a dot, as a host is (its last part starts with a
+# letter, so a number does not count), or an address written as numbers.
+_ADDRESS_WITH_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+_HOST_NAME = re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]+\b|\b(?:\d{1,3}\.){3}\d{1,3}\b", re.IGNORECASE)
 
 # The two separators of the interpreter between the errors of a chain.
 _DIRECT_CAUSE = "The above exception was the direct cause of the following exception:"
@@ -392,6 +399,28 @@ def _clean_message(error: BaseException) -> str | None:
     return text
 
 
+def _from_the_trackers(error: BaseException) -> bool:
+    """Whether ``error`` is of the family of the trackers' errors: a subclass named otherwise is one of them too."""
+    return any(klass.__name__ in _BUILT_WITH_AN_ADDRESS for klass in type(error).__mro__)
+
+
+def _what_happened(error: BaseException) -> str | None:
+    """The message of an error of the trackers without the addresses it was built with; None when nothing safe is left.
+
+    The trackers write ``f"{url}: HTTP 403"`` and ``f"{url}: no answer (ConnectionError)"``. What comes after the address is
+    what the operator needs to tell a refusal from a page that changed, so every address with its scheme is cut and the rest
+    is kept. The rest is read by the net of markers, and refused when it names a host written without its scheme, an address
+    written as numbers, or nothing at all.
+    """
+    text = _text_of(error)
+    if not text or _from_http_library(error):
+        return None
+    text = _ADDRESS_WITH_SCHEME.sub(" ", text).strip(" :")
+    if not text or _HOST_NAME.search(text) or any(marker in text.lower() for marker in _ADDRESS_MARKERS):
+        return None
+    return text
+
+
 def error_text(error: BaseException) -> str:
     """What a log line, a run summary or a metrics file may say of ``error``.
 
@@ -400,8 +429,8 @@ def error_text(error: BaseException) -> str:
 
     * came out of no HTTP library (``requests``, ``urllib`` or ``httpx``), and has no such error beneath it through
       ``__cause__``;
-    * is of no class whose message is built with an address (``SourceError``, ``SourceRefused``), which gives the head
-      alone always, whatever its message;
+    * is of no class whose message is built with an address (``SourceError``, ``SourceRefused`` and their subclasses): such an
+      error keeps what its message says after the addresses are cut, and gives the head alone when nothing safe is left;
     * holds no marker of an address in its text: a scheme, ``url:``, ``host=``, ``key=``, ``token=``, ``bearer``, ...
 
     Any other error gives the head alone. The message of a failed request repeats the address that was asked for, with its
@@ -423,7 +452,7 @@ def error_text(error: BaseException) -> str:
     status = _status_of(error)
     if status is not None:
         head = f"{head} {status}"
-    message = None if type(error).__name__ in _BUILT_WITH_AN_ADDRESS else _clean_message(error)
+    message = _what_happened(error) if _from_the_trackers(error) else _clean_message(error)
     return f"{head}: {message}" if message else head
 
 

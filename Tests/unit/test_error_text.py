@@ -32,11 +32,11 @@ MARKERS = ("://", "url:", "host=", "key=", "apikey=", "api_key=", "token=", "sig
 
 
 class SourceError(Exception):
-    """Stands for the error of the tracker under ``src/etl/games/``: the rule reads the name of the class."""
+    """Stands for the error of the tracker under ``src/etl/games/``: the rule reads the family of the class, by the names in it."""
 
 
 class SourceRefused(Exception):
-    """Stands for the error of the tracker under ``src/etl/price_watch/``: the rule reads the name of the class."""
+    """Stands for the error of the tracker under ``src/etl/price_watch/``: the rule reads the family of the class, by the names in it."""
 
 
 def _answer(status: int) -> requests.Response:
@@ -153,14 +153,19 @@ def test_a_watchtower_error_raised_over_a_local_error_keeps_its_own_message() ->
     assert error_text(wrapped) == "WatchtowerError: could not parse the feed"
 
 
-def test_the_rule_about_the_classes_reads_the_name_of_the_class_not_its_family() -> None:
-    """``SourceError`` gives its head alone; a subclass of it, named otherwise, is a local error like any other."""
+def test_the_rule_about_the_trackers_reads_the_family_of_the_class_by_name() -> None:
+    """A subclass of ``SourceError``, named otherwise, is an error of the trackers too: ``SourceUnreadable`` under ``src/etl/price_watch`` is raised with the address asked for, and a rule that read the name of the class alone let its message through."""
 
-    class RefusedTwice(SourceError):
+    class SourceUnreadable(SourceError):
         pass
 
-    assert error_text(SourceError("nothing new")) == "SourceError"
-    assert error_text(RefusedTwice("nothing new")) == "RefusedTwice: nothing new"
+    class Deeper(SourceUnreadable):
+        pass
+
+    said = error_text(SourceUnreadable(f"{ADDRESS}: HTTP 200, but not the page the parser needs"))
+    assert said == "SourceUnreadable: HTTP 200, but not the page the parser needs"
+    _names_none(said)
+    assert error_text(Deeper(f"{ADDRESS}: no answer (TimeoutError)")) == "Deeper: no answer (TimeoutError)"
 
 
 # --- error_text: the head alone ---
@@ -199,10 +204,35 @@ def test_an_error_that_came_out_of_httpx_gives_its_head_alone() -> None:
     assert error_text(answered) == "HTTPStatusError 503"
 
 
-@pytest.mark.parametrize("error", [SourceError(f"{ADDRESS}: HTTP 403"), SourceError("nothing new"), SourceRefused("asked too often")], ids=["with-address", "SourceError", "SourceRefused"])
-def test_an_error_of_a_class_whose_message_is_built_with_an_address_gives_its_head_alone(error: Exception) -> None:
-    """Always, whatever its message: the trackers build these with the address asked for, and the rule reads the name of the class."""
+# What the trackers say after the address: they build their errors as ``f"{url}: what happened"`` (``src/etl/games`` and ``src/etl/price_watch``).
+TRACKERS = [
+    (SourceError(f"{ADDRESS}: HTTP 403"), "SourceError: HTTP 403"),
+    (SourceError(f"{ADDRESS}: no answer (ConnectionError)"), "SourceError: no answer (ConnectionError)"),
+    (SourceError(f"{ADDRESS}: the answer is not JSON. The listing is empty"), "SourceError: the answer is not JSON. The listing is empty"),
+    (SourceRefused(f"{ADDRESS}: HTTP 429"), "SourceRefused: HTTP 429"),
+    (SourceError("Instant Gaming: the page holds no listing"), "SourceError: Instant Gaming: the page holds no listing"),
+    (SourceRefused("asked too often"), "SourceRefused: asked too often"),
+]
+TRACKERS_HEAD_ALONE = [
+    SourceError(ADDRESS),  # an address and nothing else
+    SourceError(f"{ADDRESS} {ADDRESS}"),  # two, and nothing else
+    SourceError(f"{ADDRESS}: the answer carries key={KEY} in its text"),  # a key stays after the address is cut
+    SourceError(f"{HOST}: HTTP 403"),  # a host named without its scheme
+    SourceError("192.0.2.10: connection refused"),  # an address written as numbers (the range of documentation, RFC 5737)
+]
+
+
+@pytest.mark.parametrize(("error", "said"), TRACKERS, ids=["refused", "no-answer", "not-json", "too-many", "listing", "plain"])
+def test_an_error_of_the_trackers_keeps_what_happened_and_loses_its_address(error: Exception, said: str) -> None:
+    """The operator gets to know whether the site refused, answered another page or nothing: the address alone goes."""
+    assert error_text(error) == said
+    _names_none(error_text(error))
+
+
+@pytest.mark.parametrize("error", TRACKERS_HEAD_ALONE, ids=["address-alone", "two-addresses", "a-key-stays", "host-without-scheme", "numbers"])
+def test_an_error_of_the_trackers_gives_its_head_alone_when_nothing_safe_is_left(error: Exception) -> None:
     assert error_text(error) == type(error).__name__
+    _names_none(error_text(error))
 
 
 def test_a_local_error_raised_by_hand_whose_message_holds_an_address_gives_its_head_alone() -> None:
