@@ -999,6 +999,15 @@ def test_the_two_opt_in_keys_of_the_game_trackers_are_forwarded():
     assert game_keys <= _env_example_names()  # and .env.example tells the user which names to fill in
 
 
+def test_the_ggdeals_key_is_forwarded():
+    """T-405: the bundles of GG.deals are read only with a key the user opts into; without it the ETL skips forever."""
+    read = _env_names_read_by_the_cycle()
+
+    assert "GGDEALS_API_KEY" in read  # the cycle really reads the name
+    assert "GGDEALS_API_KEY" in deploy.CONTAINER_ENV_KEYS  # so it travels to the container
+    assert "GGDEALS_API_KEY" in _env_example_names()  # and .env.example tells the user which name to fill in
+
+
 def test_the_abtorrents_feed_address_is_forwarded():
     """T-135: the ABTorrents ETL reads the address of a feed that carries the account's passkey; without it the ETL skips forever."""
     read = _env_names_read_by_the_cycle()
