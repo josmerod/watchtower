@@ -28,11 +28,20 @@ MOMENT = datetime(2026, 11, 28, 12, 20)  # the wall clock of UTC, naive: what ut
 WAY_SUFFIX = {"with +00:00": "+00:00", "without a zone": "", "with Z": "Z"}
 WAY_IDS = list(WAY_SUFFIX)
 CLOCKS = {"Madrid's clock": madrid_clock, "UTC's clock": utc_clock}
+ANOTHER_ZONE = "with +02:00"  # the same instant in a zone two hours ahead of UTC
+ALL_WAYS = [*WAY_IDS, ANOTHER_ZONE]
 
 
 def said(moment: datetime, way: str) -> str:
     """The instant ``moment`` as a file says it, in one of the three ways: its wall clock in UTC, with the way's suffix."""
     return moment.replace(tzinfo=None).isoformat(timespec="seconds") + WAY_SUFFIX[way]
+
+
+def stamped(moment: datetime, way: str) -> str:
+    """The instant ``moment`` as a file says it: one of the three ways, or ``ANOTHER_ZONE``, whose wall clock is two hours ahead."""
+    if way == ANOTHER_ZONE:
+        return (moment + timedelta(hours=2)).isoformat(timespec="seconds") + "+02:00"
+    return said(moment, way)
 
 
 def _texts(component: Any) -> list[str]:
@@ -110,14 +119,16 @@ def test_the_aids_tab_reads_the_day_of_a_record_the_same(way: str) -> None:
     assert spanish_public_aid_tab._parse_date("2026-11-28") == date(2026, 11, 28)
 
 
-@pytest.mark.parametrize("way", WAY_IDS)
-@pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
-def test_the_benchmarks_tab_says_when_it_was_read_the_same_whatever_the_clock(tmp_path, monkeypatch: pytest.MonkeyPatch, way: str, clock: str) -> None:
-    """``benchmarks_tab.py:192``: ``fetched_at`` of the file of a category, printed on the clock it was written with (UTC)."""
+@pytest.mark.parametrize("way", ALL_WAYS)
+def test_the_benchmarks_tab_says_when_it_was_read_in_utc_whatever_the_way(tmp_path, monkeypatch: pytest.MonkeyPatch, way: str) -> None:
+    """``benchmarks_tab.py``: ``fetched_at`` of the file of a category, printed in UTC, the clock the ETL writes it with.
+
+    A stamp with another offset names the same instant, and the tab used to print the wall clock of the stamp (``14:20``) where
+    it prints the hour of UTC. The tab keeps no clock of its own: it reads through ``read_stamp()`` (T-428).
+    """
     path = tmp_path / "bridgebench_security.json"
-    path.write_text(json.dumps({"fetched_at": said(MOMENT, way), "models": [{"rank": 1, "model": "Un modelo", "score": 90.0}]}), encoding="utf-8")
+    path.write_text(json.dumps({"fetched_at": stamped(MOMENT, way), "models": [{"rank": 1, "model": "Un modelo", "score": 90.0}]}), encoding="utf-8")
     monkeypatch.setattr(benchmarks_tab, "_benchmark_file", lambda name: str(tmp_path / name))
-    monkeypatch.setattr(benchmarks_tab, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
 
     assert "Actualizado: 2026-11-28 12:20 · Modelos: 1" in _texts(benchmarks_tab._build_category_tab("security"))
 

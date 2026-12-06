@@ -169,6 +169,7 @@ SAID = [MOMENT + "+00:00", MOMENT, MOMENT + "Z"]
 SAID_IDS = ["with +00:00", "without a zone", "with Z"]
 SAID_CASES = list(zip(SAID, SAID_IDS))
 A_MOMENT_AFTER = datetime(2026, 11, 28, 13, 20, tzinfo=UTC)
+ANOTHER_ZONE = "2026-11-28T14:20:00+02:00"  # the same instant in a zone two hours ahead of UTC: its wall clock says 14:20
 
 
 def _texts(component: Any) -> list[str]:
@@ -189,10 +190,23 @@ def test_the_digest_prints_the_week_in_the_hour_of_valencia_whichever_way_its_st
     assert digest_tab._fmt_dt(text) == "28 Nov 2026 13:20"
 
 
+def test_the_digest_prints_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``2026-11-28T14:20:00+02:00`` is 12:20 in UTC and 13:20 in Madrid: the instant is printed, not the wall clock of the stamp.
+
+    ``_fmt_dt`` reads through ``read_stamp()`` (T-428); the module keeps the clock of Madrid it printed in.
+    """
+    assert digest_tab._fmt_dt(ANOTHER_ZONE) == "28 Nov 2026 13:20"
+
+
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)
 def test_the_cinema_tab_says_when_it_was_updated_in_the_hour_of_the_cinemas_whichever_way_the_stamp_says_it(text: str, way: str) -> None:
     """``cinema_tab._updated_line`` reads ``generated_at`` of the status file."""
     assert cinema_tab._updated_line({"generated_at": text}) == "Actualizado: 28 nov 2026 · 13:20"
+
+
+def test_the_cinema_tab_prints_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``_updated_line`` reads through ``read_stamp()`` and keeps the clock of Madrid (T-428): ``+02:00`` is 13:20 there."""
+    assert cinema_tab._updated_line({"generated_at": ANOTHER_ZONE}) == "Actualizado: 28 nov 2026 · 13:20"
 
 
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)

@@ -16,13 +16,13 @@ import json
 import math
 import os
 import re
-from datetime import datetime
 from typing import Any, TypedDict
 
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import read_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
@@ -189,8 +189,9 @@ def _build_category_tab(category: str) -> html.Div:
         fetched = meta.get("fetched_at", "")
         if fetched:
             try:
-                dt = datetime.fromisoformat(fetched.replace("Z", "+00:00"))
-                meta_items.append(f"Actualizado: {dt.strftime('%Y-%m-%d %H:%M')}")
+                # The tab prints the hour of UTC, the clock the ETL writes ``fetched_at`` with: read_stamp() answers the instant there
+                # whichever way the file says it (T-409).
+                meta_items.append(f"Actualizado: {read_stamp(fetched).strftime('%Y-%m-%d %H:%M')}")
             except Exception:
                 pass
         meta_items.append(f"Modelos: {len(models)}")
