@@ -50,6 +50,8 @@ LOGGER = "ETL.spanish_public_aid.fake"  # the name the base class gives the logg
 THE_LONGEST_WAIT = 60  # the longest wait this reader makes on a 429 (T-416), by number: the knob of the module is read against it
 REFUSED = "HTTP 429, the site refuses automated reads"  # what the refusal of a 429 says, as before
 WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: waiting %s s as the portal asks, then asking once more"  # the one line of a wait: the status and the seconds
+THE_WAIT_BUDGET = 300  # the seconds of waits a run makes at most (T-416), by number: the knob of the module is read against it
+NO_WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: not waiting the %s s the portal asks, %s s left of the %s s of waits a run makes"  # the one line of a wait the budget of the run cannot pay: the status and the seconds
 
 
 @pytest.fixture(autouse=True)
@@ -315,10 +317,13 @@ class TestPoliteGet:
 
 
 class AskingPortal(FakePortal):
-    """A portal that asks for its records, as the eight do: one request in ``extract``, answered by the session the test sets."""
+    """A portal that asks for its records, as the eight do: ``requests`` requests in ``extract``, answered by the session the test sets."""
+
+    requests = 1
 
     def extract(self) -> list[dict]:
-        self.get(ADDRESS)
+        for _ in range(self.requests):
+            self.get(ADDRESS)
         return self.extracted
 
 
@@ -349,6 +354,89 @@ class TestARateLimitedRun:
         assert etl.latest_file.read_text(encoding="utf-8") == before
         assert etl.session.get.call_count == 2
         assert _no_wait == [7]
+
+
+class TestTheWaitBudget:
+    """T-416. The waits of a run add up to at most ``PORTAL_WAIT_BUDGET_SECONDS``, one budget counted across every request of the run: a portal that
+    answers 429 to each holds the run that long and then fails as a refusal, and never runs into the limit the orchestrator gives a script."""
+
+    @pytest.fixture
+    def small_budget(self, monkeypatch) -> int:
+        """A budget of a hundred seconds for a test: one request waits sixty at most, so two of them cannot spend the three hundred of a run."""
+        budget = 100
+        monkeypatch.setattr(_portal_base, "PORTAL_WAIT_BUDGET_SECONDS", budget)
+        return budget
+
+    def test_the_budget_of_a_run_is_five_minutes(self):
+        assert _portal_base.PORTAL_WAIT_BUDGET_SECONDS == THE_WAIT_BUDGET
+
+    def test_five_waits_of_the_longest_fit_in_the_budget_and_the_sixth_is_the_refusal(self, _no_wait):
+        """The budget by its number, on the real one: five requests wait the longest wait there is, and the sixth is refused with nothing waited."""
+        etl = AskingPortal()
+        etl.requests = 6
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after=str(THE_LONGEST_WAIT)), _response(200)] * 6
+
+        assert run_portal(etl) == 1
+
+        assert etl.session.get.call_count == 11  # five requests asked twice, the sixth once
+        assert _no_wait == [THE_LONGEST_WAIT] * 5
+
+    def test_the_budget_is_counted_across_the_requests_of_one_run(self, small_budget, _no_wait):
+        """What the first request waited, the second has left: its 429 names sixty seconds and forty are left, so nothing is waited and the portal is not asked again."""
+        etl = AskingPortal()
+        etl.requests = 2
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200), _response(429, retry_after="60"), _response(200)]
+
+        assert run_portal(etl) == 1
+
+        assert etl.session.get.call_count == 3
+        assert _no_wait == [60]
+
+    def test_a_wait_as_long_as_what_is_left_is_made_and_leaves_nothing(self, small_budget, _no_wait):
+        """To the last second: sixty and then forty spend the hundred, and the one second the third request asks for is refused."""
+        etl = AskingPortal()
+        etl.requests = 3
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200), _response(429, retry_after="40"), _response(200), _response(429, retry_after="1")]
+
+        assert run_portal(etl) == 1
+
+        assert etl.session.get.call_count == 5
+        assert _no_wait == [60, 40]
+
+    def test_a_wait_that_does_not_fit_is_not_waited_and_raises_the_refusal(self, small_budget, caplog, _no_wait):
+        """The refusal is the one of before, and one line before it says why no wait came: the status, the seconds the portal asked and the seconds left, and never the address."""
+        etl = FakePortal()
+        etl.session = Mock()
+        ok = _response(200)
+        etl.session.get.side_effect = [_response(429, retry_after="60"), ok, _response(429, retry_after="60"), _response(200)]
+
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            assert etl.get(ADDRESS) is ok  # sixty of the hundred seconds waited
+            with pytest.raises(PortalRefusedError) as refused:
+                etl.get(ADDRESS)
+
+        assert str(refused.value) == REFUSED
+        assert etl.session.get.call_count == 3
+        assert _no_wait == [60]
+        assert _said_loudly(caplog) == [("WARNING", LOGGER, WAIT_LINE % 60), ("WARNING", LOGGER, NO_WAIT_LINE % (60, 40, 100))]
+
+    def test_the_budget_is_whole_again_on_the_next_run(self, small_budget, _no_wait):
+        """One budget a run: what a run waited, the next one does not owe. The same instance is run twice, as no script does (each run is a process of its own)."""
+        etl = AskingPortal()
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200), _response(429, retry_after="60"), _response(200)]
+
+        assert run_portal(etl) == 0  # a run that waited sixty of the hundred seconds
+        assert run_portal(etl) == 0  # the next run waits its sixty too: the budget was whole at its start
+
+        assert etl.session.get.call_count == 4
+        assert _no_wait == [60, 60]
 
 
 class TestRetryAfterSeconds:

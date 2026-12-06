@@ -10,7 +10,9 @@ The rules every portal keeps live here, once:
 * one identifying User-Agent, about a second between requests, few requests per run;
 * a 4xx answer is a refusal: raised once, never retried, so the run exits 1 and the previous
   file stays as it was. A 429 is the one refusal a portal takes back: when its ``Retry-After``
-  names a wait of at most a minute, the request waits that once and asks again (T-416);
+  names a wait of at most a minute, the request waits that once and asks again (T-416). The
+  waits of a run add up to at most ``PORTAL_WAIT_BUDGET_SECONDS``: a 429 whose wait does not
+  fit in what is left is the refusal it was;
 * a network failure or a 5xx gets one more attempt, then the run fails the same way;
 * an empty result writes nothing (exit 0): the freshness watcher is what flags the stale file;
 * one exit code for the eight portals (T-308): 0 when the portal was read, with records or without —
@@ -76,6 +78,7 @@ PORTAL_REQUEST_DELAY_SECONDS = 1.0
 PORTAL_REQUEST_TIMEOUT_SECONDS = 30
 PORTAL_ATTEMPTS = 2  # network failure or 5xx: one retry after the delay. A 4xx is never retried; a 429 that says how long to wait gets that wait and one request more.
 PORTAL_RETRY_AFTER_MAX_SECONDS = 60  # the longest wait made on a 429 (T-416): one that asks for more is a refusal at once, neither waited nor cut to this
+PORTAL_WAIT_BUDGET_SECONDS = 300  # the seconds of waits a run adds up to at most, across its requests (T-416): five of the longest, so a portal that keeps answering 429 holds a run five minutes
 
 # --- BDNS (SNPSAP) public API, keyless; spec: /bdnstrans/estaticos/doc/snpsap-api.json ---
 BDNS_API_BASE = "https://www.pap.hacienda.gob.es/bdnstrans/api"
@@ -258,6 +261,7 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
         self.circuit_breaker = CircuitBreaker(etl_name=f"{AID_ETL_NAME}:{self.portal}", base_path=shared_dir / "circuit_breakers" / self.portal)
         self.request_delay_seconds = PORTAL_REQUEST_DELAY_SECONDS
         self._last_request_at = 0.0
+        self.wait_seconds_left = PORTAL_WAIT_BUDGET_SECONDS  # the waits the run may still make (T-416): made whole where each run starts, in run_portal
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": PORTAL_USER_AGENT, "Accept-Language": "es-ES,es;q=0.9,en;q=0.6"})
 
@@ -283,19 +287,33 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
             time.sleep(wait)
         self._last_request_at = time.monotonic()
 
-    def _retry_after(self, response: requests.Response) -> int | None:
-        """The seconds a 429 asks to wait, when it asks for one this reader makes (T-416); None for any other answer, and for a longer wait."""
+    def _retry_after(self, response: requests.Response, attempt: int) -> int | None:
+        """The seconds a 429 asks to wait, when this attempt makes that wait (T-416): taken off what the run has left here.
+
+        None when the 429 is the refusal it was before: it names no wait, it asks for a longer one than this reader makes, or for one the run
+        has no seconds left for. The last is said once: the refusal says the status, and would not say why no wait came.
+        """
         if response.status_code != 429:
             return None
         wait = retry_after_seconds(response.headers.get("Retry-After"), datetime.now(UTC))
-        return wait if wait is not None and wait <= PORTAL_RETRY_AFTER_MAX_SECONDS else None
+        if wait is None or wait > PORTAL_RETRY_AFTER_MAX_SECONDS:
+            return None
+        if wait > self.wait_seconds_left:
+            # The status and the seconds, and never the address: the portal is named by the logger and the attempt by its number (T-410)
+            self.logger.warning(
+                "Attempt %s/%s got HTTP 429: not waiting the %s s the portal asks, %s s left of the %s s of waits a run makes", attempt, PORTAL_ATTEMPTS, wait, self.wait_seconds_left, PORTAL_WAIT_BUDGET_SECONDS
+            )
+            return None
+        self.wait_seconds_left -= wait
+        return wait
 
     def get(self, url: str, *, params: dict[str, Any] | None = None, accept: str | None = None) -> requests.Response:
         """GET one page: one attempt more on network/5xx trouble, none on a 4xx refusal.
 
         A 429 is the one refusal the portal takes back (T-416): when its ``Retry-After`` names a wait of at most
-        ``PORTAL_RETRY_AFTER_MAX_SECONDS``, the request waits what it says once and asks again. Whatever comes then is an answer:
-        a second 429, like a 429 without the header or with a longer wait, is the refusal it was before.
+        ``PORTAL_RETRY_AFTER_MAX_SECONDS``, and the run has that long left of ``PORTAL_WAIT_BUDGET_SECONDS``, the request waits what
+        it says once and asks again. Whatever comes then is an answer: a second 429, like a 429 without the header, with a longer
+        wait or with one the run has no seconds left for, is the refusal it was before.
 
         The errors raised say the status, or the class of the error of the request, and never the address. A log line and the
         record of the run say of them what ``error_text`` gives, which refuses a message that names an address: built with
@@ -308,7 +326,7 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
             self._wait_politely()
             try:
                 response = self.session.get(url, params=params, headers=headers, timeout=PORTAL_REQUEST_TIMEOUT_SECONDS)
-                wait = None if waited else self._retry_after(response)
+                wait = None if waited else self._retry_after(response, attempt)
                 if wait is not None:
                     # The status and the seconds, and never the address: the portal is named by the logger and the attempt by its number (T-410)
                     self.logger.warning("Attempt %s/%s got HTTP 429: waiting %s s as the portal asks, then asking once more", attempt, PORTAL_ATTEMPTS, wait)
@@ -415,7 +433,12 @@ def run_portal(etl: PortalAidETL) -> int:
     0 when the portal was read, with records or without: an empty run keeps the previous file and fails by itself
     at the third in a row (the streak rule of ``BaseETL``), and an open circuit breaker skips the run. 1 when the
     portal refused, could not be read, or the run failed any other way.
+
+    The budget of the waits is made whole here, where a run starts (T-416): ``BaseETL.run()`` has no step a class
+    built on it can take at its start, and such a class defines no ``run`` of its own (T-359). A run is a process
+    of its own in production, so an instance starts whole besides.
     """
+    etl.wait_seconds_left = PORTAL_WAIT_BUDGET_SECONDS
     try:
         etl.run()
     except ETLError as exc:

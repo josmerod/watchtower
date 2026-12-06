@@ -44,6 +44,7 @@ ATTEMPTS = portal.PORTAL_ATTEMPTS  # a network failure or a 5xx gets one attempt
 GVA_PORTAL = "gva-oberta"
 GVA_LOGGER = f"ETL.{portal.AID_ETL_NAME}.{GVA_PORTAL}"
 THE_WAIT = f"Attempt 1/{ATTEMPTS} got HTTP 429: waiting 60 s as the portal asks, then asking once more"  # the one line of the wait a 429 asks for (T-416): the status and the seconds
+THE_WAIT_NOT_MADE = f"Attempt 1/{ATTEMPTS} got HTTP 429: not waiting the 60 s the portal asks, 0 s left of the 60 s of waits a run makes"  # the one line of a wait the budget of the run cannot pay (T-416): the status and the seconds
 
 _Mistake = TypeVar("_Mistake", bound=BaseException)
 _Answer = BaseException | requests.Response
@@ -150,6 +151,15 @@ class _ToyPortal(portal.PortalAidETL):
         self.session = _Session(*answers)  # the portal is asked nowhere: every GET is answered here
 
     def extract(self) -> list[dict[str, object]]:
+        self.get(ADDRESS)
+        return []
+
+
+class _PagingToyPortal(_ToyPortal):
+    """The toy portal asking twice, as the portals that page do."""
+
+    def extract(self) -> list[dict[str, object]]:
+        self.get(ADDRESS)
         self.get(ADDRESS)
         return []
 
@@ -275,6 +285,35 @@ def test_a_run_the_portal_fails_says_in_its_line_and_its_record_the_class_and_th
     assert json.loads(written[f"data/metrics/{NAME}/latest_metrics.json"])["errors_detail"] == summary["errors_detail"]
     assert json.loads(written["data/metrics/etl_runs_latest.json"])["runs"][NAME]["errors_detail"] == summary["errors_detail"]
     says_nothing_of_it(*written.values(), caplog.text, *as_logged(caplog))  # no file the run wrote, nor anything captured, holds the address or the key
+
+
+def test_a_wait_the_budget_of_the_run_cannot_pay_is_a_refusal_and_its_line_says_the_seconds(monkeypatch: pytest.MonkeyPatch, _no_wait: list[int], caplog: pytest.LogCaptureFixture) -> None:
+    """T-416. The waits of a run are bounded: a 429 whose wait does not fit in what is left of the budget is the refusal it was, waited not and asked not
+    again. The refusal says the status and no more, so it would not say why no wait came: one line says it, with the seconds the portal asked and the
+    seconds left. The address is in the answer, this one as every one, and in nothing that comes out of the run."""
+    monkeypatch.setattr(portal, "PORTAL_WAIT_BUDGET_SECONDS", 60)  # one wait of sixty spends the budget: the next 429 cannot be waited
+    etl = _PagingToyPortal(a_rate_limit(), answer(200), a_rate_limit())
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert portal.run_portal(etl) == 1
+
+    said = "PortalRefusedError: HTTP 429, the site refuses automated reads"
+    assert len(etl.session.asked) == 3  # the first request waited and was answered; the second was refused, and nothing was asked after it
+    assert _no_wait == [60]
+    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", THE_WAIT, False), s.Said("WARNING", THE_WAIT_NOT_MADE, False)] + [  # the wait, the one the run could not make, and the three lines of the failure
+        s.Said("ERROR", f"extract failed after 1 attempt: {said}", False),
+        s.Said("ERROR", f"Exception occurred in {NAME}: {said}", False),
+        s.Said("ERROR", f"{PORTAL} failed: ETLError: ETL process '{NAME}' failed: {said}", False),
+    ]
+
+    summary = json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
+    detail, *others = summary["errors_detail"]
+    assert not others and (detail["message"], detail["type"]) == (said, "PortalRefusedError")  # the record names the class and says the status
+    assert functions_in(detail["stack_trace"])[-2:] == ["extract", "get"]  # raised where every refusal is, in get
+
+    root = Path(get_settings().project_root)
+    written = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8", errors="replace") for path in sorted(root.rglob("*")) if path.is_file()}
+    says_nothing_of_it(*written.values(), caplog.text, *as_logged(caplog))
 
 
 def test_an_export_that_is_unavailable_is_logged_with_its_status_and_the_results_page_is_read(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
