@@ -1,7 +1,10 @@
 # src/models/ecommerce.py
 from datetime import datetime
 
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl
+
+from src.models.base import Stamp
+from src.utils.datetime_utils import utc_now
 
 
 class ShoppyProduct(BaseModel):
@@ -15,8 +18,8 @@ class ShoppyProduct(BaseModel):
     url: HttpUrl
 
     # Timestamps for tracking when data was fetched and parsed
-    fetched_at: datetime
-    parsed_at: datetime
+    fetched_at: Stamp
+    parsed_at: Stamp
 
     # Optional fields that might be useful
     category: str | None = None
@@ -33,7 +36,7 @@ class ShoppyRawData(BaseModel):
 
     product_id: str
     raw_content: str  # Could be HTML, JSON string, etc.
-    fetched_at: datetime
+    fetched_at: Stamp
 
 
 class GumroadProduct(BaseModel):
@@ -47,8 +50,8 @@ class GumroadProduct(BaseModel):
     url: HttpUrl
 
     # Timestamps for tracking when data was fetched and parsed
-    fetched_at: datetime
-    parsed_at: datetime
+    fetched_at: Stamp
+    parsed_at: Stamp
 
     # Gumroad-specific fields
     category: str | None = None
@@ -71,7 +74,7 @@ class GumroadRawData(BaseModel):
 
     product_id: str
     raw_content: str  # HTML content from the product page
-    fetched_at: datetime
+    fetched_at: Stamp
     page_number: int  # Which page this product was found on
     position: int  # Position on the page (for tracking)
 
@@ -90,8 +93,8 @@ class TravelDeal(BaseModel):
 
     # Timestamps
     published_at: datetime
-    fetched_at: datetime
-    parsed_at: datetime
+    fetched_at: Stamp
+    parsed_at: Stamp
 
     # Scraping metadata
     page_number: int
@@ -119,7 +122,7 @@ class TravelDealRawData(BaseModel):
     link: str
     page_number: int
     position: int
-    fetched_at: datetime
+    fetched_at: Stamp
 
 
 class LifetimeDeal(BaseModel):
@@ -134,7 +137,7 @@ class LifetimeDeal(BaseModel):
     discount_pct: str | None = None
     categories: list[str] = []
     published_at: datetime | None = None
-    last_checked_at: datetime = datetime.now()
+    last_checked_at: Stamp = Field(default_factory=utc_now, description="When Watchtower last read the deal")
     source: str = "lifetimo"
 
 

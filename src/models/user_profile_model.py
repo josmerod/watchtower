@@ -8,7 +8,7 @@ from enum import StrEnum
 from pydantic import ConfigDict, Field
 
 from src.models.ai_research_model import ResearchDomain
-from src.models.base import TimestampedModel
+from src.models.base import Stamp, TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
@@ -87,11 +87,11 @@ class UserProfile(TimestampedModel):
     bookmarked_papers: list[str] = Field(default=[], description="IDs of papers saved for later")
 
     # Interaction history
-    viewed_papers: dict[str, datetime] = Field(default={}, description="Paper IDs mapped to last viewed timestamp")
+    viewed_papers: dict[str, Stamp] = Field(default={}, description="Paper IDs mapped to last viewed timestamp")
 
     # Metadata
-    profile_created_at: datetime = Field(default_factory=utc_now, description="When profile was created")
-    last_active_at: datetime = Field(default_factory=utc_now, description="Last time user was active")
+    profile_created_at: Stamp = Field(default_factory=utc_now, description="When profile was created")
+    last_active_at: Stamp = Field(default_factory=utc_now, description="Last time user was active")
 
     # Architecture Intelligence
     tech_stack: list[str] = Field(

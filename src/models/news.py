@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from pydantic import ConfigDict, Field, HttpUrl, ValidationInfo, field_validator
 
-from src.models.base import TimestampedModel
+from src.models.base import Stamp, TimestampedModel
 from src.utils.datetime_utils import utc_now
 
 
@@ -70,7 +70,7 @@ class NewsArticleModel(TimestampedModel):
     # Technical metadata
     original_id: str | None = Field(default=None, description="Original ID from source")
     checksum: str | None = Field(default=None, description="Content checksum for deduplication")
-    scraped_at: datetime = Field(default_factory=utc_now, description="When article was scraped")
+    scraped_at: Stamp = Field(default_factory=utc_now, description="When article was scraped")
 
     # Processing metadata
     processed: bool = Field(default=False, description="Whether article has been processed")
