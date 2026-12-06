@@ -59,6 +59,14 @@ ALWAYS run Python through **uv** so the locked environment is used.
 - Docstrings are Google-style by convention; the `D` rules are not enabled yet.
 - Type hints for **Python 3.11+**, modern syntax (`list[...]`, `X | None`).
 - **Logging:** a module takes its own logger one way: `logger = get_logger(__name__)` from `src/utils/logging`, at module level. That holds for an imported module only: the orchestrator runs each script of the cycle by its own path, where `__name__` is `__main__`, so such a script names its logger explicitly (`get_logger("src.etl.<package>.<module>")`) and sends no record through the root logger (`Tests/unit/test_etl_logger_names.py` fails both; T-388). The first `get_logger` call in a process configures the root logger (level, stdout, rotating `logs/watchtower.log`), and a plain `logging.getLogger(...)` never does: without a `get_logger` call earlier in the process the records go to stderr alone and never to the file. `logging.getLogger(...)` is for loggers a module does not own and only tunes, such as the root logger or a library's (`urllib3`).
+- **Stamps:** every stamp written into `data/` is UTC and names its zone
+  (`utc_stamp()` writes, `read_stamp()` reads, in `src/utils/datetime_utils.py`),
+  and every reader accepts one with a zone and one without. The fields of the
+  models are typed `Stamp`. `Tests/unit/test_stamp_writers.py` reads every module
+  of `src` outside `etl/news` and fails on a stamp that names no zone; a line that
+  stays goes into `ALLOWED` of `Tests/unit/stamp_writers_allowed_etl.py` or
+  `stamp_writers_allowed_platform.py`, with its reason. One module at a time:
+  `-k "<a word of its path>"`.
 - Resolve paths with `src.utils.file_system.get_project_root()` — never hardcode
   absolute paths.
 - Dependencies: runtime in `[project.dependencies]`, dev tools in
@@ -245,6 +253,12 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   (`unit/`, `etl/`, `api/`, `dashboard/`, `e2e/`, ...). `--strict-markers` is
   on and only `e2e` and `slow` are registered.
 - Unit tests never hit real external services: fixtures and stubs only.
+- A test that runs a coroutine calls `run_coroutine()` from `Tests/conftest`,
+  never `asyncio.run()`: the browser specs keep Playwright's sync client alive
+  for the session and leave asyncio's "running loop" marker set, so a plain
+  `asyncio.run()` passes alone and fails in the whole suite (T-321). When the
+  code under test calls `asyncio.run()` itself, redirect it with
+  `monkeypatch.setattr(asyncio, "run", run_coroutine)`.
 - Two guards fail when a shared list gets out of date:
   `Tests/unit/test_tab_render.py` (tab renderers) and
   `Tests/unit/test_deploy.py` (what the container ships).
