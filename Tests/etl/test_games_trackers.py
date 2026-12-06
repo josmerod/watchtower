@@ -19,7 +19,6 @@ import json
 import logging
 import os
 import sys
-import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -414,7 +413,7 @@ def test_a_price_api_answer_without_its_list_fails_the_run_and_keeps_the_last_fi
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: no list of prices in the answer" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: no list of prices in the answer" in caplog.text  # the class of the error is named, and the address of the request is cut from what it says (T-410)
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{eshop.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv, no rate kept
@@ -433,7 +432,7 @@ def test_a_price_api_answer_that_is_not_json_fails_the_run_with_one_line(monkeyp
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: the answer is not JSON (JSONDecodeError)" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: the answer is not JSON (JSONDecodeError)" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)  # one clean line: nothing is printed as a traceback
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
@@ -478,7 +477,7 @@ def test_a_price_list_whose_entries_state_no_sale_fails_the_run_and_keeps_the_la
         eshop.main()
 
     assert excinfo.value.code == 1  # the scheduler counts an answer that states no sale as failed
-    assert "eShop JP sales ETL failed: price API: the list holds 2 entries and none states a sale price" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: the list holds 2 entries and none states a sale price" in caplog.text
     assert "to record" not in caplog.text  # the line that said nothing about which way it failed
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
@@ -502,7 +501,7 @@ def test_sale_prices_that_none_could_be_read_fail_the_run_and_keeps_the_last_fil
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: 3 titles state a sale price and none could be read as a deal" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: 3 titles state a sale price and none could be read as a deal" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1), price_call(IDS)]
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
@@ -536,7 +535,7 @@ def test_a_product_list_whose_items_state_no_id_fails_the_run_and_keeps_the_last
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: sale listing: the product list holds 2 items and none states its id" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: sale listing: the product list holds 2 items and none states its id" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1)]  # the run stops there: no price call, no rate either
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
@@ -556,7 +555,7 @@ def test_a_price_list_whose_entries_state_no_title_fails_the_run_and_keeps_the_l
         eshop.main()
 
     assert excinfo.value.code == 1
-    assert "eShop JP sales ETL failed: price API: the list holds 2 entries and none states a title id" in caplog.text
+    assert "eShop JP sales ETL failed: SourceError: price API: the list holds 2 entries and none states a title id" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [listing(1), price_call(IDS)]  # the run stops there: the rate API is not asked
     assert previous.read_bytes() == b'[{"nsuid": "70010000038868", "title": "the previous file"}]'  # byte-identical
@@ -824,7 +823,7 @@ def test_an_eneba_shelf_whose_products_the_state_does_not_hold_fails_the_run_and
         cards.main()
 
     assert excinfo.value.code == 1
-    assert "Gift card deals ETL failed: Eneba: the listing holds 5 products and the state holds none" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Eneba: the listing holds 5 products and the state holds none" in caplog.text  # the class of the error is named (T-410)
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [eneba("psn-gift-cards")]  # no next page: the shelf was not read
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
@@ -1021,7 +1020,7 @@ def test_a_shelf_answered_with_another_page_fails_the_run_and_keeps_the_last_fil
         cards.main()
 
     assert excinfo.value.code == 1  # the scheduler counts an unreadable shop as failed
-    assert "Gift card deals ETL failed: Instant Gaming: the page holds no listing" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Instant Gaming: the page holds no listing" in caplog.text
     assert site.calls == [IG_NINTENDO_SHELF]  # nothing else is asked for
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1051,7 +1050,7 @@ def test_a_shelf_whose_tiles_are_no_card_with_a_price_fails_the_run_and_keeps_th
         cards.main()
 
     assert excinfo.value.code == 1
-    assert "Gift card deals ETL failed: Instant Gaming: the nintendo shelf holds 2 tiles and none is a card with a price" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Instant Gaming: the nintendo shelf holds 2 tiles and none is a card with a price" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [IG_NINTENDO_SHELF]  # no product page is asked for
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
@@ -1087,7 +1086,7 @@ def test_an_eneba_shelf_answered_with_another_page_fails_the_run_and_keeps_the_l
         cards.main()
 
     assert excinfo.value.code == 1
-    assert "Gift card deals ETL failed: Eneba: the embedded state holds no search with a list of products" in caplog.text
+    assert "Gift card deals ETL failed: SourceError: Eneba: the embedded state holds no search with a list of products" in caplog.text
     assert site.calls == [eneba("psn-gift-cards")]  # no next page, no Instant Gaming shelf: the run stops there
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{cards.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1109,7 +1108,7 @@ def test_a_refused_shelf_costs_only_that_shelf_and_the_others_are_saved(monkeypa
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0: two shelves of three were read
 
-    assert _error_lines(caplog) == [f"Could not read the Eneba shelf psn-gift-cards: {eneba('psn-gift-cards')}: HTTP 403"]
+    assert _error_lines(caplog) == ["Could not read the Eneba shelf psn-gift-cards: SourceRefused: HTTP 403"]  # the shelf by its name and the type of the error: never the address of the shelf (T-410)
     assert "1 of 3 shelves could not be read; the cards of the others are saved" in caplog.text
     assert site.calls == [eneba("psn-gift-cards"), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF, CARD_15, CARD_50]  # every shelf is asked for; the refused one's next page is not
     assert sorted(r["shop"] for r in _records(root, cards.OUTPUT_NAME)) == ["Eneba"] * 3 + ["Instant Gaming"] * 2  # what the shelves that answered state
@@ -1125,7 +1124,7 @@ def test_a_shelf_answered_with_another_page_costs_only_that_shelf(monkeypatch: p
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0
 
-    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing"]
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: SourceError: Instant Gaming: the page holds no listing"]
     assert site.calls == [eneba("psn-gift-cards"), eneba("psn-gift-cards", 2), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF]
     assert {r["shop"] for r in _records(root, cards.OUTPUT_NAME)} == {"Eneba"}
 
@@ -1140,7 +1139,7 @@ def test_a_refused_card_page_costs_only_its_shelf(monkeypatch: pytest.MonkeyPatc
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0
 
-    assert _error_lines(caplog) == [f"Could not read the Instant Gaming shelf nintendo: {CARD_15}: HTTP 403"]
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: SourceRefused: HTTP 403"]  # the shelf by its name: never the address of the page that was refused (T-410)
     assert site.calls == [eneba("psn-gift-cards"), eneba("psn-gift-cards", 2), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF, CARD_15]
     assert {r["shop"] for r in _records(root, cards.OUTPUT_NAME)} == {"Eneba"}
 
@@ -1159,7 +1158,7 @@ def test_an_empty_shelf_next_to_an_unreadable_one_is_an_answer_and_the_run_ends_
     with caplog.at_level(logging.WARNING):
         cards.main()  # exit 0
 
-    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing"]
+    assert _error_lines(caplog) == ["Could not read the Instant Gaming shelf nintendo: SourceError: Instant Gaming: the page holds no listing"]
     assert "No gift cards under their face value to record" in caplog.text  # the two shelves that answered hold no card: the previous file is kept
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
 
@@ -1180,10 +1179,10 @@ def test_when_no_shelf_could_be_read_the_run_fails_and_keeps_the_last_file(monke
 
     assert excinfo.value.code == 1
     assert _error_lines(caplog) == [
-        "Could not read the Eneba shelf psn-gift-cards: Eneba: no embedded state in the page",
-        "Could not read the Eneba shelf nintendo-gift-cards: Eneba: no embedded state in the page",
-        "Could not read the Instant Gaming shelf nintendo: Instant Gaming: the page holds no listing",
-        "Gift card deals ETL failed: Eneba: no embedded state in the page",  # nothing was read: the first failure ends the run
+        "Could not read the Eneba shelf psn-gift-cards: SourceError: Eneba: no embedded state in the page",
+        "Could not read the Eneba shelf nintendo-gift-cards: SourceError: Eneba: no embedded state in the page",
+        "Could not read the Instant Gaming shelf nintendo: SourceError: Instant Gaming: the page holds no listing",
+        "Gift card deals ETL failed: SourceError: Eneba: no embedded state in the page",  # nothing was read: the first failure ends the run
     ]
     assert site.calls == [eneba("psn-gift-cards"), eneba("nintendo-gift-cards"), IG_NINTENDO_SHELF]  # every shelf was asked for
     assert previous.read_bytes() == b'[{"card_id": "eneba:p3ws7fshzoe63qckwmscah15hy", "title": "the previous file"}]'  # byte-identical
@@ -1321,7 +1320,7 @@ def test_a_selection_whose_tiles_state_no_deal_fails_the_run_and_keeps_the_last_
         keys.main()
 
     assert excinfo.value.code == 1  # the scheduler counts a selection without a readable deal as failed
-    assert "Key shop deals ETL failed: Instant Gaming: the selection holds 1 tiles and none states a discount and a price" in caplog.text  # the count as the family writes it (see parse_ig_tiles)
+    assert "Key shop deals ETL failed: SourceError: Instant Gaming: the selection holds 1 tiles and none states a discount and a price" in caplog.text  # the count as the family writes it (see parse_ig_tiles); the class of the error is named (T-410)
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [keys.DAILY_DEALS_URL]  # no product page is asked for
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
@@ -1357,7 +1356,7 @@ def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last
         keys.main()
 
     assert excinfo.value.code == 1  # the scheduler counts an unreadable shop as failed
-    assert "Key shop deals ETL failed: Instant Gaming: the page holds no listing" in caplog.text
+    assert "Key shop deals ETL failed: SourceError: Instant Gaming: the page holds no listing" in caplog.text
     assert site.calls == [keys.DAILY_DEALS_URL]  # no product page is asked for
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1370,9 +1369,9 @@ def test_a_selection_answered_with_another_page_fails_the_run_and_keeps_the_last
 # and state no deal. The last one used to end with "No key shop deals to record" and the exit code 0.
 
 
-@pytest.mark.parametrize(("refusal", "line"), [("refused", f"{LITTLE_NIGHTMARES}: HTTP 403"), ("down", f"{LITTLE_NIGHTMARES}: no answer (ConnectionError)")], ids=["the page answers 403", "the page does not answer"])
+@pytest.mark.parametrize(("refusal", "line"), [("refused", "SourceRefused: HTTP 403"), ("down", "SourceError: no answer (ConnectionError)")], ids=["the page answers 403", "the page does not answer"])
 def test_a_failed_request_for_a_game_page_fails_the_run_and_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, refusal: str, line: str) -> None:
-    """A request that failed is a failed run: the exit code is 1, one line names the page and the status, the previous file is kept."""
+    """A request that failed is a failed run: the exit code is 1, one line names the type of the error and the status, the previous file is kept."""
     site = keys_site()
     setattr(site, refusal, LITTLE_NIGHTMARES)
     previous = root / "data" / "games" / f"{keys.OUTPUT_NAME}.json"
@@ -1401,7 +1400,8 @@ def test_a_game_page_without_its_product_model_fails_the_run_and_keeps_the_last_
         keys.main()
 
     assert excinfo.value.code == 1
-    assert _error_lines(caplog) == [f"Key shop deals ETL failed: Instant Gaming: {LITTLE_NIGHTMARES} has no product model"]
+    title = next(tile["title"] for tile in selection() if tile["url"] == LITTLE_NIGHTMARES)
+    assert _error_lines(caplog) == [f"Key shop deals ETL failed: SourceError: Instant Gaming: {title} has no product model"]  # the game by its title: never the address of its page (T-410)
     assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES]
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv
@@ -1424,7 +1424,7 @@ def test_discounted_tiles_whose_pages_state_no_deal_fail_the_run_and_keep_the_la
         keys.main()
 
     assert excinfo.value.code == 1  # the scheduler counts a selection whose pages state no deal as failed
-    assert _error_lines(caplog) == ["Key shop deals ETL failed: Instant Gaming: the selection holds 3 discounted tiles and not one of their pages states a deal"]
+    assert _error_lines(caplog) == ["Key shop deals ETL failed: SourceError: Instant Gaming: the selection holds 3 discounted tiles and not one of their pages states a deal"]
     assert all(record.exc_info is None for record in caplog.records)
     assert site.calls == [keys.DAILY_DEALS_URL, SYBERIA, LITTLE_NIGHTMARES, FC_POINTS]  # every page was read: the run gives up on what it read, not on a request
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
@@ -1449,7 +1449,7 @@ def test_a_page_that_states_what_the_shape_refuses_fails_the_run_with_the_field_
 
     The page states a currency the shape does not take. The run used to fail the same way, printing pydantic's
     message twice (in the line and in its traceback): several lines, the refused value repeated, and the address
-    of its documentation.
+    of its documentation. The frames of the error still follow its line (T-410), with the line alone in front.
     """
     site = keys_site()
     site.pages[SYBERIA] = site.pages[SYBERIA].replace('itemprop="priceCurrency" content="EUR"', 'itemprop="priceCurrency" content="Euros"')
@@ -1461,9 +1461,11 @@ def test_a_page_that_states_what_the_shape_refuses_fails_the_run_with_the_field_
         keys.main()
 
     assert excinfo.value.code == 1
-    assert _error_lines(caplog) == ["Key shop deals ETL failed: ValueError: currency: not an ISO 4217 currency code: Euros"]
-    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]
-    printed = failed.getMessage() + "".join(traceback.format_exception(*failed.exc_info))  # the line and what its traceback prints
+    line = "Key shop deals ETL failed: ValueError: currency: not an ISO 4217 currency code: Euros"
+    (failed,) = [record for record in caplog.records if record.levelno == logging.ERROR]  # one record: the line, then the frames
+    # The frames follow the line in the text of the record (T-410): the record carries no traceback object, which quotes every message of the chain
+    printed = failed.getMessage()
+    assert failed.exc_info is None and printed.startswith(line + "\nTraceback (most recent call last):\n")
     assert "validation error" not in printed and "http" not in printed  # nothing of pydantic's framing, in either
     assert previous.read_bytes() == b'[{"deal_id": "instant-gaming:1245", "title": "the previous file"}]'  # byte-identical
     assert sorted(path.name for path in previous.parent.iterdir()) == [f"{keys.OUTPUT_NAME}.json"]  # nothing new: no .partial, no csv

@@ -35,6 +35,7 @@ from bs4 import BeautifulSoup
 
 from src.etl.spanish_public_aid import _portal_base as portal_base
 from src.etl.spanish_public_aid._portal_base import PortalAidETL, PortalUnavailableError, new_record, parse_spanish_amount, run_portal, stable_id
+from src.exceptions.base import error_text
 from src.models.spanish_public_aid import AidKind, AidTerritory
 
 GVA_SEARCH_URL = "https://gvaoberta.gva.es/es/buscador-de-subvencions"
@@ -191,7 +192,8 @@ class GvaSubvencionesETL(PortalAidETL):
                 return records
             self.logger.warning("GVA Oberta export returned no rows for %s..%s; reading the results page", start, end)
         except PortalUnavailableError as exc:
-            self.logger.warning("GVA Oberta export unavailable (%s); reading the results page", exc)
+            # The class of the error and its status: the portal is named by the line itself (T-410)
+            self.logger.warning("GVA Oberta export unavailable (%s); reading the results page", error_text(exc))
         html = self.get(gva_search_url(fechaInicio=start.isoformat(), fechaFinal=end.isoformat()), accept="text/html").content.decode("utf-8", errors="replace")
         return parse_gva_search_html(html)
 

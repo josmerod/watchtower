@@ -33,6 +33,7 @@ from src.etl.games.games_tracker_common import (
     to_amount,
     utc_now_iso,
 )
+from src.exceptions.base import error_frames, error_text
 from src.models.price_tracker import ExchangeRate
 
 LISTING_URL = "https://store-jp.nintendo.com/list/software/"
@@ -241,10 +242,12 @@ def main() -> None:
             add_euros(records, current_rate(now_iso))  # once the store was read: one rate for the whole file
     except SourceError as e:
         # A store that refused or did not answer leaves its previous file in place: a failed run, not a quiet one
-        logger.error(f"eShop JP sales ETL failed: {e}")
+        # The class of the source error and what its message says once its address is cut (T-410)
+        logger.error(f"eShop JP sales ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"eShop JP sales ETL failed: {type(e).__name__}: {e}", exc_info=True)
+        # The run ends here without raising the error again: its frames stay, where its traceback used to be printed (T-410)
+        logger.error(f"eShop JP sales ETL failed: {error_text(e)}\n{error_frames(e)}")
         sys.exit(1)
     finish(records, OUTPUT_NAME, "games on sale")
     logger.info("eShop JP sales ETL completed")

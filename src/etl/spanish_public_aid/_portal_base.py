@@ -46,6 +46,7 @@ from pydantic import ValidationError
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.etl.circuit_breaker import CircuitBreaker
+from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel, PortalCallStatus
 from src.utils.file_system import write_json_whole
@@ -114,6 +115,19 @@ class PortalRefusedError(ETLError):
 
 class PortalUnavailableError(ETLError):
     """The portal could not be reached or answered 5xx after every attempt."""
+
+
+# The statuses a portal answers when it refuses an automated read: a challenge page (403) or a rate limit (429).
+_REFUSED_STATUSES = (403, 429)
+
+
+def _status_text(status: int) -> str:
+    """What an error of the portals says of a status: the number, and that the site refuses automated reads when it is a refusal.
+
+    The address that was asked for is left out on purpose: the message of the error reaches the log line and the record of the
+    run, and an address can carry a key (T-410).
+    """
+    return f"HTTP {status}, the site refuses automated reads" if status in _REFUSED_STATUSES else f"HTTP {status}"
 
 
 def bdns_public_url(bdns_id: str | int | None) -> str | None:
@@ -237,25 +251,31 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
         self._last_request_at = time.monotonic()
 
     def get(self, url: str, *, params: dict[str, Any] | None = None, accept: str | None = None) -> requests.Response:
-        """GET one page: one attempt more on network/5xx trouble, none on a 4xx refusal."""
+        """GET one page: one attempt more on network/5xx trouble, none on a 4xx refusal.
+
+        The errors raised say the status, or the class of the error of the request, and never the address. A log line and the
+        record of the run say of them what ``error_text`` gives, which refuses a message that names an address: built with
+        it, they could say their class alone, and the status went with the address (T-410). The portal is named by its logger.
+        """
         headers = {"Accept": accept} if accept else {}
-        failure: Exception | None = None
+        failure: str = "no answer"  # what the last attempt said
         for attempt in range(1, PORTAL_ATTEMPTS + 1):
             self._wait_politely()
             try:
                 response = self.session.get(url, params=params, headers=headers, timeout=PORTAL_REQUEST_TIMEOUT_SECONDS)
             except (requests.ConnectionError, requests.Timeout) as exc:
-                failure = exc
-                self.logger.warning("Attempt %s/%s failed for %s: %s", attempt, PORTAL_ATTEMPTS, url, exc)
+                # The portal is named by the logger and the attempt by its number: never the address nor the message, which names it too (T-410)
+                failure = error_text(exc)
+                self.logger.warning("Attempt %s/%s failed: %s", attempt, PORTAL_ATTEMPTS, failure)
                 continue
             if 400 <= response.status_code < 500:
-                raise PortalRefusedError(f"HTTP {response.status_code} from {url}")
+                raise PortalRefusedError(_status_text(response.status_code))
             if response.status_code >= 500:
-                failure = PortalUnavailableError(f"HTTP {response.status_code} from {url}")
-                self.logger.warning("Attempt %s/%s got HTTP %s from %s", attempt, PORTAL_ATTEMPTS, response.status_code, url)
+                failure = _status_text(response.status_code)
+                self.logger.warning("Attempt %s/%s got HTTP %s", attempt, PORTAL_ATTEMPTS, response.status_code)
                 continue
             return response
-        raise PortalUnavailableError(f"{url} unreachable after {PORTAL_ATTEMPTS} attempts: {failure}")
+        raise PortalUnavailableError(f"unreachable after {PORTAL_ATTEMPTS} attempts: {failure}")
 
     def get_json(self, url: str, *, params: dict[str, Any] | None = None) -> Any:
         """GET a JSON document. "No Content" (204) is None; anything else that is not JSON is unavailable."""
@@ -264,8 +284,10 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
             return None
         try:
             return response.json()
-        except ValueError as exc:
-            raise PortalUnavailableError(f"{url} did not return JSON") from exc
+        except ValueError:
+            # Raised from None: the error of the JSON reader is one of requests, and an error raised over a request error gives its class alone
+            # to error_text. The reader's message stays under no line nor frame (T-410)
+            raise PortalUnavailableError("did not return JSON") from None
 
     # --- Pipeline ---
 
@@ -344,7 +366,8 @@ def run_portal(etl: PortalAidETL) -> int:
     try:
         etl.run()
     except ETLError as exc:
-        etl.logger.error("%s failed: %s", etl.portal, exc)
+        # What error_text says of the error: the class with its HTTP status. The message of a portal error names the address that was asked for (T-410)
+        etl.logger.error("%s failed: %s", etl.portal, error_text(exc))
         return 1
     return 0
 

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
@@ -235,7 +236,8 @@ class HumbleBooksETL(BaseETL[HumbleBundlePage, HumbleBook]):
             try:
                 pages.append(HumbleBundlePage(bundle=bundle, html=self._get(bundle.url)))
             except Exception as e:  # broad by design: one bundle that fails to load must not take the others down
-                self.logger.error(f"Failed to fetch bundle {bundle.url}: {e}")
+                # The bundle by its title and the type of the error, never its message nor the address: both name the page that was asked for (T-410)
+                self.logger.error(f"Failed to fetch bundle {bundle.title}: {error_text(e)}")
             time.sleep(REQUEST_DELAY_SECONDS)
         return pages
 
@@ -246,7 +248,8 @@ class HumbleBooksETL(BaseETL[HumbleBundlePage, HumbleBook]):
             try:
                 parsed.append(parse_bundle_page(page))
             except Exception as e:  # broad by design: a page the parser does not recognise must not take the others down
-                self.logger.error(f"Failed to read bundle {page.bundle.url}: {e}")
+                # The bundle by its title: an address has no place at ERROR. The message stays: the error is a local one, of the parser (T-410)
+                self.logger.error(f"Failed to read bundle {page.bundle.title}: {e}")
 
         books = merge_books(parsed)
         self.logger.info(f"{len(books)} books across {len(parsed)} bundles.")

@@ -34,6 +34,7 @@ from src.etl.games.games_tracker_common import (
     stamp_records,
     utc_now_iso,
 )
+from src.exceptions.base import error_frames, error_text
 
 DAILY_DEALS_URL = "https://www.instant-gaming.com/es/ofertas-del-dia/"
 MAX_PRODUCTS = 40  # the selection had 35 tiles; one request each
@@ -103,7 +104,8 @@ def collect(previous: list[dict[str, Any]], now_iso: str) -> list[dict[str, Any]
     for tile in tiles:
         product = parse_ig_product(fetch_page(tile["url"]))
         if product is None:
-            raise SourceError(f"Instant Gaming: {tile['url']} has no product model")
+            # The game by its title: the line says which one, and never the address of its page (T-410)
+            raise SourceError(f"Instant Gaming: {tile.get('title') or 'an unknown game'} has no product model")
         record = build_record(tile, product)
         if record:
             records.append(record)
@@ -122,10 +124,12 @@ def main() -> None:
         records = collect(previous_records(OUTPUT_NAME), utc_now_iso())
     except SourceError as e:
         # A shop that refused or did not answer leaves its previous file in place: a failed run, not a quiet one
-        logger.error(f"Key shop deals ETL failed: {e}")
+        # The class of the source error and what its message says once its address is cut (T-410)
+        logger.error(f"Key shop deals ETL failed: {error_text(e)}")
         sys.exit(1)
     except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"Key shop deals ETL failed: {type(e).__name__}: {e}", exc_info=True)
+        # The run ends here without raising the error again: its frames stay, where its traceback used to be printed (T-410)
+        logger.error(f"Key shop deals ETL failed: {error_text(e)}\n{error_frames(e)}")
         sys.exit(1)
     finish(records, OUTPUT_NAME, "key shop deals")
     logger.info("Key shop deals ETL completed")
