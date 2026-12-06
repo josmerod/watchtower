@@ -1,6 +1,5 @@
 """ETL pipeline for fetching Udemy courses from a Google Spreadsheet."""
 
-import json
 from datetime import datetime
 from typing import Any, cast
 
@@ -10,6 +9,7 @@ from pydantic import ValidationError
 from src.etl.base import BaseETL
 from src.models.course import CourseModel
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 
 
 class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
@@ -106,8 +106,7 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
         custom_path = self.data_dir / "udemy_courses.json"
 
         try:
-            with open(custom_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+            write_json_whole(custom_path, data, default=str)
             self.logger.info(f"Saved specific dashboard file: {custom_path}")
         except Exception as e:
             self.logger.error(f"Failed to save dashboard file {custom_path}: {e}")
@@ -116,8 +115,7 @@ class UdemySpreadsheetETL(BaseETL[dict[str, Any], dict[str, Any]]):
         # Also save a timestamped / latest in output_dir for archiving/tracking
         latest_file = self.output_dir / "latest.json"
         try:
-            with open(latest_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+            write_json_whole(latest_file, data, default=str)
         except Exception:
             pass
 

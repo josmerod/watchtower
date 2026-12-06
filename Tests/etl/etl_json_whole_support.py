@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import src.utils.file_system as file_system
+from src.etl.base import ETLMetrics
 
 PREVIOUS = b'{"previous": true}'
 TITLE = "Ñandú · 木"  # not ASCII on purpose: it tells a dump that keeps it from one that escapes it
@@ -118,15 +119,18 @@ def writes_fail_on(monkeypatch, call: int | None) -> list[str]:
 
 
 def etl_without_a_run(module_path: str, class_name: str, output_dir: Path) -> Any:
-    """An ETL built with ``__new__``, with what ``load`` reads to write: its output folder and a logger.
+    """An ETL built with ``__new__``, with what ``load`` reads to write: its two folders, a logger and the metrics of a run.
 
     Nothing else is set: ``__init__`` makes folders, reads the settings and may build a session, and ``load`` makes no request.
+    ``output_dir`` is under ``data_dir``, as the base class places them.
     """
     module = importlib.import_module(module_path)
     cls = getattr(module, class_name)
     etl = cls.__new__(cls)
+    etl.data_dir = output_dir.parent
     etl.output_dir = output_dir
     etl.logger = logging.getLogger(f"test.json_whole.{class_name}")
+    etl.metrics = ETLMetrics(start_time=datetime(2026, 12, 6, 6, 0, 0))
     return etl
 
 
@@ -157,7 +161,8 @@ class Saver(NamedTuple):
     good: The records of a run that can be saved; extra fields go into each record.
     refused: The records of a run ``json`` cannot encode, or None when the module writes such a value through ``str``.
     default: ``"str"`` when the module hands ``str`` to ``json.dump`` for a value it does not know; None when it refuses one.
-    raises_on_write: False when the step keeps the error of a write to a log line and goes on; the files then say what happened.
+    raises_on_write: True when the run must stop at the write that fails; False when the step keeps its error to a log line
+        and goes on; None when it does one for some of its writes and the other for the rest. The files always say what happened.
     raises_on_refused: False when the step keeps the error of the encoder to a log line and goes on.
     """
 
@@ -166,11 +171,11 @@ class Saver(NamedTuple):
     good: Callable[..., list[Any]]
     refused: Callable[..., list[Any]] | None
     default: str | None
-    raises_on_write: bool = True
+    raises_on_write: bool | None = True
     raises_on_refused: bool = True
 
 
-def saver(run: Callable[[list[Any]], Any], folder: Path, *, good: Callable[..., list[Any]] | None = None, refused: Callable[..., list[Any]] | None = None, default: str | None = None, raises_on_write: bool = True, raises_on_refused: bool = True) -> Saver:
+def saver(run: Callable[[list[Any]], Any], folder: Path, *, good: Callable[..., list[Any]] | None = None, refused: Callable[..., list[Any]] | None = None, default: str | None = None, raises_on_write: bool | None = True, raises_on_refused: bool = True) -> Saver:
     """A ``Saver`` of dictionary records, unless its records are given."""
     make = good or (lambda **extra: [dict_record(**extra)])
     turn_away = refused or (None if default else (lambda **extra: [*make(**extra), refused_dict_record()]))

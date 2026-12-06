@@ -19,6 +19,7 @@ import requests
 
 from src.etl.base import BaseETL
 from src.models.course import MsAppliedSkillModel
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
@@ -224,8 +225,7 @@ class MsAppliedSkillsETL(BaseETL):
                 record = item.model_dump(mode="json")
                 record["retired"], record["retirement_date"] = retirement_notice(item.description)
                 records.append(record)
-            with open(self.output_file, "w", encoding="utf-8") as f:
-                json.dump(records, f, indent=2)
+            write_json_whole(self.output_file, records)
             self.metrics.records_loaded = len(data)
         except Exception as e:
             self.logger.error(f"Failed to save Microsoft Applied Skills: {e}")

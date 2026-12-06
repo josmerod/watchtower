@@ -123,6 +123,61 @@ def _arxiv(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(etl.load, root / "data", good=good, refused=refused, raises_on_write=False, raises_on_refused=False)
 
 
+# --- courses ---
+
+
+def _aws_skill_builder(root: Path, monkeypatch) -> whole.Saver:
+    """``AwsSkillBuilderETL.load``: the courses file alone, under ``data/courses/``."""
+    etl = whole.etl_without_a_run("src.etl.courses.aws_skill_builder_etl", "AwsSkillBuilderETL", root / "data" / "aws_skill_builder_etl" / "output")
+    etl.courses_file = root / "data" / "courses" / "aws_skill_builder.json"
+    return whole.saver(etl.load, root / "data" / "courses", default="str")
+
+
+def _gcp_skills_boost(root: Path, monkeypatch) -> whole.Saver:
+    """``GcpSkillsBoostETL.load``: the courses file alone, under ``data/courses/``."""
+    etl = whole.etl_without_a_run("src.etl.courses.gcp_skills_boost_etl", "GcpSkillsBoostETL", root / "data" / "gcp_skills_boost_etl" / "output")
+    etl.courses_file = root / "data" / "courses" / "gcp_skills_boost.json"
+    return whole.saver(etl.load, root / "data" / "courses", default="str")
+
+
+def _ms_applied(root: Path, monkeypatch) -> whole.Saver:
+    """``MsAppliedSkillsETL.load``: the file of the Applied Skills under ``data/courses/``, each record with its retirement notice
+    read out of its description."""
+    etl = whole.etl_without_a_run("src.etl.courses.ms_applied_skills_etl", "MsAppliedSkillsETL", root / "data" / "ms_applied_skills_etl" / "output")
+    etl.output_file = root / "data" / "courses" / "ms_applied_skills.json"
+    return whole.saver(
+        etl.load,
+        root / "data" / "courses",
+        good=lambda **extra: [whole.record(description="A credential that is current.", **extra)],
+        refused=lambda **extra: [whole.record(description="A credential that is current.", **extra), whole.refused(description="Another one.")],
+    )
+
+
+def _udemy(root: Path, monkeypatch) -> whole.Saver:
+    """``UdemySpreadsheetETL.load``: the file the dashboard reads under ``data/udemy/``, and ``latest.json`` under ``output/``.
+    A write that fails raises for the first and is kept silent for the second. The folder is the base class that makes it, when
+    the ETL is built."""
+    etl = whole.etl_without_a_run("src.etl.courses.udemy_spreadsheet_etl", "UdemySpreadsheetETL", root / "data" / "udemy" / "output")
+    etl.data_dir.mkdir(parents=True)
+    return whole.saver(etl.load, root / "data" / "udemy", default="str", raises_on_write=None)
+
+
+def _linkedin(root: Path, monkeypatch) -> whole.Saver:
+    """``LinkedInLearningETL.load``: the courses file and the file about the last run under ``data/linkedin_learning/``. The
+    courses of the file are merged with the new ones by URL: the same records give the same file from one run to the other. The
+    clock is frozen: the file about the last run carries the time of the run. The folder is the base class that makes it."""
+    module = _module("src.etl.courses.linkedin_learning_etl")
+    etl = whole.etl_without_a_run("src.etl.courses.linkedin_learning_etl", "LinkedInLearningETL", root / "data" / "linkedin_learning" / "output")
+    etl.data_dir.mkdir(parents=True)
+    whole.freeze_clock(module, monkeypatch, STAMP)
+    return whole.saver(
+        etl.load,
+        root / "data" / "linkedin_learning",
+        good=lambda **extra: [whole.record(url="https://example.test/1", scraped_at="2026-12-06T06:00:00+00:00", **extra)],
+        default="str",
+    )
+
+
 BUILDERS = {
     "ai_platforms/ollama_library_etl.py": _ollama_library,
     "ai_platforms/replicate_models_etl.py": _replicate_models,
@@ -133,6 +188,19 @@ BUILDERS = {
     "arxiv/arxiv_etl.py::load": _arxiv,
     "arxiv/hf_daily_papers_etl.py::save_daily_papers": _hf_daily_papers,
     "arxiv/hf_daily_papers_etl.py::save_citation_cache": _hf_citation_cache,
+    "courses/aws_skill_builder_etl.py": _aws_skill_builder,
+    "courses/gcp_skills_boost_etl.py": _gcp_skills_boost,
+    "courses/ms_applied_skills_etl.py": _ms_applied,
+    "courses/udemy_spreadsheet_etl.py": _udemy,
+    "courses/linkedin_learning_etl.py::load": _linkedin,
+}
+
+# The save steps that write a value ``json`` does not know through ``str``, as their dump in place did: they refuse nothing.
+THROUGH_STR = {
+    "courses/aws_skill_builder_etl.py",
+    "courses/gcp_skills_boost_etl.py",
+    "courses/udemy_spreadsheet_etl.py",
+    "courses/linkedin_learning_etl.py::load",
 }
 
 
@@ -177,8 +245,13 @@ def test_every_write_that_cannot_be_finished_leaves_the_previous_files_as_they_w
             with pytest.raises(OSError, match="disk full"):
                 saver.run(good)
             assert len(names) == call, names  # the run stopped at the write that failed
+        elif saver.raises_on_write is False:
+            saver.run(good)  # the step keeps the error to a log line and goes on
         else:
-            saver.run(good)  # the step keeps the error to a log line and goes on: its files say what happened
+            try:
+                saver.run(good)
+            except OSError:
+                pass  # the step raises for some of its writes and keeps the others: its files say what happened
 
         after = whole.json_files(saver.folder)
         for name, content in before.items():
@@ -188,12 +261,12 @@ def test_every_write_that_cannot_be_finished_leaves_the_previous_files_as_they_w
         assert whole.temporary_files(tmp_path) == [], f"write {call} left a temporary file behind"
 
 
-@pytest.mark.parametrize("key", sorted(BUILDERS))
+@pytest.mark.parametrize("key", sorted(set(BUILDERS) - THROUGH_STR))
 def test_data_that_cannot_be_encoded_leaves_the_previous_files_as_they_were(tmp_path, monkeypatch, key):
     """The error is raised (or logged, where the step only logs it), every file of the run before is still there as it was, and
     no temporary file is left behind."""
     saver = _saver(key, tmp_path, monkeypatch)
-    assert saver.refused is not None, "the module writes a value json does not know through str: it has its own test"
+    assert saver.refused is not None, "the module writes a value json does not know through str: it is in THROUGH_STR"
     saver.run(saver.good())
     before = whole.json_files(saver.folder)
 
@@ -207,3 +280,17 @@ def test_data_that_cannot_be_encoded_leaves_the_previous_files_as_they_were(tmp_
     for name, content in before.items():
         assert after.get(name) == content, f"{name} was written up to the value json refused"
     assert whole.temporary_files(tmp_path) == []
+
+
+@pytest.mark.parametrize("key", sorted(THROUGH_STR))
+def test_what_json_does_not_know_is_written_as_its_text_as_before(tmp_path, monkeypatch, key):
+    """The dump in place of these modules handed ``str`` to ``json.dump`` for a value it does not know: a datetime and a Path
+    are their text in the file, and the helper is given ``str`` too (without it the run would fail there)."""
+    saver = _saver(key, tmp_path, monkeypatch)
+    assert saver.default == "str"
+
+    saver.run(saver.good(when=STAMP, where=Path("nowhere")))
+
+    joined = b"\n".join(whole.json_files(saver.folder).values())
+    assert b'"when": "2026-12-06 06:00:00"' in joined, "a datetime is no longer written as its text"
+    assert b'"where": "nowhere"' in joined, "a Path is no longer written as its text"
