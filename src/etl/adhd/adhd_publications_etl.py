@@ -7,6 +7,7 @@ import pandas as pd
 import requests
 
 from src.etl.base import BaseETL  # BaseETL should handle logger and output_dir
+from src.exceptions.base import error_text
 from src.models.adhd import ADHDPublication
 from src.utils.file_system import write_json_whole
 
@@ -44,7 +45,7 @@ class ADHDPublicationETL(BaseETL):
         except requests.exceptions.RequestException as e:
             # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
             # a failed request counted as an empty run (T-214) and only the third cycle in a row failed
-            self.logger.error(f"Error during eSearch request: {e}")
+            self.logger.error(f"Error during eSearch request: {error_text(e)}")  # the class and the status: the message of a failed request repeats the address (T-410)
             raise
 
         try:
@@ -75,7 +76,7 @@ class ADHDPublicationETL(BaseETL):
         try:
             efetch_response = self.fetch_url(EFETCH_URL, params=efetch_params)
         except requests.exceptions.RequestException as e:
-            self.logger.error(f"Error during eFetch request: {e}")
+            self.logger.error(f"Error during eFetch request: {error_text(e)}")  # as above: never the address (T-410)
             raise
 
         try:

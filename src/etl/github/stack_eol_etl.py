@@ -58,6 +58,7 @@ import requests
 from src.alerts import rules_store
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.run_summary import build_run_summary, note_failed_run, the_error_itself, write_run_summaries
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -250,8 +251,11 @@ def eol_badge(product: dict[str, Any]) -> tuple[str, str]:
 
 
 def _note_error(stats: dict[str, Any], product: str, exc: Exception, message: str) -> None:
-    """Count one failed reading: ``errors`` (product -> the error, as the summary beside the data files has always carried it) and ``errors_detail`` (one entry per reading, as ``BaseETL`` keeps them, for the summary under ``output/``)."""
-    stats["errors"][product] = str(exc)
+    """Count one failed reading: ``errors`` (product -> the error, as the summary beside the data files has always carried it) and ``errors_detail`` (one entry per reading, as ``BaseETL`` keeps them, for the summary under ``output/``).
+
+    The error is said as ``error_text`` says it, its type and status: the message of a failed request repeats the address (T-410).
+    """
+    stats["errors"][product] = error_text(exc)
     stats["errors_detail"].append({"timestamp": utc_now().isoformat(), "message": message, "type": type(exc).__name__, "context": {"product": product}})
 
 
@@ -294,13 +298,13 @@ def fetch_stack_eol(now: date | None = None) -> tuple[list[dict[str, Any]], dict
                 products.append(_untracked_product(cfg, error="not tracked by endoflife.date"))
                 _note_error(stats, cfg["product"], exc, f"{cfg['product']} is no longer tracked by endoflife.date")
             else:
-                logger.error(f"HTTP {status} fetching {cfg['product']}: {exc}")
+                logger.error(f"HTTP {status} fetching {cfg['product']}: {error_text(exc)}")
                 products.append({**_untracked_product(cfg), "tracked": True, "error": f"HTTP {status}"})
-                _note_error(stats, cfg["product"], exc, f"HTTP {status} fetching {cfg['product']}: {exc}")
+                _note_error(stats, cfg["product"], exc, f"HTTP {status} fetching {cfg['product']}: {error_text(exc)}")
         except (requests.RequestException, ValueError) as exc:
-            logger.error(f"Could not fetch {cfg['product']}: {exc}")
-            products.append({**_untracked_product(cfg), "tracked": True, "error": str(exc)})
-            _note_error(stats, cfg["product"], exc, f"Could not fetch {cfg['product']}: {exc}")
+            logger.error(f"Could not fetch {cfg['product']}: {error_text(exc)}")
+            products.append({**_untracked_product(cfg), "tracked": True, "error": error_text(exc)})
+            _note_error(stats, cfg["product"], exc, f"Could not fetch {cfg['product']}: {error_text(exc)}")
         if index < len(STACK_EOL_PRODUCTS) - 1:
             time.sleep(REQUEST_DELAY_SECONDS)
     logger.info(f"EOL radar: {stats['products_ok']}/{stats['products_tracked_expected']} tracked products answered")
@@ -447,7 +451,7 @@ def main() -> None:
         else:
             logger.warning("Mi-stack EOL ETL produced no usable data; previous outputs kept.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + alert sync + save)
-        logger.error(f"Mi-stack EOL ETL failed: {exc}")
+        logger.error(f"Mi-stack EOL ETL failed: {error_text(exc)}")
         _note_failed_run(start_time, stats, errors, exc)
         raise
 

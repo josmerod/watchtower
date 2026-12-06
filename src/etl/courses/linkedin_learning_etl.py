@@ -14,6 +14,7 @@ from typing import Any
 from bs4 import BeautifulSoup
 
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.models.course import LinkedInLearningCourseModel
 from src.utils.datetime_utils import sortable_date, utc_now
 from src.utils.file_system import write_json_whole
@@ -207,13 +208,13 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
                             break
 
                     except Exception as e:
-                        self.logger.error("Error on page %d: %s", page_num, e)
+                        self.logger.error("Error on page %d: %s", page_num, error_text(e))  # the class of the error: a browser error names the address it could not open (T-410)
                         break
 
                 await browser.close()
 
         except Exception as e:
-            self.logger.error("Error in async extraction: %s", e)
+            self.logger.error("Error in async extraction: %s", error_text(e))  # as above: the class of the error, never the address (T-410)
 
         self.logger.info("Extracted %d courses total", len(all_courses))
         return all_courses

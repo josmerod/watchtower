@@ -6,6 +6,7 @@ monkeypatched ``requests.get`` — no network in unit tests.
 """
 
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -13,6 +14,7 @@ import requests
 import tenacity
 
 from src.etl.ai_platforms import ollama_library_etl as etl
+from Tests.etl import etl_log_types_support as s
 
 _NOW = datetime(2026, 8, 28, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -200,6 +202,26 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch,
     assert len(attempts) == 4  # 1 + the 3 retries of @with_retry: real now that the error propagates
     assert previous.read_bytes() == PREVIOUS
     assert _files(tmp_path) == before  # no dated copy of a failure, no empty file
+
+
+def test_a_failed_request_is_logged_by_its_type_and_status_never_by_its_message(monkeypatch, tmp_path, caplog):
+    """The line of a failed request names the type of the error and its HTTP status, as ``error_text`` writes them: its message
+    repeats the address. The wrapper of the run says the same and prints no traceback, which the raise brings."""
+    _root_with_previous_file(monkeypatch, tmp_path)
+    address = "https://source.example.test/library"
+
+    def refusing(url, **kw):
+        raise s.http_error(address, status=503)
+
+    monkeypatch.setattr(etl.requests, "get", refusing)
+    monkeypatch.setattr(etl.fetch_ollama_library.retry, "wait", tenacity.wait_none())
+
+    with caplog.at_level(logging.WARNING), pytest.raises(requests.HTTPError):
+        etl.main()
+
+    said = s.loud(caplog, etl.logger.name)
+    assert [(line.level, line.message) for line in said] == [("ERROR", "Could not fetch the Ollama library page: HTTPError 503")] * 4 + [("ERROR", "Ollama library ETL failed: HTTPError 503")]
+    assert not any(line.traceback for line in said)
 
 
 def test_a_page_without_cards_fails_the_run_and_keeps_the_previous_file(monkeypatch, tmp_path):

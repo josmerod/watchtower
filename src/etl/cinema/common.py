@@ -20,6 +20,7 @@ import requests
 from bs4 import Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -47,7 +48,11 @@ _LEADING_VERSION = re.compile(r"^(?:VOSE|VOS|VO|DOB)\s+", re.IGNORECASE)
 
 
 class SourceUnavailable(Exception):
-    """A listing page could not be read: transport error, HTTP error, or a page that is not the listing."""
+    """A listing page could not be read: transport error, HTTP error, or a page that is not the listing.
+
+    Its message says what happened and never the address of the page: the message of a failed request repeats it, key included (T-410).
+    The page is named by the listing that was being read.
+    """
 
 
 @dataclass(frozen=True)
@@ -104,7 +109,8 @@ class PageFetcher:
 
         Raises:
             SourceUnavailable: On a transport error or any HTTP error status. A 403 or a 429 is reported as
-                such and not retried: the site said no.
+                such and not retried: the site said no. The error says what happened and never the address
+                of the page: the message of a failed request repeats it (T-410).
         """
         if self.urls_requested:
             time.sleep(self.delay_seconds)
@@ -112,13 +118,13 @@ class PageFetcher:
         try:
             response = requests.get(url, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Accept-Language": "es-ES,es;q=0.9"}, timeout=self.timeout_seconds)
         except requests.RequestException as exc:
-            raise SourceUnavailable(f"{url}: {type(exc).__name__}: {exc}") from exc
+            raise SourceUnavailable(f"no answer ({type(exc).__name__})") from None
         if response.status_code in (403, 429):
-            raise SourceUnavailable(f"{url}: HTTP {response.status_code}, the site refuses automated reads")
+            raise SourceUnavailable(f"HTTP {response.status_code}, the site refuses automated reads")
         try:
             response.raise_for_status()
-        except requests.HTTPError as exc:
-            raise SourceUnavailable(f"{url}: HTTP {response.status_code}") from exc
+        except requests.HTTPError:
+            raise SourceUnavailable(f"HTTP {response.status_code}") from None
         return response.content
 
 
@@ -133,7 +139,7 @@ def read_listings(fetcher: Any, listings: Sequence[Listing], parse: Callable[[by
 
     Returns:
         One result per listing, in order. A page that could not be read gives a result with no sessions and
-        the reason in ``error``.
+        the reason in ``error``: what ``error_text`` says of the error, its class and its reason.
     """
     results: list[ListingResult] = []
     for listing in listings:
@@ -141,9 +147,9 @@ def read_listings(fetcher: Any, listings: Sequence[Listing], parse: Callable[[by
         try:
             result.sessions = parse(fetcher.get(listing.url), listing, reference)
         except SourceUnavailable as exc:
-            result.error = str(exc).removeprefix(listing.url).strip(": ")
+            result.error = error_text(exc)
         except Exception as exc:  # broad by design: a markup change on one page is reported, not raised
-            logger.warning("cinema: %s could not be parsed: %s: %s", listing, type(exc).__name__, exc)
+            logger.warning("cinema: %s could not be parsed: %s", listing, error_text(exc))
             result.error = f"parse error ({type(exc).__name__})"
         result.cinema = result.sessions[0]["cinema"] if result.sessions else result.cinema
         result.city = result.sessions[0]["city"] if result.sessions else result.city

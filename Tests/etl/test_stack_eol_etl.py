@@ -30,6 +30,7 @@ request leaves and the project root under ``tmp_path``; nothing else is doubled.
 """
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -57,6 +58,7 @@ from src.etl.github.stack_eol_etl import (
     parse_iso_date,
     save_stack_eol,
 )
+from Tests.etl import etl_log_types_support as s
 
 NOW = date(2026, 9, 10)
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -349,7 +351,7 @@ class TestFetchStackEol:
         assert failed["tracked"] is True
         assert failed["cycles"] == []
         assert failed["days_to_eol"] is None
-        assert "boom" in failed["error"]
+        assert failed["error"] == "RequestException"  # what error_text says of a request error: its type alone (T-410)
 
     def test_untracked_records_shape(self, fetched):
         products, _stats, _calls = fetched
@@ -391,7 +393,7 @@ class TestFetchStackEol:
     @pytest.mark.parametrize(
         "status, tracked, error, level, line",
         [
-            (403, True, "HTTP 403", "ERROR", "HTTP 403 fetching {product}: 403 Client Error"),
+            (403, True, "HTTP 403", "ERROR", "HTTP 403 fetching {product}: HTTPError 403"),
             (404, False, "not tracked by endoflife.date", "WARNING", "{product} is no longer tracked by endoflife.date"),
         ],
         ids=["403-refused", "404-no-longer-tracked"],
@@ -408,9 +410,33 @@ class TestFetchStackEol:
         assert [(by_slug[product]["tracked"], by_slug[product].get("error")) for product in fetchable] == [(tracked, error)] * len(fetchable)
         assert (stats["products_ok"], stats["products_tracked_expected"]) == (0, len(fetchable)) and list(stats["errors"]) == fetchable
         assert [(detail["type"], detail.get("context")) for detail in stats["errors_detail"]] == [("HTTPError", {"product": product}) for product in fetchable]
+        assert list(stats["errors"].values()) == [f"HTTPError {status}"] * len(fetchable)  # the type and the status: never the message of the request (T-410)
+        assert [(detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [(line.format(product=product), {"product": product}) for product in fetchable]  # the record says what the log says
         assert no_waiting == [etl.REQUEST_DELAY_SECONDS] * (len(fetchable) - 1)
         logged = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelname in {"ERROR", "WARNING"}]
         assert logged == [(level, line.format(product=product)) for product in fetchable]
+
+    def test_an_error_that_repeats_an_address_and_a_key_is_kept_by_its_type_and_its_status_alone(self, monkeypatch, caplog, no_waiting):
+        """What ``requests`` builds for a failed request: a message that repeats the address that was asked for, with its key. The log, the product records and the run summary keep the type and the status alone (T-410); the run goes on to the last product."""
+        address = "https://example.invalid/api/v1/products?key=NOT-A-REAL-KEY"  # made up, and so is its key
+        fetchable = [cfg["product"] for cfg in STACK_EOL_PRODUCTS if cfg.get("fetch")]
+
+        def refusing(url, **kwargs):
+            raise s.http_error(address, status=503)
+
+        monkeypatch.setattr(requests, "get", refusing)
+
+        with caplog.at_level(logging.ERROR, logger=etl.logger.name):
+            products, stats = fetch_stack_eol(now=NOW)
+
+        by_slug = {product["product"]: product for product in products}
+        assert [(by_slug[product]["tracked"], by_slug[product]["error"]) for product in fetchable] == [(True, "HTTP 503")] * len(fetchable)
+        assert stats["errors"] == {product: "HTTPError 503" for product in fetchable}
+        assert [(detail["type"], detail["message"], detail["context"]) for detail in stats["errors_detail"]] == [("HTTPError", f"HTTP 503 fetching {product}: HTTPError 503", {"product": product}) for product in fetchable]
+        assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == [f"HTTP 503 fetching {product}: HTTPError 503" for product in fetchable]
+        assert no_waiting == [etl.REQUEST_DELAY_SECONDS] * (len(fetchable) - 1)  # the pause between two products stays
+        for text in (caplog.text, json.dumps(products), json.dumps(stats)):
+            assert "example.invalid" not in text and "NOT-A-REAL-KEY" not in text and "Server Error" not in text
 
 
 class TestSaveStackEol:
@@ -717,7 +743,8 @@ class TestTheEndOfTheRun:
             etl.main()
 
         assert str(failed.value) == self.READ_NOTHING
-        assert f"Mi-stack EOL ETL failed: {self.READ_NOTHING}" in caplog.text
+        said = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("Mi-stack EOL ETL failed")]
+        assert said == [f"Mi-stack EOL ETL failed: RuntimeError: {self.READ_NOTHING}"]  # a local error keeps its message, after its class: what error_text says (T-410)
         assert list(dict.fromkeys(asked)) == self.FETCHABLE  # every tracked product, in order; how many times is the shared retry's policy (Tests/unit/test_retry.py)
         assert pauses == self.PAUSES  # the pause between two tracked products stays
         summary = _failed_run_summary(tmp_path, before)  # no data file written; the run's own summary says how it ended
@@ -740,6 +767,27 @@ class TestTheEndOfTheRun:
         assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", len(self.FETCHABLE))
         assert [detail["type"] for detail in summary["errors_detail"]] == ["ConnectionError"] * len(self.FETCHABLE)
         assert synced == []
+
+    def test_the_wrapper_says_of_a_request_error_what_error_text_says_and_raises_as_before(self, tmp_path, last_good, monkeypatch, caplog):
+        """The wrapper of the script, over an error whose message repeats an address and its key: it says what ``error_text`` says and raises it as before; neither the address nor the key is in the log nor in the run summary (T-410)."""
+        _synced, _pauses = last_good
+        address = "https://example.invalid/api/v1/products?key=NOT-A-REAL-KEY"  # made up, and so is its key
+
+        def failing():
+            raise s.http_error(address, status=503)
+
+        monkeypatch.setattr(etl, "fetch_stack_eol", failing)
+
+        with caplog.at_level(logging.ERROR, logger=etl.logger.name), pytest.raises(requests.HTTPError) as failed:
+            etl.main()
+
+        assert failed.value.response.status_code == 503
+        assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name] == ["Mi-stack EOL ETL failed: HTTPError 503"]
+        summary = _summary(tmp_path)
+        assert (summary["success"], summary["status"]) == (False, "failed")
+        assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("HTTPError", "HTTPError 503")]
+        for text in (caplog.text, json.dumps(summary)):
+            assert "example.invalid" not in text and "NOT-A-REAL-KEY" not in text and "Server Error" not in text
 
     def test_a_product_without_a_cycle_on_every_product_fails_the_run(self, tmp_path, last_good, monkeypatch):
         synced, _pauses = last_good

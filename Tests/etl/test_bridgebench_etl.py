@@ -402,11 +402,14 @@ class TestRun:
     def test_without_the_endpoint_a_plain_answer_without_rows_fails(self, root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
         kept = _previous(root)
         _serve(monkeypatch, _FakeResponse(CHALLENGE_PAGE))
+        caplog.set_level(logging.WARNING, logger=etl.logger.name)  # the loud levels only: an address at INFO stays
 
         assert etl.run([]) == 1
 
         _assert_kept(root, kept)
         assert "BROWSERLESS_ENDPOINT" in caplog.text and "kept" in caplog.text
+        assert [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING] == [f"The plain answer of {etl.SOURCE} holds no leaderboard row"]  # the source by name, not by address
+        assert etl.LEADERBOARD_URL not in caplog.text
 
     @pytest.mark.parametrize("status", [403, 404, 429])
     def test_a_refusal_is_not_answered_with_a_render(self, root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, status: int) -> None:
@@ -433,6 +436,31 @@ class TestRun:
 
         _assert_kept(root, kept)
         assert "could not be read" in caplog.text and "kept" in caplog.text
+
+    def test_a_failed_get_is_logged_by_its_type_never_by_its_message(self, root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """The message of the request repeats the address of the page: the line keeps the type of the error, and the HTTP status when the
+        page answered."""
+        kept = _previous(root)
+        caplog.set_level(logging.WARNING, logger=etl.logger.name)
+        _serve(monkeypatch, requests.ConnectionError(f"Name or service not known for url: {etl.LEADERBOARD_URL}"))
+
+        assert etl.run([]) == 1
+
+        _assert_kept(root, kept)
+        assert [record.getMessage() for record in caplog.records] == ["BridgeBench page could not be read (ConnectionError); the last good files are kept"]
+
+    def test_a_render_that_times_out_is_logged_by_its_type_never_by_its_message(self, root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """The message of a Playwright timeout quotes the address of the remote browser."""
+        kept = _previous(root)
+        _serve(monkeypatch, _FakeResponse(CHALLENGE_PAGE))
+        _render(monkeypatch, _FakePage(_page(), error=PlaywrightTimeoutError(f"Timeout {etl.REQUEST_TIMEOUT * 1000}ms exceeded. navigating to {etl.LEADERBOARD_URL}, waiting until domcontentloaded")))
+        caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+        assert etl.run([]) == 1
+
+        _assert_kept(root, kept)
+        assert [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR] == [f"The BridgeBench render timed out after {etl.REQUEST_TIMEOUT} s (TimeoutError); the last good files are kept"]
+        assert etl.LEADERBOARD_URL not in caplog.text
 
     def test_the_render_is_used_only_when_the_plain_answer_has_no_row(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = _serve(monkeypatch, _FakeResponse(CHALLENGE_PAGE))

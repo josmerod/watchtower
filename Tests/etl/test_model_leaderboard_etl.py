@@ -937,6 +937,20 @@ class TestRun:
         assert fake.count("config=text_to_image") == 1
         assert len(_warnings(caplog)) == 1
 
+    def test_a_failed_source_is_logged_by_its_label_its_type_and_its_status_never_by_its_address(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """A WARNING names the source, the type of the error and the HTTP status when there is one: never the address, which may
+        carry a credential, and never the message of the error, which repeats it."""
+        refused = requests.ConnectionError("Name or service not known for url: https://source.example.test/first-page")
+        _install(monkeypatch, _good_answers(coding=refused, image=etl._Reply(403, {}, b"", 0.1, "")), data_dir)
+        with caplog.at_level(logging.WARNING):
+            assert etl.run() == 0
+
+        assert _warnings(caplog) == [
+            f"LMArena {etl.ARENA_IMAGE_CONFIG}/overall: HTTP 403; a 4xx is final, so it is not asked again.",
+            f"LMArena {etl.ARENA_TEXT_CONFIG}/coding: failed twice (ConnectionError); the run goes on without what it gives.",
+        ]
+        assert "source.example.test" not in caplog.text and "Name or service not known" not in caplog.text
+
     def test_a_timeout_is_asked_again(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
         fake = _install(monkeypatch, _good_answers(), data_dir)
         answer = fake.__call__
@@ -987,6 +1001,30 @@ class TestRun:
         warnings = _warnings(caplog)
         assert len(warnings) == 1 and "coding" in warnings[0] and "failed once (Timeout) and used up the 90 s a table may cost, so it is not asked again" in warnings[0]
         assert _read(data_dir / "llm_leaderboard.json")["count"] == 13  # coding is out, as when a page fails twice
+
+    def test_the_warning_of_a_table_that_hangs_names_the_table_and_never_the_address(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+        """The WARNING of a table that hangs is read whole (T-410): the table by its label and the type of the error, and neither the address that was asked for nor the message of the
+        timeout, which repeats it."""
+        address = "https://example.invalid/rows?dataset=boards&key=NOT-A-REAL-KEY"  # made up, and so is its key
+        fake = _install(monkeypatch, _good_answers(), data_dir)
+        clock = _Clock()
+        monkeypatch.setattr(etl, "LMARENA_URL", address)
+        monkeypatch.setattr(etl.time, "monotonic", clock.monotonic)
+        monkeypatch.setattr(etl.time, "sleep", clock.sleep)
+        answer = fake.__call__
+
+        def hanging(url: str, **kwargs: object) -> _FakeResponse:
+            if "coding" in str((kwargs.get("params") or {}).get("where", "")):
+                clock.now += float(kwargs["timeout"])  # type: ignore[arg-type]
+                raise requests.Timeout(f"read timed out for url: {url}")
+            return answer(url, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(etl.requests, "get", hanging)
+        with caplog.at_level(logging.WARNING):
+            assert etl.run() == 0
+
+        assert _warnings(caplog) == [f"LMArena {etl.ARENA_TEXT_CONFIG}/coding: failed once (Timeout) and used up the {etl.ARENA_TABLE_BUDGET:.0f} s a table may cost, so it is not asked again; the run goes on without what it gives."]
+        assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "read timed out" not in caplog.text
 
     def test_a_board_whose_names_join_nothing_warns_once_and_is_written_all_the_same(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
         """T-328: live, the sources may write their names otherwise one day. The run says so once per board under its floor."""

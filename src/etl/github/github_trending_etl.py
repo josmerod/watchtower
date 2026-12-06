@@ -31,6 +31,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -134,7 +135,7 @@ def fetch_github_trending() -> list[dict[str, Any]]:
         response = requests.get(TRENDING_URL, headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT}, timeout=30)
         response.raise_for_status()
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch the GitHub trending page: {exc}")
+        logger.error(f"Could not fetch the GitHub trending page: {error_text(exc)}")  # the type and the status: the message of a failed request repeats the address (T-410)
         raise
     records = parse_trending_html(response.text)
     if not records:
@@ -167,7 +168,7 @@ def main() -> None:
         save_github_trending(records)
         logger.info(f"GitHub trending ETL complete: {len(records)} repos.")
     except Exception as exc:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-        logger.error(f"GitHub trending ETL failed: {exc}")
+        logger.error(f"GitHub trending ETL failed: {error_text(exc)}")
         raise
 
 
