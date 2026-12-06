@@ -10,14 +10,13 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import defaultdict
-from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Any, cast
 
 from pydantic import BaseModel
 
 from src.models.base import TimestampedModel
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import naive_utc, read_stamp, utc_now
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -265,13 +264,15 @@ class DeduplicationEngine:
         created_at = getattr(item, "created_at", None) or utc_now()
         if isinstance(created_at, str):
             try:
-                created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+                # One reader for a stamp with a zone and one without, which is UTC (T-409)
+                created_at = read_stamp(created_at)
             except (TypeError, ValueError):
                 created_at = utc_now()
 
-        # Normalize timezone-aware datetimes before subtracting from utc_now().
+        # Normalize timezone-aware datetimes before subtracting from utc_now(): brought to the clock of UTC first, so
+        # that a moment given in another zone keeps its instant (its zone used to be dropped where it stood).
         if getattr(created_at, "tzinfo", None) is not None:
-            created_at = created_at.replace(tzinfo=None)
+            created_at = naive_utc(created_at)
 
         # Calculate days since creation
         days_old = (utc_now() - created_at).total_seconds() / (24 * 3600)

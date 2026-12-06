@@ -7,14 +7,17 @@ Tests cover:
 - Quality-based prioritization
 - Performance with large datasets
 - Edge cases and error handling
+- The recency of an item read from the instant its stamp names, with a zone and without (T-409)
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import uuid
 
 import pytest
 
+import src.data_quality.deduplication as deduplication_module
 from src.data_quality.deduplication import DeduplicationEngine, _item_id
 from src.models.base import TimestampedModel
 
@@ -567,6 +570,44 @@ class TestDeduplicationEngine:
         score = engine._calculate_quality_score(complete_item)
         assert 0.0 <= score <= 100.0
         assert score >= engine._get_source_score(complete_item) * 0.4  # Base source score contribution
+
+    # --- The stamp of an item: the same instant, said six ways (T-409) ------------------------------------------------
+    # From now on a file mixes the stamps a run wrote without their zone with those a later run wrote with it. The
+    # engine reads created_at as the instant it names whichever way it is said, in the clock of Madrid too: its zone
+    # used to be dropped where it stood, which kept the wall clock of a moment given in another zone.
+    NOON_UTC = [
+        "2026-12-06T12:00:00",
+        "2026-12-06T12:00:00+00:00",
+        "2026-12-06T12:00:00Z",
+        "2026-12-06T13:00:00+01:00",
+        datetime(2026, 12, 6, 12, 0),
+        datetime(2026, 12, 6, 13, 0, tzinfo=timezone(timedelta(hours=1))),
+    ]
+    NOON_IDS = ["a text without a zone", "a text with +00:00", "a text with Z", "a text in the clock of Madrid", "a naive datetime", "an aware datetime"]
+    SIX_HOURS_OLD = 1 - (6 / 24) / 30
+
+    @pytest.mark.parametrize("created_at", NOON_UTC[4:], ids=NOON_IDS[4:])
+    def test_an_item_dated_by_a_stamp_with_a_zone_deduplicates_as_one_without_it(self, monkeypatch, created_at) -> None:
+        """Through the engine as BaseETL calls it: the six ways of saying one instant, in one list, score alike."""
+        monkeypatch.setattr(deduplication_module, "utc_now", lambda: datetime(2026, 12, 6, 18, 0))
+
+        engine = DeduplicationEngine()
+        words = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]  # titles no two of which are alike: no duplicates
+        items = [SampleContentItem(title=word, url=f"https://example.invalid/{index}", created_at=stamp) for index, (word, stamp) in enumerate(zip(words, self.NOON_UTC))]
+        result = engine.find_duplicates(items)
+
+        assert result.total_items == len(self.NOON_UTC) == len(result.unique_items)
+        expected = round(engine._calculate_quality_score(SampleContentItem(title=words[0], url="https://example.invalid/0", created_at=created_at)), 10)
+        assert {round(item["quality_score"], 10) for item in result.unique_items} == {expected}
+
+    @pytest.mark.parametrize(("created_at", "name"), list(zip(NOON_UTC, NOON_IDS)))
+    def test_the_recency_of_an_item_is_the_instant_whichever_way_its_stamp_says_it(self, monkeypatch, created_at, name) -> None:
+        """Six hours old at six in the afternoon UTC: the item as an ETL hands it when it is not a model."""
+        monkeypatch.setattr(deduplication_module, "utc_now", lambda: datetime(2026, 12, 6, 18, 0))
+
+        score = DeduplicationEngine()._calculate_recency_score(SimpleNamespace(created_at=created_at))
+
+        assert score == pytest.approx(self.SIX_HOURS_OLD), name
 
 
 if __name__ == "__main__":
