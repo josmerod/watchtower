@@ -38,6 +38,7 @@ import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.run_summary import build_run_summary, note_failed_run, the_error_itself, write_run_summaries
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -191,7 +192,8 @@ def fetch_repo_releases(repo_cfg: dict[str, Any], *, stats: dict[str, Any] | Non
     try:
         content = _fetch_feed(url)
     except requests.RequestException as exc:
-        logger.error(f"Could not fetch {url}: {exc}")
+        # The repository is named, never the address of its feed: the message of a failed request repeats it (T-410)
+        logger.error(f"Could not fetch the releases feed of {repo_cfg['owner']}/{repo_cfg['repo']}: {error_text(exc)}")
         _note_error(stats, repo_cfg, url, exc)
         return []
     releases = parse_repo_releases(content, repo_cfg)

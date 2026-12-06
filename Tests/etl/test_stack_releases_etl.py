@@ -26,6 +26,7 @@ previous file when nothing was read, and exits 0 and saves when some repositorie
 """
 
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -39,6 +40,7 @@ import pytest
 import requests
 
 from src.etl.github import stack_releases_etl as etl
+from Tests.etl import etl_log_types_support as s
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPOS = [f"{cfg['owner']}/{cfg['repo']}" for cfg in etl.STACK_REPOS]
@@ -339,7 +341,30 @@ def test_a_refused_feed_is_one_failed_reading_counted_and_logged_once(monkeypatc
     assert [(detail["type"], detail.get("context")) for detail in stats["errors_detail"]] == [("HTTPError", {"repo": repo}) for repo in REPOS]
     assert no_waiting == [etl.FEED_DELAY_SECONDS] * (len(REPOS) - 1)
     logged = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
-    assert logged == [f"Could not fetch {etl._releases_atom_url(cfg['owner'], cfg['repo'])}: {status} Client Error" for cfg in etl.STACK_REPOS]
+    assert logged == [f"Could not fetch the releases feed of {repo}: HTTPError {status}" for repo in REPOS]  # the repository and what error_text says: never the address of the feed (T-410)
+
+
+def test_a_feed_whose_error_repeats_its_address_is_logged_by_its_repository_and_the_status_alone(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, no_waiting: list[float]):
+    """The line of a feed that could not be read names the repository and what ``error_text`` says of the error: neither the address that was asked for, nor the key in it, nor the message that repeats both (T-410). The reading is one failed reading, as before."""
+    cfg = etl.STACK_REPOS[0]
+    monkeypatch.setattr(etl, "_releases_atom_url", lambda owner, repo: f"https://example.invalid/{owner}/{repo}/releases.atom?key=NOT-A-REAL-KEY")  # made up, and so is its key
+    asked: list[str] = []
+
+    def refusing(url: str, **kwargs: Any) -> Mock:
+        """``requests.get`` as a 503 answer leaves it: an HTTP error whose message repeats the address."""
+        asked.append(url)
+        raise s.http_error(url, status=503)
+
+    monkeypatch.setattr(requests, "get", refusing)
+    stats: dict[str, Any] = {"errors_detail": []}
+
+    with caplog.at_level(logging.ERROR, logger=etl.logger.name):
+        assert etl.fetch_repo_releases(cfg, stats=stats) == []
+
+    assert set(asked) == {f"https://example.invalid/{cfg['owner']}/{cfg['repo']}/releases.atom?key=NOT-A-REAL-KEY"}  # asked for where the feed is; how many times is the shared retry's policy
+    assert s.loud(caplog, etl.logger.name) == [("ERROR", f"Could not fetch the releases feed of {REPOS[0]}: HTTPError 503", False)]
+    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
+    assert [(detail["type"], detail["context"]) for detail in stats["errors_detail"]] == [("HTTPError", {"repo": REPOS[0]})]
 
 
 # The ETL as a process: the real entry point, with ``requests.get`` replaced before a request leaves and every wait taken out. The arguments
