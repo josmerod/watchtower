@@ -497,6 +497,60 @@ def test_udemy_fillers_and_language_labels_are_spanish(monkeypatch, tmp_path):
     assert shown.loc["B"].tolist() == ["English", "Development", "Web Development"]  # what the ETL wrote: the source's words
 
 
+# --- A column of stamps said three ways (T-409) ---------------------------------------------------------------
+# From T-409 on a file mixes the rows a run kept from the one before, written without their zone, with those it rebuilt
+# through a model, written with it; the shapes differ too, because ``isoformat()`` writes the fraction of a second only
+# when it is not zero, and a source may say ``Z``. The Coursera and Udemy loaders read each stamp on its own
+# (``parse_date_universal``), so the three columns give the same instants. The same five, in the order of the file: the
+# 26th at 23:30 and a fraction, the 27th at 12:20, the 28th at 12:20, the 25th at nine, and a row without a stamp.
+STAMP_COLUMNS = {
+    "all with a zone": ["2026-11-26T23:30:00.123456+00:00", "2026-11-27T12:20:00+00:00", "2026-11-28T12:20:00Z", "2026-11-25T09:00:00+00:00", None],
+    "all without": ["2026-11-26T23:30:00.123456", "2026-11-27T12:20:00", "2026-11-28T12:20:00", "2026-11-25T09:00:00", None],
+    "MIXED": ["2026-11-26T23:30:00.123456", "2026-11-27T12:20:00+00:00", "2026-11-28T12:20:00Z", "2026-11-25T09:00:00", None],
+}
+
+
+def _catalog(tmp_path, name, field, stamps):
+    path = tmp_path / name
+    path.write_text(json.dumps([{"title": f"Course {index}", "url": f"https://example.invalid/{index}", field: stamp} for index, stamp in enumerate(stamps)]), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("stamps", STAMP_COLUMNS.values(), ids=list(STAMP_COLUMNS))
+def test_udemy_orders_the_courses_by_the_instant_whichever_way_their_stamps_say_it(monkeypatch, tmp_path, stamps):
+    """The loader sorts by the instant, and the table shows the day of that instant in UTC, as the ETL writes it."""
+    monkeypatch.setattr(courses_tab, "UDEMY_DATA_PATH", _catalog(tmp_path, "udemy_courses.json", "scraped_at", stamps))
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", {})
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {})
+
+    courses_tab.load_udemy_data()
+
+    frame = courses_tab.ALL_COURSES_DATA["udemy"]
+    assert frame["title"].tolist() == ["Course 2", "Course 1", "Course 0", "Course 3", "Course 4"]  # newest first, the row without a stamp last
+    _, rows = _table_texts(courses_tab.create_udemy_table(frame))
+    assert [row[-1] for row in rows] == ["2026-11-28", "2026-11-27", "2026-11-26", "2026-11-25", "N/A"]
+
+
+@pytest.mark.parametrize("stamps", STAMP_COLUMNS.values(), ids=list(STAMP_COLUMNS))
+def test_coursera_loads_a_catalog_whichever_way_its_stamps_say_them(monkeypatch, tmp_path, stamps):
+    """The catalog the Coursera ETLs add to on every run: the stamps of the rows kept mix with those of the new ones.
+
+    The loader reads the added date from ``retrieved_at`` or ``last_updated``, and the ETLs write ``scraped_at``: it
+    does not sort by it, and shows the file in its order. The reader is the same one (``parse_date_universal``, stamp
+    by stamp), so nothing fails on any of the three columns.
+    """
+    catalog = _catalog(tmp_path, "coursera_courses.json", "scraped_at", stamps)
+    monkeypatch.setattr(courses_tab, "COURSERA_DATA_PATHS", [str(catalog)])
+    monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", {})
+    monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {})
+
+    courses_tab.load_coursera_data()
+
+    frame = courses_tab.ALL_COURSES_DATA["coursera"]
+    assert frame["title"].tolist() == [f"Course {index}" for index in range(5)]  # the order of the file
+    assert courses_tab.COURSES_DATA_LOADED["coursera"] is True
+
+
 def _writes_to(key: str, component_id: str) -> bool:
     """Whether the callback whose output the app lists as ``key`` writes to ``component_id``.
 

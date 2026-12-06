@@ -271,6 +271,12 @@ def _sort_by_first_detected(df: pd.DataFrame, with_time: bool = False) -> pd.Dat
     The ETLs stamp ``first_detected_at`` in UTC. The hour is moved to Madrid before the zone is dropped (T-185):
     a course found at 13:20 CET used to read 12:20, and one found after 23:00 CET got the day before.
 
+    A stamp is read as the instant it names whichever way the file says it (T-409): with its zone, with ``Z`` or
+    without one, which is UTC. A file mixes them from now on, the rows a run kept from the one before next to the
+    rows it rebuilt through a model, and their shapes differ as well. Given no format, pandas 3 takes ONE from the
+    first value of a column and raises on the rest; with ``errors="coerce"`` they would go NaT unseen. ``ISO8601``
+    is the one format for every ISO stamp, and a stamp that cannot be read goes last, as before.
+
     Args:
         df: Catalog with, optionally, a ``first_detected_at`` column.
         with_time: GCP Skills Boost shows the hour too; the other two show the day.
@@ -281,9 +287,7 @@ def _sort_by_first_detected(df: pd.DataFrame, with_time: bool = False) -> pd.Dat
     if "first_detected_at" not in df.columns:
         df["detected_str"] = "N/A"
         return df
-    detected = pd.to_datetime(df["first_detected_at"])
-    if detected.dt.tz is None:  # a stamp without a zone was written as UTC too
-        detected = detected.dt.tz_localize("UTC")
+    detected = pd.to_datetime(df["first_detected_at"], errors="coerce", format="ISO8601", utc=True)
     df["first_detected_at"] = detected.dt.tz_convert("Europe/Madrid").dt.tz_localize(None)
     df = df.sort_values(by="first_detected_at", ascending=False, na_position="last")
     df["detected_str"] = df["first_detected_at"].dt.strftime("%Y-%m-%d %H:%M" if with_time else "%Y-%m-%d")
