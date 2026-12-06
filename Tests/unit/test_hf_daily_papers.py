@@ -10,6 +10,9 @@ import tenacity
 
 from src.etl.arxiv import hf_daily_papers_etl as hf_etl
 from Tests.etl import etl_log_types_support as s
+from Tests.etl.clocks import madrid_clock, utc_clock
+
+FIXED_NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)  # the moment of the tests of the stamps
 
 
 class _FakeResponse:
@@ -261,6 +264,22 @@ def test_cache_entry_freshness_by_ttl():
     assert hf_etl._cache_entry_is_fresh({"citation_count": "x", "checked_at": "nope"}, now) is False
     assert hf_etl._cache_entry_is_fresh("garbage", now) is False
     assert hf_etl._cache_entry_is_fresh(None, now) is False
+
+
+@pytest.mark.parametrize("clock", [madrid_clock(FIXED_NOW), utc_clock(FIXED_NOW)], ids=["a machine in Madrid", "a machine in UTC"])
+def test_a_cache_entry_checked_without_its_zone_is_read_as_utc_whatever_the_clock_of_the_machine(monkeypatch, clock):
+    """``checked_at`` without a zone is an instant in UTC, as the cache wrote it before its stamps named the zone.
+
+    ``timestamp()`` alone took it in the hour of the machine: in the container the entry was an hour older than it was,
+    and one checked half an hour before the end of its life looked past it and was asked for again.
+    """
+    monkeypatch.setattr(hf_etl, "datetime", clock)
+    checked = FIXED_NOW - timedelta(seconds=hf_etl.CITATION_CACHE_TTL_SECONDS) + timedelta(minutes=30)
+    entry = {"citation_count": 5, "checked_at": checked.replace(tzinfo=None).isoformat()}
+
+    assert hf_etl._cache_entry_is_fresh(entry, FIXED_NOW.timestamp()) is True
+    zoned = {**entry, "checked_at": checked.isoformat()}
+    assert hf_etl._cache_entry_is_fresh(zoned, FIXED_NOW.timestamp()) is True  # with its zone, read the same
 
 
 def test_citation_cache_roundtrip(monkeypatch, tmp_path):
