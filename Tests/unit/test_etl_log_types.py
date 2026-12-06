@@ -24,6 +24,9 @@ Not this guard's, each with its own or with none yet: ``news`` (T-397) and ``gam
 The base class and ``expanded/newsapi_etl.py`` are walked like any other module, the second since its lines were fixed.
 """
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
 from Tests.etl import etl_log_types_support as s
@@ -32,16 +35,38 @@ from Tests.etl import etl_log_types_support as s
 # or that moved or changed its message, fails the second test: the list cannot rot.
 ALLOWED = {
     # ("relative/module.py", "function", "the start of the message"): "why it stays",
+    ("ai_platforms/replicate_models_etl.py", "main", "f'Replicate models ETL failed: {e}'"): (
+        "The error is the module's own ReplicateError, built since T-397 from its own words alone (`no answer (ConnectionError)`, "
+        "`the API answered 503`) and chained to nothing: no address and no key. Tests/etl/test_etl_log_types_ai_platforms.py pins the line"
+    ),
+    ("benchmarks/bridgebench_etl.py", "run", "'BridgeBench %s; the last good files are kept'"): (
+        "It prints a BridgeBenchError, and the module builds its message: what `error_text` says of the request's error (line 104), an HTTP "
+        "status, or a sentence of its own. Tests/etl/test_bridgebench_etl.py pins the line"
+    ),
+    ("goldigging/goldigging_scavenging_etl.py", "fetch_rss_entries", "f'Malformed feed at {_public_url(url)}: {feed.bozo_exception"): (
+        "The address is written through `_public_url`, which leaves out the user info, the query (the account of the tracker) and the "
+        "fragment; `bozo_exception` is the parser's error on the document it read, which names no address. "
+        "Tests/etl/test_goldigging_scavenging_etl.py holds that no line names the account"
+    ),
+    ("goldigging/goldigging_scavenging_etl.py", "fetch_rss_entries", "f'Failed fetching {_public_url(url)}: {exc.cause}'"): (
+        "The address is written through `_public_url`, which leaves out the user info, the query (the account of the tracker) and the "
+        "fragment; `exc.cause` is the status or the class of the error, as the helper of the feed says it. "
+        "Tests/etl/test_goldigging_scavenging_etl.py holds that no line names the account"
+    ),
+    ("goldigging/goldigging_scavenging_etl.py", "fetch_rss_entries", "f'Failed fetching {_public_url(url)}: {type(e).__name__}'"): (
+        "The address is written through `_public_url`, which leaves out the user info, the query (the account of the tracker) and the "
+        "fragment; the error is named by its class alone. Tests/unit/test_audit_quick_wins.py holds that no line names the account"
+    ),
 }
 
-ALLOWED_KEYS = {(holder, start) for _, holder, start in ALLOWED}
 SOURCE = s.Source()
 MODULES = s.walked()
 
 
 def _said(path):
-    """The findings of the module, less the ones allowed."""
-    return [finding for finding in s.failures(path, SOURCE) if finding.call.key() not in ALLOWED_KEYS]
+    """The findings of the module, less the ones allowed. An entry allows a line in its own module alone."""
+    allowed = {key[1:] for key in ALLOWED if key[0] == s.relative(path)}
+    return [finding for finding in s.failures(path, SOURCE) if finding.call.key() not in allowed]
 
 
 def _line_of(finding):
@@ -408,6 +433,18 @@ def test_the_allowlist_is_what_the_first_test_leaves_out(tmp_path):
     left = [finding for finding in said if (finding.call.holder, finding.call.text()[:60]) not in {(holder, start) for _, holder, start in allowed}]
 
     assert [finding.call.line for finding in left] == [finding.call.line for finding in said if finding.call.holder != "Reader"]
+
+
+def test_an_entry_allows_a_line_in_its_own_module_alone(monkeypatch):
+    """The same function and the same line in another module stay said: an entry is its module's. The findings are doubled."""
+    key = next(key for key in ALLOWED if key[0].startswith("goldigging/"))
+    finding = SimpleNamespace(call=SimpleNamespace(key=lambda: key[1:]))
+    monkeypatch.setattr(s, "failures", lambda path, source: [finding])
+
+    for name, said in ((key[0], False), ("games/another_module.py", True)):
+        monkeypatch.setattr(s, "relative", lambda path, name=name: name)
+
+        assert bool(_said(Path("module.py"))) is said, name
 
 
 if __name__ == "__main__":
