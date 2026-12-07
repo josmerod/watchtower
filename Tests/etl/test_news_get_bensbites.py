@@ -219,5 +219,25 @@ def test_the_lines_of_the_attempts_name_the_type_of_the_error_and_never_its_mess
 
     assert no_waits == [5, 5]
     lines = [record.getMessage() for record in caplog.records if record.name == bensbites.logger.name]
-    assert lines == ["Attempt 1/3 failed: ConnectionError", "Attempt 2/3 failed: ConnectionError", "Attempt 3/3 failed: ConnectionError", f"Error fetching {bensbites.RSS_URL} after 3 attempts"]
+    assert lines == ["Attempt 1/3 failed: ConnectionError", "Attempt 2/3 failed: ConnectionError", "Attempt 3/3 failed: ConnectionError", f"Error fetching {bensbites.SOURCE_NAME} after 3 attempts"]
     assert MARK not in "\n".join(lines)
+
+
+MADE_UP = "https://example.invalid/feeds/bensbites"  # made up: the address the double below is asked for; no site answers it
+
+
+def test_the_line_that_ends_a_fetch_that_failed_names_the_feed_and_never_its_address(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """T-446: the line that ends a fetch that failed interpolated the address of the feed. It names the feed as the configuration does."""
+    def down(url: str, **kwargs: Any) -> _Response:
+        raise requests.ConnectionError("feed down")
+
+    monkeypatch.setattr(bensbites.requests, "get", down)
+    caplog.set_level(logging.ERROR, logger=bensbites.logger.name)
+
+    assert bensbites.fetch_feed(url=MADE_UP, max_retries=3, retry_delay=5) == []
+
+    assert no_waits == [5, 5]
+    (line, *_) = [record.getMessage() for record in caplog.records if record.name == bensbites.logger.name and record.levelno == logging.ERROR]
+    assert line == f"Error fetching {bensbites.SOURCE_NAME} after 3 attempts"
+    assert bensbites.SOURCE_NAME == "Ben's Bites"
+    assert "example.invalid" not in line
