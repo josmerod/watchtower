@@ -1965,8 +1965,140 @@ SCAVENGING_DECODER = [
     pytest.param(Quoted(id="scavenging-a-configuration-that-is-not-json", stage=_scavenging_a_configuration_that_is_not_json, level="ERROR", line="Invalid JSON in ", said=lambda text, where: [f"Invalid JSON in {where / 'scavenging.json'}: {text}"]), "{ not json: made for this file", id="scavenging-a-configuration-that-is-not-json"),
 ]
 
-QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED, *SCAVENGING_QUOTED]
-DECODER_ROWS = [*GUMROAD_DECODER, *DEEPLEARNINGAI_DECODER, *SCAVENGING_DECODER]
+# Pluralsight: seven lines. Two are at DEBUG, in the reading of a page over the elements the browser gives (a line at DEBUG may name an
+# address elsewhere, so the addresses of a row are looked for at WARNING and above, as everywhere in this file). One catches a course, one
+# the transform, one the file of the run before (by class, the error of the decoder among them: it has a row of the decoder too), and two
+# end the save, the last with the error raised again.
+
+THE_SELECTORS = ('div[data-cy*="course"]', 'a[href*="/courses/"]', ".course-card", '[class*="course"]', '[data-testid*="course"]', ".search-result", '[class*="card"]')  # as the reading of a page lists them, in their order
+A_RAW_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": "Pluralsight"}  # at a made-up address, the key included
+
+
+def a_pluralsight_etl_under(monkeypatch: pytest.MonkeyPatch, where: Path) -> pluralsight.PluralsightETL:
+    """The ETL of Pluralsight with its folders under ``where`` and one page at most."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    return pluralsight.PluralsightETL(max_pages=1)
+
+
+def a_course() -> pluralsight.PluralsightCourseModel:
+    """One course as the transform hands it to the load."""
+    return pluralsight.PluralsightCourseModel(title=A_RAW_COURSE["title"], url=ADDRESS)
+
+
+class _ThePage:
+    """The page of the catalog as the reading of one page drives it after its navigation.
+
+    ``elements`` is what the first selector asked for answers; every other selector raises ``error``. When ``elements`` is None, every
+    selector raises.
+    """
+
+    def __init__(self, elements: list[Any] | None, error: BaseException | None) -> None:
+        self.elements = elements
+        self.error = error
+        self.asked: list[str] = []
+
+    async def goto(self, url: str, timeout: int | None = None) -> None:
+        return None
+
+    async def wait_for_timeout(self, ms: int) -> None:
+        return None
+
+    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
+        return None
+
+    async def content(self) -> str:
+        return "<html><body></body></html>"
+
+    async def query_selector_all(self, selector: str) -> list[Any]:
+        self.asked.append(selector)
+        if self.elements is not None and len(self.asked) == 1:
+            return self.elements
+        raise self.error
+
+
+class _AnElementWhoseFieldsCannotBeRead(dict):
+    """An element the browser gave, of the kind the extractor reads by its fields: each of them raises when it is read."""
+
+    def __init__(self, mistake: BaseException) -> None:
+        super().__init__(type="playwright_element")
+        self.mistake = mistake
+
+    def get(self, key: str, default: Any = None) -> Any:
+        raise self.mistake
+
+
+def _pluralsight_an_element_whose_link_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """A selector of the page answers one element, and its link cannot be read: the element gives no course, as before."""
+    page = _ThePage([SimpleNamespace(get_attribute=fails_with_async(mistake))], None)
+    return run_coroutine(a_pluralsight_etl_under(monkeypatch, where)._extract_page_async(page, 1))
+
+
+def _pluralsight_a_page_that_answers_no_selector(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """Every selector of the page raises: the page is read again with the parser, as before, and gives no course."""
+    page = _ThePage(None, mistake)
+    read = run_coroutine(a_pluralsight_etl_under(monkeypatch, where)._extract_page_async(page, 1))
+    assert page.asked == list(THE_SELECTORS)  # each selector was asked for once, in the order of the module
+    return read
+
+
+def _pluralsight_a_course_whose_fields_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """An element the browser gave has fields that raise when they are read: it gives no course, as before."""
+    return a_pluralsight_etl_under(monkeypatch, where)._extract_course_from_element(_AnElementWhoseFieldsCannotBeRead(mistake))
+
+
+def _pluralsight_a_course_that_cannot_be_transformed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The model of one course cannot be built: the course is skipped and counted as failed, as before."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    monkeypatch.setattr(pluralsight, "PluralsightCourseModel", fails_with(mistake))
+    transformed = etl.transform([A_RAW_COURSE])
+    assert transformed == [] and etl.metrics.records_failed == 1
+    return transformed
+
+
+def _pluralsight_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The file of the run before is there and cannot be read: the run saves its own courses alone, as before."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    (etl.output_dir / "pluralsight_courses.json").write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(pluralsight, "json", _Json(load=fails_with(mistake)))
+    etl.load([a_course()])
+
+
+def _pluralsight_a_file_of_the_run_before_that_is_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> None:
+    """The file of the run before holds a text that is not JSON: the run saves its own courses alone, as before."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    (etl.output_dir / "pluralsight_courses.json").write_text(document, encoding="utf-8")
+    etl.load([a_course()])
+
+
+def _pluralsight_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The courses were saved as JSON, and their CSV cannot be: the run ends well, as before."""
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    a_pluralsight_etl_under(monkeypatch, where).load([a_course()])
+
+
+def _pluralsight_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The courses cannot be saved as JSON: the error comes out, as before, and the run fails."""
+    monkeypatch.setattr(pluralsight, "write_json_whole", fails_with(mistake))
+    with pytest.raises(type(mistake)):
+        a_pluralsight_etl_under(monkeypatch, where).load([a_course()])
+
+
+PLURALSIGHT_QUOTED = [
+    Quoted(id="pluralsight-an-element-whose-link-cannot-be-read", stage=_pluralsight_an_element_whose_link_cannot_be_read, level="DEBUG", line="Error extracting from element"),
+    Quoted(id="pluralsight-a-page-that-answers-no-selector", stage=_pluralsight_a_page_that_answers_no_selector, level="DEBUG", line="Selector ", said=lambda text, where: [f"Selector {selector} failed: {text}" for selector in THE_SELECTORS]),
+    Quoted(id="pluralsight-a-course-whose-fields-cannot-be-read", stage=_pluralsight_a_course_whose_fields_cannot_be_read, level="WARNING", line="Error extracting course from element"),
+    Quoted(id="pluralsight-a-course-that-cannot-be-transformed", stage=_pluralsight_a_course_that_cannot_be_transformed, level="WARNING", line="Error transforming course data"),
+    Quoted(id="pluralsight-a-file-of-the-run-before-that-cannot-be-read", stage=_pluralsight_a_file_of_the_run_before_that_cannot_be_read, level="WARNING", line="Could not load existing courses", kind=OSError),
+    Quoted(id="pluralsight-a-csv-file-that-cannot-be-written", stage=_pluralsight_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save to CSV"),
+    Quoted(id="pluralsight-a-json-file-that-cannot-be-written", stage=_pluralsight_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving courses"),
+]
+
+PLURALSIGHT_DECODER = [
+    pytest.param(Quoted(id="pluralsight-a-file-of-the-run-before-that-is-not-json", stage=_pluralsight_a_file_of_the_run_before_that_is_not_json, level="WARNING", line="Could not load existing courses"), "[not json: the file of a run before, made for this file", id="pluralsight-a-file-of-the-run-before-that-is-not-json"),
+]
+
+QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED, *SCAVENGING_QUOTED, *PLURALSIGHT_QUOTED]
+DECODER_ROWS = [*GUMROAD_DECODER, *DEEPLEARNINGAI_DECODER, *SCAVENGING_DECODER, *PLURALSIGHT_DECODER]
 
 
 @pytest.mark.parametrize(("quoted", "failing", "text"), the_cases(QUOTED))
