@@ -263,13 +263,12 @@ def test_the_seven_scripts_that_named_their_logger_by_hand_name_their_own_path()
 # The readers above saw the ``logger = get_logger("...")`` of the module level alone, and only in the scripts of the cycle: a
 # logger named by hand inside ``main()`` or on ``self`` was invisible, and seventy-two modules named theirs with another
 # literal, most with the name of their class and eleven of them away from the module level. Every call is read here, at any
-# depth, and a literal that is not the dotted path of its module is named. The two tables hold what is left, each entry with
-# the name it gives today: the package of news, and everything else. An entry leaves its table when its module takes its path,
-# and an entry whose module no longer names another literal fails the rule, so the tables only shrink. ``STAYS`` holds the two
-# that are never asked: the file of T-384, which is the user's, and the dead module of T-373.
-PENDING_NEWS: dict[str, str] = {}
-
-PENDING_REST: dict[str, str] = {
+# depth, and a literal that is not the dotted path of its module is named. ``PENDING`` holds what is left, each entry with the
+# one literal its module gives today. An entry leaves the table when its module takes its path. ``STAYS`` holds the two that are
+# never asked: the file of T-384, which is the user's, and the dead module of T-373.
+# :func:`table_errors` reads both against the tree, so that the table only shrinks: a module that names another literal and has
+# no entry for it; an entry whose module no longer names another literal, or is gone.
+PENDING: dict[str, str] = {
     "src/etl/expanded/package_registry_etl.py": "PackageRegistryETL",
 }
 
@@ -321,6 +320,20 @@ def _others(modules: Iterable[str], root: Path, table: Mapping[str, str]) -> dic
     return found
 
 
+def table_errors(modules: Iterable[str], root: Path, pending: Mapping[str, str], stays: Mapping[str, str]) -> list[str]:
+    """Everything that is wrong with the two tables for these modules, one line each.
+
+    A module that names a literal that is not its path and no entry says that literal (an entry says the one literal its
+    module names: it covers no other); an entry whose module no longer names another literal, or is gone. A module on
+    ``stays`` is not read for its literals.
+    """
+    modules = list(modules)
+    found = [f"{module}:{line} names it {named!r}, not {path}" for module, line, named, path in _named_by_hand(modules, root, stays) if pending.get(module) != named]
+    found.extend(f"an entry whose module no longer names another literal: take it out: {module}" for module, others in _others(modules, root, {**pending, **stays}).items() if not others)
+    found.extend(f"an entry whose module is gone: {module}" for module in sorted(pending.keys() | stays.keys()) if module not in modules)
+    return found
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
@@ -364,19 +377,37 @@ def test_an_entry_is_true_while_its_module_names_another_literal(tmp_path: Path)
     assert _others(modules, root, table) == {"src/news/two.py": ["TwoETL"], "src/news/one.py": []}
 
 
+def test_the_tables_are_read_against_the_tree(tmp_path: Path) -> None:
+    """Each kind of error alone, on the tree of three modules, and two at once.
+
+    The three asserts of the rule were read here by nothing: a table that lied, with a module that still named another literal,
+    passed the rule.
+    """
+    root = _a_tree(tmp_path)
+    modules = _modules_under(root)
+    two = "src/news/two.py:1 names it 'TwoETL', not src.news.two"
+    three = "src/three.py:2 names it 'Three', not src.three"
+    stale = "an entry whose module no longer names another literal: take it out: src/news/one.py"
+    gone = "an entry whose module is gone: src/gone.py"
+    right = {"src/news/two.py": "TwoETL", "src/three.py": "Three"}
+    assert table_errors(modules, root, {}, {}) == [two, three]
+    assert table_errors(modules, root, right, {}) == []
+    assert table_errors(modules, root, {"src/news/two.py": "TwoETL"}, {"src/three.py": "the file is the user's"}) == []
+    assert table_errors(modules, root, {"src/news/two.py": "Two", "src/three.py": "Three"}, {}) == [two]
+    assert table_errors(modules, root, {**right, "src/news/one.py": "OneETL"}, {}) == [stale]
+    assert table_errors(modules, root, {**right, "src/gone.py": "Gone"}, {}) == [gone]
+    assert table_errors(modules, root, {}, {"src/gone.py": "dead"}) == [two, three, gone]
+    assert table_errors(modules, root, {"src/news/two.py": "Two", "src/news/one.py": "OneETL", "src/gone.py": "Gone"}, {}) == [two, three, stale, gone]
+
+
 def test_every_module_names_its_logger_with_its_own_path() -> None:
     """No module under ``src`` calls ``get_logger`` with a literal that is not its own dotted path, but those on the tables.
 
     Every module is read, not the scripts of the cycle alone: a helper run by its path logs under the name it chose just the
-    same. An entry whose module no longer names another literal, or is gone, is an error too: the entry goes out.
+    same. What is wrong with the tables is read by :func:`table_errors`, which the test above reads on a tree of its own.
     """
     modules = _modules_under(REPO_ROOT)
     assert len(modules) > 300, len(modules)
-    pending = {**PENDING_NEWS, **PENDING_REST}
-    assert not (PENDING_NEWS.keys() & PENDING_REST.keys()) and not (pending.keys() & STAYS.keys()), "a module on two tables"
-    wrong = [f"{module}:{line} names it {named!r}, not {path}" for module, line, named, path in _named_by_hand(modules, REPO_ROOT, STAYS) if module not in pending]
-    assert wrong == [], "\n".join(wrong)
-    stale = sorted(module for module, others in _others(modules, REPO_ROOT, {**pending, **STAYS}).items() if not others)
-    assert stale == [], "an entry whose module no longer names another literal: take it out: " + ", ".join(stale)
-    gone = sorted((pending.keys() | STAYS.keys()) - set(modules))
-    assert gone == [], "an entry whose module is gone: " + ", ".join(gone)
+    assert not PENDING.keys() & STAYS.keys(), "a module on two tables"
+    errors = table_errors(modules, REPO_ROOT, PENDING, STAYS)
+    assert errors == [], "\n".join(errors)
