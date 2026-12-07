@@ -1653,14 +1653,14 @@ class _Json:
 class Quoted(NamedTuple):
     """One line that quoted the error.
 
-    ``stage`` makes its stage raise ``mistake`` and runs it; a row of the decoder is given ``None`` there, its stage handing a document
-    to the real decoder. ``kind`` is the class of the error the stage is given: one its handler catches. ``said`` gives what the lines
+    ``stage`` makes its stage raise ``mistake`` and runs it; a row of the decoder is given the document there, which its stage hands to
+    the real decoder. ``kind`` is the class of the error the stage is given: one its handler catches. ``said`` gives what the lines
     say, given what ``error_text`` keeps of the error and the root of the project, for a row whose lines are not one line that says
     ``<line>: <what error_text keeps>``.
     """
 
     id: str
-    stage: Callable[[pytest.MonkeyPatch, Path, BaseException | None], object]
+    stage: Callable[[pytest.MonkeyPatch, Path, BaseException | str], object]
     level: str
     line: str
     kind: type[Exception] = ValueError
@@ -1856,8 +1856,79 @@ AUDIBLE_QUOTED = [
     Quoted(id="audible-a-csv-file-that-cannot-be-written", stage=_audible_a_csv_file_that_cannot_be_written, level="ERROR", line="Failed creating CSV"),
 ]
 
-QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED]
-DECODER_ROWS = [*GUMROAD_DECODER]
+# DeepLearningAI: four lines. Three are reached by a stage that is made to raise, one of them with a ``KeyError``, the local class its
+# handler catches besides the error of the decoder; that one has a row of the decoder too.
+
+
+class _AnElementWithProps:
+    """An element of a course as the extractor reads it: it has tracking properties, and nothing else of what the extractor looks for.
+
+    Its properties are an error, raised when they are read, or their text.
+    """
+
+    def __init__(self, props: BaseException | str) -> None:
+        self._props = props
+
+    def find(self, *args: Any, **options: Any) -> Any:
+        return self if "attrs" in options else None
+
+    def __getitem__(self, name: str) -> str:
+        if isinstance(self._props, BaseException):
+            raise self._props
+        return self._props
+
+
+A_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": "Coursera"}  # at a made-up address, the key included
+
+
+def a_scraper_of_a_catalog(monkeypatch: pytest.MonkeyPatch, where: Path) -> deeplearningai.ClassCentralScraper:
+    """The scraper of DeepLearningAI with its folder under ``where``: the root of the project is doubled, and no folder of the checkout is made."""
+    monkeypatch.setattr(deeplearningai, "get_project_root", lambda: str(where))
+    monkeypatch.setattr(deeplearningai, "ensure_directories", lambda directories: None)
+    return deeplearningai.ClassCentralScraper(max_pages=1)
+
+
+def _deeplearningai_props_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> dict:
+    """The tracking properties of a course are read, and reading them raises: the course is kept, without them."""
+    return a_scraper_of_a_catalog(monkeypatch, where).extract_course_info(_AnElementWithProps(mistake), None)
+
+
+def _deeplearningai_a_course_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The first look into an element of a course raises: the course gives none."""
+    return a_scraper_of_a_catalog(monkeypatch, where).extract_course_info(SimpleNamespace(find=fails_with(mistake)), None)
+
+
+def _deeplearningai_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The catalog was written as JSON, and its CSV cannot be: the save ends well, as before."""
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    a_scraper_of_a_catalog(monkeypatch, where).save_courses([A_COURSE])
+
+
+def _deeplearningai_the_file_of_the_last_run_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The catalog was written as JSON, and the file of the last run cannot be: the error comes out, as before, and the script exits 1."""
+    monkeypatch.setattr(deeplearningai, "write_json_whole", fails_with(mistake))
+    with pytest.raises(type(mistake)):
+        a_scraper_of_a_catalog(monkeypatch, where).save_courses([A_COURSE])
+
+
+def _deeplearningai_props_that_are_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> dict:
+    """The tracking properties of a course hold a text that is not JSON: the course is kept, without them, as before."""
+    return a_scraper_of_a_catalog(monkeypatch, where).extract_course_info(_AnElementWithProps(document), None)
+
+
+DEEPLEARNINGAI_QUOTED = [
+    Quoted(id="deeplearningai-props-that-cannot-be-read", stage=_deeplearningai_props_that_cannot_be_read, level="WARNING", line="Error extracting track props", kind=KeyError),
+    Quoted(id="deeplearningai-a-course-that-cannot-be-read", stage=_deeplearningai_a_course_that_cannot_be_read, level="ERROR", line="Error extracting course info"),
+    Quoted(id="deeplearningai-a-csv-file-that-cannot-be-written", stage=_deeplearningai_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save courses to CSV"),
+    Quoted(id="deeplearningai-the-file-of-the-last-run-that-cannot-be-written", stage=_deeplearningai_the_file_of_the_last_run_that_cannot_be_written, level="ERROR", line="Error saving courses"),
+]
+
+DEEPLEARNINGAI_DECODER = [
+    pytest.param(Quoted(id="deeplearningai-props-that-are-not-json", stage=_deeplearningai_props_that_are_not_json, level="WARNING", line="Error extracting track props"), "Not JSON: the properties of a course, made for this file", id="deeplearningai-props-that-are-not-json"),
+]
+
+QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED]
+DECODER_ROWS = [*GUMROAD_DECODER, *DEEPLEARNINGAI_DECODER]
 
 
 @pytest.mark.parametrize(("quoted", "failing", "text"), the_cases(QUOTED))
@@ -1874,7 +1945,7 @@ def test_a_line_that_quoted_the_error_says_what_error_text_keeps_of_it(monkeypat
 def test_a_line_of_the_decoder_says_the_class_of_its_error_and_its_message(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, quoted: Quoted, document: str) -> None:
     """A handler that catches the error of the decoder alone printed its message without its class. The line says the class, then the message: a local one, which names no address."""
     with caplog.at_level(logging.DEBUG):
-        quoted.stage(monkeypatch, tmp_path, None)
+        quoted.stage(monkeypatch, tmp_path, document)
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records if record.getMessage().startswith(quoted.line)] == [(quoted.level, message) for message in quoted.lines(f"JSONDecodeError: {what_the_decoder_says(document)}", tmp_path)]
     says_nothing_of_it(*what_loud_lines_say(caplog))

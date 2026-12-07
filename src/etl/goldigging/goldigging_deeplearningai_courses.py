@@ -265,14 +265,14 @@ class ClassCentralScraper:
                     if "course_certificate" in props:
                         course_data["certificate_offered"] = props["course_certificate"]
                 except (json.JSONDecodeError, KeyError) as e:
-                    logger.warning(f"Error extracting track props: {e}")
+                    logger.warning(f"Error extracting track props: {error_text(e)}")
 
             # Add metadata. When the course was last seen on the site: the instant of the run in UTC, with its zone named. The freshness
             # watcher reads "scraped_at" as UTC (T-390); without the zone it was the hour of the clock of the machine.
             course_data["scraped_at"] = datetime.now(UTC).isoformat()
 
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            logger.error(f"Error extracting course info: {e}")
+            logger.error(f"Error extracting course info: {error_text(e)}")
             return None
 
         return course_data
@@ -325,10 +325,10 @@ class ClassCentralScraper:
                 df.to_csv(csv_file, index=False)
                 logger.info(f"Also saved courses to CSV: {csv_file}")
             except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-                logger.warning(f"Could not save courses to CSV: {e}")
+                logger.warning(f"Could not save courses to CSV: {error_text(e)}")
 
         except Exception as e:  # broad by design: whole save function incl. json + pandas
-            logger.error(f"Error saving courses: {e}")
+            logger.error(f"Error saving courses: {error_text(e)}")
             raise  # the script exits 1: a run whose catalog could not be written is no success
 
     async def run(self) -> None:
