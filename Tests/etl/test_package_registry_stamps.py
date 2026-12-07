@@ -129,8 +129,8 @@ def _the_clock_pinned(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _run(registries: list[str]) -> tuple[list[dict], list[dict]]:
-    """A run of the ETL on the answers of ``registries``: what the latest file holds and what the dated copy holds. Nothing leaves the test: the double answered one request per registry."""
-    etl = module.PackageRegistryETL(registries=registries, keywords=[KEYWORD], max_packages_per_registry=10, max_retries=0)
+    """A run of the ETL on the answers of ``registries``: what the latest file holds and what the dated copy holds. Nothing leaves the test: the double answered one request per registry (PyPI is asked for one package by its name, T-469)."""
+    etl = module.PackageRegistryETL(registries=registries, keywords=[KEYWORD], pypi_packages=["harbor"], max_packages_per_registry=10, max_retries=0)
     session = _Session(ANSWERS)
     etl._http_session = session
 
