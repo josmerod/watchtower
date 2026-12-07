@@ -33,6 +33,7 @@ from src.etl.news.valencia_events.http import SourceBlockedError, fetch_page, pa
 from src.etl.news.valencia_events.normalise import canonical_url, is_permanent
 from src.etl.news.valencia_events.sources import SOURCE_BY_KEY
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
 
 PAGE_CACHE_FILE = "event_pages.json"
@@ -240,9 +241,12 @@ def _priority(event: Mapping[str, Any], today: date) -> tuple[int, int, int, str
 
 
 def _expired(facts: PageFacts, now: datetime) -> bool:
-    """Whether a page that gave no place is old enough to be asked again."""
+    """Whether a page that gave no place is old enough to be asked again.
+
+    The stamp of the cache is read through ``read_stamp()``: one without its zone is UTC, and never meets the aware clock as a naive value (T-460).
+    """
     try:
-        asked_at = datetime.fromisoformat(facts.asked_at)
+        asked_at = in_utc(read_stamp(facts.asked_at))
     except (TypeError, ValueError):
         return True
     return now - asked_at >= timedelta(days=NEGATIVE_TTL_DAYS)

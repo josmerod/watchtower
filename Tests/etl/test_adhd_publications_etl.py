@@ -250,9 +250,11 @@ def test_extract_asks_pubmed_through_the_base_fetch(adhd_etl_instance):
 @patch("time.sleep")
 @patch("requests.Session.get")
 def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instance):
-    """A failed eSearch request raises out of extract(), for the base class to retry the stage and to fail the run.
+    """A failed eSearch request raises out of extract(), as the request raised it, for the base class to fail the run.
 
-    It used to return [] there, and the base class counted the run as an empty one (T-214) for two more cycles.
+    It used to return [] there, and the base class counted the run as an empty one (T-214) for two more cycles. And until T-455
+    the module wrote an ERROR line of its own before raising: the stage writes its own line, and a failed run had two. The
+    module writes none now: the request's error goes out as it is, its class and its status for the line of the stage.
     """
     mock_response_esearch_error = MagicMock()
     mock_response_esearch_error.status_code = 500
@@ -269,11 +271,10 @@ def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instan
 
     mock_get.side_effect = esearch_error_side_effect
 
-    # Patch the logger to check if errors are logged
-    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(requests.exceptions.HTTPError, match="API Error"):
+    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(requests.exceptions.HTTPError, match="API Error") as raised:
         adhd_etl_instance.extract()
-    mock_logger_error.assert_called_once()  # Check that an error was logged
-    assert "Error during eSearch request" in mock_logger_error.call_args[0][0]
+    mock_logger_error.assert_not_called()  # one ERROR line per failed run, the stage's (T-455)
+    assert raised.value is mock_response_esearch_error.raise_for_status.side_effect  # as the request raised it: never wrapped, never swapped
 
     assert mock_get.call_count == 3  # The base's fetch makes three attempts on an error status before extract() gives up
     assert mock_sleep.call_count == 2  # With a pause before each retry (patched, so nobody waits)
@@ -282,7 +283,10 @@ def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instan
 @patch("time.sleep")
 @patch("requests.Session.get")
 def test_extract_handles_efetch_api_error(mock_get, mock_sleep, adhd_etl_instance):
-    """A failed eFetch request raises out of extract() too: eSearch answered, but nothing was read of the papers."""
+    """A failed eFetch request raises out of extract() too, as the request raised it: eSearch answered, but nothing was read of the papers.
+
+    As with eSearch (T-455), the module writes no line of its own: the stage says the failure once.
+    """
     mock_response_efetch_error = MagicMock()
     mock_response_efetch_error.status_code = 500
     mock_response_efetch_error.raise_for_status.side_effect = requests.exceptions.HTTPError("API Error")
@@ -301,10 +305,10 @@ def test_extract_handles_efetch_api_error(mock_get, mock_sleep, adhd_etl_instanc
 
     mock_get.side_effect = efetch_error_side_effect
 
-    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(requests.exceptions.HTTPError, match="API Error"):
+    with patch.object(adhd_etl_instance.logger, "error") as mock_logger_error, pytest.raises(requests.exceptions.HTTPError, match="API Error") as raised:
         adhd_etl_instance.extract()
-    mock_logger_error.assert_called_once()
-    assert "Error during eFetch request" in mock_logger_error.call_args[0][0]
+    mock_logger_error.assert_not_called()  # one ERROR line per failed run, the stage's (T-455)
+    assert raised.value is mock_response_efetch_error.raise_for_status.side_effect
 
     assert mock_get.call_count == 4  # The esearch that worked, then three attempts at eFetch
     assert mock_sleep.call_count == 2
@@ -957,10 +961,12 @@ def test_run_fails_when_a_write_fails(m_extract, m_transform, adhd_etl_instance)
     _assert_recorded_as_failed(adhd_etl_instance, "OSError: Disk full")
 
 
-# --- What is said of a request that failed (T-410, points 3 and 5) ---
+# --- What is said of a request that failed (T-410, points 3 and 5; T-455) ---
 #
-# The message of a failed request repeats the address that was asked for, and any key in it. The two handlers of a failed
-# request say what error_text says: the class of the error and its status. Whether the run fails does not change.
+# The message of a failed request repeats the address that was asked for, and any key in it. Whether the run fails does not
+# change. Until T-455 the two handlers of a failed request wrote a line of their own first, saying what error_text says; they
+# are gone: the error goes out of extract() as the request raised it, and the stage says the failure in the one ERROR line of
+# the run, with the class of the error and its status.
 
 KEYED_ESEARCH = "https://example.invalid/esearch.fcgi?key=NOT-A-REAL-KEY"  # a made-up address and key: no service is asked
 KEYED_EFETCH = "https://example.invalid/efetch.fcgi?key=NOT-A-REAL-KEY"
@@ -997,7 +1003,8 @@ def test_a_failed_request_is_said_by_its_class_and_its_status_in_the_log_and_in_
     """A failed request is said in the log and in the summary of the run as error_text says it, and the run fails as before.
 
     It used to be said with the message of the request, which repeats the address and any key in it. No answer or an error
-    status, the base asks three times before the request gives up (T-401).
+    status, the base asks three times before the request gives up (T-401). And until T-455 the module said it first in a line
+    of its own, before the stage: one ERROR line per failed run now, the stage's.
     """
     _serve_pubmed(
         mock_get,
@@ -1008,17 +1015,19 @@ def test_a_failed_request_is_said_by_its_class_and_its_status_in_the_log_and_in_
     )
     previous = _write_the_previous_outputs(adhd_etl_instance)
     adhd_etl_instance.max_retries = 0  # one attempt of the stage: the request is the level that retries (T-401)
-    stage = "eSearch" if failing == "esearch" else "eFetch"
 
     with caplog.at_level(logging.DEBUG, logger=adhd_etl_instance.logger.name), pytest.raises(ETLError, match="ETL process 'test_adhd_etl' failed"):
         adhd_etl_instance.run()
 
     assert mock_get.call_count == gets
     assert mock_sleep.call_count == 2  # a pause before each new attempt (patched, so nobody waits)
-    assert s.loud(caplog, adhd_etl_instance.logger.name) == [  # since T-423 the base class says a failed run once, where the stage failed
-        s.Said("ERROR", f"Error during {stage} request: {said}", False),
+    assert s.loud(caplog, adhd_etl_instance.logger.name) == [  # one ERROR line per failed run, the stage's: T-423 made the stage say it where it failed, T-455 took the module's line away
         s.Said("ERROR", f"extract failed, its request gave up: {said}", False),  # the base class, once the request has given up
     ]
+    # The line of the stage names the stage alone. Which request failed is said by the INFO line that announced it, the last one
+    # of the ETL's logger before the failure: eSearch or eFetch
+    announced = [record for record in caplog.records if record.name == adhd_etl_instance.logger.name and record.levelname == "INFO"][-1].getMessage()
+    assert announced.startswith("Searching PubMed with terms") if failing == "esearch" else announced.endswith("Fetching the history set...")
     # The line of ``handle_exception`` and the timer's say the failure again at DEBUG: the same class, never the address
     quiet = [record for record in caplog.records if record.name == adhd_etl_instance.logger.name and record.getMessage().startswith(("Exception occurred", "Operation "))]
     assert [(record.levelname, record.getMessage()) for record in quiet[:1]] == [("DEBUG", f"Exception occurred in test_adhd_etl: {said}")]

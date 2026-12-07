@@ -266,6 +266,38 @@ def test_a_place_that_could_not_be_placed_is_asked_again_after_a_month_only(aske
     assert moon.precision == "zone" and len(asked) == 3 and NEGATIVE_TTL_DAYS == 30  # the recent negative is not asked again
 
 
+# --- how the cache says when a place was asked (T-460) ----------------------------------------------------------------------
+# The cache is written with the offset of Madrid; read through read_stamp(), a stamp with Z, with another offset and without a zone (which is
+# UTC) is one instant: the first of December at five in UTC.
+ASKED_AT = [pytest.param("2026-12-01T05:00:00Z", id="with Z"), pytest.param("2026-12-01T06:00:00+01:00", id="with +01:00"), pytest.param("2026-12-01T05:00:00", id="without a zone")]
+
+
+def _geocoder_with_a_negative_answer(tmp_path: Path, asked_at: str, moment: datetime) -> Geocoder:
+    """A geocoder whose cache says the service could not place Sala Moon when ``asked_at`` says, on the clock ``moment``."""
+    cache = tmp_path / GEOCODE_CACHE_FILE
+    cache.write_text(json.dumps({"version": 1, "places": {"sala moon, valencia": {"lat": None, "lon": None, "precision": "none", "asked_at": asked_at}}}), encoding="utf-8")
+    return Geocoder(cache, logger=logging.getLogger("test"), now=lambda: moment)
+
+
+def test_a_negative_answer_asked_without_its_zone_in_the_cache_is_not_asked_again_before_its_month(asked, tmp_path: Path) -> None:
+    """A stamp without its zone is UTC: the negative answer holds for its month, counted from the instant of the stamp."""
+    geocoder = _geocoder_with_a_negative_answer(tmp_path, "2026-12-01T05:00:00", datetime.fromisoformat("2026-12-20T06:00:00+01:00"))
+
+    place = geocoder.locate(venue="Sala Moon", address="", zone="Jesús")
+
+    assert place.precision == "zone" and len(asked) == 0  # asked on the first of December: not again before January
+
+
+@pytest.mark.parametrize("asked_at", ASKED_AT)
+def test_a_negative_answer_ends_its_month_at_the_instant_of_its_stamp_however_the_cache_wrote_it(asked, tmp_path: Path, asked_at) -> None:
+    """The three shapes of one instant: the place is asked again at the same second for each."""
+    just_before = _geocoder_with_a_negative_answer(tmp_path, asked_at, datetime.fromisoformat("2026-12-31T04:59:59+00:00")).locate(venue="Sala Moon", address="", zone="Jesús")
+    assert just_before.precision == "zone" and len(asked) == 0  # a second is left
+    again = _geocoder_with_a_negative_answer(tmp_path, asked_at, datetime.fromisoformat("2026-12-31T05:00:00+00:00")).locate(venue="Sala Moon", address="", zone="Jesús")
+
+    assert again.precision == "zone" and len(asked) == 4  # asked again: two forms, an empty list once more each
+
+
 def test_a_refusal_stops_the_asking_for_the_run_and_caches_what_was_answered(asked, tmp_path: Path, caplog) -> None:
     caplog.set_level(logging.WARNING)
     asked.answers["Teatre Talia, València"] = _Answer(candidates=[_candidate(**_TALIA)])

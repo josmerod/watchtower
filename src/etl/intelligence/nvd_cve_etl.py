@@ -1,13 +1,18 @@
 """National Vulnerability Database (NVD) ETL.
 
 Monitors real-time CVEs and cybersecurity threats via NVD REST API 2.0.
+
+A 429 is asked again by this ETL itself (T-434): the session of ``proxy_manager`` no longer retries one on its own.
 """
 
 from __future__ import annotations
 
 import os
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import requests
 
 from src.etl.base import BaseETL
 from src.etl.proxy_manager import ProxyManager
@@ -20,6 +25,19 @@ from src.utils.logging import get_logger
 CVES_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 PAGE = 50  # NVD's resultsPerPage: one page of the newest CVEs per run
 WINDOW_DAYS = 3  # long enough to hold a page after a quiet weekend, short enough for its last page to be recent
+# A 429 is asked again here, as the session's transport did by itself until T-434 (``get_session(retries=5, backoff_factor=2.0)``):
+# six attempts, and between them the backoff of urllib3 with a factor of two, 0, 4, 8, 16 and 32 s. ``Retry-After`` was never read,
+# and is not: the same behaviour, moved where it can be read. Without a key the API allows five requests per thirty seconds.
+RATE_LIMIT_ATTEMPTS = 6
+RATE_LIMIT_BACKOFF_FACTOR = 2.0
+
+
+def rate_limit_wait(attempt: int) -> float:
+    """The seconds to wait after the ``attempt``-th answer of 429 in a row: none after the first, then four seconds that doubles.
+
+    The backoff of urllib3: no wait before the second attempt, and ``RATE_LIMIT_BACKOFF_FACTOR * 2 ** (attempt - 1)`` before each one after.
+    """
+    return 0.0 if attempt < 2 else RATE_LIMIT_BACKOFF_FACTOR * 2 ** (attempt - 1)
 
 
 def cves_endpoint(now: datetime) -> str:
@@ -49,13 +67,30 @@ class NVDEtl(BaseETL):
         self.endpoints = {"cves": cves_endpoint(datetime.now(UTC))}
         self.proxy_manager = ProxyManager()
 
+    def _get_through_a_rate_limit(self, session: requests.Session, url: str, headers: dict[str, str]) -> requests.Response:
+        """GET ``url``, asking again through a 429 as the session's transport did by itself until T-434.
+
+        Six attempts: none waiting after the first answer, then 4, 8, 16 and 32 s (``RATE_LIMIT_ATTEMPTS``, ``rate_limit_wait``).
+        ``Retry-After`` is not read, as the transport did not. The answer that ends the loop, a 429 on the sixth attempt included, is
+        returned for the caller to read its status. A line says each wait, with the attempt and the seconds, and never the address (T-410).
+        """
+        for attempt in range(1, RATE_LIMIT_ATTEMPTS):
+            res = session.get(url, headers=headers, timeout=30)
+            if res.status_code != 429:
+                return res
+            wait = rate_limit_wait(attempt)
+            self.logger.warning("NVD answered 429 (attempt %s/%s): asking again in %.0f s", attempt, RATE_LIMIT_ATTEMPTS, wait)
+            if wait:
+                time.sleep(wait)
+        return session.get(url, headers=headers, timeout=30)
+
     def extract(self) -> list[dict[str, Any]]:
         """Extract data from NVD REST API."""
         self.logger.info("Extracting data from NVD API")
         extracted_data = []
 
         try:
-            session = self.proxy_manager.get_session(retries=5, backoff_factor=2.0)
+            session = self.proxy_manager.get_session(retries=5, backoff_factor=2.0)  # the transport's retries stay for a broken connection and a 5xx; a 429 is asked again below
             headers = {"User-Agent": "WatchtowerBot/1.0 (Threat Intel Monitor)"}
 
             # NVD 2.0 supports optional API key for higher rate limits.
@@ -64,7 +99,7 @@ class NVDEtl(BaseETL):
             if api_key:
                 headers["apiKey"] = api_key
 
-            res = session.get(self.endpoints["cves"], headers=headers, timeout=30)
+            res = self._get_through_a_rate_limit(session, self.endpoints["cves"], headers)
 
             if res.status_code == 404:
                 # A failed request like any other error status: raise_for_status() below raises it, and the run fails
@@ -77,7 +112,7 @@ class NVDEtl(BaseETL):
             # The window holds more than a page: its newest CVEs are in the last one.
             total = int(payload.get("totalResults") or 0)
             if total > PAGE:
-                res = session.get(f"{self.endpoints['cves']}&startIndex={total - PAGE}", headers=headers, timeout=30)
+                res = self._get_through_a_rate_limit(session, f"{self.endpoints['cves']}&startIndex={total - PAGE}", headers)
                 res.raise_for_status()
                 payload = res.json()
 

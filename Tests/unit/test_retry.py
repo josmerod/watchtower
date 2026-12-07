@@ -11,6 +11,7 @@ import logging
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -286,3 +287,35 @@ def test_the_one_liner_says_the_same_notice_of_its_own_request(monkeypatch: pyte
     assert URL in caplog.text  # the INFO line, as before
     notices = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
     assert notices == ["Retrying _do_fetch (attempt 1), waiting 1.0s: HTTPError 503"]
+
+
+# --- the wait a ``Retry-After`` header names (T-416, the rule of the aid portals; T-431, Stack Exchange) ---
+
+NOW = datetime(2026, 12, 2, 9, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("value", "wait"),
+    [
+        pytest.param("7", 7, id="a number of seconds"),
+        pytest.param("0", 0, id="none: come back at once"),
+        pytest.param("Wed, 02 Dec 2026 09:30:05 GMT", 5, id="an HTTP-date"),
+        pytest.param(None, None, id="no header"),
+        pytest.param("soon", None, id="a text that cannot be read"),
+        pytest.param("-5", None, id="a negative number"),
+        pytest.param("Wed, 02 Dec 2026 09:30:00 GMT", None, id="the moment itself"),
+    ],
+)
+def test_retry_after_seconds_reads_the_wait_a_header_names(value: str | None, wait: int | None) -> None:
+    """The reader of the header, the one the aid portals have had since T-416: the seconds to wait as a whole number, or None when no wait is named."""
+    assert retry.retry_after_seconds(value, NOW) == wait
+
+
+def test_the_seconds_until_a_date_are_counted_up_never_down() -> None:
+    """Four point eight seconds until the date: five, so that the site is never asked before it said."""
+    assert retry.retry_after_seconds("Wed, 02 Dec 2026 09:30:05 GMT", NOW.replace(microsecond=200_000)) == 5
+
+
+def test_the_rule_of_a_wait_on_a_429() -> None:
+    """By number: the longest wait made on a 429, and what the waits of a run add up to at most, across its requests."""
+    assert (retry.RETRY_AFTER_MAX_SECONDS, retry.WAIT_BUDGET_SECONDS) == (60, 300)

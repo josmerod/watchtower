@@ -10,7 +10,7 @@ gets bytes, and ``PageReader`` reads through ``http.fetch_page``, which every te
 
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
@@ -255,6 +255,50 @@ def test_a_page_that_gave_no_place_is_asked_again_a_month_later(tmp_path, monkey
     later = PageReader(tmp_path / "event_pages.json", now=lambda: datetime(2027, 1, 5, 10, 0, tzinfo=MADRID))
     later.read([_event(empty)])
     assert later.asked == 1 and fetch.urls == [empty, empty]
+
+
+# --- how the cache says when a page was asked (T-460) ----------------------------------------------------------------------
+# The cache is written with the offset of Madrid; read through read_stamp(), a stamp with Z, with another offset and without a
+# zone (which is UTC) is one instant.
+ONE = "https://example.invalid/sin-lugar"  # a test address: the domain is never asked
+ONE_ASKED = "https://www.example.invalid/sin-lugar"  # the form the reader asks a page in: a test address too
+NO_PLACE_PAGE = b'<html><head><meta property="og:type" content="article"/></head><body></body></html>'
+ASKED_AT = [pytest.param("2026-12-01T10:00:00Z", id="with Z"), pytest.param("2026-12-01T11:00:00+01:00", id="with +01:00"), pytest.param("2026-12-01T10:00:00", id="without a zone")]
+
+
+def _asked_on_the_first_of_december(tmp_path: Path, monkeypatch, asked_at: str) -> None:
+    """A cache that says the page at ONE gave no place when ``asked_at`` says, under a source whose pages are read."""
+    monkeypatch.setattr(pages, "PAGE_HOSTS", {"example.invalid": "example.invalid"})  # the pages of this source are the ones to read
+    write_text_atomic(tmp_path / "event_pages.json", json.dumps({"version": 1, "pages": {ONE: {"asked_at": asked_at}}}))
+
+
+def _read_again(tmp_path: Path, monkeypatch, moment: datetime) -> PageReader:
+    """A reader of that cache on ``moment``, the page at ONE answering no place again."""
+    _Fetch({ONE_ASKED: NO_PLACE_PAGE}, monkeypatch)
+    reader = PageReader(tmp_path / "event_pages.json", now=lambda: moment)
+    reader.read([_event(ONE, source="example.invalid")])
+    return reader
+
+
+def test_a_page_asked_without_its_zone_in_the_cache_does_not_fail_the_run(tmp_path, monkeypatch):
+    """A stamp without its zone is UTC: the page is dated at its instant next to the aware clock of the module, and nothing is raised."""
+    _asked_on_the_first_of_december(tmp_path, monkeypatch, "2026-12-01T10:00:00")
+
+    reader = _read_again(tmp_path, monkeypatch, datetime(2026, 12, 20, 10, 0, tzinfo=MADRID))
+
+    assert reader.asked == 0  # a negative answer holds for 30 days, counted from the instant of the stamp
+
+
+@pytest.mark.parametrize("asked_at", ASKED_AT)
+def test_a_page_is_asked_again_thirty_days_after_the_instant_of_its_stamp_however_the_cache_wrote_it(tmp_path, monkeypatch, asked_at):
+    """The three shapes of one instant end the month at the same second."""
+    _asked_on_the_first_of_december(tmp_path, monkeypatch, asked_at)
+
+    just_before = _read_again(tmp_path, monkeypatch, datetime(2026, 12, 31, 9, 59, 59, tzinfo=UTC))
+    reader = _read_again(tmp_path, monkeypatch, datetime(2026, 12, 31, 10, 0, tzinfo=UTC))
+
+    assert just_before.asked == 0
+    assert reader.asked == 1
 
 
 def test_an_absent_or_malformed_cache_means_nothing_is_known_yet(tmp_path):
