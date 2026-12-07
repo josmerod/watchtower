@@ -88,6 +88,7 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Transform raw extracted data into LifetimeDeal format."""
         transformed = []
+        dates_unread = 0
         for item in data:
             try:
                 # Attempt to parse date (DD/MM/YYYY)
@@ -97,7 +98,9 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                         # Common format on Lifetimo seems to be DD/MM/YYYY
                         day, month, year = item["date_str"].split("/")
                         published_at = datetime(int(year), int(month), int(day), tzinfo=UTC)
-                    except:
+                    except (ValueError, TypeError, AttributeError):
+                        # What the reading raises: a date that is not DD/MM/YYYY, one that is bytes, one of another type. The deal goes in
+                        # without its date, as before, and is counted below (the handler was bare, and the date was dropped in silence).
                         pass
 
                 deal = LifetimeDeal(
@@ -117,8 +120,13 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                     deal_dict["published_at"] = deal_dict["published_at"].isoformat()
 
                 transformed.append(deal_dict)
+                dates_unread += published_at is None and bool(item.get("date_str"))  # the deal is in, without the date the page states
             except Exception as e:
                 self.logger.warning(f"Transformation error for deal {item.get('title')}: {error_text(e)}")
+
+        if dates_unread:
+            # One line per run, with the two counts and never an address, as the articles without a title are counted in extract (T-440)
+            self.logger.warning(f"Left {dates_unread} of {len(data)} deals without a date: theirs could not be read")
 
         return transformed
 

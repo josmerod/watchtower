@@ -174,10 +174,10 @@ def test_the_file_names_the_zone_and_the_instant_whatever_the_clock_of_the_machi
 # WARNING line per run says how many of how many were read, and a page whose every article is skipped fails the run.
 
 
-def _deal(number: int, *, titled: bool = True) -> str:
-    """One article of a doubled page: with the title Lifetimo gives a deal, or without it, as a page whose markup changed gives it."""
+def _deal(number: int, *, titled: bool = True, date: str = "05/12/2026") -> str:
+    """One article of a doubled page: with the title Lifetimo gives a deal, or without it, as a page whose markup changed gives it; and with the ``date`` its page states."""
     title = f'<h3 class="elementor-post__title"><a href="https://example.invalid/deals/{number}">Deal {number}</a></h3>' if titled else ""  # a made-up address: no site is asked
-    return f'<article class="elementor-post platform-ai">{title}<div class="elementor-post__excerpt">What deal {number} is about</div><span class="elementor-post-date">05/12/2026</span></article>'
+    return f'<article class="elementor-post platform-ai">{title}<div class="elementor-post__excerpt">What deal {number} is about</div><span class="elementor-post-date">{date}</span></article>'
 
 
 def _page(*articles: str):
@@ -337,3 +337,88 @@ def test_a_deal_that_cannot_be_built_is_dropped_and_its_line_says_what_error_tex
     assert deals == []  # the deal is dropped, as before
     assert s.loud(caplog, etl_instance.logger.name) == [s.Said("WARNING", f"Transformation error for deal One deal: {said}", False)]
     _says_nothing_of_the_page(caplog.text)
+
+
+# The date of a deal that the reading cannot make used to be dropped in silence, by a bare ``except: pass`` (the class of T-440). The
+# deal goes in without its date, as before; the deals left so are counted now: one WARNING line per run says how many of how many were
+# read, and no line comes when there is none. The handler catches by class what the reading can raise, and nothing else.
+
+UNREADABLE_DATES = [  # what the page states for a date that cannot be read, and the error the reading raises for it
+    pytest.param("5 December 2026", id="no slashes: ValueError"),
+    pytest.param("05/12/2026/extra", id="four parts: ValueError"),
+    pytest.param("31/04/2026", id="a day the month lacks: ValueError"),
+    pytest.param("05/thirteen/2026", id="a part that is no number: ValueError"),
+    pytest.param(b"05/12/2026", id="bytes: TypeError"),
+    pytest.param(["05", "12", "2026"], id="a list: AttributeError"),
+]
+READABLE = "05/12/2026"
+THE_LINE = "Left {left} of {total} deals without a date: theirs could not be read"
+
+
+def _lines_that_say_left(caplog) -> list[str]:
+    """What was said of deals left without a date, from any logger."""
+    return [line.message for line in s.loud(caplog) if "without a date" in line.message]
+
+
+@pytest.mark.parametrize("date_str", UNREADABLE_DATES)
+def test_a_deal_whose_date_cannot_be_read_goes_in_without_its_date_and_is_counted_in_one_warning_line(caplog, date_str):
+    """The date the page states cannot be read: the deal goes in without its date, as before, and one WARNING line says how many deals of how many were left so. It names no address."""
+    etl_instance = etl.LifetimoETL()
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        rows = etl_instance.transform([{**ONE_RAW_DEAL, "date_str": date_str}])
+
+    said = THE_LINE.format(left=1, total=1)
+    assert len(rows) == 1 and rows[0]["published_at"] is None  # the deal goes in, without its date, as before
+    assert s.loud(caplog, etl_instance.logger.name) == [s.Said("WARNING", said, False)]
+    assert _lines_that_say_left(caplog) == [said]
+    _says_nothing_of_the_page(caplog.text)
+
+
+@pytest.mark.parametrize("dates", [("05/12/2026", "31/04/2026", "05/12/2026", "05/12/2026", "5 December 2026")], ids=["two of five"])
+def test_the_deals_whose_date_cannot_be_read_are_counted_in_one_warning_line_and_the_run_ends_well(monkeypatch, caplog, dates):
+    """Every deal goes in, with its date or without it. One WARNING line, and one alone, says how many deals were left without a date of how many were read; the run ends well, as before."""
+    monkeypatch.setattr(etl.requests, "get", _page(*[_deal(number, date=date) for number, date in enumerate(dates, 1)]))
+    etl_instance = etl.LifetimoETL()
+    etl_instance.max_retries = 0
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        metrics = etl_instance.run()
+
+    said = THE_LINE.format(left=sum(date != READABLE for date in dates), total=len(dates))
+    assert metrics.records_loaded == len(dates) and metrics.is_successful
+    assert s.loud(caplog, etl_instance.logger.name) == [s.Said("WARNING", said, False)]
+    assert _lines_that_say_left(caplog) == [said]
+    _says_nothing_of_the_page(caplog.text)
+
+
+def test_a_deal_whose_page_states_no_date_goes_in_without_it_and_nothing_is_said(caplog):
+    """No date is stated for a deal: nothing was there to read, so nothing was dropped. The deal goes in without its date, as before, and no line at WARNING or above comes out of the transform."""
+    etl_instance = etl.LifetimoETL()
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        rows = etl_instance.transform([{**ONE_RAW_DEAL, "date_str": ""}])
+
+    assert len(rows) == 1 and rows[0]["published_at"] is None
+    assert s.loud(caplog, etl_instance.logger.name) == []
+
+
+class _ADateReaderThatRaisesAnotherError:
+    """The ``datetime`` of the module when the reading of a date raises an error the reading is not known to raise."""
+
+    now = staticmethod(datetime.now)  # the clock of the stamp of a deal goes on
+
+    def __call__(self, *args, **kwargs):
+        raise RuntimeError("changed input")
+
+
+def test_an_error_the_reading_of_a_date_is_not_known_to_raise_is_not_swallowed(monkeypatch, caplog):
+    """The handler of the date was bare: it swallowed whatever the reading raised. It catches by class now: an error of another class comes out of it, the handler around the deal drops the deal, and its line says the error."""
+    monkeypatch.setattr(etl, "datetime", _ADateReaderThatRaisesAnotherError())
+    etl_instance = etl.LifetimoETL()
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        rows = etl_instance.transform([ONE_RAW_DEAL])
+
+    assert rows == []  # the deal is dropped: the error was not swallowed
+    assert s.loud(caplog, etl_instance.logger.name) == [s.Said("WARNING", "Transformation error for deal One deal: RuntimeError: changed input", False)]
