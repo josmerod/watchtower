@@ -68,7 +68,8 @@ ALWAYS run Python through **uv** so the locked environment is used.
   `stamp_writers_allowed_platform.py`, with its reason. One module at a time:
   `-k "<a word of its path>"`. `Tests/unit/test_stamp_readers.py` reads every
   module of `src` but the time helpers for a date read by hand (`fromisoformat`,
-  `strptime`, `timestamp`): a stamp of ours is read through `read_stamp()`
+  `strptime`, `timestamp`, and `fromtimestamp` when the call gives no zone): a
+  stamp of ours is read through `read_stamp()`
   (`in_utc(read_stamp(text))` next to an aware clock), and a line that stays goes
   into `ALLOWED` of `Tests/unit/stamp_readers_allowed.py` with a reason that
   starts with `SOURCE:`, `OURS:` or `UNREAD:`. The `UNREAD` entries are reader

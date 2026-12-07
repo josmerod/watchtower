@@ -102,9 +102,10 @@ _NEVER = datetime.max.replace(tzinfo=_MADRID)
 class CinemaFileRepository(BaseRepository[Any]):
     """A repository over one file of the cinema ETL, which the first cycle after a deploy has not written yet.
 
-    ``BaseRepository.get`` logs a file it cannot read at ERROR and raises. A file that is not there yet
-    is the expected state of a fresh deploy, not a failure: it is said once at INFO and reads as no
-    data. Nothing is cached for it, so the sessions show as soon as the first cycle writes them.
+    ``BaseRepository.get`` raises for a file that is there and cannot be read, and says it at DEBUG: the line a reader
+    sees is the one this tab writes when it catches the error (T-454). A file that is not there yet is the expected
+    state of a fresh deploy, not a failure: it is said once at INFO and reads as no data. Nothing is cached for it, so
+    the sessions show as soon as the first cycle writes them.
     """
 
     def get(self, force_refresh: bool = False) -> Any:

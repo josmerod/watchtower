@@ -24,8 +24,8 @@ import pytest
 
 from src.alerts import rules_store
 from src.services.content_search import build_index
-from src.web.dashboard.components import benchmarks_tab, price_watch_tab, security_tab, spanish_public_aid_tab, tech_radar_tab
 from src.web.dashboard import utils as dashboard_utils
+from src.web.dashboard.components import benchmarks_tab, price_watch_tab, security_tab, spanish_public_aid_tab, tech_radar_tab
 from Tests.etl.clocks import madrid_clock, utc_clock
 
 MOMENT = datetime(2026, 11, 28, 12, 20)  # the wall clock of UTC, naive: what utc_now() gives
