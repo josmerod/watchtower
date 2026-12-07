@@ -25,7 +25,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("WiredETL")
+logger = get_logger("src.etl.news.news_get_wired")
 
 RSS_FEED = "https://www.wired.com/feed/rss"
 

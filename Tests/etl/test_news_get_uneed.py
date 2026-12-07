@@ -237,7 +237,7 @@ def _saved(root: Path) -> list[dict[str, Any]]:
 
 def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     """Every line the ETL's logger wrote, whatever its level."""
-    return [record.getMessage() for record in caplog.records if record.name == "UneedETL"]
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
 
 
 # --- The run ---
@@ -324,12 +324,12 @@ def test_fails_loudly_when_the_links_are_no_launch_cards(monkeypatch: pytest.Mon
     """
     page = _FakePage([GOOD], [_FakeLink("/tool/animatedwebs", text="#AnimatedWebs", description_at=1), _FakeLink("/tool/directorylaunch", text="#DirectoryLaunch", description_at=1)])
     _browser(monkeypatch, page)
-    caplog.set_level(logging.WARNING, logger="UneedETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(RuntimeError, match="No products scraped"):
         etl.main()
 
-    warnings = [record.getMessage() for record in caplog.records if record.name == "UneedETL" and record.levelno == logging.WARNING]
+    warnings = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.WARNING]
     assert any("2 links to a tool but not one launch card" in line for line in warnings)
     assert not (root / "data" / "uneed").exists()
     assert (root / "logs" / etl.DEBUG_HTML_NAME).read_text(encoding="utf-8") == PAGE_HTML
@@ -490,7 +490,7 @@ class _Unreadable(dict):
 
 def test_the_line_of_a_product_that_cannot_be_processed_names_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
     """The line interpolated the error of the record. It names its type: the message quotes what the page carried."""
-    caplog.set_level(logging.WARNING, logger="UneedETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     processed = etl.process_data([{"name": "Kept", "url": "https://example.test/tool/kept", "description": ""}, _Unreadable(name="Lost")])
 
@@ -507,7 +507,7 @@ def test_the_lines_of_a_run_that_reads_nothing_and_cannot_keep_the_page_name_the
 
     _browser(monkeypatch, _FakePage([GOOD], []))
     monkeypatch.setattr(etl, "open", refusing_open, raising=False)  # the ``open`` the module calls is the builtin
-    caplog.set_level(logging.WARNING, logger="UneedETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(RuntimeError, match="No products scraped"):
         etl.main()
@@ -519,7 +519,7 @@ def test_the_lines_of_a_run_that_reads_nothing_and_cannot_keep_the_page_name_the
 def test_the_line_of_the_run_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, _no_wait: list[float], caplog: pytest.LogCaptureFixture) -> None:
     """The navigation fails with the address in the message of its error: the line of the run names the type alone."""
     _browser(monkeypatch, _FakePage([GOOD], _links(), navigation_error=PlaywrightError(MARK)))
-    caplog.set_level(logging.WARNING, logger="UneedETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(PlaywrightError):
         etl.main()
