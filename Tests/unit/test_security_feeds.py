@@ -10,6 +10,7 @@ import tenacity
 
 from src.alerts import rules_store
 from src.etl.security import security_feeds_etl as etl
+from src.utils import retry
 from src.web.dashboard.components import security_tab
 from Tests.etl import etl_log_types_support as s
 
@@ -144,7 +145,7 @@ def _saved(root):
 def test_a_failed_kev_request_is_tried_four_times_and_raises(monkeypatch, caplog):
     """The request's own exception ends the listing: the error ``@with_retry`` retries is the one it lets through."""
     monkeypatch.setattr(etl.fetch_kev.retry, "wait", tenacity.wait_none())  # the shared policy waits between attempts; not here
-    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     attempts = _refusing(monkeypatch)
 
     with pytest.raises(etl.requests.ConnectionError):
@@ -156,7 +157,7 @@ def test_a_failed_kev_request_is_tried_four_times_and_raises(monkeypatch, caplog
 
 def test_a_failed_rss_request_is_raised_after_logging(monkeypatch, caplog):
     """No retry policy on the RSS feeds: one attempt, one line that names the class of the error, and the error is the caller's."""
-    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     attempts = _refusing(monkeypatch)
 
     with pytest.raises(etl.requests.ConnectionError):
@@ -177,7 +178,7 @@ def test_a_failed_rss_request_is_raised_after_logging(monkeypatch, caplog):
 def test_one_failed_listing_is_skipped_and_the_others_are_saved(monkeypatch, tmp_path, caplog, refused, kept, expected_attempts, line):
     """One failed listing is logged and skipped: the run saves the rest and ends with exit 0."""
     _run_hermetic(monkeypatch, tmp_path)
-    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     attempts = _get_answering(monkeypatch, refusing=refused)
 
     etl.main()  # no error: the other listings are saved
@@ -247,7 +248,7 @@ def test_a_failed_kev_read_leaves_the_stack_cve_alert_rules_as_they_are(monkeypa
     """
     _run_hermetic(monkeypatch, tmp_path)
     handed = _spy_on_the_alert_store(monkeypatch)
-    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     _get_answering(monkeypatch, refusing={KEV})
 
     etl.main()  # the run ends well: three listings were read
@@ -295,7 +296,7 @@ def test_a_corrupt_alert_store_fails_the_run_and_is_left_as_it_is(monkeypatch, t
     store = _with_a_corrupt_store(monkeypatch, tmp_path)
     previous = _with_previous_file(tmp_path)
     before = _files(tmp_path)
-    caplog.set_level(logging.INFO, logger="SecurityFeedsETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     _get_answering(monkeypatch)
 
     with pytest.raises(rules_store.RulesStoreCorrupt) as failed:
@@ -324,8 +325,8 @@ def test_the_lines_of_a_failed_listing_name_the_class_of_the_error_and_its_statu
     """KEV is asked four times (the shared policy) and an RSS feed once: every attempt leaves its line, and none names the address. The error is the caller's, as before."""
     monkeypatch.setattr(etl.fetch_kev.retry, "wait", tenacity.wait_none())
     monkeypatch.setattr(etl, "CISA_KEV_URL", KEYED)
-    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
-    caplog.set_level(logging.WARNING, logger="watchtower.retry")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    caplog.set_level(logging.WARNING, logger=retry.logger.name)
 
     def get(url, **kwargs):
         raise make_error()
@@ -336,7 +337,7 @@ def test_the_lines_of_a_failed_listing_name_the_class_of_the_error_and_its_statu
     with pytest.raises(type(make_error())):
         etl._fetch_rss_feed({"url": KEYED, "source": "krebs", "platform": "krebsonsecurity"})
 
-    assert s.loud(caplog, "SecurityFeedsETL") == [s.Said("ERROR", f"Could not fetch CISA KEV: {said}", False)] * 4 + [s.Said("ERROR", f"Could not fetch krebs: {said}", False)]
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", f"Could not fetch CISA KEV: {said}", False)] * 4 + [s.Said("ERROR", f"Could not fetch krebs: {said}", False)]
     assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
@@ -344,15 +345,15 @@ def test_the_line_that_closes_a_run_that_read_nothing_keeps_the_class_and_the_me
     """The real flow to the line of ``main``: every listing fails, and the run ends with the error that says it read nothing. The previous file stays."""
     _run_hermetic(monkeypatch, tmp_path)
     previous = _with_previous_file(tmp_path)
-    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
     _get_answering(monkeypatch, refusing=set(ROUTES))
 
     with pytest.raises(RuntimeError, match="Security feeds ETL read nothing"):
         etl.main()
 
     said = "Security feeds ETL failed: RuntimeError: Security feeds ETL read nothing: every source failed or answered with no items (see the errors above); nothing was saved and the previous file is kept"
-    assert s.loud(caplog, "SecurityFeedsETL")[-1] == s.Said("ERROR", said, False)
-    assert not any(line.traceback for line in s.loud(caplog, "SecurityFeedsETL"))
+    assert s.loud(caplog, etl.logger.name)[-1] == s.Said("ERROR", said, False)
+    assert not any(line.traceback for line in s.loud(caplog, etl.logger.name))
     assert previous.read_bytes() == PREVIOUS
 
 
@@ -363,12 +364,12 @@ def test_the_line_that_closes_a_run_names_the_class_and_the_status_of_a_request_
         raise s.http_error(KEYED, status=503)
 
     monkeypatch.setattr(etl, "fetch_security_feed", refusing)
-    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(etl.requests.HTTPError):
         etl.main()
 
-    assert s.loud(caplog, "SecurityFeedsETL") == [s.Said("ERROR", "Security feeds ETL failed: HTTPError 503", False)]
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", "Security feeds ETL failed: HTTPError 503", False)]
     assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
@@ -405,23 +406,23 @@ def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_and_the_class_of_a
     T-410 says one: its class, and its message only when it quotes no address. The entries are returned, as before."""
     _answering(monkeypatch, RSS)
     _parser_that_stops_with(monkeypatch, ValueError(f"could not parse {MADE_UP}"))
-    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     entries = etl._fetch_rss_feed(KREBS)
 
     assert [entry["title"] for entry in entries] == ["News A"]  # the entry is returned, as before
-    assert s.loud(caplog, "SecurityFeedsETL") == [s.Said("WARNING", "Feed parse warning (krebs): ValueError", False)]
+    assert s.loud(caplog, etl.logger.name) == [s.Said("WARNING", "Feed parse warning (krebs): ValueError", False)]
     assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
 
 
 def test_the_line_of_a_feed_that_is_not_well_formed_names_the_feed_and_keeps_what_the_parser_said_of_it(monkeypatch, caplog):
     """The error of the parser itself quotes no address: its class and where it stopped are said, and the feed is named, as before, by its source."""
     _answering(monkeypatch, TRUNCATED)
-    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert etl._fetch_rss_feed(KREBS) == []  # no entry in it, as before
 
-    (said, *others) = s.loud(caplog, "SecurityFeedsETL")
+    (said, *others) = s.loud(caplog, etl.logger.name)
     assert not others and said.level == "WARNING" and said.message.startswith("Feed parse warning (krebs): SAXParseException: ")
     assert "example.invalid" not in caplog.text
 

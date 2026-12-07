@@ -179,7 +179,7 @@ def _no_remote_browser(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _every_line(caplog: pytest.LogCaptureFixture) -> None:
     """Capture the ETL's logger from DEBUG up: an address printed at any level is caught."""
-    caplog.set_level(logging.DEBUG, logger="ReplicateExploreETL")
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
 
 
 @pytest.fixture
@@ -197,7 +197,7 @@ def _browser(monkeypatch: pytest.MonkeyPatch, page: _FakePage, **options: Any) -
 
 def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     """Every line the ETL's logger wrote, whatever its level."""
-    return [record.getMessage() for record in caplog.records if record.name == "ReplicateExploreETL"]
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
 
 
 def _model(qualified_name: str, text: str | None = None, **kwargs: Any) -> _FakeLink:

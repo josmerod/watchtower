@@ -26,7 +26,7 @@ from src.services.data_loader import NEWS_SOURCES_CONFIG
 from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("TrendsETL")
+logger = get_logger("src.etl.analytics.trends_etl")
 
 OUTPUT_DIR = Path(get_project_root()) / "data" / "analytics" / "trends"
 

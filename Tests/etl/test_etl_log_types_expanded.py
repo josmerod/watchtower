@@ -176,12 +176,13 @@ def test_package_registry_says_of_a_registry_that_could_not_be_read_the_class_of
     _says_nothing_of_it(caplog.text, json.dumps(etl.metrics.errors_detail, default=str))
 
 
-# Each ETL of the five: the name of its class in its module, and the name ``main`` gives its logger.
+# Each ETL of the five: the name of its class in its module, and the name ``main`` gives its logger. ``None``: ``main``
+# names it with the path of its module (T-472), and the test reads that name off the module, as no test types it.
 RUNS = {
-    "github_analytics_etl": ("GithubAnalyticsETL", "GithubAnalyticsETL"),
-    "hashnode_etl": ("HashnodeETL", "HashnodeETL"),
+    "github_analytics_etl": ("GithubAnalyticsETL", None),
+    "hashnode_etl": ("HashnodeETL", None),
     "kaggle_etl": ("KaggleETL", "src.etl.expanded.kaggle_etl"),
-    "openalex_etl": ("OpenAlexETL", "OpenAlexETL"),
+    "openalex_etl": ("OpenAlexETL", None),
     "package_registry_etl": ("PackageRegistryETL", "PackageRegistryETL"),
 }
 CLOSES = [
@@ -198,6 +199,7 @@ def test_the_line_that_closes_a_failed_run_says_the_class_of_the_error_and_its_f
     """The line of ``main``: the class of the error, then the frames of where it happened, on a record without a traceback; and the error is raised again."""
     module = importlib.import_module(f"src.etl.expanded.{name}")
     etl_class, logger_name = RUNS[name]
+    logger_name = logger_name or module.__name__  # ``None``: ``main`` names its logger with the path of the module, which no test types
 
     class RunThatRaises:
         def __init__(self, *args: Any, **kwargs: Any) -> None:

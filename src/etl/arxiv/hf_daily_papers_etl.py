@@ -47,7 +47,7 @@ from src.utils.logging import get_logger
 from src.utils.openalex_auth import openalex_auth_headers
 from src.utils.retry import with_retry
 
-logger = get_logger("HFDailyPapersETL")
+logger = get_logger("src.etl.arxiv.hf_daily_papers_etl")
 
 HF_DAILY_PAPERS_URL = "https://huggingface.co/api/daily_papers"
 

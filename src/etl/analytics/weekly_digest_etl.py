@@ -39,7 +39,7 @@ from src.utils.datetime_utils import in_utc, sortable_date, utc_now, utc_stamp
 from src.utils.file_system import get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("WeeklyDigestETL")
+logger = get_logger("src.etl.analytics.weekly_digest_etl")
 
 ETL_NAME = "weekly_digest"
 LOOKBACK_DAYS = 7

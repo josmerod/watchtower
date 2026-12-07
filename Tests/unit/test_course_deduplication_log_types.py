@@ -20,7 +20,7 @@ import pytest
 from src.utils import course_deduplication
 from src.utils.course_deduplication import deduplicate_courses_file
 
-LOGGER = "course_deduplication"
+LOGGER = course_deduplication.logger.name
 HOST = "example.invalid"  # made up
 KEY = "NOT-A-REAL-KEY"  # made up
 KEYED = f"https://{HOST}/a?key={KEY}"  # an address a course may hold, as an error of the file may quote it

@@ -44,7 +44,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("StackReleasesETL")
+logger = get_logger("src.etl.github.stack_releases_etl")
 
 OUTPUT_SUBDIR = "data/github"
 ETL_NAME = "stack_releases"

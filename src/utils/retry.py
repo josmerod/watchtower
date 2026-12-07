@@ -77,7 +77,7 @@ from src.exceptions.base import error_text
 from src.utils.datetime_utils import in_utc
 from src.utils.logging import get_logger
 
-logger = get_logger("watchtower.retry")
+logger = get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Retryable exception set

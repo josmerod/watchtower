@@ -18,7 +18,7 @@ from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("ReplicateModelsETL")
+logger = get_logger("src.etl.ai_platforms.replicate_models_etl")
 
 
 BASE_URL = "https://api.replicate.com/v1/collections/trending"

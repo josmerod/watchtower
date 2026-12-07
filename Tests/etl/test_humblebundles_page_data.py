@@ -357,7 +357,7 @@ def test_a_run_where_no_page_holds_a_bundle_ends_the_run_and_keeps_the_previous_
 
 def test_one_failed_listing_costs_only_that_listing(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """One listing of four fails: it is logged and skipped, the others are saved, and the run ends normally."""
-    caplog.set_level(logging.ERROR, logger="HumbleBundleETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
     _previous_run(root)
     books = _page(_line(_bundle("learn-rust", ["The Rust Programming Language"], category="books")))
     site = _site(monkeypatch, {LISTINGS[0]: TIMEOUT, LISTINGS[1]: books})
@@ -367,7 +367,7 @@ def test_one_failed_listing_costs_only_that_listing(monkeypatch: pytest.MonkeyPa
     assert [record["title"] for record in json.loads((root / SAVED).read_text(encoding="utf-8"))] == ["Learn Rust"]
     assert site.visited == [HOME, *LISTINGS]
     # The line names the listing by its type and says the class of the error, with its message when it is a local one: no address (T-410)
-    assert "Error scraping games bundles: Error: Page.goto: Timeout 60000ms exceeded." in [record.getMessage() for record in caplog.records if record.name == "HumbleBundleETL"]
+    assert "Error scraping games bundles: Error: Page.goto: Timeout 60000ms exceeded." in [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
 
 
 def test_the_script_exits_1_and_saves_nothing_when_no_bundle_was_read(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -414,7 +414,7 @@ def _screenshot(root: Path, kind: str) -> str:
 
 def test_the_start_of_the_run_is_logged_once(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The script's entry point logged the start of the run twice: once per run now."""
-    caplog.set_level(logging.INFO, logger="HumbleBundleETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     _site(monkeypatch, {LISTINGS[0]: _page(_line(_bundle("survival-fittest", ["Palworld"])))})
     monkeypatch.setattr(asyncio, "run", run_coroutine)
 
@@ -426,7 +426,7 @@ def test_the_start_of_the_run_is_logged_once(monkeypatch: pytest.MonkeyPatch, ro
 
 def test_a_failed_cookie_visit_costs_no_listing(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The visit that establishes cookies was the run's single point of failure: it is logged and the listings are read without them."""
-    caplog.set_level(logging.ERROR, logger="HumbleBundleETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
     _previous_run(root)
     site = _site(monkeypatch, {HOME: TIMEOUT, LISTINGS[0]: _page(_line(_bundle("survival-fittest", ["Palworld"])))})
 
@@ -434,7 +434,8 @@ def test_a_failed_cookie_visit_costs_no_listing(monkeypatch: pytest.MonkeyPatch,
 
     assert [record["title"] for record in json.loads((root / SAVED).read_text(encoding="utf-8"))] == ["Survival Fittest"]
     assert site.visited == [HOME, *LISTINGS]
-    assert f"Could not open the home page to establish cookies ({type(TIMEOUT).__name__}); reading the listings without them" in [record.getMessage() for record in caplog.records if record.name == "HumbleBundleETL"]
+    kept = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert f"Could not open the home page to establish cookies ({type(TIMEOUT).__name__}); reading the listings without them" in kept
 
 
 def test_a_run_that_reads_every_listing_leaves_no_debug_file_behind(monkeypatch: pytest.MonkeyPatch, fresh_root: Path) -> None:
@@ -506,12 +507,12 @@ class _BundleObjectWhoseDataCannotBeRead(dict):
 
 def _lines_at(caplog: pytest.LogCaptureFixture, level: int, start: str) -> list[str]:
     """The lines of the ETL's logger at ``level`` that start with ``start``, in order."""
-    return [record.getMessage() for record in caplog.records if record.name == "HumbleBundleETL" and record.levelno == level and record.getMessage().startswith(start)]
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == level and record.getMessage().startswith(start)]
 
 
 def test_the_debug_line_of_a_bundle_that_could_not_be_read_from_the_markup_says_the_class_of_an_error_whose_message_quotes_an_address(scraper: etl.HumbleBundleScraper, caplog: pytest.LogCaptureFixture) -> None:
     """The line quoted the message of the error. It says what ``error_text`` keeps of it: the class alone when the message quotes an address, and at DEBUG as before."""
-    caplog.set_level(logging.DEBUG, logger="HumbleBundleETL")
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
 
     assert scraper._extract_bundle_info(_ElementWhoseMarkupCannotBeRead(), "games") is None  # the bundle is missed, never malformed, as before
 
@@ -521,7 +522,7 @@ def test_the_debug_line_of_a_bundle_that_could_not_be_read_from_the_markup_says_
 
 def test_the_debug_line_of_a_bundle_that_could_not_be_read_from_the_script_data_says_the_class_of_an_error_whose_message_quotes_an_address(scraper: etl.HumbleBundleScraper, caplog: pytest.LogCaptureFixture) -> None:
     """The same for an object of the script data: the class of the error, and neither the address nor the message, at DEBUG."""
-    caplog.set_level(logging.DEBUG, logger="HumbleBundleETL")
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
 
     assert scraper._extract_bundle_from_js_object(_BundleObjectWhoseDataCannotBeRead({"product_machine_name": "a_tool"}), "all") is None
 
@@ -531,12 +532,12 @@ def test_the_debug_line_of_a_bundle_that_could_not_be_read_from_the_script_data_
 
 def test_the_line_of_a_page_kept_for_a_look_is_a_warning_that_names_the_two_paths_it_kept(monkeypatch: pytest.MonkeyPatch, fresh_root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The line of a page kept for a look was one INFO line among those of a healthy run. It is a WARNING now, with the same words and the same two paths, and both files are there."""
-    caplog.set_level(logging.INFO, logger="HumbleBundleETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     page = _FakePage(CHALLENGE)
 
     run_coroutine(etl.HumbleBundleScraper()._keep_debug_page(page, "books", CHALLENGE))
 
-    kept = [record for record in caplog.records if record.name == "HumbleBundleETL" and record.getMessage().startswith("Kept what the books listing showed in ")]
+    kept = [record for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("Kept what the books listing showed in ")]
     assert [logging.getLevelName(record.levelno) for record in kept] == ["WARNING"]
     debug = os.path.join(str(fresh_root), DEBUG)
     assert kept[0].getMessage() == f"Kept what the books listing showed in {os.path.join(debug, 'humble_books_page.html')} and {os.path.join(debug, 'humble_books_page.png')}"

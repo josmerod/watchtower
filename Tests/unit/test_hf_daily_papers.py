@@ -488,10 +488,10 @@ def test_a_failed_enrichment_is_logged_by_its_type_never_by_its_message(monkeypa
     monkeypatch.setattr(hf_etl, "save_citation_cache", lambda cache: None)
     monkeypatch.setattr(hf_etl, "save_daily_papers", lambda recs: None)
 
-    with caplog.at_level(logging.WARNING, logger="HFDailyPapersETL"):
+    with caplog.at_level(logging.WARNING, logger=hf_etl.logger.name):
         hf_etl.main()
 
-    assert [(line.level, line.message) for line in s.loud(caplog, "HFDailyPapersETL")] == [("WARNING", "Citation enrichment failed; saving papers without counts: ReadTimeout")]
+    assert [(line.level, line.message) for line in s.loud(caplog, hf_etl.logger.name)] == [("WARNING", "Citation enrichment failed; saving papers without counts: ReadTimeout")]
 
 
 # --- T-259: the OpenAlex API key, through the shared helper (fixtures only) ---
@@ -563,11 +563,11 @@ def test_the_log_line_of_a_failed_lookup_holds_no_key(monkeypatch, caplog):
         raise hf_etl.requests.RequestException(f"down for {url}")
 
     monkeypatch.setattr(hf_etl.requests, "get", failing_get)
-    with caplog.at_level(logging.DEBUG, logger="HFDailyPapersETL"):
+    with caplog.at_level(logging.DEBUG, logger=hf_etl.logger.name):
         assert hf_etl.fetch_citation_from_openalex(OPTUNA) is None
         assert hf_etl.fetch_citation_by_title(OPTUNA) is None
 
-    lines = [record.getMessage() for record in caplog.records if record.name == "HFDailyPapersETL" and "lookup failed" in record.getMessage()]
+    lines = [record.getMessage() for record in caplog.records if record.name == hf_etl.logger.name and "lookup failed" in record.getMessage()]
     assert lines == ["OpenAlex lookup failed (RequestException)", "CrossRef lookup failed (RequestException)"]
     assert OPENALEX_KEY not in caplog.text and "down for" not in caplog.text and "api.openalex.org" not in caplog.text
 
@@ -662,7 +662,7 @@ def test_a_failed_request_is_logged_by_its_type_and_status_never_by_its_message(
     with caplog.at_level(logging.WARNING), pytest.raises(requests.HTTPError):
         hf_etl.main()
 
-    said = s.loud(caplog, "HFDailyPapersETL")
+    said = s.loud(caplog, hf_etl.logger.name)
     assert [(line.level, line.message) for line in said] == [("ERROR", "Could not fetch HF daily papers: HTTPError 503")] * 4 + [("ERROR", "HF daily papers ETL failed: HTTPError 503")]
     assert not any(line.traceback for line in said)
 

@@ -69,7 +69,7 @@ def as_logged(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 # --- Humble Bundle: the browser ---#
 
-HUMBLE = "HumbleBundleETL"  # the name the module gives its logger
+HUMBLE = humble.logger.name  # the name the module gives its logger
 
 
 def navigation_that_times_out() -> PlaywrightError:
