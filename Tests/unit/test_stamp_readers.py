@@ -8,10 +8,11 @@ where it says instead of the instant it names. ``read_stamp(text)`` answers the 
 file says it, and each module keeps its clock: ``in_utc(read_stamp(text))`` where it compares with an aware clock.
 
 The guard reads the source: the syntax tree of every module under ``src`` but the time helpers, which define the readers. A
-reader line holds a call named ``fromisoformat``, ``strptime`` or ``timestamp``. It passes when it reads through ``read_stamp()``
-(such a line holds no call of the three) or when it has an entry with its reason: ``ALLOWED`` in ``stamp_readers_allowed``. An
-entry that matches no reader call any more fails too: it is removed. What the three words of a reason are is in the docstring of
-``Tests/unit/stamp_readers_support.py``.
+reader line holds a call named ``fromisoformat``, ``strptime``, ``timestamp`` or ``fromtimestamp``. The last is named only when
+the call gives no zone, no second argument and no ``tz`` or ``timezone`` keyword (T-458): an epoch read with its zone is right
+by construction. It passes when it reads through ``read_stamp()`` (such a line holds no call of the three) or when it has an
+entry with its reason: ``ALLOWED`` in ``stamp_readers_allowed``. An entry that matches no reader call any more fails too: it
+is removed. What the three words of a reason are is in the docstring of ``Tests/unit/stamp_readers_support.py``.
 
 The reader lines of the ETL packages are entered ``UNREAD`` on ``cded6c22`` and stay for a later wave: ``UNREAD_CEILING`` is
 their number, and a wave that reads a package lowers it.
@@ -30,7 +31,7 @@ from Tests.unit import stamp_readers_support as guard
 from Tests.unit.stamp_readers_allowed import ALLOWED
 
 MODULES = [guard.relative(path, guard.CHECKOUT / "src") for path in guard.walked()]
-HOW_TO_FIX = "read through read_stamp() when the date is a stamp of ours (in_utc(read_stamp(...)) where the module compares with an aware clock); otherwise add the entry with its reason to Tests/unit/stamp_readers_allowed.py"
+HOW_TO_FIX = "read through read_stamp() when the date is a stamp of ours (in_utc(read_stamp(...)) where the module compares with an aware clock); an epoch read without its zone takes it in the call (datetime.fromtimestamp(value, tz=UTC)); otherwise add the entry with its reason to Tests/unit/stamp_readers_allowed.py"
 # What an address, a key or a host looks like: the repository is public and an entry quotes a line of the source.
 ADDRESS = re.compile(r"://|www\.|https?|\b\d{1,3}(?:\.\d{1,3}){3}\b|[A-Za-z0-9_-]*@[A-Za-z0-9-]*\.|\b(?:api_?key|token|secret|password)\b|\b[A-Za-z0-9]{32,}\b", re.IGNORECASE)
 
@@ -107,6 +108,21 @@ CASES = [
     ("the same reader twice", "a = datetime.fromisoformat(x)\nb = datetime.fromisoformat(y)", (), [("fromisoformat", 1), ("fromisoformat", 2)]),
     ("the same text twice", "if text:\n    moment = datetime.fromisoformat(text)\nelse:\n    moment = datetime.fromisoformat(text)", (), [("fromisoformat", 2), ("fromisoformat", 4)]),
     ("the same text twice, one entry", "if text:\n    moment = datetime.fromisoformat(text)\nelse:\n    moment = datetime.fromisoformat(text)", (("fromisoformat", "moment = datetime.fromisoformat(text)"),), []),
+    # The fourth name (T-458): an epoch read with its zone is right by construction and is not named; without its zone, the line is a reader line like any other.
+    ("an epoch read without its zone", "moment = datetime.fromtimestamp(value)", (), [("fromtimestamp", 1)]),
+    ("an epoch read without its zone, with an entry", "moment = datetime.fromtimestamp(value)", (("fromtimestamp", "moment = datetime.fromtimestamp(value)"),), []),
+    ("an epoch read with its zone by position", "moment = datetime.fromtimestamp(value, UTC)", (), []),
+    ("an epoch read with the zone of UTC through its class", "moment = datetime.fromtimestamp(value, timezone.utc)", (), []),
+    ("an epoch read with its zone by keyword", "moment = datetime.fromtimestamp(value, tz=UTC)", (), []),
+    ("an epoch read with its zone by the keyword timezone", "moment = datetime.fromtimestamp(value, timezone=UTC)", (), []),
+    ("an epoch read with its zone by keyword, after a keyword argument", "moment = datetime.fromtimestamp(timestamp=value, tz=UTC)", (), []),
+    ("an epoch read with None for its zone", "moment = datetime.fromtimestamp(value, None)", (), [("fromtimestamp", 1)]),  # None is the clock of the machine
+    ("an epoch read on the clock of the machine, then converted", "moment = datetime.fromtimestamp(value).astimezone(UTC)", (), [("fromtimestamp", 1)]),
+    ("two epochs on one line, one with its zone", "delta = datetime.fromtimestamp(a, UTC) - datetime.fromtimestamp(b)", (), [("fromtimestamp", 1)]),
+    ("one epoch on each line, the first with its zone", "a = datetime.fromtimestamp(x, UTC)\nb = datetime.fromtimestamp(y)", (), [("fromtimestamp", 2)]),
+    ("an epoch read on another object", "day = date.fromtimestamp(value)", (), [("fromtimestamp", 1)]),
+    ("the name fromtimestamp in a docstring", '"""It reads with datetime.fromtimestamp(value)."""', (), []),
+    ("the name fromtimestamp in a comment", "# moment = datetime.fromtimestamp(value)", (), []),
 ]
 
 

@@ -10,10 +10,15 @@ aware clock.
 
 A READER line holds a call whose name is ``fromisoformat``, ``strptime`` or ``timestamp``, whatever the object it is called on:
 ``datetime.fromisoformat(text)``, ``date.fromisoformat(value)``, ``time.fromisoformat("19:30")``, ``datetime.strptime(text, fmt)``,
-``moment.timestamp()``. The tree is read, not run, for every module under ``src`` but the time helpers, which define the readers.
+``moment.timestamp()``. The fourth name is ``fromtimestamp``, and only when the call gives no zone (T-458): an epoch read with its
+zone, ``datetime.fromtimestamp(value, tz=UTC)``, is right by construction and needs no entry; one read without it is on the
+clock of the machine, and is a reader line like any other. The call gives a zone with a second argument that is not ``None`` or
+with a ``tz`` or ``timezone`` keyword; the arguments are read as they are written (nothing is looked up behind a ``*args`` or a
+``**kwargs``).
+The tree is read, not run, for every module under ``src`` but the time helpers, which define the readers.
 ``etl/news`` is walked here: its own guards read what its scripts write, and none read what they read.
 
-The rule: a reader line passes when it reads through ``read_stamp(...)``, and such a line holds no call of the three; or when it has
+The rule: a reader line passes when it reads through ``read_stamp(...)``, and such a line holds no call of the four; or when it has
 an entry, ``(module under src, reader, text of the line) -> why``. Any other reader line fails. One line with two reader calls needs
 two entries, one by reader.
 
@@ -41,7 +46,10 @@ CHECKOUT = Path(__file__).resolve().parents[2]
 # Not walked: the time helpers define the readers the guard reads for.
 NOT_WALKED = "utils/datetime_utils.py"
 
-READERS = frozenset({"fromisoformat", "strptime", "timestamp"})
+READERS = frozenset({"fromisoformat", "strptime", "timestamp", "fromtimestamp"})
+# The one reader that is named only without its zone (T-458), and the keywords a call of it gives its zone with.
+ONLY_WITHOUT_A_ZONE = "fromtimestamp"
+ZONE_KEYWORDS = ("tz", "timezone")
 ONE_WAY = "read_stamp"
 WORDS = ("SOURCE", "OURS", "UNREAD")
 UNREAD_WHY = "UNREAD: it existed on cded6c22 and nobody has read it yet."
@@ -75,13 +83,30 @@ def _leaf(node: ast.AST) -> str:
     return node.id if isinstance(node, ast.Name) else ""
 
 
+def _is_none(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _gives_a_zone(call: ast.Call) -> bool:
+    """Whether a call of ``fromtimestamp`` says the zone it reads its epoch in: a second argument that is not ``None``, or a ``tz`` keyword that is not ``None``.
+
+    The second argument may be the zone by position (``UTC``, ``timezone.utc``); ``None`` is the clock of the machine, and gives none.
+    """
+    if len(call.args) > 1 and not _is_none(call.args[1]):
+        return True
+    return any(keyword.arg in ZONE_KEYWORDS and not _is_none(keyword.value) for keyword in call.keywords)
+
+
 def reader_calls(tree: ast.AST, lines: list[str]) -> list[Finding]:
-    """Every reader call of ``tree``, by line and by reader: two on one line are two."""
+    """Every reader call of ``tree``, by line and by reader: two on one line are two.
+
+    A call of ``fromtimestamp`` that gives its zone is not one (T-458).
+    """
     found: dict[tuple[int, str], Finding] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             reader = _leaf(node.func)
-            if reader in READERS:
+            if reader in READERS and not (reader == ONLY_WITHOUT_A_ZONE and _gives_a_zone(node)):
                 found.setdefault((node.lineno, reader), Finding(reader, node.lineno, lines[node.lineno - 1].strip()))
     return [found[key] for key in sorted(found)]
 

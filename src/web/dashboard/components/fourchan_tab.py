@@ -1,7 +1,7 @@
 """4chan Generals Tab Component for Watchtower Dashboard"""
 
 import math
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -134,12 +134,15 @@ def _count(n: int, singular: str, plural: str) -> str:
     return f"{n} {singular if n == 1 else plural}"
 
 
+# The age of a thread is the difference of two instants that name their zone (T-458): the epoch is read in UTC and the
+# clock is the aware one that ``utc_now()`` names for a path that is aware. On the clock of the machine, read without its zone
+# on both sides, the two were an hour apart within the hour of a change of hour, as in the container.
 def _relative_date(unix_ts: Any) -> str:
     """Format a unix timestamp as a short relative time («ahora», «45 min», «3 h», «2 d»); «—» without a value."""
     if unix_ts is None or unix_ts == "":
         return MISSING
     try:
-        delta = datetime.now() - datetime.fromtimestamp(int(unix_ts))
+        delta = datetime.now(UTC) - datetime.fromtimestamp(int(unix_ts), tz=UTC)
         seconds = int(delta.total_seconds())
         if seconds < 0:
             return "ahora"
@@ -156,7 +159,7 @@ def _activity_score(thread: dict[str, Any]) -> float:
     """Replies per hour since the thread's last activity (spec 06 FA4)."""
     try:
         replies = float(thread.get("replies") or 0)
-        hours = max(1.0, (datetime.now() - datetime.fromtimestamp(int(thread.get("last_modified") or 0))).total_seconds() / 3600)
+        hours = max(1.0, (datetime.now(UTC) - datetime.fromtimestamp(int(thread.get("last_modified") or 0), tz=UTC)).total_seconds() / 3600)
         return round(replies / hours, 2)
     except (ValueError, TypeError, OSError):
         return 0.0

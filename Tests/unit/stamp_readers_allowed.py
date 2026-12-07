@@ -59,6 +59,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ): "SOURCE: the name of a file of event, fourteen digits that are the wall clock of UTC at which the watcher wrote it; the name of a file is no stamp of ours, and the zone is given on the line.",
     # --- utils -------------------------------------------------------------------------------------------------------------
     (
+        "utils/logging.py",
+        "fromtimestamp",
+        '"timestamp": datetime.fromtimestamp(record.created).astimezone().isoformat(),',
+    ): "OURS: the moment a record was made, the epoch of the clock of the process and no date read from a file; the line of the common log shows the local time on purpose.",
+    (
         "utils/backup_utils.py",
         "fromisoformat",
         "return datetime.datetime.fromisoformat(modified_date_str)",
