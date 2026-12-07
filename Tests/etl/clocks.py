@@ -12,10 +12,14 @@ takes from a date without a zone (``timestamp()``) is read in the hour of Madrid
 container.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
-# The container's zone in winter: an hour ahead of UTC, with no change of hour in the middle of a test.
-MADRID = timezone(timedelta(hours=1))
+# The container's zone, the real one (T-466): an hour ahead of UTC in winter and two in summer, and the clocks change
+# on the last Sunday of March and of October. A fixed hour ahead let a reader that made up for the zone of the machine
+# with one hour pass the suite, and read an hour early in the container each summer. ``tzdata`` comes with ``uv.lock``,
+# so the zone resolves on Windows too, where the system has none.
+MADRID = ZoneInfo("Europe/Madrid")
 
 
 def madrid_clock(moment: datetime) -> type[datetime]:
@@ -27,8 +31,11 @@ def madrid_clock(moment: datetime) -> type[datetime]:
     Returns:
         A subclass of ``datetime`` to set on the module under test as its ``datetime``. ``now()`` without a zone and
         ``fromtimestamp()`` without a zone answer the wall clock of Madrid, naive, as CPython does under
-        ``TZ=Europe/Madrid``; with a zone they answer as the real ``datetime`` does. The epoch of one of its instances
-        without a zone (``timestamp()``) is the one CPython takes there: the hour of Madrid read as local time.
+        ``TZ=Europe/Madrid``, with the offset of the date: an hour ahead of UTC in winter and two in summer (T-466);
+        with a zone they answer as the real ``datetime`` does. The epoch of one of its instances without a zone
+        (``timestamp()``) is the one CPython takes there: the hour of Madrid read as local time. In the hour that comes
+        back on the last Sunday of October the ``fold`` of an instance read from an epoch says which of the two passes
+        it is.
     """
 
     class MadridClock(datetime):
