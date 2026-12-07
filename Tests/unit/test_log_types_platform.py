@@ -88,6 +88,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("api/public.py", "get_digest", "str(e)"): PUBLIC_LOCAL,
     ("api/public.py", "get_security_kev", "str(e)"): PUBLIC_LOCAL,
     ("api/public.py", "get_valencia_events", "str(e)"): PUBLIC_LOCAL,
+    # The search reads the index, and the index (``src/services/content_search.py``) makes no request: it skips a file it cannot
+    # read with a WARNING of its own and turns every field of a record into a string, so the model of an item cannot fail. What the
+    # handler can raise is local (T-479).
+    ("api/search.py", "global_search", "str(e)"): "reads the index, which makes no request, skips what it cannot read and turns every field of a record into a string: the model of an item cannot fail, and what the handler raises is local (T-479; Tests/api/test_search_log_types.py pins it)",
 }
 
 SOURCE = s.Source()
