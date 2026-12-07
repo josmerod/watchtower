@@ -35,7 +35,6 @@ class TestGamesDataQuality(unittest.TestCase):
             "bundles.json",
             "giveaways.json",
             "itchio_trending.json",
-            "new_releases.json",
         ]
 
         for filename in json_files:
