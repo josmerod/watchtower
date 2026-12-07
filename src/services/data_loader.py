@@ -364,7 +364,8 @@ AI_PLATFORMS_SOURCES_CONFIG = {
 # --- Expanded Intelligence (GitHub, StackExchange, OpenAlex, etc.) ---
 
 EXPANDED_SOURCES_CONFIG = {
-    # "date_field" is the field that dates a record of a source whose own name for it no reader looks for (T-307).
+    # "date_field" is one name: the field that dates a record of a source whose own name for it no reader looks for (T-307). The record's
+    # date is read from that field when it holds a value, else from the usual fields in their order (``SORTABLE_DATE_FIELDS``).
     "github_analytics": {
         "path": get_data_path("github_analytics", "output", "github_analytics_latest.json"),
         "name": "GitHub Trending",
@@ -382,6 +383,12 @@ EXPANDED_SOURCES_CONFIG = {
     "package_registry": {
         "path": get_data_path("package_registry", "output", "packages_latest.json"),
         "name": "Package Registry",
+        # The update: a crate of crates.io by the ``updated_at`` the source brings (by the usual fields, by its creation, which says
+        # nothing about why it is listed); a package of npm or of PyPI carries nothing there and goes on to ``published_at``. The limit of
+        # one name: a record carrying both is dated by its update, and no fetcher builds one; the rows of npm and of PyPI of a file
+        # written before the model kept ``None`` in ``updated_at`` carry the clock of the run in it, and are dated by it until the next
+        # run of the ETL rewrites the file.
+        "date_field": "updated_at",
     },
     "kaggle": {
         "path": get_data_path("kaggle", "output", "kaggle_latest.json"),
