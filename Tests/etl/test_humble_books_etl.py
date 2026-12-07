@@ -5,6 +5,7 @@ touches the network, and the output goes to a temporary project root.
 """
 
 import json
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -123,11 +124,14 @@ BOOKS_B = [
 
 
 class _FakeSettings:
-    """Minimal settings stand-in redirecting BaseETL dirs under tmp_path."""
+    """Minimal settings stand-in redirecting BaseETL dirs under tmp_path.
+
+    ``cleanup_old_data_days`` is 0: by the rule of the base class itself, 0 purges nothing, so the step of the retention runs and takes no file (T-443).
+    """
 
     def __init__(self, project_root):
         self.project_root = str(project_root)
-        self.etl = SimpleNamespace(batch_size=100)
+        self.etl = SimpleNamespace(batch_size=100, cleanup_old_data_days=0)
 
 
 @pytest.fixture
@@ -311,3 +315,22 @@ def test_a_bundle_page_that_cannot_be_read_does_not_take_the_others_down(fake_ro
     books = HumbleBooksETL().transform(pages)
 
     assert [b.title for b in books] == ["Conquer the command line", "Experiment with the Sense HAT", "The Official Raspberry Pi Beginner's Guide 2026"]
+
+
+# ---------------------------------------------------------------------------
+# A whole run: the retention of the base class runs under the double of the settings
+# ---------------------------------------------------------------------------
+
+
+def test_a_run_reaches_the_retention_and_no_line_of_it_is_written(fake_root, monkeypatch, caplog):
+    """The double of the settings carries for how many days the files of the runs are kept (T-443). The purge of the base class reads it: without it the step failed inside its own handler, where no test of this file saw it. With 0 nothing is purged, and the run ends well."""
+    etl = HumbleBooksETL()
+    bundles = parse_active_bundles(INDEX_HTML)
+    pages = [HumbleBundlePage(bundle=b, html=_bundle_page(books=books)) for b, books in zip(bundles, [BOOKS_A, BOOKS_B], strict=True)]
+    monkeypatch.setattr(etl, "extract", lambda: pages)  # read from no site: the run goes on to its load
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        metrics = etl.run()
+
+    assert metrics.records_loaded == 4 and metrics.is_successful
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == []  # the step ran, and nothing in it failed
