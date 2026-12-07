@@ -9,8 +9,9 @@ column:
 Two feeds go into one file. A feed whose request fails, or that answers with
 no entry, costs that feed alone: the file of the run keeps the entries that
 feed had in the previous ``selfhosted_latest.json``, with their dates as they
-are, and a warning says how many were kept and which of the two it was
-(T-413). A run where no feed gave an entry fails and keeps the previous file.
+are, and a warning says how many were kept and which of the two it was, or
+that the previous file held none of it (T-413, T-438). A run where no feed
+gave an entry fails and keeps the previous file.
 
 Usage:
     uv run python -m src.etl.news.news_get_selfhosted
@@ -19,7 +20,6 @@ Output:
     data/selfhosted/selfhosted_latest.json
 """
 
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -29,7 +29,7 @@ import feedparser
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
-from src.etl.news._feed import utc_name_as_offset
+from src.etl.news._feed import kept_of_missing_feeds, utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -45,6 +45,8 @@ LATEST_FILE = "selfhosted_latest.json"
 # How the warning of a feed that gave nothing ends, by the way it gave nothing (T-413).
 COULD_NOT_BE_READ = "the feed could not be read in this run"
 GAVE_NO_ENTRY = "the feed gave no entry in this run"
+# How the warning of a previous file that cannot be read begins.
+COULD_NOT_READ_PREVIOUS = "Could not read the previous file to keep the entries of a feed that is down"
 
 
 def fetch_selfhosted_feed(missing: dict[str, str] | None = None) -> list[dict[str, Any]]:
@@ -147,8 +149,8 @@ def keep_missing_feeds(entries: list[dict[str, Any]], missing: dict[str, str]) -
     A feed that was down, or that answered with no entry, took its entries out of the file until it gave entries again,
     and the run ended well. Each platform of ``missing`` now gives the entries it has in the previous
     ``selfhosted_latest.json``, as they are there, dates and all. One warning per feed names it and says how many were
-    kept, and which of the two it was: never the address of the feed. The previous file is not read while ``missing`` is
-    empty.
+    kept, or that the previous file held none of them (T-438): never the address of the feed. The previous file is not
+    read while ``missing`` is empty. The reading and the warnings are those of the helper of the family.
 
     Args:
         entries: The entries that were read.
@@ -159,38 +161,12 @@ def keep_missing_feeds(entries: list[dict[str, Any]], missing: dict[str, str]) -
     """
     if not missing:
         return entries
-    previous = _previous_entries()
-    kept: list[dict[str, Any]] = []
-    for platform, why in missing.items():
-        its = [entry for entry in previous if entry.get("platform") == platform]
-        logger.warning(f"Kept {len(its)} {'entry' if len(its) == 1 else 'entries'} of {platform} from the previous file: {why}")
-        kept.extend(its)
-    entries = entries + kept
+    previous_file = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
+    kept = kept_of_missing_feeds(missing, previous_file, by="platform", record="entry", records="entries", could_not_read=COULD_NOT_READ_PREVIOUS, logger=logger)
+    entries = entries + [entry for its in kept.values() for entry in its]
     # Newest first across feeds; entries without a parseable date sort last.
     entries.sort(key=lambda e: e.get("published") or "", reverse=True)
     return entries
-
-
-def _previous_entries() -> list[dict[str, Any]]:
-    """The entries of the previous ``selfhosted_latest.json``.
-
-    An empty list when there is no file, and one when it cannot be read, which is said: a run that could read a feed
-    does not fail for it, and rewrites the file with what it read.
-    """
-    path = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
-    try:
-        with open(path, encoding="utf-8") as handle:
-            previous = json.load(handle)
-    except FileNotFoundError:
-        return []  # the first run: nothing to keep
-    except (OSError, ValueError) as exc:
-        # The type of the error alone (T-397).
-        logger.warning(f"Could not read the previous file to keep the entries of a feed that is down: {type(exc).__name__}")
-        return []
-    if not isinstance(previous, list):
-        logger.warning("Could not read the previous file to keep the entries of a feed that is down: the file holds no list of entries")
-        return []
-    return [entry for entry in previous if isinstance(entry, dict)]
 
 
 def save_selfhosted_entries(entries: list[dict[str, Any]]) -> None:

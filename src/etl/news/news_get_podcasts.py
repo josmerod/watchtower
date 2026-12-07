@@ -1,4 +1,3 @@
-import json
 import os
 import time
 from datetime import UTC, datetime
@@ -8,6 +7,7 @@ import feedparser
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.etl.news._feed import kept_of_missing_feeds
 
 # Add the project root to the path to ensure imports work correctly
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
@@ -38,6 +38,9 @@ PODCAST_FEEDS: dict[str, str] = {
 }
 OUTPUT_DIR = os.path.join("data", "podcasts")
 LATEST_FILE = "podcasts_latest.json"
+# How the warning of a feed that gave no episode ends (T-413), and how the one of a previous file that cannot be read begins.
+GAVE_NO_EPISODE = "the feed gave no episode in this run"
+COULD_NOT_READ_PREVIOUS = "Could not read the previous file to keep the episodes of a feed that gives none"
 
 
 def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5, missing: list[str] | None = None) -> list[dict[str, Any]]:
@@ -146,8 +149,9 @@ def keep_missing_feeds(episodes: list[dict[str, Any]], missing: list[str]) -> li
     A feed that gave no episode took its episodes out of the file until it answered again, and the run ended well. Each
     feed of ``missing`` now gives the episodes it has in the previous ``podcasts_latest.json``, as they are there, dates
     and all, in its place: the file goes by feed, in the order of ``PODCAST_FEEDS``, as every run. One warning per feed
-    names it and says how many were kept: never the address of the feed. The previous file is not read while ``missing``
-    is empty.
+    names it and says how many were kept, or that the previous file held none of them (T-438): never the address of the
+    feed. The previous file is not read while ``missing`` is empty. The reading and the warnings are those of the helper
+    of the family.
 
     Args:
         episodes: The episodes that were read, processed.
@@ -158,38 +162,14 @@ def keep_missing_feeds(episodes: list[dict[str, Any]], missing: list[str]) -> li
     """
     if not missing:
         return episodes
-    previous = _previous_episodes()
+    previous_file = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
+    kept = kept_of_missing_feeds(dict.fromkeys(missing, GAVE_NO_EPISODE), previous_file, by="source", record="episode", records="episodes", could_not_read=COULD_NOT_READ_PREVIOUS, logger=logger)
     by_feed: dict[str, list[dict[str, Any]]] = {}
     for episode in episodes:
         by_feed.setdefault(str(episode.get("source")), []).append(episode)
-    for source in missing:
-        by_feed[source] = [episode for episode in previous if episode.get("source") == source]
-        count = len(by_feed[source])
-        logger.warning(f"Kept {count} {'episode' if count == 1 else 'episodes'} of {source} from the previous file: the feed gave no episode in this run")
+    by_feed.update(kept)  # a feed that gave none has no episode of this run: its kept episodes are all its place holds
     order = [source for source in PODCAST_FEEDS if source in by_feed] + [source for source in by_feed if source not in PODCAST_FEEDS]
     return [episode for source in order for episode in by_feed[source]]
-
-
-def _previous_episodes() -> list[dict[str, Any]]:
-    """The episodes of the previous ``podcasts_latest.json``.
-
-    An empty list when there is no file, and one when it cannot be read, which is said: a run that could read a feed
-    does not fail for it, and rewrites the file with what it read.
-    """
-    path = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
-    try:
-        with open(path, encoding="utf-8") as handle:
-            previous = json.load(handle)
-    except FileNotFoundError:
-        return []  # the first run: nothing to keep
-    except (OSError, ValueError) as exc:
-        # The type of the error alone (T-397).
-        logger.warning(f"Could not read the previous file to keep the episodes of a feed that gives none: {type(exc).__name__}")
-        return []
-    if not isinstance(previous, list):
-        logger.warning("Could not read the previous file to keep the episodes of a feed that gives none: the file holds no list of episodes")
-        return []
-    return [episode for episode in previous if isinstance(episode, dict)]
 
 
 def main():
