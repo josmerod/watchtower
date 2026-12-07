@@ -82,13 +82,19 @@ class TimestampedModel(BaseModel):
     @field_validator("updated_at", mode="before")
     @classmethod
     def set_updated_at(cls, v: datetime | None) -> datetime:
-        """Auto-set updated_at to current time if not provided.
+        """Fill ``updated_at`` with the clock when the build hands it an empty value.
+
+        A validator runs on a value that is handed over, not on a default: a record built without ``updated_at`` keeps
+        ``None``, and one built with ``updated_at=None``, ``""`` or ``0`` gets the clock of the models, whether or not
+        anything was updated. The same on a later assignment of ``None``, the model validating on assignment. A model
+        whose ``updated_at`` is a date of the source and not a stamp of ours declares a validator of this name that
+        returns the value as it came.
 
         Args:
-            v: Current value of updated_at.
+            v: The value the build or the assignment hands over.
 
         Returns:
-            Current datetime or provided value.
+            The value as it came, or the clock when it is empty.
         """
         return v or utc_now()
 
