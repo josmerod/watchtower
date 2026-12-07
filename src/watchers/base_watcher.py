@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from src.etl.proxy_manager import ProxyManager
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
@@ -160,6 +161,8 @@ class BaseWatcher(ABC):
 
         session = self.proxy_manager.get_session()
 
+        # The watcher is named by its name and an error by what ``error_text`` keeps: the message of a request error repeats
+        # the whole address of the page, key included. The address itself is said at INFO alone (T-410, T-446).
         for attempt in range(self.max_retries):
             try:
                 self.logger.info(f"Fetching {self.url} (attempt {attempt + 1}/{self.max_retries})")
@@ -171,10 +174,10 @@ class BaseWatcher(ABC):
                 last_exception = e
                 if attempt < self.max_retries - 1:
                     delay = self.retry_delay * (2**attempt)  # Exponential backoff
-                    self.logger.warning(f"Error fetching URL {self.url}: {e!s}. Retrying in {delay}s... (attempt {attempt + 1}/{self.max_retries})")
+                    self.logger.warning(f"Error fetching URL for {self.name}: {error_text(e)}. Retrying in {delay}s... (attempt {attempt + 1}/{self.max_retries})")
                     time.sleep(delay)
                 else:
-                    self.logger.error(f"Failed to fetch URL {self.url} after {self.max_retries} attempts: {e!s}")
+                    self.logger.error(f"Failed to fetch URL for {self.name} after {self.max_retries} attempts: {error_text(e)}")
 
         if last_exception:
             raise last_exception
@@ -262,7 +265,7 @@ class BaseWatcher(ABC):
             self.previous_state = new_state
 
         except Exception as e:
-            self.logger.error(f"Error checking watcher {self.name}: {e!s}")
+            self.logger.error(f"Error checking watcher {self.name}: {error_text(e)}")
 
     def run(self, continuous: bool = True, max_runs: int | None = None) -> None:
         """Run the watcher, either continuously or for a specified number of runs.
@@ -289,6 +292,6 @@ class BaseWatcher(ABC):
         except KeyboardInterrupt:
             self.logger.info("Watcher stopped by user")
         except Exception as e:
-            self.logger.error(f"Watcher failed: {e!s}")
+            self.logger.error(f"Watcher failed: {error_text(e)}")
 
         self.logger.info(f"Watcher {self.name} finished after {run_count} runs")
