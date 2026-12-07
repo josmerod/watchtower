@@ -600,7 +600,8 @@ def test_a_broken_source_is_empty_instead_of_failing_the_others(monkeypatch, tmp
 # --- An optional source with no file yet is empty, not an error (T-249) ---
 
 NO_FILE_YET = "no file yet (optional source, the ETL has not produced it)"
-OPTIONAL_LOGGER = "KnowledgeGardenRepository"
+# The logger a repository speaks under is read off the repository itself, never typed: a renamed logger leaves no test of this
+# section mute (T-491).
 
 
 def _optional_repository(path):
@@ -622,7 +623,7 @@ def test_an_optional_source_with_no_file_yet_is_empty_and_logs_one_info_line_per
     assert caplog.records == []
     caplog.clear()
 
-    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+    with caplog.at_level(logging.INFO, logger=repo._logger.name):
         assert repo.get(force_refresh=True) == []  # Refresh starts a new cache period, so the line comes again
         assert [record.getMessage() for record in caplog.records] == [f"Reddit XTeink: {NO_FILE_YET}: {path}"]
         assert repo.get() == []  # within the cache period the empty answer is served from the cache, and nothing is logged
@@ -638,7 +639,7 @@ def test_an_optional_source_whose_file_cannot_be_read_stays_an_error(tmp_path, c
     path.write_text("{not json", encoding="utf-8")
     repo = _optional_repository(path)
 
-    with caplog.at_level(logging.DEBUG, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
+    with caplog.at_level(logging.DEBUG, logger=repo._logger.name), pytest.raises(RepositoryError):
         repo.get()
 
     assert [record.levelname for record in caplog.records] == ["INFO", "DEBUG"]  # "Loading data from", then the failure at DEBUG (T-454)
@@ -651,7 +652,7 @@ def test_a_source_that_is_not_optional_still_fails_an_absent_file_and_says_so_at
     path = tmp_path / "missing.json"
     repo = _repository(path)
 
-    with caplog.at_level(logging.DEBUG, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
+    with caplog.at_level(logging.DEBUG, logger=repo._logger.name), pytest.raises(RepositoryError):
         repo.get()
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
@@ -664,7 +665,7 @@ def test_an_optional_source_is_read_as_soon_as_its_file_appears(tmp_path, caplog
     path = tmp_path / "not_yet.json"
     repo = _optional_repository(path)
 
-    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+    with caplog.at_level(logging.INFO, logger=repo._logger.name):
         assert repo.get() == []  # the ETL has not produced the file yet
         _write_source(path, [_ITEMS[0], _ITEMS[1]])
         assert [item["title"] for item in repo.get()] == ["Post 01", "Post 00"]  # the empty answer ends with the file appearing, not an hour later (T-197)
@@ -673,8 +674,9 @@ def test_an_optional_source_is_read_as_soon_as_its_file_appears(tmp_path, caplog
 
 
 def test_a_repository_without_a_name_names_the_file_in_the_line(tmp_path, caplog):
-    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
-        assert tab.KnowledgeGardenRepository(str(tmp_path / "source.json"), optional=True).get() == []
+    repo = tab.KnowledgeGardenRepository(str(tmp_path / "source.json"), optional=True)  # built first: its logger is read off it
+    with caplog.at_level(logging.INFO, logger=repo._logger.name):
+        assert repo.get() == []
 
     assert [record.getMessage() for record in caplog.records] == [f"source: {NO_FILE_YET}: {tmp_path / 'source.json'}"]
 
@@ -683,7 +685,8 @@ def test_the_garden_logs_an_absent_optional_source_as_info_not_error(monkeypatch
     """What ``_load_all_knowledge_data`` sees with the production config: the posts file is not there, the firmware one is."""
     missing = tmp_path / "reddit_xteink_latest.json"
     firmware = _write_source(tmp_path / "xteink_firmware_latest.json", [_ITEMS[0]])
-    monkeypatch.setattr(tab, "_repositories", {"reddit_xteink": _optional_repository(missing), "xteink_firmware": _repository(firmware, "XTeink Firmware")})
+    posts = _optional_repository(missing)  # both repositories are of the one class: its logger is the one they both speak under
+    monkeypatch.setattr(tab, "_repositories", {"reddit_xteink": posts, "xteink_firmware": _repository(firmware, "XTeink Firmware")})
 
     with caplog.at_level(logging.ERROR):
         data = tab._load_all_knowledge_data()
@@ -693,7 +696,7 @@ def test_the_garden_logs_an_absent_optional_source_as_info_not_error(monkeypatch
 
     for repo in tab._repositories.values():  # a new cache period for both: every line is written again, once
         repo.clear_cache()
-    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+    with caplog.at_level(logging.INFO, logger=posts._logger.name):
         tab._load_all_knowledge_data()
     assert [record.getMessage() for record in caplog.records] == [
         f"Reddit XTeink: {NO_FILE_YET}: {missing}",
