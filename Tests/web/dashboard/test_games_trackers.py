@@ -875,6 +875,22 @@ def test_a_file_that_nothing_can_date_is_not_called_stale(tmp_path) -> None:
     assert games_tab._items_last_seen([], gone) is None
 
 
+def test_a_file_with_the_stamps_of_before_next_to_those_of_today_is_dated_by_its_newest_item(tmp_path) -> None:
+    """Mixed (T-427): a run keeps the first sighting of a known record as the file wrote it, so the file of a tracker holds the
+    stamps of before, without their zone, next to the stamps of today. The file is dated by its newest item whichever class that
+    one is in, and a stamp without its zone is UTC: read as the clock of Madrid, the bare stamp here would be an hour older than
+    the other, and the file would be dated by that one."""
+    gone = SimpleNamespace(data_path=tmp_path / "fanatical_deals.json")  # no file there: only the stamps date it
+    newest = pd.Timestamp("2026-11-25 06:00", tz="UTC")
+    bare_is_newest = [{"last_seen_at": "2026-11-25T06:00:00"}, {"last_seen_at": "2026-11-25T05:30:00+00:00"}]
+    zoned_is_newest = [{"last_seen_at": "2026-11-25T05:30:00"}, {"last_seen_at": "2026-11-25T07:00:00+01:00"}]
+    one_instant_in_two_ways = [{"last_seen_at": "2026-11-25T06:00:00"}, {"last_seen_at": "2026-11-25T07:00:00+01:00"}]
+
+    assert games_tab._items_last_seen(bare_is_newest, gone) == newest
+    assert games_tab._items_last_seen(zoned_is_newest, gone) == newest
+    assert games_tab._items_last_seen(one_instant_in_two_ways, gone) == newest
+
+
 def test_the_threshold_of_a_keyed_file_is_the_one_the_watcher_holds() -> None:
     """The tab keeps a constant of its own (the dashboard imports no watcher): this pins it to the registry."""
     from src.watchers.data_freshness_watcher import SOURCE_FILES
