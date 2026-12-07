@@ -271,18 +271,18 @@ def _what_json_says_of(text: str) -> str:
 
 
 def test_a_file_that_cannot_be_read_is_one_debug_line_and_an_error_that_names_what_failed(tmp_path, caplog) -> None:
+    """And the path once: the read says it, and ``get()`` wrapped its error again with the path in front (found while integrating T-454)."""
     path = tmp_path / "deals.json"
     path.write_text("{not json", encoding="utf-8")
     repo = ListRepository(path)
-    failed = f"Failed to load data from {path}: RepositoryError: Failed to read file {path}: {_what_json_says_of('{not json')}"
+    failed = f"Failed to read file {path}: {_what_json_says_of('{not json')}"
 
     with caplog.at_level(logging.DEBUG), pytest.raises(RepositoryError) as raised:
         repo.get()
 
     assert _said(caplog, repo._logger.name) == [(logging.INFO, f"Loading data from {path}"), (logging.DEBUG, failed)]
-    assert str(raised.value) == failed
-    assert isinstance(raised.value.__cause__, RepositoryError)  # the read failed; what the JSON module raised is beneath it
-    assert type(raised.value.__cause__.__cause__).__name__ == "JSONDecodeError"
+    assert str(raised.value) == failed and str(raised.value).count(str(path)) == 1
+    assert isinstance(raised.value.__cause__, json.JSONDecodeError)  # what the JSON module raised, beneath the error of the repository
 
 
 def test_the_repository_writes_no_line_at_warning_or_above_for_a_file_it_cannot_read(tmp_path, caplog) -> None:
@@ -296,8 +296,8 @@ def test_the_repository_writes_no_line_at_warning_or_above_for_a_file_it_cannot_
 
     assert [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING] == []
     assert [message for level, message in _said(caplog, "ListRepository") if level == logging.DEBUG] == [
-        f"Failed to load data from {broken}: RepositoryError: Failed to read file {broken}: {_what_json_says_of('{not json')}",
-        f"Failed to load data from {tmp_path / 'missing.json'}: FileNotFoundError: Data file not found: {tmp_path / 'missing.json'}",
+        f"Failed to read file {broken}: {_what_json_says_of('{not json')}",
+        f"Failed to load data from {tmp_path / 'missing.json'}: FileNotFoundError",  # its message only repeated the path that opens this one
     ]
 
 

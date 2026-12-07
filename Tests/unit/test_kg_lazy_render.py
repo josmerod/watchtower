@@ -642,7 +642,7 @@ def test_an_optional_source_whose_file_cannot_be_read_stays_an_error(tmp_path, c
         repo.get()
 
     assert [record.levelname for record in caplog.records] == ["INFO", "DEBUG"]  # "Loading data from", then the failure at DEBUG (T-454)
-    assert caplog.records[-1].getMessage().startswith(f"Failed to load data from {path}: ")
+    assert caplog.records[-1].getMessage().startswith(f"Failed to read file {path}: ")
     assert NO_FILE_YET not in caplog.text
 
 
@@ -656,7 +656,7 @@ def test_a_source_that_is_not_optional_still_fails_an_absent_file_and_says_so_at
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
         ("INFO", f"Loading data from {path}"),
-        ("DEBUG", f"Failed to load data from {path}: FileNotFoundError: Data file not found: {path}"),
+        ("DEBUG", f"Failed to load data from {path}: FileNotFoundError"),
     ]
 
 

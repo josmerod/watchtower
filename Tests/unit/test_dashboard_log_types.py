@@ -50,10 +50,9 @@ TRACEBACK = "TRACEBACK"
 
 # What stays as it is: (module under src/web/dashboard, function, start of the line) -> why it stays.
 ALLOWED: dict[tuple[str, str, str], str] = {
-    ("app.py", "callback_request_refused", 'if type(error) not in (CallbackException, KeyError, IndexErr'): (
+    ("app.py", "callback_request_refused", 'if request.path != "/_dash-update-component" or _raised_by_o'): (
         "the error is handed to a function that only names the files of its frames and answers yes or no: no line is written there, "
-        "and a yes sends the error back to Flask (T-175). Since T-451 the line first names the three exact classes that answer 204: "
-        "``type(error)`` does not quote it"
+        "and a yes sends the error back to Flask (T-175)"
     ),
 }
 
@@ -419,6 +418,32 @@ def test_what_is_allowed_is_still_there(key: tuple[str, str, str]) -> None:
     failures = _failures_of((DASHBOARD / relative).read_text(encoding="utf-8"))
     if not _still_a_failure(key, relative, failures):
         pytest.fail(f"{relative}: it is gone, or it already says error_text: take it out of ALLOWED ({ALLOWED[key]})")
+
+
+# ---------------------------------------------------------------------------------------------
+# The repositories of the dashboard, read the same way (T-454)
+# ---------------------------------------------------------------------------------------------
+
+REPOSITORIES = CHECKOUT / "src" / "repositories"
+
+
+def _repository_modules() -> list[Path]:
+    """Every module of the repositories: the base, the repositories of the tabs and the manager."""
+    return sorted(path for path in REPOSITORIES.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def _of_the_package(path: Path) -> str:
+    return path.relative_to(REPOSITORIES).as_posix()
+
+
+@pytest.mark.parametrize("path", _repository_modules(), ids=_of_the_package)
+def test_no_repository_quotes_the_error_or_prints_its_traceback(path: Path) -> None:
+    """The repositories are read as the components are: until T-454 nothing read ``src/repositories``, and its base wrote the exception as it was for
+    every file it could not read. Nothing of the package is on ``ALLOWED``: a line that must stay gets its entry, with its reason."""
+    relative = _of_the_package(path)
+    failures = _failures_of(path.read_text(encoding="utf-8"))
+    if failures:
+        pytest.fail("\n".join(f"{relative}:{f.line}: {f.function}: {f.kind} ({f.how}): {f.start}" for f in failures))
 
 
 # ---------------------------------------------------------------------------------------------
