@@ -289,7 +289,8 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   imperative; small, focused commits; branches `feat/`, `fix/`, `chore/`,
   `docs/` + kebab-case.
 - pre-commit (`.pre-commit-config.yaml`) runs on every commit: Ruff, codespell,
-  detect-secrets, shellcheck and file hygiene hooks. The pre-push hook runs the
+  detect-secrets, shellcheck, file hygiene hooks and `check-test-names`
+  (`scripts/check_test_names.py`, stdlib only). The pre-push hook runs the
   full pytest suite in two sequential halves (`scripts/pre_push_tests.py`: the
   half without browsers peaks at about 5 GB, one process of the whole suite at
   7–8 GB; about 5 minutes on a laptop, 1 in CI) when the push touches code —
