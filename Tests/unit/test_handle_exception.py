@@ -169,3 +169,25 @@ def test_without_a_logger_nothing_is_logged_and_the_error_is_returned_as_before(
     assert isinstance(wrapped, WatchtowerError)
     assert wrapped.message == str(refused) and wrapped.cause is refused and wrapped.context == STAGE
     assert caplog.records == []
+
+
+# --- the level of the line (T-423) ---
+
+
+def test_the_line_goes_out_at_the_level_given_and_says_the_same_thing(caplog: pytest.LogCaptureFixture, refused: requests.exceptions.HTTPError) -> None:
+    """``BaseETL.run()`` asks for DEBUG when the stage that failed already said it at ERROR: the same line, with the same extra fields, one level down."""
+    with caplog.at_level(logging.DEBUG, logger=LOGGER.name):
+        handle_exception(refused, logger=LOGGER, reraise=False, add_context=dict(STAGE), level=logging.DEBUG)
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [("DEBUG", "Exception occurred in feed_etl: HTTPError 503")]
+    line = caplog.records[0]
+    assert line.extra_fields == {"error_code": "WT_WATCHTOWERERROR", "exception_type": "WatchtowerError", "etl_name": "feed_etl"}
+    _names_none_of_it(str(line.extra_fields), caplog.text, StructuredFormatter().format(line))
+
+
+def test_by_default_the_line_goes_out_once_at_error_and_nothing_else_at_debug(caplog: pytest.LogCaptureFixture, refused: requests.exceptions.HTTPError) -> None:
+    """What every other caller gets. The capture is at DEBUG: a second line, at any level, would be seen."""
+    with caplog.at_level(logging.DEBUG, logger=LOGGER.name):
+        handle_exception(refused, logger=LOGGER, reraise=False, add_context=dict(STAGE))
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [("ERROR", "Exception occurred in feed_etl: HTTPError 503")]

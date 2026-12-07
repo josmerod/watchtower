@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import traceback
 from datetime import datetime
@@ -508,21 +509,25 @@ def handle_exception(
     logger=None,
     reraise: bool = True,
     add_context: dict[str, Any] | None = None,
+    level: int = logging.ERROR,
 ) -> WatchtowerError | None:
     """Handle and optionally convert exceptions to WatchtowerError.
 
-    When a logger is given, one ERROR line is logged. It says the class of the exception, with its HTTP status, and the
-    stage when ``add_context`` holds ``etl_name``: ``Exception occurred in feed_etl: HTTPError 503``. Its extra fields are
-    the code, the type and the name of the ETL, nothing more. Never the message of the error as a request raised it, nor its
-    traceback, nor its cause: the message repeats the address that was asked for, and an address can carry a key (T-410). A
-    local error keeps its message in the line. The WatchtowerError returned or raised keeps its own message and its cause,
-    as it always did.
+    When a logger is given, one line is logged at ``level``, ERROR unless said otherwise. It says the class of the exception,
+    with its HTTP status, and the stage when ``add_context`` holds ``etl_name``: ``Exception occurred in feed_etl: HTTPError
+    503``. Its extra fields are the code, the type and the name of the ETL, nothing more. Never the message of the error as a
+    request raised it, nor its traceback, nor its cause: the message repeats the address that was asked for, and an address
+    can carry a key (T-410). A local error keeps its message in the line. The WatchtowerError returned or raised keeps its own
+    message and its cause, as it always did.
 
     Args:
         exception: The exception to handle.
         logger: Logger to use for logging the exception.
         reraise: Whether to reraise the exception.
         add_context: Additional context to add to the exception.
+        level: The level of the line, ``logging.ERROR`` by default. ``BaseETL.run()`` asks for ``logging.DEBUG`` when the
+            stage that failed already said the failure at ERROR, where it happened (T-423): the same line, with the same
+            extra fields, goes out one level down.
 
     Returns:
         WatchtowerError if not reraising, None otherwise.
@@ -548,7 +553,8 @@ def handle_exception(
     # Log the exception if logger is provided
     if logger:
         stage = (add_context or {}).get("etl_name")
-        logger.error(
+        logger.log(
+            level,
             f"Exception occurred in {stage}: {error_text(exception)}" if stage else f"Exception occurred: {error_text(exception)}",
             extra={"extra_fields": {"error_code": watchtower_error.error_code, "exception_type": type(watchtower_error).__name__, "etl_name": stage}},
         )

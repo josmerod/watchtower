@@ -259,15 +259,16 @@ def test_a_run_the_portal_fails_says_in_its_line_and_its_record_the_class_and_th
     the errors were built with the address, and the status went with it. The run exits 1, as before."""
     etl = _ToyPortal(answers())
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):  # DEBUG too: the line of the base class goes out there since T-423
         assert portal.run_portal(etl) == 1
 
     assert len(etl.session.asked) == asked  # a refusal is never asked again, after the one wait a 429 that names one gets (T-416); a 5xx or a network failure gets one attempt more, as before
-    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", line, False) for line in attempts] + [  # the stage, the base class and the wrapper: three lines, one thing said
+    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", line, False) for line in attempts] + [  # the stage and the wrapper: two lines, one thing said
         s.Said("ERROR", f"extract failed after 1 attempt: {said}", False),
-        s.Said("ERROR", f"Exception occurred in {NAME}: {said}", False),
         s.Said("ERROR", f"{PORTAL} failed: ETLError: ETL process '{NAME}' failed: {said}", False),
     ]
+    # The base class said the failure once, where the stage failed (T-423): its line of ``handle_exception`` goes out at DEBUG
+    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.getMessage().startswith("Exception occurred")] == [("DEBUG", f"Exception occurred in {NAME}: {said}")]
 
     summary = json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))
     assert (summary["etl_name"], summary["status"], summary["success"], summary["error_count"]) == (NAME, "failed", False, 1)
@@ -300,9 +301,8 @@ def test_a_wait_the_budget_of_the_run_cannot_pay_is_a_refusal_and_its_line_says_
     said = "PortalRefusedError: HTTP 429, the site refuses automated reads"
     assert len(etl.session.asked) == 3  # the first request waited and was answered; the second was refused, and nothing was asked after it
     assert _no_wait == [60]
-    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", THE_WAIT, False), s.Said("WARNING", THE_WAIT_NOT_MADE, False)] + [  # the wait, the one the run could not make, and the three lines of the failure
+    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", THE_WAIT, False), s.Said("WARNING", THE_WAIT_NOT_MADE, False)] + [  # the wait, the one the run could not make, and the two lines of the failure
         s.Said("ERROR", f"extract failed after 1 attempt: {said}", False),
-        s.Said("ERROR", f"Exception occurred in {NAME}: {said}", False),
         s.Said("ERROR", f"{PORTAL} failed: ETLError: ETL process '{NAME}' failed: {said}", False),
     ]
 

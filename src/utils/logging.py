@@ -180,6 +180,42 @@ class _FolderMakingRotatingFileHandler(logging.handlers.RotatingFileHandler):
                 os.close(descriptor)
 
 
+# The loggers of urllib3 that write a line when the transport asks a request again: the connection pool and the object
+# that counts the retries. A library's loggers, which this module does not own and only tunes.
+_URLLIB3_RETRY_LOGGERS = ("urllib3.connectionpool", "urllib3.util.retry")
+# How the three lines of a retry begin. The pool logs at WARNING «Retrying (…) after connection broken by …» when a
+# connection broke and at DEBUG «Retry: …» when a status said to ask again; the counter logs at DEBUG «Incremented Retry
+# for (url=…)». Each of them holds the path and the query string of the request, and a query string can carry a key.
+_URLLIB3_RETRY_LINES = ("Retrying (", "Retry: ", "Incremented Retry for (url=")
+_URLLIB3_RETRY_MARK = "__urllib3-retry-warning"  # the attribute the pool adds to its own WARNING, for pip to read
+
+
+class _NoRetryLines(logging.Filter):
+    """Drops the lines urllib3 writes when the transport asks a request again; every other record passes.
+
+    Each of them holds the path and the query string of the request, and a query string can carry a key: every retry
+    wrote the key into the common log, three times per request (T-423). The ETL's own line still says that the request
+    failed, and the class of the error (``error_text``). The other line of the pool, that it is full and discards
+    connections, is worth reading and passes.
+
+    A filter, and not the level of a logger: the level at ERROR would drop that line too, and a module that gives
+    ``urllib3`` a level later would undo it. The filter sits on each logger that writes one of these lines, where the
+    record is made: a filter on ``urllib3`` would never see the records of its children.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """``False`` for the line of a retry, ``True`` for every other record."""
+        return not hasattr(record, _URLLIB3_RETRY_MARK) and not record.getMessage().startswith(_URLLIB3_RETRY_LINES)
+
+
+def _keep_the_retry_lines_of_urllib3_out() -> None:
+    """Give the loggers of urllib3 that write a line of a retry the filter that drops it, once a process."""
+    for name in _URLLIB3_RETRY_LOGGERS:
+        library_logger = logging.getLogger(name)
+        if not any(isinstance(one, _NoRetryLines) for one in library_logger.filters):
+            library_logger.addFilter(_NoRetryLines())
+
+
 class WatchtowerLogger:
     """Enhanced logger for Watchtower with better configuration and features."""
 
@@ -195,6 +231,11 @@ class WatchtowerLogger:
         """
         if cls._configured:
             return
+
+        # The transport asks again on its own, and urllib3 wrote the address of the request on each retry, key included.
+        # Its loggers get a filter that drops those lines before any handler reads them, whatever level a module gives
+        # ``urllib3`` later.
+        _keep_the_retry_lines_of_urllib3_out()
 
         if settings is None:
             settings = _get_settings()
@@ -346,6 +387,9 @@ class PerformanceLogger:
     def end(self, success: bool = True, extra_data: dict[str, Any] | None = None) -> None:
         """End timing an operation.
 
+        An operation that failed goes out at DEBUG and says ``failed`` (T-423): its run already said the failure at ERROR
+        where it happened, and this line said ``completed`` at ERROR.
+
         Args:
             success: Whether the operation was successful.
             extra_data: Additional data to log.
@@ -365,10 +409,11 @@ class PerformanceLogger:
         if extra_data:
             log_data.update(extra_data)
 
-        level = logging.INFO if success else logging.ERROR
+        outcome = "completed" if success else "failed"
+        level = logging.INFO if success else logging.DEBUG
         self.logger.log(
             level,
-            f"Operation {self.operation} completed in {duration:.3f}s",
+            f"Operation {self.operation} {outcome} in {duration:.3f}s",
             extra={"extra_fields": log_data},
         )
 
@@ -410,34 +455,3 @@ def configure_logging(settings=None) -> None:
         settings: Optional settings override.
     """
     WatchtowerLogger.configure_logging(settings)
-
-
-def log_function_call(func):
-    """Decorator to log function calls with timing.
-
-    Args:
-        func: Function to decorate.
-
-    Returns:
-        Decorated function.
-    """
-
-    def wrapper(*args, **kwargs):
-        logger = get_logger(func.__module__)
-        perf_logger = PerformanceLogger(logger)
-
-        func_name = f"{func.__module__}.{func.__name__}"
-        perf_logger.start(func_name)
-
-        try:
-            result = func(*args, **kwargs)
-            perf_logger.end(success=True)
-            return result
-        except Exception as e:
-            perf_logger.end(
-                success=False,
-                extra_data={"error": str(e), "error_type": type(e).__name__},
-            )
-            raise
-
-    return wrapper
