@@ -6,9 +6,11 @@ The bundles of GG.deals (T-405) join the same table from the file their ETL writ
 Fixtures only: the loaders read files written under tmp_path, never data/.
 """
 
+import ast
 import inspect
 import json
 import logging
+import re
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +23,8 @@ from dash import html
 
 from src.etl.games import games_get_ggdeals_bundles as ggdeals
 from src.web.dashboard.components import games_tab
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 DEALS = [
     {"title": "Cheap at 93 percent", "link": "https://example.invalid/1", "store": "Fanatical", "price": "0.47", "discount": "-93%", "published": "2026-07-22T00:06:05.000Z"},
@@ -36,7 +40,7 @@ HUMBLE = [
     {"title": "Humble choice", "link": "https://example.invalid/h1", "price": "Pay what you want", "end_date": "2026-12-11T14:05:39.862597+00:00", "games": ["A", "B", "C"], "type": "bundle"},
     {"title": "Humble ended", "link": "https://example.invalid/h2", "price": "Pay what you want", "end_date": "2026-07-01T17:00:00+00:00", "games": ["A", "B"], "type": "bundle"},
 ]
-KEYS = ["deals", "giveaways", "bundles", "new_releases", "trending"]
+KEYS = ["deals", "giveaways", "bundles", "trending"]
 NOW = pd.Timestamp("2026-11-27 19:00", tz="UTC")
 
 
@@ -464,7 +468,7 @@ def test_the_trending_table_does_not_call_a_price_nobody_stated_free(fresh_games
 # Its block read DATA_LOADED_SUCCESSFULLY["trending"] before that key existed (load_trending_data() adds it) and died on KeyError.
 
 
-START_KEYS = ["deals", "giveaways", "bundles", "new_releases"]
+START_KEYS = ["deals", "giveaways", "bundles"]
 TRENDING = [{"title": "Itch trending game", "link": "https://example.invalid/t", "author": "Studio", "price": 4.99}]
 
 
@@ -512,7 +516,7 @@ def test_the_standalone_app_renders_every_subtab_with_its_data(clean_slate, monk
 
     app = games_tab.build_test_app()
 
-    assert {key for key, loaded in games_tab.DATA_LOADED_SUCCESSFULLY.items() if loaded} == set(KEYS) - {"new_releases"}  # no source writes new_releases
+    assert {key for key, loaded in games_tab.DATA_LOADED_SUCCESSFULLY.items() if loaded} == set(KEYS)
     texts = _texts(app.layout)
     for title in ("Cheap at 93 percent", "Dead Age 2 on GOG", "Humble choice", "Itch trending game"):
         assert title in texts
@@ -527,6 +531,128 @@ def test_the_metacritic_subtab_is_gone(clean_slate, monkeypatch: pytest.MonkeyPa
     assert "Reviews (Metacritic)" not in _texts(app.layout)
     assert "metacritic" not in games_tab.ALL_GAMES_DATA
     assert "metacritic" not in inspect.getsource(games_tab).lower()
+
+
+# --- Every file the tab names is written by an ETL of the cycle (T-437) ---
+# ``new_releases`` was a key of the map of files of the tab, and no ETL wrote it: the tab asked for a file nobody
+# produces. The files the tab names are walked against the ETL scripts the orchestrator runs, read as trees.
+
+
+def _files_the_tab_names(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every file of ``games`` the tab looks for: what it asks ``file_exists`` about while it renders with nothing loaded, and the file of every repository it holds.
+
+    It is what the tab looks for, not every path it builds: the render loop computes ``trending.json`` and replaces it with ``itchio_trending.json`` at once.
+    """
+    looked: list[str] = []
+    file_exists = games_tab.file_exists
+
+    def looking(path: str) -> bool:
+        looked.append(Path(path).name)
+        return file_exists(path)
+
+    monkeypatch.setattr(games_tab, "file_exists", looking)
+    games_tab.render_games_tab()
+    held = (games_tab.deals_repo, games_tab.giveaways_repo, games_tab.bundles_repo, games_tab.trending_repo, *(repo for tracker in games_tab.GAME_TRACKERS.values() for repo in tracker["repos"].values()))
+    return sorted({*looked, *(repo.data_path.name for repo in held)})
+
+
+def _literals_a_writer_gives(tree: ast.AST) -> list[str]:
+    """The string literals a script gives to a call or to a name by an assignment: ``_save(frame, "deals")``, ``OUTPUT_NAME = "ggdeals_bundles"``.
+
+    A docstring, the key of a dict, a f-string or a comparison names no file, so none is read.
+    """
+    literals: list[str] = []
+
+    def take(node: ast.AST | None) -> None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            literals.append(node.value)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            for given in (*node.args, *(keyword.value for keyword in node.keywords)):
+                take(given)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            take(node.value)
+    return literals
+
+
+def _json_files_named(tree: ast.AST) -> set[str]:
+    """The JSON files a script names through those literals: a stem (``"deals"``), a file name or a path to one."""
+    files = set()
+    for literal in _literals_a_writer_gives(tree):
+        last = literal.replace("\\", "/").rsplit("/", 1)[-1]
+        if last.endswith(".json"):
+            files.add(last)
+        elif re.fullmatch(r"[a-z0-9_]+", last):
+            files.add(f"{last}.json")
+    return files
+
+
+def _names_the_games_domain(script: Path, tree: ast.AST) -> bool:
+    """Whether a script writes under ``data/games``: it is one of ``src/etl/games``, or it names the domain in a literal."""
+    if script.as_posix().endswith("/src/etl/games/" + script.name):
+        return True
+    return any(isinstance(node, ast.Constant) and isinstance(node.value, str) and (node.value == "games" or "data/games" in node.value) for node in ast.walk(tree))
+
+
+def _json_files_the_cycle_writes_under_games() -> dict[str, list[str]]:
+    """The JSON files of ``games`` the ETL scripts of the cycle name (see ``_json_files_named``), each with the scripts that name it."""
+    import run_all_etl_orchestrator as orchestrator
+
+    written: dict[str, list[str]] = {}
+    for entry in orchestrator.ETL_SCRIPTS:
+        if not entry.startswith("src/etl/"):
+            continue  # the watcher of freshness runs in the cycle too, and writes no file of the tab
+        script = REPO_ROOT / entry
+        tree = ast.parse(script.read_text(encoding="utf-8"))
+        if _names_the_games_domain(script, tree):
+            for name in _json_files_named(tree):
+                written.setdefault(name, []).append(script.name)
+    return written
+
+
+@pytest.fixture
+def the_module_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The two dictionaries of the module empty, with the keys the module itself declares: a key added to it is walked, not one a hand-made list remembers."""
+    keys = list(games_tab.ALL_GAMES_DATA)
+    monkeypatch.setattr(games_tab, "ALL_GAMES_DATA", dict.fromkeys(keys, pd.DataFrame()))
+    monkeypatch.setattr(games_tab, "DATA_LOADED_SUCCESSFULLY", dict.fromkeys(keys, False))
+
+
+def test_every_file_the_tab_names_is_written_by_an_etl_of_the_cycle(the_module_map, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """The tab names a file, and an ETL the orchestrator runs names it too: a file nobody writes can never be shown."""
+    _sources_under(monkeypatch, tmp_path)
+    _no_tracker_file(monkeypatch)
+    named = _files_the_tab_names(monkeypatch)
+    written = _json_files_the_cycle_writes_under_games()
+
+    assert {"deals.json", "giveaways.json", "bundles.json", "humblebundles.json", "ggdeals_bundles.json", "itchio_trending.json", "eshop_jp_deals.json", "key_shop_deals.json", "gift_card_deals.json"} <= set(named)  # the walk sees the sources and the trackers
+    orphans = sorted(name for name in named if name not in written)
+    assert orphans == [], f"the tab names a file that no ETL of the cycle writes: {orphans}"
+
+
+def test_the_registry_of_games_names_no_new_releases() -> None:
+    """The other place that named it: the registry of games held a repository on a file that no ETL writes."""
+    from src.repositories import repository_manager
+
+    assert "new_releases" not in repository_manager.create_games_repository_manager().get_available_repositories()
+
+
+def test_the_walk_reads_what_a_writer_names_and_nothing_else() -> None:
+    """A stem, a file name and a path count when they are given to a call or to a name; a docstring, a key, an f-string or a comparison do not."""
+    source = '''
+"""
+deals.json in a docstring names nothing.
+"""
+OUTPUT_NAME = "ggdeals_bundles"
+path = os.path.join(folder, "humblebundles.json")
+save(frame, "deals")
+save(frame, "data/games/key_shop_deals.json")
+report = {"bundles": [], "bundles.json": 1}
+if name == "itchio_trending":
+    logger.info(f"saved {name}_deals.json")
+'''
+    assert _json_files_named(ast.parse(source)) == {"ggdeals_bundles.json", "humblebundles.json", "deals.json", "key_shop_deals.json"}
 
 
 # --- The tab's chrome is Spanish (T-248) ---

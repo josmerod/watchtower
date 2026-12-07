@@ -329,12 +329,5 @@ def create_games_repository_manager() -> RepositoryManager:
             default_columns=["title", "url", "platform"],
         ),
     )
-    manager.register(
-        "new_releases",
-        DataFrameRepository(
-            get_data_path("games", "new_releases_latest.json"),
-            default_columns=["title", "url", "release_date"],
-        ),
-    )
 
     return manager

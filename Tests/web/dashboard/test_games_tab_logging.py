@@ -43,7 +43,7 @@ GIVEAWAYS = [
     {"title": "Dead Age 2 on GOG", "link": "https://example.invalid/g2", "published": "2026-11-27T16:39:24.000Z", "expires": "2026-11-30T14:00:23Z"},
     {"title": "Vertical Drop Heroes HD on Fanatical", "link": "https://example.invalid/g1", "published": "2026-11-27T16:45:12.000Z", "expires": "2026-11-28T23:59:00Z"},
 ]
-KEYS = ("deals", "giveaways", "bundles", "new_releases")
+KEYS = ("deals", "giveaways", "bundles")
 
 # The three files the loader of the packs reads, in its order
 BUNDLE_FILES = ("bundles.json", "humblebundles.json", "ggdeals_bundles.json")
@@ -255,7 +255,6 @@ def test_the_lines_of_the_standalone_app_go_out_at_debug(sources: Path, monkeypa
         (DEBUG, f"{check} {sources}/giveaways.json exists and is valid."),
         (DEBUG, found.format("bundles")),
         (DEBUG, f"{check} {sources}/bundles.json, humblebundles.json and ggdeals_bundles.json exists and is valid."),
-        (DEBUG, found.format("new_releases")),  # no source writes it: no file to check
         (DEBUG, found.format("trending")),
         (DEBUG, f"{check} {sources}/itchio_trending.json exists and is valid."),
     ]

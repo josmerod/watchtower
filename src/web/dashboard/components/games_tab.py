@@ -69,7 +69,6 @@ ALL_GAMES_DATA = {
     "deals": pd.DataFrame(),
     "giveaways": pd.DataFrame(),
     "bundles": pd.DataFrame(),
-    "new_releases": pd.DataFrame(),
 }
 DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 
@@ -608,7 +607,6 @@ def load_all_games_data():
     load_giveaways_data()
     load_bundles_data()
     load_trending_data()
-    # load_new_releases_data() # Removed
     # GiantBomb games/reviews removed
     logger.debug("Attempted to load all games data.")
 
@@ -1223,8 +1221,6 @@ def render_games_tab():
                 file_path = get_data_path("games", "bundles.json")
             if key == "trending":
                 file_path = get_data_path("games", "itchio_trending.json")
-            if key == "new_releases":
-                file_path = get_data_path("games", "new_releases.json")
 
             if file_exists(file_path):  # A bit simplified, assumes direct mapping for check
                 all_files_missing = False
