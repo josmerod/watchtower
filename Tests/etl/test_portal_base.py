@@ -22,6 +22,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.config.settings import get_settings
+from src.etl import circuit_breaker as breaker_module  # for the name of the logger of the module of the breaker: read off it, never typed (T-491)
 from src.etl import spanish_public_aid
 from src.etl.spanish_public_aid import _portal_base
 from src.etl.spanish_public_aid._portal_base import (
@@ -765,7 +766,7 @@ class TestOneNamePerPortal:
         of_the_breaker = [(record.levelname, record.name, record.getMessage()) for record in caplog.records if record.getMessage().startswith("Circuit breaker for")]
         assert of_the_breaker[0] == ("ERROR", etl.logger.name, "Circuit breaker for spanish_public_aid:fake TRIPPED after 1 failures.")
         assert of_the_breaker[1][:2] == ("WARNING", etl.logger.name) and of_the_breaker[1][2].startswith("Circuit breaker for spanish_public_aid:fake is OPEN")
-        assert not [record for record in caplog.records if record.name == "src.etl.circuit_breaker"]
+        assert not [record for record in caplog.records if record.name == breaker_module.logger.name]  # read off the module (T-491): never typed
 
     def test_the_empty_run_trail_of_the_cycle_sees_each_portal_apart(self, tmp_path, monkeypatch):
         """The orchestrator names the runs of a cycle that ended without records (T-214) from data/<name>/output/run_summary_latest.json:
