@@ -29,8 +29,12 @@ def _naive(cls: type[datetime], aware: datetime) -> datetime:
     the zone of the machine on the next line (``timestamp()``): the hour of Madrid on a developer's machine and the hour of
     UTC on the runner of CI. The tests that read an epoch back through ``madrid_clock`` passed on the first and failed on
     the second until this was so.
+
+    The instance is built here argument by argument, and not with ``combine(date, time)``: on Python 3.11, which CI and
+    the container run, ``combine`` called on a subclass drops the ``fold`` of the time (the second pass of the hour that
+    comes back read as the first), and on 3.13, which the suite runs on here, it keeps it.
     """
-    return cls.combine(aware.date(), aware.time())
+    return cls(aware.year, aware.month, aware.day, aware.hour, aware.minute, aware.second, aware.microsecond, fold=aware.fold)
 
 
 def madrid_clock(moment: datetime) -> type[datetime]:
