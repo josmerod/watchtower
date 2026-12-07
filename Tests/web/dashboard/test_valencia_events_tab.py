@@ -454,6 +454,20 @@ def test_an_older_file_still_renders() -> None:
     assert vet.new_since(older, NOW - timedelta(days=10), NOW) == []  # no stamp: never "new"
 
 
+def test_the_moment_of_an_event_is_read_on_the_clock_its_text_says() -> None:
+    """T-428: ``_parse_event_moment`` reads the date of an event by hand on purpose, and stays so.
+
+    A timestamp without a zone is the wall clock of València (``read_stamp()`` would take it for UTC, an hour or two off);
+    one with its zone is the instant it names; a day alone is no moment.
+    """
+    aware = datetime(2026, 11, 28, 20, 30, tzinfo=MADRID)  # Madrid is an hour ahead of UTC that day: 19:30 UTC is 20:30 there
+
+    assert vet._parse_event_moment("2026-11-28T19:30:00") == datetime(2026, 11, 28, 19, 30)
+    assert vet._parse_event_moment("2026-11-28T20:30:00+01:00") == vet._parse_event_moment("2026-11-28T14:30:00-05:00") == aware
+    assert vet._parse_event_moment("2026-11-28T20:30:00+01:00[Europe/Madrid]") == vet._parse_event_moment("2026-11-28T19:30:00Z")
+    assert vet._parse_event_moment("2026-11-28") is None and vet._parse_event_moment("") is None
+
+
 def test_without_events_the_tab_says_so_and_shows_no_filters(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vet, "load_valencia_events", lambda: [])
     layout = vet.render_valencia_events_tab()

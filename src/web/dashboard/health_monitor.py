@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from src.utils.datetime_utils import utc_now
+from src.utils.datetime_utils import read_stamp, utc_now
 from src.utils.etl_runs import dead_rows, registered_scripts
 from src.utils.file_system import get_project_root
 from src.web.dashboard.models import (
@@ -120,8 +120,8 @@ class HealthMonitor:
 
         if latest_metrics.get("end_time"):
             try:
-                last_run_time = datetime.fromisoformat(latest_metrics["end_time"].replace("Z", "+00:00"))
-            except (ValueError, AttributeError):
+                last_run_time = read_stamp(latest_metrics["end_time"])
+            except ValueError:
                 pass
 
         # Determine ETL status
@@ -264,8 +264,8 @@ class HealthMonitor:
             end_time = metrics_data.get("end_time")
             if end_time:
                 try:
-                    last_etl_run_times[etl_name] = datetime.fromisoformat(end_time.replace("Z", "+00:00"))
-                except (ValueError, AttributeError):
+                    last_etl_run_times[etl_name] = read_stamp(end_time)
+                except ValueError:
                     last_etl_run_times[etl_name] = None
             else:
                 last_etl_run_times[etl_name] = None

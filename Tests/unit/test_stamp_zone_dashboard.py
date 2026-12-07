@@ -16,7 +16,7 @@ text) and about the two stamps the dashboard writes itself, which name UTC and t
 
 import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -169,6 +169,7 @@ SAID = [MOMENT + "+00:00", MOMENT, MOMENT + "Z"]
 SAID_IDS = ["with +00:00", "without a zone", "with Z"]
 SAID_CASES = list(zip(SAID, SAID_IDS))
 A_MOMENT_AFTER = datetime(2026, 11, 28, 13, 20, tzinfo=UTC)
+ANOTHER_ZONE = "2026-11-28T14:20:00+02:00"  # the same instant in a zone two hours ahead of UTC: its wall clock says 14:20
 
 
 def _texts(component: Any) -> list[str]:
@@ -189,16 +190,46 @@ def test_the_digest_prints_the_week_in_the_hour_of_valencia_whichever_way_its_st
     assert digest_tab._fmt_dt(text) == "28 Nov 2026 13:20"
 
 
+def test_the_digest_prints_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``2026-11-28T14:20:00+02:00`` is 12:20 in UTC and 13:20 in Madrid: the instant is printed, not the wall clock of the stamp.
+
+    ``_fmt_dt`` reads through ``read_stamp()`` (T-428); the module keeps the clock of Madrid it printed in.
+    """
+    assert digest_tab._fmt_dt(ANOTHER_ZONE) == "28 Nov 2026 13:20"
+
+
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)
 def test_the_cinema_tab_says_when_it_was_updated_in_the_hour_of_the_cinemas_whichever_way_the_stamp_says_it(text: str, way: str) -> None:
     """``cinema_tab._updated_line`` reads ``generated_at`` of the status file."""
     assert cinema_tab._updated_line({"generated_at": text}) == "Actualizado: 28 nov 2026 · 13:20"
 
 
+def test_the_cinema_tab_prints_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``_updated_line`` reads through ``read_stamp()`` and keeps the clock of Madrid (T-428): ``+02:00`` is 13:20 there."""
+    assert cinema_tab._updated_line({"generated_at": ANOTHER_ZONE}) == "Actualizado: 28 nov 2026 · 13:20"
+
+
+def test_the_cinema_tab_reads_the_day_and_the_time_of_a_pass_as_the_listing_prints_them() -> None:
+    """T-428: ``_day`` and ``_start`` read the date of a source, and stay as they are.
+
+    A day printed ``YYYY-MM-DD`` and a time printed ``HH:MM`` on the listing of a cinema: no stamp of ours reaches them. The
+    tab gives the time the zone of Madrid, and a time that is no clock time starts never.
+    """
+    assert cinema_tab._day("2026-11-28") == date(2026, 11, 28) and cinema_tab._day("28/11/2026") is None
+
+    assert cinema_tab._start({"time": "19:30"}, date(2026, 11, 28)) == datetime(2026, 11, 28, 19, 30, tzinfo=cinema_tab._MADRID)
+    assert cinema_tab._start({"time": "7:30 pm"}, date(2026, 11, 28)) == cinema_tab._NEVER
+
+
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)
 def test_the_age_of_a_rule_is_one_age_whichever_way_its_stamp_says_it(text: str, way: str) -> None:
     """``notifications_tab._format_created``: a rule dated before T-409, without its zone, is a rule dated in UTC."""
     assert notifications_tab._format_created(text) == "28 nov 2026 12:20 UTC"
+
+
+def test_the_age_of_a_rule_dated_in_another_zone_is_its_instant() -> None:
+    """``_format_created`` reads through ``read_stamp()`` (T-428): ``+02:00`` is 12:20 in UTC, the clock the line prints."""
+    assert notifications_tab._format_created(ANOTHER_ZONE) == "28 nov 2026 12:20 UTC"
 
 
 def test_the_rules_of_a_mixed_list_are_each_dated_the_same() -> None:
@@ -216,6 +247,27 @@ def test_the_metrics_tab_prints_one_instant_one_way(text: str, way: str) -> None
     assert metrics_tab._format_datetime(text) == "28 nov 2026 12:20 UTC"
 
 
+def test_the_metrics_tab_prints_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``_format_datetime`` and ``_parse_datetime`` read through ``read_stamp()`` (T-428): ``+02:00`` is 12:20 in UTC, the aware clock of the tab.
+
+    ``_parse_datetime`` used to answer a stamp with another offset on the clock of the stamp (``14:20+02:00``): the instant was
+    right, and its docstring promises an aware UTC datetime. ``_format_datetime`` converted on its own, and printed right.
+    """
+    assert metrics_tab._format_datetime(ANOTHER_ZONE) == "28 nov 2026 12:20 UTC"
+    parsed = metrics_tab.MetricsManager()._parse_datetime(ANOTHER_ZONE)
+    assert parsed == datetime(2026, 11, 28, 12, 20, tzinfo=UTC) and parsed.utcoffset() == timedelta(0)
+
+
+def test_the_metrics_tab_parses_the_ways_to_one_clock_and_sorts_them() -> None:
+    """One stamp with a zone, one without and one in another zone: sorted by their instants (aware moments already were), and
+    every one of them on the aware clock of UTC (the third used to stay on ``+02:00``)."""
+    parse = metrics_tab.MetricsManager()._parse_datetime
+
+    parsed = sorted(parse(text) for text in (MOMENT + "+00:00", MOMENT, ANOTHER_ZONE, "2026-11-27T12:20:00"))
+
+    assert [moment.isoformat() for moment in parsed] == ["2026-11-27T12:20:00+00:00", "2026-11-28T12:20:00+00:00", "2026-11-28T12:20:00+00:00", "2026-11-28T12:20:00+00:00"]
+
+
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)
 def test_skills_and_mcps_reads_the_stamp_of_a_ranking_whichever_way_it_is_said(text: str, way: str) -> None:
     """``skills_mcp_tab``: the day of a record, and the line that says when the ranking was read."""
@@ -223,6 +275,20 @@ def test_skills_and_mcps_reads_the_stamp_of_a_ranking_whichever_way_it_is_said(t
 
     assert skills_mcp_tab._format_date(text) == "2026-11-28"
     assert skills_mcp_tab._header("skills_sh_trending", records, A_MOMENT_AFTER, "skills.sh").children[0].children == "Actualizado: 2026-11-28 12:20 UTC · 1 elementos"
+
+
+def test_skills_and_mcps_reads_a_stamp_of_another_zone_at_its_instant() -> None:
+    """``_parse_iso`` reads through ``read_stamp()`` and names the zone with ``in_utc()`` (T-428): ``+02:00`` answers on the clock of UTC.
+
+    It used to answer a stamp with another offset on the clock of the stamp (``14:20+02:00``). The day, the line of the header and
+    the comparison with ``now`` converted on their own, so the page was right.
+    """
+    parsed = skills_mcp_tab._parse_iso(ANOTHER_ZONE)
+
+    assert parsed == datetime(2026, 11, 28, 12, 20, tzinfo=UTC) and parsed.utcoffset() == timedelta(0)
+    assert skills_mcp_tab._format_date(ANOTHER_ZONE) == "2026-11-28"
+    line = skills_mcp_tab._header("skills_sh_trending", [{"snapshot_at": ANOTHER_ZONE}], A_MOMENT_AFTER, "skills.sh").children[0].children
+    assert line == "Actualizado: 2026-11-28 12:20 UTC · 1 elementos"
 
 
 def test_the_line_of_a_ranking_takes_the_newest_of_a_mixed_list() -> None:

@@ -1,0 +1,265 @@
+"""The reader lines that stay, each with its reason (T-428; the guard is ``Tests/unit/test_stamp_readers.py``).
+
+An entry is ``(module under src, reader, the text of the line)`` -> why it stays. The line may move: its text is what is
+looked for. When a line changes, the guard fails on its entry: remove the entry, or change its text. A reason begins with
+``SOURCE:`` (a date in the format of a source, not a stamp of ours), ``OURS:`` (a stamp of ours read by hand, right as it
+is) or ``UNREAD:`` (a reader line of an ETL package that existed on ``cded6c22`` and that nobody has read yet).
+
+No line outside ``src/etl`` is ``UNREAD``: each was read for T-428 and goes through ``read_stamp()`` now, or stays with its
+reason below. The UNREAD entries are for a later wave: it reads a package, converts its lines, removes their entries and
+lowers ``UNREAD_CEILING`` in ``stamp_readers_support`` in the same change.
+"""
+
+from Tests.unit.stamp_readers_support import UNREAD_WHY
+
+# (module, reader, text) -> why it stays.
+ALLOWED: dict[tuple[str, str, str], str] = {
+    # --- api ---------------------------------------------------------------------------------------------------------------
+    (
+        "api/public.py",
+        "fromisoformat",
+        "moment = datetime.fromisoformat(text) if text else None",
+    ): "SOURCE: the date of an event of València as its file prints it, a day alone or a timestamp that is the wall clock there when it names no zone; read_stamp() would take that wall clock for UTC, an hour or two off, and the next lines give it the zone of València.",
+    (
+        "api/public.py",
+        "timestamp",
+        "return moment.timestamp()",
+    ): "SOURCE: the epoch of the start of an event, a moment that _valencia_moment() left aware with the zone of València or the one its text named; the line reads no date.",
+    (
+        "api/public.py",
+        "timestamp",
+        "today_start = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()",
+    ): "OURS: the epoch of the start of today in València, taken from the clock of that zone and not from a date read by hand; the window of the events counts its days there (T-390).",
+    (
+        "api/public.py",
+        "timestamp",
+        "horizon = now.timestamp() + days * 86400",
+    ): "OURS: the epoch of the clock of València plus the days of the window; it is taken from that clock and no date is read by hand.",
+    # --- models ------------------------------------------------------------------------------------------------------------
+    (
+        "models/cinema.py",
+        "fromisoformat",
+        "date.fromisoformat(value)",
+    ): "SOURCE: the day of a session and the day of a release as the listing prints them, YYYY-MM-DD; the line only refuses a day that is not of the calendar, and a day carries no zone.",
+    (
+        "models/price_tracker.py",
+        "fromisoformat",
+        "date.fromisoformat(value)  # ValueError on the 30th of February",
+    ): "SOURCE: the day of a rate as the source prints it, YYYY-MM-DD; the line only refuses a day that is not of the calendar, and a day carries no zone.",
+    (
+        "models/price_tracker.py",
+        "fromisoformat",
+        "if datetime.fromisoformat(value).tzinfo is None:",
+    ): "OURS: the check that the stamp of a rate names its zone, which read_stamp() gives up on purpose, since it answers the instant without it; the validator reads the text itself to refuse a stamp written without it.",
+    # --- services ----------------------------------------------------------------------------------------------------------
+    (
+        "services/watcher_events.py",
+        "strptime",
+        'return datetime.strptime(prefix, "%Y%m%d%H%M%S").replace(tzinfo=UTC)',
+    ): "SOURCE: the name of a file of event, fourteen digits that are the wall clock of UTC at which the watcher wrote it; the name of a file is no stamp of ours, and the zone is given on the line.",
+    # --- utils -------------------------------------------------------------------------------------------------------------
+    (
+        "utils/backup_utils.py",
+        "fromisoformat",
+        "return datetime.datetime.fromisoformat(modified_date_str)",
+    ): "SOURCE: the moment a file of the drive was last modified, as the drive prints it with its zone; it is the date of a service and not a stamp of ours.",
+    (
+        "utils/backup_utils.py",
+        "strptime",
+        'ts_obj = datetime.datetime.strptime(ts_part_match, "%Y%m%d_%H%M%S_%f")',
+    ): "SOURCE: the name of a backup, the digits of the clock with which it was named and its fraction of a second; the name of a file is no stamp of ours.",
+    (
+        "utils/backup_utils.py",
+        "strptime",
+        'ts_obj = datetime.datetime.strptime(ts_part_match, "%Y%m%d_%H%M%S")',
+    ): "SOURCE: the name of a backup without its fraction of a second, read like the line above; the name of a file is no stamp of ours.",
+    # --- watchers ----------------------------------------------------------------------------------------------------------
+    (
+        "watchers/base_watcher.py",
+        "timestamp",
+        'self.event_id = event_id or f"{self.timestamp.timestamp()}_{event_type}"',
+    ): "OURS: an identifier built from the epoch of a moment the line above took from the clock of UTC, aware; no date is read by hand, and that epoch is the same under every clock of the machine.",
+    (
+        "watchers/data_freshness_watcher.py",
+        "timestamp",
+        "return datetime(int(text[:4]), int(month.group(1)), 1, tzinfo=UTC).timestamp()",
+    ): "SOURCE: a month alone, which names neither a day nor a zone: the instant the month began is built here from its year and its number in UTC, and no date is read by hand.",
+    (
+        "watchers/data_freshness_watcher.py",
+        "timestamp",
+        "return parsed.timestamp()",
+    ): "OURS: the epoch of a date that the lines above read through read_stamp(), in UTC without its zone, or through parsedate_to_datetime() and then given the zone of UTC; the line reads no date by hand.",
+    # --- the dashboard -----------------------------------------------------------------------------------------------------
+    (
+        "web/dashboard/components/cinema_tab.py",
+        "fromisoformat",
+        "return date.fromisoformat(str(value))",
+    ): "SOURCE: the day of a session as the listing of the cinema prints it, YYYY-MM-DD; a day carries no zone, and no stamp of ours reaches the line.",
+    (
+        "web/dashboard/components/cinema_tab.py",
+        "fromisoformat",
+        'return datetime.combine(day, time.fromisoformat(str(record.get("time"))), tzinfo=_MADRID)',
+    ): "SOURCE: the time of a pass, HH:MM as the listing prints it; the line gives it the zone of Madrid itself, and no stamp of ours reaches it.",
+    (
+        "web/dashboard/components/notifications_tab.py",
+        "timestamp",
+        '"id": f"rule_{int(utc_now().timestamp())}",',
+    ): "OURS: an identifier built from the epoch of the clock of the module, which reads no date; nothing reads the id as an instant, so it needs no zone.",
+    (
+        "web/dashboard/components/price_watch_tab.py",
+        "strptime",
+        'moment = datetime.strptime(str(day)[:10], "%Y-%m-%d")',
+    ): "SOURCE: the day of a price, the first ten signs of its date, YYYY-MM-DD; a day carries no zone, and no stamp of ours reaches the line.",
+    (
+        "web/dashboard/components/saved_items.py",
+        "fromisoformat",
+        'moment = datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None',
+    ): "OURS: the exception T-409 documents: the items of this file were dated on the clock of Madrid until that day, so a stamp without its zone keeps that wall clock, where read_stamp() would take it for UTC.",
+    (
+        "web/dashboard/components/security_tab.py",
+        "fromisoformat",
+        'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))',
+    ): "SOURCE: the date of an entry of KEV or of NVD as its feed prints it, a day or an ISO date-time; one entry is read at a time, and a stamp with its offset keeps the clock it names.",
+    (
+        "web/dashboard/components/spanish_public_aid_tab.py",
+        "fromisoformat",
+        'return datetime.fromisoformat(text.replace("Z", "+00:00")).date() if text else None',
+    ): "SOURCE: the day of a deadline as the ETL prints it, a day or a date-time; only the day is kept, so the zone of a stamp changes nothing.",
+    (
+        "web/dashboard/components/tech_radar_tab.py",
+        "strptime",
+        'moment = datetime.strptime(week_key, "%Y-%m-%d")',
+    ): "SOURCE: the key of a week, the Monday that _week_start() wrote from a clock of the process; a day carries no zone, and the key is not read from a file.",
+    (
+        "web/dashboard/components/tech_radar_tab.py",
+        "strptime",
+        'ts = datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S")',
+    ): "SOURCE: the name of a file of snapshot, fourteen digits that are the wall clock with which the ETL named it; the name orders the snapshots and is no stamp of ours.",
+    (
+        "web/dashboard/components/tech_radar_tab.py",
+        "strptime",
+        'ref_date = datetime.strptime(_week_start(snapshots[-1][0]), "%Y-%m-%d")',
+    ): "SOURCE: the Monday of the newest snapshot, a key of week that _week_start() wrote from a clock of the process; a day carries no zone, and it is not read from a file.",
+    (
+        "web/dashboard/components/valencia_events_new_tab.py",
+        "fromisoformat",
+        'return datetime.fromisoformat(text.split("[")[0].replace("Z", "+00:00"))',
+    ): "SOURCE: the time of an event of València as its file prints it; a timestamp without its zone is the wall clock there, which read_stamp() would take for UTC, and _aware() gives it its zone.",
+    (
+        "web/dashboard/utils.py",
+        "strptime",
+        "dt = datetime.strptime(date_str, fmt)",
+    ): "SOURCE: a date in one of the formats of the sources, tried after ISO was refused, such as 30/11/2026 or Nov 30, 2026; these are no stamps of ours, and the next line gives the answer the zone of UTC when the format left none.",
+    # --- the ETL packages: UNREAD on cded6c22, for a later wave ------------------------------------------------------------
+    # etl/adhd
+    ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"{day} {month} {year}", "%d %b %Y")'): UNREAD_WHY,
+    ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"01 {month} {year}", "%d %b %Y")'): UNREAD_WHY,
+    # etl/analytics
+    ("etl/analytics/weekly_digest_etl.py", "timestamp", "cutoff = now.timestamp() - LOOKBACK_DAYS * 86400"): UNREAD_WHY,
+    ("etl/analytics/weekly_digest_etl.py", "strptime", 'event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)'): UNREAD_WHY,
+    ("etl/analytics/weekly_digest_etl.py", "timestamp", 'event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)'): UNREAD_WHY,
+    ("etl/analytics/weekly_digest_etl.py", "timestamp", "if event_time >= now.timestamp() - LOOKBACK_DAYS * 86400:"): UNREAD_WHY,
+    # etl/arxiv
+    ("etl/arxiv/hf_daily_papers_etl.py", "fromisoformat", "checked_ts = in_utc(datetime.fromisoformat(str(checked_at))).timestamp()"): UNREAD_WHY,
+    ("etl/arxiv/hf_daily_papers_etl.py", "timestamp", "checked_ts = in_utc(datetime.fromisoformat(str(checked_at))).timestamp()"): UNREAD_WHY,
+    ("etl/arxiv/hf_daily_papers_etl.py", "timestamp", "now_ts = now_ts if now_ts is not None else datetime.now(UTC).timestamp()"): UNREAD_WHY,
+    # etl/base.py and the script at the root of etl/
+    ("etl/base.py", "timestamp", "cutoff = in_utc(utc_now()).timestamp() - (days * 86400)"): UNREAD_WHY,
+    ("etl/youtube_shorts_ocr_etl.py", "strptime", 'dt = datetime.strptime(upload_date, "%Y%m%d")'): UNREAD_WHY,
+    # etl/courses
+    ("etl/courses/aws_skill_builder_etl.py", "fromisoformat", "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,"): UNREAD_WHY,
+    ("etl/courses/gcp_skills_boost_etl.py", "fromisoformat", "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,"): UNREAD_WHY,
+    ("etl/courses/ms_applied_skills_etl.py", "fromisoformat", "first_detected = datetime.datetime.fromisoformat(self.previous_state[url])"): UNREAD_WHY,
+    ("etl/courses/ms_applied_skills_etl.py", "fromisoformat", "published_date = datetime.datetime.fromisoformat(last_modified_str)"): UNREAD_WHY,
+    ("etl/courses/udemy_spreadsheet_etl.py", "strptime", 'scraped_at = datetime.strptime(str(date_added).strip(), "%Y-%m-%d")'): UNREAD_WHY,
+    ("etl/courses/udemy_spreadsheet_etl.py", "strptime", 'scraped_at = datetime.strptime(str(date_added).strip(), "%m/%d/%Y")'): UNREAD_WHY,
+    # etl/expanded
+    ("etl/expanded/github_analytics_etl.py", "fromisoformat", "return datetime.fromisoformat(date_str)"): UNREAD_WHY,
+    ("etl/expanded/hashnode_etl.py", "fromisoformat", 'published_at = datetime.fromisoformat(raw["publishedAt"].replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/expanded/hashnode_etl.py", "fromisoformat", 'updated_at = datetime.fromisoformat(raw["updatedAt"].replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/expanded/newsapi_etl.py", "fromisoformat", "published_at = datetime.fromisoformat(published_at_str)"): UNREAD_WHY,
+    ("etl/expanded/openalex_etl.py", "fromisoformat", 'publication_date = datetime.fromisoformat(created_date.replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/expanded/package_registry_etl.py", "fromisoformat", "return datetime.fromisoformat(date_str)"): UNREAD_WHY,
+    ("etl/expanded/stackexchange_etl.py", "fromisoformat", 'return datetime.fromisoformat(date_str.replace("Z", "+00:00"))'): UNREAD_WHY,
+    # etl/games
+    ("etl/games/games_get_deals.py", "strptime", 'pub_date = datetime.strptime(pub_date_str, "%a, %d %b %Y %H:%M:%S %z") if pub_date_str else None'): UNREAD_WHY,
+    ("etl/games/games_get_deals.py", "strptime", 'published = datetime.strptime(published_str, "%a, %d %b %Y %H:%M:%S %z") if published_str else None'): UNREAD_WHY,
+    ("etl/games/games_get_deals.py", "strptime", 'expires = datetime.strptime(expires_str, "%a, %d %b %Y %H:%M:%S %z") if expires_str else None'): UNREAD_WHY,
+    ("etl/games/games_get_humblebundles.py", "fromisoformat", 'return utc_stamp(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))'): UNREAD_WHY,
+    ("etl/games/games_get_humblebundles.py", "fromisoformat", "end_date = datetime.fromisoformat(date_val).isoformat()"): UNREAD_WHY,
+    # etl/github
+    ("etl/github/stack_eol_etl.py", "fromisoformat", "return date.fromisoformat(value)"): UNREAD_WHY,
+    ("etl/github/stack_eol_etl.py", "fromisoformat", 'dates = [date.fromisoformat(c["eol"]) for c in cycles if c.get("eol")]'): UNREAD_WHY,
+    ("etl/github/trendshift_etl.py", "fromisoformat", 'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))'): UNREAD_WHY,
+    # etl/goldigging
+    ("etl/goldigging/epic_free_games_etl.py", "fromisoformat", 'moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/goldigging/epic_free_games_etl.py", "fromisoformat", 'return datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M UTC")'): UNREAD_WHY,
+    ("etl/goldigging/goldigging_pluralsight_courses.py", "fromisoformat", 'item["published_date"] = datetime.fromisoformat(item["published_date"].replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/goldigging/goldigging_youtube_posts.py", "strptime", 'published_at = datetime.strptime(upload_date, "%Y%m%d").isoformat() + "Z"'): UNREAD_WHY,
+    ("etl/goldigging/goldigging_youtube_posts.py", "fromisoformat", 'moment = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/goldigging/gumroad_scraper_etl.py", "fromisoformat", 'item["fetched_at"] = datetime.fromisoformat(item["fetched_at"].replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/goldigging/gumroad_scraper_etl.py", "fromisoformat", 'item["parsed_at"] = datetime.fromisoformat(item["parsed_at"].replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/goldigging/humble_books_etl.py", "fromisoformat", "return datetime.fromisoformat(value) if value else None"): UNREAD_WHY,
+    # etl/intelligence
+    ("etl/intelligence/lesswrong_etl.py", "fromisoformat", 'dt = datetime.fromisoformat(published_str.replace("Z", "+00:00"))'): UNREAD_WHY,
+    # etl/news (the package has its own guards for what its scripts write; none read what they read)
+    ("etl/news/_feed.py", "fromisoformat", "return datetime.fromisoformat(published_raw).isoformat()"): UNREAD_WHY,
+    ("etl/news/_feed.py", "strptime", "return datetime.strptime(utc_name_as_offset(published_raw), RFC_2822).isoformat()"): UNREAD_WHY,
+    ("etl/news/_feed.py", "strptime", 'return datetime.strptime(published_raw, "%a, %d %b %Y %H:%M:%S %Z").isoformat()'): UNREAD_WHY,
+    ("etl/news/microsiervos_etl.py", "strptime", 'dt = datetime.strptime(utc_name_as_offset(date_str), "%a, %d %b %Y %H:%M:%S %z")'): UNREAD_WHY,
+    ("etl/news/news_get_arstechnica.py", "strptime", 'return datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %z").isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_arstechnica.py", "fromisoformat", 'return datetime.fromisoformat(date_str.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_azure_blog.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_azure_blog.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_cloud_updates.py", "fromisoformat", "return datetime.fromisoformat(text).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_cloud_updates.py", "strptime", "return datetime.strptime(text, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_google_ai_blog.py", "fromisoformat", "return datetime.fromisoformat(date_str).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_google_ai_blog.py", "strptime", "return datetime.strptime(utc_name_as_offset(date_str), fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_hackernews_ask.py", "fromisoformat", 'created_at = datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/news/news_get_indiehackers.py", "fromisoformat", 'parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/news/news_get_lemmy.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_lemmy.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_lobsters.py", "strptime", 'return datetime.strptime(date_str, "%a, %d %b %Y %H:%M:%S %z").isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_lobsters.py", "fromisoformat", 'return datetime.fromisoformat(date_str.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_mit_techreview.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_mit_techreview.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_newsapi.py", "fromisoformat", "published_at_dt = datetime.fromisoformat(published_at_str)"): UNREAD_WHY,
+    ("etl/news/news_get_phoronix.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_phoronix.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_producthunt_radar.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_producthunt_radar.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_selfhosted.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_selfhosted.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_spanish_tech.py", "fromisoformat", "return datetime.fromisoformat(text).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_spanish_tech.py", "strptime", "return datetime.strptime(text, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_sth.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_sth.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_unraid_forums.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_unraid_forums.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_valencia_local.py", "fromisoformat", "return datetime.fromisoformat(text).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_valencia_local.py", "strptime", "return datetime.strptime(text, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_verge_ai.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_verge_ai.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_wired.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_wired.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/news_get_xataka.py", "strptime", "return datetime.strptime(offset_form, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/news/news_get_xataka.py", "fromisoformat", 'return datetime.fromisoformat(offset_form.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/news/valencia_events/dates.py", "fromisoformat", 'moment = datetime.fromisoformat(raw.split("[")[0].replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/news/valencia_events/dates.py", "fromisoformat", 'moment = datetime.fromisoformat(text.replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/news/valencia_events/dates.py", "fromisoformat", "return date.fromisoformat(iso)"): UNREAD_WHY,
+    ("etl/news/valencia_events/geocode.py", "fromisoformat", 'asked_at = datetime.fromisoformat(str(entry.get("asked_at") or ""))'): UNREAD_WHY,
+    ("etl/news/valencia_events/pages.py", "fromisoformat", "asked_at = datetime.fromisoformat(facts.asked_at)"): UNREAD_WHY,
+    ("etl/news/valencia_events/sources/ayuntamiento.py", "fromisoformat", "return date.fromisoformat(text) if text else None"): UNREAD_WHY,
+    ("etl/news/valencia_events/sources/filmoteca.py", "fromisoformat", "return date.fromisoformat(match.group(1))"): UNREAD_WHY,
+    # etl/opensource, etl/price_watch, etl/security, etl/skills_mcp
+    ("etl/opensource/opensource_projects_etl.py", "fromisoformat", 'return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
+    ("etl/price_watch/state.py", "fromisoformat", "return _utc(datetime.fromisoformat(str(stamp)))"): UNREAD_WHY,
+    ("etl/security/security_feeds_etl.py", "strptime", "return datetime.strptime(published_raw, fmt).isoformat()"): UNREAD_WHY,
+    ("etl/security/security_feeds_etl.py", "fromisoformat", 'return datetime.fromisoformat(published_raw.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    ("etl/skills_mcp/common.py", "fromisoformat", 'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))'): UNREAD_WHY,
+    # etl/spanish_public_aid, etl/stl
+    ("etl/spanish_public_aid/_portal_base.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,
+    ("etl/spanish_public_aid/godella_ayudas_etl.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,
+    ("etl/spanish_public_aid/gva_subvenciones_etl.py", "strptime", "return datetime.strptime(text[:10], fmt).date()"): UNREAD_WHY,
+    ("etl/stl/common.py", "fromisoformat", 'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))'): UNREAD_WHY,
+}

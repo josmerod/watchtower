@@ -1,4 +1,4 @@
-"""Readers of the platform measured with stamps of both kinds, and left as they are (T-409, the fifth family).
+"""Readers of the platform measured with stamps of both kinds (T-409, the fifth family).
 
 ``api/public.py``, ``alerts/rules_store.py``, ``repositories/base_repository.py`` and the readers of the two models
 have no line to change: the guard of the stamps finds nothing in them, and each reader either reads no stamp at all,
@@ -6,10 +6,14 @@ or reads one value at a time into an aware instant whatever way the stamp says i
 and the Metrics tab are measured in their own test files. The search index and the radar read no stamp into a
 ``datetime``: an item takes an epoch from ``sortable_date()``, so a file may mix the ways of saying an instant.
 
-Each test drives a reader with one instant said the three ways a file says it (with ``+00:00``, with ``Z``, without its
-zone), under the clock of Madrid and under the clock of UTC where the reader has one, so that a change that breaks one
-of the three, or one of the two clocks, fails here. Fixtures only: nothing under ``data/`` is read, and no request
-leaves this file (the addresses of the fixtures are https://example.invalid/…).
+Since T-428 the readers that read a stamp of ours go through ``read_stamp()``: the one date reader of the tabs, the
+Benchmarks tab and the tab of prices. The security tab and the aids tab read the date of a source and stay as they are.
+
+Each test drives a reader with one instant said the ways a file says it (with ``+00:00``, with ``Z``, without its
+zone, and in another zone where the reader is one of T-428), under the clock of Madrid and under the clock of UTC
+where the reader has one, so that a change that breaks one of the ways, or one of the two clocks, fails here.
+Fixtures only: nothing under ``data/`` is read, and no request leaves this file (the addresses of the fixtures are
+https://example.invalid/…).
 """
 
 import json
@@ -28,11 +32,20 @@ MOMENT = datetime(2026, 11, 28, 12, 20)  # the wall clock of UTC, naive: what ut
 WAY_SUFFIX = {"with +00:00": "+00:00", "without a zone": "", "with Z": "Z"}
 WAY_IDS = list(WAY_SUFFIX)
 CLOCKS = {"Madrid's clock": madrid_clock, "UTC's clock": utc_clock}
+ANOTHER_ZONE = "with +02:00"  # the same instant in a zone two hours ahead of UTC
+ALL_WAYS = [*WAY_IDS, ANOTHER_ZONE]
 
 
 def said(moment: datetime, way: str) -> str:
     """The instant ``moment`` as a file says it, in one of the three ways: its wall clock in UTC, with the way's suffix."""
     return moment.replace(tzinfo=None).isoformat(timespec="seconds") + WAY_SUFFIX[way]
+
+
+def stamped(moment: datetime, way: str) -> str:
+    """The instant ``moment`` as a file says it: one of the three ways, or ``ANOTHER_ZONE``, whose wall clock is two hours ahead."""
+    if way == ANOTHER_ZONE:
+        return (moment + timedelta(hours=2)).isoformat(timespec="seconds") + "+02:00"
+    return said(moment, way)
 
 
 def _texts(component: Any) -> list[str]:
@@ -47,7 +60,7 @@ def _texts(component: Any) -> list[str]:
     return _texts(children) if children is not None else []
 
 
-# --- The one date reader of the tabs: web/dashboard/utils.py:93, :96, :137, :138, :147 ----------------------------------
+# --- The one date reader of the tabs: web/dashboard/utils.py, through read_stamp() since T-428; :137 and :147 read a source ---
 
 
 @pytest.mark.parametrize("way", WAY_IDS)
@@ -67,6 +80,43 @@ def test_a_unix_time_read_by_the_tabs_is_the_epoch_of_utc_whatever_the_clock(clo
     assert dashboard_utils.parse_date_universal(str(int(MOMENT.replace(tzinfo=UTC).timestamp()))) == MOMENT.replace(tzinfo=UTC)
 
 
+def test_the_one_date_reader_of_the_tabs_reads_a_stamp_of_another_offset_as_the_instant_it_names() -> None:
+    """``2026-11-28T14:20:00+02:00`` is 12:20 in UTC: the reader converts instead of keeping the wall clock of the stamp (T-428)."""
+    assert dashboard_utils.parse_date_universal("2026-11-28T14:20:00+02:00") == MOMENT.replace(tzinfo=UTC)
+
+
+def test_the_one_date_reader_of_the_tabs_holds_stamps_of_both_kinds_side_by_side() -> None:
+    """The three ways in one list, sorted: every one comes out aware, so the sort raises nothing and orders by the instants."""
+    older = MOMENT - timedelta(hours=25)
+
+    parsed = sorted(dashboard_utils.parse_date_universal(text) for text in (said(MOMENT, "without a zone"), said(older, "with +00:00"), "2026-11-28T14:20:00+02:00"))
+
+    assert parsed == [older.replace(tzinfo=UTC), MOMENT.replace(tzinfo=UTC), MOMENT.replace(tzinfo=UTC)]
+
+
+# The formats of the sources that ISO refuses (``30/11/2026``), and what each names: the wall clock it prints when the format
+# has no zone, read as UTC; the instant it names when it has an offset. ``web/dashboard/utils.py:137`` tries them after
+# ``read_stamp()`` raised (T-428).
+SOURCE_FORMATS = [
+    ("30/11/2026", datetime(2026, 11, 30)),
+    ("Nov 30, 2026", datetime(2026, 11, 30)),
+    ("6.14.25", datetime(2025, 6, 14)),  # a year on two digits, as the format reads it
+    ("Mon, 30 Nov 2026 10:20:30 +0100", datetime(2026, 11, 30, 9, 20, 30)),
+]
+
+
+@pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
+@pytest.mark.parametrize(("text", "instant"), SOURCE_FORMATS, ids=[text for text, _ in SOURCE_FORMATS])
+def test_the_one_date_reader_of_the_tabs_reads_the_formats_of_the_sources_in_utc(monkeypatch: pytest.MonkeyPatch, clock: str, text: str, instant: datetime) -> None:
+    """T-428: ``web/dashboard/utils.py:137`` reads the formats of the sources, and stays as it is: none of them is a stamp of ours.
+
+    A format without a zone is read as UTC, never on the clock of the process; one with an offset is the instant it names.
+    """
+    monkeypatch.setattr(dashboard_utils, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
+
+    assert dashboard_utils.parse_date_universal(text) == instant.replace(tzinfo=UTC)
+
+
 # --- The tabs that read a date one value at a time ---------------------------------------------------------------
 
 
@@ -82,11 +132,28 @@ def test_the_security_tab_reads_the_date_of_an_entry_as_one_instant(way: str) ->
 
 @pytest.mark.parametrize("way", WAY_IDS)
 def test_the_price_tab_says_when_the_prices_were_read_the_same(way: str) -> None:
-    """``price_watch_tab.py:183/:186``: ``generated_at`` of the snapshot, read and shown in UTC."""
+    """``price_watch_tab.read_moment``: ``generated_at`` of the snapshot, read through ``read_stamp()`` and shown in UTC."""
     text = said(MOMENT, way)
 
     assert price_watch_tab.read_moment(text) == MOMENT.replace(tzinfo=UTC)
     assert price_watch_tab.footer_text({"generated_at": text}, []) == "Última lectura: 28 nov 2026 12:20 UTC · 0 productos · 0 plataformas"
+
+
+def test_the_price_tab_reads_a_stamp_of_another_offset_at_its_instant() -> None:
+    """``read_moment`` reads through ``read_stamp()`` and keeps its aware clock of UTC (T-428).
+
+    It used to answer a stamp with another offset on the clock of the stamp, and the footer said ``14:20 UTC`` for the instant 12:20.
+    """
+    moment = price_watch_tab.read_moment(stamped(MOMENT, ANOTHER_ZONE))
+
+    assert moment == MOMENT.replace(tzinfo=UTC) and moment.utcoffset() == timedelta(0)
+    assert price_watch_tab.footer_text({"generated_at": stamped(MOMENT, ANOTHER_ZONE)}, []) == "Última lectura: 28 nov 2026 12:20 UTC · 0 productos · 0 plataformas"
+
+
+def test_the_price_tab_reads_the_day_of_a_date_and_nothing_else() -> None:
+    """T-428: ``short_day`` reads the first ten signs of a date as a day of the source, and stays so: no zone reaches it."""
+    assert price_watch_tab.short_day("2026-11-28T12:20:00+00:00") == price_watch_tab.short_day("2026-11-28") == "28 nov"
+    assert price_watch_tab.short_day("28/11/2026") == "28/11/2026"
 
 
 @pytest.mark.parametrize("way", WAY_IDS)
@@ -96,14 +163,16 @@ def test_the_aids_tab_reads_the_day_of_a_record_the_same(way: str) -> None:
     assert spanish_public_aid_tab._parse_date("2026-11-28") == date(2026, 11, 28)
 
 
-@pytest.mark.parametrize("way", WAY_IDS)
-@pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
-def test_the_benchmarks_tab_says_when_it_was_read_the_same_whatever_the_clock(tmp_path, monkeypatch: pytest.MonkeyPatch, way: str, clock: str) -> None:
-    """``benchmarks_tab.py:192``: ``fetched_at`` of the file of a category, printed on the clock it was written with (UTC)."""
+@pytest.mark.parametrize("way", ALL_WAYS)
+def test_the_benchmarks_tab_says_when_it_was_read_in_utc_whatever_the_way(tmp_path, monkeypatch: pytest.MonkeyPatch, way: str) -> None:
+    """``benchmarks_tab.py``: ``fetched_at`` of the file of a category, printed in UTC, the clock the ETL writes it with.
+
+    A stamp with another offset names the same instant, and the tab used to print the wall clock of the stamp (``14:20``) where
+    it prints the hour of UTC. The tab keeps no clock of its own: it reads through ``read_stamp()`` (T-428).
+    """
     path = tmp_path / "bridgebench_security.json"
-    path.write_text(json.dumps({"fetched_at": said(MOMENT, way), "models": [{"rank": 1, "model": "Un modelo", "score": 90.0}]}), encoding="utf-8")
+    path.write_text(json.dumps({"fetched_at": stamped(MOMENT, way), "models": [{"rank": 1, "model": "Un modelo", "score": 90.0}]}), encoding="utf-8")
     monkeypatch.setattr(benchmarks_tab, "_benchmark_file", lambda name: str(tmp_path / name))
-    monkeypatch.setattr(benchmarks_tab, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
 
     assert "Actualizado: 2026-11-28 12:20 · Modelos: 1" in _texts(benchmarks_tab._build_category_tab("security"))
 

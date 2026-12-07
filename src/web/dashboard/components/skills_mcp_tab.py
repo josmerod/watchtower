@@ -30,7 +30,7 @@ from dash import Input, Output, State, dcc, html
 
 from src.exceptions.base import error_text
 from src.services.data_loader import SKILLS_MCP_SOURCES_CONFIG
-from src.utils.datetime_utils import in_utc
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import saved_items
@@ -195,14 +195,16 @@ def _format_compact(value: Any) -> str:
 
 
 def _parse_iso(value: Any) -> datetime | None:
-    """An ISO 8601 stamp of a record (``2026-11-29T03:06:01Z``) as an aware datetime; ``None`` without one."""
+    """An ISO 8601 stamp of a record (``2026-11-29T03:06:01Z``) as an aware datetime in UTC; ``None`` without one.
+
+    ``read_stamp()`` answers the instant whichever way it is said (T-409, T-428): a stamp with another offset comes on the clock of UTC too.
+    """
     if not isinstance(value, str) or not value:
         return None
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return in_utc(read_stamp(value))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _format_date(value: Any) -> str:
