@@ -1388,9 +1388,10 @@ def test_gumroad_a_reading_that_finds_a_checkpoint_starts_again_at_the_offset_it
 # --- The logger of a scraper is named with the path of its module (T-441, T-447) ---#
 #
 # The cycle runs each script by its path, where ``__name__`` is ``__main__``, so a script names its logger with its own dotted path
-# (AGENTS.md): its lines carry the module in the common log. The module of Gumroad named it ``GumroadETL``, by hand.
+# (AGENTS.md): its lines carry the module in the common log. The module of Gumroad named it ``GumroadETL`` and that of Viajeros
+# ``ViajerosPrivatasETL``, by hand (the second with a misspelling).
 
-NAMED_BY_PATH = [pytest.param(GUMROAD, id="gumroad")]
+NAMED_BY_PATH = [pytest.param(GUMROAD, id="gumroad"), pytest.param(VIAJEROS, id="viajeros")]
 
 
 @pytest.mark.parametrize("listing", NAMED_BY_PATH)

@@ -1,4 +1,4 @@
-"""Viajeros Piratas reads its pages in a browser: what it waits for on a page and what a run says of it (T-417).
+"""Viajeros Piratas reads its pages in a browser: what it waits for on a page, what a run says of it (T-417), and what a handler says of the error it caught (T-447).
 
 Nothing here opens a browser. The loop of the ETL over the pages is driven with the browser doubled on its module: a page is
 asked for, waited for and read, from deal cards made up for this file. No address is real (the base is
@@ -6,14 +6,16 @@ asked for, waited for and read, from deal cards made up for this file. No addres
 """
 
 import logging
-from typing import Any
+from typing import Any, Callable, NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.config.settings import get_settings
 from src.etl.goldigging import viajeros_piratas_etl as viajeros
+from src.models.ecommerce import TravelDeal, TravelDealRawData
 from Tests.conftest import run_coroutine
 
 LOGGER = "ETL.viajeros_piratas"  # the name the base class gives the logger of the ETL
@@ -30,15 +32,18 @@ def _isolated_root(tmp_path, monkeypatch):
 class _Card:
     """A deal card of a page of the listing: its element of the page, doubled. The address of its link is made up."""
 
-    def __init__(self, *lines: str, href: str = "/vacaciones/un-hotel", whole: bool = True) -> None:
+    def __init__(self, *lines: str, href: str = "/vacaciones/un-hotel", whole: bool = True, gone: BaseException | None = None) -> None:
         self.lines = lines
         self.href = href
         self.whole = whole  # False: the card is gone from the page while it is being read
+        self.gone = gone  # the error the browser raises for the HTML of the card, when it is given
 
     async def inner_text(self) -> str:
         return "\n".join(self.lines)
 
     async def inner_html(self) -> str:
+        if self.gone is not None:
+            raise self.gone
         if not self.whole:
             raise RuntimeError("the element is not attached to the DOM")  # what the browser raises for an element that went
         return "<a>" + " ".join(self.lines) + "</a>"
@@ -124,13 +129,18 @@ def no_browser() -> Any:
     raise AssertionError("a real browser was about to be launched: the test must install the browser of this file")
 
 
-def _read_pages(monkeypatch, caplog, *pages: list[_Card], found_by: frozenset[str] = frozenset({FIRST}), visible: frozenset[str] | None = None) -> tuple[list, _Page]:
-    """Run the loop of the ETL over ``len(pages)`` pages, the N-th holding ``pages[N - 1]``: what it read, and the page it read it from."""
+def _read_pages(monkeypatch, caplog, *pages: list[_Card], found_by: frozenset[str] = frozenset({FIRST}), visible: frozenset[str] | None = None, break_it: Callable[[viajeros.ViajerosPrivatasETL, _Page], None] | None = None) -> tuple[list, _Page]:
+    """Run the loop of the ETL over ``len(pages)`` pages, the N-th holding ``pages[N - 1]``: what it read, and the page it read it from.
+
+    ``break_it``, when given, is called with the ETL and its page before anything is read: a test makes a stage raise there.
+    """
     page = _Page(dict(enumerate(pages, 1)), found_by, visible)
     monkeypatch.setattr(viajeros, "async_playwright", lambda: _Browser(page))  # the module imports the name at its top: the double goes on the module
     etl = viajeros.ViajerosPrivatasETL(max_pages=len(pages))
     etl.base_url = "https://example.invalid/"  # a made-up address: no site is asked
     etl.enable_checkpointing = False
+    if break_it is not None:
+        break_it(etl, page)
 
     with caplog.at_level(logging.INFO, logger=LOGGER):
         return run_coroutine(etl._extract_async()), page
@@ -160,7 +170,7 @@ def test_a_page_whose_cards_give_no_deal_is_said_by_its_warning_alone(monkeypatc
 
 # --- What a page is waited for ----------------------------------------------------------------------
 
-A_WAIT_THAT_RAN_OUT = "Timeout waiting for selectors: Timeout 10000ms exceeded."  # the line of the handler, with what the browser says of a wait of ten seconds
+A_WAIT_THAT_RAN_OUT = "Timeout waiting for selectors: TimeoutError: Timeout 10000ms exceeded."  # the line of the handler, with what error_text keeps of the browser's error of a wait of ten seconds (T-447)
 
 
 def _lines_that_ran_out(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
@@ -194,3 +204,139 @@ def test_a_wait_that_runs_out_is_one_warning_and_the_reading_goes_on(monkeypatch
     assert _lines_that_ran_out(caplog) == [("WARNING", A_WAIT_THAT_RAN_OUT)]
     said = [record.getMessage() for record in caplog.records if record.name == LOGGER]
     assert said.index(A_WAIT_THAT_RAN_OUT) < said.index(f"Found 2 elements with selector: {FIRST}")  # the warning first, then the reading
+
+
+# --- What a handler says of the error it caught (T-447) ------------------------------------------------
+#
+# Nine handlers wrote the error as it was. The message of an error of the browser carries its call log, which names the address of the
+# page that was asked for, and an address can carry a key; so can the message of an error of a write. Each line says now what
+# ``error_text`` keeps of the error (T-410): the class of an error whose message names an address, the class and the message of a local
+# one. The level, the logger and the rest of the wording stay, and each handler still catches what it caught.
+
+THE_ADDRESS = "https://example.invalid/vacaciones/un-hotel?key=NOT-A-REAL-KEY"  # made up, the key too: what the call log of the browser repeats
+KEY = "NOT-A-REAL-KEY"
+
+
+def an_error_naming_an_address(kind: type[Exception]) -> Exception:
+    """An error of ``kind``, raised here and caught at once, whose message carries the made-up address: as the call log of the browser does."""
+    with pytest.raises(kind) as caught:
+        raise kind(f"the element of {THE_ADDRESS} is gone")
+    return caught.value
+
+
+def failing_with(mistake: BaseException) -> Callable[..., Any]:
+    """A stage its caller awaits, which raises ``mistake``."""
+
+    async def stage(*args: object, **options: object) -> None:
+        raise mistake
+
+    return stage
+
+
+def failing_at_once_with(mistake: BaseException) -> Callable[..., Any]:
+    """A stage its caller does not await, which raises ``mistake``."""
+
+    def stage(*args: object, **options: object) -> None:
+        raise mistake
+
+    return stage
+
+
+def a_raw_deal() -> TravelDealRawData:
+    """One deal as the reading of a page hands it to the transform; the address of its link is the one made up for this file."""
+    return TravelDealRawData(deal_id="vp_1_1", raw_content="<a>Hotel en la playa</a>", text_content="Hotel en la playa\nDesde 99€\nhace 21 horas", title="Hotel en la playa", price_text="99€", time_text="hace 21 horas", link=THE_ADDRESS, page_number=1, position=1, fetched_at=viajeros.utc_now())
+
+
+def a_deal() -> TravelDeal:
+    """One deal as the transform hands it to the load."""
+    return viajeros.ViajerosPrivatasETL(max_pages=1)._parse_deal_data(a_raw_deal())
+
+
+class _Handler(NamedTuple):
+    """One of the nine handlers: where its stage is, what makes that stage raise, the level of its line, what the line says of the error's
+    place before the error, and the class of the error it is given."""
+
+    where: str  # in a page (the reading), in the transform, in the load
+    break_it: Callable[..., None]
+    level: str
+    line: str
+    kind: type[Exception]
+
+
+def _the_debug_page(monkeypatch, etl, page, mistake) -> None:
+    """The content of the first page, saved as HTML before anything is read, raises."""
+    page.content = failing_with(mistake)
+
+
+def _the_wait(monkeypatch, etl, page, mistake) -> None:
+    """The wait for the deals of the page raises: a wait that ran out, as the browser writes it."""
+    page.wait_for_selector = failing_with(mistake)
+
+
+def _a_deal_of_the_loop(monkeypatch, etl, page, mistake) -> None:
+    """The reading of one deal raises out of itself: the handler of the loop over the cards is the only one left to catch it."""
+    monkeypatch.setattr(etl, "_extract_single_deal", failing_with(mistake))
+
+
+def _the_cards(monkeypatch, etl, page, mistake) -> None:
+    """The page is asked for its cards and raises."""
+    page.query_selector_all = failing_with(mistake)
+
+
+def _the_html_of_a_card(monkeypatch, etl, page, mistake) -> None:
+    """The text of the card is read and its HTML is not: the element went from the page meanwhile."""
+    page.cards_by_page[1] = [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas", gone=mistake)]
+
+
+def _the_parsing(monkeypatch, etl, page, mistake) -> None:
+    """The parsing of a deal raises out of itself."""
+    monkeypatch.setattr(etl, "_parse_deal_data", failing_at_once_with(mistake))
+
+
+def _the_price(monkeypatch, etl, page, mistake) -> None:
+    """The price of a deal cannot be read."""
+    monkeypatch.setattr(etl, "_extract_price", failing_at_once_with(mistake))
+
+
+def _the_json_file(monkeypatch, etl, page, mistake) -> None:
+    """The JSON file cannot be written."""
+    monkeypatch.setattr(viajeros, "write_json_whole", failing_at_once_with(mistake))
+
+
+def _the_csv_file(monkeypatch, etl, page, mistake) -> None:
+    """The CSV file cannot be written."""
+    monkeypatch.setattr("pandas.DataFrame.to_csv", failing_at_once_with(mistake))
+
+
+HANDLERS = [
+    pytest.param(_Handler("in a page", _the_debug_page, "WARNING", "Failed to save debug HTML", PlaywrightError), id="debug-html"),
+    pytest.param(_Handler("in a page", _the_wait, "WARNING", "Timeout waiting for selectors", PlaywrightTimeoutError), id="the-wait"),
+    pytest.param(_Handler("in a page", _a_deal_of_the_loop, "WARNING", "Error extracting deal 1 on page 1", PlaywrightError), id="a-deal-of-the-loop"),
+    pytest.param(_Handler("in a page", _the_cards, "ERROR", "Error extracting deals from page 1", PlaywrightError), id="the-cards-of-a-page"),
+    pytest.param(_Handler("in a page", _the_html_of_a_card, "WARNING", "Error extracting single deal", PlaywrightError), id="a-single-deal"),
+    pytest.param(_Handler("in the transform", _the_parsing, "ERROR", "Error transforming deal vp_1_1", ValueError), id="transform"),
+    pytest.param(_Handler("in the transform", _the_price, "ERROR", "Error parsing deal data for vp_1_1", KeyError), id="parse"),
+    pytest.param(_Handler("in the load", _the_json_file, "ERROR", "Error saving JSON file", OSError), id="the-json-file"),
+    pytest.param(_Handler("in the load", _the_csv_file, "ERROR", "Error saving CSV file", ValueError), id="the-csv-file"),
+]
+
+
+@pytest.mark.parametrize("handler", HANDLERS)
+def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(monkeypatch, caplog: pytest.LogCaptureFixture, handler: _Handler) -> None:
+    """T-447. The handler wrote the error as it was, and the message of an error of the browser repeats the address of the page. The line says what ``error_text`` keeps of it now: its class alone. The level, the logger and the rest of the wording stay, the handler still catches, and the address is in no line."""
+    mistake = an_error_naming_an_address(handler.kind)
+    etl = viajeros.ViajerosPrivatasETL(max_pages=1)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):  # the loud levels alone: an address at INFO stays (T-446)
+        if handler.where == "in a page":
+            deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")], break_it=lambda read_etl, page: handler.break_it(monkeypatch, read_etl, page, mistake))
+            assert len(deals) == (0 if handler.line.startswith("Error extracting") else 1)  # a failure before the cards are read spares them; one of the reading costs the deal
+        else:
+            handler.break_it(monkeypatch, etl, None, mistake)
+            if handler.where == "in the transform":
+                assert etl.transform([a_raw_deal()]) == []  # the deal is skipped, as before
+            else:
+                etl.load([a_deal()])
+                assert (etl.output_dir / "viajeros_piratas_deals.json").exists() is (handler.line == "Error saving CSV file")  # the file whose write failed is not there, as before
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.getMessage().startswith(handler.line)] == [(handler.level, f"{handler.line}: {handler.kind.__name__}")]
+    assert KEY not in caplog.text and THE_ADDRESS not in caplog.text  # the message of the error, with its address and its key, is in no line

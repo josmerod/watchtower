@@ -21,7 +21,7 @@ from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("ViajerosPrivatasETL")
+logger = get_logger("src.etl.goldigging.viajeros_piratas_etl")
 
 
 class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
@@ -171,7 +171,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                         f.write(debug_content)
                     self.logger.info(f"Saved debug HTML to {debug_file}")
                 except Exception as e:  # broad by design: Playwright page.content() debug dump
-                    self.logger.warning(f"Failed to save debug HTML: {e}")
+                    # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                    self.logger.warning(f"Failed to save debug HTML: {error_text(e)}")
 
             # The selectors the page is read with, in order: the first that finds deal cards wins
             deal_selectors = [
@@ -189,7 +190,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             try:
                 await page.wait_for_selector(", ".join(deal_selectors), timeout=self.wait_timeout)
             except Exception as e:  # broad by design: Playwright navigation on external site
-                self.logger.warning(f"Timeout waiting for selectors: {e}")
+                # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                self.logger.warning(f"Timeout waiting for selectors: {error_text(e)}")
                 # Continue to try parsing anyway, as content might be there just not matching selectors exactly
 
             deal_elements = []
@@ -221,12 +223,14 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                         deals.append(deal_data)
 
                 except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                    self.logger.warning(f"Error extracting deal {idx} on page {page_num}: {e}")
+                    # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                    self.logger.warning(f"Error extracting deal {idx} on page {page_num}: {error_text(e)}")
                     continue
             # The count of the page is said once, by the loop over the pages (T-417): there it stands next to its warning for a page that gave none
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.error(f"Error extracting deals from page {page_num}: {e}")
+            # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+            self.logger.error(f"Error extracting deals from page {page_num}: {error_text(e)}")
 
         return deals
 
@@ -329,7 +333,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             )
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.warning(f"Error extracting single deal: {e}")
+            # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"Error extracting single deal: {error_text(e)}")
             return None
 
     async def _extract_async(self) -> list[TravelDealRawData]:
@@ -460,7 +465,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                     transformed_deals.append(deal)
 
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:
-                self.logger.error(f"Error transforming deal {raw_deal.deal_id}: {e}")
+                # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+                self.logger.error(f"Error transforming deal {raw_deal.deal_id}: {error_text(e)}")
                 continue
 
         self.logger.info(f"Transformed {len(transformed_deals)} deals")
@@ -503,7 +509,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             )
 
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:
-            self.logger.error(f"Error parsing deal data for {raw_deal.deal_id}: {e}")
+            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+            self.logger.error(f"Error parsing deal data for {raw_deal.deal_id}: {error_text(e)}")
             return None
 
     def load(self, data: list[TravelDeal]) -> None:
@@ -527,7 +534,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             write_json_whole(json_file, deals_data, default=str)
             self.logger.info(f"Saved {len(deals_data)} deals to {json_file}")
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"Error saving JSON file: {e}")
+            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+            self.logger.error(f"Error saving JSON file: {error_text(e)}")
 
         # Save as CSV
         csv_file = self.output_dir / "viajeros_piratas_deals.csv"
@@ -538,7 +546,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             df.to_csv(csv_file, index=False, encoding="utf-8")
             self.logger.info(f"Saved {len(deals_data)} deals to {csv_file}")
         except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            self.logger.error(f"Error saving CSV file: {e}")
+            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+            self.logger.error(f"Error saving CSV file: {error_text(e)}")
 
 
 def main():
