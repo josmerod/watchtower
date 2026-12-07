@@ -4,10 +4,8 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 
 import pandas as pd
-import requests
 
 from src.etl.base import BaseETL  # BaseETL should handle logger and output_dir
-from src.exceptions.base import error_text
 from src.models.adhd import ADHDPublication
 from src.utils.file_system import write_json_whole
 
@@ -38,15 +36,13 @@ class ADHDPublicationETL(BaseETL):
             "tool": "watchtower",  # NCBI asks every client to name itself; no key is involved
         }
 
-        try:
-            self.logger.info(f"Searching PubMed with terms: {search_terms}")
-            # fetch_url(): the session of the base class, a 30 s timeout, three attempts on a connection error, and it raises for an error status
-            esearch_response = self.fetch_url(ESEARCH_URL, params=esearch_params)
-        except requests.exceptions.RequestException as e:
-            # Re-raised for BaseETL.run() to retry and to fail the run in this cycle: returned as an empty list,
-            # a failed request counted as an empty run (T-214) and only the third cycle in a row failed
-            self.logger.error(f"Error during eSearch request: {error_text(e)}")  # the class and the status: the message of a failed request repeats the address (T-410)
-            raise
+        # fetch_url(): the session of the base class, a 30 s timeout, three attempts on a connection error, and it raises for an error
+        # status. Its error is not caught here: it goes out of extract() as the request raised it, and the stage says the failure in
+        # the one ERROR line of the run (T-423, T-455). Until T-455 a line of this module said which request failed before raising,
+        # and a failed run had two; the INFO line above each request names it. Returned as an empty list until T-214, a failed
+        # request counted as an empty run, and only the third cycle in a row failed.
+        self.logger.info(f"Searching PubMed with terms: {search_terms}")
+        esearch_response = self.fetch_url(ESEARCH_URL, params=esearch_params)
 
         try:
             esearch_root = ET.fromstring(esearch_response.content)
@@ -73,11 +69,8 @@ class ADHDPublicationETL(BaseETL):
             "tool": "watchtower",
         }
 
-        try:
-            efetch_response = self.fetch_url(EFETCH_URL, params=efetch_params)
-        except requests.exceptions.RequestException as e:
-            self.logger.error(f"Error during eFetch request: {error_text(e)}")  # as above: never the address (T-410)
-            raise
+        # As with eSearch (T-455): the error of the request goes out as it was raised, and the stage says the failure once
+        efetch_response = self.fetch_url(EFETCH_URL, params=efetch_params)
 
         try:
             efetch_root = ET.fromstring(efetch_response.content)

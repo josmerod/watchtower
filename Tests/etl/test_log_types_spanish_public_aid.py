@@ -40,10 +40,10 @@ ADDRESS = f"https://{HOST}/list?key={KEY}"  # an address that carries the key in
 
 PORTAL = "toy"
 NAME = f"{portal.AID_ETL_NAME}_{PORTAL}"  # the name of the ETL, as the base class builds it from the portal
-LOGGER = f"ETL.{portal.AID_ETL_NAME}.{PORTAL}"  # the name the base class gives the logger of a portal
+LOGGER = f"ETL.{NAME}"  # the name the base class gives the logger of a portal, and to its timer: a run writes under this one name (T-447)
 ATTEMPTS = portal.PORTAL_ATTEMPTS  # a network failure or a 5xx gets one attempt more
 GVA_PORTAL = "gva-oberta"
-GVA_LOGGER = f"ETL.{portal.AID_ETL_NAME}.{GVA_PORTAL}"
+GVA_LOGGER = f"ETL.{portal.portal_etl_name(GVA_PORTAL)}"  # the portal has a hyphen, and the name of an ETL spells it with an underscore
 THE_WAIT = f"Attempt 1/{ATTEMPTS} got HTTP 429: waiting 60 s as the portal asks, then asking once more"  # the one line of the wait a 429 asks for (T-416): the status and the seconds
 THE_WAIT_NOT_MADE = f"Attempt 1/{ATTEMPTS} got HTTP 429: not waiting the 60 s the portal asks, 0 s left of the 60 s of waits a run makes"  # the one line of a wait the budget of the run cannot pay (T-416): the status and the seconds
 THE_WAIT_TOO_LONG = f"Attempt 1/{ATTEMPTS} got HTTP 429: not waiting the 120 s the portal asks, longer than the 60 s this reader waits at most"  # the one line of a wait past the longest this reader makes (T-447): the status and both seconds

@@ -1,5 +1,7 @@
+import io
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -18,7 +20,9 @@ from src.data_quality.deduplication import DeduplicationEngine
 from src.etl.base import BaseETL, ETLCheckpoint, ETLError
 from src.etl.base import DataFrameETL as ActualDataFrameETL
 from src.etl.base import SimpleETL as ActualSimpleETL
+from src.exceptions.etl import CheckpointError
 from src.models.base import BaseModel, TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 # Basic Test Model
@@ -634,6 +638,26 @@ def test_checkpointing_load_and_save(mock_load_checkpoint, mock_save_checkpoint,
     # would involve mocking extract/transform to behave differently based on checkpoint.
 
 
+def test_a_checkpoint_the_base_saves_is_said_at_debug_and_nothing_of_it_reaches_the_common_log(tmp_path, caplog):
+    """T-449: the base wrote an INFO line for each checkpoint it saved, and an ETL that checkpoints every page wrote 56 of them
+    in a run (Gumroad) and 10 in another (Viajeros). The line is at DEBUG now: at INFO, the level of the common log, a save
+    says nothing. The text of the line is as it was."""
+    etl = SimpleTestETL(name="checkpoint_levels", retry_delay=0)
+    checkpoint = ETLCheckpoint(etl_name=etl.name, checkpoint_id="page_1", timestamp=utc_now(), processed_count=1)
+    path = etl.checkpoint_dir / "latest.json"
+
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):  # the level of the common log
+        etl._save_checkpoint(checkpoint)
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == []
+
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
+        etl._save_checkpoint(checkpoint)
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("DEBUG", f"Saving checkpoint to {path}"),
+        ("DEBUG", f"Checkpoint page_1 saved successfully to {path}"),
+    ]
+
+
 
 
 def test_a_failed_enrichment_says_the_type_of_the_error_never_its_message(simple_etl, caplog, monkeypatch):
@@ -991,6 +1015,66 @@ def test_a_run_whose_transport_gave_up_says_it_once_at_error_and_never_through_u
     _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
 
 
+ANSWER = b"HTTP/1.1 200 OK\r\nX-Broken\r\nContent-Length: 0\r\n\r\n"  # made up: a header without a colon, which http.client reads with a defect
+
+
+def _a_connection_that_answers(monkeypatch, answer: bytes) -> list[logging.LogRecord]:
+    """The pool builds a connection whose socket answers ``answer``, a made-up socket: above it everything is the real code of
+    urllib3 and of ``http.client``, which parses the bytes, and no request leaves (the same double as in ``test_proxy_manager.py``).
+
+    Returns the records ``urllib3.connection`` hands over, before any filter reads them: the line the library writes for these headers.
+    """
+
+    class Socket:
+        def sendall(self, data: bytes) -> None:
+            pass
+
+        def makefile(self, *args, **kwargs) -> io.BytesIO:
+            return io.BytesIO(answer)
+
+        def settimeout(self, *args: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    def new_conn(pool):
+        connection = pool.ConnectionCls(host=pool.host, port=pool.port, timeout=pool.timeout.connect_timeout)
+        connection.sock = Socket()
+        connection.is_verified = True  # the socket was never wrapped in TLS: without this the pool would warn
+        return connection
+
+    monkeypatch.setattr(urllib3.connectionpool.HTTPSConnectionPool, "_new_conn", new_conn)
+
+    made: list[logging.LogRecord] = []
+    handle = logging.Logger.handle
+
+    def spying(logger: logging.Logger, record: logging.LogRecord) -> None:
+        if logger.name == "urllib3.connection":
+            made.append(record)
+        handle(logger, record)
+
+    monkeypatch.setattr(logging.Logger, "handle", spying)
+    return made
+
+
+def test_a_run_whose_answer_carries_a_defective_header_reads_it_and_says_no_address_through_urllib3(monkeypatch, caplog):
+    """The other line of urllib3 with the address in it (T-433): at WARNING, under ``urllib3.connection``, «Failed to parse
+    headers (url=…)» with a traceback, when ``http.client`` reads a defect in the headers of the answer. The run reads the
+    answer, a 200, and the log holds neither the address nor the key."""
+    etl = AskingThroughTheTransportETL()
+    _no_proxies(etl, monkeypatch)
+    made = _a_connection_that_answers(monkeypatch, ANSWER)
+
+    with caplog.at_level(logging.INFO):  # as the common log: nothing below INFO
+        assert etl.run().is_successful
+
+    assert len(made) == 1 and made[0].levelname == "WARNING"  # the premise: the library writes one line for these headers, and the filter saw it
+    assert HOST in made[0].getMessage() and KEY in made[0].getMessage()
+    assert [record.getMessage() for record in caplog.records if record.name.startswith("urllib3")] == []
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
 class FetchingETL(SimpleTestETL):
     """An ETL whose extract asks one address through the base's ``fetch_url`` (T-401)."""
 
@@ -1319,6 +1403,159 @@ def test_the_warning_of_a_summary_that_cannot_be_written_says_the_class_of_the_e
     _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
 
 
+# --- what a checkpoint or a purge that failed says (the form of T-410) ---
+#
+# A reader meets these lines after a failure. They printed the exception as it came (``{e}``): an OS error gave its text
+# without its class, a JSON error gave «Expecting value: …» alone and a validation error of Pydantic a paragraph; and the
+# checkpoint lines printed the whole path of a file that is always the same one, under the ETL's own folder. Each says now
+# what ``error_text`` says of the error, its class first, and the checkpoint file by its name.
+#
+# The purge says each file it skips, by its name under the output folder. A failure of the purge itself goes up to the run,
+# which says the step once and goes on. Until then the purge swallowed it in a line of its own, without the class of the
+# error, and the line of the run, «Retention step failed», was never written.
+
+
+def _refusing(monkeypatch, method: str, refused: Path, error: Exception) -> None:
+    """``Path.<method>`` refuses ``refused`` with ``error``; every other path goes through."""
+    original = getattr(Path, method)
+
+    def refusing(self: Path, *args, **kwargs):
+        if self == refused:
+            raise error
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, refusing)
+
+
+NOT_A_CHECKPOINT = "{}"  # a JSON file that is no checkpoint: three fields are missing
+
+
+def _said_by_the_etl(caplog, etl: SimpleTestETL) -> list[str]:
+    """The messages of the records of the ETL's logger among all the test captured."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+
+
+def test_a_checkpoint_that_cannot_be_read_is_said_with_the_class_of_the_error_and_the_file_by_its_name(monkeypatch, caplog):
+    """«I/O error loading checkpoint <the whole path>: [Errno 13] Permission denied» before: no class, and a path that the name
+    of the logger and of the file already say."""
+    etl = SimpleTestETL(name="checkpoint_unreadable", retry_delay=0)
+    (etl.checkpoint_dir / "latest.json").write_text(NOT_A_CHECKPOINT, encoding="utf-8")
+    _refusing(monkeypatch, "read_text", etl.checkpoint_dir / "latest.json", PermissionError(13, "Permission denied"))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):  # it raises as it always did
+        etl._load_checkpoint()
+
+    assert _said_by_the_etl(caplog, etl) == ["I/O error loading checkpoint latest.json: PermissionError: [Errno 13] Permission denied"]
+
+
+def test_a_checkpoint_that_is_not_json_is_said_with_the_class_of_the_error_and_the_file_by_its_name(caplog):
+    """«JSON decode error loading checkpoint <the whole path>: Expecting property name…» before: no class said what failed."""
+    etl = SimpleTestETL(name="checkpoint_not_json", retry_delay=0)
+    (etl.checkpoint_dir / "latest.json").write_text("{ not json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):
+        etl._load_checkpoint()
+
+    said = _said_by_the_etl(caplog, etl)
+    assert len(said) == 1 and said[0].startswith("JSON decode error loading checkpoint latest.json: JSONDecodeError: "), said
+
+
+def test_a_checkpoint_that_is_no_checkpoint_is_said_by_the_class_of_the_error_alone_and_the_file_by_its_name(caplog):
+    """The validation error of Pydantic was printed whole, a paragraph. Its text ends with the address of the documentation of
+    Pydantic, and ``error_text`` drops the message of an error that names an address: the class alone remains."""
+    etl = SimpleTestETL(name="checkpoint_not_one", retry_delay=0)
+    (etl.checkpoint_dir / "latest.json").write_text(NOT_A_CHECKPOINT, encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):
+        etl._load_checkpoint()
+
+    assert _said_by_the_etl(caplog, etl) == ["Pydantic validation error loading checkpoint latest.json: ValidationError"]
+
+
+@pytest.mark.parametrize(
+    ("how", "said"),
+    [
+        ("cannot be written", "I/O error saving checkpoint latest.json: PermissionError: [Errno 13] Permission denied"),
+        ("cannot be serialized", "Serialization error saving checkpoint latest.json: TypeError: Object of type set is not JSON serializable"),
+    ],
+)
+def test_a_checkpoint_that_cannot_be_saved_says_the_class_of_the_error_and_the_file_by_its_name(monkeypatch, caplog, how: str, said: str):
+    class UnserializableCheckpoint(ETLCheckpoint):
+        def model_dump_json(self, **kwargs):
+            raise TypeError("Object of type set is not JSON serializable")
+
+    etl = SimpleTestETL(name="checkpoint_not_saved", retry_delay=0)
+    checkpoint_class = UnserializableCheckpoint if how == "cannot be serialized" else ETLCheckpoint
+    checkpoint = checkpoint_class(etl_name=etl.name, checkpoint_id="page_1", timestamp=utc_now())
+    if how == "cannot be written":
+        _refusing(monkeypatch, "write_text", etl.checkpoint_dir / "latest.json", PermissionError(13, "Permission denied"))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):  # it raises as it always did
+        etl._save_checkpoint(checkpoint)
+
+    assert _said_by_the_etl(caplog, etl) == [said]
+
+
+def test_the_purge_says_each_file_it_skips_by_its_name_under_the_output_folder_and_goes_on(monkeypatch, caplog):
+    """The name alone for a file at the top of the output folder, and the folder of one below: that is what the full path adds."""
+    etl = SimpleTestETL(name="purge_skips", retry_delay=0)
+    aged = time.time() - 400 * 86400  # older than any setting allows: 90 days by default, 730 at most
+    files = {}
+    for relative in ("old_top.json", "2026/old_nested.json", "old_gone.json", "old_latest.json"):
+        path = etl.output_dir / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+        os.utime(path, (aged, aged))
+        files[relative] = path
+    refused = [files["old_top.json"], files["2026/old_nested.json"]]
+    unlink = Path.unlink
+
+    def refusing(self: Path, *args, **kwargs):
+        if self in refused:
+            raise PermissionError(13, "Permission denied")
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refusing)
+    with caplog.at_level(logging.WARNING):
+        etl._purge_old_artifacts()
+
+    assert sorted(_said_by_the_etl(caplog, etl)) == sorted(
+        [
+            "Retention purge skipped for old_top.json: PermissionError: [Errno 13] Permission denied",
+            "Retention purge skipped for 2026/old_nested.json: PermissionError: [Errno 13] Permission denied",
+        ]
+    )
+    assert [files[name].exists() for name in files] == [True, True, False, True], "the two refused stay, the third is gone, the latest file is never touched"
+
+
+def test_a_purge_that_fails_as_a_whole_is_said_once_by_the_run_which_goes_on(monkeypatch, caplog):
+    """The purge raises what it cannot do, and writes no line of its own: the run says the step once, and ends as it would have."""
+    monkeypatch.setattr(Path, "glob", MagicMock(side_effect=OSError(5, "Input/output error")))
+    etl = SimpleTestETL(name="purge_fails", retry_delay=0)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(OSError):
+        etl._purge_old_artifacts()
+    assert caplog.records == []
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert etl.run().is_successful
+
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == ["Retention step failed: OSError: [Errno 5] Input/output error"]
+
+
+def test_a_purge_of_a_class_built_on_the_base_that_raises_does_not_fail_the_run(monkeypatch, caplog):
+    """The base of the portals has a purge of its own. Whatever such a purge raises, the run that already loaded its records ends
+    well, and says the step once."""
+    etl = SimpleTestETL(name="purge_override", retry_delay=0)
+    monkeypatch.setattr(etl, "_purge_old_artifacts", MagicMock(side_effect=OSError(5, "Input/output error")))
+
+    with caplog.at_level(logging.WARNING):
+        assert etl.run().is_successful
+
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == ["Retention step failed: OSError: [Errno 5] Input/output error"]
+
+
 # --- one ERROR line where the failure occurs, the rest at DEBUG (T-423) ---
 #
 # When a stage of ``run()`` used up its attempts, three ERROR lines went under the logger of the ETL: the stage's, the line of
@@ -1401,3 +1638,79 @@ def test_a_successful_run_logs_no_error_and_still_logs_its_end_at_info(simple_et
     assert _timer(said) == [("INFO", "Starting operation: ETL_test_etl"), ("INFO", "Operation ETL_test_etl completed")]
     ends = [record.getMessage() for record in caplog.records if record.getMessage().startswith("Operation ETL_test_etl")]
     assert len(ends) == 1 and re.fullmatch(r"Operation ETL_test_etl completed in \d+\.\d{3}s", ends[0])
+
+
+# --- the step at the start of a run (T-448) ---
+#
+# ``BaseETL.run()`` had no step a class built on it could take where a run starts, and such a class defines no ``run`` of its
+# own (T-359): what an instance carries from one run to the next could be made whole only outside ``run()``. ``on_run_start``
+# is that step, and ``run()`` is the only one that calls it.
+
+
+class HookedETL(SimpleTestETL):
+    """An ETL that writes down when its start hook and its first stage run, in the list the test holds."""
+
+    def __init__(self, events: list[str], **kwargs):
+        self.events = events
+        super().__init__(**kwargs)
+
+    def on_run_start(self) -> None:
+        self.events.append("on_run_start")
+
+    def extract(self) -> list[dict]:
+        self.events.append("extract")
+        return super().extract()
+
+
+def _breaker_writes_down_when_it_is_read(etl, events: list[str], monkeypatch) -> None:
+    """Make the breaker of ``etl`` add a line to ``events`` each time a run reads whether it may go on."""
+    can_proceed = etl.circuit_breaker.can_proceed
+
+    def reading() -> bool:
+        events.append("circuit breaker read")
+        return can_proceed()
+
+    monkeypatch.setattr(etl.circuit_breaker, "can_proceed", reading)
+
+
+def test_run_calls_the_start_hook_once_before_the_breaker_is_read_and_before_the_first_stage(monkeypatch):
+    events: list[str] = []
+    etl = HookedETL(events, name="hooked_etl")
+    _breaker_writes_down_when_it_is_read(etl, events, monkeypatch)
+
+    assert etl.run().is_successful
+
+    assert events == ["on_run_start", "circuit breaker read", "extract"]
+
+
+def test_run_calls_the_start_hook_when_the_breaker_skips_the_run_too(monkeypatch):
+    """The skip comes after the hook: a run that starts and is skipped has made whole what its class makes whole there."""
+    events: list[str] = []
+    etl = HookedETL(events, name="hooked_skipped_etl")
+    _breaker_writes_down_when_it_is_read(etl, events, monkeypatch)
+    for _ in range(etl.circuit_breaker.failure_threshold):
+        etl.circuit_breaker.record_failure()
+
+    metrics = etl.run()  # an open breaker skips the run: exit 0, as in every ETL
+
+    assert [detail["type"] for detail in metrics.errors_detail] == ["CircuitBreakerOpen"]
+    assert events == ["on_run_start", "circuit breaker read"]
+
+
+def test_a_run_that_fails_has_called_the_start_hook_too(simple_etl):
+    """The hook comes before anything that can fail: a run that fails has called it, once."""
+    events: list[str] = []
+    simple_etl.on_run_start = lambda: events.append("on_run_start") or None
+    simple_etl.extract = MagicMock(side_effect=ETLError("the parser lost the feed"))
+
+    with pytest.raises(ETLError):
+        simple_etl.run()
+
+    assert events == ["on_run_start"]
+
+
+def test_the_hook_of_the_base_class_does_nothing(simple_etl):
+    """A class that defines no hook runs as before; the base says in the hook's docstring when ``run()`` calls it."""
+    assert BaseETL.on_run_start(simple_etl) is None
+    said = " ".join((BaseETL.on_run_start.__doc__ or "").split())
+    assert "run()" in said and "circuit breaker" in said and "before the first stage" in said

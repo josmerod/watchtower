@@ -58,6 +58,7 @@ from src.etl.news.valencia_events.dates import iso, madrid_now
 from src.etl.news.valencia_events.storage import write_text_atomic
 from src.etl.news.valencia_events.zones import CITY_VALENCIA, MUNICIPALITIES, ONLINE_ZONE, ZONE_CENTROIDS, fold, is_municipality
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
 
 GEOCODE_CACHE_FILE = "geocode_cache.json"
@@ -334,9 +335,13 @@ def pick(candidates: Any, *, ask: Ask) -> dict[str, Any] | None:
 
 
 def _expired(entry: dict[str, Any], now: datetime) -> bool:
-    """Whether a negative answer is old enough to be asked again."""
+    """Whether a negative answer is old enough to be asked again.
+
+    The stamp of the cache is read through ``read_stamp()``: one without its zone is UTC, and never counts as old because it met the aware clock as a
+    naive value (T-460).
+    """
     try:
-        asked_at = datetime.fromisoformat(str(entry.get("asked_at") or ""))
+        asked_at = in_utc(read_stamp(str(entry.get("asked_at") or "")))
         return now - asked_at >= timedelta(days=NEGATIVE_TTL_DAYS)
     except (TypeError, ValueError):
         return True

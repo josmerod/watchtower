@@ -14,8 +14,10 @@ gives every ETL test.
 
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Union
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -201,6 +203,61 @@ def test_the_cves_of_the_window_are_saved_as_before(monkeypatch: pytest.MonkeyPa
     assert [record["id"] for record in saved] == ["CVE-2026-0008", "CVE-2026-0007"]  # newest first, as extract sorts them
     dated = list(etl.output_dir.glob("nvd_cve_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved  # the dated copy of the run
+
+
+# --- a 429 is asked again by the ETL, as the transport did by itself until T-434 ---
+#
+# ``get_session(retries=5, backoff_factor=2.0)`` made the transport ask six times through a 429, 0, 4, 8, 16 and 32 s apart, and never read
+# ``Retry-After``. The session no longer retries a 429 (T-434), and this ETL, the one that leaned on it, asks again in its own code: the same
+# six attempts and the same waits, read here from a doubled ``time.sleep``. The error of the sixth 429 is the request's own, an ``HTTPError``
+# that says the status; before it was the ``RetryError`` of the transport, which said none.
+
+THE_WAITS = [0, 4, 8, 16, 32]  # what the transport waited between its six attempts: nothing before the second, then its backoff
+
+
+def _a_429() -> _Response:
+    return _Response({}, status_code=429)
+
+
+def test_a_429_is_asked_again_five_times_through_the_waits_and_the_sixth_answer_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleep = MagicMock()
+    monkeypatch.setattr(time, "sleep", sleep)
+    page = {"totalResults": 2, "vulnerabilities": [_cve(7, "2026-12-01T02:00:00.000"), _cve(8, "2026-12-01T03:00:00.000")]}
+    etl, session = _run_with(monkeypatch, [_a_429() for _ in range(5)] + [page])
+
+    metrics = etl.run()
+
+    assert len(session.urls) == 6  # six attempts, as the transport made
+    assert [slept.args[0] for slept in sleep.call_args_list] == THE_WAITS[1:]  # nothing before the second attempt, then the backoff of the transport
+    assert (metrics.records_extracted, metrics.records_loaded, metrics.error_count) == (2, 2, 0)
+
+
+def test_a_429_six_times_fails_the_request_with_the_status_and_nothing_is_saved(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The sixth answer is the last: the request fails with an ``HTTPError`` that says 429, the run fails, and the previous file stays."""
+    sleep = MagicMock()
+    monkeypatch.setattr(time, "sleep", sleep)
+    etl, session = _etl_with(monkeypatch, [_a_429() for _ in range(6)])
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(requests.exceptions.HTTPError) as failed:
+        etl.extract()
+
+    assert len(session.urls) == 6
+    assert [slept.args[0] for slept in sleep.call_args_list] == THE_WAITS[1:]
+    assert failed.value.response.status_code == 429
+    assert [line.message for line in s.loud(caplog, etl.logger.name)] == [f"NVD answered 429 (attempt {attempt}/6): asking again in {wait} s" for attempt, wait in enumerate(THE_WAITS, start=1)] + ["Extraction failed: HTTPError 429"]
+
+    etl, session = _run_with(monkeypatch, [_a_429() for _ in range(24)])  # the class asks the stage four times: six requests each
+    previous = etl.output_dir / LATEST
+    previous.write_bytes(PREVIOUS)
+
+    with pytest.raises(ETLError, match="ETL process 'nvd_cve' failed: HTTPError 429"):
+        etl.run()
+
+    assert len(session.urls) == 24  # as when the transport made them
+    assert previous.read_bytes() == PREVIOUS
+    assert [path.name for path in etl.output_dir.glob("nvd_cve_2*.json")] == []  # no dated copy of a failure
+    assert etl.circuit_breaker.state.failure_count == 1
 
 
 # --- T-410 (points 3 and 5): what the line says of a request that failed ----------------------------------
