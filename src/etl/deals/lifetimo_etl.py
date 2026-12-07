@@ -72,7 +72,7 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
                 extracted_data.append({"deal_id": deal_id, "title": title, "url": url, "description": description, "date_str": date_str, "categories": categories})
             except Exception as e:
-                self.logger.warning(f"Error parsing deal article: {e}")
+                self.logger.warning(f"Error parsing deal article: {error_text(e)}")
 
         if skipped_without_title:
             # One line per run, with the two counts and never an address: each article used to be skipped in silence (T-440)
@@ -118,7 +118,7 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
                 transformed.append(deal_dict)
             except Exception as e:
-                self.logger.warning(f"Transformation error for deal {item.get('title')}: {e}")
+                self.logger.warning(f"Transformation error for deal {item.get('title')}: {error_text(e)}")
 
         return transformed
 

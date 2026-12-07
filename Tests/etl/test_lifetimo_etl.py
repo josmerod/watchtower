@@ -269,3 +269,71 @@ def test_a_page_with_no_article_at_all_is_an_empty_run_as_before(monkeypatch, tm
     summary = json.loads((Path(etl_instance.output_dir) / "run_summary_latest.json").read_text(encoding="utf-8"))
     assert metrics.records_loaded == 0 and (summary["status"], summary["empty_streak"], summary["error_count"]) == ("empty", 1, 0)
     assert _skipped_lines(caplog) == [] and deals_file.read_bytes() == PREVIOUS
+
+
+# Two handlers printed the exception as it was (the class of T-447): the one around the reading of one article, in ``extract()``,
+# and the one around the building of one deal, in ``transform()``. Both catch everything, so each is given an error in three
+# ways here. Each line says now what ``error_text`` keeps of the error: the class, and the message of a local error alone. The
+# level, the logger and the rest of the wording stay, the article is still skipped and the deal still dropped.
+
+
+def _raised(error: BaseException) -> BaseException:
+    """``error``, raised here and caught at once: it carries a frame, as the error of a request does when it reaches a handler."""
+    with pytest.raises(type(error)) as caught:
+        raise error
+    return caught.value
+
+
+def _over_a_request_error(kind: type[Exception]) -> BaseException:
+    """An error of ``kind`` raised while the error of a request was being handled: the chain holds the two."""
+    try:
+        raise s.http_error(KEYED_PAGE, kind=requests.ConnectionError)
+    except requests.exceptions.ConnectionError as request_error:
+        with pytest.raises(kind) as caught:
+            raise kind("the deal holds no price") from request_error
+        return caught.value
+
+
+THE_WAYS = [  # what makes the error the handler is given, what ``error_text`` keeps of it, and the name of the way
+    pytest.param(lambda: _raised(ValueError("the deal holds no price")), "ValueError: the deal holds no price", id="a local error"),
+    pytest.param(lambda: _raised(ValueError(f"the deal of {KEYED_PAGE} holds no price")), "ValueError", id="a local error that names the address of the page"),
+    pytest.param(lambda: _over_a_request_error(KeyError), "KeyError", id="an error raised over that of a request"),
+]
+
+
+def _a_stage_that(fails: BaseException):
+    """A stage that raises ``fails``, whatever it is given."""
+
+    def stage(*args, **kwargs):
+        raise fails
+
+    return stage
+
+
+@pytest.mark.parametrize(("failing", "said"), THE_WAYS)
+def test_an_article_whose_deal_id_cannot_be_made_is_skipped_and_its_line_says_what_error_text_keeps(monkeypatch, caplog, failing, said):
+    """The line of an article that cannot be read printed the exception as it was. It says what ``error_text`` keeps of the error now; the article is skipped, as before, and nothing else is said at WARNING or above."""
+    monkeypatch.setattr(etl.requests, "get", _page(_deal(1)))
+    monkeypatch.setattr(etl.hashlib, "md5", _a_stage_that(failing()))  # the last step of the reading of an article: the id of its deal
+    etl_instance = etl.LifetimoETL()
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        deals = etl_instance.extract()
+
+    assert deals == []  # the article gives no deal, as before
+    assert s.loud(caplog, etl_instance.logger.name) == [s.Said("WARNING", f"Error parsing deal article: {said}", False)]
+    _says_nothing_of_the_page(caplog.text)
+
+
+@pytest.mark.parametrize(("failing", "said"), THE_WAYS)
+def test_a_deal_that_cannot_be_built_is_dropped_and_its_line_says_what_error_text_keeps(monkeypatch, caplog, failing, said):
+    """The line of a deal that cannot be built printed the exception as it was. It says what ``error_text`` keeps of the error now; the deal is dropped, as before, and nothing else is said at WARNING or above."""
+    monkeypatch.setattr(etl, "LifetimeDeal", _a_stage_that(failing()))  # the model of a deal cannot be built
+    etl_instance = etl.LifetimoETL()
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        deals = etl_instance.transform([ONE_RAW_DEAL])
+
+    assert deals == []  # the deal is dropped, as before
+    assert s.loud(caplog, etl_instance.logger.name) == [s.Said("WARNING", f"Transformation error for deal One deal: {said}", False)]
+    _says_nothing_of_the_page(caplog.text)
