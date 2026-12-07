@@ -119,7 +119,7 @@ class PackageModel(TimestampedModel):
     def set_updated_at(cls, v: datetime | None) -> datetime | None:  # type: ignore[override]  # the field is a date of the source here, so None is a valid answer, unlike in the base
         """Keep ``updated_at`` as it came: the date of the registry, or nothing.
 
-        A validator is bound by the name of its field, so this model inherited the one of ``TimestampedModel``, which
+        A validator is bound by the name of its function, so this model inherited the one of ``TimestampedModel``, which
         fills an empty ``updated_at`` with the clock. Here the field is a date of the source, typed ``datetime``: the
         clock landed in it naive, and a dump wrote it without its zone. Declared again under the same name, this one
         takes the place of the base's for this model (``Tests/unit/test_retyped_stamps.py``).
