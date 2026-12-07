@@ -1339,3 +1339,24 @@ def test_gumroad_a_reading_that_finds_a_checkpoint_starts_again_at_the_offset_it
     assert f"Resuming from offset {from_offset}" in caplog.text
     assert etl.metrics.is_successful and etl.metrics.records_loaded == max_items
     assert not (etl.checkpoint_dir / "latest.json").exists()  # a run that ends well leaves no checkpoint
+
+
+# --- The logger of a scraper is named with the path of its module (T-441, T-447) ---#
+#
+# The cycle runs each script by its path, where ``__name__`` is ``__main__``, so a script names its logger with its own dotted path
+# (AGENTS.md): its lines carry the module in the common log. The module of Gumroad named it ``GumroadETL``, by hand.
+
+NAMED_BY_PATH = [pytest.param(GUMROAD, id="gumroad")]
+
+
+@pytest.mark.parametrize("listing", NAMED_BY_PATH)
+def test_the_logger_of_the_module_is_named_with_the_path_of_its_module(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, listing: Listing) -> None:
+    """The logger of the module carries the path of the module, and the line of the entry point comes out under that name."""
+    assert listing.module.logger.name == listing.module.__name__
+    monkeypatch.setattr(listing.scraper, "run", fails_with(a_local_error()))
+    monkeypatch.setattr(sys, "argv", listing.argv)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(ValueError):
+        listing.module.main()
+
+    assert [(record.name, record.getMessage()) for record in caplog.records if record.getMessage().startswith(SCRAPER_FAILED)] == [(listing.module.__name__, f"{SCRAPER_FAILED}: ValueError: the answer holds no price")]

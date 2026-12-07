@@ -21,7 +21,7 @@ from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("GumroadETL")
+logger = get_logger("src.etl.goldigging.gumroad_scraper_etl")
 
 # How many times a run asks for the same offset of the search before it ends with an error (T-414)
 MAX_ATTEMPTS_PER_OFFSET = 3
