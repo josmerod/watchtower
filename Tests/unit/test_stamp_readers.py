@@ -14,8 +14,9 @@ by construction. It passes when it reads through ``read_stamp()`` (such a line h
 entry with its reason: ``ALLOWED`` in ``stamp_readers_allowed``. An entry that matches no reader call any more fails too: it
 is removed. What the three words of a reason are is in the docstring of ``Tests/unit/stamp_readers_support.py``.
 
-The reader lines of the ETL packages are entered ``UNREAD`` on ``cded6c22`` and stay for a later wave: ``UNREAD_CEILING`` is
-their number, and a wave that reads a package lowers it.
+The reader lines of the ETL packages were entered ``UNREAD`` on ``cded6c22`` and read one by one (T-460): none is left, and
+``UNREAD_CEILING`` is 0. The word stays: a test below holds the entries of the packages under the ceiling, so that a new reader
+line is read, never entered.
 
 The reader itself is tested on snippets below, so that a call it stops seeing is noticed.
 

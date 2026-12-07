@@ -7,7 +7,6 @@ It handles pagination using the 'from' parameter and supports both regular runs 
 import asyncio
 import concurrent.futures
 import json
-from datetime import datetime
 from pathlib import Path
 
 from playwright.async_api import Browser, Page, async_playwright
@@ -239,16 +238,11 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             with open(json_file, encoding="utf-8") as f:
                 data = json.load(f)
 
-            # Convert to GumroadProduct objects
+            # Convert to GumroadProduct objects. A stamp of the file comes in as it was written, with Z, with an offset or
+            # without its zone: the model reads it as the instant it names, in UTC (``Stamp``)
             products = []
             for item in data:
                 try:
-                    # Handle datetime fields
-                    if isinstance(item.get("fetched_at"), str):
-                        item["fetched_at"] = datetime.fromisoformat(item["fetched_at"].replace("Z", "+00:00"))
-                    if isinstance(item.get("parsed_at"), str):
-                        item["parsed_at"] = datetime.fromisoformat(item["parsed_at"].replace("Z", "+00:00"))
-
                     products.append(GumroadProduct(**item))
                 except (ValueError, TypeError, KeyError, AttributeError) as e:
                     self.logger.warning(f"Error parsing existing product: {error_text(e)}")

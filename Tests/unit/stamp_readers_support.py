@@ -28,8 +28,8 @@ A reason begins with one of three words and a colon:
   stamp of ours; the sentence says what it reads and why a stamp of ours cannot reach it, or what happens when one does.
 - ``OURS:`` a stamp of ours read by hand, right as it is; the sentence says why it needs no conversion.
 - ``UNREAD:`` it existed on ``cded6c22`` and nobody has read it yet. Nothing else. The word is for the lines of the ETL packages
-  alone: a new entry is never ``UNREAD``. ``UNREAD_CEILING`` is their number, and a wave that reads a package lowers it; the row
-  closes at zero.
+  alone: a new entry is never ``UNREAD``. ``UNREAD_CEILING`` is their number; it is 0 since T-460 read them all, and the test
+  holds the entries under it.
 
 ``Tests/unit/test_stamp_readers.py`` walks the tree with :class:`Source`; :func:`read` reads a snippet, for the tests of this reader.
 """
@@ -53,9 +53,9 @@ ZONE_KEYWORDS = ("tz", "timezone")
 ONE_WAY = "read_stamp"
 WORDS = ("SOURCE", "OURS", "UNREAD")
 UNREAD_WHY = "UNREAD: it existed on cded6c22 and nobody has read it yet."
-# The number of UNREAD entries: the reader lines of the ETL packages on the day the guard was born. A wave that reads a package
-# converts its lines and lowers the ceiling in the same change.
-UNREAD_CEILING = 2
+# The number of UNREAD entries: the reader lines of the ETL packages on the day the guard was born, then lowered by each wave that
+# read a package, down to 0 (T-460).
+UNREAD_CEILING = 0
 
 
 class Finding(NamedTuple):

@@ -5,12 +5,10 @@ looked for. When a line changes, the guard fails on its entry: remove the entry,
 ``SOURCE:`` (a date in the format of a source, not a stamp of ours), ``OURS:`` (a stamp of ours read by hand, right as it
 is) or ``UNREAD:`` (a reader line of an ETL package that existed on ``cded6c22`` and that nobody has read yet).
 
-No line outside ``src/etl`` is ``UNREAD``: each was read for T-428 and goes through ``read_stamp()`` now, or stays with its
-reason below. The UNREAD entries are for a later wave: it reads a package, converts its lines, removes their entries and
-lowers ``UNREAD_CEILING`` in ``stamp_readers_support`` in the same change.
+No line is ``UNREAD``: the reader lines of the ETL packages were entered so on ``cded6c22`` and read one by one (T-460), and
+the last two, of Gumroad, went with the model that reads a stamp through ``read_stamp()`` itself. A new entry is never
+``UNREAD``: a line is read (``SOURCE:`` or ``OURS:``) or converted.
 """
-
-from Tests.unit.stamp_readers_support import UNREAD_WHY
 
 # (module, reader, text) -> why it stays.
 ALLOWED: dict[tuple[str, str, str], str] = {
@@ -150,7 +148,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "strptime",
         "dt = datetime.strptime(date_str, fmt)",
     ): "SOURCE: a date in one of the formats of the sources, tried after ISO was refused, such as 30/11/2026 or Nov 30, 2026; these are no stamps of ours, and the next line gives the answer the zone of UTC when the format left none.",
-    # --- the ETL packages: read one by one (T-460); an entry still UNREAD is one that no wave has read yet -----------------
+    # --- the ETL packages: read one by one (T-460); none is UNREAD since the two of Gumroad left with the lines -----------
     # etl/adhd
     (
         "etl/adhd/adhd_publications_etl.py",
@@ -345,8 +343,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "fromisoformat",
         'moment = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))',
     ): "OURS: when a theme of channels was last fetched, which theme_is_due() and run_order() read from the state file; a stamp without its zone is taken as UTC and one with an offset is turned into UTC, so one instant reads the same with Z, with an offset and without a zone.",
-    ("etl/goldigging/gumroad_scraper_etl.py", "fromisoformat", 'item["fetched_at"] = datetime.fromisoformat(item["fetched_at"].replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/goldigging/gumroad_scraper_etl.py", "fromisoformat", 'item["parsed_at"] = datetime.fromisoformat(item["parsed_at"].replace("Z", "+00:00"))'): UNREAD_WHY,
     (
         "etl/goldigging/humble_books_etl.py",
         "fromisoformat",
