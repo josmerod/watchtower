@@ -313,22 +313,12 @@ PENDING_NEWS: dict[str, str] = {
 }
 
 PENDING_REST: dict[str, str] = {
-    "src/etl/ai_platforms/replicate_explore_playwright_etl.py": "ReplicateExploreETL",
-    "src/etl/ai_platforms/replicate_models_etl.py": "ReplicateModelsETL",
-    "src/etl/analytics/trends_etl.py": "TrendsETL",
-    "src/etl/analytics/weekly_digest_etl.py": "WeeklyDigestETL",
-    "src/etl/arxiv/hf_daily_papers_etl.py": "HFDailyPapersETL",
     "src/etl/expanded/github_analytics_etl.py": "GithubAnalyticsETL",
     "src/etl/expanded/hashnode_etl.py": "HashnodeETL",
     "src/etl/expanded/newsapi_etl.py": "NewsApiETL",
     "src/etl/expanded/openalex_etl.py": "OpenAlexETL",
     "src/etl/expanded/package_registry_etl.py": "PackageRegistryETL",
     "src/etl/fourchan/fourchan_generals_etl.py": "ETL.4chan_generals",
-    "src/etl/games/games_get_deals.py": "Games_ETL",
-    "src/etl/games/games_get_humblebundles.py": "HumbleBundleETL",
-    "src/etl/games/games_get_itchio_trending.py": "ItchIo_Trending_ETL",
-    "src/etl/github/stack_eol_etl.py": "StackEolETL",
-    "src/etl/github/stack_releases_etl.py": "StackReleasesETL",
     "src/etl/intelligence/lesswrong_etl.py": "LessWrongETL",
     "src/etl/intelligence/nvd_cve_etl.py": "ETL.NVD",
     "src/etl/markets/coingecko_etl.py": "CoinGeckoETL",

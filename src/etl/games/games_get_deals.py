@@ -34,7 +34,7 @@ from src.utils.logging import get_logger
 from src.utils.retry import fetch_with_retry
 
 # Configurar el logger centralizado
-logger = get_logger("Games_ETL")
+logger = get_logger("src.etl.games.games_get_deals")
 
 DEALS_RSS = "https://isthereanydeal.com/feeds/ES/EUR/deals.rss"
 BUNDLES_RSS = "https://isthereanydeal.com/feeds/ES/EUR/bundles.rss"

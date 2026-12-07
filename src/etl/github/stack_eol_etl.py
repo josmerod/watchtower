@@ -64,7 +64,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("StackEolETL")
+logger = get_logger("src.etl.github.stack_eol_etl")
 
 OUTPUT_SUBDIR = "data/stack"
 ETL_NAME = "stack_eol"
