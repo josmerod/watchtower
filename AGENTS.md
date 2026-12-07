@@ -267,6 +267,11 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   `asyncio.run()` passes alone and fails in the whole suite (T-321). When the
   code under test calls `asyncio.run()` itself, redirect it with
   `monkeypatch.setattr(asyncio, "run", run_coroutine)`.
+- The project's logging is configured once in `pytest_configure`, before
+  any test runs: the first `get_logger()` of a process clears the handlers
+  of the root logger, and inside a test that clear dropped the handler
+  `caplog` had just put there — that test captured nothing and passed in
+  its file but failed alone (T-463). Never let a test be the first.
 - Two guards fail when a shared list gets out of date:
   `Tests/unit/test_tab_render.py` (tab renderers) and
   `Tests/unit/test_deploy.py` (what the container ships).
