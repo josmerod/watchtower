@@ -134,7 +134,8 @@ def _fetch_rss_feed(feed: dict[str, str]) -> list[dict[str, Any]]:
         response.raise_for_status()
         parsed = feedparser.parse(response.content)
         if parsed.bozo:
-            logger.warning(f"Feed parse warning ({feed['source']}): {parsed.bozo_exception}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.warning(f"Feed parse warning ({feed['source']}): {error_text(parsed.bozo_exception)}")
     except requests.RequestException as exc:
         logger.error(f"Could not fetch {feed['source']}: {error_text(exc)}")  # the class and the status: the message of a request error repeats the address (T-410)
         raise
