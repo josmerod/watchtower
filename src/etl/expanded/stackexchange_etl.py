@@ -9,6 +9,7 @@ Version: 1.0.0
 
 from __future__ import annotations
 
+import re
 import time as _time
 from datetime import UTC, datetime
 from typing import Any
@@ -36,6 +37,28 @@ logger = get_logger("src.etl.expanded.stackexchange_etl")
 
 class StackExchangeApiError(ETLError):
     """The API answered 200 with a body that is no page of questions: an error object, or one that holds no list under ``items`` (T-431)."""
+
+
+_ERROR_NAME = re.compile(r"[a-z_]{1,40}")  # what the API writes in ``error_name``: lower case letters and underscores
+
+
+def _error_object(data: Any) -> str:
+    """What the error object of the API names itself, between brackets: ``(error_id 502, error_name throttle_violation)``.
+
+    The API writes an error as an object with ``error_id``, ``error_message`` and ``error_name``. The id is said when it is a number and
+    the name when it is what the API writes; the message is said nowhere: it can name an address, with its key (T-410). Any other
+    body names nothing.
+    """
+    if not isinstance(data, dict):
+        return ""
+    said = []
+    number = data.get("error_id")
+    if isinstance(number, int) and not isinstance(number, bool):
+        said.append(f"error_id {number}")
+    name = data.get("error_name")
+    if isinstance(name, str) and _ERROR_NAME.fullmatch(name):
+        said.append(f"error_name {name}")
+    return f" ({', '.join(said)})" if said else ""
 
 
 class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
@@ -140,18 +163,21 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
             try:
                 questions = self._fetch_site_questions(site)
                 all_questions.extend(questions)
-                _time.sleep(2)  # Rate limit: avoid 429 from Stack Exchange API
                 self.logger.info(f"Fetched {len(questions)} questions from {site}")
             except Exception as e:
                 # The class of the error with its HTTP status, never its message: the key travels in the query string of the address
-                # a failed request repeats (T-410).
+                # a failed request repeats (T-410); and what the API's error object names itself, when the answer carried one (T-489)
                 failed_sites += 1
-                self.logger.error(f"Failed to fetch site '{site}': {error_text(e)}")
+                self.logger.error(f"Failed to fetch site '{site}': {error_text(e)}{self._api_error_object(e)}")
                 self.metrics.add_error_detail(
                     error_message=f"Site failed: {site}",
                     error_type=type(e).__name__,
                     context={"site": site},
                 )
+            finally:
+                # After a site that failed too (T-489): the next request used to follow a refusal at once, and on 2026-12-07 at 17:56:39 CET
+                # three answers of 400 were followed by four of 429
+                _time.sleep(2)  # Rate limit: avoid 429 from Stack Exchange API
 
         # No site answered: a failed run for BaseETL.run(), not the empty one an empty list would make of it, which fails only at
         # the third in a row (T-415). A site that answers with no question has answered. Raised bare, as the RSS feeds ETL raises
@@ -169,6 +195,20 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
             self.logger.info(f"Stack Exchange API quota remaining: {self.quota_remaining}")
 
         return all_questions
+
+    def _api_error_object(self, error: Exception) -> str:
+        """What ``_error_object`` says of the body of the answer the error carries, when there is one that can be read (T-489).
+
+        The answer of the error is read, never the error: its message repeats the address, which carries the key (T-410). An answer
+        that cannot be read names nothing: a line that says a failure must not fail itself.
+        """
+        response = getattr(error, "response", None)
+        if response is None:
+            return ""
+        try:
+            return _error_object(response.json())
+        except Exception:
+            return ""
 
     def _fetch_site_questions(self, site: str) -> list[dict[str, Any]]:
         """Fetch the questions of a site, the most recent by activity first.

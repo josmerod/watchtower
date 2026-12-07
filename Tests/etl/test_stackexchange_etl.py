@@ -17,12 +17,16 @@ times. A site that answers with no question has answered: a run where every site
 and a site that fails beside one that answers costs its line and its detail, as before. An ``HTTPError`` raised without
 a response used to crash on ``e.response.status_code``; it is raised as it is.
 
-T-431, at the end of the file. Stack Overflow is asked once per tag: the five tags travelled together in one request and
+T-431. Stack Overflow is asked once per tag: the five tags travelled together in one request and
 named no question. The site stays the unit: a request that fails ends it, and its other tags are not asked. A 429 gets the
 rule of the aid portals (T-416): one wait when ``Retry-After`` names one of at most sixty seconds that the run has left of
 its budget, then one request more; a second 429, a 429 without the header and one that asks for more fail the site. A 200
 whose body is an error object fails the site too. ``main`` says what happened: a run the circuit breaker skipped, and the
 sites that failed next to the ones that answered (T-432). Its logger is named with the path of its module.
+
+T-489, at the end of the file. A site that fails is followed by the pause of two seconds as one that answers, and the
+line of a site refused by an error status says what the error object of the API names itself: its id and its name,
+never its message.
 
 Every address here is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``). No request
 leaves this file: the session of the ETL is replaced, and the folders of the ETL go to the isolated root that
@@ -445,7 +449,7 @@ def _answer(body: Any, status: int = 200, retry_after: str | None = None) -> req
     """
     answer = requests.Response()
     answer.status_code = status
-    answer.reason = {200: "OK", 429: "Too Many Requests", 503: "Service Unavailable"}[status]
+    answer.reason = {200: "OK", 400: "Bad Request", 429: "Too Many Requests", 503: "Service Unavailable"}[status]
     answer.url = f"{BASE}/questions?site=stackoverflow&key={KEY}"
     answer._content = json.dumps(body).encode("utf-8")
     answer.headers["Content-Type"] = "application/json"
@@ -710,14 +714,14 @@ def test_a_second_429_after_the_wait_fails_the_site(monkeypatch: pytest.MonkeyPa
 
     assert str(failed.value) == _nothing_read(1)
     assert session.asked == [("stackoverflow", "python")] * 2
-    assert time.sleep.call_args_list == [call(30)]
+    assert time.sleep.call_args_list == [call(30), call(2)]  # the wait it asked for, then the pause after the site, which failed (T-489)
     assert _warnings(caplog) == [THE_WAIT % ("site 'stackoverflow', tag 'python'", 30), "Rate limited by Stack Exchange API"]
     assert _site_lines(caplog) == ["Failed to fetch site 'stackoverflow': HTTPError 429"]
     assert (etl.api_metrics.successful_requests, etl.api_metrics.failed_requests) == (0, 1)
 
 
 def test_a_429_that_asks_for_more_than_a_minute_is_the_refusal_and_nothing_is_waited(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """As before the rule: the request is made once, nothing is waited, and the site fails with its line."""
+    """As before the rule: the request is made once, nothing is waited for what it asks, and the site fails with its line."""
     session = _AnswersInTurn(_answer({}, 429, retry_after="3600"))
     etl = _an_etl(session, monkeypatch, sites=["stackoverflow"], tags=["python"])
 
@@ -727,7 +731,7 @@ def test_a_429_that_asks_for_more_than_a_minute_is_the_refusal_and_nothing_is_wa
 
     assert str(failed.value) == _nothing_read(1)
     assert session.asked == [("stackoverflow", "python")]
-    assert time.sleep.call_args_list == []
+    assert time.sleep.call_args_list == [call(2)]  # nothing for what it asked: only the pause after the site, which failed (T-489)
     assert _warnings(caplog) == ["Rate limited by Stack Exchange API"]
     assert _site_lines(caplog) == ["Failed to fetch site 'stackoverflow': HTTPError 429"]
 
@@ -745,7 +749,7 @@ def test_a_wait_the_run_has_no_seconds_left_for_is_the_refusal_and_never_a_short
 
     assert [question["title"] for question in questions] == ["First"]
     assert session.asked == [("stackoverflow", "python")] * 2 + [("serverfault", None)]
-    assert time.sleep.call_args_list == [call(40), call(2)]
+    assert time.sleep.call_args_list == [call(40), call(2), call(2)]  # the forty asked for Stack Overflow, the pause after it, which answered; nothing for Server Fault, and the pause after it, which failed (T-489)
     assert _warnings(caplog) == [THE_WAIT % ("site 'stackoverflow', tag 'python'", 40), NO_WAIT % ("site 'serverfault'", 30, 20, 60), "Rate limited by Stack Exchange API"]
     assert _site_lines(caplog) == ["Failed to fetch site 'serverfault': HTTPError 429"]
     _says_nothing_of_it(caplog.text, *(str(record.__dict__) for record in caplog.records))
@@ -819,3 +823,102 @@ def test_main_writes_under_the_name_of_its_module(monkeypatch: pytest.MonkeyPatc
 
     assert _main_lines(caplog) and {name for name, _ in _main_lines(caplog)} == {RUN_LOGGER}
     assert RUN_LOGGER == "src.etl.expanded.stackexchange_etl"
+
+
+# --- A site that fails is followed by the pause too, and the line of an error status says what the API's error object names itself (T-489) ---
+#
+# On 2026-12-07 at 17:56:39 CET, in the first cycle of a deploy, Stack Overflow, Server Fault and Super User answered 400 and the four sites after
+# them 429, each request 30 to 160 ms after the one before: a site that failed was followed by no pause, and the line of each site said the
+# status alone. An hour later the API answered 200 to both shapes of request, with 240 of its 300 requests of the day left.
+
+
+def test_a_site_that_fails_is_followed_by_the_same_pause_as_one_that_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-489 (1). The pause of two seconds came after a site that answered alone: the next request followed a refusal at once."""
+    order: list[str] = []
+    session = _Session(stackoverflow=_refusing("stackoverflow"), serverfault=[_question(3, "Third")])
+    ask = session.get
+
+    def asking(url: str, params: dict[str, Any] | None = None, timeout: float | None = None) -> Any:
+        order.append(f"ask {params['site']}")
+        return ask(url, params, timeout)
+
+    etl = _etl(session, monkeypatch)
+    monkeypatch.setattr(session, "get", asking)
+    monkeypatch.setattr(time, "sleep", MagicMock(side_effect=lambda seconds: order.append(f"pause {seconds}")))  # nobody waits: each pause leaves its mark
+
+    etl.extract()
+
+    assert order == ["ask stackoverflow", "pause 2", "ask serverfault", "pause 2"]
+
+
+def _error_of(answer: requests.Response) -> requests.exceptions.HTTPError:
+    """The error ``raise_for_status`` raises for ``answer``."""
+    with pytest.raises(requests.exceptions.HTTPError) as raised:
+        answer.raise_for_status()
+    return raised.value
+
+
+def _raw_answer(status: int, raw: bytes) -> requests.Response:
+    """An answer of ``status`` whose body is ``raw``, not the JSON ``_answer`` writes. Its address is made up and carries the made-up key."""
+    answer = requests.Response()
+    answer.status_code = status
+    answer.reason = "Bad Request"
+    answer.url = f"{BASE}/questions?site=serverfault&key={KEY}"
+    answer._content = raw
+    return answer
+
+
+@pytest.mark.parametrize(("status", "number", "name"), [(400, 502, "throttle_violation"), (429, 629, "too_many_requests")])
+def test_the_line_of_a_site_refused_by_an_error_status_says_what_the_error_object_names_itself_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, status: int, number: int, name: str) -> None:
+    """T-489 (2). The answer of an error status can carry the error object of the API: of it the id and the name are said, as the line of an error object
+    with a status of 200 says them (T-431); its message, which can name an address, is said nowhere."""
+    the_message = f"the site is throttled; see {BASE}/errors?key={KEY}"  # made up: it names the address and the key, as such a message can
+    body = {"error_id": number, "error_message": the_message, "error_name": name}
+    etl = _an_etl(_AnswersInTurn(lambda: _error_of(_answer(body, status))), monkeypatch, sites=["serverfault"])
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(RuntimeError) as failed:
+            etl.extract()  # the only site failed: nothing was read
+
+    assert str(failed.value) == _nothing_read(1)
+    assert _site_lines(caplog) == [f"Failed to fetch site 'serverfault': HTTPError {status} (error_id {number}, error_name {name})"]
+    _says_nothing_of_it(caplog.text, str(failed.value), *(str(record.__dict__) for record in caplog.records))
+
+
+def test_a_site_whose_connection_dies_says_its_class_and_nothing_more(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-489 (2). A request that dies before an answer carries none: there is no error object to read, and the line says the class alone."""
+
+    def dying() -> requests.exceptions.ConnectionError:
+        raise requests.exceptions.ConnectionError(f"the connection to {HOST} was refused for {BASE}/questions?key={KEY}")  # made up, as such a message
+
+    etl = _etl(_Session(stackoverflow=dying, serverfault=[_question(3, "Third")]), monkeypatch)
+
+    with caplog.at_level(logging.WARNING):
+        questions = etl.extract()
+
+    assert [question["title"] for question in questions] == ["Third"]  # the site after it was asked, and answered
+    assert _site_lines(caplog) == ["Failed to fetch site 'stackoverflow': ConnectionError"]
+    _says_nothing_of_it(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
+@pytest.mark.parametrize(
+    ("raw", "said"),
+    [
+        pytest.param(b"<html><body>Bad Request</body></html>", "HTTPError 400", id="the front of the API answered, not the API"),
+        pytest.param(b"{}", "HTTPError 400", id="an empty object"),
+        pytest.param(json.dumps({"error_id": "502", "error_name": "throttle_violation"}).encode(), "HTTPError 400 (error_name throttle_violation)", id="an id that is not a number"),
+        pytest.param(json.dumps({"error_id": 502, "error_name": f"see {BASE}/errors?key={KEY}"}).encode(), "HTTPError 400 (error_id 502)", id="a name that is not what the API writes"),
+        pytest.param(json.dumps({"error_id": f"see {BASE}/errors?key={KEY}", "error_name": "throttle_violation"}).encode(), "HTTPError 400 (error_name throttle_violation)", id="an id that is not what the API writes"),
+        pytest.param(json.dumps({"error_message": "Violation of quota"}).encode(), "HTTPError 400", id="a message alone"),
+        pytest.param(b"", "HTTPError 400", id="no body"),
+    ],
+)
+def test_nothing_is_added_to_the_line_of_a_site_when_the_body_is_not_the_error_object_of_the_api(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raw: bytes, said: str) -> None:
+    """T-489 (2). The id is said when it is a number and the name when it is what the API writes; any other body names nothing."""
+    etl = _an_etl(_AnswersInTurn(lambda: _error_of(_raw_answer(400, raw))), monkeypatch, sites=["serverfault"])
+
+    with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError) as failed:
+        etl.extract()
+
+    assert _site_lines(caplog) == [f"Failed to fetch site 'serverfault': {said}"]
+    _says_nothing_of_it(caplog.text, str(failed.value), *(str(record.__dict__) for record in caplog.records))
