@@ -911,17 +911,17 @@ AN_EMPTY_PAGE = "<html><body></body></html>"
 
 
 class Listing(NamedTuple):
-    """A scraper that pages in a listing: its module, its class, the name of the logger of the ETL, the name the base class knows the ETL by, and the command line of a short run."""
+    """A scraper that pages in a listing: its module, its class, the name the base class knows the ETL by, and the command line of a
+    short run. The logger of the ETL is not kept here: each test reads its name off the instance it builds (T-491)."""
 
     module: ModuleType
     scraper: type
-    etl: str  # the logger the base class gives the ETL
     name: str  # what the error of a failed run names
     argv: list[str]
 
 
-GUMROAD = Listing(gumroad, gumroad.GumroadScraperETL, "ETL.gumroad_scraper", "gumroad_scraper", ["gumroad_scraper_etl.py", "--max-items", "48"])
-VIAJEROS = Listing(viajeros, viajeros.ViajerosPrivatasETL, "ETL.viajeros_piratas", "viajeros_piratas", ["viajeros_piratas_etl.py", "--max-pages", "2"])
+GUMROAD = Listing(gumroad, gumroad.GumroadScraperETL, "gumroad_scraper", ["gumroad_scraper_etl.py", "--max-items", "48"])
+VIAJEROS = Listing(viajeros, viajeros.ViajerosPrivatasETL, "viajeros_piratas", ["viajeros_piratas_etl.py", "--max-pages", "2"])
 LISTINGS = [pytest.param(GUMROAD, id="gumroad"), pytest.param(VIAJEROS, id="viajeros")]
 
 
@@ -977,12 +977,13 @@ def scraper_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 def test_gumroad_an_offset_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The handler of an offset quoted the error of the browser, whose call log names the address that was asked for. The offset is asked for again and the run goes on, as before."""
     browser = listing_browser_that(monkeypatch, gumroad, navigation_that_times_out(), A_GUMROAD_PAGE)
+    etl = gumroad.GumroadScraperETL(max_items=48)  # built before caplog is attuned, to read the name of its logger off it (T-491)
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
-        products = gumroad.GumroadScraperETL(max_items=48).extract()
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        products = etl.extract()
 
     assert len(products) == 1 and len(browser.visited) == 2 and browser.visited[0] == browser.visited[1]  # the offset that failed is asked for again: nothing was loaded from it, as before
-    assert [line.message for line in s.loud(caplog, GUMROAD.etl)] == ["Error at offset 0: Error"]
+    assert [line.message for line in s.loud(caplog, etl.logger.name)] == ["Error at offset 0: Error"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
     nothing_is_kept(scraper_root, caplog)  # the offset was asked again and it loaded: nothing was lost, nothing is kept (T-449)
 
@@ -990,12 +991,13 @@ def test_gumroad_an_offset_that_cannot_be_loaded_is_logged_by_its_number_and_the
 def test_viajeros_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The handler of a page quoted the error of the browser, whose call log names the address that was asked for. The page that failed costs that page alone: the next one is read, as before."""
     browser = listing_browser_that(monkeypatch, viajeros, navigation_that_times_out(), AN_EMPTY_PAGE)
+    etl = viajeros.ViajerosPrivatasETL(max_pages=2)  # built before caplog is attuned, to read the name of its logger off it (T-491)
 
-    with caplog.at_level(logging.WARNING, logger=VIAJEROS.etl):
-        deals = viajeros.ViajerosPrivatasETL(max_pages=2).extract()
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        deals = etl.extract()
 
     assert deals == [] and len(browser.visited) == 2  # both pages are asked for: the page that failed costs that page alone, as before
-    assert [line.message for line in s.loud(caplog, VIAJEROS.etl) if line.level == "ERROR"] == ["Error on page 1: Error"]
+    assert [line.message for line in s.loud(caplog, etl.logger.name) if line.level == "ERROR"] == ["Error on page 1: Error"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -1160,14 +1162,16 @@ def test_gumroad_an_offset_that_gives_nothing_is_asked_three_times_with_a_pause_
     """A third ask of the same offset ends the reading with an ``ETLError`` that names the offset and what was read until then, said in a line of ERROR too. Before each new ask the page waits a second."""
     monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper, in case extract() falls to asyncio.run (T-321)
     browser = paged_browser_that(monkeypatch, dead.pages())
+    etl = a_scraper_with_a_previous_file()  # built before caplog is attuned, to read the name of its logger off it (T-491)
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         with pytest.raises(ETLError) as caught:
-            a_scraper_with_a_previous_file().extract()
+            etl.extract()
 
     assert browser.events == dead.trace  # asked three times, each pause in its place, and the reading ends there
     assert error_text(caught.value) == f"ETLError: {dead.line}" and caught.value.context == {"etl_name": "gumroad_scraper", "phase": "extract"}
-    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == [*dead.asks, ("ERROR", dead.line), ("WARNING", f"Offset {dead.offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")]  # then the HTML of the offset is kept as evidence (T-449)
+    kept = ("WARNING", f"Offset {dead.offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")  # then the HTML of the offset is kept as evidence (T-449)
+    assert [(line.level, line.message) for line in s.loud(caplog, etl.logger.name)] == [*dead.asks, ("ERROR", dead.line), kept]
     says_nothing_of_it(str(caught.value), caplog.text, *as_logged(caplog))
 
 
@@ -1180,7 +1184,7 @@ def test_gumroad_through_the_base_class_a_dead_offset_fails_the_run_and_the_prev
     deals = etl.output_dir / "gumroad_free_products.json"
     attempts = etl.max_retries + 1
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         with pytest.raises(ETLError) as caught:
             etl.run()
 
@@ -1207,7 +1211,7 @@ def test_gumroad_a_run_where_every_page_gives_products_reads_as_before_and_saves
     browser = paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)})
     etl = a_scraper_with_a_previous_file()
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         etl.run()
 
     assert browser.events == ["goto 0", "wait 2000", "wait 1000", "goto 2", "wait 2000"]  # each offset once, no pause before a first ask
@@ -1215,7 +1219,7 @@ def test_gumroad_a_run_where_every_page_gives_products_reads_as_before_and_saves
     saved = json.loads((etl.output_dir / "gumroad_free_products.json").read_text(encoding="utf-8"))
     assert [product["product_id"] for product in saved] == ["0-1", "0-2", "2-1", "2-2", "kept"]  # what it read first, then the run before
     assert not (etl.checkpoint_dir / "latest.json").exists()  # a run that ends well leaves no checkpoint
-    assert [line.message for line in s.loud(caplog, GUMROAD.etl) if line.level == "ERROR" or line.message.startswith("Offset ")] == []  # nothing is said of a dead offset
+    assert [line.message for line in s.loud(caplog, etl.logger.name) if line.level == "ERROR" or line.message.startswith("Offset ")] == []  # nothing is said of a dead offset
 
 
 def a_navigation_that_times_out() -> PlaywrightTimeoutError:
@@ -1261,13 +1265,14 @@ def test_gumroad_a_time_out_or_a_page_with_nothing_more_ends_the_reading_as_befo
     """A navigation that times out, and a page with no product when the search says there is nothing more, end the reading as they always did: the offset is asked once, what was read before it comes out, and no error does."""
     monkeypatch.setattr(asyncio, "run", run_coroutine)
     browser = paged_browser_that(monkeypatch, ending.pages())
+    etl = a_scraper_with_a_previous_file()  # built before caplog is attuned, to read the name of its logger off it (T-491)
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
-        products = a_scraper_with_a_previous_file().extract()
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        products = etl.extract()
 
     assert [product.product_id for product in products] == ["0-1", "0-2"]  # what the first page gave, and the reading ended at the second
     assert browser.events == ending.trace  # each offset once: neither is asked again
-    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == ending.said
+    assert [(line.level, line.message) for line in s.loud(caplog, etl.logger.name)] == ending.said
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -1289,9 +1294,9 @@ THE_FIRST_PAGE = a_page_of(0, 2, total=500)  # two products, in a search said to
 NOT_THE_SEARCH = "<html><body><h1>Un momento</h1><p>The page the site answers while it is not the search: made up for this file.</p></body></html>"  # a page that is not JSON
 
 
-def the_evidence(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """``(level, message)`` of each line of the run that speaks of the evidence."""
-    return [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl) if "evidence" in line.message]
+def the_evidence(caplog: pytest.LogCaptureFixture, etl: gumroad.GumroadScraperETL) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run of ``etl`` that speaks of the evidence."""
+    return [(line.level, line.message) for line in s.loud(caplog, etl.logger.name) if "evidence" in line.message]
 
 
 def nothing_is_kept(root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1339,7 +1344,7 @@ def test_gumroad_pages_that_load_leave_no_page_and_no_line(monkeypatch: pytest.M
     paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)})
     etl = a_scraper_with_a_previous_file()
 
-    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
         etl.run()
 
     assert etl.metrics.is_successful and etl.metrics.records_loaded == 4
@@ -1350,9 +1355,10 @@ def test_gumroad_the_end_of_the_search_keeps_nothing(monkeypatch: pytest.MonkeyP
     """T-449. A page with no product whose JSON says there is nothing more is not a page that failed: it is the search that is over. No file is written and no line speaks of one."""
     monkeypatch.setattr(asyncio, "run", run_coroutine)
     paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=2), 2: a_page_of(2, 0, total=2)})
+    etl = a_scraper_with_a_previous_file()  # built before caplog is attuned, to read the name of its logger off it (T-491)
 
-    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
-        products = a_scraper_with_a_previous_file().extract()
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
+        products = etl.extract()
 
     assert [product.product_id for product in products] == ["0-1", "0-2"]
     nothing_is_kept(scraper_root, caplog)
@@ -1363,16 +1369,17 @@ def test_gumroad_a_page_that_could_not_be_read_leaves_its_html_as_evidence_and_o
     """T-449. The page is lost to the file: the HTML the browser holds is written under ``output/``, and one line at WARNING names the offset and the file by its path from the root of the project. The reading ends as it ended before, with what was read or with its error, and every other line is the one it always wrote. No address is in any line."""
     monkeypatch.setattr(asyncio, "run", run_coroutine)
     paged_browser_that(monkeypatch, lost.pages())
+    etl = a_scraper_with_a_previous_file()  # built before caplog is attuned, to read the name of its logger off it (T-491)
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         if lost.ends is None:
-            products = a_scraper_with_a_previous_file().extract()
+            products = etl.extract()
             assert [product.product_id for product in products] == lost.read
         else:
             with pytest.raises(lost.ends):
-                a_scraper_with_a_previous_file().extract()
+                etl.extract()
 
-    said = [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)]
+    said = [(line.level, line.message) for line in s.loud(caplog, etl.logger.name)]
     evidence = ("WARNING", f"Offset {lost.offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
     assert [line for line in said if "evidence" in line[1]] == [evidence]  # one line for the evidence
     assert [line for line in said if line != evidence] == lost.said  # and the reading said what it always said
@@ -1408,11 +1415,11 @@ def test_gumroad_when_the_evidence_cannot_be_kept_one_line_says_so_and_the_readi
         etl.enable_checkpointing = False  # no checkpoint is written on the way: the one write that can fail is the one of the evidence
         monkeypatch.setattr(Path, "write_text", fails_with(mistake))
 
-    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         products = etl.extract()
 
     assert [product.product_id for product in products] == ["0-1", "0-2"]  # the reading ends as it ends without the evidence
-    assert the_evidence(caplog) == [("WARNING", f"The HTML of offset {offset} could not be kept as evidence: ValueError")]
+    assert the_evidence(caplog, etl) == [("WARNING", f"The HTML of offset {offset} could not be kept as evidence: ValueError")]
     assert not (scraper_root / KEPT_PAGE).exists()
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
@@ -1446,7 +1453,7 @@ def test_gumroad_the_lines_that_fire_once_per_offset_are_read_at_debug_and_a_run
     etl = a_scraper_with_a_previous_file()
     etl.max_items = 2 * offsets
 
-    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
         etl.run()
 
     assert etl.metrics.is_successful and etl.metrics.records_loaded == 2 * offsets
@@ -1473,7 +1480,7 @@ def test_gumroad_the_end_of_the_search_is_said_once_at_info_and_its_offset_at_de
     etl = a_scraper_with_a_previous_file()
     caplog.clear()  # the line of the initialization of the ETL is not one of its reading
 
-    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
         products = etl.extract()
 
     assert [product.product_id for product in products] == ["0-1", "0-2"]
@@ -1587,7 +1594,7 @@ def test_gumroad_a_reading_that_finds_a_checkpoint_starts_again_at_the_offset_it
     a_checkpoint_left_behind(etl, from_offset, items_loaded=96)
     browser = paged_browser_that(monkeypatch, pages)
 
-    with caplog.at_level(logging.INFO, logger=GUMROAD.etl):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         etl.run()
 
     assert browser.events == trace  # the first offset asked is the one the checkpoint names, and the reading goes on from there
