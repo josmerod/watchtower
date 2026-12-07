@@ -27,8 +27,9 @@ TS``), or as a class that descends from it; a type between the brackets of a gen
 class of the same name that is not of the base is left alone. The failure names the model, its file and the line of the
 field.
 
-``STILL_INHERITS`` names the models that break the rule today, with the reason. An entry that no longer matches a model
-that breaks it fails too: it is removed.
+``STILL_INHERITS`` would name a model that breaks the rule and stays as it is, with the reason why. It is empty: the
+three models the rule found were fixed. An entry that no longer matches a model that breaks it fails too, so the list
+cannot rot.
 """
 
 import ast
@@ -54,13 +55,12 @@ DATES = ("created_at", "updated_at")
 NOW = datetime(2026, 12, 6, 22, 43, 51)  # the clock, pinned where the inherited validator reads it
 THE_AUTO_SET = vars(TimestampedModel)[AUTO_SET].__func__  # the function of the base, as pydantic binds it
 
-# The models fixed with this guard: the walk must still reach them, or it reads nothing.
-THE_TWO = {"src.models.package_registry.PackageModel", "src.models.github_analytics.GithubRepoModel"}
+# The models the rule found, all fixed since: the walk must still reach them, or it reads nothing.
+FIXED = {"src.models.package_registry.PackageModel", "src.models.github_analytics.GithubRepoModel", "src.models.hashnode.HashnodePostModel"}
 
-# The models that break the rule today, by ``module.Class``, with the reason why they stay as they are.
-STILL_INHERITS = {
-    "src.models.hashnode.HashnodePostModel": "The same defect, seen while this guard was written and left to its own row: the hashnode ETL passes None when its answer carries no updatedAt, and the post then takes the clock, which its dump writes without its zone.",
-}
+# A model that breaks the rule and stays as it is, by ``module.Class``, with the reason. Empty: the three models the rule
+# found were fixed.
+STILL_INHERITS: dict[str, str] = {}
 
 
 class Retyped(NamedTuple):
@@ -302,11 +302,11 @@ def test_a_model_that_retypes_a_date_does_not_inherit_the_auto_set() -> None:
             the_line, written = found.again["updated_at"]
             said.append(f"{found.file}:{the_line}: {found.name} declares updated_at again, as `{written}`, and {'; '.join(broken)}. The auto-set of TimestampedModel belongs to a stamp of ours: in a date of the source it puts the clock of the build, naive, and a dump writes it without its zone. Declare a validator of the same name that returns the value as it came (PackageModel does), or type the field Stamp.")
     assert not said, "\n" + "\n".join(said)
-    assert THE_TWO <= walked, f"the walk no longer sees {sorted(THE_TWO - walked)}: renamed, or it no longer declares a date again. Update THE_TWO"
+    assert FIXED <= walked, f"the walk no longer sees {sorted(FIXED - walked)}: renamed, or it no longer declares a date again. Update FIXED"
 
 
 def test_every_entry_of_the_list_still_names_a_model_that_inherits_the_auto_set() -> None:
-    """A model fixed, renamed or typed ``Stamp`` again: its entry goes with it."""
+    """A model fixed, renamed or typed ``Stamp`` again: its entry goes with it. The list is empty today; this holds the next entry to the same rule."""
     walked = {found.where: found for found in RETYPED}
     for where, reason in STILL_INHERITS.items():
         assert where in walked, f"{where} is no longer walked: renamed, or it no longer declares a date again. Remove the entry"

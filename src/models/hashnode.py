@@ -9,7 +9,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from src.models.base import Stamp, TimestampedModel
 from src.utils.datetime_utils import utc_now
@@ -50,7 +50,7 @@ class HashnodePostModel(TimestampedModel):
     publication_domain: str | None = Field(default=None, description="Publication custom domain")
     publication_type: HashnodePublicationType | None = Field(default=None, description="Publication type")
 
-    # Publication metadata
+    # Publication and update: the dates of the post as the ETL read them, or nothing. No validator fills them: the clock of the run is in ``scraped_at``.
     published_at: datetime | None = Field(default=None, description="Publication timestamp")
     updated_at: datetime | None = Field(default=None, description="Last update timestamp")
     scraped_at: Stamp = Field(default_factory=utc_now, description="When post was scraped")
@@ -80,6 +80,24 @@ class HashnodePostModel(TimestampedModel):
 
     # Extended metadata
     metadata: dict[str, Any] | None = Field(default=None, description="Full raw API response")
+
+    @field_validator("updated_at", mode="before")
+    @classmethod
+    def set_updated_at(cls, v: datetime | None) -> datetime | None:  # type: ignore[override]  # the field is a date of the source here, so None is a valid answer, unlike in the base
+        """Keep ``updated_at`` as it came: the date of the post, or nothing.
+
+        A validator is bound by the name of its function, so this model inherited the one of ``TimestampedModel``, which
+        fills an empty ``updated_at`` with the clock. Here the field is a date of the source, typed ``datetime``: the
+        clock landed in it naive, and a dump wrote it without its zone. Declared again under the same name, this one
+        takes the place of the base's for this model (``Tests/unit/test_retyped_stamps.py``).
+
+        Args:
+            v: The date as the ETL read it, or ``None`` when the answer carries none, or one it cannot read.
+
+        Returns:
+            The value as it came.
+        """
+        return v
 
     @property
     def is_part_of_publication(self) -> bool:
