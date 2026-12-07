@@ -552,7 +552,7 @@ def _files_the_tab_names(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(games_tab, "file_exists", looking)
     games_tab.render_games_tab()
-    held = (games_tab.deals_repo, games_tab.giveaways_repo, games_tab.bundles_repo, games_tab.trending_repo, *(repo for tracker in games_tab.GAME_TRACKERS.values() for repo in tracker["repos"].values()))
+    held = (games_tab.deals_repo, games_tab.giveaways_repo, *(repo for tracker in games_tab.GAME_TRACKERS.values() for repo in tracker["repos"].values()))
     return sorted({*looked, *(repo.data_path.name for repo in held)})
 
 

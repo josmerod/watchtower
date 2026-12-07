@@ -84,7 +84,7 @@ HUMBLE = [  # dated by their end date, before and after every other row
     {"title": "Humble later", "link": "https://example.invalid/h0", "price": "Pay what you want", "end_date": "2026-11-29T12:00:00.000Z", "games": ["A"]},
     {"title": "Humble earlier", "link": "https://example.invalid/h1", "price": "Pay what you want", "end_date": "2026-11-24T12:00:00+00:00", "games": ["A"]},
 ]
-GAME_KEYS = ["deals", "giveaways", "bundles", "new_releases", "trending"]
+GAME_KEYS = ["deals", "giveaways", "bundles", "trending"]
 
 
 @pytest.fixture

@@ -50,7 +50,7 @@ Seven dashboard components under `src/web/dashboard/components/` use the pattern
 | :-- | :-- | :-- |
 | `cinema_tab.py` | `CinemaFileRepository`, with `CinemaSessionsRepository` and `CinemaStatusRepository` derived from it | Cinema sessions (one record per screening) and the status of the last run |
 | `fourchan_tab.py` | `FourChanRepository` | 4chan generals |
-| `games_tab.py` | `GamesRepository` | Game deals, bundles and itch.io trending |
+| `games_tab.py` | `GamesRepository` | Game deals and giveaways (the bundles and the itch.io trending of the tab are read from their files without a repository) |
 | `knowledge_garden_tab.py` | `KnowledgeGardenRepository` | One instance per configured source |
 | `shortcuts_tab.py` | `ShortcutsRepository` | Predefined and custom shortcuts |
 | `spanish_public_aid_tab.py` | `AidRecordsRepository` | The records of each aid portal file: one instance per entry of `AID_FILES` |

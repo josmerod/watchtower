@@ -61,11 +61,9 @@ class GamesRepository(BaseRepository[dict[str, Any]]):
             return {}
 
 
-# Create singleton instances for each games data source
+# Deals and giveaways are read through a repository; bundles and itch.io trending read their files directly
 deals_repo = GamesRepository(get_data_path("games", "deals.json"))
 giveaways_repo = GamesRepository(get_data_path("games", "giveaways.json"))
-bundles_repo = GamesRepository(get_data_path("games", "bundles.json"))
-trending_repo = GamesRepository(get_data_path("games", "itchio_trending.json"))
 ALL_GAMES_DATA = {
     "deals": pd.DataFrame(),
     "giveaways": pd.DataFrame(),

@@ -19,7 +19,7 @@ from dash import html
 from src.web.dashboard.components import games_tab
 
 NOW = pd.Timestamp("2026-12-06T19:00:00Z")
-KEYS = ["deals", "giveaways", "bundles", "new_releases", "trending"]  # the keys of the two dicts the loaders fill
+KEYS = ["deals", "giveaways", "bundles", "trending"]  # the keys of the two dicts the loaders fill
 
 # The key of a subtab, the file its loader reads, and a record as its ETL writes it.
 FILES = {"bundles": "bundles.json", "deals": "deals.json", "giveaways": "giveaways.json", "trending": "itchio_trending.json"}
