@@ -17,6 +17,7 @@ from src.exceptions.base import error_text
 from src.repositories import BaseRepository
 from src.utils.datetime_utils import in_utc
 from src.utils.logging import get_logger
+from src.web.dashboard.components.shared.cache import read_text  # the text of a data file, through the cache of the process (T-180)
 
 # Import shared utilities
 from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
@@ -368,8 +369,8 @@ def load_bundles_data():
             continue  # Skip this file
 
         try:
-            # The text is read once: its shape is looked at before pandas makes a table of it, and pandas converts it as it always did
-            text = Path(file_path).read_text(encoding="utf-8")
+            # The text is read once, through the cache of the dashboard: its shape is looked at before pandas makes a table of it, and pandas converts it as it always did
+            text = read_text(file_path)
             if not _is_a_list_of_records(json.loads(text)):  # a text that is not JSON raises here, and the handler below says so
                 logger.error(f"Error (Bundles): {file_path} is not a list of records as its ETL writes it; nothing was loaded from it.")
                 continue
@@ -499,8 +500,8 @@ def load_trending_data():
         return
 
     try:
-        # As in the loader of the packs: the text is read once, its shape is looked at first, and pandas converts it as it always did
-        text = Path(file_path).read_text(encoding="utf-8")
+        # As in the loader of the packs: the text is read once through the cache, its shape is looked at first, and pandas converts it as it always did
+        text = read_text(file_path)
         if not _is_a_list_of_records(json.loads(text)):  # a text that is not JSON raises here, and the handler below says so
             logger.error(f"Error (Trending): {file_path} is not a list of records as games_get_itchio_trending.py writes it; nothing was loaded from it.")
             ALL_GAMES_DATA["trending"] = pd.DataFrame()

@@ -159,6 +159,41 @@ def test_a_bundle_file_that_is_not_json_names_the_file_and_the_class(sources: Pa
     assert said.printed == []
 
 
+# --- The text of the files through the cache of the dashboard (T-180) ---
+# Since T-436 the loader of the packs and the one of trending read the text of a file before pandas makes a table of it, to look at
+# its shape. They read it by themselves (``Path.read_text``), which is the uncached read T-180 put in common: every load of the
+# tab went to the disk for it again. They read through the cache of the dashboard now, as the other loaders do.
+
+
+def test_the_packs_and_trending_read_the_text_of_their_files_through_the_cache(sources: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two loads of a file that did not change: one read of the disk, and the tables are those of the text read."""
+    others = {
+        # The addresses are made up for these tests
+        "humblebundles.json": [{"title": "Humble choice", "link": "https://example.invalid/h1", "price": 1.0, "end_date": "2026-12-11T14:05:39.862597+00:00", "games": ["A", "B"]}],
+        "ggdeals_bundles.json": [{"title": "GG bundle", "link": "https://example.invalid/g1", "store": "GG.deals", "price": 2.0, "currency": "EUR", "items_count": 3, "games": ["A"]}],
+    }
+    a_file("bundles.json", BUNDLES)(monkeypatch, sources)
+    a_file("itchio_trending.json", TRENDING)(monkeypatch, sources)
+    for name, rows in others.items():
+        a_file(name, rows)(monkeypatch, sources)
+    reads: list[Path] = []
+    real = Path.read_text
+
+    def counting(self: Path, *args, **kwargs) -> str:
+        reads.append(self)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting)  # the reads that reached the disk
+
+    for _ in range(2):
+        games_tab.load_bundles_data()
+        games_tab.load_trending_data()
+
+    assert sorted(path.name for path in reads) == sorted(BUNDLE_FILES + ("itchio_trending.json",))  # one read per file
+    assert len(games_tab.ALL_GAMES_DATA["bundles"]) == 4 and len(games_tab.ALL_GAMES_DATA["trending"]) == 1
+    assert games_tab.DATA_LOADED_SUCCESSFULLY["bundles"] is True and games_tab.DATA_LOADED_SUCCESSFULLY["trending"] is True
+
+
 # --- A file that is not a list of records (T-436) ---
 # Every ETL of the tab writes a JSON array of objects, ``[]`` when a run found nothing. Something else in the file used to
 # become a table: an object gave a row of N/A, a list of scalars as many, and a list of empty things was called an empty file.

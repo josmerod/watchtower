@@ -150,15 +150,16 @@ def a_tracker_file_whose_being_there_cannot_be_told(monkeypatch: pytest.MonkeyPa
 
 
 GAMES = [
-    say.direct("games:394", games_tab, games_tab.load_deals_data, broken=("deals_repo",), log=True),
-    say.direct("games:491", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
-    say.direct("games:493", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, log=True),
-    say.direct("games:549", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
-    say.direct("games:554", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, log=True),
-    say.direct("games:631", games_tab, games_tab.load_giveaways_data, broken=("giveaways_repo",), log=True),
-    say.direct("games:1023", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_that_cannot_be_read, log=True),
+    # The ids name the line of each handler on the branch this was written on; they were moved to where T-436 left them.
+    say.direct("games:345", games_tab, games_tab.load_deals_data, broken=("deals_repo",), log=True),
+    say.direct("games:447", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
+    say.direct("games:449", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, log=True),
+    say.direct("games:512", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
+    say.direct("games:517", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, log=True),
+    say.direct("games:600", games_tab, games_tab.load_giveaways_data, broken=("giveaways_repo",), log=True),
+    say.direct("games:990", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_that_cannot_be_read, log=True),
     # Asked inside the same try since T-422: a repository that fails before its file is read reaches the same line.
-    say.direct("games:1020", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_whose_being_there_cannot_be_told, log=True),
+    say.direct("games:990-unavailable", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_whose_being_there_cannot_be_told, log=True),
     # The four lines that say a file is not a list of records carry no error (T-436), so no type is named in them: what is read of them is
     # that they never quote what the file holds. Their ids name their line on the branch: they have none on main.
     *[
