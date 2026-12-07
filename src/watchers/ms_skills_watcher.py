@@ -12,7 +12,6 @@ there, and the folder ``debug`` is created only when a dump is written; the next
 import asyncio
 import json
 import logging
-import sys
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -24,9 +23,14 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.exceptions.base import error_frames, error_text
+from src.utils.logging import get_logger
 
 # Add the project root to the path to ensure imports work correctly
 from src.watchers.base_watcher import BaseWatcher
+
+# The logger of the module, named by its path as a module with an entry point does: run by its own file, ``__name__`` is
+# "__main__". The lines of the watcher itself come from the logger of its class (``Watcher_ms_applied_skills``), as before.
+logger = get_logger("src.watchers.ms_skills_watcher")
 
 # Where the HTML of the browse page is kept when the run ends with an error (T-474): under the events of the watcher, inside
 # FAILED_PAGE_FOLDER, under one name that the next failure overwrites.
@@ -944,44 +948,35 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                 pass
 
 
-if __name__ == "__main__":
-    import asyncio
+def main() -> None:
+    """Run the watcher once by hand: the result as JSON on stdout, and every other line through the logger of the module.
 
-    # Set up logging level
-    import logging
-    import sys
-    from pathlib import Path
-
-    logging.basicConfig(level=logging.INFO)
-
-    # Create and run the watcher
+    Nothing in the tree calls this function: ``run_watcher.py`` imports the class and calls ``run()``, and nothing reads what the
+    block writes on stdout. The JSON keeps its place for whoever runs the file by hand. Where the HTML of a page that failed is
+    kept comes from the watcher, which builds it from the root of the project.
+    """
     watcher = MSAppliedSkillsWatcher()
-
-    print("🔍 Running MS Skills Watcher once...")
+    logger.info("Running MS Skills Watcher once...")
     try:
-        # Run the extraction once
         result = watcher.extract_value()
-
-        # Publish the result as JSON to stdout
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-
-        # Optionally, print a summary to stderr
-        print("\n✅ Extraction completed!", file=sys.stderr)
-        print(f"📊 Found {result.get('skills_count', 0)} Applied Skills", file=sys.stderr)
-
-        if result.get("error"):
-            print(f"⚠️  Error occurred: {result['error']}", file=sys.stderr)
-
-        # Check if debug files were created
-        debug_dir = Path("data/watchers/ms_applied_skills/events/debug")
-        if debug_dir.exists():
-            debug_files = list(debug_dir.glob("*.html"))
-            if debug_files:
-                latest_debug = max(debug_files, key=lambda p: p.stat().st_mtime)
-                print(f"🔧 Debug HTML saved to: {latest_debug}", file=sys.stderr)
-
     except Exception as e:
-        print(f"❌ Error running watcher: {e}", file=sys.stderr)
-        import traceback
+        # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+        # chain, and the one of a failed request repeats the address and its key (T-410).
+        logger.error(f"Error running watcher: {error_text(e)}\n{error_frames(e)}")
+        return
 
-        traceback.print_exc()
+    # The result as JSON on stdout: the one print of the standalone run.
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+    logger.info("Extraction completed!")
+    logger.info(f"Found {result.get('skills_count', 0)} Applied Skills")
+
+    if result.get("error"):
+        logger.info(f"Error occurred: {result['error']}")
+        failed_page = watcher.events_dir / FAILED_PAGE_FOLDER / FAILED_PAGE
+        if failed_page.is_file():
+            logger.info(f"The HTML of the failed page is in {failed_page.relative_to(watcher.project_root).as_posix()}")
+
+
+if __name__ == "__main__":
+    main()
