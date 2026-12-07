@@ -49,7 +49,7 @@ from src.etl.goldigging import humble_books_etl as books_etl
 from src.etl.goldigging import viajeros_piratas_etl as viajeros
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
-from src.utils.logging import StructuredFormatter, get_logger
+from src.utils.logging import StructuredFormatter
 
 HOST = "example.invalid"
 KEY = "NOT-A-REAL-KEY"  # made up, as the address is
@@ -123,8 +123,6 @@ THREE_WAYS = pytest.mark.parametrize(("failing", "text"), [(a_local_error, "Valu
 
 # --- Humble books: a bundle whose page cannot be read costs that bundle alone ---#
 
-BOOKS_LOGGER = "ETL.humble_books"  # the name the base class gives the logger of the ETL
-
 
 def _two_bundles(_html: str) -> list[books_etl.HumbleBundle]:
     """Two active bundles whose pages live at made-up addresses that carry the key, in place of what the parser of the index reads."""
@@ -134,15 +132,14 @@ def _two_bundles(_html: str) -> list[books_etl.HumbleBundle]:
     ]
 
 
-def _etl() -> books_etl.HumbleBooksETL:
-    """The ETL with the two attributes its stages read; no folder is made for it."""
-    etl = books_etl.HumbleBooksETL.__new__(books_etl.HumbleBooksETL)
-    etl.logger = get_logger(BOOKS_LOGGER)
-    etl.headers = {}
-    return etl
+def _etl(monkeypatch: pytest.MonkeyPatch, where: Path) -> books_etl.HumbleBooksETL:
+    """The ETL as its class builds it, its folders under ``where`` (``_Settings``, below): the base class gives it its logger, and the tests
+    read that name off the instance instead of typing it (T-491)."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    return books_etl.HumbleBooksETL()
 
 
-def test_a_bundle_page_that_cannot_be_loaded_is_logged_by_its_title_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_bundle_page_that_cannot_be_loaded_is_logged_by_its_title_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The line of ``extract`` named the bundle by its address, the key included, and quoted the error of the request. The other bundle is still read."""
     asked: list[str] = []
 
@@ -159,16 +156,17 @@ def test_a_bundle_page_that_cannot_be_loaded_is_logged_by_its_title_and_the_type
     monkeypatch.setattr(books_etl, "parse_active_bundles", _two_bundles)
     monkeypatch.setattr(books_etl.time, "sleep", lambda seconds: None)
 
-    with caplog.at_level(logging.WARNING, logger=BOOKS_LOGGER):
-        pages = _etl().extract()
+    etl = _etl(monkeypatch, tmp_path)
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        pages = etl.extract()
 
     assert asked == [books_etl.INDEX_URL, ADDRESS, f"{ADDRESS}&page=2"]  # the request that failed was the page of the first bundle
     assert [page.bundle.title for page in pages] == ["Book Bundle B"]  # the run goes on: the failed bundle costs that bundle alone
-    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to fetch bundle Tech Bundle A: ConnectionError"]
+    assert [line.message for line in s.loud(caplog, etl.logger.name)] == ["Failed to fetch bundle Tech Bundle A: ConnectionError"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
-def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The line of ``transform`` says a local error of the parser by its class and its message; it printed the exception as it was, and named the bundle by its address."""
     first, second = _two_bundles("")
     real_parse = books_etl.parse_bundle_page
@@ -181,11 +179,12 @@ def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by
     monkeypatch.setattr(books_etl, "parse_bundle_page", parsing)
     pages = [books_etl.HumbleBundlePage(bundle=first, html="<html></html>"), books_etl.HumbleBundlePage(bundle=second, html="<html></html>")]
 
-    with caplog.at_level(logging.WARNING, logger=BOOKS_LOGGER):
-        books = _etl().transform(pages)
+    etl = _etl(monkeypatch, tmp_path)
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        books = etl.transform(pages)
 
     assert books == []  # the page that was read holds no book: the run goes on as before
-    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to read bundle Tech Bundle A: ValueError: unrecognised page"]  # a local error keeps its message, after its class
+    assert [line.message for line in s.loud(caplog, etl.logger.name)] == ["Failed to read bundle Tech Bundle A: ValueError: unrecognised page"]  # a local error keeps its message, after its class
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -678,7 +677,6 @@ def test_abtorrents_a_feed_that_cannot_be_read_ends_the_run_and_its_line_names_t
 
 # --- Audible releases: a page of the window that cannot be read ends the reading, and the pages read before it are kept ---#
 
-AUDIBLE = "ETL.audible_releases"  # the name the base class gives the logger of the ETL
 A_PAGE_OF_RELEASES = '<li class="productListItem"><h3 class="bc-heading"><a href="/p/B00000001">La escuela que quiero</a></h3></li>'  # a page of the window, at its smallest
 THE_SECOND_PAGE = f"https://{HOST}/newreleases?page=2&key={KEY}"  # made up, key included: what the error of the request repeats
 
@@ -772,12 +770,12 @@ def test_audible_a_page_that_cannot_be_read_ends_the_window_and_its_line_names_t
     """The line of a page that failed quoted the error, whose message repeats the whole address that was asked for. The pages read before it are kept and the reading stops there, as before; the line says the class of the error, and a local error keeps its message."""
     asked = failing(monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger=AUDIBLE):
+    with caplog.at_level(logging.WARNING, logger=releases_etl.logger.name):  # the logger of the instance, as the base class named it (T-491)
         releases = releases_etl.extract()
 
     assert asked == [1, 2]  # the reading ends at the page that failed: the third is never asked for, as before
     assert [release["title"] for release in releases] == ["La escuela que quiero"]  # what the first page gave is kept, as before
-    assert [line.message for line in s.loud(caplog, AUDIBLE)] == [f"Failed fetching page 2: {text}"]
+    assert [line.message for line in s.loud(caplog, releases_etl.logger.name)] == [f"Failed fetching page 2: {text}"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -811,17 +809,15 @@ def test_the_purge_of_the_base_class_runs_under_the_double_of_the_settings(monke
     older = a_file_of_age(etl.output_dir / "an_old_run.json", (DAYS_KEPT + 1) * 86400)
     newer = a_file_of_age(etl.output_dir / "a_recent_run.json", (DAYS_KEPT - 1) * 86400)
 
-    with caplog.at_level(logging.WARNING, logger=AUDIBLE):
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         etl.run()
 
-    assert [line.message for line in s.loud(caplog, AUDIBLE) if line.message.startswith("Retention")] == []  # the step ran, and nothing in it failed
+    assert [line.message for line in s.loud(caplog, etl.logger.name) if line.message.startswith("Retention")] == []  # the step ran, and nothing in it failed
     assert older.exists() is older_stays
     assert newer.exists()
 
 
 # --- Pluralsight: a catalog read in a browser, page by page ---#
-
-PLURALSIGHT = "ETL.pluralsight_courses"  # the name the base class gives the logger of the ETL
 
 
 def fails_with_async(mistake: BaseException) -> Callable[..., Any]:
@@ -870,11 +866,11 @@ def test_pluralsight_a_page_that_cannot_be_read_is_logged_by_its_number_and_the_
     else:
         monkeypatch.setattr(browser, "content", fails_with_async(mistake))
 
-    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+    with caplog.at_level(logging.WARNING, logger=catalog_in_a_browser.logger.name):  # the logger of the instance, as the base class named it (T-491)
         courses = catalog_in_a_browser.extract()
 
     assert courses == [] and len(browser.visited) == 2  # both pages are asked for: a page that fails costs that page alone, as before
-    said = s.loud(caplog, PLURALSIGHT)
+    said = s.loud(caplog, catalog_in_a_browser.logger.name)
     assert [line.message for line in said if line.level == "ERROR"] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
@@ -885,11 +881,11 @@ def test_pluralsight_a_browser_that_cannot_be_launched_is_logged_by_the_type_of_
     browser = browser_that_answers(monkeypatch)
     monkeypatch.setattr(browser, "launch", fails_with_async(failing()))
 
-    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+    with caplog.at_level(logging.WARNING, logger=catalog_in_a_browser.logger.name):  # the logger of the instance, as the base class named it (T-491)
         courses = catalog_in_a_browser.extract()
 
     assert courses == [] and browser.visited == []  # no page is asked for, as before
-    assert [line.message for line in s.loud(caplog, PLURALSIGHT)] == [f"Error in async extraction: {text}"]
+    assert [line.message for line in s.loud(caplog, catalog_in_a_browser.logger.name)] == [f"Error in async extraction: {text}"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -899,11 +895,11 @@ def test_pluralsight_a_page_whose_reading_raises_out_of_its_handler_is_logged_by
     browser = browser_that_answers(monkeypatch)
     monkeypatch.setattr(catalog_in_a_browser, "_extract_page_async", fails_with_async(failing()))
 
-    with caplog.at_level(logging.WARNING, logger=PLURALSIGHT):
+    with caplog.at_level(logging.WARNING, logger=catalog_in_a_browser.logger.name):  # the logger of the instance, as the base class named it (T-491)
         courses = catalog_in_a_browser.extract()
 
     assert courses == [] and browser.visited == []  # no navigation is made: the reading of every page raises before it
-    assert [line.message for line in s.loud(caplog, PLURALSIGHT)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
+    assert [line.message for line in s.loud(caplog, catalog_in_a_browser.logger.name)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -2106,7 +2102,7 @@ def _books_a_bundle_page_that_cannot_be_parsed(monkeypatch: pytest.MonkeyPatch, 
     """The page of one bundle cannot be parsed: it gives no book, and the bundle costs that bundle alone, as before."""
     first, _ = _two_bundles("")
     monkeypatch.setattr(books_etl, "parse_bundle_page", fails_with(mistake))
-    return _etl().transform([books_etl.HumbleBundlePage(bundle=first, html="<html></html>")])
+    return _etl(monkeypatch, where).transform([books_etl.HumbleBundlePage(bundle=first, html="<html></html>")])
 
 
 BOOKS_QUOTED = [

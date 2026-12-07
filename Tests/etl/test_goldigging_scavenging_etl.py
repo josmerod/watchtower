@@ -166,12 +166,12 @@ def _nothing_new_was_written(root: Path, before: dict[str, bytes]) -> bool:
 
 
 def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """Every line the ETL's logger wrote, as messages, whatever their level."""
-    return [record.getMessage() for record in caplog.records if record.name == "src.etl.goldigging.goldigging_scavenging_etl"]
+    """Every line the ETL's logger wrote, as messages, whatever their level: the logger is read off the module (T-491)."""
+    return [record.getMessage() for record in caplog.records if record.name == scavenging_etl.logger.name]
 
 
 def _levels(caplog: pytest.LogCaptureFixture) -> list[int]:
-    return [record.levelno for record in caplog.records if record.name == "src.etl.goldigging.goldigging_scavenging_etl"]
+    return [record.levelno for record in caplog.records if record.name == scavenging_etl.logger.name]
 
 
 def _assert_no_account(caplog: pytest.LogCaptureFixture, *errors: BaseException) -> None:
@@ -188,7 +188,7 @@ START, DONE = "Starting Scavenging RSS ETL", "Scavenging RSS ETL completed"
 def test_without_the_tokens_no_feed_is_asked_and_the_run_ends_well(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """The opt-in, exactly as it always was: a source without its tokens is skipped with its warning, nothing is asked or written, and no error."""
     calls = _serve(monkeypatch, lambda url, attempt: pytest.fail("a feed was asked without its tokens"))
-    caplog.set_level(logging.INFO, logger="src.etl.goldigging.goldigging_scavenging_etl")
+    caplog.set_level(logging.INFO, logger=scavenging_etl.logger.name)
 
     scavenging_etl.main()
 
@@ -222,7 +222,7 @@ def test_a_listing_whose_first_entry_is_called_just_a_moment_is_read(monkeypatch
     """The rule of the titles, which the family had until T-392, took this listing for Cloudflare's page and refused it. A challenge is an answer
     with its header, never a title: the torrent is saved as in any good run, with neither a warning nor an error."""
     _with_tokens(monkeypatch)
-    caplog.set_level(logging.WARNING, logger="src.etl.goldigging.goldigging_scavenging_etl")
+    caplog.set_level(logging.WARNING, logger=scavenging_etl.logger.name)
     calls = _serve(monkeypatch, lambda url, attempt: _Answer(JUST_A_MOMENT_ENTRY))
 
     scavenging_etl.main()
@@ -268,7 +268,7 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(
     _with_tokens(monkeypatch)
     before = _previous_outputs(run_root)
     calls = _serve(monkeypatch, answer)
-    caplog.set_level(logging.INFO, logger="src.etl.goldigging.goldigging_scavenging_etl")
+    caplog.set_level(logging.INFO, logger=scavenging_etl.logger.name)
 
     with pytest.raises(RuntimeError, match="read nothing") as caught:
         scavenging_etl.main()
@@ -333,7 +333,7 @@ def test_a_redirect_that_led_nowhere_is_a_failed_request_asked_once(monkeypatch:
     """A 3xx that is still the final answer led nowhere: a failed request like a 4xx, never tried again."""
     _with_tokens(monkeypatch)
     before = _previous_outputs(run_root)
-    caplog.set_level(logging.INFO, logger="src.etl.goldigging.goldigging_scavenging_etl")
+    caplog.set_level(logging.INFO, logger=scavenging_etl.logger.name)
     calls = _serve(monkeypatch, lambda url, attempt: _Answer(b"", 301))
 
     with pytest.raises(RuntimeError, match="read nothing"):
@@ -354,7 +354,7 @@ def test_a_failed_request_is_named_and_raises_without_the_address(
 ) -> None:
     """A failed request raises after ONE ERROR line: the status, or the class of the error when none came. The address is the account, so
     neither the lines nor the error carry it. The error is checked by name so that a missing one fails on the behaviour."""
-    caplog.set_level(logging.INFO, logger="src.etl.goldigging.goldigging_scavenging_etl")
+    caplog.set_level(logging.INFO, logger=scavenging_etl.logger.name)
     calls = _serve(monkeypatch, answer)
 
     with pytest.raises(Exception) as caught:
@@ -370,7 +370,7 @@ def test_a_failed_request_is_named_and_raises_without_the_address(
 
 def test_a_page_answered_as_the_feed_is_not_a_failed_request_and_holds_no_entry(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """A 200 that is not a feed: the request succeeded, so nothing raises here; the feed gives nothing, and its warning stays."""
-    caplog.set_level(logging.WARNING, logger="src.etl.goldigging.goldigging_scavenging_etl")
+    caplog.set_level(logging.WARNING, logger=scavenging_etl.logger.name)
     calls = _serve(monkeypatch, lambda url, attempt: _Answer(PAGE, 200, HTML_HEADERS))
 
     assert scavenging_etl.fetch_rss_entries(FEED_URL) == []

@@ -23,7 +23,6 @@ from src.exceptions.etl import ETLError
 from src.models.ecommerce import TravelDeal, TravelDealRawData
 from Tests.conftest import run_coroutine
 
-LOGGER = "ETL.viajeros_piratas"  # the name the base class gives the logger of the ETL
 FIRST = "a[href*='/vacaciones/']"  # the first selector of the list of the ETL: the one that found the deals on every page in the log of production
 
 
@@ -145,11 +144,22 @@ def no_browser() -> Any:
     raise AssertionError("a real browser was about to be launched: the test must install the browser of this file")
 
 
-def _read_pages(monkeypatch, caplog, *pages: list[_Card], found_by: frozenset[str] = frozenset({FIRST}), visible: frozenset[str] | None = None, break_it: Callable[[viajeros.ViajerosPrivatasETL, _Page], None] | None = None, html: dict[int, str] | None = None, navigation_raises: dict[int, BaseException] | None = None, said_at: int = logging.INFO) -> tuple[list, _Page]:
-    """Run the loop of the ETL over ``len(pages)`` pages, the N-th holding ``pages[N - 1]``: what it read, and the page it read it from.
+def _read_pages(
+    monkeypatch,
+    caplog,
+    *pages: list[_Card],
+    found_by: frozenset[str] = frozenset({FIRST}),
+    visible: frozenset[str] | None = None,
+    break_it: Callable[[viajeros.ViajerosPrivatasETL, _Page], None] | None = None,
+    html: dict[int, str] | None = None,
+    navigation_raises: dict[int, BaseException] | None = None,
+    said_at: int = logging.INFO,
+) -> tuple[list, _Page, viajeros.ViajerosPrivatasETL]:
+    """Run the loop of the ETL over ``len(pages)`` pages, the N-th holding ``pages[N - 1]``: what it read, the page it read it from, and the ETL.
 
     ``break_it``, when given, is called with the ETL and its page before anything is read: a test makes a stage raise there. ``html`` and
-    ``navigation_raises`` go to the page (see ``_Page``), and ``said_at`` is the level from which the lines of the ETL are captured.
+    ``navigation_raises`` go to the page (see ``_Page``), and ``said_at`` is the level from which the lines of the ETL are captured. The ETL is
+    handed back for its logger: the base class names it, and a test reads the name off the instance to select the lines of the ETL (T-491).
     """
     page = _Page(dict(enumerate(pages, 1)), found_by, visible, html, navigation_raises)
     monkeypatch.setattr(viajeros, "async_playwright", lambda: _Browser(page))  # the module imports the name at its top: the double goes on the module
@@ -159,8 +169,8 @@ def _read_pages(monkeypatch, caplog, *pages: list[_Card], found_by: frozenset[st
     if break_it is not None:
         break_it(etl, page)
 
-    with caplog.at_level(said_at, logger=LOGGER):
-        return run_coroutine(etl._extract_async()), page
+    with caplog.at_level(said_at, logger=etl.logger.name):
+        return run_coroutine(etl._extract_async()), page, etl
 
 
 def _said_of_the_pages(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
@@ -170,16 +180,26 @@ def _said_of_the_pages(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]
 
 def test_a_page_is_counted_once(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-417. Each page said “Extracted N deals from page P” twice: once where the page is read and once more in the loop over the pages. Both counted the same thing, the deals the page gave. The line of the loop stays, at INFO on the logger of the ETL."""
-    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")], [_Card("Tren a Sevilla", "Desde 19€", "hace 5 horas", href="/viajes/sevilla")])
+    deals, _, etl = _read_pages(
+        monkeypatch,
+        caplog,
+        [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")],
+        [_Card("Tren a Sevilla", "Desde 19€", "hace 5 horas", href="/viajes/sevilla")],
+    )
 
     assert [deal.title for deal in deals] == ["Hotel en la playa", "Vuelo a Roma", "Tren a Sevilla"]  # the same deals as before
     assert _said_of_the_pages(caplog) == [("INFO", "Extracted 2 deals from page 1"), ("INFO", "Extracted 1 deals from page 2")]
-    assert all(record.name == LOGGER for record in caplog.records if record.getMessage().startswith("Extracted") and "deals from page" in record.getMessage())
+    assert all(record.name == etl.logger.name for record in caplog.records if record.getMessage().startswith("Extracted") and "deals from page" in record.getMessage())
 
 
 def test_a_page_whose_cards_give_no_deal_is_said_by_its_warning_alone(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-417. On the one path where the two lines said different things they spoke of a page that gave nothing: the inner one counted “Extracted 0 deals from page P” and the loop warned “No deals found on page P”. The warning says it, once."""
-    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")], [_Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma", whole=False)])
+    deals, _, _ = _read_pages(
+        monkeypatch,
+        caplog,
+        [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")],
+        [_Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma", whole=False)],
+    )
 
     assert [deal.title for deal in deals] == ["Hotel en la playa"]  # the deal that could be read is kept, as before
     assert _said_of_the_pages(caplog) == [("INFO", "Extracted 1 deals from page 1"), ("WARNING", "No deals found on page 2")]
@@ -190,14 +210,14 @@ def test_a_page_whose_cards_give_no_deal_is_said_by_its_warning_alone(monkeypatc
 A_WAIT_THAT_RAN_OUT = "Timeout waiting for selectors: TimeoutError: Timeout 10000ms exceeded."  # the line of the handler, with what error_text keeps of the browser's error of a wait of ten seconds (T-447)
 
 
-def _lines_that_ran_out(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """``(level, message)`` of each line of the run that says a wait ran out."""
-    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.getMessage().startswith("Timeout waiting for selectors")]
+def _lines_that_ran_out(etl: viajeros.ViajerosPrivatasETL, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run that says a wait ran out, among those written under the logger of ``etl`` (its name is read off the instance, T-491)."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("Timeout waiting for selectors")]
 
 
 def test_a_page_is_waited_for_with_what_it_is_read_with(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-417. The wait of every page asked for "article, .deal, .offer, .post", and the reader never reads with two of the four. The wait asks now for the list of the reader, joined by commas, and for nothing else."""
-    _, page = _read_pages(monkeypatch, caplog, [])  # a page without deals: the reader tries every selector it has
+    _, page, _ = _read_pages(monkeypatch, caplog, [])  # a page without deals: the reader tries every selector it has
 
     assert len(page.waited_for) == 1  # still one wait a page
     assert set(page.waited_for[0].split(", ")) <= set(page.read_with)  # nothing is waited for that the page is not read with
@@ -207,19 +227,19 @@ def test_a_page_is_waited_for_with_what_it_is_read_with(monkeypatch, caplog: pyt
 
 def test_the_wait_ends_on_a_page_whose_deals_are_under_the_first_selector(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-417. In the log of production the deals were under the first selector of the list on every page, and under none of the four the wait asked for: the wait ran out on every page, ten seconds each, and a warning said so before the reading went on. On such a page the wait ends now, and nothing says it ran out."""
-    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")])
+    deals, _, etl = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")])
 
     assert [deal.title for deal in deals] == ["Hotel en la playa", "Vuelo a Roma"]  # the same deals as before
-    assert _lines_that_ran_out(caplog) == []
+    assert _lines_that_ran_out(etl, caplog) == []
 
 
 def test_a_wait_that_runs_out_is_one_warning_and_the_reading_goes_on(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-417. The day the page changes again and no deal is there in time, the wait runs out: its handler stays, with its line at WARNING on the logger of the ETL, and the reading goes on as before."""
-    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")], visible=frozenset())
+    deals, _, etl = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")], visible=frozenset())
 
     assert [deal.title for deal in deals] == ["Hotel en la playa", "Vuelo a Roma"]
-    assert _lines_that_ran_out(caplog) == [("WARNING", A_WAIT_THAT_RAN_OUT)]
-    said = [record.getMessage() for record in caplog.records if record.name == LOGGER]
+    assert _lines_that_ran_out(etl, caplog) == [("WARNING", A_WAIT_THAT_RAN_OUT)]
+    said = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert said.index(A_WAIT_THAT_RAN_OUT) < said.index(f"Found 2 elements with selector: {FIRST}")  # the warning first, then the reading
 
 
@@ -346,9 +366,9 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
     """T-447. The handler wrote the error as it was, and the message of an error of the browser repeats the address of the page. The line says what ``error_text`` keeps of it now: its class alone. The level, the logger and the rest of the wording stay, the handler still catches, and the address is in no line."""
     mistake = an_error_naming_an_address(handler.kind)
     etl = viajeros.ViajerosPrivatasETL(max_pages=1)
-    with caplog.at_level(logging.WARNING, logger=LOGGER):  # the loud levels alone: an address at INFO stays (T-446)
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):  # the loud levels alone: an address at INFO stays (T-446)
         if handler.where == "in a page":
-            deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")], break_it=lambda read_etl, page: handler.break_it(monkeypatch, read_etl, page, mistake))
+            deals, _, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")], break_it=lambda read_etl, page: handler.break_it(monkeypatch, read_etl, page, mistake))
             assert len(deals) == (0 if handler.line.startswith(("Error extracting", "The HTML")) else 1)  # a failure before the cards are read spares them; one of the reading costs the deal; a page lost as a whole has none
         else:
             handler.break_it(monkeypatch, etl, None, mistake)
@@ -358,7 +378,8 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
                 etl.load([a_deal()])
                 assert (etl.output_dir / "viajeros_piratas_deals.json").exists() is (handler.line == "Error saving CSV file")  # the file whose write failed is not there, as before
 
-    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.getMessage().startswith(handler.line)] == [(handler.level, f"{handler.line}: {handler.kind.__name__}")]
+    loud = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith(handler.line)]
+    assert loud == [(handler.level, f"{handler.line}: {handler.kind.__name__}")]
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text  # the message of the error, with its address and its key, is in no line
 
 
@@ -381,9 +402,9 @@ THE_TITLES = ["Hotel en la playa", "Vuelo a Roma"]
 EVIDENCE_OF = "could not be read: its HTML is kept as evidence in " + KEPT_PAGE.as_posix()  # what the line of the evidence says after the page
 
 
-def the_evidence(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """``(level, message)`` of each line of the run that speaks of the evidence."""
-    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and "evidence" in record.getMessage()]
+def the_evidence(etl: viajeros.ViajerosPrivatasETL, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run, among those written under the logger of ``etl``, that speaks of the evidence."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and "evidence" in record.getMessage()]
 
 
 def the_kept_page() -> Path:
@@ -398,14 +419,14 @@ def nothing_is_kept(caplog: pytest.LogCaptureFixture) -> None:
     assert "evidence" not in said and "debug" not in said, said
 
 
-def said_at(level: str, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """``(level, message)`` of each line of the run at ``level``, in order."""
-    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.levelname == level]
+def said_at(etl: viajeros.ViajerosPrivatasETL, level: str, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run at ``level``, among those written under the logger of ``etl``, in order."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelname == level]
 
 
 def test_pages_that_load_and_are_read_leave_no_page_and_no_line(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-449. The first page used to be saved on every run, with a line at INFO. Two pages give their deals: no file is written and no line speaks of one, at any level."""
-    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING, 2: THE_LISTING}, said_at=logging.DEBUG)
+    deals, page, _ = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING, 2: THE_LISTING}, said_at=logging.DEBUG)
 
     assert [deal.title for deal in deals] == THE_TITLES * 2 and page.asked == [1, 2]
     nothing_is_kept(caplog)
@@ -413,41 +434,41 @@ def test_pages_that_load_and_are_read_leave_no_page_and_no_line(monkeypatch, cap
 
 def test_a_page_whose_navigation_runs_out_of_time_leaves_its_html_as_evidence(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-449. The navigation of the second page runs out of time: the reading ends there, as before, with what the first page gave. The HTML the browser holds is kept, and one line at WARNING names the page and the file."""
-    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, navigation_raises={2: an_error_naming_an_address(PlaywrightTimeoutError)})
+    deals, page, etl = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, navigation_raises={2: an_error_naming_an_address(PlaywrightTimeoutError)})
 
     assert [deal.title for deal in deals] == THE_TITLES and page.asked == [1, 2]
-    assert said_at("ERROR", caplog) == [("ERROR", "Timeout on page 2")]  # the line of the reading, as before
-    assert the_evidence(caplog) == [("WARNING", f"Page 2 {EVIDENCE_OF}")]
+    assert said_at(etl, "ERROR", caplog) == [("ERROR", "Timeout on page 2")]  # the line of the reading, as before
+    assert the_evidence(etl, caplog) == [("WARNING", f"Page 2 {EVIDENCE_OF}")]
     assert the_kept_page().read_text(encoding="utf-8") == THE_LISTING  # what the browser held when the reading ended: it never left the first page
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
 
 
 def test_a_page_whose_navigation_raises_leaves_its_html_as_evidence_and_the_next_one_is_read(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-449. The navigation of the first page raises: the page is lost and the next one is read, as before. What the browser holds is kept for the page that was lost, and one line says so."""
-    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_ERROR_PAGE}, navigation_raises={1: an_error_naming_an_address(PlaywrightError)})
+    deals, page, etl = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_ERROR_PAGE}, navigation_raises={1: an_error_naming_an_address(PlaywrightError)})
 
     assert [deal.title for deal in deals] == THE_TITLES and page.asked == [1, 2]  # the page that failed costs that page alone, as before
-    assert said_at("ERROR", caplog) == [("ERROR", "Error on page 1: Error")]
-    assert the_evidence(caplog) == [("WARNING", f"Page 1 {EVIDENCE_OF}")]
+    assert said_at(etl, "ERROR", caplog) == [("ERROR", "Error on page 1: Error")]
+    assert the_evidence(etl, caplog) == [("WARNING", f"Page 1 {EVIDENCE_OF}")]
     assert the_kept_page().read_text(encoding="utf-8") == THE_ERROR_PAGE
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
 
 
 def test_a_page_that_showed_no_deal_in_time_and_has_none_leaves_its_html_as_evidence(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-449. The wait for the deals runs out and no card is read: the page is lost. Its warnings say so, as before; the HTML is kept, and one line says it, next to the warning of the page."""
-    deals, page = _read_pages(monkeypatch, caplog, [], visible=frozenset(), html={1: THE_LISTING})
+    deals, page, etl = _read_pages(monkeypatch, caplog, [], visible=frozenset(), html={1: THE_LISTING})
 
     assert deals == [] and page.asked == [1]
-    assert said_at("WARNING", caplog) == [("WARNING", A_WAIT_THAT_RAN_OUT), ("WARNING", "No deal elements found on page 1"), ("WARNING", f"Page 1 {EVIDENCE_OF}"), ("WARNING", "No deals found on page 1")]
+    assert said_at(etl, "WARNING", caplog) == [("WARNING", A_WAIT_THAT_RAN_OUT), ("WARNING", "No deal elements found on page 1"), ("WARNING", f"Page 1 {EVIDENCE_OF}"), ("WARNING", "No deals found on page 1")]
     assert the_kept_page().read_text(encoding="utf-8") == THE_LISTING
 
 
 def test_a_page_that_is_simply_empty_keeps_nothing(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-449. The listing is there, with no deal in it: the wait ends and no card has the text of a deal. The page is not one that failed: its warnings say it, as before, no file is written and no line speaks of one."""
-    deals, _ = _read_pages(monkeypatch, caplog, [], html={1: THE_LISTING}, said_at=logging.DEBUG)
+    deals, _, etl = _read_pages(monkeypatch, caplog, [], html={1: THE_LISTING}, said_at=logging.DEBUG)
 
     assert deals == []
-    assert said_at("WARNING", caplog) == [("WARNING", "No deal elements found on page 1"), ("WARNING", "No deals found on page 1")]
+    assert said_at(etl, "WARNING", caplog) == [("WARNING", "No deal elements found on page 1"), ("WARNING", "No deals found on page 1")]
     nothing_is_kept(caplog)
 
 
@@ -458,10 +479,10 @@ def test_when_the_evidence_cannot_be_kept_one_line_says_so_and_the_reading_goes_
     def losing_the_html(etl, page) -> None:
         page.content = failing_with(an_error_naming_an_address(PlaywrightError))
 
-    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, navigation_raises=refused, break_it=losing_the_html)
+    deals, page, etl = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, navigation_raises=refused, break_it=losing_the_html)
 
     assert [deal.title for deal in deals] == THE_TITLES and page.asked == [1, 2, 3]  # the reading goes on to the last page, as it does without the evidence
-    assert the_evidence(caplog) == [("WARNING", f"The HTML of page {number} could not be kept as evidence: Error") for number in (2, 3)]
+    assert the_evidence(etl, caplog) == [("WARNING", f"The HTML of page {number} could not be kept as evidence: Error") for number in (2, 3)]
     assert not the_kept_page().exists()
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
 
@@ -477,10 +498,10 @@ def test_a_page_that_was_read_and_whose_pause_cannot_be_made_keeps_no_evidence(m
 
         page.wait_for_timeout = waiting
 
-    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, break_it=losing_the_pause)
+    deals, page, etl = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, break_it=losing_the_pause)
 
     assert [deal.title for deal in deals] == THE_TITLES * 2 and page.asked == [1, 2]
-    assert said_at("ERROR", caplog) == [("ERROR", f"Error on page {number}: ValueError: the pause cannot be made") for number in (1, 2)]  # the line of the loop, as before
+    assert said_at(etl, "ERROR", caplog) == [("ERROR", f"Error on page {number}: ValueError: the pause cannot be made") for number in (1, 2)]  # the line of the loop, as before
     nothing_is_kept(caplog)
 
 
@@ -573,7 +594,7 @@ def test_a_run_reads_from_the_first_page_whatever_a_checkpoint_left_behind_says_
     left = a_checkpoint_left_behind(etl, page=7)
     monkeypatch.setattr(asyncio, "run", run_coroutine)
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         etl.run()
 
     assert browser.page.asked == list(range(1, 11))  # every page, from the first one
@@ -591,7 +612,7 @@ def test_a_run_leaves_no_checkpoint_whatever_way_it_ends(monkeypatch, caplog: py
     etl, _ = an_etl_over(monkeypatch, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS)
     monkeypatch.setattr(etl, "transform", failing_at_once_with(ValueError("the transform failed")))
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(ETLError):
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(ETLError):
         etl.run()
 
     assert not (etl.checkpoint_dir / "latest.json").exists()
