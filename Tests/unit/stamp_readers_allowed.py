@@ -214,11 +214,31 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/expanded/package_registry_etl.py", "fromisoformat", "return datetime.fromisoformat(date_str)"): UNREAD_WHY,
     ("etl/expanded/stackexchange_etl.py", "fromisoformat", 'return datetime.fromisoformat(date_str.replace("Z", "+00:00"))'): UNREAD_WHY,
     # etl/games
-    ("etl/games/games_get_deals.py", "strptime", 'pub_date = datetime.strptime(pub_date_str, "%a, %d %b %Y %H:%M:%S %z") if pub_date_str else None'): UNREAD_WHY,
-    ("etl/games/games_get_deals.py", "strptime", 'published = datetime.strptime(published_str, "%a, %d %b %Y %H:%M:%S %z") if published_str else None'): UNREAD_WHY,
-    ("etl/games/games_get_deals.py", "strptime", 'expires = datetime.strptime(expires_str, "%a, %d %b %Y %H:%M:%S %z") if expires_str else None'): UNREAD_WHY,
-    ("etl/games/games_get_humblebundles.py", "fromisoformat", 'return utc_stamp(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))'): UNREAD_WHY,
-    ("etl/games/games_get_humblebundles.py", "fromisoformat", "end_date = datetime.fromisoformat(date_val).isoformat()"): UNREAD_WHY,
+    (
+        "etl/games/games_get_deals.py",
+        "strptime",
+        'pub_date = datetime.strptime(pub_date_str, "%a, %d %b %Y %H:%M:%S %z") if pub_date_str else None',
+    ): "SOURCE: the publication date of an entry of the deals feed or of the bundles feed, which the RSS feed writes as RFC 2822 with its offset; the line is read in the loop over the entries, and no stamp of ours reaches it.",
+    (
+        "etl/games/games_get_deals.py",
+        "strptime",
+        'published = datetime.strptime(published_str, "%a, %d %b %Y %H:%M:%S %z") if published_str else None',
+    ): "SOURCE: the publication date of a giveaway, which the RSS feed writes as RFC 2822 with its offset; it is read from an entry of the feed, and no stamp of ours reaches the line.",
+    (
+        "etl/games/games_get_deals.py",
+        "strptime",
+        'expires = datetime.strptime(expires_str, "%a, %d %b %Y %H:%M:%S %z") if expires_str else None',
+    ): "SOURCE: the day a giveaway ends, cut from the text of its entry after the words that say it expires, as RFC 2822 with its offset; it is the date of the source, and no stamp of ours reaches the line.",
+    (
+        "etl/games/games_get_humblebundles.py",
+        "fromisoformat",
+        'return utc_stamp(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))',
+    ): "SOURCE: the end date of a bundle, which the page embeds in its data for each tile, as an ISO 8601 date-time; a date that names no zone is taken as UTC by utc_stamp(), and no stamp of ours reaches the line.",
+    (
+        "etl/games/games_get_humblebundles.py",
+        "fromisoformat",
+        "end_date = datetime.fromisoformat(date_val).isoformat()",
+    ): "SOURCE: the end date of a bundle, an ISO 8601 text among the data a page embeds, read on the branch after the one that reads the same field as an epoch with the zone of UTC; the date is the page's, and no stamp of ours reaches the line.",
     # etl/github
     (
         "etl/github/stack_eol_etl.py",
