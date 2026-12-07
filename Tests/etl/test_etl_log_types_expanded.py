@@ -182,7 +182,7 @@ RUNS = {
     "hashnode_etl": ("HashnodeETL", "HashnodeETL"),
     "kaggle_etl": ("KaggleETL", "src.etl.expanded.kaggle_etl"),
     "openalex_etl": ("OpenAlexETL", "OpenAlexETL"),
-    "package_registry_etl": ("PackageRegistryETL", "PackageRegistryETL"),
+    "package_registry_etl": ("PackageRegistryETL", "src.etl.expanded.package_registry_etl"),  # its path since T-469, as kaggle_etl
 }
 CLOSES = [
     ("a 503", _a_503, "ETL failed: HTTPError 503", "requests.exceptions.HTTPError: HTTPError 503"),
