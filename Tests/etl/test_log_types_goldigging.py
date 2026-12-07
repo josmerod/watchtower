@@ -42,6 +42,7 @@ from src.etl.goldigging import epic_free_games_etl as epic
 from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
 from src.etl.goldigging import goldigging_pluralsight_courses as pluralsight
+from src.etl.goldigging import goldigging_scavenging_etl as scavenging
 from src.etl.goldigging import goldigging_youtube_posts as youtube
 from src.etl.goldigging import gumroad_scraper_etl as gumroad
 from src.etl.goldigging import humble_books_etl as books_etl
@@ -1927,8 +1928,45 @@ DEEPLEARNINGAI_DECODER = [
     pytest.param(Quoted(id="deeplearningai-props-that-are-not-json", stage=_deeplearningai_props_that_are_not_json, level="WARNING", line="Error extracting track props"), "Not JSON: the properties of a course, made for this file", id="deeplearningai-props-that-are-not-json"),
 ]
 
-QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED]
-DECODER_ROWS = [*GUMROAD_DECODER, *DEEPLEARNINGAI_DECODER]
+# Scavenging: three lines, and each names a file by its path. Two are reached by a stage that is made to raise; one catches the error of
+# the decoder alone.
+
+
+AN_ENTRY = {"title": "One entry made for this file", "link": "https://example.invalid/t/1", "published": "2026-12-01"}  # at a made-up address
+THE_ENTRIES_JSON = "courses_rss_entries.json"
+THE_ENTRIES_CSV = "courses_rss_entries.csv"
+
+
+def _scavenging_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The entries cannot be written as JSON: their CSV is written all the same, as before."""
+    monkeypatch.setattr(scavenging, "write_json_whole", fails_with(mistake))
+    scavenging._write_output([AN_ENTRY], where / THE_ENTRIES_JSON, where / THE_ENTRIES_CSV)
+
+
+def _scavenging_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The entries were written as JSON, and cannot be as CSV."""
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    scavenging._write_output([AN_ENTRY], where / THE_ENTRIES_JSON, where / THE_ENTRIES_CSV)
+
+
+def _scavenging_a_configuration_that_is_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> dict:
+    """The file of the configuration holds a text that is not JSON: the ETL goes on with no source, as before."""
+    (where / "scavenging.json").write_text(document, encoding="utf-8")
+    monkeypatch.setattr(scavenging, "CONFIG_FILE", where / "scavenging.json")
+    return scavenging.load_config()
+
+
+SCAVENGING_QUOTED = [
+    Quoted(id="scavenging-a-json-file-that-cannot-be-written", stage=_scavenging_a_json_file_that_cannot_be_written, level="ERROR", line="Error writing JSON to ", said=lambda text, where: [f"Error writing JSON to {where / THE_ENTRIES_JSON}: {text}"]),
+    Quoted(id="scavenging-a-csv-file-that-cannot-be-written", stage=_scavenging_a_csv_file_that_cannot_be_written, level="ERROR", line="Error writing CSV to ", said=lambda text, where: [f"Error writing CSV to {where / THE_ENTRIES_CSV}: {text}"]),
+]
+
+SCAVENGING_DECODER = [
+    pytest.param(Quoted(id="scavenging-a-configuration-that-is-not-json", stage=_scavenging_a_configuration_that_is_not_json, level="ERROR", line="Invalid JSON in ", said=lambda text, where: [f"Invalid JSON in {where / 'scavenging.json'}: {text}"]), "{ not json: made for this file", id="scavenging-a-configuration-that-is-not-json"),
+]
+
+QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED, *SCAVENGING_QUOTED]
+DECODER_ROWS = [*GUMROAD_DECODER, *DEEPLEARNINGAI_DECODER, *SCAVENGING_DECODER]
 
 
 @pytest.mark.parametrize(("quoted", "failing", "text"), the_cases(QUOTED))
