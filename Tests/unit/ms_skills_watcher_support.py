@@ -7,6 +7,7 @@ double raises it through a name, so that no frame of it prints the address from 
 """
 
 import asyncio
+import inspect
 import logging
 import time
 from pathlib import Path
@@ -51,8 +52,9 @@ def loads_the_container_alone(selector: str, **keywords: Any) -> None:
 
 
 class Page:
-    """A page of the browser. Every method is a coroutine. What ``rules`` holds for it is raised when it is an error, called with
-    the arguments when it is a function, and returned otherwise; a method with no rule answers None."""
+    """A page of the browser. Every method is a coroutine. What ``rules`` holds for it is raised when it is an error, awaited when
+    it is a coroutine function, called with the arguments when it is any other function, and returned otherwise; a method with no
+    rule answers None."""
 
     def __init__(self, **rules: Any):
         self.rules = rules
@@ -65,6 +67,8 @@ class Page:
             rule = self.rules.get(method)
             if isinstance(rule, BaseException):
                 raise rule
+            if inspect.iscoroutinefunction(rule):
+                return await rule(*args, **keywords)
             return rule(*args, **keywords) if callable(rule) else rule
 
         return answer

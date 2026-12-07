@@ -3,6 +3,10 @@
 This module provides the `MSAppliedSkillsWatcher` class, which monitors the
 Microsoft Learn website for new or updated "Applied Skills" credentials.
 It uses Playwright for dynamic content rendering and detailed information extraction.
+
+What a run keeps under data/watchers/ms_applied_skills/events/ (T-474): the HTML of the browse page when the run ends with an
+error, the evidence of that failure, under the name ``debug/ms_skills_page_failed.html``. A page that loads leaves nothing
+there, and the folder ``debug`` is created only when a dump is written; the next failure overwrites it. Nothing else is saved.
 """
 
 import asyncio
@@ -10,8 +14,6 @@ import json
 import logging
 import sys
 import time
-from datetime import datetime
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -25,6 +27,11 @@ from src.exceptions.base import error_frames, error_text
 
 # Add the project root to the path to ensure imports work correctly
 from src.watchers.base_watcher import BaseWatcher
+
+# Where the HTML of the browse page is kept when the run ends with an error (T-474): under the events of the watcher, inside
+# FAILED_PAGE_FOLDER, under one name that the next failure overwrites.
+FAILED_PAGE = "ms_skills_page_failed.html"
+FAILED_PAGE_FOLDER = "debug"
 
 
 class MSAppliedSkillsWatcher(BaseWatcher):
@@ -300,10 +307,6 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                     html_content = await page.content()
                     self.logger.info(f"Retrieved HTML content for page {page_number} ({len(html_content)} characters)")
 
-                    # Save HTML for debugging if needed (only first page to avoid clutter)
-                    if page_number == 1:
-                        self._save_html_content(html_content)
-
                     # Parse with BeautifulSoup
                     soup = BeautifulSoup(html_content, "html.parser")
                     page_skills = self._extract_skills_with_urls_from_html(soup)
@@ -400,6 +403,9 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                     self.logger.error("2. Page structure has changed significantly")
                     self.logger.error("3. Applied Skills are not currently available")
 
+                    # The run ends here with an error: the page stays as the evidence of why (T-474).
+                    await self._keep_failed_page(page)
+
                     return {
                         "skills_count": 0,
                         "skills": [],
@@ -462,6 +468,8 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                 # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
                 # chain, and the one of a failed request repeats the address and its key (T-410).
                 self.logger.error(f"General error in _fetch_and_extract_all_skill_data: {error_text(e)}\n{error_frames(e)}")
+                # The run ends here with an error: what the page held stays as the evidence of why (T-474).
+                await self._keep_failed_page(page)
                 return {
                     "skills_count": 0,
                     "skills": [],
@@ -473,29 +481,24 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                 self.logger.info("Closing browser for MS Skills Watcher")
                 await browser.close()
 
-    def _save_html_content(self, html_content: str) -> None:
-        """Save HTML content to file for debugging purposes."""
+    async def _keep_failed_page(self, page: Page) -> None:
+        """Keep what the browse page holds when the run ends with an error: the evidence of that failure (T-474).
+
+        One file of a fixed name under the events of the watcher, which the next failure overwrites; its folder is made here, and
+        only here. The line that says so is one WARNING that names the file by its path from the root of the project, never by
+        an address. When the page has nothing to give, or the file cannot be written, the line says that and the class of the
+        error. A file already in the folder is not touched.
+        """
+        dump = self.events_dir / FAILED_PAGE_FOLDER / FAILED_PAGE
+        shown = dump.relative_to(self.project_root).as_posix()
         try:
-            debug_dir = Path(self.events_dir) / "debug"
-            debug_dir.mkdir(exist_ok=True)
-
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            debug_file = debug_dir / f"ms_skills_page_{timestamp}.html"
-
-            with open(debug_file, "w", encoding="utf-8") as f:
-                f.write(html_content)
-
-            self.logger.info(f"Saved HTML content to {debug_file} for debugging")
-
-            # Keep only the last 5 debug files
-            debug_files = sorted(debug_dir.glob("ms_skills_page_*.html"))
-            if len(debug_files) > 5:
-                for old_file in debug_files[:-5]:
-                    old_file.unlink()
-                    self.logger.debug(f"Removed old debug file: {old_file}")
-
+            html_content = await page.content()
+            dump.parent.mkdir(parents=True, exist_ok=True)
+            dump.write_text(html_content, encoding="utf-8")
         except Exception as e:
-            self.logger.warning(f"Could not save HTML content for debugging: {e}")
+            self.logger.warning(f"The browse page failed and its HTML could not be kept as {shown}: {error_text(e)}")
+            return
+        self.logger.warning(f"The browse page failed; its HTML was kept as {shown}")
 
     def _get_empty_skill_details_dict(self) -> dict[str, Any]:
         """Return empty skill details dictionary with default values."""
