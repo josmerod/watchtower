@@ -38,12 +38,14 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
     Uses 'from' parameter for pagination instead of page numbers.
     """
 
-    def __init__(self, first_run: bool = False, max_items: int = None):
+    def __init__(self, first_run: bool = False, max_items: int | None = None):
         """Initialize the Gumroad scraper.
 
         Args:
             first_run: If True, scrapes up to 10000 items. If False, scrapes up to 500 items.
-            max_items: Override the default item limit.
+            max_items: How many products the run loads at most. ``None``, which is what the command line gives when ``--max-items`` is
+                absent, is no limit of its own: the run then takes the default of its kind, 10000 products on a first run and 500
+                otherwise. What the run reads, ``max_items`` of the ETL, is always an ``int``.
         """
         super().__init__(
             name="gumroad_scraper",

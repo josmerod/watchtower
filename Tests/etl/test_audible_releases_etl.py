@@ -355,3 +355,20 @@ def test_a_run_reaches_the_retention_and_no_line_of_it_is_written(etl, caplog):
 
     assert metrics.records_loaded == 1 and metrics.is_successful
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == []  # the step ran, and nothing in it failed
+
+
+# ---------------------------------------------------------------------------
+# The logger of the module (T-480)
+# ---------------------------------------------------------------------------
+
+
+def test_the_module_names_no_logger_of_its_own_and_every_line_of_a_run_goes_under_the_one_of_the_class(etl, caplog):
+    """A logger of the module, named by hand, was never used: every line of the ETL goes through the logger of its class. It is gone, so no line of a run can go under two names (T-388, T-480)."""
+    etl.served.update({1: _page(SPANISH), 2: _page()})
+
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        etl.run()
+
+    names = {record.name for record in caplog.records}
+    assert not hasattr(audible, "logger")
+    assert etl.logger.name in names and "src.etl.goldigging.audible_releases_etl" not in names

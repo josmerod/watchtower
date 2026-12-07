@@ -11,6 +11,7 @@ everything the ETL writes goes under tmp_path, never data/.
 """
 
 import asyncio
+import inspect
 import json
 import logging
 from collections.abc import Callable
@@ -313,3 +314,21 @@ def test_the_end_of_the_search_reached_ends_the_run_well_with_every_offset_read(
     assert [product["product_id"] for product in json.loads(the_file().read_text(encoding="utf-8"))] == ["0-1", "0-2", "2-1", "2-2", "kept"]  # what it read first, then the run before
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("All results processed")] == ["All results processed: 4/4"]
     assert loud(caplog) == [] and not the_kept_page().exists()  # the search that is over is no failure
+
+
+# The limit of a run (T-480): what ``max_items`` means when the command line gives none
+NO_LIMIT_GIVEN = [
+    pytest.param(False, None, 500, id="a-regular-run-without-a-limit"),
+    pytest.param(True, None, 10000, id="a-first-run-without-a-limit"),
+    pytest.param(False, 48, 48, id="a-regular-run-with-a-limit"),
+    pytest.param(True, 48, 48, id="a-first-run-with-a-limit"),
+]
+
+
+@pytest.mark.parametrize(("first_run", "given", "limit"), NO_LIMIT_GIVEN)
+def test_a_run_that_is_given_no_limit_takes_the_default_of_its_kind_and_one_that_is_given_a_limit_keeps_it(first_run: bool, given: int | None, limit: int) -> None:
+    """T-480. ``max_items`` is ``None`` when the command line gives no limit (``--max-items`` absent): the run then takes the default of its kind, 10000 products on a first run and 500 otherwise, and a limit given is the limit. The parameter says what it is, ``int | None``; what the run reads, ``max_items`` of the ETL, is always an ``int``."""
+    parameter = inspect.signature(module.GumroadScraperETL.__init__).parameters["max_items"]
+
+    assert parameter.annotation == int | None and parameter.default is None
+    assert module.GumroadScraperETL(first_run=first_run, max_items=given).max_items == limit
