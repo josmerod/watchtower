@@ -275,6 +275,14 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   of the root logger, and inside a test that clear dropped the handler
   `caplog` had just put there — that test captured nothing and passed in
   its file but failed alone (T-463). Never let a test be the first.
+- Python 3.11 runs in CI and in the image; the developer's machine may run
+  another version and sit in another zone, and the date code of the standard
+  library differs between the two: `datetime.combine()` keeps the `fold` on
+  3.13 and drops it on a subclass on 3.11 (T-466 cost two red CIs with the
+  suite green at home). Before a push, run under 3.11 and under `TZ=UTC0`
+  every test that leans on that code:
+  `TZ=UTC0 uv run --no-project --python 3.11 --with pytest --with tzdata python -m pytest <file>`
+  (add with `--with` what the file imports beyond the standard library).
 - Two guards fail when a shared list gets out of date:
   `Tests/unit/test_tab_render.py` (tab renderers) and
   `Tests/unit/test_deploy.py` (what the container ships).
