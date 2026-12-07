@@ -247,7 +247,8 @@ class CourseraScraper:
             course_data["scraped_at"] = datetime.now(UTC).isoformat()
 
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            logger.error(f"Error extracting course info: {e}")
+            # The class of the error, and its message only when it names no address (T-397)
+            logger.error(f"Error extracting course info: {error_text(e)}")
             return None
 
         return course_data
@@ -323,10 +324,12 @@ class CourseraScraper:
                 df.to_csv(csv_file, index=False)
                 logger.info(f"Also saved courses to CSV: {csv_file}")
             except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-                logger.warning(f"Could not save courses to CSV: {e}")
+                # The class of the error, and its message only when it names no address (T-397)
+                logger.warning(f"Could not save courses to CSV: {error_text(e)}")
 
         except Exception as e:  # broad by design: whole save function incl. json + pandas
-            logger.error(f"Error saving courses: {e}")
+            # The class of the error, and its message only when it names no address (T-397)
+            logger.error(f"Error saving courses: {error_text(e)}")
             raise  # the script exits 1: a run whose catalog could not be written is no success
 
     async def run(self) -> None:

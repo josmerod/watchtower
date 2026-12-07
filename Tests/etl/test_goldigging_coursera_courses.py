@@ -11,6 +11,12 @@ Madrid's (``Tests.etl.clocks``), because the zone of the machine that runs the t
 
 What a run keeps under data/coursera/debug/ (T-449): the HTML of a page that lists no course, the evidence of the failure,
 and nothing else. Every run used to save the HTML and a screenshot of its first page there, and said so at INFO.
+
+What the three broad handlers say of the error (the rule of T-397, as of T-410): the listing whose extraction fails, the CSV that could not be
+written and the save that failed. Their lines said the exception as it came, and the exception of a request quotes the address that was asked, key
+included. They say what ``error_text`` keeps: the class of the error, and the message only of a local one.
+
+The logger is named by the path of its module, as every script of the cycle is since T-388: ``CourseraCoursesETL`` was a name by hand (T-378).
 """
 
 import asyncio
@@ -19,12 +25,15 @@ import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import requests
 from bs4 import BeautifulSoup
 from playwright.async_api import Error as PlaywrightError
 
 from Tests.conftest import run_coroutine
+from Tests.etl import etl_log_types_support as log_types
 from src.etl.goldigging import goldigging_coursera_courses as etl
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
 from src.etl.goldigging.goldigging_coursera_courses import CourseraScraper
@@ -405,6 +414,102 @@ def test_a_failed_write_fails_the_run_and_leaves_the_previous_catalog(monkeypatc
         run_coroutine(etl.main_async(max_pages=1))
 
     assert _saved(root) == previous  # the catalog of the last good run, its CSV and its record; no temporary file left
+
+
+# --- What the three broad handlers say of the error ---
+
+
+# An address with a key in its query string, as the message of a failed request repeats it. Both are made up for these tests.
+HOST = "example.invalid"
+KEY = "NOT-A-REAL-KEY"
+THE_ADDRESS = f"https://{HOST}/coursera/courses.json?key={KEY}"
+NOTHING_LEFT = "No space left on device"  # the message of an error of this machine: it names no address
+
+# How each handler is made to fail: by the error of a request nobody answered, whose message quotes the address and the key, or by a local error.
+# The third column is what ``error_text`` keeps of it: the class alone, or the class and the message.
+REFUSALS = [
+    pytest.param(lambda: log_types.http_error(THE_ADDRESS, kind=requests.exceptions.ConnectionError), requests.exceptions.ConnectionError, "ConnectionError", id="a failed request"),
+    pytest.param(lambda: OSError(NOTHING_LEFT), OSError, f"OSError: {NOTHING_LEFT}", id="a local error"),
+]
+
+
+def _lines_starting_with(caplog: pytest.LogCaptureFixture, start: str) -> list[tuple[str, str]]:
+    """What the ETL said in the lines that start with ``start``: their level and their text."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith(start)]
+
+
+def _nothing_of_the_address(caplog: pytest.LogCaptureFixture) -> None:
+    """Nothing captured holds the host that was asked for, nor the key."""
+    assert HOST not in caplog.text and KEY not in caplog.text, caplog.text
+
+
+def _a_listing() -> dict:
+    """A course as the crawl hands it to the save: its record and the stamp of the run."""
+    return {**_expected("alpha", "Alpha Course"), "scraped_at": "2026-12-07T09:00:00+00:00"}
+
+
+def _scraper(tmp_path: Path) -> CourseraScraper:
+    """A scraper whose three files are under ``tmp_path``."""
+    scraper = CourseraScraper.__new__(CourseraScraper)
+    scraper.output_dir, scraper.courses_file, scraper.last_run_file = str(tmp_path), str(tmp_path / "coursera_courses.json"), str(tmp_path / "last_run_info.json")
+    return scraper
+
+
+@pytest.mark.parametrize(("refusal", "kind", "said"), REFUSALS)
+def test_a_listing_whose_extraction_fails_is_left_out_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, refusal, kind: type[Exception], said: str) -> None:
+    """The line said the exception as it came. It says what ``error_text`` keeps, and the listing is left out as before: a run does not fail for one course."""
+    # The stamp of the listing is the last thing the extraction reads: there is where it is made to fail
+
+    def now(tz: object) -> None:
+        raise refusal()
+
+    monkeypatch.setattr(etl, "datetime", SimpleNamespace(now=now))
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+    soup = BeautifulSoup(_catalog(_course("alpha", "Alpha Course")), "html.parser")
+
+    course = CourseraScraper.__new__(CourseraScraper).extract_course_info(soup.find("li", class_="course-list-course"), soup)
+
+    assert course is None
+    assert _lines_starting_with(caplog, "Error extracting course info: ") == [("ERROR", f"Error extracting course info: {said}")]
+    _nothing_of_the_address(caplog)
+
+
+@pytest.mark.parametrize(("refusal", "kind", "said"), REFUSALS)
+def test_a_csv_that_cannot_be_written_is_one_line_naming_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, refusal, kind: type[Exception], said: str) -> None:
+    """The CSV is a convenience beside the catalog: when it cannot be written, the catalog and the record of the run are already there and the run
+    ends well. The WARNING said the exception as it came; it says what ``error_text`` keeps."""
+    import pandas as pd
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise refusal()
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", refuse)
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+
+    _scraper(tmp_path).save_courses([_a_listing()])
+
+    assert [course["title"] for course in json.loads((tmp_path / "coursera_courses.json").read_text(encoding="utf-8"))] == ["Alpha Course"]  # the catalog was written before the CSV
+    assert (tmp_path / "last_run_info.json").exists() and not (tmp_path / "coursera_courses.csv").exists()
+    assert _lines_starting_with(caplog, "Could not save courses to CSV: ") == [("WARNING", f"Could not save courses to CSV: {said}")]
+    assert _lines_starting_with(caplog, "Error saving courses: ") == []  # the save itself did not fail
+    _nothing_of_the_address(caplog)
+
+
+@pytest.mark.parametrize(("refusal", "kind", "said"), REFUSALS)
+def test_a_save_that_fails_names_the_type_of_the_error_and_fails_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, refusal, kind: type[Exception], said: str) -> None:
+    """The record of the run cannot be written: the save raises the error, as before, and its one ERROR line says what ``error_text`` keeps."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise refusal()
+
+    monkeypatch.setattr(etl, "write_json_whole", refuse)
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+
+    with pytest.raises(kind):
+        _scraper(tmp_path).save_courses([_a_listing()])
+
+    assert _lines_starting_with(caplog, "Error saving courses: ") == [("ERROR", f"Error saving courses: {said}")]
+    _nothing_of_the_address(caplog)
 
 
 # --- The logger ---
