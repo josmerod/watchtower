@@ -22,6 +22,17 @@ from zoneinfo import ZoneInfo
 MADRID = ZoneInfo("Europe/Madrid")
 
 
+def _naive(cls: type[datetime], aware: datetime) -> datetime:
+    """The wall clock of ``aware`` as an instance of the double: without its zone, with its ``fold``.
+
+    A double answers with its own class. An instance of the plain ``datetime`` would take the epoch of its own clock from
+    the zone of the machine on the next line (``timestamp()``): the hour of Madrid on a developer's machine and the hour of
+    UTC on the runner of CI. The tests that read an epoch back through ``madrid_clock`` passed on the first and failed on
+    the second until this was so.
+    """
+    return cls.combine(aware.date(), aware.time())
+
+
 def madrid_clock(moment: datetime) -> type[datetime]:
     """``datetime`` for a module whose clocks read ``moment``, in a process whose zone is Madrid.
 
@@ -32,10 +43,10 @@ def madrid_clock(moment: datetime) -> type[datetime]:
         A subclass of ``datetime`` to set on the module under test as its ``datetime``. ``now()`` without a zone and
         ``fromtimestamp()`` without a zone answer the wall clock of Madrid, naive, as CPython does under
         ``TZ=Europe/Madrid``, with the offset of the date: an hour ahead of UTC in winter and two in summer (T-466);
-        with a zone they answer as the real ``datetime`` does. The epoch of one of its instances without a zone
-        (``timestamp()``) is the one CPython takes there: the hour of Madrid read as local time. In the hour that comes
-        back on the last Sunday of October the ``fold`` of an instance read from an epoch says which of the two passes
-        it is.
+        they are instances of the double, whose epoch is read in the hour of Madrid wherever the test runs. With a zone
+        they answer as the real ``datetime`` does. The epoch of one of its instances without a zone (``timestamp()``) is
+        the one CPython takes there: the hour of Madrid read as local time. In the hour that comes back on the last
+        Sunday of October the ``fold`` of an instance read from an epoch says which of the two passes it is.
     """
 
     class MadridClock(datetime):
@@ -43,13 +54,13 @@ def madrid_clock(moment: datetime) -> type[datetime]:
 
         @classmethod
         def now(cls, tz=None):
-            return moment.astimezone(tz) if tz is not None else moment.astimezone(MADRID).replace(tzinfo=None)
+            return moment.astimezone(tz) if tz is not None else _naive(cls, moment.astimezone(MADRID))
 
         @classmethod
         def fromtimestamp(cls, timestamp, tz=None):
-            if tz is None:
-                return datetime.fromtimestamp(timestamp, MADRID).replace(tzinfo=None)
-            return datetime.fromtimestamp(timestamp, tz)
+            if tz is not None:
+                return datetime.fromtimestamp(timestamp, tz)
+            return _naive(cls, datetime.fromtimestamp(timestamp, MADRID))
 
         def timestamp(self):
             if self.tzinfo is None:
@@ -78,13 +89,13 @@ def utc_clock(moment: datetime) -> type[datetime]:
 
         @classmethod
         def now(cls, tz=None):
-            return moment.astimezone(tz) if tz is not None else moment.astimezone(timezone.utc).replace(tzinfo=None)
+            return moment.astimezone(tz) if tz is not None else _naive(cls, moment.astimezone(timezone.utc))
 
         @classmethod
         def fromtimestamp(cls, timestamp, tz=None):
-            if tz is None:
-                return datetime.fromtimestamp(timestamp, timezone.utc).replace(tzinfo=None)
-            return datetime.fromtimestamp(timestamp, tz)
+            if tz is not None:
+                return datetime.fromtimestamp(timestamp, tz)
+            return _naive(cls, datetime.fromtimestamp(timestamp, timezone.utc))
 
         def timestamp(self):
             if self.tzinfo is None:

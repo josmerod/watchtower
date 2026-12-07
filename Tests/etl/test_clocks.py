@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from Tests.etl.clocks import madrid_clock
+from Tests.etl.clocks import madrid_clock, utc_clock
 
 MADRID = ZoneInfo("Europe/Madrid")  # the real zone, as the ``TZ`` of the container names it: the reference of every line below
 ONE_HOUR = timedelta(hours=1)
@@ -74,6 +74,23 @@ def test_the_hour_that_comes_back_is_read_on_both_passes_and_each_keeps_its_epoc
     assert (read, read.fold) == (datetime(2026, 10, 25, 2, 30), fold)
     assert read.timestamp() == moment.timestamp()
     assert (clock.now(), clock.now().fold) == (read, fold)
+
+
+@pytest.mark.parametrize("clock_of", [madrid_clock, utc_clock], ids=["Madrid's clock", "UTC's clock"])
+def test_what_a_double_answers_without_a_zone_is_of_the_double(clock_of) -> None:
+    """The clock and an epoch read without a zone come back as instances of the double.
+
+    Only then does the epoch taken from them on the next line (``timestamp()``) come from the zone of the double. The first
+    double of T-466 answered instances of the plain ``datetime``, whose epoch comes from the zone of the machine: the tests
+    above passed on a machine in Madrid and failed on the runner of CI, which is in UTC (PR #159).
+    """
+    moment = datetime(2026, 10, 24, 10, 0, tzinfo=UTC)
+    clock = clock_of(moment)
+
+    assert isinstance(clock.now(), clock) and clock.now().timestamp() == moment.timestamp()
+    read = clock.fromtimestamp(moment.timestamp())
+    assert isinstance(read, clock) and read.timestamp() == moment.timestamp()
+    assert clock.now(UTC) == moment.astimezone(UTC) and clock.fromtimestamp(moment.timestamp(), UTC) == datetime.fromtimestamp(moment.timestamp(), UTC)  # with a zone, the real ones
 
 
 def _reader_that_makes_up_for_the_zone_with_an_hour(stamp: str, clock: type[datetime]) -> datetime:
