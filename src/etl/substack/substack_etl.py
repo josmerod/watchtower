@@ -21,7 +21,7 @@ and ``failed`` in its summary.
 """
 
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 
 from src.etl.base import BaseETL
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
@@ -153,10 +153,13 @@ class SubstackETL(BaseETL):
                 summary = plain_excerpt(entry.get("summary", entry.get("description", "")), 300)
                 newsletter_slug = entry.get("_newsletter_slug", "unknown")
 
-                # Parse date
+                # Parse date — feedparser gives 'published_parsed' as time.struct_time, in UTC: the stamp names that zone (T-426);
+                # the fallback below keeps the text of the feed as it came. The six fields are named, not starred: mypy refuses a
+                # starred tuple of no known length next to a keyword ("gets multiple values for keyword argument tzinfo")
                 published_parsed = entry.get("published_parsed") or entry.get("updated_parsed")
                 if published_parsed:
-                    published_at = datetime(*published_parsed[:6]).isoformat()
+                    year, month, day, hour, minute, second = published_parsed[:6]
+                    published_at = datetime(year, month, day, hour, minute, second, tzinfo=UTC).isoformat()
                 else:
                     published_at = entry.get("published", entry.get("updated", ""))
 

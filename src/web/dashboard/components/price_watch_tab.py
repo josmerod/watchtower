@@ -17,7 +17,7 @@ request that came through the public hostname.
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from dash.exceptions import PreventUpdate
 
 from src.alerts.rules_store import format_amount
 from src.exceptions.base import error_frames, error_text
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
@@ -179,11 +180,15 @@ def short_day(day: str) -> str:
 
 
 def read_moment(stamp: Any) -> datetime | None:
+    """The ``generated_at`` of the snapshot as an aware moment in UTC; ``None`` when it names no instant.
+
+    ``read_stamp()`` answers the instant whichever way the file says it (T-409, T-428), and the footer prints the clock of UTC.
+    """
     try:
-        moment = datetime.fromisoformat(str(stamp))
+        moment = read_stamp(stamp)
     except (TypeError, ValueError):
         return None
-    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
+    return in_utc(moment)
 
 
 def footer_text(snapshot: dict[str, Any] | None, products: list[dict[str, Any]]) -> str:

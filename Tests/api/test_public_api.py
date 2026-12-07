@@ -428,6 +428,21 @@ def test_valencia_events_days_window_counts_the_days_of_valencia_whatever_the_zo
     assert [item["title"] for item in response.json()["items"]] == ["Hoy", "En siete días", "Con zona"]
 
 
+def test_the_moment_of_an_event_is_read_on_the_clock_its_text_says():
+    """T-428: ``_valencia_moment`` reads the date of an event by hand on purpose, and stays so.
+
+    A timestamp without a zone is the wall clock of València: ``read_stamp()`` would take it for UTC, an hour or two off.
+    One with its zone is the instant it names, whatever the zone; ``_valencia_start`` takes the epoch of that aware moment.
+    """
+    valencia = ZoneInfo("Europe/Madrid")
+
+    assert public_api._valencia_moment("2026-11-28T19:30:00") == datetime(2026, 11, 28, 19, 30, tzinfo=valencia)
+    assert public_api._valencia_moment("2026-11-28") == datetime(2026, 11, 28, tzinfo=valencia)
+    assert public_api._valencia_moment("2026-11-28T20:30:00+01:00") == public_api._valencia_moment("2026-11-28T14:30:00-05:00") == public_api._valencia_moment("2026-11-28T19:30:00Z")
+    assert public_api._valencia_moment("") is None and public_api._valencia_moment("2026-13-01") is None
+    assert public_api._valencia_start({"start_date": "2026-11-28T19:30:00"}) == datetime(2026, 11, 28, 19, 30, tzinfo=valencia).timestamp()
+
+
 def test_valencia_events_missing(data_dir: Path):
     """404 when the Valencia events file does not exist."""
     response = client.get("/api/v1/valencia/events")

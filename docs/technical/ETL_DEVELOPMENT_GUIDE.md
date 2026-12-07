@@ -6,7 +6,7 @@ Two styles coexist under `src/etl/`: scripts that inherit `BaseETL`, and plain m
 
 ## BaseETL Framework Overview
 
-The `BaseETL` class (`src/etl/base.py`) provides a robust foundation for data processing pipelines. It implements the Template Method pattern with built-in features for metrics, checkpointing, error handling, and data validation.
+The `BaseETL` class (`src/etl/base.py`) provides a robust foundation for data processing pipelines. It implements the Template Method pattern with built-in features for metrics, checkpointing and error handling; it validates no data (since 2026-12-02).
 
 ### Core Features
 
@@ -14,8 +14,8 @@ The `BaseETL` class (`src/etl/base.py`) provides a robust foundation for data pr
 - **Metrics Collection**: Automatic performance tracking and success rate calculation
 - **Checkpointing System**: Resumable operations for long-running processes
 - **Retry Mechanisms**: Exponential backoff for handling transient failures
-- **Batch Helper**: A `batch_size` and `process_in_batches`, which applies a function slice by slice
-- **Data Validation**: Pydantic model validation with detailed error reporting
+- **Run Summaries**: Every run leaves its record under `data/<name>/output/`, which the Metrics tab reads
+- **Data Validation**: The base class validates nothing; an ETL that uses the models of `src/models/` builds and validates the instances itself
 - **Error Handling**: Custom exception hierarchy with contextual information
 
 ## Creating a New ETL Process
@@ -487,27 +487,37 @@ class TestMyCustomETLIntegration:
 
 ## Performance Optimization
 
-### Batch Processing
+### Paging Through a Long Source
+
+`BaseETL` has no batch helper: `process_in_batches` was removed on 2026-12-06 (T-423), because nothing called it. An ETL that reads a long source page by page saves its own checkpoint after each page, and `run()` loads it at the start of the next run into `self.current_checkpoint`. `gumroad_scraper_etl.py` and `viajeros_piratas_etl.py` are the two that do. The shape:
 
 ```python
-class OptimizedETL(BaseETL[dict[str, Any], MyDomainModel]):
-    """ETL optimized for large datasets."""
+class PagedETL(BaseETL[dict[str, Any], MyDomainModel]):
+    """An ETL that reads a source page by page."""
 
     def __init__(self):
-        super().__init__(name="optimized_etl")
+        super().__init__(name="paged_etl", enable_checkpointing=True)
 
-    def transform(self, data: list[dict[str, Any]]) -> list[MyDomainModel]:
-        """Transform data in configurable batches."""
-        return self.process_in_batches(data, self._transform_batch)
+    def extract(self) -> list[dict[str, Any]]:
+        """Read from the page the last run saved, and save a checkpoint after each page."""
+        records: list[dict[str, Any]] = []
+        page = self.current_checkpoint.metadata.get("current_page", 1) if self.current_checkpoint else 1
+        while True:
+            page_records = self._fetch_page(page)  # through ``self.fetch_url``: a failed request raises, and the stage with it
+            if not page_records:
+                break
+            records.extend(page_records)
+            self._save_checkpoint_after(page, len(records))
+            page += 1
+        return records
 
-    def _transform_batch(self, batch: list[dict[str, Any]]) -> list[MyDomainModel]:
-        """Transform a single batch of data."""
-        transformed = []
-        for item in batch:
-            # Process individual item
-            model = self._process_item(item)
-            transformed.append(model)
-        return transformed
+    def _save_checkpoint_after(self, page: int, loaded: int) -> None:
+        """Save where the run stands."""
+        if not self.current_checkpoint:
+            self.current_checkpoint = ETLCheckpoint(etl_name=self.name, checkpoint_id=f"{self.name}_{utc_now().isoformat()}", timestamp=utc_now(), metadata={})
+        self.current_checkpoint.metadata["current_page"] = page
+        self.current_checkpoint.processed_count = loaded
+        self._save_checkpoint(self.current_checkpoint)
 ```
 
 ### Memory Management
@@ -547,7 +557,7 @@ def _extract_generator(self):
 - Use field validators for complex validation logic
 
 ### 3. Performance
-- Use batch processing for large datasets
+- Page a long source and save a checkpoint after each page (see Paging Through a Long Source)
 - Implement checkpointing for long-running processes
 - Consider memory usage when processing large files
 - Use generators for streaming data processing

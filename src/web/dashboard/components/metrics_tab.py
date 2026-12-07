@@ -18,6 +18,7 @@ from dash import Input, Output, State, dash_table, dcc, html
 from dash.dash_table.Format import Format, Group, Scheme
 
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.etl_runs import dead_rows, registered_scripts
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
@@ -81,7 +82,7 @@ def _format_datetime(value) -> str:
         moment = value
     elif isinstance(value, str) and value.strip():
         try:
-            moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            moment = read_stamp(value)
         except ValueError:
             return value.strip()
     if moment is None:
@@ -380,10 +381,7 @@ class MetricsManager:
         if not date_str or not isinstance(date_str, str):
             return None
         try:
-            dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=UTC)
-            return dt
+            return in_utc(read_stamp(date_str))
         except ValueError:
             return None
 

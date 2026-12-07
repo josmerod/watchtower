@@ -45,7 +45,7 @@ from dash import Dash, Input, Output, callback_context, dcc, html
 
 from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository, RepositoryError
-from src.utils.datetime_utils import in_utc
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
@@ -716,13 +716,13 @@ def unread_note(status: dict[str, Any]) -> dbc.Alert | None:
 def _updated_line(status: dict[str, Any]) -> str:
     """When the last run wrote the sessions, in the hour of the cinemas; "" when the status does not say.
 
-    A stamp without its zone is UTC, like the one the run writes with it (T-409).
+    A stamp without its zone is UTC, like the one the run writes with it (T-409): ``read_stamp()`` answers the instant
+    whichever way the status file says it (T-428), and the line keeps the clock of Madrid.
     """
     try:
-        moment = datetime.fromisoformat(str(status.get("generated_at") or ""))
+        moment = in_utc(read_stamp(status.get("generated_at") or "")).astimezone(_MADRID)
     except ValueError:
         return ""
-    moment = in_utc(moment).astimezone(_MADRID)
     return f"Actualizado: {moment.day} {_MONTHS[moment.month - 1]} {moment.year} · {moment.strftime('%H:%M')}"
 
 

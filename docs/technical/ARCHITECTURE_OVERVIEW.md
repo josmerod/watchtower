@@ -86,8 +86,9 @@ The ETL framework is built around the `BaseETL` abstract base class with the fol
 - **Metrics Collection**: Built-in performance tracking with `ETLMetrics`
 - **Checkpointing**: Resumable operations for long-running processes
 - **Retry Logic**: Exponential backoff for transient failures
-- **Batch Helper**: A `batch_size` and `process_in_batches`, which applies a function slice by slice
-- **Validation**: Pydantic model validation with detailed error reporting
+- **Run Summaries**: Every run leaves its record under `data/<name>/output/` (`run_summary_latest.json` and a dated copy), which the Metrics tab reads
+- **Circuit Breaker**: A source that keeps failing opens its circuit, and the next runs skip it silently until it closes
+- **Validation**: The base class validates nothing (`validate_data()` went on 2026-12-02); an ETL that uses the models of `src/models/` builds and validates the instances itself
 
 #### Specializations
 - **SimpleETL**: Basic ETL for straightforward data processing
@@ -214,21 +215,20 @@ Each data domain has specialized models:
 - **Cleanup**: `BaseETL` purges its timestamped artifacts older than `etl.cleanup_old_data_days` (90 by default); `run_backup.py` keeps seven daily archives of `data/` and `logs/`
 
 #### 2. Processing Optimization
-- **Batch Helper**: `BaseETL` carries a `batch_size` (1000 by default) and a `process_in_batches` helper that applies a function to slices of that size and checkpoints after each slice; the records are already in memory
-- **Parallel Execution**: The orchestrator runs the ETL scripts in a pool of 4 workers
+- **Parallel Execution**: The orchestrator runs the ETL scripts in a pool of 5 workers
 - **Lazy Rendering**: A tab is rendered when it is selected, not at start-up
 - **Caching**: Each `BaseRepository` subclass serves its source from a cache for an hour; some tabs use `TTLDataCache` with a shorter TTL
-- **Politeness**: Most ETLs wait between requests (a `time.sleep` in 43 modules under `src/etl/`)
+- **Politeness**: Most ETLs wait between requests (a `time.sleep` in 49 modules under `src/etl/`)
 
 #### 3. Memory Management
-- **Slices, Not Streams**: `process_in_batches` walks a list that is already in memory, `batch_size` records at a time
-- **HTTP Sessions**: Ten modules under `src/`, five of them ETLs, reuse a `requests.Session` across their requests
+- **Whole Lists, No Slices**: `BaseETL` slices no records (`process_in_batches` was removed on 2026-12-06 with T-423; nothing called it); the two ETLs that page, Gumroad and Viajeros, keep every page in memory and save a checkpoint after each
+- **HTTP Sessions**: Twelve modules under `src/` (five ETL scripts, the two base classes, two watchers, a miner and two helpers) create or take a `requests.Session` and reuse it across their requests
 
 ### What Sets the Limits
 
-- One machine, one pool: the cycle is a process pool of 4 workers started by the container's scheduler, and a cycle takes about 47 minutes. A longer `ETL_SCRIPTS` list is a longer cycle.
+- One machine, one pool: the cycle is a process pool of 5 workers started by the container's scheduler, and a cycle takes about 15 to 17 minutes (21 on the day the daily YouTube themes are due, and up to 46 on the first cycle after a deploy that changes the YouTube groups). A longer `ETL_SCRIPTS` list is a longer cycle.
 - Local JSON: there is no database and no queue, so the dashboard and the API read the files the ETLs wrote.
-- `--workers`: the orchestrator's only scaling knob. The production scripts pass 4.
+- `--workers`: the orchestrator's only scaling knob. The production scripts pass 5.
 - Keys: a source that needs an API key runs keyless, or not at all, until the maintainer opts in.
 
 ## Security Architecture

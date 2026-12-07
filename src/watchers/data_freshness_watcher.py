@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from src.alerts.rules_store import sync_freshness_rules
+from src.utils.datetime_utils import read_stamp
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.watchers.base_watcher import BaseWatcher
@@ -780,6 +781,9 @@ def _date_epoch(value: Any) -> float | None:
     began, as one that names a day is its midnight: the oldest the item can be,
     so that an alarm comes early and never late. A year alone is not read: its
     first instant can be a year away from the day.
+
+    An ISO date is read through ``read_stamp()`` (T-428): the instant in UTC without
+    its zone, whichever way it is said. The zone is named before the epoch is taken.
     """
     if not isinstance(value, str) or not value.strip():
         return None
@@ -791,7 +795,7 @@ def _date_epoch(value: Any) -> float | None:
         except ValueError:  # "0000-01": there is no year zero
             return None
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = read_stamp(text)
     except ValueError:
         try:
             parsed = parsedate_to_datetime(text)

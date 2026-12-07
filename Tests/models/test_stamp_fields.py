@@ -15,8 +15,9 @@ import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 import src.models as the_package
+import src.utils.datetime_utils as the_clocks
 from src.models.base import Stamp
-from src.utils.datetime_utils import utc_now, utc_stamp
+from src.utils.datetime_utils import utc_stamp
 
 # The clock of the models, and the text it is written as.
 MOMENT = datetime(2026, 12, 6, 12, 0, 0)
@@ -168,15 +169,17 @@ def test_the_default_of_a_stamp_is_the_clock_of_the_models(clock: str):
 
     with_default = 0
     for module, name, field in OWN:
-        the_module = importlib.import_module(f"src.models.{module}")
         default_factory = the_model(module, name).model_fields[field].default_factory
         if default_factory is None:
             continue
         with_default += 1
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(the_module, "datetime", (madrid_clock if clock == "madrid" else utc_clock)(MOMENT.replace(tzinfo=UTC)))
+            # The factory is ``utc_now``, bound to the class when it was created: it reads ``datetime`` where it is defined, in
+            # ``src/utils/datetime_utils.py``. A clock set on the module of the model does not reach it, nor does the name
+            # ``utc_now`` replaced in the module of the clocks: the class holds the function it had when the model was created.
+            patch.setattr(the_clocks, "datetime", (madrid_clock if clock == "madrid" else utc_clock)(MOMENT.replace(tzinfo=UTC)))
             default = default_factory()
-        assert default.tzinfo is None and abs(default - utc_now()) < timedelta(seconds=5), f"{module}.{name}.{field}"
+        assert default == MOMENT, f"{module}.{name}.{field}"  # the wall clock of UTC, whatever the zone of the process
         assert written(the_model(module, name), field, default) == zoned_text(default)
     assert with_default == 16, with_default
 

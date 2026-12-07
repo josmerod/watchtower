@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -245,6 +246,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         # T-401: the one `fetch_url` asks through, without the transport's retries
         self._fetch_session: requests.Session | None = None
         self._request_gave_up = False
+        # T-423: whether a stage of the run going on said the failure at ERROR, where it happened. The two lines that
+        # follow it under the logger of the ETL go out at DEBUG then.
+        self._stage_said_failure = False
 
         self._ensure_directories()
 
@@ -405,10 +409,11 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         """Fetch a URL, asking again the requests that fail in a way worth it.
 
         This is the recommended method for all HTTP GET requests in ETL subclasses. A connection error, a timeout,
-        a 429 and a 5xx are asked again, three attempts in all, two and four seconds apart; it is the only level of
-        retries of the request (T-401). A connection has ten seconds to be established and a body thirty to arrive
-        unless the caller says otherwise: each address of a name is tried in turn with the whole connect timeout, and
-        a site that was down answered nothing for a minute per request with thirty.
+        a 429 and a 5xx are asked again, three attempts in all, two seconds and two seconds apart: the wait doubles
+        with the attempt and is never under two (``multiplier=1`` with ``min=2``). It is the only level of retries of
+        the request (T-401). A connection has ten seconds to be established and a body thirty to arrive unless the
+        caller says otherwise: each address of a name is tried in turn with the whole connect timeout, and a site
+        that was down answered nothing for a minute per request with thirty.
 
         When the third attempt fails the request has given up, and the stage that asked (``extract``, ``transform``,
         ``load``) is not started again by the base class: every request of a new attempt would fail the same way.
@@ -469,6 +474,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 if self._request_gave_up:
                     # A request used its three attempts (T-401): every request of a new attempt would fail the same
                     # way, each after its connect timeout.
+                    self._stage_said_failure = True
                     self.logger.error(f"{operation_name} failed, its request gave up: {error_text(e)}")
                     raise
                 if attempt < self.max_retries:
@@ -477,6 +483,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     time.sleep(delay)
                 else:
                     attempts = self.max_retries + 1
+                    self._stage_said_failure = True
                     self.logger.error(f"{operation_name} failed after {attempts} attempt{'s' if attempts != 1 else ''}: {error_text(e)}")
         if last_exception:
             raise last_exception
@@ -521,23 +528,6 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             data: A list of transformed data items to be loaded.
         """
         pass
-
-    def process_in_batches(self, data: list[Any], process_func) -> list[Any]:
-        results = []
-        for i in range(0, len(data), self.batch_size):
-            batch = data[i : i + self.batch_size]
-            try:
-                results.extend(process_func(batch))
-                if self.current_checkpoint and batch:
-                    self.current_checkpoint.processed_count += len(batch)
-                    self._save_checkpoint(self.current_checkpoint)
-            except Exception as e:
-                # The type of the error: the function of a batch may ask a source, and the message repeats its address (T-410)
-                self.logger.error(f"Batch processing failed: {error_text(e)}")
-                self.metrics.error_count += 1
-                if self.should_stop_on_error(e):
-                    raise
-        return results
 
     def should_stop_on_error(self, error: Exception) -> bool:
         return isinstance(error, (KeyboardInterrupt, MemoryError, SystemExit))
@@ -673,6 +663,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         self.logger.info(f"Starting ETL process: {self.name}")
         self.perf_logger.start(f"ETL_{self.name}")
         self.metrics = ETLMetrics(start_time=utc_now())
+        # T-423: a run starts without a failure said by a stage of the one before
+        self._stage_said_failure = False
 
         # Story 7.1: Check Circuit Breaker
         if not self.circuit_breaker.can_proceed():
@@ -758,7 +750,10 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             err_ctx = {"etl_name": self.name, "metrics": self.metrics.model_dump()}
             self.metrics.add_error_detail(error_message=error_text(e), error_type=type(e).__name__, stack_trace=error_frames(e), context=err_ctx)
 
-            handle_exception(e, logger=self.logger, reraise=False, add_context=err_ctx)
+            # T-423: a stage that failed inside ``_retry_operation`` already said the failure at ERROR, where it happened, and
+            # this line says the same error again: it goes out at DEBUG. A failure outside the stages (a checkpoint that
+            # cannot be read, or removed after the load) has no line of a stage, and this one stays at ERROR.
+            handle_exception(e, logger=self.logger, reraise=False, add_context=err_ctx, level=logging.DEBUG if self._stage_said_failure else logging.ERROR)
             final_msg = f"ETL process '{self.name}' failed: {error_text(e)}"
             # ``from None``: the interpreter prints neither the cause's message nor its frames, a traceback quotes both.
             # The error raised keeps the frames where it happened, and ``cause`` for whoever reads it.

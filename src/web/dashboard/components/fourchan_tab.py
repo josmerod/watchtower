@@ -60,24 +60,6 @@ class FourChanRepository(BaseRepository[list[dict[str, Any]]]):
 fourchan_repo = FourChanRepository()
 
 
-# OLD: Direct file loading (commented out for migration - SAFE TO ROLLBACK)
-# def load_4chan_data() -> list[dict[str, Any]]:
-#     """Load 4chan generals data from JSON file"""
-#     try:
-#         if not DATA_FILE.exists():
-#             logger.warning(f"4chan data file not found: {DATA_FILE}")
-#             return []
-#
-#         with open(DATA_FILE, encoding="utf-8") as f:
-#             data = json.load(f)
-#
-#         logger.info(f"Loaded {len(data)} 4chan general threads")
-#         return data
-#     except Exception as e:
-#         logger.error(f"Error loading 4chan data: {e}")
-#         return []
-
-
 def load_4chan_data() -> list[dict[str, Any]]:
     """Load 4chan generals data using repository pattern (NEW).
 

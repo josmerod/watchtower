@@ -11,7 +11,7 @@ clock in memory. The helpers are in ``src/utils/datetime_utils`` (``utc_stamp()`
 the fields of the models are typed ``Stamp`` (``src/models/base.py``).
 
 This guard reads the source, as ``Tests/unit/test_etl_json_written_whole.py`` does: the syntax tree of every module under
-``src`` outside ``etl/news`` (which has its own guards) and the time helpers. Five kinds of line fail; what each one is
+``src`` outside ``etl/news`` (which has its own guards) and the time helpers. Six kinds of line fail; what each one is
 and how it is changed is in the docstring of ``Tests/unit/stamp_writers_support.py``:
 
 - ``LOCAL``: the clock of the machine (``datetime.now()``).
@@ -19,6 +19,7 @@ and how it is changed is in the docstring of ``Tests/unit/stamp_writers_support.
 - ``HANDED``: ``utc_now()`` handed to something that has to say the zone itself.
 - ``NAKED_READ``: the epoch or the zone taken without naming the zone.
 - ``MIXED``: a date read and a clock on the two sides of one comparison.
+- ``BUILT``: a ``datetime(...)`` built by hand with no ``tzinfo`` keyword (``datetime(*parts[:6])``).
 
 Left alone on purpose: the name of a file (``run_20261206_140000.json``), a day (``date.today()``, or ``datetime.now()`` read as one:
 ``.date()``, ``.year``, a ``strftime`` with no time: the business day of a source is the one of its country, and it is not turned into
@@ -44,6 +45,7 @@ HOW_TO_FIX = {
     "HANDED": "type the field it lands in as Stamp, or allow the line with the reason why nothing of it reaches a file",
     "NAKED_READ": "read through read_stamp(), or name the zone first with in_utc() or .replace(tzinfo=UTC)",
     "MIXED": "read through read_stamp() and compare with utc_now(), or name the zone on both sides",
+    "BUILT": "give the call its zone (datetime(…, tzinfo=UTC)) when it is an instant of ours; a day of a source, or a date that never reaches a file, stays: allow the line with the reason why nothing of it is written into data/ without its zone",
 }
 
 
@@ -129,7 +131,8 @@ CASES = [
     ("the day of the machine under a name", 'now = datetime.now()\ntoday = now.strftime("%Y-%m-%d")', []),
     ("the date of the machine under a name", "now = datetime.now()\ntoday = now.date()", []),
     ("the month of the machine", 'now = datetime.now()\nreturn f"{now.year}-{now.month:02d}"', []),
-    ("a parameter or the machine, read as a day", "def f(now=None):\n    now = now or datetime.now()\n    return datetime(now.year, now.month, 1)", []),
+    # The day of the machine is left alone, and a date built from it by hand is a BUILT line of its own (T-426).
+    ("a parameter or the machine, read as a day", "def f(now=None):\n    now = now or datetime.now()\n    return datetime(now.year, now.month, 1)", [("BUILT", 3)]),
     ("the day of the machine at the top of a module", "_NOW = datetime.now()\n_YEARS = {str(_NOW.year), str(_NOW.year + 1)}", []),
     ("a name of the machine never read", "now = datetime.now()", [("LOCAL", 1)]),
     ("the same name in a nested function", "def outer():\n    now = datetime.now()\n    day = now.year\n\n    def inner(now):\n        return now.isoformat()\n\n    return day", []),
@@ -158,6 +161,12 @@ CASES = [
     ("handed on", "def note(moment: datetime):\n    log.info(moment)", []),
     ("made aware first", "def refresh(now: datetime):\n    now = in_utc(now)\n    return now.timestamp()", []),
     ("shown as text", 'def show(now: datetime):\n    return f"{now:%H:%M}"', []),
+    # A datetime built by hand, without its zone (T-426): the pieces of a date are a wall clock until the line names their zone, and
+    # a starred argument excuses nothing.
+    ("the pieces of a date, starred", "published_at = datetime(*parts[:6]).isoformat()", [("BUILT", 1)]),
+    ("the pieces of a date, named", "first = datetime(year, month, day)", [("BUILT", 1)]),
+    ("built with its zone", "published_at = datetime(2026, 12, 6, tzinfo=UTC).isoformat()", []),
+    ("the pieces of a date, starred, with its zone", "published_at = datetime(*parts[:6], tzinfo=UTC).isoformat()", []),
     # A duration: the zone cancels.
     ("two clocks of the helper", "start = utc_now()\nduration = (utc_now() - start).total_seconds()", []),
     ("two clocks of the machine", "start = datetime.now()\nduration = (datetime.now() - start).total_seconds()", [("LOCAL", 1)]),

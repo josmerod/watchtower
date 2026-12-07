@@ -329,6 +329,32 @@ class TestBackupManager(unittest.TestCase):
         mock_drive_files[1].Delete.assert_not_called()  # Kept
         mock_drive_files[2].Delete.assert_not_called()  # Kept
 
+    def test_a_backup_named_with_its_microseconds_is_dated_like_the_others(self):
+        """T-428: a name of backup may carry six digits more, its microseconds (the collision of a rename adds them), and the policy dates it all the same.
+
+        A name the policy cannot date is left out of the count and never deleted: an old backup would stay for good.
+        """
+        manager = BackupManager(self.mock_settings)
+        manager.drive = self.mock_google_drive_instance
+        titles = ["backup_data_logs_20230101_100000_123456.zip", "backup_data_logs_20230102_100000.zip", "backup_data_logs_20230103_100000_500000.zip"]
+        mock_drive_files = []
+        for number, title in enumerate(titles, start=1):
+            member = MagicMock()
+            member.id = f"id{number}"
+            member.title = title
+            entry = {"id": f"id{number}", "title": title}
+            member.get.side_effect = lambda key, entry=entry: entry[key]
+            member.__getitem__.side_effect = lambda key, entry=entry: entry[key]
+            member.Delete = MagicMock()
+            mock_drive_files.append(member)
+        self.mock_google_drive_instance.ListFile.return_value.GetList.return_value = mock_drive_files
+
+        manager._enforce_retention_policy("backup_data_logs", max_historical_copies=2)
+
+        mock_drive_files[0].Delete.assert_called_once()  # the oldest, microseconds or not
+        mock_drive_files[1].Delete.assert_not_called()
+        mock_drive_files[2].Delete.assert_not_called()
+
     @patch("src.utils.backup_utils.os.remove")
     def test_run_backup_process_full_flow_success(self, mock_os_remove):
         """Test the full backup process orchestration on success."""
@@ -416,6 +442,23 @@ class TestBackupManager(unittest.TestCase):
         self.mock_google_drive_instance.CreateFile.assert_called_once_with({"id": file_id})
         mock_file_meta.FetchMetadata.assert_called_once_with(fields="modifiedDate")
         self.assertEqual(actual_datetime.replace(tzinfo=datetime.timezone.utc), expected_datetime)
+
+    def test_the_date_the_drive_gives_keeps_its_zone(self):
+        """T-428: the date of the drive comes back as the moment it names, with its zone.
+
+        ``_prepare_latest_in_drive`` renames the old latest backup with the wall clock of that moment. The test above puts the
+        zone back before it compares, so it says nothing of the zone; here an aware moment is not equal to a naive one.
+        """
+        manager = BackupManager(self.mock_settings)
+        manager.drive = self.mock_google_drive_instance
+        mock_file_meta = MagicMock()
+        mock_file_meta.__getitem__.side_effect = lambda key: ("2023-10-27T10:30:45.123Z" if key == "modifiedDate" else None)
+        self.mock_google_drive_instance.CreateFile.return_value = mock_file_meta
+
+        moment = manager._get_drive_file_modified_date("some_file_id")
+
+        self.assertEqual(moment, datetime.datetime(2023, 10, 27, 10, 30, 45, 123000, tzinfo=datetime.timezone.utc))
+        self.assertEqual(moment.strftime("%Y%m%d_%H%M%S"), "20231027_103045")  # the wall clock of UTC, the one the name gets
 
 
 if __name__ == "__main__":
