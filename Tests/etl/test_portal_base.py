@@ -389,10 +389,9 @@ class TestARateLimitedRun:
         assert _no_wait == []
         said = [line for line in _said_loudly(caplog) if line[1] == LOGGER]  # the lines of the portal alone: the logger of performance says its own
         refused = f"PortalRefusedError: {REFUSED}"
-        assert said == [  # the seconds first, then the three lines of the failure, as for every refusal (T-410)
+        assert said == [  # the seconds first, then the two lines of the failure (the stage and the wrapper), as for every refusal since T-423
             ("WARNING", LOGGER, TOO_LONG_NO_WAIT_LINE % (900, THE_LONGEST_WAIT)),
             ("ERROR", LOGGER, f"extract failed after 1 attempt: {refused}"),
-            ("ERROR", LOGGER, f"Exception occurred in spanish_public_aid_fake: {refused}"),
             ("ERROR", LOGGER, f"fake failed: ETLError: ETL process 'spanish_public_aid_fake' failed: {refused}"),
         ]
         assert ADDRESS not in caplog.text
