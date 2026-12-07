@@ -111,6 +111,9 @@ def parse_date_universal(date_str, component_name="Unknown"):
         "%d %B %Y %H:%M:%S %Z",
         "%d %B %Y %H:%M:%S %z",
         "%m.%d.%y",
+        # Day first for a date with slashes and four digits (T-457): the events of València write it so. The American format
+        # stays after it, so a date only it reads still reads; the formats on two digits came from "6.14.25" and stay.
+        "%d/%m/%Y",
         "%m/%d/%Y",
         "%m/%d/%y",  # Handle formats like "6.14.25"
         "%Y-%m-%d %H:%M:%S.%f",
@@ -126,7 +129,6 @@ def parse_date_universal(date_str, component_name="Unknown"):
         "%d %b %Y %H:%M:%S +0000",
         "%d %b %Y",
         "%Y/%m/%d",
-        "%d/%m/%Y",
         "%m-%d-%y",
         # PubMed-style dates (e.g. "2026-May-21", "2026-05-21")
         "%Y-%b-%d",
