@@ -101,7 +101,7 @@ def test_a_missing_file_is_counted_apart_from_a_stale_one(tmp_path, monkeypatch,
     assert [record["missing"] for record in summary["sources"]] == [False, True]
     monkeypatch.setattr(dfw, "SOURCE_FILES", sources)  # the watcher's check reads the registry itself
     watcher = _hermetic_watcher(tmp_path)
-    with caplog.at_level("INFO", logger="src.watchers.data_freshness_watcher"):
+    with caplog.at_level("INFO", logger=_watcher_logger()):
         watcher.check_freshness(data_dir=tmp_path, now=NOW, rules_file=tmp_path / "alerts" / "rules.json")
     line = next(record.message for record in caplog.records if record.message.startswith("Freshness check:"))
     assert "2 critical (1 sin fichero)" in line, line
@@ -379,7 +379,7 @@ def test_a_damaged_store_fails_the_run_after_the_check_is_saved(tmp_path, monkey
     rules_file.write_text(damaged, encoding="utf-8")
     watcher = _hermetic_watcher(tmp_path)
 
-    with caplog.at_level("INFO", logger="src.watchers.data_freshness_watcher"):
+    with caplog.at_level("INFO", logger=_watcher_logger()):
         with pytest.raises(RulesStoreCorrupt):
             watcher.check_freshness(data_dir=data_dir, now=NOW, rules_file=rules_file)
 
