@@ -92,6 +92,9 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     # read with a WARNING of its own and turns every field of a record into a string, so the model of an item cannot fail. What the
     # handler can raise is local (T-479).
     ("api/search.py", "global_search", "str(e)"): "reads the index, which makes no request, skips what it cannot read and turns every field of a record into a string: the model of an item cannot fail, and what the handler raises is local (T-479; Tests/api/test_search_log_types.py pins it)",
+    # The handler catches the error of the limiter of the module alone, ``GitHubQuotaExhausted``, built from two numbers: a local
+    # error, at DEBUG, in a ``try`` that holds a request. The three lines of the errors next to it say ``error_text`` (T-479).
+    ("utils/github_utils.py", "get_github_repo_info", "f'Skipped GitHub repo {owner}/{repo}: {e}'"): "catches GitHubQuotaExhausted alone, the error of the limiter of the module, built from two numbers: a local error, at DEBUG (T-479; Tests/unit/test_github_utils_log_types.py pins it)",
 }
 
 SOURCE = s.Source()
