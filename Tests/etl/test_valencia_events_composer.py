@@ -783,6 +783,28 @@ def test_a_silent_source_keeps_its_events_that_have_not_ended(monkeypatch, caplo
     assert [(entry["status"], entry["read"], entry["events"]) for entry in status["sources"]] == [("failed", 0, 2), ("ok", 1, 1)]
 
 
+def test_a_stored_event_whose_last_sighting_lost_its_zone_is_still_carried(monkeypatch):
+    """The file is written with the offset of Madrid; a hand can lose it. The event is still carried over a silent source, counted from that instant (T-485)."""
+    _use(monkeypatch, _source("a", [_raw("Futura", "2026-12-20", "a")]), _source("b", [_raw("Otra", "2026-12-01", "b")]))
+    first = _etl()
+    first.load(first.transform(first.extract()))
+    events_file = first.output_dir / EVENTS_FILE
+    stored = json.loads(events_file.read_text(encoding="utf-8"))
+    for event in stored:  # the clock of that run in UTC, as a file of before the zone was written next to a stamp says it
+        event["last_seen_at"] = "2026-11-28T05:00:00"
+    write_text_atomic(events_file, json.dumps(stored))
+
+    monkeypatch.setattr(composer, "madrid_now", lambda: T2)
+    _silent_a(monkeypatch, _raw("Otra", "2026-12-01", "b"))
+    second = _etl()
+    second.load(second.transform(second.extract()))
+    carried = {event["title"]: event for event in _stored(second)}
+
+    assert sorted(carried) == ["Futura", "Otra"]
+    assert carried["Futura"]["metadata"]["carried_over"] is True
+    assert carried["Futura"]["last_seen_at"] == "2026-11-28T05:00:00"  # kept as the file said it
+
+
 def test_a_source_that_answers_drops_what_it_no_longer_lists(monkeypatch):
     """Only a silent source keeps its old events: a source that answers and drops an event means it."""
     _use(monkeypatch, _source("a", [_raw("Queda", "2026-12-20", "a"), _raw("Sale", "2026-12-21", "a")]), _source("b", [_raw("Otra", "2026-12-01", "b")]))

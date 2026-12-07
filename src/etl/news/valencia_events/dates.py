@@ -21,6 +21,9 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from src.constants.months import MONTH_NUMBER_ES
+from src.utils.datetime_utils import in_utc, read_stamp
+
 MADRID = ZoneInfo("Europe/Madrid")
 
 WEEKDAYS_SHORT = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
@@ -29,28 +32,9 @@ _ISO_DATE_RE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
 _ES_DATE_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 _CLOCK_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 
-# Spanish, Valencian and English month names, told apart by their first letters.
-_MONTH_PREFIXES = {
-    "jan": 1,
-    "ene": 1,
-    "gen": 1,
-    "feb": 2,
-    "mar": 3,
-    "abr": 4,
-    "apr": 4,
-    "may": 5,
-    "mai": 5,
-    "jun": 6,
-    "jul": 7,
-    "ago": 8,
-    "aug": 8,
-    "sep": 9,
-    "set": 9,
-    "oct": 10,
-    "nov": 11,
-    "dic": 12,
-    "dec": 12,
-}
+# A month is read by its first three letters, in Spanish, Valencian and English: the twelve of the page
+# (``MONTH_NUMBER_ES``, T-488), with the forms of the other two languages.
+_MONTH_PREFIXES = {**MONTH_NUMBER_ES, "jan": 1, "gen": 1, "apr": 4, "mai": 5, "aug": 8, "set": 9, "dec": 12}
 
 # "28 de noviembre de 2026", "29 nov 2026", "01 dic. 2026", "5 d'abril", "27 Nov".
 # The letters must spell a real month: "10 años" or "Ciclo 12 mar" are not dates.
@@ -171,6 +155,10 @@ def parse_dates_from_text(text: Any) -> tuple[str, str]:
 def parse_moment(raw: Any) -> datetime | None:
     """Parse an ISO 8601 timestamp that carries a zone, as an aware datetime in Madrid time.
 
+    This reads a source. A stamp of ours (``first_detected_at``, ``last_seen_at``)
+    is read with :func:`parse_stamp`: there one without its zone is UTC, and here
+    it is refused, since no clock is ever read into the date of a source (T-193).
+
     Args:
         raw: Timestamp string (``Z``, ``+02:00`` and a bracketed zone name are accepted).
 
@@ -186,6 +174,31 @@ def parse_moment(raw: Any) -> datetime | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
+        return None
+    return moment.astimezone(MADRID)
+
+
+def parse_stamp(raw: Any) -> datetime | None:
+    """Read a stamp of ours, as :func:`iso` writes it, as an aware datetime in Madrid time.
+
+    The state file of the events carries its stamps with the offset of Madrid.
+    One of them goes through ``read_stamp()`` like every stamp of the project:
+    with a zone it is read at its instant, and without one it is UTC. A file a
+    hand edited loses nothing then. Until T-485 these stamps were read by
+    :func:`parse_moment`, which refuses a value without its zone: the first
+    detection of an event became the clock of the run, an entry nobody saw in
+    one run was forgotten and a stored event was not carried over.
+
+    Args:
+        raw: The stamp as the file carries it; a zone name in brackets is dropped.
+
+    Returns:
+        The moment in ``Europe/Madrid``, or None when the value is empty or
+        names no moment.
+    """
+    try:
+        moment = in_utc(read_stamp(str(raw or "").strip().split("[")[0]))
+    except ValueError:
         return None
     return moment.astimezone(MADRID)
 

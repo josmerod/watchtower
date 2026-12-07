@@ -7,13 +7,17 @@ file, ``data/valencia_events/detected_at.json``, remembers two moments per
 event id: the run that first saw it and the last run that saw it. The first is
 never moved; the second lets a record that disappeared and came back be treated
 as new again, and prunes entries nobody has seen for :data:`RETENTION_DAYS`.
+
+Both are written with the offset of Madrid and read back with
+``parse_stamp()``: a stamp that lost its zone is UTC, as everywhere in the
+project, and the entry is not dropped for that (T-485).
 """
 
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from src.etl.news.valencia_events.dates import iso, parse_moment
+from src.etl.news.valencia_events.dates import iso, parse_stamp
 from src.etl.news.valencia_events.storage import write_text_atomic
 
 STAMPS_FILE = "detected_at.json"
@@ -64,7 +68,7 @@ def update_stamps(stamps: Stamps, event_ids: list[str], now: datetime) -> Stamps
     for event_id, entry in stamps.items():
         if event_id in updated:
             continue
-        last_seen = parse_moment(entry.get("last_seen_at"))
+        last_seen = parse_stamp(entry.get("last_seen_at"))
         if last_seen is not None and last_seen >= horizon:
             updated[event_id] = dict(entry)
     return updated

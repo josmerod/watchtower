@@ -1142,3 +1142,14 @@ class TestCinemaSessionsETL:
         assert stored["E"]["first_detected_at"] == "2026-12-06T17:05:00+00:00"  # the clock of the run
         assert stored["E"]["created_at"].endswith("+00:00")  # the model's own stamp: the real clock, and it names its zone
         assert all(record["updated_at"].endswith("+00:00") for record in stored.values())
+
+
+@pytest.mark.parametrize(("token", "month"), [("ene", 1), ("ENE.", 1), ("enero", 1), ("Enero", 1), ("mar", 3), ("març", 3), ("Maig", 5), ("SET", 9), ("des", 12), ("Desembre", 12)])
+def test_spanish_month_reads_the_page_and_the_valencian_forms(token: str, month: int) -> None:
+    """The twelve names of the page and the Valencian forms of its public sites, abbreviated or in full, with or without a full stop (T-488)."""
+    assert common.spanish_month(token) == month
+
+
+@pytest.mark.parametrize("token", ["", "  ", "xyz", ". mise"])
+def test_spanish_month_reads_nothing_else(token: str) -> None:
+    assert common.spanish_month(token) is None

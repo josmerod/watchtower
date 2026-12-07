@@ -19,10 +19,11 @@ import dash
 import dash_bootstrap_components as dbc
 from dash import Input, Output
 
+from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_frames, error_text
 from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.logging import get_logger
-from src.web.dashboard.utils import MONTHS_ES, get_data_path
+from src.web.dashboard.utils import get_data_path
 
 SAVED_FILE = Path(get_data_path("garden", "saved_items.json"))
 

@@ -152,8 +152,16 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ): "SOURCE: a date in one of the formats of the sources, tried after ISO was refused, such as 30/11/2026 or Nov 30, 2026; these are no stamps of ours, and the next line gives the answer the zone of UTC when the format left none.",
     # --- the ETL packages: read one by one (T-460); an entry still UNREAD is one that no wave has read yet -----------------
     # etl/adhd
-    ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"{day} {month} {year}", "%d %b %Y")'): UNREAD_WHY,
-    ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"01 {month} {year}", "%d %b %Y")'): UNREAD_WHY,
+    (
+        "etl/adhd/adhd_publications_etl.py",
+        "strptime",
+        'dt = datetime.strptime(f"{day} {month} {year}", "%d %b %Y")',
+    ): "SOURCE: PubDate of an article of the PubMed feed, its day, month and year as the XML prints them, read for the day the record says it was published; a date of the source on its way into the file, and no stamp of ours reaches the line.",
+    (
+        "etl/adhd/adhd_publications_etl.py",
+        "strptime",
+        'dt = datetime.strptime(f"01 {month} {year}", "%d %b %Y")',
+    ): "SOURCE: PubDate of an article of the PubMed feed that names a month and no day: the first of that month, read for the day the record says it was published; a date of the source on its way into the file, and no stamp of ours reaches the line.",
     # etl/analytics
     (
         "etl/analytics/weekly_digest_etl.py",
@@ -192,7 +200,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "now_ts = now_ts if now_ts is not None else datetime.now(UTC).timestamp()",
     ): "OURS: the epoch of the clock of the process, read with the zone of UTC, from which the cache of the citations counts its week; the line reads no date by hand.",
     # etl/base.py and the script at the root of etl/
-    ("etl/base.py", "timestamp", "cutoff = in_utc(utc_now()).timestamp() - (days * 86400)"): UNREAD_WHY,
+    (
+        "etl/base.py",
+        "timestamp",
+        "cutoff = in_utc(utc_now()).timestamp() - (days * 86400)",
+    ): "OURS: the epoch of the cutoff of the retention purge, taken from the clock of the process and from no date read by hand; utc_now() is the clock of UTC without its zone and in_utc() names it there before timestamp(), which would take a value without its zone for the time of the machine (T-409).",
     (
         "etl/youtube_shorts_ocr_etl.py",
         "strptime",
@@ -260,7 +272,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "fromisoformat",
         "return datetime.fromisoformat(date_str)",
     ): "SOURCE: the dates the registry gives a package, created_at, updated_at and published_at, as ISO 8601 texts with a Z; _parse_date() is called on the answer of the request alone, and no stamp of ours reaches the line.",
-    ("etl/expanded/stackexchange_etl.py", "fromisoformat", 'return datetime.fromisoformat(date_str.replace("Z", "+00:00"))'): UNREAD_WHY,
+    (
+        "etl/expanded/stackexchange_etl.py",
+        "fromisoformat",
+        'return datetime.fromisoformat(date_str.replace("Z", "+00:00"))',
+    ): "SOURCE: creation_date and last_activity_date of a question as the API gives them, a Unix time in the answers so far (the line before takes it with the zone of UTC) and an ISO 8601 date otherwise; a date of the source on its way into the file, and no stamp of ours reaches the line.",
     # etl/games
     (
         "etl/games/games_get_deals.py",
@@ -557,7 +573,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "etl/news/valencia_events/dates.py",
         "fromisoformat",
         'moment = datetime.fromisoformat(text.replace("Z", "+00:00"))',
-    ): "OURS: parse_moment() reads first_detected_at and last_seen_at from detected_at.json, the state file of the events, which iso() writes with the offset of Madrid, and the full timestamps a source gives an event; a stamp with Z or with another offset is moved to the clock of Madrid at its instant, and one without a zone is refused (None), never read as the clock of the machine. The same line in parse_local_moment() reads a timestamp of a source without its zone as the wall clock of Valencia, and one with a zone at its instant.",
+    ): "SOURCE: a full ISO timestamp that a source gives an event (the start and end of Meetup, the date_text), which parse_moment() reads with the zone it carries and moves to the clock of Madrid at its instant; a value without its zone is refused (None), never read as the clock of the machine. The same line in parse_local_moment() reads a timestamp of a source without its zone as the wall clock of Valencia, and one with a zone at its instant. The stamps of the state file (first_detected_at, last_seen_at) are read by parse_stamp() through read_stamp(): no stamp of ours reaches either line.",
     (
         "etl/news/valencia_events/dates.py",
         "fromisoformat",
@@ -600,9 +616,21 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))',
     ): "OURS: the first sighting of an item, which load_first_seen() reads from the previous files, and the dates the sources give a server or a repository; a value without its zone leaves datetime_or_none() with the zone of UTC and one with an offset keeps its instant, so a sighting reads the same with Z, with an offset and without a zone, and min() compares aware moments only.",
     # etl/spanish_public_aid, etl/stl
-    ("etl/spanish_public_aid/_portal_base.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,
-    ("etl/spanish_public_aid/godella_ayudas_etl.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,
-    ("etl/spanish_public_aid/gva_subvenciones_etl.py", "strptime", "return datetime.strptime(text[:10], fmt).date()"): UNREAD_WHY,
+    (
+        "etl/spanish_public_aid/_portal_base.py",
+        "strptime",
+        "return datetime.strptime(text, fmt).date()",
+    ): "SOURCE: a date of the BDNS as its payloads and its queries print it, a day in one of three ways, read for the day of a call or of a concession; only the day is kept, a day carries neither a clock nor a zone, and no stamp of ours reaches the line.",
+    (
+        "etl/spanish_public_aid/godella_ayudas_etl.py",
+        "strptime",
+        "return datetime.strptime(text, fmt).date()",
+    ): "SOURCE: a date of the API of Godella as it mixes them, a day alone or a day with a clock, read for the day of a call; only the day is kept, and no stamp of ours reaches the line.",
+    (
+        "etl/spanish_public_aid/gva_subvenciones_etl.py",
+        "strptime",
+        "return datetime.strptime(text[:10], fmt).date()",
+    ): "SOURCE: a date of the export of GVA Oberta as it prints it, a day in the CSV or in the HTML, read for the day of a concession; only the day is kept, and no stamp of ours reaches the line.",
     (
         "etl/stl/common.py",
         "fromisoformat",

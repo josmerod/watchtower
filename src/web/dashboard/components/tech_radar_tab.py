@@ -33,6 +33,7 @@ import plotly.graph_objects as go
 from dash import ALL, Input, Output, dcc, html
 from dash.exceptions import PreventUpdate
 
+from src.constants.months import MONTHS_ES
 from src.etl.github.stack_eol_etl import eol_badge
 from src.exceptions.base import error_text
 from src.utils.datetime_utils import sortable_date
@@ -44,7 +45,7 @@ from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.source_names import SOURCE_NAMES
-from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS, MONTHS_ES
+from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS
 
 logger = get_logger(__name__)
 
