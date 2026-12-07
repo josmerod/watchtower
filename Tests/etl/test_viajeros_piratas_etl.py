@@ -5,6 +5,7 @@ asked for, waited for and read, from deal cards made up for this file. No addres
 ``https://example.invalid/``, made up) and everything the ETL writes goes under tmp_path, never data/.
 """
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -107,13 +108,16 @@ class _Page:
 
 
 class _Browser:
-    """Playwright, its chromium, the context and the page: one object standing for all four, as the ETL drives them."""
+    """Playwright, its chromium, the context and the page: one object standing for all four, as the ETL drives them. It counts its
+    readings: the browser is entered once per reading."""
 
     def __init__(self, page: _Page) -> None:
         self.page = page
+        self.readings = 0
         self.chromium = self
 
     async def __aenter__(self) -> "_Browser":
+        self.readings += 1
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -472,3 +476,62 @@ def test_a_page_that_was_read_and_whose_checkpoint_cannot_be_written_keeps_no_ev
     assert [deal.title for deal in deals] == THE_TITLES * 2 and page.asked == [1, 2]
     assert said_at("ERROR", caplog) == [("ERROR", f"Error on page {number}: ValueError: the checkpoint cannot be written") for number in (1, 2)]  # the line of the loop, as before
     nothing_is_kept(caplog)
+
+
+# --- The reading gets a loop, and is made once (the twin of T-441 in Viajeros) --------------------------------
+#
+# ``extract()`` wrapped the whole reading in a handler of ``RuntimeError``, for the thread where asyncio has no loop to give, and
+# answered with it any such error raised inside the reading, by the browser or by asyncio: a second run of the whole reading, with
+# the browser entered twice. The scraper of Gumroad lost that shape first (T-441); this one gets the same.
+
+
+def an_etl_over(monkeypatch, *pages: list[_Card]) -> tuple[viajeros.ViajerosPrivatasETL, _Browser]:
+    """The ETL over ``pages``, with the browser of this file installed and no checkpoint written: a test then calls ``extract()`` itself."""
+    browser = _Browser(_Page(dict(enumerate(pages, 1))))
+    monkeypatch.setattr(viajeros, "async_playwright", lambda: browser)
+    etl = viajeros.ViajerosPrivatasETL(max_pages=len(pages))
+    etl.base_url = "https://example.invalid/"  # a made-up address: no site is asked
+    etl.enable_checkpointing = False
+    return etl, browser
+
+
+def calling_from_inside_a_loop(etl: viajeros.ViajerosPrivatasETL) -> list[TravelDealRawData]:
+    """``extract()`` as a caller that has a loop of its own makes it: from a coroutine that a loop runs, through the helper (T-321)."""
+
+    async def calling() -> list[TravelDealRawData]:
+        return etl.extract()
+
+    return run_coroutine(calling())
+
+
+# The two threads ``extract()`` can be called from.
+CALLERS = [pytest.param(lambda etl: etl.extract(), id="from-a-thread-where-no-loop-runs"), pytest.param(calling_from_inside_a_loop, id="from-inside-a-running-loop")]
+
+# An error raised inside the reading, before its first navigation. ``RuntimeError`` is the class the old handler caught.
+RAISED_INSIDE_THE_READING = [pytest.param(RuntimeError("Event loop is closed"), id="a-RuntimeError"), pytest.param(ValueError("the answer holds no price"), id="another-error")]
+
+
+@pytest.mark.parametrize("call", CALLERS)
+def test_extract_reads_once_whatever_thread_asks_for_it(monkeypatch, call: Callable[[viajeros.ViajerosPrivatasETL], list[TravelDealRawData]]) -> None:
+    """A thread where no loop runs gets the reading on a loop of its own, and a thread where one runs gets it on another loop, in a thread of its own: the same deals come out, and the browser is entered once."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper, in a thread (T-321)
+    etl, browser = an_etl_over(monkeypatch, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS)
+
+    deals = call(etl)
+
+    assert [deal.title for deal in deals] == THE_TITLES * 2 and browser.readings == 1
+
+
+@pytest.mark.parametrize("call", CALLERS)
+@pytest.mark.parametrize("mistake", RAISED_INSIDE_THE_READING)
+def test_an_error_raised_inside_the_reading_comes_out_and_the_reading_is_not_made_again(monkeypatch, call: Callable[[viajeros.ViajerosPrivatasETL], list[TravelDealRawData]], mistake: Exception) -> None:
+    """The browser gives no context: the error is raised before any navigation, outside the handlers of the loop. ``extract()`` caught every ``RuntimeError`` there and answered it with a second run of the whole reading. The error comes out now, the same object, after one reading."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    etl, browser = an_etl_over(monkeypatch, A_PAGE_OF_CARDS)
+    monkeypatch.setattr(browser, "new_context", failing_with(mistake))
+
+    with pytest.raises(type(mistake)) as caught:
+        call(etl)
+
+    assert caught.value is mistake and browser.readings == 1
+    assert browser.page.asked == []  # no page is asked for: the reading died before its first navigation
