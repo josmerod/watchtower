@@ -21,6 +21,7 @@ import pytest
 from dash import Dash, html
 
 from src.repositories.repository_manager import create_courses_repository_manager
+from src.etl.goldigging import goldigging_coursera_courses as etl
 from src.web.dashboard import utils as dashboard_utils
 from src.web.dashboard.components import courses_tab
 
@@ -665,6 +666,18 @@ def test_coursera_names_the_catalog_first():
     """The order of the default list: the catalog, then the last pages as the fallback (T-393 reversed it)."""
     assert courses_tab.COURSERA_DATA_PATHS == [dashboard_utils.get_data_path(*COURSERA_CATALOG), dashboard_utils.get_data_path(*COURSERA_LAST_PAGES)]
     assert courses_tab.COURSERA_DATA_PATH == dashboard_utils.get_data_path(*COURSERA_CATALOG)
+
+
+def test_the_catalog_etl_says_which_file_the_tab_reads_first():
+    """T-445: the docstring of the ETL that writes the catalog told it the other way round (the tab preferred the last pages and fell back to the catalog)."""
+    catalog, last_pages = (f"data/{'/'.join(parts)}" for parts in (COURSERA_CATALOG, COURSERA_LAST_PAGES))
+    docstring = etl.__doc__
+    assert docstring is not None
+
+    assert etl.BASE_OUTPUT_DIR == f"data/{COURSERA_CATALOG[0]}"  # the ETL writes the catalog the tab reads first
+    assert catalog in docstring and last_pages in docstring  # both files are named
+    assert docstring.index(catalog) < docstring.index(last_pages)  # the catalog before the last pages
+    assert "prefers this ETL's catalog" in docstring and "only without it" in docstring
 
 
 def test_coursera_repository_reads_the_catalog_and_the_last_pages_only_without_it(monkeypatch, tmp_path):

@@ -1,8 +1,7 @@
 """Scrape Class Central's Coursera provider catalog into data/coursera/.
 
-Scrapes classcentral.com/provider/coursera (not coursera.org). The dashboard
-Learning tab prefers data/classcentral/coursera_courses.json and falls back to
-this ETL's output.
+Scrapes classcentral.com/provider/coursera (not coursera.org). The Learning tab of the dashboard prefers this ETL's catalog,
+data/coursera/coursera_courses.json, and reads data/classcentral/coursera_courses.json, the last pages goldigging_deeplearningai_courses.py writes, only without it.
 
 How many pages a run reads (T-378): 10 on every run, first run included. The orchestrator runs this file with no
 argument, ``--max-pages`` then defaults to 10, and each run merges what it read into the catalog and stamps it. The
