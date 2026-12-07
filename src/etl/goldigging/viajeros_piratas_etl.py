@@ -222,7 +222,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
 
                     if valid_elements:
                         deal_elements = valid_elements
-                        self.logger.info(f"Found {len(valid_elements)} elements with selector: {selector}")
+                        self.logger.debug(f"Found {len(valid_elements)} elements with selector: {selector}")
                         break
 
             if not deal_elements:
@@ -383,9 +383,11 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 page = await context.new_page()
                 page.set_default_timeout(self.page_timeout)
 
-                # Every page, from the first one, whatever a checkpoint of a run before says (see the constructor)
+                # Every page, from the first one, whatever a checkpoint of a run before says (see the constructor).
+                # What is said of each page goes out at DEBUG (T-477): ten pages made thirty lines at INFO in a run. What is said once
+                # a run stays at INFO, and so does the address of each page (T-446).
                 for page_num in range(1, self.max_pages + 1):
-                    self.logger.info(f"Scraping page {page_num}/{self.max_pages}")
+                    self.logger.debug(f"Scraping page {page_num}/{self.max_pages}")
 
                     url = self._build_url(page_num)
                     self.logger.info(f"Generated URL: {url}")
@@ -411,7 +413,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                             continue
 
                         all_deals.extend(page_deals)
-                        self.logger.info(f"Extracted {len(page_deals)} deals from page {page_num}")
+                        self.logger.debug(f"Extracted {len(page_deals)} deals from page {page_num}")
 
                         # Brief pause between pages
                         await page.wait_for_timeout(2000)
@@ -464,15 +466,13 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         transformed_deals = []
 
         for raw_deal in data:
-            try:
-                deal = self._parse_deal_data(raw_deal)
-                if deal:
-                    transformed_deals.append(deal)
-
-            except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:
-                # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
-                self.logger.error(f"Error transforming deal {raw_deal.deal_id}: {error_text(e)}")
-                continue
+            # A record the parser refuses comes back as ``None`` and is not loaded: the parser says it, once, in its own line. What
+            # comes out of the parser is not caught here (T-477): the parser catches the five classes its reading can raise, and an
+            # error of any other class fails the run (the fail-loudly rule of AGENTS.md). The handler that stood here caught those
+            # five classes first, so its line was never written.
+            deal = self._parse_deal_data(raw_deal)
+            if deal:
+                transformed_deals.append(deal)
 
         self.logger.info(f"Transformed {len(transformed_deals)} deals")
         return transformed_deals

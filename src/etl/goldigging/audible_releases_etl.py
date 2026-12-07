@@ -23,9 +23,6 @@ from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
 from src.utils.file_system import write_json_whole
-from src.utils.logging import get_logger
-
-logger = get_logger("src.etl.goldigging.audible_releases_etl")
 
 AUDIBLE_BASE = "https://www.audible.es"
 NEW_RELEASES_PATH = "/newreleases"

@@ -9,7 +9,9 @@ Version: 1.0.0
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from src.etl.base import BaseETL
@@ -23,6 +25,12 @@ from src.models.package_registry import (
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
+
+# The packages PyPI is asked for, by their names (T-469). Its JSON API answers one package by its name and has no search
+# without a key, and the keywords were asked for as if each were a package: seven answered, one with a homonym. These are
+# packages that exist and mean what the keywords look for in npm and in crates.io. Each answered 200 on 2026-12-07 (one
+# HEAD per name, 1.5 s apart). ``django``, ``flask``, ``tensorflow`` and ``requests`` are four of the keywords' own.
+PYPI_PACKAGES: tuple[str, ...] = ("django", "fastapi", "flask", "httpx", "pydantic", "requests", "rich", "tensorflow")
 
 
 class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
@@ -45,14 +53,16 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         registries: list[str] | None = None,
         keywords: list[str] | None = None,
         max_packages_per_registry: int = 100,
+        pypi_packages: list[str] | None = None,
         **kwargs,
     ):
         """Initialize Package Registry ETL.
 
         Args:
             registries: Registries to fetch (defaults to all)
-            keywords: Keywords to search for
+            keywords: Keywords to search for, in npm and in crates.io
             max_packages_per_registry: Max packages per registry
+            pypi_packages: The packages PyPI is asked for by name (``PYPI_PACKAGES`` by default; T-469)
             **kwargs: Additional BaseETL arguments
         """
         super().__init__(
@@ -77,6 +87,9 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         ]
 
         self.max_packages_per_registry = max_packages_per_registry
+
+        # PyPI is asked for packages by their names (T-469)
+        self.pypi_packages = pypi_packages or list(PYPI_PACKAGES)
 
         # Registry URLs
         self.registry_urls = {
@@ -177,11 +190,13 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         return list(packages.values())[: self.max_packages_per_registry]
 
     def _fetch_pypi(self) -> list[dict[str, Any]]:
-        """Fetch selected packages from PyPI's JSON API."""
+        """Fetch the packages of the list from PyPI's JSON API, one request each (T-469)."""
         packages = []
-        for name in self.keywords[: self.max_packages_per_registry]:
+        for name in self.pypi_packages[: self.max_packages_per_registry]:
             response = self.http_session.get(f"https://pypi.org/pypi/{name}/json", timeout=30)
             if response.status_code == 404:
+                # Said, where the old branch was silent: the run goes on with the other names.
+                self.logger.warning(f"PyPI has no package named {name}: it is left out of this run")
                 continue
             response.raise_for_status()
             data = response.json()
@@ -389,6 +404,10 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
     def load(self, data: list[PackageModel]) -> None:
         """Load packages to JSON storage.
 
+        The dated copy holds what this run read alone. The latest file holds that too, and then the rows of every registry that
+        gave no row in this run as the file held them (``_kept_rows``, T-469): a registry that failed took its rows out of the
+        file until a run read it again, and ``/api/v1/expanded``, which reads it, lost them.
+
         Args:
             data: List of PackageModel instances.
         """
@@ -402,9 +421,9 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         main_file = self.output_dir / f"packages_{timestamp}.json"
         write_json_whole(main_file, packages_data)
 
-        # Save latest file
+        # Save latest file: what this run read, and what the file had of the registries that gave no row (T-469)
         latest_file = self.output_dir / "packages_latest.json"
-        write_json_whole(latest_file, packages_data)
+        write_json_whole(latest_file, [*packages_data, *self._kept_rows(packages_data, latest_file)])
 
         # Save metrics
         metrics_file = self.output_dir / "packages_metrics.json"
@@ -414,10 +433,52 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         self.logger.info(f"Saved latest to {latest_file.name}")
         self.logger.info(f"Saved metrics to {metrics_file.name}")
 
+    def _kept_rows(self, packages_data: list[dict[str, Any]], latest_file: Path) -> list[dict[str, Any]]:
+        """The rows ``latest_file`` holds of every registry that gave no row in this run, as they are there (T-469).
+
+        A registry that failed, or that answered without a package, took its rows out of the latest file until a run read it again,
+        and the API lost them. Each row of the file whose registry is not among those of ``packages_data`` is kept as it is, so its
+        ``scraped_at`` stays the clock of the run that read it: that stamp is what tells a kept row from a read one, and the file
+        says nothing else. One warning per registry kept names it and says how many rows were kept: never an address.
+
+        A registry that gave rows has them replace its old ones whole, a package that its answer no longer lists included: the file
+        is the last answer of each registry, not the sum of every answer.
+
+        What was read alone decides whether a run fails: ``run()`` calls ``load()`` only with rows, so no kept row saves a run
+        that read nothing, and then the file stays as it was. A previous file that cannot be read gives nothing, and a warning
+        says so by the class of the error: a run that read the other registries does not fail for it.
+
+        Args:
+            packages_data: The rows of this run, as the files take them.
+            latest_file: The file of the previous run, which this run rewrites.
+
+        Returns:
+            The rows to keep, in the order of the file.
+        """
+        read = {row.get("registry") for row in packages_data}
+        try:
+            with open(latest_file, encoding="utf-8") as handle:
+                previous = json.load(handle)
+        except FileNotFoundError:
+            return []  # the first run: nothing to keep
+        except (OSError, ValueError) as e:
+            # The class of the error alone (T-410)
+            self.logger.warning(f"Could not read the previous {latest_file.name} to keep the rows of a registry that gave no row: {type(e).__name__}")
+            return []
+        if not isinstance(previous, list):
+            self.logger.warning(f"Could not read the previous {latest_file.name} to keep the rows of a registry that gave no row: it holds no list of rows")
+            return []
+        kept = [row for row in previous if isinstance(row, dict) and isinstance(row.get("registry"), str) and row["registry"] not in read]
+        for registry in dict.fromkeys(row["registry"] for row in kept):
+            count = sum(row["registry"] == registry for row in kept)
+            self.logger.warning(f"Kept {count} row{'' if count == 1 else 's'} of {registry} from the previous file: the registry gave no row in this run")
+        return kept
+
 
 def main():
     """Main entry point for Package Registry ETL."""
-    logger = get_logger("PackageRegistryETL")
+    # Named by its path: run by its own file, ``__name__`` is "__main__" (T-388, T-469).
+    logger = get_logger("src.etl.expanded.package_registry_etl")
     logger.info("Starting Package Registry ETL")
 
     try:

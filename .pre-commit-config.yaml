@@ -100,6 +100,7 @@ repos:
     # `tests/` in lower case). This one reads the tree: a module under
     # `Tests/` that holds tests under another name is never collected.
     # T-450: nor is one named like a test that lives outside `Tests/`.
+    # T-481: nor does a test run a coroutine with a plain `asyncio.run`.
     -   id: check-test-names
         name: test modules live under Tests/ and start with test_
         entry: uv run --no-project --offline python scripts/check_test_names.py
