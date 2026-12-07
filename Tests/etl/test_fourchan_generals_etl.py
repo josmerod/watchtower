@@ -190,7 +190,7 @@ def test_the_wrapper_of_the_script_says_what_error_text_says_and_raises_as_befor
 
     monkeypatch.setattr(BaseETL, "__init__", without_a_pause)
     _serve(monkeypatch, {_url(board): s.http_error(address.format(board=board), status=503) for board in fourchan_generals_etl.DEFAULT_BOARDS})
-    logger = "ETL.4chan_generals"
+    logger = fourchan_generals_etl.__name__  # the script names its logger with the path of its file: read off the module, never typed (T-472)
     caplog.set_level(logging.ERROR, logger=logger)
 
     with pytest.raises(ETLError, match=f"none of the {len(fourchan_generals_etl.DEFAULT_BOARDS)} catalogs asked could be read"):

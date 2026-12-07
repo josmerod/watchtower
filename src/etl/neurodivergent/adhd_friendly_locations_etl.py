@@ -31,7 +31,7 @@ class ADHDFriendlyLocationsETL(BaseETL):
             description="Neurodivergent-friendly location discovery and assessment",
             **kwargs,
         )
-        self.logger = get_logger("ETL.ADHDFriendlyLocations")
+        self.logger = get_logger("src.etl.neurodivergent.adhd_friendly_locations_etl")
 
         # Location data sources (mock endpoints for now)
         self.endpoints = {

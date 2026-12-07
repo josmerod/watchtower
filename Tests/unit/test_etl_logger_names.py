@@ -314,9 +314,6 @@ PENDING_NEWS: dict[str, str] = {
 
 PENDING_REST: dict[str, str] = {
     "src/etl/expanded/package_registry_etl.py": "PackageRegistryETL",
-    "src/etl/fourchan/fourchan_generals_etl.py": "ETL.4chan_generals",
-    "src/etl/intelligence/nvd_cve_etl.py": "ETL.NVD",
-    "src/etl/neurodivergent/adhd_friendly_locations_etl.py": "ETL.ADHDFriendlyLocations",
 }
 
 STAYS: dict[str, str] = {

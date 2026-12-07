@@ -55,8 +55,8 @@ class FourChanGeneralsETL(SimpleETL):
     def __init__(self, boards: list[str] | None = None, **kwargs: Any):
         self.boards = boards or list(DEFAULT_BOARDS.keys())
         super().__init__(name="4chan_generals", **kwargs)
-        # Replace logger name to something shorter / clearer
-        self.logger = get_logger("ETL.4chan_generals")
+        # The logger names the path of this module, not the instance (T-472)
+        self.logger = get_logger("src.etl.fourchan.fourchan_generals_etl")
 
     # ------------------------------------------------------------------
     # Extract
