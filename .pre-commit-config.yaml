@@ -36,8 +36,6 @@ repos:
     -   id: check-executables-have-shebangs
     -   id: check-shebang-scripts-are-executable
     -   id: debug-statements
-    -   id: name-tests-test
-        args: ['--pytest-test-first']
     -   id: requirements-txt-fixer
 
 -   repo: https://github.com/astral-sh/ruff-pre-commit
@@ -98,6 +96,15 @@ repos:
 
 -   repo: local
     hooks:
+    # T-442: `name-tests-test` never saw `Tests/` (its pattern looks for
+    # `tests/` in lower case). This one reads the tree: a module under
+    # `Tests/` that holds tests under another name is never collected.
+    -   id: check-test-names
+        name: test modules under Tests/ start with test_
+        entry: uv run --no-project --offline python scripts/check_test_names.py
+        language: system
+        pass_filenames: false
+        files: (^|/)Tests/.+\.py$|^scripts/check_test_names\.py$
     # Full test suite, only on push. Uses uv so the locked environment is used.
     # `files` makes it selective: skipped ("skipped due to files filter") when no
     # pushed file matches, so docs/board-only pushes are instant. always_run MUST

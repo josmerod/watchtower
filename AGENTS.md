@@ -249,9 +249,10 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
 
 ## Testing
 
-- Tests live in `Tests/` (`test_*.py` / `*_test.py`), grouped by area
-  (`unit/`, `etl/`, `api/`, `dashboard/`, `e2e/`, ...). `--strict-markers` is
-  on and only `e2e` and `slow` are registered.
+- Tests live in `Tests/`, named `test_*.py`, grouped by area (`unit/`, `etl/`,
+  `api/`, `dashboard/`, `e2e/`, ...). `--strict-markers` is on and only `e2e`
+  and `slow` are registered. The hook `check-test-names` fails a module under
+  `Tests/` that holds tests under another name: pytest never collects it.
 - Unit tests never hit real external services: fixtures and stubs only.
 - A test that runs a coroutine calls `run_coroutine()` from `Tests/conftest`,
   never `asyncio.run()`: the browser specs keep Playwright's sync client alive
