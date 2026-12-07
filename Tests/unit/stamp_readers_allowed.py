@@ -270,8 +270,16 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "fromisoformat",
         "return _utc(datetime.fromisoformat(str(stamp)))",
     ): "OURS: when a platform of a product was last read, which is_due() reads from the state file; _utc() gives a stamp without its zone the zone of UTC and turns one with an offset into UTC, so the day of a reading is the same with Z, with an offset and without a zone.",
-    ("etl/security/security_feeds_etl.py", "strptime", "return datetime.strptime(published_raw, fmt).isoformat()"): UNREAD_WHY,
-    ("etl/security/security_feeds_etl.py", "fromisoformat", 'return datetime.fromisoformat(published_raw.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
+    (
+        "etl/security/security_feeds_etl.py",
+        "strptime",
+        "return datetime.strptime(published_raw, fmt).isoformat()",
+    ): "SOURCE: the publication date of an entry of a security feed, which an RSS feed writes as RFC 2822, with its zone as an offset or as a name; _parse_date() is called on the date of the feed alone, and no stamp of ours reaches the line.",
+    (
+        "etl/security/security_feeds_etl.py",
+        "fromisoformat",
+        'return datetime.fromisoformat(published_raw.replace("Z", "+00:00")).isoformat()',
+    ): "SOURCE: the publication date of an entry of a security feed in ISO 8601, tried after the two formats of RFC 2822 refused it; the line reads the date of the feed alone, and no stamp of ours reaches it.",
     (
         "etl/skills_mcp/common.py",
         "fromisoformat",
