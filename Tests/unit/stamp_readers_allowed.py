@@ -75,11 +75,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ): "SOURCE: the name of a backup without its fraction of a second, read like the line above; the name of a file is no stamp of ours.",
     # --- watchers ----------------------------------------------------------------------------------------------------------
     (
-        "watchers/base_watcher.py",
-        "timestamp",
-        'self.event_id = event_id or f"{self.timestamp.timestamp()}_{event_type}"',
-    ): "OURS: an identifier built from the epoch of a moment the line above took from the clock of UTC, aware; no date is read by hand, and that epoch is the same under every clock of the machine.",
-    (
         "watchers/data_freshness_watcher.py",
         "timestamp",
         "return datetime(int(text[:4]), int(month.group(1)), 1, tzinfo=UTC).timestamp()",

@@ -114,24 +114,17 @@ class TestBaseWatcher(unittest.TestCase):
             self.assertEqual(parsed.utcoffset(), timedelta(0))
             self.assertTrue(before <= parsed)
 
-    def test_the_id_of_an_event_is_taken_from_a_clock_that_names_its_zone(self):
-        """T-428: ``WatcherEvent`` builds the id of an event from the epoch of its moment.
+    def test_the_package_exports_the_base_watcher_and_holds_no_event_class(self):
+        """T-459: ``WatcherEvent`` was built by nothing and is gone; ``check()`` writes the events of a watcher as JSON.
 
-        The moment is ``datetime.now(UTC)``, aware: its epoch is the same whatever the zone of the machine, and the line
-        reads no date. Nothing builds a ``WatcherEvent`` today (``check()`` names its events by their wall clock in
-        UTC); the class stays, and so does the line.
+        The package exports ``BaseWatcher`` alone. The block of ``__init__`` that imported from ``enhanced_watcher``, a module
+        that was never in the tree, went with the class.
         """
-        from datetime import UTC, datetime
+        from src import watchers
 
-        from Tests.etl.clocks import madrid_clock, utc_clock
-
-        evening = datetime(2026, 12, 2, 23, 30, tzinfo=UTC)
-        ids = []
-        for clock in (madrid_clock, utc_clock):
-            with patch.object(base_watcher, "datetime", clock(evening)):
-                ids.append(base_watcher.WatcherEvent("change_detected", {}).event_id)
-
-        self.assertEqual(ids, [f"{evening.timestamp()}_change_detected"] * 2)
+        self.assertEqual(watchers.__all__, ["BaseWatcher"])
+        self.assertIs(watchers.BaseWatcher, base_watcher.BaseWatcher)
+        self.assertFalse(hasattr(base_watcher, "WatcherEvent"))
 
 
 if __name__ == "__main__":
