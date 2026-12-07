@@ -22,7 +22,7 @@ from src.exceptions.base import error_text
 from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.table import TABLE_SCROLL_STYLE, paginate, pagination_controls, render_items_table
-from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
+from src.web.dashboard.utils import DROPDOWN_LABELS, cell, file_exists, filled, get_data_path, parse_date_universal
 
 logger = get_logger(__name__)
 
@@ -496,24 +496,6 @@ def ensure_courses_data(force_refresh: bool = False):
 
 # --- Layout Rendering Functions ---
 _MADRID = ZoneInfo("Europe/Madrid")
-# The words that stand for nothing in a cell: the filler of the loaders of the cloud catalogs, and what a missing value reads like.
-_NOTHING = frozenset({"n/a", "nan", "null", "none", "undefined"})
-
-
-def _filled(value):
-    """The value when it says something: not missing, not blank, not an empty list and not a word that stands for nothing; else ``None``."""
-    if isinstance(value, (list, tuple, dict)):
-        return value if value else None
-    if value is None or pd.isna(value):
-        return None
-    text = str(value).strip()
-    return value if text and text.lower() not in _NOTHING else None
-
-
-def _cell(row: dict, key: str):
-    """What a Coursera cell shows: the value when it says something, "N/A" when the key is missing or its value is empty (T-444)."""
-    value = _filled(row.get(key))
-    return value if value is not None else "N/A"
 
 
 def _day_in_madrid(stamp, where: str) -> str:
@@ -531,7 +513,7 @@ def _day_in_madrid(stamp, where: str) -> str:
     Returns:
         The day as ``YYYY-MM-DD``, or "N/A".
     """
-    value = _filled(stamp)
+    value = filled(stamp)
     if value is None:
         return "N/A"
     try:
@@ -567,15 +549,15 @@ def create_coursera_table(df_subset):
                 [
                     html.Td(
                         html.A(
-                            row.get("title", "N/A"),
+                            cell(row, "title"),
                             href=row.get("url"),
                             target="_blank",
                         )
                     ),
-                    html.Td(_cell(row, "institution")),
-                    html.Td(_cell(row, "subject")),
-                    html.Td(_cell(row, "language")),
-                    html.Td(_cell(row, "duration")),
+                    html.Td(cell(row, "institution")),
+                    html.Td(cell(row, "subject")),
+                    html.Td(cell(row, "language")),
+                    html.Td(cell(row, "duration")),
                     html.Td(_day_in_madrid(row.get("scraped_at"), "the Coursera table")),
                 ]
             )
@@ -604,10 +586,10 @@ def create_udemy_table(df_subset):
         table_body_rows.append(
             html.Tr(
                 [
-                    html.Td(html.A(row.get("title", "N/A"), href=row.get("url") or "#", target="_blank")),
-                    html.Td(row.get("language", "N/A")),
-                    html.Td(row.get("category", "N/A")),
-                    html.Td(row.get("subcategory", "N/A")),
+                    html.Td(html.A(cell(row, "title"), href=row.get("url") or "#", target="_blank")),
+                    html.Td(cell(row, "language")),
+                    html.Td(cell(row, "category")),
+                    html.Td(cell(row, "subcategory")),
                     html.Td(_day_in_madrid(row.get("scraped_at"), "the Udemy table")),
                 ]
             )
@@ -862,14 +844,14 @@ def _ms_credentials_table(df: pd.DataFrame, kind: str, with_retired: bool = Fals
     rows = []
     for row, retired in zip(df.to_dict("records"), retired_rows, strict=True):
         roles = row.get("roles")
-        title = _MS_TITLE_PREFIX.sub("", str(row.get("title", "N/A")), count=1)
+        title = _MS_TITLE_PREFIX.sub("", str(cell(row, "title")), count=1)
         cells = [
             html.Td(html.A(title, href=row.get("url") or "#", target="_blank")),
-            *([html.Td(row.get("subject", "N/A"))] if kind == "applied" else []),
-            html.Td(row.get("level", "N/A")),
+            *([html.Td(cell(row, "subject"))] if kind == "applied" else []),
+            html.Td(cell(row, "level")),
             # A row without roles holds "N/A" after fillna().
             html.Td(", ".join(_ms_role_label(role) for role in roles) if isinstance(roles, list) else "N/A"),
-            html.Td(row.get("detected_str", "N/A")),
+            html.Td(cell(row, "detected_str")),
         ]
         if with_retired:
             cells.append(html.Td(_retirement_cell(row, retired)))
@@ -961,10 +943,7 @@ def _language_dropdown(dropdown_id, df):
 def _aws_skills_table(df):
     """The AWS Skill Builder table for the rows left in `df`."""
     header = [html.Thead(html.Tr([html.Th("Título"), html.Th("Información"), html.Th("Primera detección")]))]
-    rows = [
-        html.Tr([html.Td(html.A(row.get("title", "N/A"), href=row.get("url"), target="_blank")), html.Td(row.get("description", "N/A")), html.Td(row.get("detected_str", "N/A"))])
-        for row in df.to_dict("records")
-    ]
+    rows = [html.Tr([html.Td(html.A(cell(row, "title"), href=row.get("url"), target="_blank")), html.Td(cell(row, "description")), html.Td(cell(row, "detected_str"))]) for row in df.to_dict("records")]
     return dbc.Table(header + [html.Tbody(rows)], bordered=True, hover=True, responsive=True, striped=True, size="sm", color="dark", className="table-responsive")
 
 
@@ -974,12 +953,12 @@ def _gcp_skills_table(df):
     rows = [
         html.Tr(
             [
-                html.Td(html.A(row.get("title", "N/A"), href=row.get("url", "#"), target="_blank")),
-                html.Td(row.get("course_type", "N/A")),
-                html.Td(row.get("description", "N/A")),
-                html.Td(row.get("duration", "N/A")),
-                html.Td(row.get("level", "N/A")),
-                html.Td(row.get("detected_str", "N/A")),
+                html.Td(html.A(cell(row, "title"), href=row.get("url", "#"), target="_blank")),
+                html.Td(cell(row, "course_type")),
+                html.Td(cell(row, "description")),
+                html.Td(cell(row, "duration")),
+                html.Td(cell(row, "level")),
+                html.Td(cell(row, "detected_str")),
             ]
         )
         for row in df.to_dict("records")
@@ -1029,10 +1008,10 @@ def _linkedin_table(df: pd.DataFrame) -> dbc.Table:
     rows = [
         html.Tr(
             [
-                html.Td(html.A(row.get("title", "N/A"), href=row.get("url") or "#", target="_blank")),
-                html.Td(row.get("subject", "N/A")),
-                html.Td(row.get("duration_es", "N/A")),
-                html.Td(row.get("rating_stars", "N/A")),
+                html.Td(html.A(cell(row, "title"), href=row.get("url") or "#", target="_blank")),
+                html.Td(cell(row, "subject")),
+                html.Td(cell(row, "duration_es")),
+                html.Td(cell(row, "rating_stars")),
                 html.Td("✅" if row.get("is_free") is True else "—"),
             ]
         )
@@ -1138,7 +1117,7 @@ def _catalog_date(record: dict) -> str:
     stated = record.get("published") or record.get("date") or record.get("last_updated")
     if stated:
         return str(stated)
-    detected = _filled(record.get("detected_str"))
+    detected = filled(record.get("detected_str"))
     if detected is not None:
         return str(detected)[:10]
     return _day_in_madrid(record.get("scraped_at"), "the unified catalog")

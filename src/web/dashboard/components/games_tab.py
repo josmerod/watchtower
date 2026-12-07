@@ -20,7 +20,7 @@ from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text  # the text of a data file, through the cache of the process (T-180)
 
 # Import shared utilities
-from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
+from src.web.dashboard.utils import DROPDOWN_LABELS, cell, file_exists, get_data_path, parse_date_universal
 
 logger = get_logger(__name__)
 
@@ -715,14 +715,14 @@ def render_bundles_sub_tab(df, now=None):
                 [
                     html.Td(
                         html.A(
-                            row.get("title", "N/A"),
+                            cell(row, "title"),
                             href=row.get("link"),
                             target="_blank",
                         )
                     ),
-                    html.Td(row.get("store", "N/A")),
+                    html.Td(cell(row, "store")),
                     html.Td(_bundle_price(row)),
-                    html.Td(row.get("game_count_numeric", "N/A")),
+                    html.Td(cell(row, "game_count_numeric")),
                     html.Td(format_display_date(row.get("expiry_date"))),
                 ]
             )
@@ -780,12 +780,12 @@ def render_deals_sub_tab(df, now=None):
                 [
                     html.Td(
                         html.A(
-                            row.get("title", "N/A"),
+                            cell(row, "title"),
                             href=row.get("link"),
                             target="_blank",
                         )
                     ),
-                    html.Td(row.get("store", "N/A")),
+                    html.Td(cell(row, "store")),
                     html.Td(_money(row.get("price_new_numeric"), row.get("currency"))),
                     html.Td(_money(row.get("price_old_numeric"), row.get("currency"))),
                     html.Td(discount_display),
@@ -817,7 +817,7 @@ def render_giveaways_sub_tab(df):
     rows = [
         html.Tr(
             [
-                html.Td(html.A(row.get("title", "N/A"), href=row.get("link"), target="_blank")),
+                html.Td(html.A(cell(row, "title"), href=row.get("link"), target="_blank")),
                 html.Td(format_display_date(row.get("expiry_date"))),
             ]
         )
@@ -868,12 +868,12 @@ def render_trending_sub_tab(df):
                 [
                     html.Td(
                         html.A(
-                            row.get("title", "N/A"),
+                            cell(row, "title"),
                             href=row.get("link"),
                             target="_blank",
                         )
                     ),
-                    html.Td(row.get("author", "N/A")),
+                    html.Td(cell(row, "author")),
                     html.Td(price_display),
                 ]
             )

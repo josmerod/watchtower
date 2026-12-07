@@ -2,6 +2,7 @@
 
 import os
 from datetime import UTC, datetime
+from typing import Any
 
 import dash
 import pandas as pd
@@ -169,6 +170,31 @@ def parse_date_universal(date_str, component_name="Unknown"):
     if len(date_str) > 3 and date_str not in ("N/A", "null", "None", "undefined"):
         logger.debug(f"Debug ({component_name}): Could not parse date: '{date_str[:50]}{'...' if len(date_str) > 50 else ''}'")
     return None
+
+
+# The words that stand for nothing in a cell: the filler of the loaders of the cloud catalogs, and what a missing value reads like.
+_NOTHING = frozenset({"n/a", "nan", "null", "none", "undefined"})
+
+
+def filled(value: Any) -> Any:
+    """The value when it says something: not missing, not blank, not an empty list and not a word that stands for nothing; else ``None``."""
+    if isinstance(value, (list, tuple, dict)):
+        return value if value else None
+    if value is None or pd.isna(value):
+        return None
+    text = str(value).strip()
+    return value if text and text.lower() not in _NOTHING else None
+
+
+def cell(row: dict, key: str) -> Any:
+    """What a cell of a table shows: the value when it says something, "N/A" when the key is missing or its value is empty (T-444, T-473).
+
+    ``row.get(key, "N/A")`` fills a missing key alone: a value the catalog left empty went to the cell as it came, and the
+    cell stayed empty. Born in the Learning tab for its Coursera cells (T-444); every table of Learning reads it since
+    T-473, and the four of Games (bundles, deals, giveaways and trending). Each table reads the link of a title apart.
+    """
+    value = filled(row.get(key))
+    return value if value is not None else "N/A"
 
 
 def _is_click(entry: dict) -> bool:
