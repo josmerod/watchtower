@@ -23,6 +23,7 @@ import tenacity
 
 from src.alerts import rules_store
 from src.etl.security import osv_stack_advisories_etl as etl
+from src.utils import retry
 from src.web.dashboard.components import security_tab
 from Tests.etl import etl_log_types_support as s
 
@@ -413,7 +414,7 @@ class TestRunFailsWhenNothingIsRead:
 # error keeps its class and its message. The address here is made up (https://example.invalid/...) and so is its key.
 KEYED_OSV = "https://example.invalid/v1/query?key=NOT-A-REAL-KEY"
 RUN_LOGGER = "OsvStackAdvisoriesETL"  # the name the module gives its logger
-RETRY_LOGGER = "watchtower.retry"  # the shared retry policy has its own lines: they are read too
+RETRY_LOGGER = retry.logger.name  # the shared retry policy has its own lines: they are read too
 
 
 class _PageThatCannotBeRead(_FakeResponse):

@@ -13,7 +13,7 @@ from src.utils.datetime_utils import read_stamp
 from src.utils.logging import get_logger
 
 # Set up logging
-logger = get_logger("course_deduplication")
+logger = get_logger(__name__)
 
 
 def _when_scraped(course: dict[str, Any]) -> datetime:

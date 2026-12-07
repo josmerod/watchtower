@@ -958,7 +958,7 @@ def test_an_alert_store_that_cannot_be_read_fails_the_run(root: Path, rules: Pat
     with caplog.at_level(logging.ERROR):
         assert etl.main() == 1
 
-    assert [r.getMessage() for r in caplog.records if r.name == "PriceWatch_ETL" and r.levelno == logging.ERROR] == [
+    assert [r.getMessage() for r in caplog.records if r.name == common.logger.name and r.levelno == logging.ERROR] == [
         "Price watch ETL: the alerts were not synced (RulesStoreUnreadable)",
         "Price watch ETL: the alerts were not synced; they are tried again on the next run; the prices were read and written",
     ]
@@ -1113,4 +1113,4 @@ def test_a_reading_that_was_not_made_is_logged_by_what_happened_never_by_the_add
 
     assert asked == [f"https://example.invalid/product/B0INVENT01?key={KEY}"]
     assert (result.asked, result.answered, result.refused, result.written, result.failed) == (1, 0, ["invent-01/keyed"], False, True)
-    assert s.loud(caplog, "PriceWatch_ETL") == [s.Said("WARNING", f"Invented 01 on Keyed (invent-01/keyed) was not read: {said}; the previous data stays", False)]
+    assert s.loud(caplog, common.logger.name) == [s.Said("WARNING", f"Invented 01 on Keyed (invent-01/keyed) was not read: {said}; the previous data stays", False)]

@@ -10,6 +10,7 @@ import tenacity
 
 from src.alerts import rules_store
 from src.etl.security import security_feeds_etl as etl
+from src.utils import retry
 from src.web.dashboard.components import security_tab
 from Tests.etl import etl_log_types_support as s
 
@@ -325,7 +326,7 @@ def test_the_lines_of_a_failed_listing_name_the_class_of_the_error_and_its_statu
     monkeypatch.setattr(etl.fetch_kev.retry, "wait", tenacity.wait_none())
     monkeypatch.setattr(etl, "CISA_KEV_URL", KEYED)
     caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
-    caplog.set_level(logging.WARNING, logger="watchtower.retry")
+    caplog.set_level(logging.WARNING, logger=retry.logger.name)
 
     def get(url, **kwargs):
         raise make_error()
