@@ -21,7 +21,7 @@ from src.exceptions.base import error_text
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("HumbleBooksETL")
+logger = get_logger("src.etl.goldigging.humble_books_etl")
 
 INDEX_URL = "https://humble.dadand.dev/"
 BASE_URL = "https://humble.dadand.dev"

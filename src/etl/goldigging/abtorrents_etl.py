@@ -47,7 +47,7 @@ from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
-logger = get_logger("ABTorrentsETL")
+logger = get_logger("src.etl.goldigging.abtorrents_etl")
 
 ENV_KEY = "ABTORRENTS_RSS_URL"
 CATEGORY = "abtorrents"

@@ -355,7 +355,7 @@ def test_each_course_scraper_logs_under_its_own_name() -> None:
     course catalog it was about. Each has its own now. It is a name written out, not ``__name__``: the orchestrator runs the scripts by
     path, where ``__name__`` is ``__main__`` for both."""
     assert etl.logger.name == "CourseraCoursesETL"
-    assert deeplearningai.logger.name == "DeepLearningAICoursesETL"
+    assert deeplearningai.logger.name == "src.etl.goldigging.goldigging_deeplearningai_courses"
 
 
 # --- A failed run is logged once ---

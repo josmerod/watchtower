@@ -26,7 +26,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 
 # The logger's name is written out: the orchestrator runs this file by path, where ``__name__`` is ``__main__`` (T-378).
-logger = get_logger("DeepLearningAICoursesETL")
+logger = get_logger("src.etl.goldigging.goldigging_deeplearningai_courses")
 
 # Constants
 BASE_OUTPUT_DIR = "data/classcentral"

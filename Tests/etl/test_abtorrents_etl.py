@@ -83,7 +83,7 @@ def _records(root: Path) -> list[dict]:
 
 
 def _lines(caplog, at_least=logging.INFO) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.name.startswith("ABTorrentsETL") and record.levelno >= at_least]
+    return [record.getMessage() for record in caplog.records if record.name.startswith("src.etl.goldigging.abtorrents_etl") and record.levelno >= at_least]
 
 
 def _feed_of(body: str) -> _Response:

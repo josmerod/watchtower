@@ -12,9 +12,6 @@ from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.ecommerce import LifetimeDeal
 from src.utils.file_system import ensure_directories, write_json_whole
-from src.utils.logging import get_logger
-
-logger = get_logger("LifetimoETL")
 
 
 class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):

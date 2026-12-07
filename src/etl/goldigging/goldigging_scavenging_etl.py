@@ -16,7 +16,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 # Local utilities
 from src.utils.logging import get_logger
 
-logger = get_logger("ScavengingETL")
+logger = get_logger("src.etl.goldigging.goldigging_scavenging_etl")
 
 # Constants
 CONFIG_FILE = Path(__file__).parent / "scavenging.json"
