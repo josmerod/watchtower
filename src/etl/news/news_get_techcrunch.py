@@ -21,6 +21,7 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import published_date
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -64,7 +65,8 @@ def fetch_techcrunch_feed(source: str, url: str) -> feedparser.FeedParserDict:
     feed = feedparser.parse(response.content)
 
     if feed.bozo:
-        logger.warning(f"Error parsing feed from {source}: {feed.bozo_exception}")
+        # The class of the error, and its message when it quotes no address (T-410)
+        logger.warning(f"Error parsing feed from {source}: {error_text(feed.bozo_exception)}")
         # Continue anyway as bozo often triggers on minor encoding issues but data is usable
     return feed
 
