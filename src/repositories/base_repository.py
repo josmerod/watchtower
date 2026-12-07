@@ -12,6 +12,7 @@ from typing import Any, Generic, TypeVar
 
 import pandas as pd
 
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
@@ -141,7 +142,8 @@ class BaseRepository(ABC, Generic[T]):
             Data instance
 
         Raises:
-            RepositoryError: If data loading fails
+            RepositoryError: If data loading fails. Its message says the path and what ``error_text`` keeps of the error (T-410);
+                the line of this class is at DEBUG, so that the tab that catches it writes the one line (T-454)
         """
         # Check cache
         if not force_refresh and self._is_cached():
@@ -169,9 +171,11 @@ class BaseRepository(ABC, Generic[T]):
             return transformed_data
 
         except Exception as e:
-            error_msg = f"Failed to load data from {self.data_path}: {e}"
-            self._logger.error(error_msg)
-            raise RepositoryError(error_msg) from e
+            said = error_text(e)  # the class of the error, and its message when it names no address (T-410)
+            # The line is at DEBUG (T-454): a file that cannot be read is said once at WARNING or above, by the tab that catches the error.
+            # Until T-454 this was an ERROR line with the exception as it was, and the log held the failure twice.
+            self._logger.debug(f"Failed to load data from {self.data_path}: {said}")
+            raise RepositoryError(f"Failed to load data from {self.data_path}: {said}") from e
 
     def _load_from_file(self) -> Any:
         """Load raw data from file.
@@ -197,7 +201,7 @@ class BaseRepository(ABC, Generic[T]):
         except Exception as e:
             if isinstance(e, RepositoryError):
                 raise
-            raise RepositoryError(f"Failed to read file {self.data_path}: {e}") from e
+            raise RepositoryError(f"Failed to read file {self.data_path}: {error_text(e)}") from e
 
     def _load_json(self) -> Any:
         """Load JSON file."""

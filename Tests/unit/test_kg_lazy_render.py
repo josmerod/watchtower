@@ -632,28 +632,31 @@ def test_an_optional_source_with_no_file_yet_is_empty_and_logs_one_info_line_per
 
 
 def test_an_optional_source_whose_file_cannot_be_read_stays_an_error(tmp_path, caplog):
+    """The repository raises, as before. Since T-454 its line is at DEBUG and says what ``error_text`` keeps of the error (T-410): the
+    line that stays at WARNING or above is the tab's."""
     path = tmp_path / "broken.json"
     path.write_text("{not json", encoding="utf-8")
     repo = _optional_repository(path)
 
-    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
+    with caplog.at_level(logging.DEBUG, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
         repo.get()
 
-    assert [record.levelname for record in caplog.records] == ["INFO", "ERROR"]  # "Loading data from", then the failure
-    assert caplog.records[-1].getMessage().startswith(f"Failed to load data from {path}: ")
+    assert [record.levelname for record in caplog.records] == ["INFO", "DEBUG"]  # "Loading data from", then the failure said at DEBUG
+    assert caplog.records[-1].getMessage().startswith(f"Failed to load data from {path}: RepositoryError: Failed to read file {path}: JSONDecodeError: ")
     assert NO_FILE_YET not in caplog.text
 
 
-def test_a_source_that_is_not_optional_keeps_logging_an_absent_file_as_an_error(tmp_path, caplog):
+def test_a_source_that_is_not_optional_still_fails_on_an_absent_file(tmp_path, caplog):
+    """It raises, as before; since T-454 the line of the repository is at DEBUG and names the class of the error."""
     path = tmp_path / "missing.json"
     repo = _repository(path)
 
-    with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
+    with caplog.at_level(logging.DEBUG, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
         repo.get()
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
         ("INFO", f"Loading data from {path}"),
-        ("ERROR", f"Failed to load data from {path}: Data file not found: {path}"),
+        ("DEBUG", f"Failed to load data from {path}: FileNotFoundError: Data file not found: {path}"),
     ]
 
 
