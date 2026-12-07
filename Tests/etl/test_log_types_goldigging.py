@@ -1331,7 +1331,7 @@ def a_lost_offset(dead: Dead) -> LostPage:
 LOST_PAGES = [
     *[pytest.param(a_lost_offset(case.values[0]), id=case.id) for case in DEAD_OFFSETS],  # an offset that gives nothing is a page that could not be read
     pytest.param(LostPage(pages=lambda: {0: THE_FIRST_PAGE, 2: a_navigation_that_times_out()}, offset=2, held=THE_FIRST_PAGE, read=["0-1", "0-2"], ends=None, said=[("ERROR", "Timeout at offset 2")]), id="a-navigation-that-runs-out-of-time"),
-    pytest.param(LostPage(pages=lambda: {0: THE_FIRST_PAGE, 2: NOT_THE_SEARCH}, offset=2, held=NOT_THE_SEARCH, read=["0-1", "0-2"], ends=None, said=[("ERROR", f"Failed to parse JSON response at offset 2: {what_the_decoder_says(NOT_THE_SEARCH)}"), ("WARNING", "No products found at offset 2")]), id="a-page-that-is-not-the-search"),
+    pytest.param(LostPage(pages=lambda: {0: THE_FIRST_PAGE, 2: NOT_THE_SEARCH}, offset=2, held=NOT_THE_SEARCH, read=["0-1", "0-2"], ends=None, said=[("ERROR", f"Failed to parse JSON response at offset 2: JSONDecodeError: {what_the_decoder_says(NOT_THE_SEARCH)}"), ("WARNING", "No products found at offset 2")]), id="a-page-that-is-not-the-search"),
 ]
 
 
@@ -1618,3 +1618,236 @@ def test_the_logger_of_the_module_is_named_with_the_path_of_its_module(monkeypat
         listing.module.main()
 
     assert [(record.name, record.getMessage()) for record in caplog.records if record.getMessage().startswith(SCRAPER_FAILED)] == [(listing.module.__name__, f"{SCRAPER_FAILED}: ValueError: the answer holds no price")]
+
+
+# --- The lines that quoted the error as it was: what each says now (the class of T-447) ----------------------------#
+#
+# Handlers of the package printed the exception as it was, ``{e}``. None of them stands around a request alone, so the guard of T-410
+# left each alone and no table held them; but a handler that catches everything catches the browser too, whose error carries the call
+# log with the address that was asked for, the key included, and a local error raised over a request error, or built with an address,
+# carries it as well. Each line says now what ``error_text`` keeps of the error (T-410): the class, and the message of a local error
+# alone. The level, the logger and the rest of the wording stay, and each handler still catches what it caught.
+#
+# A row is one line: what makes its stage raise and runs it, the level of the line, and what the line says before the error. The stage
+# is given an error of a class its handler catches, in the three ways of ``THREE_WAYS``. A handler that catches the error of the
+# decoder alone never sees an address (the decoder writes its message itself), and its line had no class: it read like a sentence of
+# the site. A row of the decoder is given a document the real decoder refuses, and says the class, then the message.
+#
+# The log is read at DEBUG for every row, the two lines of Pluralsight that are at DEBUG among them. The addresses are looked for at
+# WARNING and above, as everywhere in this file: a line at INFO may name one (T-446), and so may one at DEBUG.
+
+
+class _Json:
+    """The ``json`` of a module with one of its names doubled: every other name is the library's."""
+
+    def __init__(self, **doubled: Any) -> None:
+        self.__dict__["_doubled"] = doubled
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self._doubled[name]
+        except KeyError:
+            return getattr(json, name)
+
+
+class Quoted(NamedTuple):
+    """One line that quoted the error.
+
+    ``stage`` makes its stage raise ``mistake`` and runs it; a row of the decoder is given ``None`` there, its stage handing a document
+    to the real decoder. ``kind`` is the class of the error the stage is given: one its handler catches. ``said`` gives what the lines
+    say, given what ``error_text`` keeps of the error and the root of the project, for a row whose lines are not one line that says
+    ``<line>: <what error_text keeps>``.
+    """
+
+    id: str
+    stage: Callable[[pytest.MonkeyPatch, Path, BaseException | None], object]
+    level: str
+    line: str
+    kind: type[Exception] = ValueError
+    said: Callable[[str, Path], list[str]] | None = None
+
+    def lines(self, text: str, where: Path) -> list[str]:
+        """What the lines of the row say once ``error_text`` has spoken."""
+        return [f"{self.line}: {text}"] if self.said is None else self.said(text, where)
+
+
+def over_a_request_error_of(kind: type[Exception]) -> BaseException:
+    """An error of ``kind`` raised while the error of a request was being handled: the chain holds the two."""
+    try:
+        raise no_answer()
+    except requests.exceptions.ConnectionError as request_error:
+        with pytest.raises(kind) as caught:
+            raise kind("the answer holds no price") from request_error
+        return caught.value
+
+
+def ways_of(kind: type[Exception]) -> list[tuple[Callable[[], BaseException], str, str]]:
+    """The three ways of ``THREE_WAYS`` for an error of ``kind``: what makes it, what ``error_text`` keeps of it, and the name of the way."""
+    return [
+        (lambda: raised(kind("the answer holds no price")), f"{kind.__name__}: {kind('the answer holds no price')}", "local-error"),
+        (lambda: raised(kind(f"the answer of {ADDRESS} is not a list")), kind.__name__, "naming-the-address"),
+        (lambda: over_a_request_error_of(kind), kind.__name__, "over-a-request-error"),
+    ]
+
+
+def the_cases(rows: list[Quoted]) -> list[Any]:
+    """Each row of ``rows`` with each of the three ways of its kind of error."""
+    return [pytest.param(row, failing, text, id=f"{row.id}-{way}") for row in rows for failing, text, way in ways_of(row.kind)]
+
+
+def what_loud_lines_say(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Every line at WARNING or above, twice: its message, and as the rotating file of the project writes it."""
+    loud = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    return [*[record.getMessage() for record in loud], *[StructuredFormatter().format(record) for record in loud]]
+
+
+# Gumroad: eleven lines. Nine are reached by a stage that is made to raise; two catch the error of the decoder alone.
+
+
+def a_scraper_under(monkeypatch: pytest.MonkeyPatch, where: Path) -> gumroad.GumroadScraperETL:
+    """The scraper of Gumroad with its folders under ``where``, asking a made-up address, and its loop through the helper of the suite (T-321)."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    etl = gumroad.GumroadScraperETL(max_items=48)
+    etl.base_url = "https://example.invalid/products/search"
+    return etl
+
+
+def a_raw_product(raw_content: str = '{"name": "A toy made for this file", "url": "https://example.invalid/l/a-toy"}') -> gumroad.GumroadRawData:
+    """One product as the reading of an offset hands it to the transform."""
+    return gumroad.GumroadRawData(product_id="0-1", raw_content=raw_content, fetched_at=gumroad.utc_now(), page_number=1, position=1)
+
+
+def a_product(etl: gumroad.GumroadScraperETL) -> gumroad.GumroadProduct:
+    """One product as the transform hands it to the load."""
+    return etl._parse_product_html(a_raw_product())
+
+
+def a_page_of_one_product() -> ListingBrowser:
+    """The page of offset 0 as its extractor reads it after the navigation: one product, in a search that holds no more."""
+    return ListingBrowser(None, a_page_of(0, 1, total=1))
+
+
+def a_scraper_after_a_run(monkeypatch: pytest.MonkeyPatch, where: Path) -> gumroad.GumroadScraperETL:
+    """The scraper with the file of the run before in place, holding one product."""
+    etl = a_scraper_under(monkeypatch, where)
+    (etl.output_dir / "gumroad_free_products.json").write_bytes(PREVIOUS_FILE)
+    return etl
+
+
+def _gumroad_a_product_that_cannot_be_recorded(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """Offset 0 is read, and the record of its one product cannot be built: the product is lost, and the offset gives the others."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "GumroadRawData", fails_with(mistake))
+    return run_coroutine(etl._extract_product_data(a_page_of_one_product(), 0))
+
+
+def _gumroad_a_page_whose_content_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """Offset 0 loaded, and its content cannot be read: the offset gives no product."""
+    etl = a_scraper_under(monkeypatch, where)
+    page = a_page_of_one_product()
+    monkeypatch.setattr(page, "content", fails_with_async(mistake))
+    return run_coroutine(etl._extract_product_data(page, 0))
+
+
+def _gumroad_the_end_of_the_search_that_cannot_be_checked(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> bool:
+    """The page is asked whether more results follow, and its content cannot be read: the answer is that none does, as before."""
+    etl = a_scraper_under(monkeypatch, where)
+    page = a_page_of_one_product()
+    monkeypatch.setattr(page, "content", fails_with_async(mistake))
+    return run_coroutine(etl._has_more_results(page, 1, 0))
+
+
+def _gumroad_a_product_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The file of the run before holds one product whose record cannot be rebuilt: it is skipped, as before."""
+    etl = a_scraper_after_a_run(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "GumroadProduct", fails_with(mistake))
+    return etl._load_existing_data()
+
+
+def _gumroad_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The file of the run before cannot be read as a whole: the run starts from nothing, as before."""
+    etl = a_scraper_after_a_run(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "json", _Json(load=fails_with(mistake)))
+    return etl._load_existing_data()
+
+
+def _gumroad_a_product_that_cannot_be_transformed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """One product is handed to the transform, and its parsing raises out of itself: the product is skipped."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(etl, "_parse_product_html", fails_with(mistake))
+    return etl.transform([a_raw_product()])
+
+
+def _gumroad_a_product_whose_data_cannot_be_parsed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The JSON of one product is read, and its record cannot be built: the product gives none."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "GumroadProduct", fails_with(mistake))
+    return etl._parse_product_html(a_raw_product())
+
+
+def _gumroad_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load cannot write its JSON file: its CSV is written all the same, as before."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "write_json_whole", fails_with(mistake))
+    etl.load([a_product(etl)])
+
+
+def _gumroad_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load wrote its JSON file and cannot write its CSV."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    etl.load([a_product(etl)])
+
+
+def _gumroad_a_page_that_is_not_the_search(monkeypatch: pytest.MonkeyPatch, where: Path, _: None) -> list:
+    """Offset 0 answers a page that is not the JSON of the search: the reading ends there, with the HTML kept as evidence (T-449)."""
+    etl = a_scraper_under(monkeypatch, where)
+    paged_browser_that(monkeypatch, {0: NOT_THE_SEARCH})
+    return etl.extract()
+
+
+def _gumroad_a_product_whose_json_cannot_be_decoded(monkeypatch: pytest.MonkeyPatch, where: Path, _: None) -> None:
+    """One product is handed to the transform with a content that is not JSON."""
+    return a_scraper_under(monkeypatch, where)._parse_product_html(a_raw_product("Not JSON: the content of a product, made for this file"))
+
+
+GUMROAD_QUOTED = [
+    Quoted(id="gumroad-a-product-that-cannot-be-recorded", stage=_gumroad_a_product_that_cannot_be_recorded, level="WARNING", line="Error extracting product 1 at offset 0"),
+    Quoted(id="gumroad-a-page-whose-content-cannot-be-read", stage=_gumroad_a_page_whose_content_cannot_be_read, level="ERROR", line="Error extracting products at offset 0"),
+    Quoted(id="gumroad-the-end-of-the-search-that-cannot-be-checked", stage=_gumroad_the_end_of_the_search_that_cannot_be_checked, level="WARNING", line="Error checking for more results"),
+    Quoted(id="gumroad-a-product-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_product_of_the_run_before_that_cannot_be_read, level="WARNING", line="Error parsing existing product"),
+    Quoted(id="gumroad-a-file-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_file_of_the_run_before_that_cannot_be_read, level="ERROR", line="Error loading existing data"),
+    Quoted(id="gumroad-a-product-that-cannot-be-transformed", stage=_gumroad_a_product_that_cannot_be_transformed, level="ERROR", line="Error transforming product 0-1"),
+    Quoted(id="gumroad-a-product-whose-data-cannot-be-parsed", stage=_gumroad_a_product_whose_data_cannot_be_parsed, level="ERROR", line="Error parsing product data for 0-1"),
+    Quoted(id="gumroad-a-json-file-that-cannot-be-written", stage=_gumroad_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving JSON file"),
+    Quoted(id="gumroad-a-csv-file-that-cannot-be-written", stage=_gumroad_a_csv_file_that_cannot_be_written, level="ERROR", line="Error saving CSV file"),
+]
+
+GUMROAD_DECODER = [
+    pytest.param(Quoted(id="gumroad-a-page-that-is-not-the-search", stage=_gumroad_a_page_that_is_not_the_search, level="ERROR", line="Failed to parse JSON response at offset 0"), NOT_THE_SEARCH, id="gumroad-a-page-that-is-not-the-search"),
+    pytest.param(Quoted(id="gumroad-a-product-whose-json-cannot-be-decoded", stage=_gumroad_a_product_whose_json_cannot_be_decoded, level="ERROR", line="Error parsing JSON for product 0-1"), "Not JSON: the content of a product, made for this file", id="gumroad-a-product-whose-json-cannot-be-decoded"),
+]
+
+QUOTED = [*GUMROAD_QUOTED]
+DECODER_ROWS = [*GUMROAD_DECODER]
+
+
+@pytest.mark.parametrize(("quoted", "failing", "text"), the_cases(QUOTED))
+def test_a_line_that_quoted_the_error_says_what_error_text_keeps_of_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, quoted: Quoted, failing: Callable[[], BaseException], text: str) -> None:
+    """The line printed the exception as it was, and the message of an error of the browser, or of one raised over a request error, repeats the address that was asked for, the key included. It says what ``error_text`` keeps of the error now: the class, and the message of a local error alone. The level and the rest of the wording stay, the handler still catches, and no line at WARNING or above holds the address or the key."""
+    with caplog.at_level(logging.DEBUG):
+        quoted.stage(monkeypatch, tmp_path, failing())
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.getMessage().startswith(quoted.line)] == [(quoted.level, message) for message in quoted.lines(text, tmp_path)]
+    says_nothing_of_it(*what_loud_lines_say(caplog))
+
+
+@pytest.mark.parametrize(("quoted", "document"), DECODER_ROWS)
+def test_a_line_of_the_decoder_says_the_class_of_its_error_and_its_message(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, quoted: Quoted, document: str) -> None:
+    """A handler that catches the error of the decoder alone printed its message without its class. The line says the class, then the message: a local one, which names no address."""
+    with caplog.at_level(logging.DEBUG):
+        quoted.stage(monkeypatch, tmp_path, None)
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.getMessage().startswith(quoted.line)] == [(quoted.level, message) for message in quoted.lines(f"JSONDecodeError: {what_the_decoder_says(document)}", tmp_path)]
+    says_nothing_of_it(*what_loud_lines_say(caplog))

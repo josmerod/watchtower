@@ -166,20 +166,20 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                             )
 
                         except (KeyError, TypeError, ValueError, AttributeError) as e:
-                            self.logger.warning(f"Error extracting product {idx} at offset {from_offset}: {e}")
+                            self.logger.warning(f"Error extracting product {idx} at offset {from_offset}: {error_text(e)}")
                             continue
                 else:
                     self.logger.warning(f"No products found in JSON response at offset {from_offset}")
 
             except json.JSONDecodeError as e:
-                self.logger.error(f"Failed to parse JSON response at offset {from_offset}: {e}")
+                self.logger.error(f"Failed to parse JSON response at offset {from_offset}: {error_text(e)}")
                 # The page is not the JSON of the search. The reading ends at it: the next reader finds no end of the search in the page
                 # either, and answers that there is nothing more. The HTML is the evidence of what the site answered (T-449).
                 await self._keep_the_page(page, from_offset)
                 return products
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.error(f"Error extracting products at offset {from_offset}: {e}")
+            self.logger.error(f"Error extracting products at offset {from_offset}: {error_text(e)}")
 
         return products
 
@@ -220,7 +220,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                 return False
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.warning(f"Error checking for more results: {e}")
+            self.logger.warning(f"Error checking for more results: {error_text(e)}")
             return False
 
     def _load_existing_data(self) -> list[GumroadProduct]:
@@ -246,14 +246,14 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                     products.append(GumroadProduct(**item))
                 except (ValueError, TypeError, KeyError, AttributeError) as e:
-                    self.logger.warning(f"Error parsing existing product: {e}")
+                    self.logger.warning(f"Error parsing existing product: {error_text(e)}")
                     continue
 
             self.logger.info(f"Loaded {len(products)} existing products from {json_file}")
             return products
 
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-            self.logger.error(f"Error loading existing data: {e}")
+            self.logger.error(f"Error loading existing data: {error_text(e)}")
             return []
 
     def _merge_with_existing(
@@ -452,7 +452,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                     transformed_products.append(product)
 
             except Exception as e:  # broad by design: transform wraps BeautifulSoup HTML parsing of raw scraped page
-                self.logger.error(f"Error transforming product {raw_product.product_id}: {e}")
+                self.logger.error(f"Error transforming product {raw_product.product_id}: {error_text(e)}")
                 continue
 
         self.logger.info(f"Transformed {len(transformed_products)} products")
@@ -533,10 +533,10 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             )
 
         except json.JSONDecodeError as e:
-            self.logger.error(f"Error parsing JSON for product {raw_product.product_id}: {e}")
+            self.logger.error(f"Error parsing JSON for product {raw_product.product_id}: {error_text(e)}")
             return None
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            self.logger.error(f"Error parsing product data for {raw_product.product_id}: {e}")
+            self.logger.error(f"Error parsing product data for {raw_product.product_id}: {error_text(e)}")
             return None
 
     def load(self, data: list[GumroadProduct]) -> None:
@@ -561,7 +561,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             write_json_whole(json_file, products_data, default=str)
             self.logger.info(f"Saved {len(products_data)} products to {json_file}")
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"Error saving JSON file: {e}")
+            self.logger.error(f"Error saving JSON file: {error_text(e)}")
 
         # Save as CSV
         csv_file = self.output_dir / "gumroad_free_products.csv"
@@ -572,7 +572,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             df.to_csv(csv_file, index=False, encoding="utf-8")
             self.logger.info(f"Saved {len(products_data)} products to {csv_file}")
         except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            self.logger.error(f"Error saving CSV file: {e}")
+            self.logger.error(f"Error saving CSV file: {error_text(e)}")
 
 
 def main():
