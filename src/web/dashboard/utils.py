@@ -9,6 +9,9 @@ from dash import dcc
 
 from src.utils.datetime_utils import first_of_year_or_month, in_utc, read_stamp
 from src.utils.file_system import find_project_root
+from src.utils.logging import get_logger
+
+logger = get_logger(__name__)
 
 # What every graph states in its layout, as ``**DARK_FIGURE``. Plotly draws a figure for a white page unless told
 # otherwise, and the dashboard then shows dark text on a dark paper. The template brings the light text, the
@@ -152,7 +155,7 @@ def parse_date_universal(date_str, component_name="Unknown"):
 
     # Only show debug message for non-trivial date strings to reduce noise
     if len(date_str) > 3 and date_str not in ("N/A", "null", "None", "undefined"):
-        print(f"Debug ({component_name}): Could not parse date: '{date_str[:50]}{'...' if len(date_str) > 50 else ''}'")
+        logger.debug(f"Debug ({component_name}): Could not parse date: '{date_str[:50]}{'...' if len(date_str) > 50 else ''}'")
     return None
 
 

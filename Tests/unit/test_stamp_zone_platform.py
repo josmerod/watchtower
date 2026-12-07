@@ -74,7 +74,7 @@ def test_the_one_date_reader_of_the_tabs_answers_one_instant_whatever_the_clock(
 
 @pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
 def test_a_unix_time_read_by_the_tabs_is_the_epoch_of_utc_whatever_the_clock(clock: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``web/dashboard/utils.py:149``: the epoch is read with its zone named."""
+    """``web/dashboard/utils.py:152``: the epoch is read with its zone named."""
     monkeypatch.setattr(dashboard_utils, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
 
     assert dashboard_utils.parse_date_universal(str(int(MOMENT.replace(tzinfo=UTC).timestamp()))) == MOMENT.replace(tzinfo=UTC)
@@ -95,7 +95,7 @@ def test_the_one_date_reader_of_the_tabs_holds_stamps_of_both_kinds_side_by_side
 
 
 # The formats of the sources that ISO refuses (``30/11/2026``), and what each names: the wall clock it prints when the format
-# has no zone, read as UTC; the instant it names when it has an offset. ``web/dashboard/utils.py:139`` tries them after
+# has no zone, read as UTC; the instant it names when it has an offset. ``web/dashboard/utils.py:142`` tries them after
 # ``read_stamp()`` raised (T-428).
 SOURCE_FORMATS = [
     ("30/11/2026", datetime(2026, 11, 30)),
@@ -108,7 +108,7 @@ SOURCE_FORMATS = [
 @pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
 @pytest.mark.parametrize(("text", "instant"), SOURCE_FORMATS, ids=[text for text, _ in SOURCE_FORMATS])
 def test_the_one_date_reader_of_the_tabs_reads_the_formats_of_the_sources_in_utc(monkeypatch: pytest.MonkeyPatch, clock: str, text: str, instant: datetime) -> None:
-    """T-428: ``web/dashboard/utils.py:139`` reads the formats of the sources, and stays as it is: none of them is a stamp of ours.
+    """T-428: ``web/dashboard/utils.py:142`` reads the formats of the sources, and stays as it is: none of them is a stamp of ours.
 
     A format without a zone is read as UTC, never on the clock of the process; one with an offset is the instant it names.
     """
@@ -130,7 +130,7 @@ DAY_FIRST = [
 @pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
 @pytest.mark.parametrize(("text", "instant"), DAY_FIRST, ids=[text for text, _ in DAY_FIRST])
 def test_a_date_with_slashes_and_four_digits_is_read_day_first(monkeypatch: pytest.MonkeyPatch, clock: str, text: str, instant: datetime) -> None:
-    """T-457: ``web/dashboard/utils.py:139`` tries ``%d/%m/%Y`` before ``%m/%d/%Y``, whatever the clock of the process."""
+    """T-457: ``web/dashboard/utils.py:142`` tries ``%d/%m/%Y`` before ``%m/%d/%Y``, whatever the clock of the process."""
     monkeypatch.setattr(dashboard_utils, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
 
     assert dashboard_utils.parse_date_universal(text) == instant.replace(tzinfo=UTC)

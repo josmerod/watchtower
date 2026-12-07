@@ -1534,8 +1534,8 @@ if __name__ == "__main__":
         className="py-4",
     )
 
-    print("Running standalone test for knowledge_garden_tab.py...")
-    print(f"Displaying max {MAX_ARTICLES_PER_SOURCE} articles per tab, sorted by date.")
-    print("Expected knowledge JSON files relative to project root, e.g., data/futuretools/futuretoolsnews.json")
-    print("Check console for warnings about missing files or parsing errors, especially date parsing.")
+    logger.info("Running standalone test for knowledge_garden_tab.py...")
+    logger.info(f"Displaying max {MAX_ARTICLES_PER_SOURCE} articles per tab, sorted by date.")
+    logger.info("Expected knowledge JSON files relative to project root, e.g., data/futuretools/futuretoolsnews.json")
+    logger.info("Check console for warnings about missing files or parsing errors, especially date parsing.")
     app_test.run(debug=True, port=8053)
