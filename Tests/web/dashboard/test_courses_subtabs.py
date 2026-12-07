@@ -7,11 +7,12 @@ catalog is offered as two subtabs, certifications and applied skills, each with
 its own search box and table callback. LinkedIn Learning, read through Class
 Central, joined the bar after Udemy (T-124). The tab's chrome — headers,
 placeholders, labels, pagers and empty states — is Spanish (T-248); what a
-source says (titles, levels, the catalog's own lines) is data and stays.
-Fixtures only: the in-memory data is stubbed and the loader is kept away from data/.
+source says (titles, levels, the catalog's own lines) is data and stays. A date of the tab is read in the clock of Madrid and the
+unified catalog dates a course of every provider (T-444). Fixtures only: the in-memory data is stubbed and the loader is kept away from data/.
 """
 
 import json
+import logging
 import time
 
 import dash_bootstrap_components as dbc
@@ -401,7 +402,7 @@ def test_coursera_and_udemy_tables_have_spanish_headers_and_placeholders(monkeyp
 
     header, rows = _table_texts(courses_tab.create_coursera_table(coursera))
     assert header == ["Título", "Institución", "Tema", "Idioma", "Duración", "Fecha de alta"]  # the day of the stamp, as Udemy: the table sorts by it
-    assert rows[0][-1] == "2026-11-01"  # the day of the instant in UTC (half past midnight on the 2nd in Spain)
+    assert rows[0][-1] == "2026-11-02"  # the day of the instant in the clock of Madrid (half past midnight on the 2nd in Spain)
     header, rows = _table_texts(courses_tab.create_udemy_table(udemy))
     assert header == ["Título", "Idioma", "Categoría", "Subcategoría", "Fecha de alta"]
     assert rows[0][-1] == "2026-11-01"  # dates stay ISO, like the Primera detección column
@@ -519,7 +520,7 @@ def _catalog(tmp_path, name, field, stamps):
 
 @pytest.mark.parametrize("stamps", STAMP_COLUMNS.values(), ids=list(STAMP_COLUMNS))
 def test_udemy_orders_the_courses_by_the_instant_whichever_way_their_stamps_say_it(monkeypatch, tmp_path, stamps):
-    """The loader sorts by the instant, and the table shows the day of that instant in UTC, as the ETL writes it."""
+    """The loader sorts by the instant, and the table shows the day of that instant in the clock of Madrid (T-444)."""
     monkeypatch.setattr(courses_tab, "UDEMY_DATA_PATH", _catalog(tmp_path, "udemy_courses.json", "scraped_at", stamps))
     monkeypatch.setattr(courses_tab, "ALL_COURSES_DATA", {})
     monkeypatch.setattr(courses_tab, "COURSES_DATA_LOADED", {})
@@ -529,7 +530,7 @@ def test_udemy_orders_the_courses_by_the_instant_whichever_way_their_stamps_say_
     frame = courses_tab.ALL_COURSES_DATA["udemy"]
     assert frame["title"].tolist() == ["Course 2", "Course 1", "Course 0", "Course 3", "Course 4"]  # newest first, the row without a stamp last
     _, rows = _table_texts(courses_tab.create_udemy_table(frame))
-    assert [row[-1] for row in rows] == ["2026-11-28", "2026-11-27", "2026-11-26", "2026-11-25", "N/A"]
+    assert [row[-1] for row in rows] == ["2026-11-28", "2026-11-27", "2026-11-27", "2026-11-25", "N/A"]  # the 26th at 23:30 UTC is already the 27th in Spain
 
 
 @pytest.mark.parametrize("stamps", STAMP_COLUMNS.values(), ids=list(STAMP_COLUMNS))
@@ -538,8 +539,8 @@ def test_coursera_loads_a_catalog_whichever_way_its_stamps_say_them(monkeypatch,
 
     Both ETLs date every course with ``scraped_at``, and the loader reads it stamp by stamp with the same reader as Udemy
     (``parse_date_universal``): it sorts by the instant, newest first and a row without a stamp last, and the table shows the
-    day of that instant in UTC. The loader read ``retrieved_at`` and ``last_updated`` alone, names neither ETL writes: it wrote
-    over the stamps of the file with an empty column and showed the file in its order.
+    day of that instant in the clock of Madrid (T-444). The loader read ``retrieved_at`` and ``last_updated`` alone, names
+    neither ETL writes: it wrote over the stamps of the file with an empty column and showed the file in its order.
     """
     catalog = _catalog(tmp_path, "coursera_courses.json", "scraped_at", stamps)
     monkeypatch.setattr(courses_tab, "COURSERA_DATA_PATHS", [str(catalog)])
@@ -551,7 +552,7 @@ def test_coursera_loads_a_catalog_whichever_way_its_stamps_say_them(monkeypatch,
     frame = courses_tab.ALL_COURSES_DATA["coursera"]
     assert frame["title"].tolist() == ["Course 2", "Course 1", "Course 0", "Course 3", "Course 4"]  # newest first, the row without a stamp last
     _, rows = _table_texts(courses_tab.create_coursera_table(frame))
-    assert [row[-1] for row in rows] == ["2026-11-28", "2026-11-27", "2026-11-26", "2026-11-25", "N/A"]
+    assert [row[-1] for row in rows] == ["2026-11-28", "2026-11-27", "2026-11-27", "2026-11-25", "N/A"]  # the 26th at 23:30 UTC is already the 27th in Spain
     assert courses_tab.COURSES_DATA_LOADED["coursera"] is True
 
 
@@ -678,3 +679,144 @@ def test_coursera_repository_reads_the_catalog_and_the_last_pages_only_without_i
 
     last_pages.unlink()
     assert create_courses_repository_manager().is_available("coursera") is False
+
+
+# --- The dates of Learning (T-444) -----------------------------------------------------------------------------
+# A stamp names an instant (T-409), and the day of an instant depends on the clock: half past midnight on the 2nd of November in
+# Madrid is still the 1st in UTC. The Coursera and Udemy tables painted the day of UTC; they read the day Spain lives now, as the
+# Primera detección column does. The unified catalog dated a course by ``published``, ``date`` or ``last_updated``, names that no
+# source writes, so «Fecha» was empty for every provider: it reads the stamp its catalog dates it by.
+MADRID_NIGHT = "2026-11-01T23:30:00+00:00"  # half past midnight on the 2nd of November in Madrid, the 1st in UTC
+# What a stamp nobody can read may carry: a text, and an address with a key. Both are made up for tests.
+UNREADABLE = "yesterday, at https://example.invalid/watch?q=XQZNOTAREALKEYV"
+
+
+def _one_course(title="A course", **fields):
+    return pd.DataFrame([{"title": title, "url": "https://example.invalid/a"} | fields])  # an address made up for tests
+
+
+def _debug_lines(caplog):
+    return [record.getMessage() for record in caplog.records if record.name == courses_tab.logger.name]
+
+
+def test_the_unified_catalog_dates_a_course_of_every_provider(monkeypatch):
+    """T-444: «Fecha» was empty for every provider; a course is dated by the stamp its catalog carries, in the clock of Madrid."""
+    frames = {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA} | {
+        # As the loaders leave them: Coursera and Udemy with the instant in UTC, LinkedIn Learning with the stamp of the file.
+        "coursera": _one_course("A Coursera course", scraped_at=pd.Timestamp(MADRID_NIGHT)),
+        "udemy": _one_course("A Udemy course", scraped_at=pd.Timestamp(MADRID_NIGHT)),
+        "linkedin_learning": _one_course("A LinkedIn Learning course", scraped_at=MADRID_NIGHT),
+        "ms_skills": pd.DataFrame(MS_CREDENTIALS[:1]),  # 2026-07-22: the day its loader computed in Madrid
+        "aws_skills": AWS_COURSES.iloc[:1],  # 2026-11-27
+        "gcp_skills": pd.DataFrame([GCP_COURSES.iloc[0].to_dict() | {"detected_str": "2026-11-27 23:45"}]),  # with its hour: the day alone is shown
+    }
+    _stubbed_layout(monkeypatch, frames)
+
+    dates = {course["provider"]: course["date"] for course in courses_tab.unified_catalog()}
+    assert dates == {
+        "Coursera": "2026-11-02",
+        "Udemy": "2026-11-02",
+        "LinkedIn Learning": "2026-11-02",
+        "MS Certificación": "2026-07-22",
+        "AWS": "2026-11-27",
+        "Google Cloud": "2026-11-27",
+    }
+    header, rows = _table_texts(courses_tab._unified_view(None, False, 1)["content"].children[1])  # the page is its count line and the table
+    assert header[-1] == "Fecha"
+    assert [row[-1] for row in rows] == ["2026-11-02", "2026-11-02", "2026-11-02", "2026-07-22", "2026-11-27", "2026-11-27"]
+
+
+def test_a_course_without_a_date_shows_na_in_the_unified_catalog(monkeypatch):
+    """T-444: a course that no stamp dates shows "N/A", the word the other tables use, where its cell was empty."""
+    frames = {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA} | {
+        "coursera": _one_course("Without a stamp"),
+        "ms_skills": pd.DataFrame([MS_CREDENTIALS[0] | {"detected_str": "N/A"}]),  # the loader fills a date it has not
+    }
+    _stubbed_layout(monkeypatch, frames)
+
+    assert {course["provider"]: course["date"] for course in courses_tab.unified_catalog()} == {"Coursera": "N/A", "MS Certificación": "N/A"}
+    assert [row[-1] for row in _table_texts(courses_tab._unified_view(None, False, 1)["content"].children[1])[1]] == ["N/A", "N/A"]
+
+
+def test_a_stamp_that_names_no_moment_is_na_in_the_unified_catalog_and_one_debug_line(monkeypatch, caplog):
+    """T-444: one line of debug says that a stamp names no moment, and never quotes it: a stamp is a text of the site."""
+    frames = {key: pd.DataFrame() for key in courses_tab.ALL_COURSES_DATA} | {
+        "linkedin_learning": _one_course("Unreadable", scraped_at=UNREADABLE),
+        "coursera": _one_course("Readable", scraped_at=MADRID_NIGHT),
+    }
+    _stubbed_layout(monkeypatch, frames)
+
+    with caplog.at_level(logging.DEBUG, logger=courses_tab.logger.name):
+        dates = {course["title"]: course["date"] for course in courses_tab.unified_catalog()}
+
+    assert dates == {"Readable": "2026-11-02", "Unreadable": "N/A"}
+    lines = _debug_lines(caplog)
+    assert lines == ["Debug (Courses): a stamp read by the unified catalog names no moment (ValueError): its cell shows N/A."]
+    assert not [line for line in lines if "yesterday" in line or "example.invalid" in line or "XQZNOTAREALKEYV" in line]
+
+
+@pytest.mark.parametrize("field", ["published", "date", "last_updated"])
+def test_a_date_a_source_states_is_shown_as_it_came(field):
+    """No source writes these names today; one that comes to write them has its day shown as before T-444."""
+    assert courses_tab._normalize_course({"title": "A course", field: "2026-03-01"}, "Coursera")["date"] == "2026-03-01"
+
+
+@pytest.mark.parametrize(
+    "stamp,day",
+    [
+        (MADRID_NIGHT, "2026-11-02"),  # in November Spain is an hour ahead of UTC
+        ("2026-07-21T22:30:00+00:00", "2026-07-22"),  # in summer, two hours ahead
+        ("2026-11-01T22:30:00+00:00", "2026-11-01"),  # half past eleven at night in Madrid: still the 1st
+        ("2026-07-21T21:30:00+00:00", "2026-07-21"),  # half past eleven at night in Madrid in summer: still the 21st
+        ("2026-11-01T23:30:00Z", "2026-11-02"),  # as the models write it
+        ("2026-11-01T23:30:00.123456+00:00", "2026-11-02"),  # with the fraction isoformat() writes when it is not zero
+        ("2026-11-01 23:30:00", "2026-11-02"),  # a file of before T-409: without its zone, which is UTC
+    ],
+)
+def test_the_coursera_and_udemy_tables_paint_the_day_in_the_clock_of_madrid(stamp, day):
+    """T-444: the two tables took ``strftime`` of the stamp as it came, the day of UTC: from eleven to midnight in winter, the day before."""
+    assert _table_texts(courses_tab.create_coursera_table(_one_course(scraped_at=stamp)))[1][0][-1] == day
+    assert _table_texts(courses_tab.create_udemy_table(_one_course(scraped_at=stamp)))[1][0][-1] == day
+
+
+@pytest.mark.parametrize("stamp", [None, float("nan"), "", "   ", "N/A"], ids=["none", "nan", "empty", "blank", "the tab's filler"])
+def test_a_row_without_a_stamp_paints_na_and_says_nothing(caplog, stamp):
+    """A row without a stamp is no news: "N/A" in both tables, and no line."""
+    with caplog.at_level(logging.DEBUG, logger=courses_tab.logger.name):
+        coursera = _table_texts(courses_tab.create_coursera_table(_one_course(scraped_at=stamp)))[1][0][-1]
+        udemy = _table_texts(courses_tab.create_udemy_table(_one_course(scraped_at=stamp)))[1][0][-1]
+
+    assert (coursera, udemy) == ("N/A", "N/A")
+    assert _debug_lines(caplog) == []
+
+
+def test_a_stamp_that_names_no_moment_paints_na_and_is_one_debug_line(caplog):
+    """T-444: a stamp nobody can read painted its first ten characters; the cell reads "N/A" now and one line of debug says so, without quoting it."""
+    with caplog.at_level(logging.DEBUG, logger=courses_tab.logger.name):
+        coursera = _table_texts(courses_tab.create_coursera_table(_one_course(scraped_at=UNREADABLE)))[1][0][-1]
+        udemy = _table_texts(courses_tab.create_udemy_table(_one_course(scraped_at=UNREADABLE)))[1][0][-1]
+
+    assert (coursera, udemy) == ("N/A", "N/A")
+    lines = _debug_lines(caplog)
+    assert lines == [
+        "Debug (Courses): a stamp read by the Coursera table names no moment (ValueError): its cell shows N/A.",
+        "Debug (Courses): a stamp read by the Udemy table names no moment (ValueError): its cell shows N/A.",
+    ]
+    assert not [line for line in lines if "yesterday" in line or "example.invalid" in line or "XQZNOTAREALKEYV" in line]
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), "", "   "], ids=["none", "nan", "empty text", "blank text"])
+def test_an_empty_value_of_the_coursera_cells_reads_na_like_a_missing_key(value):
+    """T-444: ``row.get(key, "N/A")`` filled a missing key alone; a value the catalog left empty left the cell blank."""
+    keys = ("institution", "subject", "language", "duration")
+    empty = pd.DataFrame([{"title": "A course", "url": "https://example.invalid/a"} | dict.fromkeys(keys, value)])  # an address made up for tests
+    missing = empty.drop(columns=list(keys))
+
+    assert _table_texts(courses_tab.create_coursera_table(empty))[1][0][1:5] == ["N/A"] * 4
+    assert _table_texts(courses_tab.create_coursera_table(missing))[1][0][1:5] == ["N/A"] * 4
+
+
+def test_a_value_of_the_coursera_cells_is_shown_as_it_came():
+    row = {"title": "A course", "url": "https://example.invalid/a", "institution": "Inst", "subject": "Data Science", "language": "English", "duration": "2 hours"}  # an address made up for tests
+
+    assert _table_texts(courses_tab.create_coursera_table(pd.DataFrame([row])))[1][0][1:5] == ["Inst", "Data Science", "English", "2 hours"]
