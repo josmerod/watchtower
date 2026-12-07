@@ -94,6 +94,29 @@ def test_the_one_date_reader_of_the_tabs_holds_stamps_of_both_kinds_side_by_side
     assert parsed == [older.replace(tzinfo=UTC), MOMENT.replace(tzinfo=UTC), MOMENT.replace(tzinfo=UTC)]
 
 
+# The formats of the sources that ISO refuses (``30/11/2026``), and what each names: the wall clock it prints when the format
+# has no zone, read as UTC; the instant it names when it has an offset. ``web/dashboard/utils.py:137`` tries them after
+# ``read_stamp()`` raised (T-428).
+SOURCE_FORMATS = [
+    ("30/11/2026", datetime(2026, 11, 30)),
+    ("Nov 30, 2026", datetime(2026, 11, 30)),
+    ("6.14.25", datetime(2025, 6, 14)),  # a year on two digits, as the format reads it
+    ("Mon, 30 Nov 2026 10:20:30 +0100", datetime(2026, 11, 30, 9, 20, 30)),
+]
+
+
+@pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
+@pytest.mark.parametrize(("text", "instant"), SOURCE_FORMATS, ids=[text for text, _ in SOURCE_FORMATS])
+def test_the_one_date_reader_of_the_tabs_reads_the_formats_of_the_sources_in_utc(monkeypatch: pytest.MonkeyPatch, clock: str, text: str, instant: datetime) -> None:
+    """T-428: ``web/dashboard/utils.py:137`` reads the formats of the sources, and stays as it is: none of them is a stamp of ours.
+
+    A format without a zone is read as UTC, never on the clock of the process; one with an offset is the instant it names.
+    """
+    monkeypatch.setattr(dashboard_utils, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
+
+    assert dashboard_utils.parse_date_universal(text) == instant.replace(tzinfo=UTC)
+
+
 # --- The tabs that read a date one value at a time ---------------------------------------------------------------
 
 
