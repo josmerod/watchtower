@@ -201,7 +201,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/goldigging/gumroad_scraper_etl.py", "fromisoformat", 'item["parsed_at"] = datetime.fromisoformat(item["parsed_at"].replace("Z", "+00:00"))'): UNREAD_WHY,
     ("etl/goldigging/humble_books_etl.py", "fromisoformat", "return datetime.fromisoformat(value) if value else None"): UNREAD_WHY,
     # etl/intelligence
-    ("etl/intelligence/lesswrong_etl.py", "fromisoformat", 'dt = datetime.fromisoformat(published_str.replace("Z", "+00:00"))'): UNREAD_WHY,
+    (
+        "etl/intelligence/lesswrong_etl.py",
+        "fromisoformat",
+        'dt = datetime.fromisoformat(published_str.replace("Z", "+00:00"))',
+    ): "SOURCE: the publication date of a post, which the GraphQL answer of the site gives as postedAt, an ISO 8601 date-time with a Z; it is read in the loop over that answer, and no stamp of ours reaches the line.",
     # etl/news (the package has its own guards for what its scripts write; none read what they read)
     ("etl/news/_feed.py", "fromisoformat", "return datetime.fromisoformat(published_raw).isoformat()"): UNREAD_WHY,
     ("etl/news/_feed.py", "strptime", "return datetime.strptime(utc_name_as_offset(published_raw), RFC_2822).isoformat()"): UNREAD_WHY,
