@@ -16,6 +16,7 @@ shape the ETLs write. Fixtures only: every file lives under tmp_path, never data
 """
 
 import json
+import logging
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -704,6 +705,58 @@ def test_a_source_file_that_cannot_be_read_is_left_out_while_the_others_are_show
     (root / "fanatical_deals.json").write_text("{not json", encoding="utf-8")
     content = _open(_app(), "key_shops", **_any_discount("key_shops"))[f"{ident}-content"]["children"]
     assert _shown(content[0]) == ["3 ofertas · los mayores descuentos primero"]  # the other way round
+
+
+def _that_cannot_say_whether_it_is_there(path: Path, error: BaseException):
+    """A repository of the tab whose ``is_available()`` raises ``error``: ``Path.exists()`` does that in Python 3.11 on a path it may not stat."""
+    repository = games_tab.GamesRepository(str(path))
+
+    def is_available() -> bool:
+        raise error
+
+    repository.is_available = is_available
+    return repository
+
+
+def _key_shops_whose_first_file_cannot_be_asked_for(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key shops with their file of Instant Gaming unreadable before it is opened, and with the file of Fanatical there."""
+    (root / "fanatical_deals.json").write_text(json.dumps(_fanatical_records(), ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setitem(games_tab.GAME_TRACKERS["key_shops"]["repos"], "key_shop_deals.json", _that_cannot_say_whether_it_is_there(root / "key_shop_deals.json", PermissionError(13, "Permission denied")))
+
+
+DENIED_LINE = "Error (tiendas de claves tracker, key_shop_deals.json): PermissionError: [Errno 13] Permission denied"
+
+
+def test_a_repository_that_cannot_say_whether_its_file_is_there_says_so_and_is_left_out(root, monkeypatch, caplog) -> None:
+    """``is_available()`` raises for one file of a tracker: the error line is left and the frame holds the other files (T-422).
+
+    The question stood before the ``try`` whose comment calls it broad by design, so its failure reached nobody and
+    took the whole load of the subtab with it.
+    """
+    _key_shops_whose_first_file_cannot_be_asked_for(root, monkeypatch)
+
+    with caplog.at_level(logging.ERROR, logger=games_tab.__name__):
+        frame, not_renewed = games_tab._tracker_frame("key_shops")
+
+    assert frame is not None and set(frame["shop"]) == {"Fanatical"}
+    assert not_renewed == {}
+    assert [record.getMessage() for record in caplog.records if record.name == games_tab.__name__] == [DENIED_LINE]
+
+
+def test_the_subtab_shows_what_it_could_read_when_a_repository_cannot_say_whether_its_file_is_there(root, monkeypatch, caplog) -> None:
+    """Through its controller, as the browser asks for it: the table of the shops that answered, and the line of the one that did not (T-422)."""
+    _key_shops_whose_first_file_cannot_be_asked_for(root, monkeypatch)
+    ident = _ident("key_shops")
+
+    with caplog.at_level(logging.ERROR, logger=games_tab.__name__):
+        response = _open(_app(), "key_shops", **_any_discount("key_shops"))
+
+    content = response[f"{ident}-content"]["children"]
+    assert _shown(content[0]) == ["5 ofertas · los mayores descuentos primero"]  # what could be read is shown
+    assert {row[1] for row in _rows(_of_type(content[1], "Table")[0])} == {"Fanatical"}
+    assert response[f"{ident}-rendered"]["data"] is True
+    logged = [record.getMessage() for record in caplog.records if record.name == games_tab.__name__]
+    assert [line for line in logged if "key_shop_deals.json" in line] == [DENIED_LINE]  # the layout's own load of the four sources says its lines before it
 
 
 def test_when_no_key_shop_file_can_be_read_the_subtab_says_so(tmp_path, monkeypatch) -> None:

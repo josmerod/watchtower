@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 import dash
@@ -13,7 +12,7 @@ from dash.exceptions import PreventUpdate
 from src.alerts import rules_store
 from src.exceptions.base import error_text
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
-from src.utils.datetime_utils import utc_now, utc_stamp
+from src.utils.datetime_utils import read_stamp, utc_now, utc_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.visibility import is_public_request
 
@@ -30,18 +29,17 @@ def _format_created(value: Any) -> str:
     """A rule's ``created_at`` as the dashboard writes dates: «25 nov 2026 06:10 UTC».
 
     A stamp that carries another offset is converted, and one without its zone is
-    UTC. A value that is not an ISO date is shown as it comes, and a rule without
-    one reads «sin fecha».
+    UTC: ``read_stamp()`` answers the instant there whichever way it is said
+    (T-428), and the line prints that clock. A value that is not an ISO date is
+    shown as it comes, and a rule without one reads «sin fecha».
     """
     text = str(value or "").strip()
     if not text:
         return "sin fecha"
     try:
-        moment = datetime.fromisoformat(text)
+        moment = read_stamp(text)
     except ValueError:
         return text
-    if moment.tzinfo is not None:
-        moment = moment.astimezone(UTC)
     return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
 
 

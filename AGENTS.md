@@ -66,7 +66,15 @@ ALWAYS run Python through **uv** so the locked environment is used.
   of `src` outside `etl/news` and fails on a stamp that names no zone; a line that
   stays goes into `ALLOWED` of `Tests/unit/stamp_writers_allowed_etl.py` or
   `stamp_writers_allowed_platform.py`, with its reason. One module at a time:
-  `-k "<a word of its path>"`.
+  `-k "<a word of its path>"`. `Tests/unit/test_stamp_readers.py` reads every
+  module of `src` but the time helpers for a date read by hand (`fromisoformat`,
+  `strptime`, `timestamp`): a stamp of ours is read through `read_stamp()`
+  (`in_utc(read_stamp(text))` next to an aware clock), and a line that stays goes
+  into `ALLOWED` of `Tests/unit/stamp_readers_allowed.py` with a reason that
+  starts with `SOURCE:`, `OURS:` or `UNREAD:`. The `UNREAD` entries are reader
+  lines of the ETL packages that nobody has read yet: `UNREAD_CEILING` in
+  `stamp_readers_support.py` is their number, and a wave that reads a package
+  lowers it.
 - Resolve paths with `src.utils.file_system.get_project_root()` — never hardcode
   absolute paths.
 - Dependencies: runtime in `[project.dependencies]`, dev tools in

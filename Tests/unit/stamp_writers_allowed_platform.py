@@ -39,4 +39,20 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "NAIVE",
         '"last_visit": last_visit,',
     ): "A keyword argument that _filters() gathers for apply_filters(): the value is the aware instant _visit_stamp() answers from the request, or None, compared with the first_detected_at of the events and written nowhere, so nothing of this line reaches a file.",
+    # Dates built by hand (BUILT): the stamp of a file NAME that ranks files, and the midnight of a DAY of an event that is read as a day.
+    (
+        "utils/snapshot_retention.py",
+        "BUILT",
+        "timestamp = datetime(year, month, day, hour, minute, second)",
+    ): "The stamp in the NAME of a snapshot file, built by hand in parse_snapshot_filename() to see that it is a valid date and to rank the files of one group, oldest first: it stays in TimestampedFile and PruneAction, is never given an epoch, and PruneReport holds counts, paths and bytes (the orchestrator runs the module as a script, whose lines of log are counts and paths), so nothing of the line reaches a file without its zone.",
+    (
+        "web/dashboard/components/valencia_events_new_tab.py",
+        "BUILT",
+        "return datetime(int(parts[0]), int(parts[1]), int(parts[2]))",
+    ): "The midnight of a DAY of an event, an ISO day (YYYY-MM-DD) of the source, built by hand in _parse_event_date(): every caller reads it as a day (.date(), .weekday(), a strftime), compares it with another of its own, or gives it the zone of Madrid through _aware() in _start() before it meets an aware moment; the tab writes saved items, whose saved_at goes through utc_stamp(), and the .ics payload carries the text of the source, so nothing of the line reaches a file without its zone.",
+    (
+        "web/dashboard/components/valencia_events_new_tab.py",
+        "BUILT",
+        "return datetime(int(parts[2]), int(parts[1]), int(parts[0]))",
+    ): "The midnight of a DAY of an event, a Spanish day (DD/MM/YYYY) of the source: the second branch of _parse_event_date(), read exactly like the line above it and nowhere else, so nothing of the line reaches a file without its zone.",
 }

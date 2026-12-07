@@ -4,7 +4,7 @@ A stamp written into ``data/`` without its zone says the wall clock alone, and w
 the local time of the process (T-390, T-409). The tree is read, not run, for every module under ``src`` outside
 ``etl/news`` (which has its own guards) and the time helpers, which define the clocks.
 
-Five kinds of line fail:
+Six kinds of line fail:
 
 - ``LOCAL``: the clock of the machine. ``datetime.now()`` without a zone, ``datetime.utcnow()``, ``datetime.today()`` and
   ``datetime.fromtimestamp(x)`` without a zone read the hour of the process: another one in the container
@@ -31,6 +31,11 @@ Five kinds of line fail:
   that names its zone next to one that does not makes it fail or count another hour. Read through ``read_stamp()`` (no
   zone, UTC) and compare with ``utc_now()``; or name the zone on both sides with ``in_utc()``. Not a finding: a clock that
   takes the zone of the date it is compared with (``datetime.now(expires.tzinfo)``).
+- ``BUILT``: a ``datetime(...)`` built by hand with no ``tzinfo`` keyword, from starred pieces or from named ones
+  (``datetime(*published_parsed[:6])``, ``datetime(year, month, day)``): the pieces are a wall clock, and the line does not say
+  whose (T-426). An instant of ours names its zone in the call (``datetime(2026, 12, 6, tzinfo=UTC)``), and a starred argument
+  excuses nothing. A day of a source, or a date that never reaches a file, stays as it is: allow the line with the reason why
+  nothing of it is written into ``data/`` without its zone.
 
 What a reader cannot see, it does not say: a module's own function that parses a date (``_parse(text) < utc_now()``), or a
 stamp read from a dictionary and written on unchanged. ``Tests/unit/test_stamp_writers.py`` walks the tree with
@@ -109,6 +114,12 @@ def _chain(node: ast.AST) -> str:
 def _leaf(node: ast.AST) -> str:
     """The last name of a call: ``now`` for ``datetime.now()``."""
     return _chain(node).rsplit(".", 1)[-1] if isinstance(node, (ast.Attribute, ast.Name)) else ""
+
+
+def _built_by_hand(node: ast.AST) -> bool:
+    """A call of ``datetime(...)`` that names no zone: a date built by hand, starred pieces or named ones, with no ``tzinfo`` keyword
+    (T-426)."""
+    return isinstance(node, ast.Call) and _leaf(node.func) == "datetime" and not any(keyword.arg == "tzinfo" for keyword in node.keywords)
 
 
 def _method_on(node: ast.AST | None, value: ast.AST) -> str:
@@ -500,6 +511,8 @@ def _findings(module: Module, lines: list[str], stamped: set[tuple[str, str]], s
 
     for scope in module.scopes():
         for node in module.ordered(scope):
+            if isinstance(node, ast.Call) and _built_by_hand(node):
+                note("BUILT", node, "a datetime built by hand, and the call names no zone")
             if isinstance(node, ast.Call):
                 kind = module.clock(node)
                 if kind == "naive" and isinstance(module.parents.get(node), ast.keyword) and module.parents[node].arg == "default_factory":

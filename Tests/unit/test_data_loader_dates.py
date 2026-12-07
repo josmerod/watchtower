@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 import pytest
 
 from src.api import routers
+from src.config.settings import get_settings
+from src.etl.expanded.package_registry_etl import PackageRegistryETL
 from src.services.data_loader import EXPANDED_SOURCES_CONFIG, SORTABLE_DATE_FIELDS, format_article_date, get_sortable_date, load_data_from_file
 
 NO_DATE = datetime.min.replace(tzinfo=UTC)
@@ -46,11 +48,11 @@ def test_an_empty_named_field_falls_back_to_the_usual_ones():
     assert format_article_date({"title": "x"}, "pushed_at") == "Sin fecha"
 
 
-def test_the_two_registries_name_their_field():
-    assert EXPANDED_SOURCES_CONFIG["github_analytics"]["date_field"] == "pushed_at"
-    assert EXPANDED_SOURCES_CONFIG["stackexchange"]["date_field"] == "last_activity_at"
-    assert EXPANDED_SOURCES_CONFIG["kaggle"]["date_field"] == "last_updated"
-    assert all("date_field" not in config for key, config in EXPANDED_SOURCES_CONFIG.items() if key not in ("github_analytics", "stackexchange", "kaggle"))
+def test_the_registries_that_name_the_field_that_dates_their_records():
+    """Which sources name a field, and which name none: the others are dated by the usual fields in their order."""
+    named = {key: config["date_field"] for key, config in EXPANDED_SOURCES_CONFIG.items() if "date_field" in config}
+
+    assert named == {"github_analytics": "pushed_at", "stackexchange": "last_activity_at", "package_registry": "updated_at", "kaggle": "last_updated"}
 
 
 def test_the_unified_item_says_the_last_push_of_a_repository(monkeypatch):
@@ -64,6 +66,54 @@ def test_the_unified_item_says_the_last_push_of_a_repository(monkeypatch):
     items = {item.title: item.published_at for item in routers._load_and_process_items(sources)}
 
     assert items == {"hot/repo": "2026-12-01 10:00 UTC", "An article": "2026-11-01 00:00 UTC"}  # the second source has no named field: pushed_at is not looked at
+
+
+# --- The package registry: one name for three registries ------------------------------------------------------------------
+# A record as the ETL of the registry builds it (its builder on the raw record of a fetcher: no run, no request): the dates the source
+# brings, and ``None`` in the others (``Tests/etl/test_package_registry_stamps.py`` says what each fetcher reads). Everything is made up.
+RAW_PACKAGES = {
+    "crates_io": {"package_id": "crates_madeup", "name": "madeup-crate", "registry": "crates_io", "url": "https://example.invalid/crates/madeup-crate", "created_at": "2019-05-01T10:00:00Z", "updated_at": "2026-12-05T18:30:00Z"},  # made up
+    "npm": {"package_id": "npm_madeup", "name": "madeup-package", "registry": "npm", "url": "https://example.invalid/packages/madeup-package", "published_at": "2026-12-04T09:15:00Z"},  # made up
+    "pypi": {"package_id": "pypi_madeup", "name": "madeup-lib", "registry": "pypi", "url": "https://example.invalid/projects/madeup-lib", "published_at": "2026-12-04T09:15:00Z"},  # made up
+}
+RELEASE = "2026-12-04 09:15 UTC"
+DATED_BY = {"crates_io": "2026-12-05 18:30 UTC", "npm": RELEASE, "pypi": RELEASE}
+
+
+@pytest.fixture
+def root_under_tmp(tmp_path, monkeypatch):
+    """An ETL built in the test makes its folders under ``tmp_path``: ``BaseETL`` reads the root of the settings and makes them when it is built, and no conftest of ``Tests/unit`` redirects it
+    (``Tests/etl/conftest.py`` does it for every test under ``Tests/etl/``)."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+
+
+def record_of(registry: str) -> dict:
+    """The record the ETL writes for the made-up package of ``registry``: its builder, dumped as ``load`` dumps it."""
+    etl = PackageRegistryETL(registries=[registry], keywords=["made-up"], max_packages_per_registry=1, max_retries=0)
+    return etl._transform_package(RAW_PACKAGES[registry]).model_dump(mode="json")
+
+
+@pytest.mark.parametrize("registry", list(RAW_PACKAGES), ids=list(RAW_PACKAGES))
+def test_the_unified_item_dates_a_package_by_what_its_registry_says_of_it(monkeypatch, root_under_tmp, registry):
+    """Through the API, with the registry as it is configured: a crate by its update, and no longer by the day it was created; a package of npm or of PyPI by its release,
+    the reader going on to ``published_at`` because the record carries ``None`` in ``updated_at``."""
+    record = record_of(registry)
+    monkeypatch.setattr(routers, "load_data_from_file", lambda path: [record])
+
+    (item,) = routers._load_and_process_items(EXPANDED_SOURCES_CONFIG, "package_registry")
+
+    assert (record["updated_at"] is None) == (registry in ("npm", "pypi"))  # no fetcher builds a record with the two dates
+    assert (item.title, item.published_at) == (RAW_PACKAGES[registry]["name"], DATED_BY[registry])
+
+
+def test_a_record_carrying_both_kinds_of_date_is_dated_by_its_update(root_under_tmp):
+    """The limit of the single name, as the entry of the registry states it. No fetcher builds such a record; a file written before ``PackageModel`` kept ``None`` in
+    ``updated_at`` held every row of npm and of PyPI with the clock of the run in it, next to ``published_at``, until a run of the ETL rewrote the file."""
+    old_row = {**record_of("npm"), "updated_at": "2026-07-22T11:22:31.799121"}  # our clock as a dump wrote it then: without its zone
+    named = EXPANDED_SOURCES_CONFIG["package_registry"].get("date_field")
+
+    assert format_article_date(old_row, named) == "2026-07-22 11:22 UTC"  # by the update, under the single name
+    assert format_article_date(old_row) == RELEASE  # by the release, under the usual order
 
 
 def test_the_day_a_record_was_first_seen_dates_it_when_nothing_else_does():

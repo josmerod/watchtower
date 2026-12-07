@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import sys
 import time
 import traceback
@@ -10,6 +11,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 import requests
 import urllib3
+from tenacity import RetryCallState
 
 from src.config.settings import get_settings
 from src.data_quality.deduplication import DeduplicationEngine
@@ -227,14 +229,18 @@ def test_etl_log_summary_on_success(simple_etl, caplog):
 
 
 def test_etl_log_summary_on_failure(caplog):
-    """T-410: ``handle_exception`` names the stage and the class of the error, and a local error keeps its message. The extra fields of its line hold what is safe only."""
+    """T-410: ``handle_exception`` names the stage and the class of the error, and a local error keeps its message. The extra fields of its line hold what is safe only.
+
+    Since T-423 the line goes out at DEBUG: the stage that failed said it at ERROR, where it happened.
+    """
     etl_fail = SimpleTestETL(name="fail_summary_etl")
     etl_fail.load_error = True
-    with pytest.raises(ETLError):  # error is expected
-        etl_fail.run()
+    with caplog.at_level(logging.DEBUG):  # DEBUG too, where the line goes out since T-423
+        with pytest.raises(ETLError):  # error is expected
+            etl_fail.run()
     # The wrapped "ETL process '...' failed" form lives only on the raised ETLError, not in caplog.
     lines = [record for record in caplog.records if record.getMessage().startswith("Exception occurred")]
-    assert [record.getMessage() for record in lines] == ["Exception occurred in fail_summary_etl: ETLError: Simulated load error"]
+    assert [(record.levelname, record.getMessage()) for record in lines] == [("DEBUG", "Exception occurred in fail_summary_etl: ETLError: Simulated load error")]
     assert lines[0].extra_fields == {"error_code": "WT_ETL_ERROR", "exception_type": "ETLError", "etl_name": "fail_summary_etl"}
 
 
@@ -375,7 +381,7 @@ def test_simpleetl_load_json_io_error(mock_get_logger, mock_write_json):
 
     assert "ETL process 'json_io_error_etl' failed: OSError: Disk full" in str(exc_info.value)
     logged_error = any("Disk full" in str(c[0][0]) for c in mock_etl_logger.error.call_args_list)
-    assert logged_error, "Original 'Disk full' error not logged by handle_exception."
+    assert logged_error, "Original 'Disk full' error not logged at ERROR by the stage that failed."
 
 
 @patch("pandas.DataFrame.to_csv", side_effect=OSError("Permission denied"))
@@ -594,13 +600,13 @@ def test_checkpointing_load_and_save(mock_load_checkpoint, mock_save_checkpoint,
 
     # Simulate data processing that would trigger checkpoint save
     # For this test, we'll directly call _save_checkpoint after a mock "processing" step
-    # In a real scenario, process_in_batches or similar would call _save_checkpoint.
+    # In a real scenario, a stage that walks its records by slices would call _save_checkpoint.
 
     # Initial run part (extract)
     simple_etl.extract()
 
     # Simulate a checkpoint being created/updated during processing
-    # (e.g., inside process_in_batches, which we are not fully running here)
+    # (e.g., inside such a walk over slices, which we are not fully running here)
     # We need to manually create a checkpoint object to save
     if simple_etl.enable_checkpointing:
         # Create a dummy current_checkpoint as if processing started
@@ -628,41 +634,6 @@ def test_checkpointing_load_and_save(mock_load_checkpoint, mock_save_checkpoint,
     # would involve mocking extract/transform to behave differently based on checkpoint.
 
 
-
-# Test process_in_batches
-def test_process_in_batches(simple_etl):
-    simple_etl.batch_size = 2
-    all_data = [{"id": i} for i in range(5)]  # 5 items
-
-    mock_process_func = MagicMock(side_effect=lambda batch: [item["id"] * 2 for item in batch])
-
-    results = simple_etl.process_in_batches(all_data, mock_process_func)
-
-    assert mock_process_func.call_count == 3  # ceil(5/2) = 3 batches
-    assert results == [0, 2, 4, 6, 8]  # Each id * 2
-
-    # Test with error in a batch — ETLError is NOT a stop-on-error class
-    # (should_stop_on_error returns False for it), so the batch error is logged
-    # and swallowed, the loop continues, and error_count is incremented.
-    simple_etl.metrics.error_count = 0  # Reset
-    mock_process_func_with_error = MagicMock(side_effect=[[0, 2], ETLError("batch error"), [8]])  # Error on 2nd batch
-
-    results = simple_etl.process_in_batches(all_data, mock_process_func_with_error)
-    # The failed batch contributes nothing; the other batches' results come through.
-    assert simple_etl.metrics.error_count > 0  # Error should be counted
-
-
-def test_a_failed_batch_says_the_type_of_the_error_never_its_message(simple_etl, caplog):
-    """The function of a batch may ask a source: the line of a batch that failed names the type of the error, because the
-    message of a request error repeats its address, key included (T-410)."""
-    caplog.set_level(logging.ERROR, logger=simple_etl.logger.name)
-    address = "https://example.invalid/batch?key=NOT-A-REAL-KEY"  # made up, and so is its key
-    refusing = MagicMock(side_effect=requests.ConnectionError(f"connection refused for url: {address}"))
-
-    assert simple_etl.process_in_batches([{"id": 1}], refusing) == []  # a request error is not one to stop on
-
-    assert [record.getMessage() for record in caplog.records] == ["Batch processing failed: ConnectionError"]
-    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
 def test_a_failed_enrichment_says_the_type_of_the_error_never_its_message(simple_etl, caplog, monkeypatch):
@@ -991,6 +962,35 @@ def test_closing_when_no_session_was_kept_is_nothing():
     SimpleTestETL(name="unfetched_etl", retry_delay=0).close_http_session()
 
 
+class AskingThroughTheTransportETL(SimpleTestETL):
+    """An ETL whose extract asks through ``http_session``, the session whose transport asks again on its own."""
+
+    def __init__(self):
+        super().__init__(name="transport_etl", retry_delay=0)
+
+    def extract(self) -> list[dict]:
+        self.http_session.get(ADDRESS, timeout=5)
+        return self.extract_data_payload
+
+
+def test_a_run_whose_transport_gave_up_says_it_once_at_error_and_never_through_urllib3(monkeypatch, caplog):
+    """The transport of ``http_session`` asks again three times on its own, and each retry made urllib3 log the address, key
+    included, into the common log (T-423). The ETL keeps one line at ERROR, the one of its stage: the class of the error."""
+    etl = AskingThroughTheTransportETL()
+    _no_proxies(etl, monkeypatch)
+    new_conn = _source_that_never_answers(monkeypatch)
+
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(ETLError, match="ETL process 'transport_etl' failed: ConnectionError"):
+            etl.run()
+
+    assert new_conn.call_count == 16  # four connections per attempt of the stage, four attempts of the stage
+    said = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name]
+    assert [message for level, message in said if level == "ERROR"] == ["extract failed after 4 attempts: ConnectionError"]
+    assert [record.getMessage() for record in caplog.records if record.name.startswith("urllib3")] == []
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
 class FetchingETL(SimpleTestETL):
     """An ETL whose extract asks one address through the base's ``fetch_url`` (T-401)."""
 
@@ -1034,7 +1034,25 @@ def test_fetch_url_asks_a_source_that_never_answers_three_times(monkeypatch):
         etl.fetch_url("https://source.invalid/feed")
 
     assert new_conn.call_count == 3
-    assert time.sleep.call_count == 2  # two seconds and four: before the second attempt and before the third
+    assert time.sleep.call_count == 2  # two seconds each: before the second attempt and before the third
+
+
+def test_fetch_url_waits_two_seconds_before_each_of_its_two_new_attempts():
+    """The docstring of ``fetch_url`` promised «two and four seconds» apart (T-423).
+
+    The waits are read from the wait strategy of its own decorator, as tenacity reads one before each new attempt:
+    two seconds and two seconds. ``multiplier=1`` with ``min=2``: the wait doubles with the attempt, and is never
+    under two. A strategy changed without the docstring fails here, and so does a docstring changed without it.
+    """
+    retrying = BaseETL._request.retry
+    state = RetryCallState(retry_object=retrying, fn=None, args=(), kwargs={})
+    waits = []
+    for _ in range(2):  # before the second attempt and before the third
+        waits.append(retrying.wait(state))
+        state.prepare_for_next_attempt()
+
+    assert waits == [2.0, 2.0]
+    assert "two seconds and two seconds" in BaseETL.fetch_url.__doc__
 
 
 ADDRESS = "https://example.invalid/feed?key=NOT-A-REAL-KEY"  # made up, the key included: no request leaves this file
@@ -1299,3 +1317,87 @@ def test_the_warning_of_a_summary_that_cannot_be_written_says_the_class_of_the_e
     assert metrics.is_successful
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Failed to write ETL run summary")] == ["Failed to write ETL run summary: PermissionError"]
     _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
+# --- one ERROR line where the failure occurs, the rest at DEBUG (T-423) ---
+#
+# When a stage of ``run()`` used up its attempts, three ERROR lines went under the logger of the ETL: the stage's, the line of
+# ``handle_exception`` and the timer's, which said «completed» of a run that had failed. The line nearest to the failure stays
+# at ERROR, with its text; the other two go out at DEBUG. Whether a run fails does not change.
+
+_SECONDS = re.compile(r" in \d+\.\d{3}s$")  # the seconds at the end of the line of the timer
+
+
+def _said_under(etl, caplog) -> list[tuple[str, str]]:
+    """``(level, message)`` for every record of the logger of the ETL, which is the logger of its timer too. The seconds at the end of a timer's line are left out."""
+    return [(record.levelname, _SECONDS.sub("", record.getMessage())) for record in caplog.records if record.name == etl.logger.name]
+
+
+def _timer(said: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The lines of the timer among ``said``: when it started and when it ended."""
+    return [(level, message) for level, message in said if message.startswith(("Starting operation: ", "Operation "))]
+
+
+def test_a_stage_that_fails_after_its_attempts_leaves_one_error_line_and_the_rest_at_debug(simple_etl, caplog):
+    """The line of the stage is the one at ERROR. The line of ``handle_exception`` keeps its text and goes out at DEBUG, and the timer says «failed», at DEBUG."""
+    simple_etl.extract = MagicMock(side_effect=ETLError("the parser lost the feed"))
+
+    with caplog.at_level(logging.DEBUG, logger=simple_etl.logger.name):
+        with pytest.raises(ETLError, match="ETL process 'test_etl' failed: ETLError: the parser lost the feed"):
+            simple_etl.run()
+
+    said = _said_under(simple_etl, caplog)
+    assert [(level, message) for level, message in said if level == "ERROR"] == [("ERROR", "extract failed after 4 attempts: ETLError: the parser lost the feed")]
+    assert [(level, message) for level, message in said if message.startswith("Exception occurred")] == [("DEBUG", "Exception occurred in test_etl: ETLError: the parser lost the feed")]
+    assert _timer(said) == [("INFO", "Starting operation: ETL_test_etl"), ("DEBUG", "Operation ETL_test_etl failed")]
+
+
+def test_a_stage_whose_request_gave_up_leaves_one_error_line_and_the_rest_at_debug(monkeypatch, caplog):
+    """The same with the line that says the request gave up (T-401): it is the one at ERROR."""
+    etl = FetchingETL()
+    _no_proxies(etl, monkeypatch)
+    monkeypatch.setattr(time, "sleep", MagicMock())
+    monkeypatch.setattr(requests.Session, "get", MagicMock(side_effect=_refusal()))
+
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
+        with pytest.raises(ETLError):
+            etl.run()
+
+    said = _said_under(etl, caplog)
+    assert [(level, message) for level, message in said if level == "ERROR"] == [("ERROR", "extract failed, its request gave up: ConnectionError")]
+    assert [(level, message) for level, message in said if message.startswith("Exception occurred")] == [("DEBUG", "Exception occurred in fetching_etl: ConnectionError")]
+    assert _timer(said) == [("INFO", "Starting operation: ETL_fetching_etl"), ("DEBUG", "Operation ETL_fetching_etl failed")]
+
+
+def test_a_run_that_fails_outside_its_stages_keeps_the_line_of_handle_exception_at_error(monkeypatch, caplog):
+    """No stage said this failure: the checkpoint of the run, which it could not remove after its load. The line of ``handle_exception`` is the one that names the error, and it stays at ERROR."""
+    etl = SimpleTestETL(name="stuck_checkpoint_etl")
+    unlink = Path.unlink
+
+    def refusing(self, *args, **kwargs):
+        if self.parent.name == "checkpoints":  # the checkpoint of the run, removed after its load
+            raise PermissionError(13, "The file is in use")
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refusing)
+
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
+        with pytest.raises(ETLError, match=r"PermissionError: \[Errno 13\] The file is in use"):
+            etl.run()
+
+    assert etl.load_called  # the stages went well; the run failed after them
+    said = _said_under(etl, caplog)
+    assert [(level, message) for level, message in said if level == "ERROR"] == [("ERROR", "Exception occurred in stuck_checkpoint_etl: PermissionError: [Errno 13] The file is in use")]
+    assert _timer(said) == [("INFO", "Starting operation: ETL_stuck_checkpoint_etl"), ("DEBUG", "Operation ETL_stuck_checkpoint_etl failed")]
+
+
+def test_a_successful_run_logs_no_error_and_still_logs_its_end_at_info(simple_etl, caplog):
+    """The end of a run that went well keeps its line, its level and its text."""
+    with caplog.at_level(logging.DEBUG, logger=simple_etl.logger.name):
+        simple_etl.run()
+
+    said = _said_under(simple_etl, caplog)
+    assert not [message for level, message in said if level == "ERROR"]
+    assert _timer(said) == [("INFO", "Starting operation: ETL_test_etl"), ("INFO", "Operation ETL_test_etl completed")]
+    ends = [record.getMessage() for record in caplog.records if record.getMessage().startswith("Operation ETL_test_etl")]
+    assert len(ends) == 1 and re.fullmatch(r"Operation ETL_test_etl completed in \d+\.\d{3}s", ends[0])

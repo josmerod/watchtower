@@ -1010,21 +1010,22 @@ def test_a_failed_request_is_said_by_its_class_and_its_status_in_the_log_and_in_
     adhd_etl_instance.max_retries = 0  # one attempt of the stage: the request is the level that retries (T-401)
     stage = "eSearch" if failing == "esearch" else "eFetch"
 
-    with caplog.at_level(logging.WARNING, logger=adhd_etl_instance.logger.name), pytest.raises(ETLError, match="ETL process 'test_adhd_etl' failed"):
+    with caplog.at_level(logging.DEBUG, logger=adhd_etl_instance.logger.name), pytest.raises(ETLError, match="ETL process 'test_adhd_etl' failed"):
         adhd_etl_instance.run()
 
     assert mock_get.call_count == gets
     assert mock_sleep.call_count == 2  # a pause before each new attempt (patched, so nobody waits)
-    loud = s.loud(caplog, adhd_etl_instance.logger.name)
-    assert loud[:3] == [
+    assert s.loud(caplog, adhd_etl_instance.logger.name) == [  # since T-423 the base class says a failed run once, where the stage failed
         s.Said("ERROR", f"Error during {stage} request: {said}", False),
         s.Said("ERROR", f"extract failed, its request gave up: {said}", False),  # the base class, once the request has given up
-        s.Said("ERROR", f"Exception occurred in test_adhd_etl: {said}", False),  # the base class, closing the failed run
     ]
-    assert len(loud) == 4 and loud[3].message.startswith("Operation ETL_test_adhd_etl completed in ")  # the timer of the run
-    for record in loud:
-        assert record.traceback is False
-        _says_neither_address(record.message)
+    # The line of ``handle_exception`` and the timer's say the failure again at DEBUG: the same class, never the address
+    quiet = [record for record in caplog.records if record.name == adhd_etl_instance.logger.name and record.getMessage().startswith(("Exception occurred", "Operation "))]
+    assert [(record.levelname, record.getMessage()) for record in quiet[:1]] == [("DEBUG", f"Exception occurred in test_adhd_etl: {said}")]
+    assert len(quiet) == 2 and quiet[1].levelname == "DEBUG" and quiet[1].getMessage().startswith("Operation ETL_test_adhd_etl failed in ")
+    for record in quiet:
+        assert record.exc_info is None
+        _says_neither_address(record.getMessage())
     summary = _latest_summary(adhd_etl_instance)
     assert (summary["success"], summary["status"], summary["error_count"]) == (False, "failed", 1)
     assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [(type_, said)]

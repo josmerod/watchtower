@@ -12,7 +12,6 @@ by that tab's own functions, with a link that opens the tab.
 """
 
 import json
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -23,7 +22,7 @@ from dash.development.base_component import Component
 from dash.exceptions import PreventUpdate
 
 from src.exceptions.base import error_text
-from src.utils.datetime_utils import in_utc
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
@@ -79,16 +78,16 @@ def _fmt_dt(raw: Any) -> str:
     The instant is printed in the time of València, as Cinema and Valencia print
     theirs: the digest and the watchers write their stamps in UTC, and a stamp
     without its zone is UTC as well (T-409), so one instant is never printed two
-    ways. A stamp that is no ISO date is shown as it comes.
+    ways. ``read_stamp()`` answers the instant whichever way it is said (T-428).
+    A stamp that is no ISO date is shown as it comes.
     """
     text = str(raw or "")
     if not text:
         return ""
     try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return in_utc(read_stamp(text)).astimezone(_MADRID).strftime("%d %b %Y %H:%M")
     except ValueError:
         return text
-    return in_utc(moment).astimezone(_MADRID).strftime("%d %b %Y %H:%M")
 
 
 def _card(title: str, body: Any, badge_text: str | None = None, color: str = "primary") -> dbc.Card:

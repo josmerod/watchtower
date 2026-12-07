@@ -162,6 +162,21 @@ def _json_texts(node: Any) -> Any:
             yield from _json_texts(child)
 
 
+def test_a_rule_made_by_hand_takes_its_id_from_the_epoch_of_the_clock(isolated_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-428: the id of a rule made by hand is ``rule_`` and the epoch of the clock: an identifier, which nothing reads as an instant.
+
+    The epoch is taken from ``utc_now()``, a value without its zone, so it is read on the clock of the machine: the line reads
+    no date. The stamps of the rule are the store's own once it is written (T-409, ``test_the_stamps_a_new_rule_is_dated_with_name_utc``).
+    """
+    evening = datetime(2026, 12, 6, 18, 0)
+    monkeypatch.setattr(notifications_tab, "utc_now", lambda: evening)
+    form = {"rule-name-input": ("value", "Una regla"), "rule-description-input": ("value", ""), "rule-is-active": ("value", True)}
+
+    _post(_app(), "rule-save-status", "children", {"rule-modal-save": ("n_clicks", 1)}, state=form)
+
+    assert [rule["id"] for rule in NotificationsManager().load_rules()] == [f"rule_{int(evening.timestamp())}"]
+
+
 class TestGetRuleId:
     """Tests for the ``_get_rule_id`` helper."""
 

@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import pytest
 import requests
 
+import src.models.base as the_base
 from src.config.settings import get_settings
 from src.etl.expanded import github_analytics_etl as module
 from Tests.etl.clocks import madrid_clock, utc_clock
@@ -120,6 +121,25 @@ def test_a_repository_of_the_search_keeps_the_dates_of_the_source_as_they_came(m
     for field, moment in (("created_at", BORN), ("updated_at", datetime(2026, 12, 1, 8, 30, tzinfo=UTC)), ("pushed_at", datetime(2026, 12, 5, 9, 0, tzinfo=UTC))):
         assert datetime.fromisoformat(record[field]) == moment
         assert record[field].endswith(("Z", "+00:00"))
+
+
+THE_DATES = {"created_at": "2024-05-01T10:00:00Z", "updated_at": "2026-12-01T08:30:00Z", "pushed_at": "2026-12-05T09:00:00Z"}  # the three dates of GITHUB_REPO, made up
+
+
+@pytest.mark.parametrize("absent", ["updated_at", "created_at"], ids=["an item with no updated_at", "an item with no created_at"])
+def test_a_repository_of_the_search_whose_item_brings_no_date_keeps_none_in_it(monkeypatch: pytest.MonkeyPatch, absent: str) -> None:
+    """The search documents the three dates in every item, so a real answer shows nothing: the ETL hands the model ``None`` for a date its item does not
+    carry, and the model took the clock of the run in ``updated_at``. It keeps ``None`` there, and the other dates as they came: the clock is in
+    ``scraped_at``, and it names its zone."""
+    monkeypatch.setattr(the_base, "utc_now", lambda: FROZEN.replace(tzinfo=None))  # the clock the base's validator reads: pinned, so the field shows it if the model inherits it again
+    etl = _etl(_Answer(200, payload={"items": [{key: value for key, value in GITHUB_REPO.items() if key != absent}]}))
+
+    etl.run()
+
+    (record,) = _saved(etl)
+    assert record[absent] is None
+    assert {field: record[field] for field in THE_DATES} == {**THE_DATES, absent: None}  # the other two, as the search wrote them
+    assert record["scraped_at"].endswith("+00:00")
 
 
 def test_the_reader_gives_a_date_as_it_came_and_the_same_instant_whatever_way_it_names_its_zone() -> None:

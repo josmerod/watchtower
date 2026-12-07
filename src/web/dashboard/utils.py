@@ -7,7 +7,7 @@ import dash
 import pandas as pd
 from dash import dcc
 
-from src.utils.datetime_utils import first_of_year_or_month
+from src.utils.datetime_utils import first_of_year_or_month, in_utc, read_stamp
 from src.utils.file_system import find_project_root
 
 # What every graph states in its layout, as ``**DARK_FIGURE``. Plotly draws a figure for a white page unless told
@@ -90,10 +90,10 @@ def parse_date_universal(date_str, component_name="Unknown"):
 
     # Try ISO format first
     try:
-        dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-        # A date without a zone is UTC, as the freshness watcher reads it (T-215): astimezone() would take it as the
-        # local time of this process, and a bare date would become the evening before.
-        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+        # read_stamp() answers the instant in UTC whatever way the file says it (T-409): a date without a zone is UTC, as the
+        # freshness watcher reads it (T-215), and astimezone() alone would take it as the local time of this process, a bare
+        # date becoming the evening before. The dashboard keeps an aware clock: in_utc() names the zone of the answer.
+        return in_utc(read_stamp(date_str))
     except ValueError:
         pass
 

@@ -33,4 +33,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/github/stack_eol_etl.py", "HANDED", "errors = [the_error_itself(exc, utc_now())]"): "The clock goes to the_error_itself(), which writes it as the timestamp of the error through utc_stamp().",
     ("etl/github/stack_releases_etl.py", "HANDED", "ended=ended,"): "The end of the run goes to build_run_summary(), which writes it as end_time through utc_stamp() after naive_utc().",
     ("etl/github/stack_releases_etl.py", "HANDED", "errors = [the_error_itself(exc, utc_now())]"): "The clock goes to the_error_itself(), which writes it as the timestamp of the error through utc_stamp().",
+    # A date built by hand (BUILT): the datetime is a check, and what reaches the file is the text of the source.
+    (
+        "etl/benchmarks/model_leaderboard_etl.py",
+        "BUILT",
+        "date = datetime(year, int(matched.group(2) or 1), int(matched.group(3) or 1))",
+    ): "The release date of models.dev, a DAY of the catalog (YYYY-MM-DD, or YYYY-MM when it gives no day), built by hand in clean_release_date() only to see that it is a calendar day after 1970: the function answers the text of the source or None, and that text is what join_modelsdev() puts in release_date; the datetime itself reaches no file.",
 }

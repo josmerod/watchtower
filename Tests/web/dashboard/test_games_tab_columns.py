@@ -8,6 +8,7 @@ Fixtures only: the loaders read files written under tmp_path, never data/.
 
 import inspect
 import json
+import logging
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -348,7 +349,7 @@ def test_the_bundles_of_ggdeals_are_read_by_the_tab_and_never_served_by_the_api(
     assert "ggdeals_bundles.json" not in api_files
 
 
-def test_the_standalone_app_names_every_bundle_file_the_loader_reads(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path, capsys) -> None:
+def test_the_standalone_app_names_every_bundle_file_the_loader_reads(monkeypatch: pytest.MonkeyPatch, fresh_games_data, tmp_path, caplog) -> None:
     """``python -m src.web.dashboard.components.games_tab`` says which files to check when the packs did not load: its list is the loader's, so a source cannot fall out of it."""
     asked: list[str] = []
 
@@ -362,9 +363,10 @@ def test_the_standalone_app_names_every_bundle_file_the_loader_reads(monkeypatch
     monkeypatch.setattr(games_tab, "file_exists", lambda path: False)  # the tab itself then finds no file at all, as on a checkout without data
     monkeypatch.setattr(games_tab, "load_all_games_data", lambda: None)
 
-    games_tab.build_test_app()
+    with caplog.at_level(logging.DEBUG, logger=games_tab.__name__):  # the lines of the stand-alone app go out at DEBUG
+        games_tab.build_test_app()
 
-    (line,) = [text for text in capsys.readouterr().out.splitlines() if "Check if" in text and "bundles" in text]
+    (line,) = [text for text in _said(caplog) if "Check if" in text and "bundles" in text]
     assert asked == ["bundles.json", "humblebundles.json", "ggdeals_bundles.json"]  # one question per file, in the order of the loader
     assert all(name in line for name in asked)
 
@@ -480,21 +482,26 @@ def _sources_under(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         monkeypatch.setattr(games_tab, repo, games_tab.GamesRepository(str(tmp_path / file_name)))
 
 
-def test_the_standalone_app_builds_without_a_single_file(clean_slate, monkeypatch: pytest.MonkeyPatch, tmp_path, capsys) -> None:
+def _said(caplog) -> list[str]:
+    """What the logger of the module wrote since the test began."""
+    return [record.getMessage() for record in caplog.records if record.name == games_tab.__name__]
+
+
+def test_the_standalone_app_builds_without_a_single_file(clean_slate, monkeypatch: pytest.MonkeyPatch, tmp_path, caplog) -> None:
     _sources_under(monkeypatch, tmp_path)
 
-    games_tab.load_all_games_data()
-    assert capsys.readouterr().out.count("Attempted to load all games data.") == 1  # load_all_games_data printed it twice
-
-    app = games_tab.build_test_app()
+    with caplog.at_level(logging.DEBUG, logger=games_tab.__name__):  # the lines of the whole load and of the stand-alone app go out at DEBUG
+        games_tab.load_all_games_data()
+        assert _said(caplog).count("Attempted to load all games data.") == 1  # load_all_games_data logged it twice
+        app = games_tab.build_test_app()
 
     assert isinstance(app, dash.Dash)
     assert set(games_tab.DATA_LOADED_SUCCESSFULLY) == set(KEYS)  # the loaders add "trending" to both dicts
     assert not any(games_tab.DATA_LOADED_SUCCESSFULLY.values())
     assert "Faltan todos los archivos de datos de juegos. Ejecuta los ETL correspondientes." in _texts(app.layout)
-    printed = capsys.readouterr().out
-    assert "Data for 'trending' not loaded or empty - 0 records." in printed
-    assert "Check if" in printed and "itchio_trending.json" in printed
+    logged = _said(caplog)
+    assert "Games Test: Data for 'trending' not loaded or empty - 0 records." in logged
+    assert any("Check if" in text and "itchio_trending.json" in text for text in logged)
 
 
 def test_the_standalone_app_renders_every_subtab_with_its_data(clean_slate, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
