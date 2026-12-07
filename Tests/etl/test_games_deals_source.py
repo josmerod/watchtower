@@ -377,18 +377,65 @@ def test_an_error_raised_while_a_feed_is_parsed_is_named_by_its_type_too(feeds, 
     assert _names(tmp_path / "data" / "games") == []  # nothing was written
 
 
-def test_what_the_line_about_a_malformed_feed_quotes_carries_no_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """The warning that a feed is malformed stays as it is: feedparser is handed the body, never the address.
+# --- What the line of a malformed feed says of the error of the parser (T-465) ---
+# The three lines quoted the exception of the parser as text. Its message can carry the address of the feed, and with it
+# what the address carries. The line says now what error_text keeps of the error (T-410): its class, and its message only
+# when it quotes no address. The feed is named as before, by its word, and the run ends as it ended.
+MALFORMED = {  # what each line says before the error of the parser
+    "deals": "Deals RSS feed is malformed or could not be parsed properly. Bozo exception: ",
+    "bundles": "Bundles RSS feed is malformed. Bozo exception: ",
+    "giveaways": "Giveaways RSS feed is malformed. Bozo exception: ",
+}
+MADE_UP = "https://example.invalid/feeds/{}/feed.xml"  # made up: the address the error of the parser quotes below; no site answers it
+
+
+def _parser_that_stopped_on(monkeypatch: pytest.MonkeyPatch, body: bytes, lost: BaseException) -> None:
+    """The parser hands ``body`` back as a feed it stopped on, with ``lost`` as its error, as feedparser does when its strict parser
+    gives up; the other feeds it parses for real."""
+    real_parse = etl.feedparser.parse
+
+    def parse(document: bytes, *args, **options):
+        parsed = real_parse(document, *args, **options)
+        if document == body:
+            parsed["bozo"] = 1
+            parsed["bozo_exception"] = lost
+        return parsed
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+
+
+def _lines_of_a_malformed_feed(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if "is malformed" in record.getMessage()]
+
+
+@pytest.mark.parametrize("name", list(MALFORMED))
+def test_the_line_of_a_malformed_feed_names_the_feed_and_the_class_of_an_error_whose_message_quotes_an_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """T-465: the line interpolated the exception of the parser as text. It names the feed, as before, and says the error the way T-410
+    says one: its class, and its message only when it quotes no address. The feed keeps its entries: the run reads and saves, as before."""
+    _parser_that_stopped_on(monkeypatch, feeds["bodies"][_feed_url(name)], ValueError(f"could not parse {MADE_UP.format(name)}"))
+
+    with caplog.at_level(logging.WARNING):
+        etl.main()  # no SystemExit
+
+    assert _lines_of_a_malformed_feed(caplog) == [f"{MALFORMED[name]}ValueError"]
+    assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
+    assert _records(tmp_path, name)  # the feed was read and saved, as before
+
+
+@pytest.mark.parametrize("name", list(MALFORMED))
+def test_what_the_line_about_a_malformed_feed_quotes_carries_no_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str) -> None:
+    """The warning that a feed is malformed quotes no address: feedparser is handed the body, never the address.
 
     What it says of a body it could not read is an error of the parser and the place in the body (an HTML page
-    gives ``<unknown>:2:0: syntax error``), so the line quotes no address and no content of the feed. This pins it.
+    gives ``<unknown>:2:0: syntax error``), and the line says its class too since T-465: where the parser stopped,
+    and no address and no content of the feed. This pins it.
     """
-    feeds["bodies"][etl.GIVEAWAYS_RSS] = NOT_THE_FEED["an HTML page"]
+    feeds["bodies"][_feed_url(name)] = NOT_THE_FEED["an HTML page"]
 
     with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
         etl.main()
 
     assert excinfo.value.code == 1
-    malformed = [record.getMessage() for record in caplog.records if "malformed" in record.getMessage()]
-    assert malformed == ["Giveaways RSS feed is malformed. Bozo exception: <unknown>:2:0: syntax error"]
+    malformed = _lines_of_a_malformed_feed(caplog)
+    assert malformed == [f"{MALFORMED[name]}SAXParseException: <unknown>:2:0: syntax error"]
     assert "http" not in malformed[0] and "Maintenance" not in malformed[0]  # neither an address nor the body

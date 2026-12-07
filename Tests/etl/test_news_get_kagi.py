@@ -805,3 +805,62 @@ def test_the_line_of_an_article_that_cannot_be_processed_names_the_type_of_the_e
     assert processed == {"business": []}  # the article is left out
     assert _error_lines(caplog) == ["Error processing Kagi business article: ValueError"]
     assert not any(MARK in record.getMessage() for record in caplog.records)
+
+
+# --- The error of the parser is said as T-410 says an error, never as it is (T-465) ---
+# The warning of a feed that did not parse interpolated the exception of the parser as text. Its message can carry the address of the feed, and
+# with it what the address carries. The line says now what error_text keeps of the error: its class, and its message only when it quotes no
+# address. The feed is named as before, by its category, and the run ends as it ended: a feed that did not parse costs that feed alone.
+MADE_UP = "https://example.invalid/feeds/kagi/{}/feed.xml"  # made up: the address the error of the parser quotes below; no site answers it
+STUCK = "science"  # the category of the feed the tests below make the parser stop on
+TRUNCATED = _rss(_item("Cut short", "https://kite.kagi.com/link/cut")).partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+
+
+def _parser_that_stops_on(monkeypatch: pytest.MonkeyPatch, lost: Exception) -> None:
+    """The parser reads every feed for real and hands the feed of ``STUCK`` back as one it stopped on, with ``lost`` as its error, as feedparser
+    does when its strict parser gives up."""
+    real_parse = etl.parse
+
+    def parse(response: Any) -> feedparser.FeedParserDict:
+        parsed = real_parse(response)
+        if response.url == FEEDS[STUCK]:
+            parsed["bozo"] = 1
+            parsed["bozo_exception"] = lost
+        return parsed
+
+    monkeypatch.setattr(etl, "parse", parse)
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the module's logger wrote at WARNING."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "WARNING"]
+
+
+def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_by_its_category_and_the_class_of_an_error_whose_message_quotes_the_address(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """T-465: the line interpolated the exception of the parser as text. It names the feed by its category, as before, and says the error the way
+    T-410 says one: its class, and its message only when it quotes no address. A feed that did not parse costs that feed alone, as before."""
+    _previous(root)
+    _parser_that_stops_on(monkeypatch, ValueError(f"could not parse {MADE_UP.format(STUCK)}"))
+    _serve(monkeypatch, _one_entry(URLS[0]), **{url: _one_entry(url) for url in URLS})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()  # exit 0: five feeds of six were read
+
+    assert _warnings(caplog) == [f"Error parsing feed from Kagi {STUCK}: ValueError"]
+    assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
+    assert set(saved(root)) == set(FEEDS) - {STUCK}  # that feed alone is lost, as before: its two files stay as they were
+    assert sleeps == PAUSES_AROUND * len(URLS)  # the request succeeded: nothing to try again
+
+
+def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_of_it(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """The error of the parser itself quotes no address: its class and where it stopped are said."""
+    _previous(root)
+    _serve(monkeypatch, _one_entry(URLS[0]), **({url: _one_entry(url) for url in URLS} | {FEEDS[STUCK]: _Answer(TRUNCATED)}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()  # exit 0: five feeds of six were read
+
+    (line, *others) = _warnings(caplog)
+    assert not others and line.startswith(f"Error parsing feed from Kagi {STUCK}: SAXParseException: ")
+    assert "example.invalid" not in caplog.text
+    assert set(saved(root)) == set(FEEDS) - {STUCK}  # as before: nothing of that feed was read, and its files stay as they were

@@ -23,6 +23,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from src.constants.etl import ARXIV_API_USER_AGENT
+from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.watchers.base_watcher import BaseWatcher
 
@@ -160,7 +161,7 @@ class ArxivWatcher(BaseWatcher):
             except requests.RequestException as exc:
                 self._last_request_at = time.monotonic()
                 failure = exc
-                self.logger.warning(f"Attempt {attempt}/{self.REQUEST_ATTEMPTS} failed for the arXiv API: {exc!s}")
+                self.logger.warning(f"Attempt {attempt}/{self.REQUEST_ATTEMPTS} failed for the arXiv API: {error_text(exc)}")
                 continue
             self._last_request_at = time.monotonic()
             if response.status_code == 429 or response.status_code >= 500:
@@ -235,7 +236,9 @@ class ArxivWatcher(BaseWatcher):
         try:
             current_papers = self.fetch_and_extract_all()
         except Exception as e:
-            self.last_check_skipped = f"the fetch failed: {e}"
+            # The ETL writes this text into its own ERROR line: the message of a request error repeats the whole address of the
+            # page, key included, so it is said as ``error_text`` keeps it (T-479). The class stays, the status when it carries one.
+            self.last_check_skipped = f"the fetch failed: {error_text(e)}"
             self.logger.error(f"Check skipped, the previous state stays ({self.last_check_skipped})")
             return
 

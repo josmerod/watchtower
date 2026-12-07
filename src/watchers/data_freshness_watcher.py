@@ -53,7 +53,8 @@ from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.watchers.base_watcher import BaseWatcher
 
-logger = get_logger("DataFreshnessWatcher")
+# The logger of the module, named by its path as a script with an entry point does: run by its own file, ``__name__`` is "__main__".
+logger = get_logger("src.watchers.data_freshness_watcher")
 
 # Registry of the platform's key data files. Thresholds: most ETLs run on the
 # 2h scheduler, so warn_hours=26 means "missed a full day of runs" and

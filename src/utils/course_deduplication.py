@@ -8,6 +8,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import read_stamp
 from src.utils.logging import get_logger
 
@@ -129,7 +130,7 @@ def deduplicate_courses_file(
         return output_path, removed_count
 
     except Exception as e:
-        logger.error(f"Error deduplicating courses file {file_path}: {e}")
+        logger.error(f"Error deduplicating courses file {file_path}: {error_text(e)}")
         return file_path, 0
 
 

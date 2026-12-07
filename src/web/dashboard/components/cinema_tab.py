@@ -47,7 +47,7 @@ from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository, RepositoryError
 from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
-from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, MONTHS_ES, MONTHS_FULL_ES, get_data_path
 
 logger = get_logger(__name__)
 
@@ -90,8 +90,6 @@ DAY_INPUT = "cinema-day.active_tab"
 _MADRID = ZoneInfo("Europe/Madrid")
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 _WEEKDAYS_FULL = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
-_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
-_MONTHS_FULL = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 # A session whose time cannot be read: last in every order, and never "started".
 _NEVER = datetime.max.replace(tzinfo=_MADRID)
 
@@ -205,7 +203,7 @@ def _is_tomorrow(day: date, reference: date) -> bool:
 
 def _short_day(day: date) -> str:
     """A day as the bar and a week print it: "sáb 28 nov"."""
-    return f"{_WEEKDAYS[day.weekday()]} {day.day} {_MONTHS[day.month - 1]}"
+    return f"{_WEEKDAYS[day.weekday()]} {day.day} {MONTHS_ES[day.month - 1]}"
 
 
 def _bar_label(day: date, reference: date, with_month: bool) -> str:
@@ -221,7 +219,7 @@ def _bar_label(day: date, reference: date, with_month: bool) -> str:
 def day_heading(day: date, reference: date) -> str:
     """The selected day in full, over its list: "Hoy, sábado 28 de noviembre", "jueves 10 de diciembre"."""
     lead = "Hoy, " if _is_today(day, reference) else "Mañana, " if _is_tomorrow(day, reference) else ""
-    return f"{lead}{_WEEKDAYS_FULL[day.weekday()]} {day.day} de {_MONTHS_FULL[day.month - 1]}"
+    return f"{lead}{_WEEKDAYS_FULL[day.weekday()]} {day.day} de {MONTHS_FULL_ES[day.month - 1]}"
 
 
 def published_days(sessions: Iterable[dict[str, Any]], reference: date) -> list[dict[str, Any]]:
@@ -724,7 +722,7 @@ def _updated_line(status: dict[str, Any]) -> str:
         moment = in_utc(read_stamp(status.get("generated_at") or "")).astimezone(_MADRID)
     except ValueError:
         return ""
-    return f"Actualizado: {moment.day} {_MONTHS[moment.month - 1]} {moment.year} · {moment.strftime('%H:%M')}"
+    return f"Actualizado: {moment.day} {MONTHS_ES[moment.month - 1]} {moment.year} · {moment.strftime('%H:%M')}"
 
 
 def footer(status: dict[str, Any]) -> html.P:

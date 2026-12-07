@@ -325,6 +325,12 @@ Non-obvious rules that keep work correct and reviewable:
 - **Agents working in parallel** get disjoint file scopes. Never `git stash`,
   `git restore`, `git checkout` or `git reset` outside your own files: another
   agent's uncommitted work lives in the same tree.
+- **Commit between test runs.** pre-commit takes the unstaged changes out
+  of the worktree while its hooks run and puts them back at the end: a
+  test run that reads the same worktree during a commit sees, for a few
+  seconds, the tree as it was committed and fails on work that is there.
+  Let the run end, then commit; never commit from a second shell of a
+  worktree while a run is in flight.
 - **Worktrees** have no `.venv` (the first `uv run` syncs one) and no `.env`.
   If `git status` shows many modified files right after a checkout, check
   `git diff --ignore-cr-at-eol --stat` before believing it.

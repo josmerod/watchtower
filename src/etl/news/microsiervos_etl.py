@@ -4,6 +4,7 @@ import feedparser
 
 from src.etl.base import SimpleETL
 from src.etl.news._feed import utc_name_as_offset
+from src.exceptions.base import error_text
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
@@ -61,7 +62,8 @@ class MicrosiervosETL(SimpleETL):
         feed = feedparser.parse(content)
 
         if feed.bozo:
-            logger.warning(f"Error parsing feed: {feed.bozo_exception}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.warning(f"Error parsing feed: {error_text(feed.bozo_exception)}")
 
         entries = []
         for entry in feed.entries:

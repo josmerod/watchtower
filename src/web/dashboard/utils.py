@@ -2,6 +2,7 @@
 
 import os
 from datetime import UTC, datetime
+from typing import Any
 
 import dash
 import pandas as pd
@@ -67,6 +68,18 @@ def get_config_path(*path_parts):
 def file_exists(filepath):
     """Check if a file exists and is a file (not a directory)."""
     return os.path.isfile(filepath)
+
+
+# The names of the months of the page, abbreviated («6 dic 2026 04:30») and in full («miércoles 6 de enero»). The
+# page speaks Spanish, and the locale of the process has no say in it: ``%b`` of ``strftime`` answers in that locale,
+# and the header of Digest said «Semana del 29 Nov … al 06 Dec …» inside a sentence in Spanish. Ten tabs had each
+# stopped that with a table of its own, all the same twelve (T-467); they read these two now. The abbreviated names:
+# Benchmarks (``_fmt_day``), Cinema (``_short_day``, ``_updated_line``), Digest (``_fmt_dt``), Metrics (``_MONTHS``),
+# Notifications (``_format_created``), Price Watch (``short_day``), Saved items (``saved_when``), Security
+# (``_format_cve_date``) and Tech Radar (``_week_label``). The full names: Cinema (``day_heading``) and Valencia
+# (``_MONTHS``). ``Tests/web/dashboard/test_one_table_of_months.py`` fails on a copy of the twelve elsewhere.
+MONTHS_ES: tuple[str, ...] = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+MONTHS_FULL_ES: tuple[str, ...] = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 
 
 def parse_date_universal(date_str, component_name="Unknown"):
@@ -157,6 +170,31 @@ def parse_date_universal(date_str, component_name="Unknown"):
     if len(date_str) > 3 and date_str not in ("N/A", "null", "None", "undefined"):
         logger.debug(f"Debug ({component_name}): Could not parse date: '{date_str[:50]}{'...' if len(date_str) > 50 else ''}'")
     return None
+
+
+# The words that stand for nothing in a cell: the filler of the loaders of the cloud catalogs, and what a missing value reads like.
+_NOTHING = frozenset({"n/a", "nan", "null", "none", "undefined"})
+
+
+def filled(value: Any) -> Any:
+    """The value when it says something: not missing, not blank, not an empty list and not a word that stands for nothing; else ``None``."""
+    if isinstance(value, (list, tuple, dict)):
+        return value if value else None
+    if value is None or pd.isna(value):
+        return None
+    text = str(value).strip()
+    return value if text and text.lower() not in _NOTHING else None
+
+
+def cell(row: dict, key: str) -> Any:
+    """What a cell of a table shows: the value when it says something, "N/A" when the key is missing or its value is empty (T-444, T-473).
+
+    ``row.get(key, "N/A")`` fills a missing key alone: a value the catalog left empty went to the cell as it came, and the
+    cell stayed empty. Born in the Learning tab for its Coursera cells (T-444); every table of Learning reads it since
+    T-473, and the four of Games (bundles, deals, giveaways and trending). Each table reads the link of a title apart.
+    """
+    value = filled(row.get(key))
+    return value if value is not None else "N/A"
 
 
 def _is_click(entry: dict) -> bool:

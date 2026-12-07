@@ -18,6 +18,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]  # sklearn ships no stubs for this module
 from sklearn.preprocessing import Normalizer
 
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
@@ -97,7 +98,7 @@ class NLPContentClassifier:
                 if not nltk.download(resource_name, quiet=True):
                     self.logger.warning(f"NLTK did not serve {resource_name}: keyword extraction will fail until it is installed (the image bakes it in, T-301)")
             except Exception as error:  # the index is a third party: being unreachable is an ordinary case offline
-                self.logger.warning(f"Could not ask NLTK for {resource_name} ({error!s}): keyword extraction will fail until it is installed (the image bakes it in, T-301)")
+                self.logger.warning(f"Could not ask NLTK for {resource_name} ({error_text(error)}): keyword extraction will fail until it is installed (the image bakes it in, T-301)")
 
     def extract_keywords(self, text: str, top_n: int = 10) -> list[str]:
         """Extract most important keywords from text.

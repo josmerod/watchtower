@@ -397,7 +397,7 @@ class TestARepoThatAnswers404:
             assert get_github_repo_info("https://github.com/test/repo") is None
 
         errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
-        assert len(errors) == 1 and errors[0] == f"HTTP error fetching GitHub repo test/repo: {status_code} Client Error"
+        assert len(errors) == 1 and errors[0] == f"HTTP error fetching GitHub repo test/repo: HTTPError {status_code}"
         assert [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING] == []
 
 

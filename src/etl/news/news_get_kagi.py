@@ -9,6 +9,7 @@ import requests
 
 # Add the project root to the path to ensure imports work correctly
 from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, parse, refusal
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, replace_file
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
@@ -102,7 +103,8 @@ def get_kagi_rss_data(max_retries: int = 3, retry_delay: int = 5) -> dict[str, l
             feed = None  # logged with its cause by ``_fetch_feed``: one dead category is not a dead source
         if feed is not None:
             if feed.bozo:
-                logger.warning(f"Error parsing feed from Kagi {category}: {feed.bozo_exception}")
+                # The class of the error, and its message when it quotes no address (T-410)
+                logger.warning(f"Error parsing feed from Kagi {category}: {error_text(feed.bozo_exception)}")
             elif not feed.entries:
                 logger.warning(f"No entries found in Kagi RSS feed for {category}")
             else:

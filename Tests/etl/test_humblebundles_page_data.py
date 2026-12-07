@@ -481,3 +481,64 @@ def test_a_run_where_no_listing_could_be_read_keeps_what_the_browser_got(monkeyp
     assert (debug / "humble_software_page.html").read_text(encoding="utf-8") == CHALLENGE
     assert site.screenshots == [_screenshot(fresh_root, kind) for kind in ("games", "books", "software", "all")]
     assert _saved(fresh_root) == previous  # the debug files aside, nothing took the place of the last good bundles
+
+
+# --- What is said of a bundle that could not be read, and of a page kept for a look (T-475) ---#
+
+MADE_UP = "https://example.invalid/games/a-bundle?token=made-up"  # made up: no site answers it and the key is no key; it stands for what a message of an error can quote
+
+
+class _ElementWhoseMarkupCannotBeRead:
+    """What ``_extract_bundle_info`` asks of a markup element before it holds a link: the first question fails."""
+
+    name = "div"
+
+    def select_one(self, selector: str):
+        raise RuntimeError(f"could not read the markup of {MADE_UP}")
+
+
+class _BundleObjectWhoseDataCannotBeRead(dict):
+    """An object of the script data: asked for its machine name, it fails."""
+
+    def get(self, key, default=None):
+        raise RuntimeError(f"could not read the data of {MADE_UP}")
+
+
+def _lines_at(caplog: pytest.LogCaptureFixture, level: int, start: str) -> list[str]:
+    """The lines of the ETL's logger at ``level`` that start with ``start``, in order."""
+    return [record.getMessage() for record in caplog.records if record.name == "HumbleBundleETL" and record.levelno == level and record.getMessage().startswith(start)]
+
+
+def test_the_debug_line_of_a_bundle_that_could_not_be_read_from_the_markup_says_the_class_of_an_error_whose_message_quotes_an_address(scraper: etl.HumbleBundleScraper, caplog: pytest.LogCaptureFixture) -> None:
+    """The line quoted the message of the error. It says what ``error_text`` keeps of it: the class alone when the message quotes an address, and at DEBUG as before."""
+    caplog.set_level(logging.DEBUG, logger="HumbleBundleETL")
+
+    assert scraper._extract_bundle_info(_ElementWhoseMarkupCannotBeRead(), "games") is None  # the bundle is missed, never malformed, as before
+
+    assert _lines_at(caplog, logging.DEBUG, "Failed to extract bundle info: ") == ["Failed to extract bundle info: RuntimeError"]
+    assert "example.invalid" not in caplog.text and "could not read" not in caplog.text
+
+
+def test_the_debug_line_of_a_bundle_that_could_not_be_read_from_the_script_data_says_the_class_of_an_error_whose_message_quotes_an_address(scraper: etl.HumbleBundleScraper, caplog: pytest.LogCaptureFixture) -> None:
+    """The same for an object of the script data: the class of the error, and neither the address nor the message, at DEBUG."""
+    caplog.set_level(logging.DEBUG, logger="HumbleBundleETL")
+
+    assert scraper._extract_bundle_from_js_object(_BundleObjectWhoseDataCannotBeRead({"product_machine_name": "a_tool"}), "all") is None
+
+    assert _lines_at(caplog, logging.DEBUG, "Failed to extract bundle from JS object: ") == ["Failed to extract bundle from JS object: RuntimeError"]
+    assert "example.invalid" not in caplog.text and "could not read" not in caplog.text
+
+
+def test_the_line_of_a_page_kept_for_a_look_is_a_warning_that_names_the_two_paths_it_kept(monkeypatch: pytest.MonkeyPatch, fresh_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The line of a page kept for a look was one INFO line among those of a healthy run. It is a WARNING now, with the same words and the same two paths, and both files are there."""
+    caplog.set_level(logging.INFO, logger="HumbleBundleETL")
+    page = _FakePage(CHALLENGE)
+
+    run_coroutine(etl.HumbleBundleScraper()._keep_debug_page(page, "books", CHALLENGE))
+
+    kept = [record for record in caplog.records if record.name == "HumbleBundleETL" and record.getMessage().startswith("Kept what the books listing showed in ")]
+    assert [logging.getLevelName(record.levelno) for record in kept] == ["WARNING"]
+    debug = os.path.join(str(fresh_root), DEBUG)
+    assert kept[0].getMessage() == f"Kept what the books listing showed in {os.path.join(debug, 'humble_books_page.html')} and {os.path.join(debug, 'humble_books_page.png')}"
+    assert (fresh_root / DEBUG / "humble_books_page.html").read_text(encoding="utf-8") == CHALLENGE  # the page as the browser got it
+    assert page.screenshots == [os.path.join(debug, "humble_books_page.png")]

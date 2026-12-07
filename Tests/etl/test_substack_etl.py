@@ -343,7 +343,7 @@ def test_a_page_answered_with_a_200_is_a_newsletter_that_answered_nothing(monkey
 
     assert [call["url"] for call in calls] == [_url("alpha"), _url("beta")] and pauses == []  # answered: not asked again
     assert _errors(caplog) == []
-    assert [line for line in _warnings(caplog) if "returned errors" in line] == ["Feed for 'alpha' returned errors: text/html is not an XML media type"]
+    assert _returned_errors(caplog) == ["Feed for 'alpha' returned errors: NonXMLContentType: text/html is not an XML media type"]  # the class of the parser's error, and its message: it quotes no address (T-465)
     assert [post["newsletter"] for post in _saved(etl)] == ["beta"]
     assert _summary(etl)["status"] == "ok"
     _assert_no_address(caplog.records)
@@ -656,3 +656,59 @@ def test_published_at_names_its_zone_and_the_instant_of_the_feed() -> None:
 
     assert article["published_at"] == "2026-12-04T10:00:00+00:00"
     assert datetime.fromisoformat(article["published_at"]) == datetime(*pieces[:6], tzinfo=UTC)  # the same instant, with its zone
+
+
+# --- The error of the parser is said as T-410 says an error, never as it is (T-465) ---
+# The warning of a newsletter feed that returned errors interpolated the exception of the feed parser as text. Its message can carry the address of
+# the feed, and with it what the address carries. The line says now what error_text keeps of the error: its class, and its message only when it
+# quotes no address. The newsletter keeps being named as before, by its slug, and the run ends as it ended: the feed is skipped and not counted as failed.
+MADE_UP = "https://example.invalid/feeds/newsletters/alpha/feed"  # made up: the address the error of the parser quotes below; no site answers it
+TRUNCATED = _feed(ONE_POST).partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+
+
+def _parser_that_stops_with(monkeypatch: pytest.MonkeyPatch, lost: Exception) -> None:
+    """The helper reads every document for real and hands it back as one the parser stopped on, with ``lost`` as its error, as feedparser does
+    when its strict parser gives up. The module says the warning only of a feed without posts, so the document has none."""
+    real_parse = feedparser.parse
+
+    def parse(document: bytes, *args: Any, **options: Any) -> feedparser.FeedParserDict:
+        parsed = real_parse(document, *args, **options)
+        parsed["bozo"] = 1
+        parsed["bozo_exception"] = lost
+        return parsed
+
+    monkeypatch.setattr(feedparser, "parse", parse)
+
+
+def _returned_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The warnings that say a newsletter feed returned errors."""
+    return [line for line in _warnings(caplog) if "returned errors" in line]
+
+
+def test_the_warning_of_a_feed_that_did_not_parse_names_the_newsletter_and_the_class_of_an_error_whose_message_quotes_an_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """T-465: the warning interpolated the exception of the parser as text. It names the newsletter, as before, by its slug, and says the error the
+    way T-410 says one: its class, and its message only when it quotes no address. The feed is skipped and not counted as failed, as before."""
+    etl = _etl()
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, GOOD, **{_url("alpha"): _Answer(_feed())})  # a document without posts: the warning is said of it alone
+    _parser_that_stops_with(monkeypatch, ValueError(f"could not parse {MADE_UP}"))
+
+    assert etl.run().is_successful is True
+
+    assert _returned_errors(caplog) == ["Feed for 'alpha' returned errors: ValueError"]
+    assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
+    assert [post["newsletter"] for post in _saved(etl)] == ["beta"] and _summary(etl)["status"] == "ok"
+
+
+def test_the_warning_of_a_feed_that_is_not_well_formed_names_the_newsletter_and_keeps_what_the_parser_said_of_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, pauses: list[float]) -> None:
+    """The error of the parser itself quotes no address: its class and where it stopped are said, and the newsletter is named as before, by its slug."""
+    etl = _etl()
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, GOOD, **{_url("alpha"): _Answer(TRUNCATED)})
+
+    assert etl.run().is_successful is True
+
+    (line, *others) = _returned_errors(caplog)
+    assert not others and line.startswith("Feed for 'alpha' returned errors: SAXParseException: ")
+    assert [post["newsletter"] for post in _saved(etl)] == ["beta"]
+    _assert_no_address(caplog.records)

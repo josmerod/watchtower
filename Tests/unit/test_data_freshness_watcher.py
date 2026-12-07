@@ -1573,7 +1573,11 @@ def test_a_date_the_source_gives_without_its_day_is_read_as_the_first_of_its_mon
 # those against the thresholds. The files of this section come out of the ETLs' own code, over faked feeds, so the keys the registry
 # names are the keys the ETLs write. No request leaves a test: ``requests.get`` is faked, and no file lands under the checkout.
 
-WATCHER = "DataFreshnessWatcher"  # the name the watcher gives its logger
+def _watcher_logger() -> str:
+    """The name the watcher gives its logger. Read off the module and never typed: it is the path of its module now (T-474), and the tests of T-439 had typed the name of its class, so the two changes met and four of them read no line."""
+    from src.watchers import data_freshness_watcher
+
+    return data_freshness_watcher.logger.name
 
 
 def _rss(*items: str) -> bytes:
@@ -1646,7 +1650,7 @@ def _seen(entry: dict, root: Path) -> dict:
 
 def _said(caplog: pytest.LogCaptureFixture) -> list[str]:
     """What the watcher wrote, in order."""
-    return [record.getMessage() for record in caplog.records if record.name == WATCHER]
+    return [record.getMessage() for record in caplog.records if record.name == _watcher_logger()]
 
 
 def test_self_hosted_is_registered_by_the_feed_keys_its_etl_writes(tmp_path, monkeypatch):
@@ -1708,7 +1712,7 @@ def test_a_feed_missing_from_the_file_is_not_a_date_and_the_line_says_so(tmp_pat
     records = _self_hosted_file(monkeypatch, tmp_path, {first: [2]})  # no previous file, and the second feed could not be read
     assert [record["platform"] for record in records] == [first]
 
-    with caplog.at_level("WARNING", logger=WATCHER):
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
         record = _seen(entry, tmp_path)
     assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 2.0, 1.0)  # said, and not counted as a feed forever old
     assert _said(caplog) == [f"Freshness of {entry['label']}: 1 of its 2 feeds dates nothing in selfhosted_latest.json: {second} (missing from the file)"]
@@ -1723,7 +1727,7 @@ def test_a_feed_whose_entries_carry_no_readable_date_is_said_and_dates_nothing(t
     records = _self_hosted_file(monkeypatch, tmp_path, {first: [None], second: [2]})
     assert [record["published"] for record in records if record["platform"] == first] == [""]  # the ETL saves "" and leaves it to "fetched_at", the clock of the run
 
-    with caplog.at_level("WARNING", logger=WATCHER):
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
         record = _seen(entry, tmp_path)
     assert (record["status"], record["content_age_hours"]) == ("fresh", 2.0)  # the dated feed; "fetched_at" is never taken for a date
     assert _said(caplog) == [f"Freshness of {entry['label']}: 1 of its 2 feeds dates nothing in selfhosted_latest.json: {first} (no readable 'published')"]
@@ -1737,7 +1741,7 @@ def test_a_file_no_entry_of_which_carries_a_readable_date_is_judged_by_its_own_d
     platforms = [feed["platform"] for feed in etl.RSS_FEEDS]
     _self_hosted_file(monkeypatch, tmp_path, {platform: [None] for platform in platforms})
 
-    with caplog.at_level("WARNING", logger=WATCHER):
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
         record = _seen(entry, tmp_path)
     assert (record["status"], record["age_hours"]) == ("fresh", 1.0) and "content_age_hours" not in record
     assert _said(caplog) == [f"Freshness of {entry['label']}: no entry of selfhosted_latest.json carries a readable 'published'; the file's own date decides"]
@@ -1784,7 +1788,7 @@ def test_cloud_updates_and_the_security_feed_are_judged_by_their_worst_feed_too(
     assert entries["cloud_updates"]["content_feeds"] == [f"cloud_{source}" for source in cloud_feeds]
     records = _cloud_updates_file(monkeypatch, tmp_path, {cloud_feeds[0]: [2], cloud_feeds[1]: [4 * 30 * 24]})
     assert {record["source"] for record in records} == set(entries["cloud_updates"]["content_feeds"][:2])
-    with caplog.at_level("WARNING", logger=WATCHER):
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
         record = _seen(entries["cloud_updates"], tmp_path)
     assert (record["status"], record["content_age_hours"]) == ("critical", 2880.0)
     assert _said(caplog) == [f"Freshness of {entries['cloud_updates']['label']}: 1 of its 3 feeds dates nothing in cloud_updates_latest.json: {entries['cloud_updates']['content_feeds'][2]} (missing from the file)"]
@@ -1796,7 +1800,7 @@ def test_cloud_updates_and_the_security_feed_are_judged_by_their_worst_feed_too(
     assert entries["security"]["content_feeds"] == ["cisa_kev", *news]
     written = _security_file(monkeypatch, tmp_path, [10 * 24], {news[0]: [2], news[1]: [2], news[2]: [4 * 30 * 24]})
     assert [record["published"] for record in written["items"] if record["source"] == "cisa_kev"] == [_ago(10 * 24)[:10]]
-    with caplog.at_level("WARNING", logger=WATCHER):
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
         record = _seen(entries["security"], tmp_path)
     assert (record["status"], record["content_age_hours"]) == ("critical", 2880.0)  # a news feed four months silent, next to the others
     assert _said(caplog) == []  # every listing is in the file
@@ -1809,7 +1813,7 @@ def test_cloud_updates_and_the_security_feed_are_judged_by_their_worst_feed_too(
     # A listing that could not be read is out of the file: it is said, and it is not a date. So is one that answered with no date, each by its reason
     _security_file(monkeypatch, tmp_path, None, {news[0]: [None], news[1]: [2], news[2]: [2]})
     caplog.clear()
-    with caplog.at_level("WARNING", logger=WATCHER):
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
         record = _seen(entries["security"], tmp_path)
     assert record["status"] == "fresh"
     assert _said(caplog) == [f"Freshness of {entries['security']['label']}: 2 of its 4 feeds dates nothing in security_latest.json: cisa_kev (missing from the file), {news[0]} (no readable 'published')"]
