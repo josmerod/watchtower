@@ -27,7 +27,7 @@ from src.services import data_loader
 
 client = TestClient(app)
 
-LOGGER = "src.api.routers"
+LOGGER = routers.logger.name  # read off the module (T-491): every use below follows a rename of its logger
 
 # Made up: the host and the key. The record of a source that gives the link of a record as a list, and the link carries its key.
 HOST = "example.invalid"

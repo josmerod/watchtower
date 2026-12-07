@@ -333,7 +333,7 @@ def test_the_gdrive_upload_says_why_it_does_not_run_without_pydrive2(project: Pa
     monkeypatch.setattr("src.config.settings.get_settings", lambda: settings)
     monkeypatch.setattr(backup_utils, "GoogleAuth", None)
 
-    with caplog.at_level(logging.WARNING, logger="RunBackup"):
+    with caplog.at_level(logging.WARNING, logger=run_backup.logger.name):  # read off the script (T-491): never typed
         assert run_backup.upload_to_gdrive_best_effort(project) is False
 
     assert "PyDrive2 is not installed" in caplog.text

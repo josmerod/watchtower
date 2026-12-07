@@ -137,7 +137,7 @@ class TestScavengingFeedLog:
         monkeypatch.setattr(scavenging_etl, "get_project_root", lambda: tmp_path)
         monkeypatch.setattr(scavenging_etl, "fetch_rss_entries", lambda url: [{"title": "Course", "link": "https://example.test/t/1", "published": "", "summary": "s"}])
 
-        with caplog.at_level(logging.INFO, logger="src.etl.goldigging.goldigging_scavenging_etl"):
+        with caplog.at_level(logging.INFO, logger=scavenging_etl.logger.name):
             scavenging_etl.process_category("courses", {"ipt": {"type": "rss", "url": self.FEED}})
 
         assert "Fetching courses/ipt -> https://iptorrents.com/t.rss" in caplog.text
@@ -158,7 +158,7 @@ class TestScavengingFeedLog:
         monkeypatch.setattr(requests, "get", lambda url, **kwargs: answer)
         monkeypatch.setattr(feedparser, "parse", refuse)
 
-        with caplog.at_level(logging.ERROR, logger="src.etl.goldigging.goldigging_scavenging_etl"), pytest.raises(Exception) as caught:
+        with caplog.at_level(logging.ERROR, logger=scavenging_etl.logger.name), pytest.raises(Exception) as caught:
             scavenging_etl.fetch_rss_entries("https://tracker.example/t.rss?u=12345;tp=abc")
 
         assert type(caught.value).__name__ == "FeedUnavailable" and str(caught.value) == "OSError"

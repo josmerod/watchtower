@@ -32,8 +32,8 @@ def _isolated_data_root(tmp_path, monkeypatch):
 
 
 def test_a_failed_request_is_logged_by_its_type_never_its_message(caplog):
-    caplog.set_level(logging.ERROR, logger="ETL.newsapi_expanded")
     etl_of_news = NewsApiETL(api_key=KEY, queries=["ai"], categories=["business"])  # one of each; an empty list means "all"
+    caplog.set_level(logging.ERROR, logger=etl_of_news.logger.name)  # the logger of the instance, as the base class named it (T-491)
     etl_of_news._http_session = _Refusing()
 
     assert etl_of_news.extract() == []  # the run goes on: requests that failed are not the ETL's failure

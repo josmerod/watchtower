@@ -97,7 +97,7 @@ def test_a_run_that_succeeds_closes_the_breaker(etl: FailingETL) -> None:
 # breaker had opened. The base class builds the breaker with its own logger, and every line of the breaker goes under it, the
 # INFO ones too; a breaker built alone keeps the logger of the module. The breaker writes no line at DEBUG today.
 
-OWN_NAME = "src.etl.circuit_breaker"  # the logger of the module, for a breaker that is given none
+OWN_NAME = circuit_breaker.logger.name  # the logger of the module, read off it and never typed (T-491), for a breaker that is given none
 BEGINS = ("Circuit breaker for", "Failed to load circuit breaker state", "Failed to save circuit breaker state")  # how the lines of the breaker begin
 
 
