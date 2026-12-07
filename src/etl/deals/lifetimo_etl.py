@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.ecommerce import LifetimeDeal
 from src.utils.file_system import ensure_directories, write_json_whole
 from src.utils.logging import get_logger
@@ -44,10 +45,12 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
         self.logger.info(f"Found {len(articles)} deal articles.")
 
         extracted_data = []
+        skipped_without_title = 0
         for art in articles:
             try:
                 title_tag = art.find("h3", class_="elementor-post__title")
                 if not title_tag:
+                    skipped_without_title += 1
                     continue
                 a_tag = title_tag.find("a")
                 title = a_tag.text.strip() if a_tag else title_tag.text.strip()
@@ -70,6 +73,15 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                 extracted_data.append({"deal_id": deal_id, "title": title, "url": url, "description": description, "date_str": date_str, "categories": categories})
             except Exception as e:
                 self.logger.warning(f"Error parsing deal article: {e}")
+
+        if skipped_without_title:
+            # One line per run, with the two counts and never an address: each article used to be skipped in silence (T-440)
+            self.logger.warning(f"Skipped {skipped_without_title} of {len(articles)} articles: no title element")
+        if articles and skipped_without_title == len(articles):
+            # Articles were found and not one has its title: the markup of the page changed. A run that ends at zero every cycle
+            # looks like a quiet day, so it fails here instead, and the file of the run before stays. A page with no article at all
+            # is an empty run, which the streak rule of the base class counts (T-214).
+            raise ETLError(f"All {len(articles)} articles of the page were skipped, none with a title element: the page's markup changed", etl_name=self.name, phase="extract")
 
         return extracted_data
 

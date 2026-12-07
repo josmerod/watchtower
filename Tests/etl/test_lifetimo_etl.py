@@ -167,3 +167,105 @@ def test_the_file_names_the_zone_and_the_instant_whatever_the_clock_of_the_machi
     saved = json.loads((tmp_path / "data" / "deals" / "lifetimo_deals.json").read_text(encoding="utf-8"))
     assert [deal["last_checked_at"] for deal in saved] == ["2026-12-06T17:05:00+00:00"]  # the same text under both clocks
     assert datetime.fromisoformat(saved[0]["last_checked_at"]) == FROZEN
+
+
+# An article without its title element used to be skipped with no line at all (T-440). A change in the page that emptied the
+# titles left the run at exit 0, with the file of the run before and nothing said. The articles skipped are counted now: one
+# WARNING line per run says how many of how many were read, and a page whose every article is skipped fails the run.
+
+
+def _deal(number: int, *, titled: bool = True) -> str:
+    """One article of a doubled page: with the title Lifetimo gives a deal, or without it, as a page whose markup changed gives it."""
+    title = f'<h3 class="elementor-post__title"><a href="https://example.invalid/deals/{number}">Deal {number}</a></h3>' if titled else ""  # a made-up address: no site is asked
+    return f'<article class="elementor-post platform-ai">{title}<div class="elementor-post__excerpt">What deal {number} is about</div><span class="elementor-post-date">05/12/2026</span></article>'
+
+
+def _page(*articles: str):
+    """A 200 whose page lists ``articles``, and none when it lists no deal."""
+    body = "".join(articles).encode()
+
+    class _Page:
+        content = body
+
+        def raise_for_status(self):
+            return None
+
+    return lambda url, **kwargs: _Page()
+
+
+def _skipped_lines(caplog) -> list[str]:
+    """What was said of skipped articles, from any logger: the line of the module and nothing else."""
+    return [line.message for line in s.loud(caplog) if "Skipped" in line.message]
+
+
+@pytest.mark.parametrize("titles", [(True, False, True), (False, True, True, True, False)], ids=["one of three", "two of five"])
+def test_the_articles_without_a_title_are_counted_in_one_warning_line_and_the_run_ends_well(monkeypatch, caplog, titles):
+    """Every article with its title goes in. One WARNING line, and one alone, says how many articles were skipped of how many were read; it names no address, and the run ends well."""
+    monkeypatch.setattr(etl.requests, "get", _page(*[_deal(number, titled=titled) for number, titled in enumerate(titles, 1)]))
+    etl_instance = etl.LifetimoETL()
+    etl_instance.max_retries = 0
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        metrics = etl_instance.run()
+
+    skipped, total = titles.count(False), len(titles)
+    said = f"Skipped {skipped} of {total} articles: no title element"
+    assert metrics.records_loaded == total - skipped and metrics.is_successful
+    assert s.loud(caplog, etl_instance.logger.name) == [s.Said("WARNING", said, False)]
+    assert _skipped_lines(caplog) == [said]
+    assert "example.invalid" not in said
+
+
+def test_a_page_whose_every_article_is_skipped_fails_the_run_and_the_previous_file_stays(monkeypatch, tmp_path, caplog):
+    """Articles were found and every one was skipped: ``extract()`` raises its own error, the base class ends the run with it, no deal and no checkpoint is written, and the deals file of the run before stays byte for byte."""
+    monkeypatch.setattr(etl.requests, "get", _page(*[_deal(number, titled=False) for number in (1, 2, 3)]))
+    etl_instance = etl.LifetimoETL()
+    etl_instance.max_retries = 0
+    deals_file = tmp_path / "data" / "deals" / "lifetimo_deals.json"
+    deals_file.parent.mkdir(parents=True)
+    deals_file.write_bytes(PREVIOUS)
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        with pytest.raises(ETLError):
+            etl_instance.run()
+
+    said = "ETLError: All 3 articles of the page were skipped, none with a title element: the page's markup changed"
+    assert etl_instance.metrics.is_successful is False and etl_instance.metrics.records_loaded == 0
+    summary = json.loads((Path(etl_instance.output_dir) / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert (summary["status"], summary["success"], summary["records_loaded"], summary["error_count"]) == ("failed", False, 0, 1)
+    assert [(entry["type"], entry["message"]) for entry in summary["errors_detail"]] == [("ETLError", said)]  # the class of the error and what error_text says: its message, a local error's
+    assert [path.name for path in Path(etl_instance.output_dir).iterdir() if not path.name.startswith("run_summary_")] == []  # under output/: the summaries alone
+    assert not (etl_instance.checkpoint_dir / "latest.json").exists()  # a failed run leaves no checkpoint behind
+    assert [path.name for path in deals_file.parent.iterdir()] == ["lifetimo_deals.json"] and deals_file.read_bytes() == PREVIOUS  # no deal is written
+    assert _skipped_lines(caplog) == ["Skipped 3 of 3 articles: no title element"]  # the count is said before the run fails
+    _says_nothing_of_the_page(caplog.text, json.dumps(summary))
+
+
+def test_a_page_whose_every_article_has_its_title_says_nothing_of_skipped_articles(monkeypatch, caplog):
+    """No article is skipped: no line says that any was, and no line at WARNING or above comes out of the run."""
+    monkeypatch.setattr(etl.requests, "get", _page(*[_deal(number) for number in (1, 2, 3)]))
+    etl_instance = etl.LifetimoETL()
+    etl_instance.max_retries = 0
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        metrics = etl_instance.run()
+
+    assert metrics.records_loaded == 3 and metrics.is_successful
+    assert s.loud(caplog, etl_instance.logger.name) == [] and _skipped_lines(caplog) == []
+
+
+def test_a_page_with_no_article_at_all_is_an_empty_run_as_before(monkeypatch, tmp_path, caplog):
+    """The page lists no deal: no article was found, so none was skipped and the run does not fail here. It ends without records as it always did, under the streak rule of the base class (T-214), and the file of the run before stays."""
+    monkeypatch.setattr(etl.requests, "get", _page())
+    etl_instance = etl.LifetimoETL()
+    etl_instance.max_retries = 0
+    deals_file = tmp_path / "data" / "deals" / "lifetimo_deals.json"
+    deals_file.parent.mkdir(parents=True)
+    deals_file.write_bytes(PREVIOUS)
+
+    with caplog.at_level(logging.WARNING, logger=etl_instance.logger.name):
+        metrics = etl_instance.run()  # the first of three empty runs in a row: it does not raise
+
+    summary = json.loads((Path(etl_instance.output_dir) / "run_summary_latest.json").read_text(encoding="utf-8"))
+    assert metrics.records_loaded == 0 and (summary["status"], summary["empty_streak"], summary["error_count"]) == ("empty", 1, 0)
+    assert _skipped_lines(caplog) == [] and deals_file.read_bytes() == PREVIOUS
