@@ -1,5 +1,5 @@
 """Name the tests that pytest never collects: a module under ``Tests/`` that holds them under another name, and a
-module named like a test that lives outside ``Tests/``.
+module named like a test that lives outside ``Tests/``; and name a test that runs a coroutine with ``asyncio.run``.
 
 pytest collects a file only when its name is ``test_*.py`` or ``*_test.py`` (``python_files`` in
 ``pyproject.toml``), so a helper that grows a ``def test_...`` stays green while nothing runs it. And it collects
@@ -10,11 +10,14 @@ whatever it holds. This is the hook ``check-test-names`` of ``.pre-commit-config
 Usage, from the root of the repository (pre-commit runs it there):
     uv run --no-project --offline python scripts/check_test_names.py
 
-Two rules over the tracked files, each with its line:
+Three rules over the tracked files, each with its line:
 - A ``.py`` file under ``Tests/`` whose name does not start with ``test_`` and that defines a test: one line per
   test, naming the file, the test and its line; a source that does not parse has its line too.
 - A ``.py`` file outside ``Tests/`` whose name is ``test_*.py`` or ``*_test.py``: one line naming the file, unless
   ``ALLOWED_OUTSIDE`` holds it.
+- A ``.py`` file under ``Tests/`` that calls ``asyncio.run(...)``: one line per call, unless ``ALLOWED_ASYNCIO_RUN``
+  holds it; and an import that brings the function or the module in under another name, which hides the calls
+  (T-481).
 
 Exit status: 0 when no module offends, 1 when one does and when the files could not be listed or read.
 
@@ -36,6 +39,24 @@ OUTSIDE = "pytest never collects it: it lives outside Tests/"
 #: as git prints it, and the reason. Empty since T-450 retired the three that were there. An entry that names a file
 #: the tree no longer holds fails ``Tests/unit/test_check_test_names.py``.
 ALLOWED_OUTSIDE: dict[str, str] = {}
+
+#: The third rule (T-481). The browser specs of ``Tests/e2e`` keep Playwright's sync client started for the whole
+#: session, and between its two sync calls the "running loop" marker of asyncio stays set in pytest's thread: a plain
+#: ``asyncio.run()`` there passes when its file runs alone and fails, or breaks the client, in the whole suite.
+RUNS_A_LOOP = "runs a coroutine in the thread of pytest: a test takes run_coroutine() from Tests/conftest (T-321)"
+ANOTHER_NAME = f"brings asyncio.run under another name, and its calls escape this rule; {RUNS_A_LOOP}"
+#: The calls of ``asyncio.run`` under ``Tests/`` that stay: the path of the file, as git prints it, and the start of
+#: the line of the call (its text without the indentation), each with its reason. An entry spares one call. An entry
+#: that names a call the tree no longer holds fails the hook and ``Tests/unit/test_check_test_names.py``.
+ALLOWED_ASYNCIO_RUN: dict[tuple[str, str], str] = {
+    ("Tests/unit/test_conftest.py", "asyncio.run(refused)"): (
+        "the test of run_coroutine itself: it proves that a plain run is refused in a thread pytest marked as running a loop, and the call is inside a function started in another thread"
+    ),
+    ("Tests/etl/test_goldigging_deals_stamps.py", "etl.extract = lambda: asyncio.run(etl._extract_product_data("): (
+        "the lambda calls asyncio.run by name when etl.extract runs, one line before monkeypatch.setattr redirects asyncio.run to run_coroutine"
+    ),
+    ("Tests/etl/test_goldigging_deals_stamps.py", "etl.extract = lambda: asyncio.run(_read_cards("): ("the same, one line before its own redirect of asyncio.run to run_coroutine"),
+}
 
 
 def named_like_a_test(name: str) -> bool:
@@ -121,8 +142,63 @@ def stale_allowances(tracked: Iterable[str], allowed: Mapping[str, str]) -> list
     return [path for path in allowed if path not in present]
 
 
+def _names_of_asyncio_run(tree: ast.AST) -> list[tuple[int, bool]]:
+    """Where the module calls ``asyncio.run``, and where it brings that function or the module in under another name.
+
+    A call is read as a tree, never as text: the same words in a docstring, in a comment or in a string are no call.
+    ``import asyncio`` and ``from asyncio import sleep`` are left alone: what follows them is read by the first kind.
+
+    Returns:
+        Pairs of a line and whether it is such an import, in the order of the lines.
+    """
+    found: list[tuple[int, bool]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run" and isinstance(node.func.value, ast.Name) and node.func.value.id == "asyncio":
+            found.append((node.lineno, False))
+        elif (isinstance(node, ast.Import) and any(alias.name == "asyncio" and alias.asname for alias in node.names)) or (
+            isinstance(node, ast.ImportFrom) and node.module == "asyncio" and any(alias.name == "run" for alias in node.names)
+        ):
+            found.append((node.lineno, True))
+    return sorted(found)
+
+
+def find_asyncio_run_offenders(files: Iterable[tuple[str, str]], allowed: Mapping[tuple[str, str], str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """Name the calls of ``asyncio.run`` in the modules under ``Tests/`` that no entry of the allowlist spares.
+
+    A test runs a coroutine through ``run_coroutine()`` (``Tests/conftest``, T-321). A call is matched to an entry by
+    the path of its file and the start of its line, each entry to one call alone, in the order of ``allowed``. A
+    module that does not parse gives nothing here: the first rule names it.
+
+    Args:
+        files: Pairs of a path relative to the root of the repository and the text of the module.
+        allowed: The allowlist: ``(path, start of the line)`` and its reason.
+
+    Returns:
+        One line per call and per import that is not spared, in the order of ``files`` and of the lines of each
+        module; and the entries of the allowlist that matched no call.
+    """
+    lines: list[str] = []
+    spared: set[tuple[str, str]] = set()
+    for path, source in files:
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError:
+            continue
+        rows = source.split("\n")
+        for line, is_import in _names_of_asyncio_run(tree):
+            start = rows[line - 1].strip() if line <= len(rows) else ""
+            entry = next((key for key in allowed if key[0] == path and key not in spared and start.startswith(key[1])), None)
+            if is_import:
+                lines.append(f"{path}:{line}: {ANOTHER_NAME}")
+            elif entry is None:
+                lines.append(f"{path}:{line}: asyncio.run {RUNS_A_LOOP}")
+            else:
+                spared.add(entry)
+    return lines, [key for key in allowed if key not in spared]
+
+
 def main() -> int:
-    """Run the two rules over the tracked files of the repository of the current directory.
+    """Run the three rules over the tracked files of the repository of the current directory.
 
     Returns:
         0 when no module offends, 1 when one does and when the files could not be listed or read.
@@ -143,7 +219,9 @@ def main() -> int:
         except (OSError, UnicodeDecodeError) as error:
             print(f"check_test_names: {path} could not be read: {error}", file=sys.stderr)
             return 1
-    lines = find_offenders(files) + find_outside_offenders(tracked, ALLOWED_OUTSIDE)
+    not_spared, stale = find_asyncio_run_offenders(files, ALLOWED_ASYNCIO_RUN)
+    stale_lines = [f"{path}: the allowlist names a call of asyncio.run the file no longer holds: {start}" for path, start in stale]
+    lines = find_offenders(files) + not_spared + stale_lines + find_outside_offenders(tracked, ALLOWED_OUTSIDE)
     for line in lines:
         print(line)
     return 1 if lines else 0
