@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -19,6 +20,7 @@ from src.data_quality.deduplication import DeduplicationEngine
 from src.etl.base import BaseETL, ETLCheckpoint, ETLError
 from src.etl.base import DataFrameETL as ActualDataFrameETL
 from src.etl.base import SimpleETL as ActualSimpleETL
+from src.exceptions.etl import CheckpointError
 from src.models.base import BaseModel, TimestampedModel
 from src.utils.datetime_utils import utc_now
 
@@ -1399,6 +1401,159 @@ def test_the_warning_of_a_summary_that_cannot_be_written_says_the_class_of_the_e
     assert metrics.is_successful
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Failed to write ETL run summary")] == ["Failed to write ETL run summary: PermissionError"]
     _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
+# --- what a checkpoint or a purge that failed says (the form of T-410) ---
+#
+# A reader meets these lines after a failure. They printed the exception as it came (``{e}``): an OS error gave its text
+# without its class, a JSON error gave «Expecting value: …» alone and a validation error of Pydantic a paragraph; and the
+# checkpoint lines printed the whole path of a file that is always the same one, under the ETL's own folder. Each says now
+# what ``error_text`` says of the error, its class first, and the checkpoint file by its name.
+#
+# The purge says each file it skips, by its name under the output folder. A failure of the purge itself goes up to the run,
+# which says the step once and goes on. Until then the purge swallowed it in a line of its own, without the class of the
+# error, and the line of the run, «Retention step failed», was never written.
+
+
+def _refusing(monkeypatch, method: str, refused: Path, error: Exception) -> None:
+    """``Path.<method>`` refuses ``refused`` with ``error``; every other path goes through."""
+    original = getattr(Path, method)
+
+    def refusing(self: Path, *args, **kwargs):
+        if self == refused:
+            raise error
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, refusing)
+
+
+NOT_A_CHECKPOINT = "{}"  # a JSON file that is no checkpoint: three fields are missing
+
+
+def _said_by_the_etl(caplog, etl: SimpleTestETL) -> list[str]:
+    """The messages of the records of the ETL's logger among all the test captured."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+
+
+def test_a_checkpoint_that_cannot_be_read_is_said_with_the_class_of_the_error_and_the_file_by_its_name(monkeypatch, caplog):
+    """«I/O error loading checkpoint <the whole path>: [Errno 13] Permission denied» before: no class, and a path that the name
+    of the logger and of the file already say."""
+    etl = SimpleTestETL(name="checkpoint_unreadable", retry_delay=0)
+    (etl.checkpoint_dir / "latest.json").write_text(NOT_A_CHECKPOINT, encoding="utf-8")
+    _refusing(monkeypatch, "read_text", etl.checkpoint_dir / "latest.json", PermissionError(13, "Permission denied"))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):  # it raises as it always did
+        etl._load_checkpoint()
+
+    assert _said_by_the_etl(caplog, etl) == ["I/O error loading checkpoint latest.json: PermissionError: [Errno 13] Permission denied"]
+
+
+def test_a_checkpoint_that_is_not_json_is_said_with_the_class_of_the_error_and_the_file_by_its_name(caplog):
+    """«JSON decode error loading checkpoint <the whole path>: Expecting property name…» before: no class said what failed."""
+    etl = SimpleTestETL(name="checkpoint_not_json", retry_delay=0)
+    (etl.checkpoint_dir / "latest.json").write_text("{ not json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):
+        etl._load_checkpoint()
+
+    said = _said_by_the_etl(caplog, etl)
+    assert len(said) == 1 and said[0].startswith("JSON decode error loading checkpoint latest.json: JSONDecodeError: "), said
+
+
+def test_a_checkpoint_that_is_no_checkpoint_is_said_by_the_class_of_the_error_alone_and_the_file_by_its_name(caplog):
+    """The validation error of Pydantic was printed whole, a paragraph. Its text ends with the address of the documentation of
+    Pydantic, and ``error_text`` drops the message of an error that names an address: the class alone remains."""
+    etl = SimpleTestETL(name="checkpoint_not_one", retry_delay=0)
+    (etl.checkpoint_dir / "latest.json").write_text(NOT_A_CHECKPOINT, encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):
+        etl._load_checkpoint()
+
+    assert _said_by_the_etl(caplog, etl) == ["Pydantic validation error loading checkpoint latest.json: ValidationError"]
+
+
+@pytest.mark.parametrize(
+    ("how", "said"),
+    [
+        ("cannot be written", "I/O error saving checkpoint latest.json: PermissionError: [Errno 13] Permission denied"),
+        ("cannot be serialized", "Serialization error saving checkpoint latest.json: TypeError: Object of type set is not JSON serializable"),
+    ],
+)
+def test_a_checkpoint_that_cannot_be_saved_says_the_class_of_the_error_and_the_file_by_its_name(monkeypatch, caplog, how: str, said: str):
+    class UnserializableCheckpoint(ETLCheckpoint):
+        def model_dump_json(self, **kwargs):
+            raise TypeError("Object of type set is not JSON serializable")
+
+    etl = SimpleTestETL(name="checkpoint_not_saved", retry_delay=0)
+    checkpoint_class = UnserializableCheckpoint if how == "cannot be serialized" else ETLCheckpoint
+    checkpoint = checkpoint_class(etl_name=etl.name, checkpoint_id="page_1", timestamp=utc_now())
+    if how == "cannot be written":
+        _refusing(monkeypatch, "write_text", etl.checkpoint_dir / "latest.json", PermissionError(13, "Permission denied"))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(CheckpointError):  # it raises as it always did
+        etl._save_checkpoint(checkpoint)
+
+    assert _said_by_the_etl(caplog, etl) == [said]
+
+
+def test_the_purge_says_each_file_it_skips_by_its_name_under_the_output_folder_and_goes_on(monkeypatch, caplog):
+    """The name alone for a file at the top of the output folder, and the folder of one below: that is what the full path adds."""
+    etl = SimpleTestETL(name="purge_skips", retry_delay=0)
+    aged = time.time() - 400 * 86400  # older than any setting allows: 90 days by default, 730 at most
+    files = {}
+    for relative in ("old_top.json", "2026/old_nested.json", "old_gone.json", "old_latest.json"):
+        path = etl.output_dir / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+        os.utime(path, (aged, aged))
+        files[relative] = path
+    refused = [files["old_top.json"], files["2026/old_nested.json"]]
+    unlink = Path.unlink
+
+    def refusing(self: Path, *args, **kwargs):
+        if self in refused:
+            raise PermissionError(13, "Permission denied")
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refusing)
+    with caplog.at_level(logging.WARNING):
+        etl._purge_old_artifacts()
+
+    assert sorted(_said_by_the_etl(caplog, etl)) == sorted(
+        [
+            "Retention purge skipped for old_top.json: PermissionError: [Errno 13] Permission denied",
+            "Retention purge skipped for 2026/old_nested.json: PermissionError: [Errno 13] Permission denied",
+        ]
+    )
+    assert [files[name].exists() for name in files] == [True, True, False, True], "the two refused stay, the third is gone, the latest file is never touched"
+
+
+def test_a_purge_that_fails_as_a_whole_is_said_once_by_the_run_which_goes_on(monkeypatch, caplog):
+    """The purge raises what it cannot do, and writes no line of its own: the run says the step once, and ends as it would have."""
+    monkeypatch.setattr(Path, "glob", MagicMock(side_effect=OSError(5, "Input/output error")))
+    etl = SimpleTestETL(name="purge_fails", retry_delay=0)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(OSError):
+        etl._purge_old_artifacts()
+    assert caplog.records == []
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert etl.run().is_successful
+
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == ["Retention step failed: OSError: [Errno 5] Input/output error"]
+
+
+def test_a_purge_of_a_class_built_on_the_base_that_raises_does_not_fail_the_run(monkeypatch, caplog):
+    """The base of the portals has a purge of its own. Whatever such a purge raises, the run that already loaded its records ends
+    well, and says the step once."""
+    etl = SimpleTestETL(name="purge_override", retry_delay=0)
+    monkeypatch.setattr(etl, "_purge_old_artifacts", MagicMock(side_effect=OSError(5, "Input/output error")))
+
+    with caplog.at_level(logging.WARNING):
+        assert etl.run().is_successful
+
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == ["Retention step failed: OSError: [Errno 5] Input/output error"]
 
 
 # --- one ERROR line where the failure occurs, the rest at DEBUG (T-423) ---

@@ -269,7 +269,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             checkpoint_data = json.loads(checkpoint_file_path.read_text(encoding="utf-8"))
             return ETLCheckpoint(**checkpoint_data)
         except OSError as e:
-            self.logger.error(f"I/O error loading checkpoint {checkpoint_file_path}: {e}")
+            # The class of the error (``error_text``, the form of T-410) and the file by its name: it is always this one, under the
+            # ETL's own folder. Each line of a checkpoint that fails says so.
+            self.logger.error(f"I/O error loading checkpoint {checkpoint_file_path.name}: {error_text(e)}")
             raise CheckpointError(
                 f"I/O error loading checkpoint: {e}",
                 checkpoint_path=str(checkpoint_file_path),
@@ -277,7 +279,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 etl_name=self.name,
             ) from e
         except json.JSONDecodeError as e:
-            self.logger.error(f"JSON decode error loading checkpoint {checkpoint_file_path}: {e}")
+            self.logger.error(f"JSON decode error loading checkpoint {checkpoint_file_path.name}: {error_text(e)}")
             raise CheckpointError(
                 f"JSON decode error loading checkpoint: {e}",
                 checkpoint_path=str(checkpoint_file_path),
@@ -285,7 +287,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 etl_name=self.name,
             ) from e
         except PydanticValidationError as e:
-            self.logger.error(f"Pydantic validation error loading checkpoint {checkpoint_file_path}: {e}")
+            self.logger.error(f"Pydantic validation error loading checkpoint {checkpoint_file_path.name}: {error_text(e)}")
             raise CheckpointError(
                 f"Pydantic validation error loading checkpoint: {e}",
                 checkpoint_path=str(checkpoint_file_path),
@@ -315,7 +317,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             # At DEBUG since T-449: an ETL that checkpoints every page wrote one INFO line per page, 56 in a run of Gumroad
             self.logger.debug(f"Checkpoint {checkpoint.checkpoint_id} saved successfully to {checkpoint_file_path}")
         except OSError as e:
-            self.logger.error(f"I/O error saving checkpoint {checkpoint_file_path}: {e}")
+            # As when a checkpoint is loaded: the class of the error, and the file by its name
+            self.logger.error(f"I/O error saving checkpoint {checkpoint_file_path.name}: {error_text(e)}")
             raise CheckpointError(
                 f"I/O error saving checkpoint: {e}",
                 checkpoint_path=str(checkpoint_file_path),
@@ -323,7 +326,7 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                 etl_name=self.name,
             ) from e
         except TypeError as e:  # Pydantic model_dump_json can raise TypeError
-            self.logger.error(f"Serialization error saving checkpoint {checkpoint_file_path}: {e}")
+            self.logger.error(f"Serialization error saving checkpoint {checkpoint_file_path.name}: {error_text(e)}")
             raise CheckpointError(
                 f"Serialization error saving checkpoint: {e}",
                 checkpoint_path=str(checkpoint_file_path),
@@ -537,29 +540,30 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
     def _purge_old_artifacts(self) -> None:
         """Purge timestamped artifacts older than settings.etl.cleanup_old_data_days.
 
-        Keeps `*_latest.*` files always. Applies to files within `self.output_dir`.
+        Keeps `*_latest.*` files always. Applies to files within `self.output_dir`. A file that cannot be removed is
+        skipped and said, by its name under the output folder, with the class of the error. A failure of the purge itself
+        is not caught here: it goes up to ``run``, which says the step once and goes on. Until 2026-12-07 the purge
+        swallowed it in a line of its own, and the line of the run was never written.
         """
-        try:
-            days = self.settings.etl.cleanup_old_data_days
-            if days <= 0:
-                return
-            # The epoch of the cutoff is taken in UTC: read without its zone, the clock of ``utc_now()`` is taken as the
-            # time of the machine, and in a zone east of Greenwich the cutoff falls an hour early, so a file half an hour
-            # past its time stayed (T-409).
-            cutoff = in_utc(utc_now()).timestamp() - (days * 86400)
-            for file_path in self.output_dir.glob("**/*"):
-                if not file_path.is_file():
-                    continue
-                name = file_path.name
-                if "latest" in name:
-                    continue
-                try:
-                    if file_path.stat().st_mtime < cutoff:
-                        file_path.unlink(missing_ok=True)
-                except Exception as e:
-                    self.logger.warning(f"Retention purge skipped for {file_path}: {e}")
-        except Exception as e:
-            self.logger.warning(f"Retention purge failed: {e}")
+        days = self.settings.etl.cleanup_old_data_days
+        if days <= 0:
+            return
+        # The epoch of the cutoff is taken in UTC: read without its zone, the clock of ``utc_now()`` is taken as the
+        # time of the machine, and in a zone east of Greenwich the cutoff falls an hour early, so a file half an hour
+        # past its time stayed (T-409).
+        cutoff = in_utc(utc_now()).timestamp() - (days * 86400)
+        for file_path in self.output_dir.glob("**/*"):
+            if not file_path.is_file():
+                continue
+            name = file_path.name
+            if "latest" in name:
+                continue
+            try:
+                if file_path.stat().st_mtime < cutoff:
+                    file_path.unlink(missing_ok=True)
+            except Exception as e:
+                # Its name under the output folder: the name alone at the top, the folder of one below
+                self.logger.warning(f"Retention purge skipped for {file_path.relative_to(self.output_dir).as_posix()}: {error_text(e)}")
 
     def _apply_deduplication(self, data: list[OutputType]) -> list[OutputType]:
         """Apply deduplication to transformed data.
@@ -740,11 +744,13 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
                     if self.enable_checkpointing and self.metrics.is_successful:
                         (self.checkpoint_dir / "latest.json").unlink(missing_ok=True)
 
-                    # Retention: purge old timestamped artifacts
+                    # Retention: purge old timestamped artifacts. The purge says each file it skips, and lets a failure of
+                    # itself come up: it is said here once, with the class of the error (``error_text``, the form of T-410),
+                    # and the run goes on. Its records are loaded, and a purge of a class built on this one may raise too.
                     try:
                         self._purge_old_artifacts()
                     except Exception as e:
-                        self.logger.warning(f"Retention step failed: {e}")
+                        self.logger.warning(f"Retention step failed: {error_text(e)}")
 
             # Every run ends here, with records or without (T-214): _note_empty_run() says which in
             # the summary. One without records leaves the circuit breaker as it is: nothing to count.
