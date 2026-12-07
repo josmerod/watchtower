@@ -7,6 +7,7 @@ It handles pagination and extracts deal information including price, destination
 import asyncio
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
@@ -22,6 +23,10 @@ from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 logger = get_logger("src.etl.goldigging.viajeros_piratas_etl")
+
+# Where the HTML of a page that could not be read is kept, as evidence (T-449): its path from the root of the project, as the base
+# class lays the folders of an ETL out (data/<name>/output/)
+KEPT_PAGE = Path("data") / "viajeros_piratas" / "output" / "debug_viajeros_piratas.html"
 
 
 class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
@@ -81,6 +86,21 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         page.set_default_timeout(self.page_timeout)
 
         return browser, page
+
+    async def _keep_the_page(self, page: Page, page_num: int) -> None:
+        """Keep the HTML of a page that could not be read, as evidence (T-449).
+
+        The file is the one the first page used to be written to on every run, with a line at INFO, and nothing read it. It is written
+        now only for a page whose deals are lost, and the next page that fails overwrites it. One line at WARNING names the page and
+        the file by its path from the root of the project, never an address. When the HTML cannot be read or written, one line says
+        so instead: the evidence never decides how the run ends.
+        """
+        try:
+            (self.output_dir / KEPT_PAGE.name).write_text(await page.content(), encoding="utf-8")
+        except Exception as e:  # broad by design: no run is worth the evidence, and the error of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"The HTML of page {page_num} could not be kept as evidence: {error_text(e)}")
+            return
+        self.logger.warning(f"Page {page_num} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
 
     def _parse_relative_time(self, time_str: str) -> datetime:
         """Parse relative time strings like 'hace 21 horas' into a datetime.
@@ -162,18 +182,6 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             # Wait for the page to load
             await page.wait_for_load_state("networkidle", timeout=self.wait_timeout)
 
-            # Save debug HTML for first page (moved before selector wait)
-            if page_num == 1:
-                try:
-                    debug_content = await page.content()
-                    debug_file = self.output_dir / "debug_viajeros_piratas.html"
-                    with open(debug_file, "w", encoding="utf-8") as f:
-                        f.write(debug_content)
-                    self.logger.info(f"Saved debug HTML to {debug_file}")
-                except Exception as e:  # broad by design: Playwright page.content() debug dump
-                    # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
-                    self.logger.warning(f"Failed to save debug HTML: {error_text(e)}")
-
             # The selectors the page is read with, in order: the first that finds deal cards wins
             deal_selectors = [
                 "a[href*='/vacaciones/']",
@@ -187,11 +195,13 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
 
             # Wait for the deals to be present, with the selectors the page is then read with (T-417). Until 2026-12-06 the wait asked for
             # "article, .deal, .offer, .post": the page no longer had them, so the wait ran out on every page, ten seconds each.
+            the_wait_ran_out = False
             try:
                 await page.wait_for_selector(", ".join(deal_selectors), timeout=self.wait_timeout)
             except Exception as e:  # broad by design: Playwright navigation on external site
                 # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
                 self.logger.warning(f"Timeout waiting for selectors: {error_text(e)}")
+                the_wait_ran_out = True
                 # Continue to try parsing anyway, as content might be there just not matching selectors exactly
 
             deal_elements = []
@@ -213,6 +223,11 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
 
             if not deal_elements:
                 self.logger.warning(f"No deal elements found on page {page_num}")
+                if the_wait_ran_out:
+                    # The page showed none of its deals in time, and it has none to read: the deals of the page are lost, and its HTML
+                    # is the evidence of what the site answered. A page that showed its listing with no deal in it is simply empty
+                    # (T-449).
+                    await self._keep_the_page(page, page_num)
                 return deals
 
             for idx, element in enumerate(deal_elements, 1):
@@ -376,6 +391,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                     url = self._build_url(page_num)
                     self.logger.info(f"Generated URL: {url}")
 
+                    page_deals: list[TravelDealRawData] = []
                     try:
                         # Navigate to page
                         await page.goto(
@@ -418,10 +434,15 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
 
                     except PlaywrightTimeoutError:
                         self.logger.error(f"Timeout on page {page_num}")
+                        await self._keep_the_page(page, page_num)  # the page never loaded in time, and the reading ends here (T-449)
                         break
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
                         # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
                         self.logger.error(f"Error on page {page_num}: {error_text(e)}")
+                        if not page_deals:
+                            # The page gave no deal, so it was not read: its HTML is the evidence of what the site answered. A page whose
+                            # checkpoint could not be written was read, and keeps nothing (T-449).
+                            await self._keep_the_page(page, page_num)
                         continue
 
             finally:

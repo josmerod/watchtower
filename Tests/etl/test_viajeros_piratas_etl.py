@@ -6,6 +6,7 @@ asked for, waited for and read, from deal cards made up for this file. No addres
 """
 
 import logging
+from pathlib import Path
 from typing import Any, Callable, NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
@@ -60,15 +61,19 @@ class _Card:
 
 class _Page:
     """A page of the listing, doubled. It holds the cards of the page asked for last, ``found_by`` the selectors under which the reading
-    finds them and ``visible`` those under which one is there for a wait to end (the same ones unless said otherwise). What the ETL
-    asks of both is kept.
+    finds them and ``visible`` those under which one is there for a wait to end (the same ones unless said otherwise). ``html`` is, by
+    number of a page, what ``content()`` gives while the browser holds it, and ``navigation_raises`` the error the navigation of a page
+    raises (the browser then holds the page it held). What the ETL asks of the page is kept, and the pages it was asked for.
     """
 
-    def __init__(self, cards_by_page: dict[int, list[_Card]], found_by: frozenset[str] = frozenset({FIRST}), visible: frozenset[str] | None = None) -> None:
+    def __init__(self, cards_by_page: dict[int, list[_Card]], found_by: frozenset[str] = frozenset({FIRST}), visible: frozenset[str] | None = None, html: dict[int, str] | None = None, navigation_raises: dict[int, BaseException] | None = None) -> None:
         self.cards_by_page = cards_by_page
         self.found_by = found_by
         self.visible = found_by if visible is None else visible
+        self.html = html or {}
+        self.navigation_raises = navigation_raises or {}
         self.number = 1
+        self.asked: list[int] = []
         self.waited_for: list[str] = []
         self.read_with: list[str] = []
 
@@ -76,7 +81,11 @@ class _Page:
         return None
 
     async def goto(self, url: str, **options: Any) -> None:
-        self.number = int(parse_qs(urlsplit(url).query).get("page", ["1"])[0])
+        number = int(parse_qs(urlsplit(url).query).get("page", ["1"])[0])
+        self.asked.append(number)
+        if number in self.navigation_raises:
+            raise self.navigation_raises[number]
+        self.number = number
 
     async def wait_for_timeout(self, ms: int) -> None:
         return None
@@ -85,7 +94,7 @@ class _Page:
         return None
 
     async def content(self) -> str:
-        return "<html><body></body></html>"
+        return self.html.get(self.number, "<html><body></body></html>")
 
     async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
         self.waited_for.append(selector)
@@ -129,12 +138,13 @@ def no_browser() -> Any:
     raise AssertionError("a real browser was about to be launched: the test must install the browser of this file")
 
 
-def _read_pages(monkeypatch, caplog, *pages: list[_Card], found_by: frozenset[str] = frozenset({FIRST}), visible: frozenset[str] | None = None, break_it: Callable[[viajeros.ViajerosPrivatasETL, _Page], None] | None = None) -> tuple[list, _Page]:
+def _read_pages(monkeypatch, caplog, *pages: list[_Card], found_by: frozenset[str] = frozenset({FIRST}), visible: frozenset[str] | None = None, break_it: Callable[[viajeros.ViajerosPrivatasETL, _Page], None] | None = None, html: dict[int, str] | None = None, navigation_raises: dict[int, BaseException] | None = None, said_at: int = logging.INFO) -> tuple[list, _Page]:
     """Run the loop of the ETL over ``len(pages)`` pages, the N-th holding ``pages[N - 1]``: what it read, and the page it read it from.
 
-    ``break_it``, when given, is called with the ETL and its page before anything is read: a test makes a stage raise there.
+    ``break_it``, when given, is called with the ETL and its page before anything is read: a test makes a stage raise there. ``html`` and
+    ``navigation_raises`` go to the page (see ``_Page``), and ``said_at`` is the level from which the lines of the ETL are captured.
     """
-    page = _Page(dict(enumerate(pages, 1)), found_by, visible)
+    page = _Page(dict(enumerate(pages, 1)), found_by, visible, html, navigation_raises)
     monkeypatch.setattr(viajeros, "async_playwright", lambda: _Browser(page))  # the module imports the name at its top: the double goes on the module
     etl = viajeros.ViajerosPrivatasETL(max_pages=len(pages))
     etl.base_url = "https://example.invalid/"  # a made-up address: no site is asked
@@ -142,7 +152,7 @@ def _read_pages(monkeypatch, caplog, *pages: list[_Card], found_by: frozenset[st
     if break_it is not None:
         break_it(etl, page)
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(said_at, logger=LOGGER):
         return run_coroutine(etl._extract_async()), page
 
 
@@ -211,7 +221,8 @@ def test_a_wait_that_runs_out_is_one_warning_and_the_reading_goes_on(monkeypatch
 # Nine handlers wrote the error as it was. The message of an error of the browser carries its call log, which names the address of the
 # page that was asked for, and an address can carry a key; so can the message of an error of a write. Each line says now what
 # ``error_text`` keeps of the error (T-410): the class of an error whose message names an address, the class and the message of a local
-# one. The level, the logger and the rest of the wording stay, and each handler still catches what it caught.
+# one. The level, the logger and the rest of the wording stay, and each handler still catches what it caught. The handler of the debug
+# page went with the page that was saved on every run (T-449); the one of the evidence that replaced it says the same.
 
 THE_ADDRESS = "https://example.invalid/vacaciones/un-hotel?key=NOT-A-REAL-KEY"  # made up, the key too: what the call log of the browser repeats
 KEY = "NOT-A-REAL-KEY"
@@ -263,8 +274,10 @@ class _Handler(NamedTuple):
     kind: type[Exception]
 
 
-def _the_debug_page(monkeypatch, etl, page, mistake) -> None:
-    """The content of the first page, saved as HTML before anything is read, raises."""
+def _the_evidence(monkeypatch, etl, page, mistake) -> None:
+    """The page shows none of its deals in time and has none to read, so its HTML is kept as evidence (T-449): the browser raises for that HTML."""
+    page.visible = frozenset()  # the wait for the deals runs out
+    page.cards_by_page[1] = []  # and no card is there to read
     page.content = failing_with(mistake)
 
 
@@ -309,7 +322,7 @@ def _the_csv_file(monkeypatch, etl, page, mistake) -> None:
 
 
 HANDLERS = [
-    pytest.param(_Handler("in a page", _the_debug_page, "WARNING", "Failed to save debug HTML", PlaywrightError), id="debug-html"),
+    pytest.param(_Handler("in a page", _the_evidence, "WARNING", "The HTML of page 1 could not be kept as evidence", PlaywrightError), id="the-evidence"),
     pytest.param(_Handler("in a page", _the_wait, "WARNING", "Timeout waiting for selectors", PlaywrightTimeoutError), id="the-wait"),
     pytest.param(_Handler("in a page", _a_deal_of_the_loop, "WARNING", "Error extracting deal 1 on page 1", PlaywrightError), id="a-deal-of-the-loop"),
     pytest.param(_Handler("in a page", _the_cards, "ERROR", "Error extracting deals from page 1", PlaywrightError), id="the-cards-of-a-page"),
@@ -329,7 +342,7 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
     with caplog.at_level(logging.WARNING, logger=LOGGER):  # the loud levels alone: an address at INFO stays (T-446)
         if handler.where == "in a page":
             deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")], break_it=lambda read_etl, page: handler.break_it(monkeypatch, read_etl, page, mistake))
-            assert len(deals) == (0 if handler.line.startswith("Error extracting") else 1)  # a failure before the cards are read spares them; one of the reading costs the deal
+            assert len(deals) == (0 if handler.line.startswith(("Error extracting", "The HTML")) else 1)  # a failure before the cards are read spares them; one of the reading costs the deal; a page lost as a whole has none
         else:
             handler.break_it(monkeypatch, etl, None, mistake)
             if handler.where == "in the transform":
@@ -340,3 +353,122 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.getMessage().startswith(handler.line)] == [(handler.level, f"{handler.line}: {handler.kind.__name__}")]
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text  # the message of the error, with its address and its key, is in no line
+
+
+# --- What a page that could not be read leaves (T-449) ------------------------------------------------
+#
+# The HTML of the first page was written to ``output/debug_viajeros_piratas.html`` on every run, with a line at INFO, and nothing
+# read the file. Nothing is written while the pages load now. A page whose deals are lost leaves its HTML there, as evidence: one
+# file, overwritten by the next page that fails, and one line at WARNING names it by its path from the root of the project.
+#
+# What fails, for this scraper: a navigation that runs out of time (the reading ends there), a navigation that raises another error
+# (the page is lost and the next one is read), and a page that showed none of its deals in time and has none to read. A page that
+# showed its listing with no deal in it is simply empty: its warnings say so, as before, and nothing is kept. Nor does a page that was
+# read, when its checkpoint cannot be written: what failed there is no page.
+
+KEPT_PAGE = Path("data") / "viajeros_piratas" / "output" / "debug_viajeros_piratas.html"  # the file of the evidence, as its line names it
+THE_LISTING = "<html><body>The listing as the browser holds it: made up for this file</body></html>"
+THE_ERROR_PAGE = "<html><body>The page the browser shows for a navigation it refused: made up for this file</body></html>"
+A_PAGE_OF_CARDS = [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")]
+THE_TITLES = ["Hotel en la playa", "Vuelo a Roma"]
+EVIDENCE_OF = "could not be read: its HTML is kept as evidence in " + KEPT_PAGE.as_posix()  # what the line of the evidence says after the page
+
+
+def the_evidence(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run that speaks of the evidence."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and "evidence" in record.getMessage()]
+
+
+def the_kept_page() -> Path:
+    """Where the evidence is written: under the root of the project, which the fixture of this file sends to tmp_path."""
+    return Path(get_settings().project_root) / KEPT_PAGE
+
+
+def nothing_is_kept(caplog: pytest.LogCaptureFixture) -> None:
+    """No file of evidence is under the root of the project, and no message of the run speaks of one."""
+    assert not the_kept_page().exists()
+    said = "\n".join(record.getMessage() for record in caplog.records).lower()
+    assert "evidence" not in said and "debug" not in said, said
+
+
+def said_at(level: str, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run at ``level``, in order."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.levelname == level]
+
+
+def test_pages_that_load_and_are_read_leave_no_page_and_no_line(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The first page used to be saved on every run, with a line at INFO. Two pages give their deals: no file is written and no line speaks of one, at any level."""
+    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING, 2: THE_LISTING}, said_at=logging.DEBUG)
+
+    assert [deal.title for deal in deals] == THE_TITLES * 2 and page.asked == [1, 2]
+    nothing_is_kept(caplog)
+
+
+def test_a_page_whose_navigation_runs_out_of_time_leaves_its_html_as_evidence(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The navigation of the second page runs out of time: the reading ends there, as before, with what the first page gave. The HTML the browser holds is kept, and one line at WARNING names the page and the file."""
+    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, navigation_raises={2: an_error_naming_an_address(PlaywrightTimeoutError)})
+
+    assert [deal.title for deal in deals] == THE_TITLES and page.asked == [1, 2]
+    assert said_at("ERROR", caplog) == [("ERROR", "Timeout on page 2")]  # the line of the reading, as before
+    assert the_evidence(caplog) == [("WARNING", f"Page 2 {EVIDENCE_OF}")]
+    assert the_kept_page().read_text(encoding="utf-8") == THE_LISTING  # what the browser held when the reading ended: it never left the first page
+    assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
+
+
+def test_a_page_whose_navigation_raises_leaves_its_html_as_evidence_and_the_next_one_is_read(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The navigation of the first page raises: the page is lost and the next one is read, as before. What the browser holds is kept for the page that was lost, and one line says so."""
+    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_ERROR_PAGE}, navigation_raises={1: an_error_naming_an_address(PlaywrightError)})
+
+    assert [deal.title for deal in deals] == THE_TITLES and page.asked == [1, 2]  # the page that failed costs that page alone, as before
+    assert said_at("ERROR", caplog) == [("ERROR", "Error on page 1: Error")]
+    assert the_evidence(caplog) == [("WARNING", f"Page 1 {EVIDENCE_OF}")]
+    assert the_kept_page().read_text(encoding="utf-8") == THE_ERROR_PAGE
+    assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
+
+
+def test_a_page_that_showed_no_deal_in_time_and_has_none_leaves_its_html_as_evidence(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The wait for the deals runs out and no card is read: the page is lost. Its warnings say so, as before; the HTML is kept, and one line says it, next to the warning of the page."""
+    deals, page = _read_pages(monkeypatch, caplog, [], visible=frozenset(), html={1: THE_LISTING})
+
+    assert deals == [] and page.asked == [1]
+    assert said_at("WARNING", caplog) == [("WARNING", A_WAIT_THAT_RAN_OUT), ("WARNING", "No deal elements found on page 1"), ("WARNING", f"Page 1 {EVIDENCE_OF}"), ("WARNING", "No deals found on page 1")]
+    assert the_kept_page().read_text(encoding="utf-8") == THE_LISTING
+
+
+def test_a_page_that_is_simply_empty_keeps_nothing(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The listing is there, with no deal in it: the wait ends and no card has the text of a deal. The page is not one that failed: its warnings say it, as before, no file is written and no line speaks of one."""
+    deals, _ = _read_pages(monkeypatch, caplog, [], html={1: THE_LISTING}, said_at=logging.DEBUG)
+
+    assert deals == []
+    assert said_at("WARNING", caplog) == [("WARNING", "No deal elements found on page 1"), ("WARNING", "No deals found on page 1")]
+    nothing_is_kept(caplog)
+
+
+def test_when_the_evidence_cannot_be_kept_one_line_says_so_and_the_reading_goes_on(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The browser raises for the HTML of a page that was lost: one line at WARNING says it, with the class of the error and none of its address, no file is there, and each of the pages is still read."""
+    refused = {number: an_error_naming_an_address(PlaywrightError) for number in (2, 3)}
+
+    def losing_the_html(etl, page) -> None:
+        page.content = failing_with(an_error_naming_an_address(PlaywrightError))
+
+    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, navigation_raises=refused, break_it=losing_the_html)
+
+    assert [deal.title for deal in deals] == THE_TITLES and page.asked == [1, 2, 3]  # the reading goes on to the last page, as it does without the evidence
+    assert the_evidence(caplog) == [("WARNING", f"The HTML of page {number} could not be kept as evidence: Error") for number in (2, 3)]
+    assert not the_kept_page().exists()
+    assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
+
+
+def test_a_page_that_was_read_and_whose_checkpoint_cannot_be_written_keeps_no_evidence(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The checkpoint of a page cannot be written: the loop catches the error, as before, and the page after it is read. The page was read, so its HTML is no evidence: nothing is kept."""
+    mistake = ValueError("the checkpoint cannot be written")  # a local error, as one of a write is
+
+    def losing_the_checkpoint(etl, page) -> None:
+        etl.enable_checkpointing = True
+        monkeypatch.setattr(etl, "_save_checkpoint", failing_at_once_with(mistake))
+
+    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, break_it=losing_the_checkpoint)
+
+    assert [deal.title for deal in deals] == THE_TITLES * 2 and page.asked == [1, 2]
+    assert said_at("ERROR", caplog) == [("ERROR", f"Error on page {number}: ValueError: the checkpoint cannot be written") for number in (1, 2)]  # the line of the loop, as before
+    nothing_is_kept(caplog)

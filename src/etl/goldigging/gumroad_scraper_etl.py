@@ -8,6 +8,7 @@ import asyncio
 import concurrent.futures
 import json
 from datetime import datetime
+from pathlib import Path
 
 from playwright.async_api import Browser, Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -25,6 +26,10 @@ logger = get_logger("src.etl.goldigging.gumroad_scraper_etl")
 
 # How many times a run asks for the same offset of the search before it ends with an error (T-414)
 MAX_ATTEMPTS_PER_OFFSET = 3
+
+# Where the HTML of a page that could not be read is kept, as evidence (T-449): its path from the root of the project, as the base
+# class lays the folders of an ETL out (data/<name>/output/)
+KEPT_PAGE = Path("data") / "gumroad_scraper" / "output" / "debug_page_content.html"
 
 
 class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
@@ -98,6 +103,21 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
         return browser, page
 
+    async def _keep_the_page(self, page: Page, offset: int) -> None:
+        """Keep the HTML of a page that could not be read, as evidence (T-449).
+
+        The file is the one the first page used to be written to on every run, with a line at INFO, and nothing read it. It is written
+        now only for a page at which the reading ends because the page could not be read, and the next one overwrites it. One line at
+        WARNING names the offset and the file by its path from the root of the project, never an address. When the HTML cannot be read
+        or written, one line says so instead: the evidence never decides how the run ends.
+        """
+        try:
+            (self.output_dir / KEPT_PAGE.name).write_text(await page.content(), encoding="utf-8")
+        except Exception as e:  # broad by design: no run is worth the evidence, and the error of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"The HTML of offset {offset} could not be kept as evidence: {error_text(e)}")
+            return
+        self.logger.warning(f"Offset {offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
+
     async def _extract_product_data(self, page: Page, from_offset: int) -> list[GumroadRawData]:
         """Extract product data from a JSON API response."""
         products = []
@@ -153,6 +173,9 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
             except json.JSONDecodeError as e:
                 self.logger.error(f"Failed to parse JSON response at offset {from_offset}: {e}")
+                # The page is not the JSON of the search. The reading ends at it: the next reader finds no end of the search in the page
+                # either, and answers that there is nothing more. The HTML is the evidence of what the site answered (T-449).
+                await self._keep_the_page(page, from_offset)
                 return products
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
@@ -310,6 +333,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                         read = len(all_products)
                         reason = f"Offset {current_offset} asked {attempted} times in a row, the last time {last_attempt}: the run ends with {read} product{'' if read == 1 else 's'} read"
                         self.logger.error(reason)
+                        await self._keep_the_page(page, current_offset)  # the page of the last ask, as the browser holds it: the offset could not be read (T-449)
                         raise ETLError(reason, etl_name=self.name, phase="extract")
                     attempts[current_offset] = attempted + 1
                     self.logger.info(f"Scraping from offset {current_offset} (loaded {items_loaded}/{self.max_items})")
@@ -330,14 +354,6 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                         # Wait a bit for dynamic content
                         await page.wait_for_timeout(2000)
-
-                        # Save debug HTML file for the first page
-                        if current_offset == 0:
-                            debug_content = await page.content()
-                            debug_file = self.output_dir / "debug_page_content.html"
-                            with open(debug_file, "w", encoding="utf-8") as f:
-                                f.write(debug_content)
-                            self.logger.info(f"Saved debug HTML to {debug_file}")
 
                         # Extract products from this page
                         page_products = await self._extract_product_data(page, current_offset)
@@ -383,6 +399,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                     except PlaywrightTimeoutError:
                         self.logger.error(f"Timeout at offset {current_offset}")
+                        await self._keep_the_page(page, current_offset)  # the page never loaded in time and the reading ends here (T-449)
                         break
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
                         # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)

@@ -986,6 +986,7 @@ def test_gumroad_an_offset_that_cannot_be_loaded_is_logged_by_its_number_and_the
     assert len(products) == 1 and len(browser.visited) == 2 and browser.visited[0] == browser.visited[1]  # the offset that failed is asked for again: nothing was loaded from it, as before
     assert [line.message for line in s.loud(caplog, GUMROAD.etl)] == ["Error at offset 0: Error"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+    nothing_is_kept(scraper_root, caplog)  # the offset was asked again and it loaded: nothing was lost, nothing is kept (T-449)
 
 
 def test_viajeros_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1168,7 +1169,7 @@ def test_gumroad_an_offset_that_gives_nothing_is_asked_three_times_with_a_pause_
 
     assert browser.events == dead.trace  # asked three times, each pause in its place, and the reading ends there
     assert error_text(caught.value) == f"ETLError: {dead.line}" and caught.value.context == {"etl_name": "gumroad_scraper", "phase": "extract"}
-    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == [*dead.asks, ("ERROR", dead.line)]
+    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == [*dead.asks, ("ERROR", dead.line), ("WARNING", f"Offset {dead.offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")]  # then the HTML of the offset is kept as evidence (T-449)
     says_nothing_of_it(str(caught.value), caplog.text, *as_logged(caplog))
 
 
@@ -1235,13 +1236,14 @@ class Ending(NamedTuple):
 
 
 # What stays of the loop (T-414): a time-out ends the reading, and so does a page with no product when the search says there is
-# nothing more. Neither offset is asked again, and nothing of them is counted.
+# nothing more. Neither offset is asked again, and nothing of them is counted. A time-out is a page that could not be read, so
+# its HTML is kept as evidence (T-449); the search that is over keeps nothing.
 ENDINGS = [
     pytest.param(
         Ending(
             pages=lambda: {0: a_page_of(0, 2, total=500), 2: a_navigation_that_times_out()},
             trace=["goto 0", "wait 2000", "wait 1000", "goto 2"],
-            said=[("ERROR", "Timeout at offset 2")],
+            said=[("ERROR", "Timeout at offset 2"), ("WARNING", "Offset 2 could not be read: its HTML is kept as evidence in data/gumroad_scraper/output/debug_page_content.html")],
         ),
         id="a-time-out",
     ),
@@ -1268,6 +1270,152 @@ def test_gumroad_a_time_out_or_a_page_with_nothing_more_ends_the_reading_as_befo
     assert [product.product_id for product in products] == ["0-1", "0-2"]  # what the first page gave, and the reading ended at the second
     assert browser.events == ending.trace  # each offset once: neither is asked again
     assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == ending.said
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The debug page of Gumroad: kept for a page that could not be read, and for nothing else (T-449) ----------------#
+#
+# The HTML of the first offset was written to ``output/debug_page_content.html`` on every run, with a line at INFO, and nothing
+# read the file: in production it was rewritten at every cycle. Nothing is written while the pages load now. A page that could not
+# be read leaves its HTML there, as evidence: one file, overwritten by the next page that fails, and one line at WARNING names it
+# by its path from the root of the project.
+#
+# What fails, for this scraper, is a page at which the reading ends because of it: a navigation that runs out of time (the reading
+# ends with what was read before), an offset asked three times without giving a product or without loading (the reading ends with
+# an error), and a page that is not the JSON of the search (neither reader finds the end of the search in it, and the reading ends
+# there). The search that is over is not a failure: a page with no product whose JSON says there is nothing more keeps nothing.
+# Nor is an ask that fails and is followed by a good one: the page is asked again, and nothing of it is lost.
+
+KEPT_PAGE = Path("data") / "gumroad_scraper" / "output" / "debug_page_content.html"  # the file of the evidence, as its line names it
+THE_FIRST_PAGE = a_page_of(0, 2, total=500)  # two products, in a search said to hold more
+NOT_THE_SEARCH = "<html><body><h1>Un momento</h1><p>The page the site answers while it is not the search: made up for this file.</p></body></html>"  # a page that is not JSON
+
+
+def the_evidence(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run that speaks of the evidence."""
+    return [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl) if "evidence" in line.message]
+
+
+def nothing_is_kept(root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """No file of evidence is under the root of the project, and no message of the run speaks of one."""
+    assert not (root / KEPT_PAGE).exists()
+    said = "\n".join(record.getMessage() for record in caplog.records).lower()
+    assert "evidence" not in said and "debug" not in said, said
+
+
+def what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line of the reading quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+class LostPage(NamedTuple):
+    """A page of the search that could not be read: the pages of the search, the offset that is lost, the HTML the browser holds
+    when the reading ends (what the evidence keeps), the products read before it, ``None`` when the reading ends with them or the
+    error it ends with, and what is said at WARNING or above besides the line of the evidence."""
+
+    pages: Callable[[], dict[int, str | BaseException]]
+    offset: int
+    held: str
+    read: list[str]
+    ends: type[BaseException] | None
+    said: list[tuple[str, str]]
+
+
+def a_lost_offset(dead: Dead) -> LostPage:
+    """One of the two offsets that give nothing (T-414), as a page that could not be read: the browser still holds the page before it."""
+    return LostPage(pages=dead.pages, offset=dead.offset, held=dead.pages()[0], read=["0-1", "0-2"] if dead.read else [], ends=ETLError, said=[*dead.asks, ("ERROR", dead.line)])
+
+
+LOST_PAGES = [
+    *[pytest.param(a_lost_offset(case.values[0]), id=case.id) for case in DEAD_OFFSETS],  # an offset that gives nothing is a page that could not be read
+    pytest.param(LostPage(pages=lambda: {0: THE_FIRST_PAGE, 2: a_navigation_that_times_out()}, offset=2, held=THE_FIRST_PAGE, read=["0-1", "0-2"], ends=None, said=[("ERROR", "Timeout at offset 2")]), id="a-navigation-that-runs-out-of-time"),
+    pytest.param(LostPage(pages=lambda: {0: THE_FIRST_PAGE, 2: NOT_THE_SEARCH}, offset=2, held=NOT_THE_SEARCH, read=["0-1", "0-2"], ends=None, said=[("ERROR", f"Failed to parse JSON response at offset 2: {what_the_decoder_says(NOT_THE_SEARCH)}"), ("WARNING", "No products found at offset 2")]), id="a-page-that-is-not-the-search"),
+]
+
+
+def test_gumroad_pages_that_load_leave_no_page_and_no_line(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The HTML of the first offset used to be saved on every run, with a line at INFO. Two offsets give their products and the run ends well: no file is written and no line speaks of one, at any level."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)})
+    etl = a_scraper_with_a_previous_file()
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        etl.run()
+
+    assert etl.metrics.is_successful and etl.metrics.records_loaded == 4
+    nothing_is_kept(scraper_root, caplog)
+
+
+def test_gumroad_the_end_of_the_search_keeps_nothing(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. A page with no product whose JSON says there is nothing more is not a page that failed: it is the search that is over. No file is written and no line speaks of one."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=2), 2: a_page_of(2, 0, total=2)})
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        products = a_scraper_with_a_previous_file().extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]
+    nothing_is_kept(scraper_root, caplog)
+
+
+@pytest.mark.parametrize("lost", LOST_PAGES)
+def test_gumroad_a_page_that_could_not_be_read_leaves_its_html_as_evidence_and_one_line_names_the_file(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, lost: LostPage) -> None:
+    """T-449. The page is lost to the file: the HTML the browser holds is written under ``output/``, and one line at WARNING names the offset and the file by its path from the root of the project. The reading ends as it ended before, with what was read or with its error, and every other line is the one it always wrote. No address is in any line."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, lost.pages())
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        if lost.ends is None:
+            products = a_scraper_with_a_previous_file().extract()
+            assert [product.product_id for product in products] == lost.read
+        else:
+            with pytest.raises(lost.ends):
+                a_scraper_with_a_previous_file().extract()
+
+    said = [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)]
+    evidence = ("WARNING", f"Offset {lost.offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
+    assert [line for line in said if "evidence" in line[1]] == [evidence]  # one line for the evidence
+    assert [line for line in said if line != evidence] == lost.said  # and the reading said what it always said
+    assert (scraper_root / KEPT_PAGE).read_text(encoding="utf-8") == lost.held  # the HTML the browser held for the page that was lost
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# What can fail when the evidence is kept: the browser raises for the HTML of the page (a page that runs out of time, whose HTML the
+# reading never asks for), or the file cannot be written.
+WITHOUT_THE_EVIDENCE = [
+    pytest.param(lambda: {0: THE_FIRST_PAGE, 2: a_navigation_that_times_out()}, 2, "the HTML", id="the-browser-raises-for-the-html"),
+    pytest.param(lambda: {0: THE_FIRST_PAGE, 2: a_navigation_that_times_out()}, 2, "the file", id="the-file-cannot-be-written"),
+    pytest.param(lambda: {0: THE_FIRST_PAGE, 2: NOT_THE_SEARCH}, 2, "the file", id="not-the-search-and-the-file-cannot-be-written"),
+]
+
+
+@pytest.mark.parametrize(("pages", "offset", "what"), WITHOUT_THE_EVIDENCE)
+def test_gumroad_when_the_evidence_cannot_be_kept_one_line_says_so_and_the_reading_ends_as_it_would(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, pages: Callable[[], dict[int, str | BaseException]], offset: int, what: str) -> None:
+    """T-449. The HTML of the page that was lost cannot be had, or its file cannot be written: one line at WARNING says it, with the class of the error and none of its address, no file is there, and the reading still ends with what it read."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = paged_browser_that(monkeypatch, pages())
+    etl = a_scraper_with_a_previous_file()
+    mistake = an_error_naming_the_address()
+    if what == "the HTML":
+
+        async def content() -> str:
+            if len(browser.visited) > 1:  # the second offset was asked for: from here only the evidence asks for the HTML
+                raise mistake
+            return browser.page
+
+        monkeypatch.setattr(browser, "content", content)
+    else:
+        etl.enable_checkpointing = False  # no checkpoint is written on the way: the one write that can fail is the one of the evidence
+        monkeypatch.setattr(Path, "write_text", fails_with(mistake))
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        products = etl.extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]  # the reading ends as it ends without the evidence
+    assert the_evidence(caplog) == [("WARNING", f"The HTML of offset {offset} could not be kept as evidence: ValueError")]
+    assert not (scraper_root / KEPT_PAGE).exists()
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
