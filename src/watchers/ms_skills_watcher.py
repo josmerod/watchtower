@@ -13,6 +13,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -20,6 +21,7 @@ from playwright.async_api import Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.exceptions.base import error_frames, error_text
 
 # Add the project root to the path to ensure imports work correctly
 from src.watchers.base_watcher import BaseWatcher
@@ -54,17 +56,29 @@ class MSAppliedSkillsWatcher(BaseWatcher):
         """
         return ""  # Placeholder, as fetching is now more complex and part of extract_value
 
-    async def _fetch_skill_details(self, skill_url: str, page: Page) -> dict[str, Any]:
+    @staticmethod
+    def _skill_key(skill_url: str) -> str:
+        """The key of a skill: the last stretch of the path of the address of its page, without its query nor its fragment.
+
+        The lines of the watcher name a skill by its title when the caller knows it, and by this key otherwise. Never by the
+        address of its page: an address can carry a key in its query (T-446, T-474).
+        """
+        return urlsplit(skill_url).path.rstrip("/").rsplit("/", 1)[-1] or "a skill without a key"
+
+    async def _fetch_skill_details(self, skill_url: str, page: Page, skill_name: str | None = None) -> dict[str, Any]:
         """Fetches and extracts details for a single skill from its dedicated page.
 
         Args:
             skill_url (str): The URL of the skill's detail page.
             page (Page): An active Playwright Page object to use for navigation.
+            skill_name (str, optional): The title of the skill, which the lines of this method name it by. Without it the
+                skill is named by the key of the address of its page, never by the address.
 
         Returns:
             Dict[str, Any]: A dictionary containing the extracted details of the skill.
                           Returns an empty dict if details cannot be fetched or parsed.
         """
+        skill = skill_name or self._skill_key(skill_url)
         details: dict[str, Any] = {
             "description": None,
             "evaluated_tasks": [],  # List of strings
@@ -108,10 +122,10 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                                 self.logger.debug(f"Extracted description for {skill_url} using '{selector}'")
                                 break
                 if not details["description"]:
-                    self.logger.warning(f"Could not extract detailed description for {skill_url}")
+                    self.logger.warning(f"Could not extract detailed description for {skill}")
 
             except Exception as e_desc:
-                self.logger.warning(f"Error extracting description for {skill_url}: {e_desc}")
+                self.logger.warning(f"Error extracting description for {skill}: {error_text(e_desc)}")
 
             # Extract "Skills measured" or "Evaluated tasks"
             try:
@@ -142,9 +156,9 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                         if task_text:
                             details["evaluated_tasks"].append(task_text)
                 else:
-                    self.logger.warning(f"Could not find 'Skills measured' list for {skill_url}")
+                    self.logger.warning(f"Could not find 'Skills measured' list for {skill}")
             except Exception as e_tasks:
-                self.logger.warning(f"Error extracting evaluated tasks for {skill_url}: {e_tasks}")
+                self.logger.warning(f"Error extracting evaluated tasks for {skill}: {error_text(e_tasks)}")
 
             # --- Extract Learning Modules/Paths ---
             # NOTE: Selectors below are examples and need verification!
@@ -176,9 +190,9 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                             learning_modules.append({"name": module_name, "url": module_url})
                     details["learning_modules_recommended"] = learning_modules
                 else:
-                    self.logger.warning(f"Could not find learning module section for {skill_url}")
+                    self.logger.warning(f"Could not find learning module section for {skill}")
             except Exception as e_modules:
-                self.logger.warning(f"Error extracting learning modules for {skill_url}: {e_modules}")
+                self.logger.warning(f"Error extracting learning modules for {skill}: {error_text(e_modules)}")
 
             # --- Extract Related Roles ---
             # NOTE: Selectors below are examples and need verification!
@@ -194,7 +208,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                 if roles:
                     self.logger.debug(f"Extracted roles for {skill_url}: {roles}")
             except Exception as e_roles:
-                self.logger.warning(f"Error extracting roles for {skill_url}: {e_roles}")
+                self.logger.warning(f"Error extracting roles for {skill}: {error_text(e_roles)}")
 
             # --- Extract Last Updated Date ---
             # NOTE: Selectors below are examples and need verification!
@@ -206,16 +220,16 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                     if date_str:
                         self.logger.debug(f"Extracted last updated date for {skill_url}: {date_str}")
             except Exception as e_date:
-                self.logger.warning(f"Error extracting last updated date for {skill_url}: {e_date}")
+                self.logger.warning(f"Error extracting last updated date for {skill}: {error_text(e_date)}")
 
             self.logger.info(f"Successfully fetched details for: {skill_url}")
             return details
         except PlaywrightTimeoutError:
-            self.logger.error(f"Timeout error fetching skill details for {skill_url}")
+            self.logger.error(f"Timeout error fetching skill details for {skill}")
             return {"error": "Timeout fetching details"}
         except Exception as e:
-            self.logger.error(f"Error fetching skill details for {skill_url}: {e!s}")
-            return {"error": str(e)}
+            self.logger.error(f"Error fetching skill details for {skill}: {error_text(e)}")
+            return {"error": error_text(e)}
 
     async def _fetch_and_extract_all_skill_data(self) -> dict[str, Any]:
         """Orchestrates fetching the list of skills and then their individual details.
@@ -266,7 +280,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                             cards_loaded = True
                             break
                     except Exception as e:
-                        self.logger.debug(f"Selector '{selector}' not found: {e}")
+                        self.logger.debug(f"Selector '{selector}' not found: {error_text(e)}")
                         continue
 
                 if not cards_loaded:
@@ -327,7 +341,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                                     else:
                                         next_button = None
                             except Exception as e:
-                                self.logger.debug(f"Next button selector '{selector}' failed: {e}")
+                                self.logger.debug(f"Next button selector '{selector}' failed: {error_text(e)}")
                                 continue
 
                         if not next_button:
@@ -356,7 +370,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                                     timeout=10000,
                                 )
                             except Exception as e:
-                                self.logger.warning(f"Could not confirm page navigation: {e}")
+                                self.logger.warning(f"Could not confirm page navigation: {error_text(e)}")
                                 # Continue anyway as the click might have worked
 
                             await page.wait_for_timeout(3000)  # Additional wait for content to load
@@ -366,7 +380,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                             break
 
                     except Exception as e:
-                        self.logger.warning(f"Error checking for next page: {e}")
+                        self.logger.warning(f"Error checking for next page: {error_text(e)}")
                         break
 
                 # Remove duplicates based on URL (in case of overlap between pages)
@@ -419,12 +433,12 @@ class MSAppliedSkillsWatcher(BaseWatcher):
 
                     # Get detailed information for this skill
                     try:
-                        skill_details_data = await self._fetch_skill_details(skill_detail_url, page)
+                        skill_details_data = await self._fetch_skill_details(skill_detail_url, page, skill_name=skill_name)
                         await asyncio.sleep(2)  # Polite delay between requests
                     except Exception as e:
-                        self.logger.error(f"Error fetching details for {skill_name}: {e}")
+                        self.logger.error(f"Error fetching details for {skill_name}: {error_text(e)}")
                         skill_details_data = {
-                            "error": str(e),
+                            "error": error_text(e),
                             **self._get_empty_skill_details_dict(),
                         }
 
@@ -445,14 +459,13 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                 }
 
             except Exception as e:
-                self.logger.error(
-                    f"General error in _fetch_and_extract_all_skill_data: {e}",
-                    exc_info=True,
-                )
+                # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+                # chain, and the one of a failed request repeats the address and its key (T-410).
+                self.logger.error(f"General error in _fetch_and_extract_all_skill_data: {error_text(e)}\n{error_frames(e)}")
                 return {
                     "skills_count": 0,
                     "skills": [],
-                    "error": str(e),
+                    "error": error_text(e),
                     "extraction_method": "failed",
                     "page_url": self.url,
                 }
@@ -519,8 +532,10 @@ class MSAppliedSkillsWatcher(BaseWatcher):
             return extracted_data
 
         except Exception as e:
-            self.logger.error(f"Error in extract_value for MSAppliedSkills: {e!s}", exc_info=True)
-            return {"skills_count": 0, "skills": [], "error": str(e)}
+            # The frames of the error instead of a traceback (``exc_info``): a traceback prints the message of every error of the
+            # chain, and the one of a failed request repeats the address and its key (T-410).
+            self.logger.error(f"Error in extract_value for MSAppliedSkills: {error_text(e)}\n{error_frames(e)}")
+            return {"skills_count": 0, "skills": [], "error": error_text(e)}
 
     def _extract_skills_with_urls_from_html(self, soup: BeautifulSoup) -> list[dict[str, str]]:
         """Extracts skill names and their detail page URLs from the browse page HTML.
@@ -682,7 +697,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                 self.logger.debug(f"Extracted Applied Skill: '{skill_name}' -> {skill_url}")
 
             except Exception as e:
-                self.logger.warning(f"Error processing card: {e}")
+                self.logger.warning(f"Error processing card: {error_text(e)}")
                 continue
 
         # Deduplicate based on URL
@@ -707,7 +722,8 @@ class MSAppliedSkillsWatcher(BaseWatcher):
 
             if applied_skills_links:
                 for i, link in enumerate(applied_skills_links[:3]):  # Show first 3
-                    self.logger.warning(f"Sample Applied Skills link {i + 1}: {link.get('href')} - Text: '{link.get_text(strip=True)[:50]}'")
+                    # The link by the key of its address, never by the address: an address can carry a key in its query (T-474)
+                    self.logger.warning(f"Sample Applied Skills link {i + 1}: {self._skill_key(str(link.get('href')))} - Text: '{link.get_text(strip=True)[:50]}'")
 
         return skills_with_urls
 
@@ -907,7 +923,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
                         continue
 
                 except Exception as e:
-                    self.logger.error(f"Unexpected error fetching browse page (attempt {attempt + 1}): {e}")
+                    self.logger.error(f"Unexpected error fetching browse page (attempt {attempt + 1}): {error_text(e)}")
                     if attempt < 2:
                         time.sleep(5)
                         continue
@@ -916,7 +932,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
             return None
 
         except Exception as e:
-            self.logger.error(f"Critical error in _get_browse_page_html: {e}")
+            self.logger.error(f"Critical error in _get_browse_page_html: {error_text(e)}")
             return None
         finally:
             try:
