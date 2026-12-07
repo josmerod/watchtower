@@ -52,6 +52,7 @@ REFUSED = "HTTP 429, the site refuses automated reads"  # what the refusal of a 
 WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: waiting %s s as the portal asks, then asking once more"  # the one line of a wait: the status and the seconds
 THE_WAIT_BUDGET = 300  # the seconds of waits a run makes at most (T-416), by number: the knob of the module is read against it
 NO_WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: not waiting the %s s the portal asks, %s s left of the %s s of waits a run makes"  # the one line of a wait the budget of the run cannot pay: the status and the seconds
+TOO_LONG_NO_WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: not waiting the %s s the portal asks, longer than the %s s this reader waits at most"  # the one line of a wait past the longest this reader makes (T-447): the status and both seconds
 
 
 @pytest.fixture(autouse=True)
@@ -239,6 +240,23 @@ class TestPoliteGet:
         assert etl.session.get.call_count == 1
         assert _no_wait == []
 
+    @pytest.mark.parametrize("asked_for", ["900", "61"], ids=["900-seconds", "one-more-than-the-longest"])
+    def test_a_wait_past_the_longest_is_said_in_one_line_with_both_seconds(self, asked_for, caplog, _no_wait):
+        """T-447. The refusal says the status alone, and nothing said why no wait came: the portal asked for longer than this reader ever waits. One line at WARNING says it before the refusal, with the seconds the portal asked and the longest this reader waits, as the line of the budget does: the status and the seconds, never the address."""
+        etl = FakePortal()
+        etl.session = Mock()
+        etl.session.get.return_value = _response(429, retry_after=asked_for)
+        etl.session.get.return_value.url = ADDRESS  # the answer carries the address that was asked for, as a real one does
+
+        with caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(PortalRefusedError) as refused:
+            etl.get(ADDRESS)
+
+        assert str(refused.value) == REFUSED
+        assert etl.session.get.call_count == 1
+        assert _no_wait == []
+        assert _said_loudly(caplog) == [("WARNING", LOGGER, TOO_LONG_NO_WAIT_LINE % (int(asked_for), THE_LONGEST_WAIT))]  # one line, saying the status and both seconds, at WARNING on the logger of the portal
+        assert ADDRESS not in caplog.text
+
     def test_a_wait_of_the_longest_is_waited(self, _no_wait):
         etl = FakePortal()
         etl.session = Mock()
@@ -354,6 +372,30 @@ class TestARateLimitedRun:
         assert etl.latest_file.read_text(encoding="utf-8") == before
         assert etl.session.get.call_count == 2
         assert _no_wait == [7]
+
+    def test_a_run_asked_to_wait_past_the_longest_exits_one_and_keeps_the_previous_file(self, caplog, _no_wait):
+        """T-447. A portal that asks for a longer wait than this reader ever makes is refused as before: the run exits 1 and the previous file is kept. One line at WARNING says both seconds before the lines of the failure."""
+        etl = AskingPortal()
+        etl.load(etl.transform([_call("old")]))  # the file of the run before
+        before = etl.latest_file.read_text(encoding="utf-8")
+        etl.session = Mock()
+        etl.session.get.return_value = _response(429, retry_after="900")
+
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            assert run_portal(etl) == 1
+
+        assert etl.latest_file.read_text(encoding="utf-8") == before
+        assert etl.session.get.call_count == 1  # refused at once: nothing is waited and the portal is not asked again
+        assert _no_wait == []
+        said = [line for line in _said_loudly(caplog) if line[1] == LOGGER]  # the lines of the portal alone: the logger of performance says its own
+        refused = f"PortalRefusedError: {REFUSED}"
+        assert said == [  # the seconds first, then the three lines of the failure, as for every refusal (T-410)
+            ("WARNING", LOGGER, TOO_LONG_NO_WAIT_LINE % (900, THE_LONGEST_WAIT)),
+            ("ERROR", LOGGER, f"extract failed after 1 attempt: {refused}"),
+            ("ERROR", LOGGER, f"Exception occurred in spanish_public_aid_fake: {refused}"),
+            ("ERROR", LOGGER, f"fake failed: ETLError: ETL process 'spanish_public_aid_fake' failed: {refused}"),
+        ]
+        assert ADDRESS not in caplog.text
 
 
 class TestTheWaitBudget:

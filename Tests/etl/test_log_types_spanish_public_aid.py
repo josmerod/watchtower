@@ -7,6 +7,7 @@ the address. They say the status, or the class of the error of the request, and 
 
 The session of the portal is doubled: ``get`` raises an error whose message holds a made-up address with a made-up key,
 or answers with a status. The wait a 429 asks for goes through a name of the module, doubled too (T-416): no test waits.
+A 429 that asks for longer than this reader ever waits is the refusal it was, and one line says both seconds (T-447).
 A portal is run as the orchestrator runs it, and three things are read: the log (no line at
 WARNING or above, nor anything captured, holds the address or the key; each line names the class and the status), the
 record of the run (its summary and its metrics, which the Metrics tab reads, say the class and the status), and the exit
@@ -45,6 +46,7 @@ GVA_PORTAL = "gva-oberta"
 GVA_LOGGER = f"ETL.{portal.AID_ETL_NAME}.{GVA_PORTAL}"
 THE_WAIT = f"Attempt 1/{ATTEMPTS} got HTTP 429: waiting 60 s as the portal asks, then asking once more"  # the one line of the wait a 429 asks for (T-416): the status and the seconds
 THE_WAIT_NOT_MADE = f"Attempt 1/{ATTEMPTS} got HTTP 429: not waiting the 60 s the portal asks, 0 s left of the 60 s of waits a run makes"  # the one line of a wait the budget of the run cannot pay (T-416): the status and the seconds
+THE_WAIT_TOO_LONG = f"Attempt 1/{ATTEMPTS} got HTTP 429: not waiting the 120 s the portal asks, longer than the 60 s this reader waits at most"  # the one line of a wait past the longest this reader makes (T-447): the status and both seconds
 
 _Mistake = TypeVar("_Mistake", bound=BaseException)
 _Answer = BaseException | requests.Response
@@ -94,6 +96,11 @@ def a_rate_limit() -> requests.Response:
 def a_rate_limit_without_a_delay() -> requests.Response:
     """A 429 that says in no way when to come back."""
     return answer(429)
+
+
+def a_rate_limit_asking_more_than_this_reader_waits() -> requests.Response:
+    """A 429 asking to wait longer than this reader ever waits: a refusal at once (T-416), said with its seconds (T-447)."""
+    return answer(429, headers={"Retry-After": "120"})
 
 
 def a_gone_page() -> requests.Response:
@@ -198,19 +205,21 @@ def test_an_attempt_that_got_a_server_error_is_logged_by_its_number_and_its_stat
 
 
 @pytest.mark.parametrize(
-    ("refusal", "said", "asked", "waited"),
+    ("refusal", "said", "asked", "waited", "lines"),
     [
-        (a_challenge, "HTTP 403, the site refuses automated reads", 1, []),
-        (a_rate_limit_without_a_delay, "HTTP 429, the site refuses automated reads", 1, []),
-        (a_rate_limit, "HTTP 429, the site refuses automated reads", 2, [60]),
-        (a_gone_page, "HTTP 404", 1, []),
+        (a_challenge, "HTTP 403, the site refuses automated reads", 1, [], []),
+        (a_rate_limit_without_a_delay, "HTTP 429, the site refuses automated reads", 1, [], []),
+        (a_rate_limit, "HTTP 429, the site refuses automated reads", 2, [60], [THE_WAIT]),
+        (a_rate_limit_asking_more_than_this_reader_waits, "HTTP 429, the site refuses automated reads", 1, [], [THE_WAIT_TOO_LONG]),
+        (a_gone_page, "HTTP 404", 1, [], []),
     ],
-    ids=["403-by-challenge", "429-without-a-delay", "429", "404"],
+    ids=["403-by-challenge", "429-without-a-delay", "429", "429-with-a-longer-delay", "404"],
 )
-def test_a_refusal_raises_an_error_that_says_its_status_and_never_the_address(refusal, said: str, asked: int, waited: list[int], _no_wait: list[int], caplog: pytest.LogCaptureFixture) -> None:
+def test_a_refusal_raises_an_error_that_says_its_status_and_never_the_address(refusal, said: str, asked: int, waited: list[int], lines: list[str], _no_wait: list[int], caplog: pytest.LogCaptureFixture) -> None:
     """A refusal is never asked again, as before, with the one exception of T-416: a 429 whose ``Retry-After`` names a wait gets that wait and one request more,
     and a second 429 is the refusal. The error it raised was built with the address that was refused, so its status could not be said without the address:
-    what error_text keeps is the status. The line of the wait says the status and the seconds."""
+    what error_text keeps is the status. The line of the wait says the status and the seconds, and so does the one of a wait past the longest this reader
+    makes (T-447), which says both seconds."""
     etl = _ToyPortal(refusal())
 
     with caplog.at_level(logging.WARNING, logger=LOGGER):
@@ -221,7 +230,7 @@ def test_a_refusal_raises_an_error_that_says_its_status_and_never_the_address(re
     assert error_text(failed.value) == f"PortalRefusedError: {said}"
     assert len(etl.session.asked) == asked
     assert _no_wait == waited
-    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", THE_WAIT, False) for _ in waited]  # a refusal is said once, by the run; a wait once, by its line
+    assert s.loud(caplog, LOGGER) == [s.Said("WARNING", line, False) for line in lines]  # a refusal is said once, by the run; a wait once, by its line; a wait this reader never makes, once, with its seconds
     says_nothing_of_it(str(failed.value), caplog.text, *as_logged(caplog))
 
 
@@ -247,6 +256,7 @@ RUNS = [  # what the portal answers, the lines of the attempts before it, what t
     pytest.param(a_challenge, [], "PortalRefusedError: HTTP 403, the site refuses automated reads", 1, id="403-by-challenge"),
     pytest.param(a_rate_limit_without_a_delay, [], "PortalRefusedError: HTTP 429, the site refuses automated reads", 1, id="429-without-a-delay"),
     pytest.param(a_rate_limit, [THE_WAIT], "PortalRefusedError: HTTP 429, the site refuses automated reads", 2, id="429"),
+    pytest.param(a_rate_limit_asking_more_than_this_reader_waits, [THE_WAIT_TOO_LONG], "PortalRefusedError: HTTP 429, the site refuses automated reads", 1, id="429-with-a-longer-delay"),
     pytest.param(a_gone_page, [], "PortalRefusedError: HTTP 404", 1, id="404"),
     pytest.param(a_server_error, [f"Attempt {attempt}/{ATTEMPTS} got HTTP 503" for attempt in (1, ATTEMPTS)], f"PortalUnavailableError: unreachable after {ATTEMPTS} attempts: HTTP 503", ATTEMPTS, id="5xx"),
     pytest.param(no_answer, [f"Attempt {attempt}/{ATTEMPTS} failed: ConnectionError" for attempt in (1, ATTEMPTS)], f"PortalUnavailableError: unreachable after {ATTEMPTS} attempts: ConnectionError", ATTEMPTS, id="no-answer"),
