@@ -71,6 +71,10 @@ DEAD: dict[str, str] = {
 ALLOWED: dict[tuple[str, str, str], str] = {
     ("miners/crypto_sentiment_miner.py", "mine_reddit_sentiment", "f'Error fetching Reddit data for r/{subreddit}: {e}'"): f"{DEAD_REASON}: {DEAD['miners/crypto_sentiment_miner.py']}",
     ("miners/crypto_sentiment_miner.py", "main", "f'Error in cryptocurrency sentiment mining: {e}'"): f"{DEAD_REASON}: {DEAD['miners/crypto_sentiment_miner.py']}",
+    # ``/benchmarks`` reads local files alone and builds no model: the reader answers an empty list when a file cannot be read, and
+    # the one error its handler can meet is a record that is not an object, a ``TypeError`` whose message is a type name. The nine
+    # routes next to it build ``UnifiedItem`` records out of the files and say ``error_text`` (T-479).
+    ("api/routers.py", "get_benchmarks", "str(e)"): "reads local files alone and builds no model: the only error left is a TypeError of a record that is not an object, whose message is a type name (T-479; Tests/api/test_routers_log_types.py pins it)",
 }
 
 SOURCE = s.Source()
