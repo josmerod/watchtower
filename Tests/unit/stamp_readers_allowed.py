@@ -563,7 +563,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "fromisoformat",
         "return date.fromisoformat(iso)",
     ): "SOURCE: the start or end day of an event, YYYY-MM-DD as to_iso_date() normalised it from the date a source prints; a day carries neither a clock nor a zone, and no stamp of ours reaches the line.",
-    ("etl/news/valencia_events/geocode.py", "fromisoformat", 'asked_at = datetime.fromisoformat(str(entry.get("asked_at") or ""))'): UNREAD_WHY,
     (
         "etl/news/valencia_events/sources/ayuntamiento.py",
         "fromisoformat",
