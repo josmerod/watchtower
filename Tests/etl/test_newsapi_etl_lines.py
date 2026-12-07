@@ -51,7 +51,7 @@ def test_the_wrapper_of_main_names_the_type_and_prints_no_traceback(monkeypatch,
         raise requests.ConnectionError(f"connection refused for url: {ADDRESS}")
 
     monkeypatch.setattr(etl.NewsApiETL, "run", run)
-    caplog.set_level(logging.ERROR, logger="NewsApiETL")
+    caplog.set_level(logging.ERROR, logger=etl.__name__)  # ``main()`` gives its logger the path of the module: read off the module, never typed (T-472)
 
     with pytest.raises(requests.ConnectionError):
         etl.main()

@@ -343,7 +343,7 @@ class HashnodeETL(BaseETL[dict[str, Any], HashnodePostModel]):
 
 def main():
     """Main entry point for Hashnode ETL."""
-    logger = get_logger("HashnodeETL")
+    logger = get_logger("src.etl.expanded.hashnode_etl")
     logger.info("Starting Hashnode GraphQL ETL")
 
     try:

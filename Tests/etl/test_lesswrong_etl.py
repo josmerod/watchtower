@@ -92,7 +92,7 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(monkeypatch,
     monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
     previous = _with_previous_file(tmp_path)
     before = _files(tmp_path)
-    caplog.set_level(logging.INFO, logger="LessWrongETL")
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
     attempts = _post_answering(monkeypatch, _refusing(kind))
 
     if kind == "GraphQL errors":
@@ -176,7 +176,7 @@ def test_the_line_of_a_failed_request_names_the_class_of_the_error_and_its_statu
     make_error, said = _ENDS[kind]
     monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
     monkeypatch.setattr(etl, "GRAPHQL_URL", KEYED)
-    caplog.set_level(logging.WARNING, logger="LessWrongETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     def post(url, **kwargs):
         error = make_error()
@@ -190,5 +190,5 @@ def test_the_line_of_a_failed_request_names_the_class_of_the_error_and_its_statu
         etl.main()
 
     assert attempts == [KEYED]
-    assert s.loud(caplog, "LessWrongETL") == [s.Said("ERROR", f"Failed to fetch LessWrong GraphQL: {said}", False)]
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", f"Failed to fetch LessWrong GraphQL: {said}", False)]
     assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text

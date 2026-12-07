@@ -342,7 +342,7 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
 
 def main():
     """Main entry point for OpenAlex ETL."""
-    logger = get_logger("OpenAlexETL")
+    logger = get_logger("src.etl.expanded.openalex_etl")
     logger.info("Starting OpenAlex ETL")
 
     try:

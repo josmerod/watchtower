@@ -430,7 +430,7 @@ class GithubAnalyticsETL(BaseETL[dict[str, Any], GithubRepoModel]):
 
 def main():
     """Main entry point for GitHub Analytics ETL."""
-    logger = get_logger("GithubAnalyticsETL")
+    logger = get_logger("src.etl.expanded.github_analytics_etl")
     logger.info("Starting GitHub Analytics ETL")
 
     try:

@@ -413,7 +413,7 @@ class TestRunFailsWhenNothingIsRead:
 # query. The lines say of the error what ``error_text`` says: its class and its status, never its message; a local
 # error keeps its class and its message. The address here is made up (https://example.invalid/...) and so is its key.
 KEYED_OSV = "https://example.invalid/v1/query?key=NOT-A-REAL-KEY"
-RUN_LOGGER = "OsvStackAdvisoriesETL"  # the name the module gives its logger
+RUN_LOGGER = etl.logger.name  # the name the module gives its logger
 RETRY_LOGGER = retry.logger.name  # the shared retry policy has its own lines: they are read too
 
 

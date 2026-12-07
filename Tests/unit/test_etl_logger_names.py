@@ -313,18 +313,10 @@ PENDING_NEWS: dict[str, str] = {
 }
 
 PENDING_REST: dict[str, str] = {
-    "src/etl/expanded/github_analytics_etl.py": "GithubAnalyticsETL",
-    "src/etl/expanded/hashnode_etl.py": "HashnodeETL",
-    "src/etl/expanded/newsapi_etl.py": "NewsApiETL",
-    "src/etl/expanded/openalex_etl.py": "OpenAlexETL",
     "src/etl/expanded/package_registry_etl.py": "PackageRegistryETL",
     "src/etl/fourchan/fourchan_generals_etl.py": "ETL.4chan_generals",
-    "src/etl/intelligence/lesswrong_etl.py": "LessWrongETL",
     "src/etl/intelligence/nvd_cve_etl.py": "ETL.NVD",
-    "src/etl/markets/coingecko_etl.py": "CoinGeckoETL",
     "src/etl/neurodivergent/adhd_friendly_locations_etl.py": "ETL.ADHDFriendlyLocations",
-    "src/etl/security/osv_stack_advisories_etl.py": "OsvStackAdvisoriesETL",
-    "src/etl/security/security_feeds_etl.py": "SecurityFeedsETL",
 }
 
 STAYS: dict[str, str] = {
