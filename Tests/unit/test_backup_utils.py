@@ -15,10 +15,11 @@ from src.config.settings import Settings  # Assuming Settings can be imported
 # For simplicity in this subtask, we assume direct import will work or path is already set.
 # import sys
 # sys.path.insert(0, str(Path(__file__).resolve().parents[2])) # Add project root to path
+from src.utils import backup_utils
 from src.utils.backup_utils import BackupManager
 
-# Disable verbose logging from the module under test during unit tests
-logging.getLogger("watchtower.src.utils.backup_utils").setLevel(logging.CRITICAL)
+# Disable verbose logging from the module under test during unit tests: on its own logger, whose name is typed nowhere in this file (T-491)
+backup_utils.module_logger.setLevel(logging.CRITICAL)
 
 
 class TestBackupManager(unittest.TestCase):
@@ -160,7 +161,7 @@ class TestBackupManager(unittest.TestCase):
         folders_to_backup = ["non_existent_folder", "empty_data"]
         archive_base_name = "test_empty_backup"
 
-        with self.assertLogs("watchtower.src.utils.backup_utils", level="WARNING") as log_watcher:
+        with self.assertLogs(backup_utils.module_logger.name, level="WARNING") as log_watcher:
             compressed_path = manager.compress_folders(folders_to_backup, archive_base_name)
 
         self.assertTrue(any("Folder" in msg and "non_existent_folder does not exist" in msg for msg in log_watcher.output))
