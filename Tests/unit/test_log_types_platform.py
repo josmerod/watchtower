@@ -66,6 +66,9 @@ DEAD: dict[str, str] = {
     "watchers/update_ms_skills.py": "nothing outside docs/ names it (docs/TASK_BOARD_ARCHIVE.md alone); its three quoted lines, 41, 87 and 119, quote local errors and are no finding",
 }
 
+# Why a line of the public API that hands the exception to the client stays: the handler quotes a local error alone.
+PUBLIC_LOCAL = "reads local files alone, makes no request and builds no model out of a record: what it raises is local (the decoder, the reader of JSON, the type of a payload, a record that is not an object) (T-479; Tests/api/test_public_log_types.py pins it)"
+
 # What stays, by module, by the function that holds the line and by the start of its message, with the reason. A line that no longer
 # fails, or that moved or changed its message, fails the second test: the list cannot rot.
 ALLOWED: dict[tuple[str, str, str], str] = {
@@ -75,6 +78,16 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     # the one error its handler can meet is a record that is not an object, a ``TypeError`` whose message is a type name. The nine
     # routes next to it build ``UnifiedItem`` records out of the files and say ``error_text`` (T-479).
     ("api/routers.py", "get_benchmarks", "str(e)"): "reads local files alone and builds no model: the only error left is a TypeError of a record that is not an object, whose message is a type name (T-479; Tests/api/test_routers_log_types.py pins it)",
+    # The public API reads files under data/ alone and makes no request, and no handler of it builds a model out of what a record
+    # holds (the one model it builds, of the markets, takes fields the code typed itself). What its handlers raise is local: the
+    # decoder, the reader of JSON, the type of a payload, a record that is not an object. Asked over doubles that held a made-up
+    # address with its key in seventeen shapes, none raised an error that quoted it (T-479). The five lines of the log next to
+    # these are local quotes, no finding.
+    ("api/public.py", "get_markets", "str(e)"): PUBLIC_LOCAL,
+    ("api/public.py", "get_freshness", "str(e)"): PUBLIC_LOCAL,
+    ("api/public.py", "get_digest", "str(e)"): PUBLIC_LOCAL,
+    ("api/public.py", "get_security_kev", "str(e)"): PUBLIC_LOCAL,
+    ("api/public.py", "get_valencia_events", "str(e)"): PUBLIC_LOCAL,
 }
 
 SOURCE = s.Source()
