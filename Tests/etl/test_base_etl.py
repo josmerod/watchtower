@@ -962,6 +962,35 @@ def test_closing_when_no_session_was_kept_is_nothing():
     SimpleTestETL(name="unfetched_etl", retry_delay=0).close_http_session()
 
 
+class AskingThroughTheTransportETL(SimpleTestETL):
+    """An ETL whose extract asks through ``http_session``, the session whose transport asks again on its own."""
+
+    def __init__(self):
+        super().__init__(name="transport_etl", retry_delay=0)
+
+    def extract(self) -> list[dict]:
+        self.http_session.get(ADDRESS, timeout=5)
+        return self.extract_data_payload
+
+
+def test_a_run_whose_transport_gave_up_says_it_once_at_error_and_never_through_urllib3(monkeypatch, caplog):
+    """The transport of ``http_session`` asks again three times on its own, and each retry made urllib3 log the address, key
+    included, into the common log (T-423). The ETL keeps one line at ERROR, the one of its stage: the class of the error."""
+    etl = AskingThroughTheTransportETL()
+    _no_proxies(etl, monkeypatch)
+    new_conn = _source_that_never_answers(monkeypatch)
+
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(ETLError, match="ETL process 'transport_etl' failed: ConnectionError"):
+            etl.run()
+
+    assert new_conn.call_count == 16  # four connections per attempt of the stage, four attempts of the stage
+    said = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name]
+    assert [message for level, message in said if level == "ERROR"] == ["extract failed after 4 attempts: ConnectionError"]
+    assert [record.getMessage() for record in caplog.records if record.name.startswith("urllib3")] == []
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
 class FetchingETL(SimpleTestETL):
     """An ETL whose extract asks one address through the base's ``fetch_url`` (T-401)."""
 
