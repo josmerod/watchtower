@@ -50,9 +50,10 @@ TRACEBACK = "TRACEBACK"
 
 # What stays as it is: (module under src/web/dashboard, function, start of the line) -> why it stays.
 ALLOWED: dict[tuple[str, str, str], str] = {
-    ("app.py", "callback_request_refused", 'if request.path != "/_dash-update-component" or _raised_by_o'): (
+    ("app.py", "callback_request_refused", 'if type(error) not in (CallbackException, KeyError, IndexErr'): (
         "the error is handed to a function that only names the files of its frames and answers yes or no: no line is written there, "
-        "and a yes sends the error back to Flask (T-175)"
+        "and a yes sends the error back to Flask (T-175). Since T-451 the line first names the three exact classes that answer 204: "
+        "``type(error)`` does not quote it"
     ),
 }
 

@@ -5,11 +5,22 @@ loaded with. The page gets nothing from either answer, so the server answers the
 has nothing to update, and says in one line what the request asked for. Fixtures only: no data/ is read.
 
 Since T-422 the line says of the error what ``error_text`` keeps (T-410): its class, and its message when it names no address.
+
+Since T-451 the 204 is for the three exact classes alone, ``CallbackException``, ``KeyError`` and ``IndexError``. Flask finds a
+handler through the classes above the error's own, so a subclass arrives at this one too; Dash raises subclasses of
+``CallbackException`` after a callback of ours ran, with what it returned in their message. Those go back to Flask now, for a
+500 with their traceback: until T-451 they got a 204 and a line that talked of an old page, and a bug of ours was swallowed.
 """
 
+import ast
 import logging
 import os
+from pathlib import Path
+
+import dash
 import pytest
+from dash import Input, Output, dcc, html
+from dash._grouping import SchemaKeysValidationError, SchemaLengthValidationError, SchemaTypeValidationError
 from dash.exceptions import CallbackException, InvalidCallbackReturnValue
 
 from src.web.dashboard import app as app_module
@@ -97,16 +108,105 @@ def test_the_words_of_dash_are_kept_with_their_class(caplog, error: Exception, s
 
 
 def test_an_error_whose_message_quotes_an_address_is_named_by_its_class_alone(caplog) -> None:
-    """A subclass of CallbackException that Dash raises after a callback of ours ran reaches the handler too, with what the callback returned in its message."""
+    """What Dash raises before any callback runs, of one of the three classes, reaches the line as ``error_text`` keeps it: the class alone when its message names an address."""
     address = "https://example.invalid/watch?key=NOT-A-REAL-KEY"  # made up for this test
-    error = InvalidCallbackReturnValue(f"returned a value which is not JSON serializable, and has string representation `{{'{address}'}}`")
+    error = CallbackException(f"Inputs do not match callback definition: {address}")
 
     with dashboard_app.server.test_request_context("/_dash-update-component"), caplog.at_level(logging.WARNING, logger=LOGGER):
         app_module.callback_request_refused(error)
 
     line = _the_line(caplog)
-    assert line.startswith("Dash refused a callback request: InvalidCallbackReturnValue.")
+    assert line.startswith("Dash refused a callback request: CallbackException.")
     assert address not in line and "NOT-A-REAL-KEY" not in line
+
+
+# --- T-451: the 204 is for the three exact classes alone ---
+
+# What Dash raises once a callback of ours returned: subclasses of ``CallbackException``, never the class itself, with what the
+# callback returned in their message. The three of ``_grouping`` are subclasses of a subclass.
+SUBCLASSES = [InvalidCallbackReturnValue, SchemaTypeValidationError, SchemaLengthValidationError, SchemaKeysValidationError]
+
+
+def _as_dash_raises(klass: type[Exception]) -> Exception:
+    """An error of ``klass`` built as Dash builds it."""
+    arguments = {
+        InvalidCallbackReturnValue: ("The callback returned a value having type `set`",),
+        SchemaTypeValidationError: ([1], "the schema", (), dict),
+        SchemaLengthValidationError: ([1], "the schema", (), 2),
+        SchemaKeysValidationError: ({}, "the schema", (), {"a"}),
+    }[klass]
+    return klass(*arguments)
+
+
+def _lines_of_the_handler(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name == LOGGER]
+
+
+def _the_capture_hears_the_logger(caplog) -> None:
+    """Write one line of the test through the logger of the dashboard and forget it: the capture hears that logger, so an empty
+    list after this means the handler wrote nothing. The first ``get_logger`` of a process clears the handlers of the root logger,
+    and with them the one of ``caplog`` (``src/utils/logging.py``): a capture that hears nothing would pass an empty list."""
+    logging.getLogger(LOGGER).warning("the capture hears the logger of the dashboard")
+    assert _lines_of_the_handler(caplog) == ["the capture hears the logger of the dashboard"]
+    caplog.clear()
+
+
+def _a_probe_app() -> dash.Dash:
+    """A Dash app of the test with the handler of the dashboard registered on its server the way ``app.py`` registers it: by class.
+
+    The dashboard itself is not used for that: a callback added to it here would stay registered for the whole session.
+    """
+    probe = dash.Dash("n7h_probe")
+    for klass in (CallbackException, KeyError, IndexError):
+        probe.server.register_error_handler(klass, app_module.callback_request_refused)
+    return probe
+
+
+@pytest.mark.parametrize("klass", SUBCLASSES, ids=lambda klass: klass.__name__)
+def test_a_subclass_of_callback_exception_goes_back_to_flask(caplog, klass: type[Exception]) -> None:
+    """T-451: Dash raises subclasses of ``CallbackException`` after a callback of ours ran, with what it returned in their message, and
+    no frame under ``src/`` is left in their traceback: the callback has returned. Flask finds this handler for them through the classes
+    above their own, those of ``_grouping`` included, which are subclasses of a subclass, and hands it the error itself. Until T-451 the
+    handler answered 204 and wrote the line of an old page. Now the error goes back to Flask as it is, the same instance, for a 500 with
+    its traceback, and no line is written."""
+    error = _as_dash_raises(klass)
+    probe = _a_probe_app()
+
+    with probe.server.test_request_context("/_dash-update-component"), caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(klass) as refused:
+        _the_capture_hears_the_logger(caplog)
+        probe.server.handle_user_exception(error)  # the way Flask hands an error to the handler registered for its class
+
+    assert refused.value is error
+    assert _lines_of_the_handler(caplog) == []
+
+
+def test_a_callback_that_returns_what_dash_cannot_write_ends_in_a_500_and_no_line_of_the_handler(caplog) -> None:
+    """T-451, through a real request to the test client: the callback ran and answered a set, and Dash raised
+    ``InvalidCallbackReturnValue``. Until T-451 the request got a 204 and a warning that talked of an old page. It gets a 500 now,
+    with the traceback Flask writes of it, and the handler writes no line."""
+    probe = _a_probe_app()
+    probe.layout = html.Div([dcc.Input(id="n7h-probe-in", value=""), html.Div(id="n7h-probe-out")])
+    probe.callback(Output("n7h-probe-out", "children"), Input("n7h-probe-in", "value"), prevent_initial_call=True)(lambda value: {"keys": {value}})  # a set: Dash cannot write one as JSON
+    body = {"output": "n7h-probe-out.children", "outputs": {"id": "n7h-probe-out", "property": "children"}, "inputs": [{"id": "n7h-probe-in", "property": "value", "value": "x"}], "changedPropIds": ["n7h-probe-in.value"]}
+
+    with pytest.MonkeyPatch.context() as monkeypatch, caplog.at_level(logging.WARNING, logger=LOGGER):
+        monkeypatch.setattr(probe.server, "logger", _quiet())  # what Flask says of the 500 is dropped, as in the other tests
+        _the_capture_hears_the_logger(caplog)
+        response = probe.server.test_client().post("/_dash-update-component", json=body)
+
+    assert response.status_code == 500
+    assert _lines_of_the_handler(caplog) == []
+
+
+def test_the_classes_that_answer_204_are_the_classes_the_handler_is_registered_for() -> None:
+    """The decorators name the classes Flask hands the handler, and the condition the ones that answer 204: the same three. One that
+    drifts from the other is a class answered 204 without meaning to, or one refused the 204 it was registered for."""
+    tree = ast.parse(Path(app_module.__file__).read_text(encoding="utf-8"))
+    handler = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "callback_request_refused")
+    registered = {call.args[0].id for call in handler.decorator_list if isinstance(call, ast.Call) and call.args}  # type: ignore[attr-defined]
+    admitted = {element.id for comparison in ast.walk(handler) if isinstance(comparison, ast.Compare) for value in comparison.comparators if isinstance(value, ast.Tuple) for element in value.elts}  # type: ignore[attr-defined]
+
+    assert registered == admitted == {"CallbackException", "KeyError", "IndexError"}
 
 
 def test_an_error_one_of_our_callbacks_raised_keeps_its_traceback() -> None:

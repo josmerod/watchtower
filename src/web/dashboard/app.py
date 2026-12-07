@@ -567,12 +567,17 @@ def callback_request_refused(error: Exception):
     ``Inputs do not match callback definition``: a tab left open across the deploy asks for the callbacks it was
     loaded with. Such a tab can also send fewer inputs than the callback now declares, which raises ``IndexError``
     inside Dash. Either way the page gets from a 204 what it got from a 500, nothing, and the line says what the
-    request asked for. An error a callback of ours raised keeps its traceback, and elsewhere the error is not
-    ours to answer: both go back to Flask. The line says of the error what ``error_text`` keeps (T-410, T-422):
-    Dash also raises subclasses of ``CallbackException`` after a callback of ours ran, with what the callback
-    returned in their message.
+    request asked for, and of the error what ``error_text`` keeps (T-410, T-422).
+
+    The 204 is for the three exact classes alone (T-451): ``type(error)`` is ``CallbackException``, ``KeyError``
+    or ``IndexError``, the classes the decorators register this handler for. Flask finds a handler through the
+    classes above the error's own and hands it the error itself, so a subclass arrives here too, and Dash raises
+    subclasses of ``CallbackException`` after a callback of ours ran, with what the callback returned in their
+    message (``InvalidCallbackReturnValue``, and those of ``_grouping``): a bug of ours. Every other class goes
+    back to Flask with ``raise error``, as an error a callback of ours raised does (T-422), for a 500 with its
+    traceback; so does one raised on another route, which is not ours to answer.
     """
-    if request.path != "/_dash-update-component" or _raised_by_one_of_our_callbacks(error):
+    if type(error) not in (CallbackException, KeyError, IndexError) or request.path != "/_dash-update-component" or _raised_by_one_of_our_callbacks(error):
         raise error
     asked = request.get_json(silent=True) or {}
     logger.warning(
