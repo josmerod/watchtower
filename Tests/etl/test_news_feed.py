@@ -16,7 +16,7 @@ import pytest
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import _feed
 from src.etl.news import news_get_gooddevs, news_get_kdnuggets, news_get_thenewstack
-from src.etl.news._feed import utc_name_as_offset
+from src.utils.datetime_utils import zone_name_as_offset
 
 RFC = "%a, %d %b %Y %H:%M:%S %z"
 FEED = "https://www.example.com/feed"
@@ -39,30 +39,33 @@ TEN_UTC = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
 def test_a_date_that_names_utc_is_written_with_its_offset():
     """``GMT``, ``UT``, ``UTC`` and ``Z`` at the end of a date are the offset ``+00:00``, in any case and with or without a space before.
 
-    Only the name is replaced: the rest of the date stays as the feed wrote it, space included.
+    Only the name is replaced: the rest of the date stays as the feed wrote it, space included. The helper lives in ``src/utils/datetime_utils.py`` since T-482, with the table of the zone names; ``Tests/unit/test_zone_names.py`` reads the table.
     """
     for text in ("Sat, 05 Dec 2026 10:00:00 GMT", "Sat, 05 Dec 2026 10:00:00 UT", "Sat, 05 Dec 2026 10:00:00 UTC ", "Sat, 05 Dec 2026 10:00:00 gmt"):
-        assert utc_name_as_offset(text) == "Sat, 05 Dec 2026 10:00:00 +00:00", text
-    assert utc_name_as_offset("Sat, 05 Dec 2026 10:00:00Z") == "Sat, 05 Dec 2026 10:00:00+00:00"
-    assert utc_name_as_offset("2026-12-05T10:00:00Z") == "2026-12-05T10:00:00+00:00"
+        assert zone_name_as_offset(text) == "Sat, 05 Dec 2026 10:00:00 +00:00", text
+    assert zone_name_as_offset("Sat, 05 Dec 2026 10:00:00Z") == "Sat, 05 Dec 2026 10:00:00+00:00"
+    assert zone_name_as_offset("2026-12-05T10:00:00Z") == "2026-12-05T10:00:00+00:00"
 
 
 def test_the_offset_is_one_strptime_reads_with_the_zone_it_names():
     """The point of it: ``%z`` reads the date and keeps its zone, where ``%Z`` read ``GMT`` without it and ``UT`` not at all."""
     for text in ("Sat, 05 Dec 2026 10:00:00 GMT", "Sat, 05 Dec 2026 10:00:00 UT"):
-        assert datetime.strptime(utc_name_as_offset(text), RFC).isoformat() == "2026-12-05T10:00:00+00:00", text
+        assert datetime.strptime(zone_name_as_offset(text), RFC).isoformat() == "2026-12-05T10:00:00+00:00", text
 
 
-def test_a_date_that_names_no_zone_of_utc_is_untouched():
-    """The offset of another zone, a zone that is not UTC and a word that only ends like one stay as they are."""
-    for text in ("Sat, 05 Dec 2026 10:00:00 -0500", "2026-12-05T10:00:00+00:00", "2026-12-05T10:00:00-05:00", "Sat, 05 Dec 2026 10:00:00 CET", "Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 CUT", "2026-12-05T10:00:00", "", "GMT+1"):
-        assert utc_name_as_offset(text) == text, text
+def test_a_date_that_names_no_zone_of_the_table_is_untouched():
+    """The offset of another zone, a zone name that is not in the table and a word that only ends like one stay as they are."""
+    for text in ("Sat, 05 Dec 2026 10:00:00 -0500", "2026-12-05T10:00:00+00:00", "2026-12-05T10:00:00-05:00", "Sat, 05 Dec 2026 10:00:00 EST", "Sat, 05 Dec 2026 10:00:00 XX", "Sat, 05 Dec 2026 10:00:00 CUT", "2026-12-05T10:00:00", "", "GMT+1"):
+        assert zone_name_as_offset(text) == text, text
 
 
 SHAPES = [  # (the date on the wire, the stamp it gives; ``None`` when it cannot be read and the caller keeps the raw value)
     ("Sat, 05 Dec 2026 10:00:00 +0000", "2026-12-05T10:00:00+00:00"),  # an RSS date with a numeric offset: kept
     ("Sat, 05 Dec 2026 10:00:00 GMT", "2026-12-05T10:00:00+00:00"),  # a named zone: the offset it names (T-390)
     ("Sat, 05 Dec 2026 10:00:00 UT", "2026-12-05T10:00:00+00:00"),  # a zone strptime does not know: UTC all the same
+    ("Sat, 05 Dec 2026 10:00:00 CET", "2026-12-05T10:00:00+01:00"),  # a zone of Europe: its offset, on every machine (T-482)
+    ("Sun, 05 Jul 2026 10:00:00 CEST", "2026-07-05T10:00:00+02:00"),  # and in summer, two
+    ("Sat, 05 Dec 2026 10:00:00 EST", None),  # a zone name with more than one meaning: not read here
     ("Sat, 05 Dec 2026 10:00:00 XX", None),  # a zone nobody reads
     ("2026-12-05T10:00:00Z", "2026-12-05T10:00:00+00:00"),  # ISO 8601
     ("2026-12-05T10:00:00-05:00", "2026-12-05T10:00:00-05:00"),
@@ -75,7 +78,7 @@ SHAPES = [  # (the date on the wire, the stamp it gives; ``None`` when it cannot
 ]
 
 
-@pytest.mark.parametrize("date_text, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "unknown zone", "ISO", "ISO with another offset", "ISO without a zone", "malformed ISO", "Unix time", "out of range", "a word", "empty"])
+@pytest.mark.parametrize("date_text, stamp", SHAPES, ids=["numeric offset", "GMT", "UT", "CET", "CEST", "EST", "unknown zone", "ISO", "ISO with another offset", "ISO without a zone", "malformed ISO", "Unix time", "out of range", "a word", "empty"])
 def test_a_date_gives_its_stamp(date_text: str, stamp: str | None) -> None:
     """The one date block of TechCrunch and VentureBeat (T-392): what each shape of ``pubDate`` gives.
 

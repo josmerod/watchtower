@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 import feedparser
 
 from src.etl.base import SimpleETL
-from src.etl.news._feed import utc_name_as_offset
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import zone_name_as_offset
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
@@ -34,11 +34,11 @@ class MicrosiervosETL(SimpleETL):
         """The date in ISO 8601 and in UTC, or the text of the feed when it names no way known here.
 
         A date that names UTC (``GMT``, ``UT``, ``UTC``, ``Z``) is read once, with its zone, as the offset the name stands for. Until T-390 (2) ``GMT``
-        went through ``%Z`` and got its zone back by hand, and ``UT`` and ``Z`` stayed as the feed wrote them. A date that names any other zone still does.
+        went through ``%Z`` and got its zone back by hand, and ``UT`` and ``Z`` stayed as the feed wrote them. A date that ends in a zone name of the table keeps its offset on every machine since T-482; one that ends in any other zone name stays as the feed wrote it, and one line names the zone.
         """
         try:
             # Common RSS formats
-            dt = datetime.strptime(utc_name_as_offset(date_str), "%a, %d %b %Y %H:%M:%S %z")
+            dt = datetime.strptime(zone_name_as_offset(date_str, logger=logger), "%a, %d %b %Y %H:%M:%S %z")
             return dt.astimezone(UTC).isoformat()
         except ValueError:
             return date_str

@@ -46,6 +46,7 @@ from src.alerts.rules_store import sync_stack_cve_rules
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.security.stack_cves import match_stack_to_kev, total_stack_matches
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import zone_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -111,12 +112,18 @@ def fetch_kev() -> list[dict[str, Any]]:
 
 
 def _parse_date(published_raw: str) -> str:
-    """Parse an RSS date string to ISO format, falling back to the raw value."""
+    """Parse an RSS date string to ISO format, falling back to the raw value.
+
+    A date that ends in a zone name of the table (``GMT``, ``UT``, ``CET``) keeps its offset, on every machine (T-390, T-482). Until
+    T-482 this reader asked ``strptime`` with ``%Z`` as well, which reads ``GMT`` without its zone and knows no other name but
+    those of the machine. One that ends in any other zone name stays as it was written, and one line names the zone.
+    """
     if not published_raw:
         return ""
-    for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z"):
+    offset_form = zone_name_as_offset(published_raw, logger=logger)
+    for fmt in ("%a, %d %b %Y %H:%M:%S %z",):
         try:
-            return datetime.strptime(published_raw, fmt).isoformat()
+            return datetime.strptime(offset_form, fmt).isoformat()
         except ValueError:
             continue
     try:

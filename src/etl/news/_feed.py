@@ -6,7 +6,6 @@ Internal to ``src.etl.news``: a module imports from here instead of keeping a co
 import json
 import logging
 import os
-import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -17,29 +16,12 @@ import feedparser.http
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.utils.datetime_utils import zone_name_as_offset
 
 # ---- The date of an entry ----
 
-# The zone names that mean UTC at the end of a date, as a feed writes them: "Sat, 05 Dec 2026 10:00:00 GMT", "... UT".
-# In ISO 8601 the name is "Z" ("2026-12-05T10:00:00Z"), with no space before it; a letter before it is another word.
-_UTC_ZONE_NAME = re.compile(r"(?<![A-Za-z])(?:UT|UTC|GMT|Z)\s*$", re.IGNORECASE)
-
-
-def utc_name_as_offset(date_text: str) -> str:
-    """The date with a zone name that means UTC (``GMT``, ``UT``, ``UTC`` or ``Z``) written as the offset it is.
-
-    ``strptime`` reads ``GMT`` and ``UTC`` only through ``%Z``, which drops the zone, and does not know ``UT``. Read
-    through ``%z`` instead, the date keeps its ``+00:00``: every reader takes a stamp without a zone as UTC, and two
-    entries then sort by their instants and not by the way each was written (T-390).
-
-    Args:
-        date_text: The date as the feed wrote it.
-
-    Returns:
-        The same date with the zone name replaced by ``+00:00``, or unchanged when it names no such zone.
-    """
-    return _UTC_ZONE_NAME.sub("+00:00", date_text)
-
+# A date that ends in a zone name ("Sat, 05 Dec 2026 10:00:00 GMT") is read with the offset of the name, through the table of
+# ``src/utils/datetime_utils.py``: no module reads a name with ``%Z``, which knows the zone of the machine alone (T-390, T-482).
 
 RFC_2822 = "%a, %d %b %Y %H:%M:%S %z"
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -49,8 +31,9 @@ def published_date(published_raw: str) -> str:
     """The publication date of an entry as an ISO stamp: the one date block of TechCrunch and VentureBeat (T-392).
 
     Three ways, in order: ISO 8601 with an offset; an RFC 2822 date, as RSS writes it; then any other ISO 8601 date and a
-    Unix time. A date that names UTC (``GMT``, ``UT``) keeps its ``+00:00``; one written without a zone stays as it is, and
-    every reader takes it as UTC; a Unix time is the instant it names, in UTC, and not the clock of the machine.
+    Unix time. A date that ends in a zone name of the table (``GMT``, ``UT``, ``CET``) keeps its offset; one written without a
+    zone stays as it is, and every reader takes it as UTC; a Unix time is the instant it names, in UTC, and not the clock of
+    the machine.
 
     Args:
         published_raw: The date as the feed wrote it.
@@ -59,7 +42,8 @@ def published_date(published_raw: str) -> str:
         The date in ISO 8601.
 
     Raises:
-        ValueError: The date is written in no way known here. The caller keeps the raw value and says so.
+        ValueError: The date is written in no way known here, or ends in a zone name that is not read here. The caller keeps
+            the raw value and says so.
         TypeError: The date is not text.
         OverflowError, OSError: A Unix time no date can hold.
     """
@@ -72,12 +56,12 @@ def published_date(published_raw: str) -> str:
         except ValueError:
             raise ValueError(f"Could not parse ISO format: {published_raw}") from None
 
-    # 2. RFC 2822 format (traditional RSS format). A date that names UTC ("GMT", "UT") keeps its +00:00 (T-390)
+    # 2. RFC 2822 format (traditional RSS format). A date that ends in a zone name of the table keeps its offset (T-390, T-482)
     if any(day in published_raw for day in _WEEKDAYS):
         try:
-            return datetime.strptime(utc_name_as_offset(published_raw), RFC_2822).isoformat()
+            return datetime.strptime(zone_name_as_offset(published_raw), RFC_2822).isoformat()
         except ValueError:
-            return datetime.strptime(published_raw, "%a, %d %b %Y %H:%M:%S %Z").isoformat()
+            raise ValueError(f"Could not parse RFC 2822 date: {published_raw}") from None
 
     # 3. Other common formats: a simple ISO format without timezone (a date ending in "Z" takes this branch too: it carries
     # no offset, and fromisoformat reads the "Z" itself on Python 3.11+), then a timestamp
