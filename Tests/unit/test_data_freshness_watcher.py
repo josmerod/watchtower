@@ -5,9 +5,11 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
+import requests
 
 from src.watchers import base_watcher
 from src.watchers.data_freshness_watcher import SOURCE_FILES, _date_epoch, assess_freshness
@@ -1562,3 +1564,261 @@ def test_a_date_the_source_gives_without_its_day_is_read_as_the_first_of_its_mon
     assert _date_epoch("2026-12") == datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
     for unread in ("2027", "2027-1", "2027-00", "2027-13", "0000-01"):  # a year alone, a month of one digit, no such month, no year zero: none raises
         assert _date_epoch(unread) is None, unread
+
+
+# --- A file of several feeds is judged by its worst feed (T-439) ---
+# Self-Hosted merges feeds into one file that is rewritten whenever one of them answers, so the age of the file said whether the ETL ran
+# and never whether each feed was alive: on 2026-12-06 it passed as fresh with a feed down and its newest entry months old. An entry of a
+# merged file names the feed of each entry ("content_feed") and its feeds ("content_feeds"): the newest entry of each, and the oldest of
+# those against the thresholds. The files of this section come out of the ETLs' own code, over faked feeds, so the keys the registry
+# names are the keys the ETLs write. No request leaves a test: ``requests.get`` is faked, and no file lands under the checkout.
+
+WATCHER = "DataFreshnessWatcher"  # the name the watcher gives its logger
+
+
+def _rss(*items: str) -> bytes:
+    """A well-formed RSS 2.0 feed holding ``items``."""
+    return f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>A feed for the tests</title><link>https://example.invalid/</link><description>Made up for the tests</description>{"".join(items)}</channel></rss>'.encode()
+
+
+def _entry(feed: str, age: int | None) -> str:
+    """One entry of ``feed``, published ``age`` hours before NOW (``None``: the feed gives no date). The address is made up."""
+    date = "" if age is None else f"<pubDate>{_ago(age, 'rfc')}</pubDate>"
+    return f"<item><title>{feed} {age}</title><link>https://example.invalid/{feed}/{age}</link>{date}<description>A summary</description></item>"
+
+
+class _Response:
+    """The parts of a ``requests`` answer the three ETLs read: the body, the status and the JSON."""
+
+    def __init__(self, body: bytes, status: int = 200) -> None:
+        self.content = body
+        self.status_code = status
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            # The address is made up for the tests. A 4xx that is not a 429 is a refusal: the retry policy of src/utils/retry.py raises it at once and no wait is made.
+            raise requests.HTTPError(f"{self.status_code} for https://example.invalid/", response=self)
+
+    def json(self) -> dict[str, Any]:
+        return json.loads(self.content)
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, answers: dict[str, bytes | int]) -> list[str]:
+    """Make ``requests.get`` answer each feed address with ``answers[address]``: a body, or the status of a refusal. Returns the addresses asked, in order."""
+    calls: list[str] = []
+
+    def fake_get(url: str, **kwargs: Any) -> _Response:
+        assert url in answers, "a feed this fixture does not serve was asked for: no request leaves the test"
+        calls.append(url)
+        answer = answers[url]
+        return _Response(answer) if isinstance(answer, bytes) else _Response(b"", answer)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    return calls
+
+
+def _aged(path: Path) -> None:
+    """Say the file was written an hour before NOW."""
+    stamp = NOW - 3600
+    os.utime(path, (stamp, stamp))
+
+
+def _self_hosted_file(monkeypatch: pytest.MonkeyPatch, root: Path, items: dict[str, list[int | None]]) -> list[dict]:
+    """One run of the Self-Hosted ETL over faked feeds, its file under ``root``: ``items`` gives, by platform, the ages in hours of the entries its feed answers with; a platform left out is a feed that could not be read in this run. Returns the entries of the file written."""
+    from src.etl.news import news_get_selfhosted as etl
+
+    answers: dict[str, bytes | int] = {feed["url"]: _rss(*(_entry(feed["platform"], age) for age in items[feed["platform"]])) if feed["platform"] in items else 404 for feed in etl.RSS_FEEDS}
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(root))
+    _serve(monkeypatch, answers)
+    missing: dict[str, str] = {}
+    entries = etl.fetch_selfhosted_feed(missing)
+    assert entries, "the fixture served no entry: the run would fail and write nothing"
+    etl.save_selfhosted_entries(etl.keep_missing_feeds(entries, missing))
+    latest = root / "data" / "selfhosted" / "selfhosted_latest.json"
+    _aged(latest)
+    return json.loads(latest.read_text(encoding="utf-8"))
+
+
+def _seen(entry: dict, root: Path) -> dict:
+    """What the watcher says of ``entry`` over the ``data/`` under ``root``."""
+    return assess_freshness([entry], data_dir=root / "data", now=NOW)["sources"][0]
+
+
+def _said(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the watcher wrote, in order."""
+    return [record.getMessage() for record in caplog.records if record.name == WATCHER]
+
+
+def test_self_hosted_is_registered_by_the_feed_keys_its_etl_writes(tmp_path, monkeypatch):
+    """The entry names the key that dates an entry and the key that names its feed: both are read in a file the ETL's own code wrote, and the feeds are the ETL's."""
+    from src.etl.news import news_get_selfhosted as etl
+
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+    first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
+    records = _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [3]})
+
+    assert (entry["path"], entry["content_date"], entry["content_feed"]) == ("selfhosted/selfhosted_latest.json", "published", "platform")
+    assert entry["content_feeds"] == [feed["platform"] for feed in etl.RSS_FEEDS]
+    assert {record["platform"] for record in records} == {first, second} and {record["published"] for record in records} == {_ago(2), _ago(3)}  # the keys the ETL writes
+    assert (entry.get("content_warn_hours", 168), entry.get("content_critical_hours", 720)) == (168, 720)  # a week and a month, the defaults
+
+
+def test_two_feeds_one_fresh_and_one_four_months_old_are_judged_by_the_worst_one(tmp_path, monkeypatch):
+    """The day of the row: the file an hour old, one feed answering, the other four months without news. Until 2026-12-07 the entry had no "content_date" and the file was fresh as often as it was written."""
+    from src.etl.news import news_get_selfhosted as etl
+
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+    first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
+    _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [4 * 30 * 24]})
+
+    record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("critical", 2880.0, 2880.0)  # the oldest of the two feeds decided, and the rule shows its age
+
+    _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [9 * 24]})
+    record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("stale", 216.0, 216.0)  # a week without news in one feed, whatever the other says
+
+    _self_hosted_file(monkeypatch, tmp_path, {first: [2, 5], second: [3]})
+    record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 3.0, 1.0)  # both on time: the file is an hour old
+
+
+def test_what_a_feed_that_gives_nothing_kept_from_the_previous_file_dates_it(tmp_path, monkeypatch):
+    """Since T-413 the entries a feed had in the previous file are kept, with their dates, when it could not be read. Those entries are what dates the feed here: the feed is in the file, and its age is theirs."""
+    from src.etl.news import news_get_selfhosted as etl
+
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+    first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
+    _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [2 * 24]})
+    kept = _self_hosted_file(monkeypatch, tmp_path, {first: [3]})  # the second run: the other feed could not be read
+    assert [record["platform"] for record in kept] == [first, second]  # newest first: what the run read, then what it kept
+
+    with patch("src.watchers.data_freshness_watcher.logger") as watcher:
+        record = _seen(entry, tmp_path)
+    assert (record["status"], record["content_age_hours"]) == ("fresh", 48.0)  # the feed that could not be read is two days old, as it was: not fresh by the other, and not missing
+    assert [call.args[0] for call in watcher.warning.call_args_list] == []
+
+
+def test_a_feed_missing_from_the_file_is_not_a_date_and_the_line_says_so(tmp_path, monkeypatch, caplog):
+    """A feed that failed and that the previous file had nothing of is not in the file. It is not a date either: the feeds that are there decide, and one line names it."""
+    from src.etl.news import news_get_selfhosted as etl
+
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+    first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
+    records = _self_hosted_file(monkeypatch, tmp_path, {first: [2]})  # no previous file, and the second feed could not be read
+    assert [record["platform"] for record in records] == [first]
+
+    with caplog.at_level("WARNING", logger=WATCHER):
+        record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 2.0, 1.0)  # said, and not counted as a feed forever old
+    assert _said(caplog) == [f"Freshness of {entry['label']}: 1 of its 2 feeds dates nothing in selfhosted_latest.json: {second} (missing from the file)"]
+
+
+def test_a_feed_whose_entries_carry_no_readable_date_is_said_and_dates_nothing(tmp_path, monkeypatch, caplog):
+    """A feed can answer with entries that carry no date: it is in the file and dates nothing. The feeds that are dated decide, and the line says which one is not."""
+    from src.etl.news import news_get_selfhosted as etl
+
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+    first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
+    records = _self_hosted_file(monkeypatch, tmp_path, {first: [None], second: [2]})
+    assert [record["published"] for record in records if record["platform"] == first] == [""]  # the ETL saves "" and leaves it to "fetched_at", the clock of the run
+
+    with caplog.at_level("WARNING", logger=WATCHER):
+        record = _seen(entry, tmp_path)
+    assert (record["status"], record["content_age_hours"]) == ("fresh", 2.0)  # the dated feed; "fetched_at" is never taken for a date
+    assert _said(caplog) == [f"Freshness of {entry['label']}: 1 of its 2 feeds dates nothing in selfhosted_latest.json: {first} (no readable 'published')"]
+
+
+def test_a_file_no_entry_of_which_carries_a_readable_date_is_judged_by_its_own_date_and_says_so(tmp_path, monkeypatch, caplog):
+    """Nothing dated in the file: the file's own date decides, as it did before there was a "content_date", and the watcher says that it is so."""
+    from src.etl.news import news_get_selfhosted as etl
+
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+    platforms = [feed["platform"] for feed in etl.RSS_FEEDS]
+    _self_hosted_file(monkeypatch, tmp_path, {platform: [None] for platform in platforms})
+
+    with caplog.at_level("WARNING", logger=WATCHER):
+        record = _seen(entry, tmp_path)
+    assert (record["status"], record["age_hours"]) == ("fresh", 1.0) and "content_age_hours" not in record
+    assert _said(caplog) == [f"Freshness of {entry['label']}: no entry of selfhosted_latest.json carries a readable 'published'; the file's own date decides"]
+
+
+def _cloud_updates_file(monkeypatch: pytest.MonkeyPatch, root: Path, items: dict[str, list[int | None]]) -> list[dict]:
+    """One run of the Cloud Updates ETL over faked feeds, its file under ``root``; ``items`` as in ``_self_hosted_file``, by the key of the feed in the ETL. Returns the entries of the file written."""
+    from src.etl.news import news_get_cloud_updates as etl
+
+    answers = {url: _rss(*(_entry(source, age) for age in items[source])) if source in items else 404 for source, url in etl.FEEDS.items()}
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(root))
+    _serve(monkeypatch, answers)
+    etl.save_entries(etl.fetch_feeds())
+    latest = root / "data" / "cloud_updates" / "cloud_updates_latest.json"
+    _aged(latest)
+    return json.loads(latest.read_text(encoding="utf-8"))
+
+
+def _security_file(monkeypatch: pytest.MonkeyPatch, root: Path, kev: list[int] | None, items: dict[str, list[int | None]]) -> dict:
+    """One run of the security feeds ETL over a faked KEV catalog and faked feeds, its file under ``root``: ``kev`` are the ages in hours of the vulnerabilities the catalog lists (``None``: the catalog could not be read); ``items`` as in ``_self_hosted_file``, by the source of the feed in the ETL. Returns the file written, an envelope whose "items" are the merged feed."""
+    from src.etl.security import security_feeds_etl as etl
+
+    answers: dict[str, bytes | int] = {feed["url"]: _rss(*(_entry(feed["source"], age) for age in items[feed["source"]])) if feed["source"] in items else 404 for feed in etl.RSS_FEEDS}
+    # The catalog dates a vulnerability by the day it was added ("dateAdded"), which the ETL keeps as "published": made up here, CVE ids of 2027 included
+    answers[etl.CISA_KEV_URL] = 404 if kev is None else json.dumps({"vulnerabilities": [{"cveID": f"CVE-2027-{i:04d}", "product": f"Product {i}", "vendor": "A vendor", "dateAdded": _ago(age)[:10]} for i, age in enumerate(kev)]}).encode()
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(root))
+    _serve(monkeypatch, answers)
+    entries, _ = etl.fetch_security_feed()
+    etl.save_security_entries(entries)
+    latest = root / "data" / "security" / "security_latest.json"
+    _aged(latest)
+    return json.loads(latest.read_text(encoding="utf-8"))
+
+
+def test_cloud_updates_and_the_security_feed_are_judged_by_their_worst_feed_too(tmp_path, monkeypatch, caplog):
+    """The audit of 2026-12-07 (T-439): two more files merge listings that fail one by one while the others keep the file new. Each names its feed and its date, so each is judged by its worst feed, and a listing that could not be read is said."""
+    entries = {entry["key"]: entry for entry in SOURCE_FILES}
+    from src.etl.news import news_get_cloud_updates as cloud
+    from src.etl.security import security_feeds_etl as security
+
+    # Cloud Updates: three feeds; "source" carries "cloud_" and the key of the feed, "published" its date
+    cloud_feeds = list(cloud.FEEDS)
+    assert entries["cloud_updates"]["content_date"] == "published" and entries["cloud_updates"]["content_feed"] == "source"
+    assert entries["cloud_updates"]["content_feeds"] == [f"cloud_{source}" for source in cloud_feeds]
+    records = _cloud_updates_file(monkeypatch, tmp_path, {cloud_feeds[0]: [2], cloud_feeds[1]: [4 * 30 * 24]})
+    assert {record["source"] for record in records} == set(entries["cloud_updates"]["content_feeds"][:2])
+    with caplog.at_level("WARNING", logger=WATCHER):
+        record = _seen(entries["cloud_updates"], tmp_path)
+    assert (record["status"], record["content_age_hours"]) == ("critical", 2880.0)
+    assert _said(caplog) == [f"Freshness of {entries['cloud_updates']['label']}: 1 of its 3 feeds dates nothing in cloud_updates_latest.json: {entries['cloud_updates']['content_feeds'][2]} (missing from the file)"]
+    caplog.clear()
+
+    # The security feed: the KEV catalog and three news feeds; "source" names the listing, "published" its date (the catalog's is the day a vulnerability was added)
+    news = [feed["source"] for feed in security.RSS_FEEDS]
+    assert entries["security"]["content_date"] == "published" and entries["security"]["content_feed"] == "source"
+    assert entries["security"]["content_feeds"] == ["cisa_kev", *news]
+    written = _security_file(monkeypatch, tmp_path, [10 * 24], {news[0]: [2], news[1]: [2], news[2]: [4 * 30 * 24]})
+    assert [record["published"] for record in written["items"] if record["source"] == "cisa_kev"] == [_ago(10 * 24)[:10]]
+    with caplog.at_level("WARNING", logger=WATCHER):
+        record = _seen(entries["security"], tmp_path)
+    assert (record["status"], record["content_age_hours"]) == ("critical", 2880.0)  # a news feed four months silent, next to the others
+    assert _said(caplog) == []  # every listing is in the file
+
+    # The KEV catalog is added to about once a week, with longer gaps: ten days without an addition is not stale here, while the week is the line for a feed of news
+    _security_file(monkeypatch, tmp_path, [10 * 24], {source: [2] for source in news})
+    assert _seen(entries["security"], tmp_path)["status"] == "fresh"
+    assert (entries["security"]["content_warn_hours"], entries["security"]["content_critical_hours"]) == (336, 720)
+
+    # A listing that could not be read is out of the file: it is said, and it is not a date. So is one that answered with no date, each by its reason
+    _security_file(monkeypatch, tmp_path, None, {news[0]: [None], news[1]: [2], news[2]: [2]})
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=WATCHER):
+        record = _seen(entries["security"], tmp_path)
+    assert record["status"] == "fresh"
+    assert _said(caplog) == [f"Freshness of {entries['security']['label']}: 2 of its 4 feeds dates nothing in security_latest.json: cisa_kev (missing from the file), {news[0]} (no readable 'published')"]
+
+
+def test_an_entry_that_names_the_feed_of_its_entries_names_its_date_and_its_feeds():
+    """The three keys go together: "content_feed" without "content_date" judges nothing, and without "content_feeds" it could not say a feed missing from the file."""
+    merged = [entry for entry in SOURCE_FILES if "content_feed" in entry]
+
+    assert [entry["key"] for entry in merged] == ["cloud_updates", "selfhosted", "security"]  # the three the audit of 2026-12-07 found (T-439)
+    for entry in merged:
+        assert entry.get("content_date") and entry["content_feeds"] and len(set(entry["content_feeds"])) == len(entry["content_feeds"]), entry["key"]

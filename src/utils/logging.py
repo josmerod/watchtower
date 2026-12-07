@@ -180,40 +180,45 @@ class _FolderMakingRotatingFileHandler(logging.handlers.RotatingFileHandler):
                 os.close(descriptor)
 
 
-# The loggers of urllib3 that write a line when the transport asks a request again: the connection pool and the object
-# that counts the retries. A library's loggers, which this module does not own and only tunes.
-_URLLIB3_RETRY_LOGGERS = ("urllib3.connectionpool", "urllib3.util.retry")
-# How the three lines of a retry begin. The pool logs at WARNING «Retrying (…) after connection broken by …» when a
-# connection broke and at DEBUG «Retry: …» when a status said to ask again; the counter logs at DEBUG «Incremented Retry
-# for (url=…)». Each of them holds the path and the query string of the request, and a query string can carry a key.
-_URLLIB3_RETRY_LINES = ("Retrying (", "Retry: ", "Incremented Retry for (url=")
+# The loggers of urllib3 that write the address of a request, with its path and its query string: the connection pool, the object
+# that counts the retries and the connection. A library's loggers, which this module does not own and only tunes.
+_URLLIB3_ADDRESS_LOGGERS = ("urllib3.connectionpool", "urllib3.util.retry", "urllib3.connection")
+# How the four lines begin. The pool logs at WARNING «Retrying (…) after connection broken by …» when a connection broke and at
+# DEBUG «Retry: …» when a status said to ask again; the counter logs at DEBUG «Incremented Retry for (url=…)»; the connection logs
+# at WARNING «Failed to parse headers (url=…)», with a traceback, when ``http.client`` read a defect in the headers of the answer
+# (T-433). Each of them holds the path and the query string of the request, and a query string can carry a key.
+_URLLIB3_ADDRESS_LINES = ("Retrying (", "Retry: ", "Incremented Retry for (url=", "Failed to parse headers (url=")
 _URLLIB3_RETRY_MARK = "__urllib3-retry-warning"  # the attribute the pool adds to its own WARNING, for pip to read
 
 
-class _NoRetryLines(logging.Filter):
-    """Drops the lines urllib3 writes when the transport asks a request again; every other record passes.
+class _NoAddressLines(logging.Filter):
+    """Drops the lines urllib3 writes with the address of the request; every other record passes.
 
-    Each of them holds the path and the query string of the request, and a query string can carry a key: every retry
-    wrote the key into the common log, three times per request (T-423). The ETL's own line still says that the request
-    failed, and the class of the error (``error_text``). The other line of the pool, that it is full and discards
-    connections, is worth reading and passes.
+    Each of them holds the path and the query string of the request, and a query string can carry a key: every retry wrote
+    the key into the common log, three times per request (T-423), and an answer whose headers carry a defect wrote it once
+    more, with the headers as they came and a traceback (T-433). The ETL's own line still says that the request failed, and
+    the class of the error (``error_text``). The other line of the pool, that it is full and discards connections, is worth
+    reading and passes.
 
-    A filter, and not the level of a logger: the level at ERROR would drop that line too, and a module that gives
-    ``urllib3`` a level later would undo it. The filter sits on each logger that writes one of these lines, where the
-    record is made: a filter on ``urllib3`` would never see the records of its children.
+    The line of the request itself, at DEBUG under the pool («"GET /path?key=…" HTTP/1.1»), passes too: it is the level of
+    the root logger, INFO, that keeps it from being made, and ``Tests/etl/test_proxy_manager.py`` pins that.
+
+    A filter, and not the level of a logger: the level at ERROR would drop the line that says the pool is full too, and a
+    module that gives ``urllib3`` a level later would undo it. The filter sits on each logger that writes one of these lines,
+    where the record is made: a filter on ``urllib3`` would never see the records of its children.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """``False`` for the line of a retry, ``True`` for every other record."""
-        return not hasattr(record, _URLLIB3_RETRY_MARK) and not record.getMessage().startswith(_URLLIB3_RETRY_LINES)
+        """``False`` for a line with the address of the request, ``True`` for every other record."""
+        return not hasattr(record, _URLLIB3_RETRY_MARK) and not record.getMessage().startswith(_URLLIB3_ADDRESS_LINES)
 
 
-def _keep_the_retry_lines_of_urllib3_out() -> None:
-    """Give the loggers of urllib3 that write a line of a retry the filter that drops it, once a process."""
-    for name in _URLLIB3_RETRY_LOGGERS:
+def _keep_the_addresses_of_urllib3_out() -> None:
+    """Give the loggers of urllib3 that write the address of a request the filter that drops it, once a process."""
+    for name in _URLLIB3_ADDRESS_LOGGERS:
         library_logger = logging.getLogger(name)
-        if not any(isinstance(one, _NoRetryLines) for one in library_logger.filters):
-            library_logger.addFilter(_NoRetryLines())
+        if not any(isinstance(one, _NoAddressLines) for one in library_logger.filters):
+            library_logger.addFilter(_NoAddressLines())
 
 
 class WatchtowerLogger:
@@ -232,10 +237,10 @@ class WatchtowerLogger:
         if cls._configured:
             return
 
-        # The transport asks again on its own, and urllib3 wrote the address of the request on each retry, key included.
-        # Its loggers get a filter that drops those lines before any handler reads them, whatever level a module gives
-        # ``urllib3`` later.
-        _keep_the_retry_lines_of_urllib3_out()
+        # The transport asks again on its own, and urllib3 wrote the address of the request on each retry, key included, and
+        # again when the headers of an answer carry a defect. Its loggers get a filter that drops those lines before any
+        # handler reads them, whatever level a module gives ``urllib3`` later.
+        _keep_the_addresses_of_urllib3_out()
 
         if settings is None:
             settings = _get_settings()

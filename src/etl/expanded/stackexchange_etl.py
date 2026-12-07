@@ -18,6 +18,7 @@ import requests
 from src.config.settings import get_settings
 from src.etl.base import BaseETL
 from src.exceptions.base import error_frames, error_text
+from src.exceptions.etl import ETLError
 from src.models.stackexchange import (
     StackExchangeMetricsModel,
     StackExchangeQuestionModel,
@@ -26,6 +27,15 @@ from src.models.stackexchange import (
 from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
+from src.utils.retry import RETRY_AFTER_MAX_SECONDS, WAIT_BUDGET_SECONDS, retry_after_seconds
+
+# The orchestrator runs the script by its path, where ``__name__`` is ``__main__``: the logger of ``main`` is named with the path
+# of the module, at the module level (T-388). Until 2026-12-07 ``main`` took its own, ``StackExchangeETL`` (T-431).
+logger = get_logger("src.etl.expanded.stackexchange_etl")
+
+
+class StackExchangeApiError(ETLError):
+    """The API answered 200 with a body that is no page of questions: an error object, or one that holds no list under ``items`` (T-431)."""
 
 
 class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
@@ -39,6 +49,10 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
     - Reputation tracking
 
     API: https://api.stackexchange.com/
+
+    Stack Overflow is asked once per tag (T-431), the five tags it filters by: the API answers the questions that have
+    every tag a request names, and five together named none. A 429 gets the rule of the aid portals (T-416): one wait
+    when ``Retry-After`` names one that the run has time for, then one request more.
     """
 
     def __init__(
@@ -96,6 +110,20 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
         # Metrics
         self.api_metrics = StackExchangeMetricsModel()
 
+        # What a run carries across its requests (T-431), made whole where each run starts, in on_run_start: the seconds of waits it
+        # has left of WAIT_BUDGET_SECONDS, and the quota its last answer named, said in one line and counted nowhere.
+        self.wait_seconds_left = WAIT_BUDGET_SECONDS
+        self.quota_remaining: int | None = None
+
+    def on_run_start(self) -> None:
+        """Make whole what the run carries across its requests: the budget of the waits, and the quota of the answers.
+
+        ``BaseETL.run()`` calls this where each run starts (T-448), before the first request: a run waits at most
+        ``WAIT_BUDGET_SECONDS``, and says the quota its own answers named.
+        """
+        self.wait_seconds_left = WAIT_BUDGET_SECONDS
+        self.quota_remaining = None
+
     def extract(self) -> list[dict[str, Any]]:
         """Extract questions from Stack Exchange API.
 
@@ -136,11 +164,17 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
 
         self.logger.info(f"Extraction complete: {len(all_questions)} total questions")
         self.api_metrics.total_questions_discovered = len(all_questions)
+        if self.quota_remaining is not None:
+            # What the last answer named, once a run (T-431). Nothing is counted from it: the API keeps the count.
+            self.logger.info(f"Stack Exchange API quota remaining: {self.quota_remaining}")
 
         return all_questions
 
     def _fetch_site_questions(self, site: str) -> list[dict[str, Any]]:
-        """Fetch questions from a specific site.
+        """Fetch the questions of a site, the most recent by activity first.
+
+        Stack Overflow is asked once per tag and the other sites once (T-431): the answers are merged, a question that came
+        in two of them comes once, and at most ``max_questions_per_site`` stay.
 
         Args:
             site: Site API name (e.g., "stackoverflow")
@@ -149,7 +183,7 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
             List of question dictionaries.
         """
         url = f"{self.base_url}/questions"
-        params = {
+        params: dict[str, Any] = {
             "order": "desc",
             "sort": "activity",
             "site": site,
@@ -157,29 +191,56 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
             "filter": "withbody",
         }
 
-        # Add tag filtering for Stack Overflow
-        if site == "stackoverflow" and self.tags:
-            params["tagged"] = ";".join(self.tags[:5])  # API limit: 5 tags max
-
         # Add API key if available (higher rate limits)
         if self.api_key:
             params["key"] = self.api_key
 
+        # Tag filtering for Stack Overflow: one request per tag, with the same parameters (T-431). Until 2026-12-07 the first five
+        # tags travelled together in one request, ``tagged=python;javascript;java;c#;react``, and the API answers the questions that
+        # have every tag it is asked for: none has those five, and Stack Overflow answered no question cycle after cycle.
+        asks: list[tuple[str | None, dict[str, Any]]]
+        if site == "stackoverflow" and self.tags:
+            asks = [(tag, {**params, "tagged": tag}) for tag in self.tags[:5]]  # API limit: 5 tags max
+        else:
+            asks = [(None, params)]
+
+        merged: list[dict[str, Any]] = []
+        seen: set[Any] = set()
+        for tag, asked in asks:
+            what = f"site '{site}'" if tag is None else f"site '{site}', tag '{tag}'"  # how the lines of a wait name the request
+            for item in self._ask(url, asked, what, site):
+                number = item.get("question_id")
+                # A question that came in two answers comes once, by its id; an item that carries none is kept as it came
+                if number is not None:
+                    if number in seen:
+                        continue
+                    seen.add(number)
+                merged.append(item)
+
+        # Each answer came in this order; the merge of five is sorted again, and the site keeps its share
+        merged.sort(key=lambda item: item.get("last_activity_date") or 0, reverse=True)
+        return merged[: self.max_questions_per_site]
+
+    def _ask(self, url: str, params: dict[str, Any], what: str, site: str) -> list[dict[str, Any]]:
+        """One request of a site: its questions, each told its site. Counts the request, and raises what could not be read.
+
+        Args:
+            url: The address of the questions endpoint.
+            params: The parameters of the request.
+            what: The site and the tag asked for, as the lines of a wait name them.
+            site: Site API name, written into each question.
+
+        Returns:
+            List of question dictionaries.
+
+        Raises:
+            requests.HTTPError: The answer was an error status, the one wait of a 429 having been made or not.
+            StackExchangeApiError: A 200 whose body is an error object, or holds no list of questions (T-431).
+        """
         try:
-            response = self.http_session.get(url, params=params, timeout=30)
-            response.raise_for_status()
-            data = response.json()
-
+            data = self._get_page(url, params, what).json()
+            items = self._questions_of(data)
             self.api_metrics.successful_requests += 1
-
-            items = data.get("items", [])
-            # Add site information to each question
-            for item in items:
-                item["site"] = site
-                item["site_name"] = site.replace(".", " ").title()
-                item["site_url"] = f"https://{site}.com" if "." in site else f"https://{site}.stackexchange.com"
-
-            return items
         except requests.HTTPError as e:
             self.api_metrics.failed_requests += 1
             # ``response`` is None for an HTTPError raised without one: no status came, so nothing says it is a rate limit
@@ -190,6 +251,90 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
         except Exception:
             self.api_metrics.failed_requests += 1
             raise
+
+        if isinstance(data, dict) and isinstance(data.get("quota_remaining"), int):
+            self.quota_remaining = data["quota_remaining"]  # what the last answer named
+
+        # Add site information to each question
+        for item in items:
+            item["site"] = site
+            item["site_name"] = site.replace(".", " ").title()
+            item["site_url"] = f"https://{site}.com" if "." in site else f"https://{site}.stackexchange.com"
+
+        return items
+
+    def _get_page(self, url: str, params: dict[str, Any], what: str) -> requests.Response:
+        """GET one page. A 429 that says how long to wait gets that wait once, then one request more (T-431).
+
+        The rule is the one of the aid portals (T-416): one wait per request, only when ``Retry-After`` names a wait of at most
+        ``RETRY_AFTER_MAX_SECONDS`` that fits in what the run has left of ``WAIT_BUDGET_SECONDS``. A wait that does not fit is the
+        refusal, never a shorter wait. After the one wait an answer is an answer: a second 429, a 429 without the header and one
+        that asks for more are raised as they came, and the site fails.
+
+        Args:
+            url: The address asked.
+            params: The parameters of the request.
+            what: The site and the tag asked for, as the lines of a wait name them.
+
+        Returns:
+            The answer, whose status is no error.
+
+        Raises:
+            requests.HTTPError: The status is an error.
+        """
+        try:
+            response = self.http_session.get(url, params=params, timeout=30)
+            response.raise_for_status()
+        except requests.HTTPError as error:
+            # The answer of the error is handed on, never the error: its message repeats the address, which carries the key (T-410)
+            wait = self._wait_a_429_asks_for(error.response, what)
+            if wait is None:
+                raise
+            # The site, the tag and the seconds, and never the address, which carries the key (T-410)
+            self.logger.warning(f"Stack Exchange answered 429 to the request for {what}: waiting {wait} s as it asks, then asking once more")
+            if wait:
+                _time.sleep(wait)
+            response = self.http_session.get(url, params=params, timeout=30)
+            response.raise_for_status()
+        return response
+
+    def _wait_a_429_asks_for(self, response: requests.Response | None, what: str) -> int | None:
+        """The seconds a 429 asks to wait, when this request makes that wait (T-431): taken off what the run has left here.
+
+        Args:
+            response: The answer the error of the status carries, or None when the error was raised without one.
+            what: The site and the tag asked for, as the lines of a wait name them.
+
+        Returns:
+            The seconds to wait, or None when no wait comes: no answer came with the error or its status is another one, the
+            header names no wait, it asks for more than ``RETRY_AFTER_MAX_SECONDS``, or for more than the run has left. The
+            last is said in one line: the refusal says the status alone, and would not say why no wait came.
+        """
+        if response is None or response.status_code != 429:
+            return None
+        wait = retry_after_seconds(response.headers.get("Retry-After"), datetime.now(UTC))
+        if wait is None or wait > RETRY_AFTER_MAX_SECONDS:
+            return None
+        if wait > self.wait_seconds_left:
+            # The seconds asked and the seconds left, and never the address (T-410)
+            self.logger.warning(f"Stack Exchange answered 429 to the request for {what}: not waiting the {wait} s it asks, {self.wait_seconds_left} s left of the {WAIT_BUDGET_SECONDS} s of waits a run makes")
+            return None
+        self.wait_seconds_left -= wait
+        return wait
+
+    @staticmethod
+    def _questions_of(data: Any) -> list[dict[str, Any]]:
+        """The list of questions in the body of an answer. A body that holds none fails the site (T-431).
+
+        The API says an error as an object with ``error_id``, ``error_message`` and ``error_name``. Until 2026-12-07 such a body
+        with a status of 200 was taken for a site that answered with no question. Of it the id and the name are said: the message
+        can name an address, with its key (T-410).
+        """
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            return data["items"]
+        if isinstance(data, dict) and (data.get("error_id") is not None or data.get("error_name") is not None):
+            raise StackExchangeApiError(f"the API answered an error object (error_id {data.get('error_id')}, error_name {data.get('error_name')})")
+        raise StackExchangeApiError("the API answered a body that holds no list of questions")
 
     def transform(self, raw_data: list[dict[str, Any]]) -> list[StackExchangeQuestionModel]:
         """Transform raw Stack Exchange data to models.
@@ -348,16 +493,28 @@ class StackExchangeETL(BaseETL[dict[str, Any], StackExchangeQuestionModel]):
         self.logger.info(f"Saved metrics to {metrics_file.name}")
 
 
-def main():
+def main() -> None:
     """Main entry point for Stack Exchange ETL."""
-    logger = get_logger("StackExchangeETL")
     logger.info("Starting Stack Exchange ETL")
 
     try:
         etl = StackExchangeETL()
         metrics = etl.run()
 
-        logger.info("ETL completed successfully")
+        # What ``run()`` returns says what happened (T-431, T-432). Until 2026-12-07 every run that raised nothing was said to have
+        # completed successfully: a run the circuit breaker skipped (exit 0 stays: the base class skips it by design) and a run
+        # that went on with the sites that answered after others failed.
+        details = metrics.errors_detail
+        if any(detail.get("type") == "CircuitBreakerOpen" for detail in details):
+            skipped = next(detail for detail in details if detail.get("type") == "CircuitBreakerOpen")
+            recovery_at = (skipped.get("context") or {}).get("recovery_time")
+            logger.info(f"ETL skipped: the circuit breaker of '{etl.name}' is open (recovery at {recovery_at}); no site was asked and nothing was saved")
+            return
+        failed = [detail["context"]["site"] for detail in details if (detail.get("context") or {}).get("site")]
+        if failed:
+            logger.warning(f"ETL completed with errors: {len(failed)} of {len(etl.sites)} sites failed: {', '.join(failed)}")
+        else:
+            logger.info("ETL completed successfully")
         logger.info(f"Records extracted: {metrics.records_extracted}")
         logger.info(f"Records transformed: {metrics.records_transformed}")
         logger.info(f"Records loaded: {metrics.records_loaded}")
