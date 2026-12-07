@@ -403,12 +403,12 @@ def _duration_es(value) -> str:
 def _stars(rating) -> str:
     """The stars Class Central fills (whole stars, one to five) as filled and empty stars; anything else reads "N/A"."""
     try:
-        filled = int(float(rating))
+        whole = int(float(rating))
     except (TypeError, ValueError):
         return "N/A"
-    if not 1 <= filled <= 5:
+    if not 1 <= whole <= 5:
         return "N/A"
-    return "★" * filled + "☆" * (5 - filled)
+    return "★" * whole + "☆" * (5 - whole)
 
 
 def load_linkedin_learning_data():
