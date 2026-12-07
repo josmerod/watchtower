@@ -23,6 +23,7 @@ except ImportError:
 # For now, we'll assume a direct import is possible for the class definition.
 from src.config.models import GoogleDriveConfig  # Assuming GoogleDriveConfig is here
 from src.config.settings import Settings
+from src.exceptions.base import error_frames, error_text
 from src.utils.logging import get_logger
 
 # Configure basic logging
@@ -135,7 +136,8 @@ class BackupManager:
             try:
                 self.gauth.LocalWebserverAuth()  # Opens browser for user authorization
             except Exception as e:
-                module_logger.error(f"LocalWebserverAuth failed: {e}. This requires user interaction or a pre-generated '{saved_credentials_path}'.")
+                # The OAuth flow asks the token endpoint: the error, or that of a proxy in between, repeats an address (T-479)
+                module_logger.error(f"LocalWebserverAuth failed: {error_text(e)}. This requires user interaction or a pre-generated '{saved_credentials_path}'.")
                 module_logger.error(f"For server environments, ensure '{saved_credentials_path}' is present and valid, or use a service account.")
                 raise RuntimeError(f"Google Drive authentication failed: {e}") from e
         elif self.gauth.access_token_expired:
@@ -143,7 +145,7 @@ class BackupManager:
             try:
                 self.gauth.Refresh()
             except Exception as e:  # Catch specific refresh errors if known
-                module_logger.error(f"Failed to refresh Google Drive token: {e}")
+                module_logger.error(f"Failed to refresh Google Drive token: {error_text(e)}")  # a request to the token endpoint (T-479)
                 module_logger.error(f"Consider re-authenticating by removing '{saved_credentials_path}' and running interactively once.")
                 raise RuntimeError(f"Google Drive token refresh failed: {e}") from e
         else:
@@ -233,10 +235,8 @@ class BackupManager:
             module_logger.info(f"Successfully uploaded '{file_name_on_drive}' to Google Drive. File ID: {gfile['id']}")
             return gfile["id"]
         except Exception as e:
-            module_logger.error(
-                f"Failed to upload {local_file_path} as '{file_name_on_drive}' to Google Drive: {e}",
-                exc_info=True,
-            )
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"Failed to upload {local_file_path} as '{file_name_on_drive}' to Google Drive: {error_text(e)}\n{error_frames(e)}")
             raise
 
     def _rename_drive_file(self, file_id: str, new_title: str):
@@ -250,10 +250,8 @@ class BackupManager:
             file_to_rename.Upload()  # Updates metadata including title
             module_logger.info(f"Successfully renamed file ID {file_id} to '{new_title}'.")
         except Exception as e:
-            module_logger.error(
-                f"Failed to rename file ID {file_id} to '{new_title}': {e}",
-                exc_info=True,
-            )
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"Failed to rename file ID {file_id} to '{new_title}': {error_text(e)}\n{error_frames(e)}")
             raise
 
     def _get_drive_file_modified_date(self, file_id: str) -> datetime.datetime:
@@ -271,7 +269,8 @@ class BackupManager:
                 modified_date_str = modified_date_str[:-1] + "+00:00"
             return datetime.datetime.fromisoformat(modified_date_str)
         except Exception as e:
-            module_logger.error(f"Failed to get modified date for file ID {file_id}: {e}", exc_info=True)
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"Failed to get modified date for file ID {file_id}: {error_text(e)}\n{error_frames(e)}")
             raise
 
     def _prepare_latest_in_drive(self, latest_filename_base: str):
@@ -307,19 +306,15 @@ class BackupManager:
                     self._rename_drive_file(old_latest["id"], new_historical_title)
                     module_logger.info(f"Renamed previous latest file (ID: {old_latest['id']}) to '{new_historical_title}'.")
                 except Exception as e:
-                    module_logger.error(
-                        f"Could not rename previous latest file {old_latest['title']} (ID: {old_latest['id']}): {e}",
-                        exc_info=True,
-                    )
+                    # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+                    module_logger.error(f"Could not rename previous latest file {old_latest['title']} (ID: {old_latest['id']}): {error_text(e)}\n{error_frames(e)}")
                     raise  # Re-raise to halt the backup process to avoid data loss or inconsistent state
 
             if not existing_latest_files:
                 module_logger.info(f"No existing '{latest_file_title_on_drive}' found. Safe to upload new one.")
         except Exception as e:
-            module_logger.error(
-                f"Error while preparing for new latest backup (listing existing latest): {e}",
-                exc_info=True,
-            )
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"Error while preparing for new latest backup (listing existing latest): {error_text(e)}\n{error_frames(e)}")
             raise
 
     def _enforce_retention_policy(self, latest_filename_base: str, max_historical_copies: int = 5):
@@ -368,15 +363,14 @@ class BackupManager:
                     try:
                         file_to_delete.Delete()  # PyDrive Delete() permanently deletes
                     except Exception as e_del:
-                        module_logger.error(
-                            f"Failed to delete old backup {file_to_delete['title']} (ID: {file_to_delete['id']}): {e_del}",
-                            exc_info=True,
-                        )
+                        # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+                        module_logger.error(f"Failed to delete old backup {file_to_delete['title']} (ID: {file_to_delete['id']}): {error_text(e_del)}\n{error_frames(e_del)}")
             else:
                 module_logger.info(f"Found {len(historical_backups)} historical backups. No deletion needed (max {max_historical_copies}).")
 
         except Exception as e:
-            module_logger.error(f"Error during backup retention policy enforcement: {e}", exc_info=True)
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"Error during backup retention policy enforcement: {error_text(e)}\n{error_frames(e)}")
             # Don't re-raise here usually, as the primary backup might have succeeded.
             # However, failing retention is also a problem. Decide based on severity.
 
@@ -419,15 +413,11 @@ class BackupManager:
         except FileNotFoundError as e:
             module_logger.error(f"Backup process failed due to a missing file: {e}", exc_info=True)
         except ConnectionError as e:  # For auth/network issues with GDrive
-            module_logger.error(
-                f"Backup process failed due to a connection or authentication error: {e}",
-                exc_info=True,
-            )
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"Backup process failed due to a connection or authentication error: {error_text(e)}\n{error_frames(e)}")
         except Exception as e:
-            module_logger.error(
-                f"An unexpected error occurred during the backup process: {e}",
-                exc_info=True,
-            )
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"An unexpected error occurred during the backup process: {error_text(e)}\n{error_frames(e)}")
         finally:
             # Clean up the local temporary zip file
             if compressed_archive_path and compressed_archive_path.exists():
@@ -489,7 +479,7 @@ if __name__ == "__main__":
         (test_logs_dir / "sample_log2.txt").write_text("Log entry: ETL process finished.")
         module_logger.info(f"Created dummy data in {test_data_dir} and {test_logs_dir} for testing.")
     except Exception as e:
-        module_logger.error(f"Could not create dummy data/logs for testing: {e}")
+        module_logger.error(f"Could not create dummy data/logs for testing: {error_text(e)}")
 
     if not mock_settings_instance.google_drive.backup_folder_id or mock_settings_instance.google_drive.backup_folder_id == "YOUR_ACTUAL_GDRIVE_FOLDER_ID_HERE":
         module_logger.warning("Skipping direct execution: `TEST_GDRIVE_BACKUP_FOLDER_ID` is not set for testing in `backup_utils.py`.")
@@ -519,4 +509,5 @@ if __name__ == "__main__":
                 module_logger.error("Direct test run of BackupManager failed.")
 
         except Exception as e:
-            module_logger.error(f"Error during direct test run of BackupManager: {e}", exc_info=True)
+            # The frames of the error instead of a traceback: a traceback prints the message of every error of the chain (T-410)
+            module_logger.error(f"Error during direct test run of BackupManager: {error_text(e)}\n{error_frames(e)}")
