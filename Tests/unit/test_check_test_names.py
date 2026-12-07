@@ -337,3 +337,13 @@ def test_the_hook_runs_when_a_module_named_like_a_test_appears_anywhere() -> Non
         assert re.search(hook["files"], path), path
     for path in ["scripts/pre_push_tests.py", "pyproject.toml", "docs/test.md"]:
         assert not re.search(hook["files"], path), path
+
+
+def test_a_push_that_changes_only_the_hook_script_runs_the_suite() -> None:
+    """The remark of T-450: the hook that runs the suite before a push looks at the files of the push, and the script of the test-name hook was in none of its names, so a push that changed it alone ran no test."""
+    config = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    (hook,) = [hook for repo in config["repos"] for hook in repo["hooks"] if hook["id"] == "pytest-check"]
+
+    assert re.search(hook["files"], "scripts/check_test_names.py")
+    assert re.search(hook["files"], "scripts/pre_push_tests.py")
+    assert not re.search(hook["files"], "README.md")
