@@ -19,13 +19,18 @@ in two cases:
   its kind (``sys.exc_info()`` among them): they print the message with the frames. A handler that does not
   name its exception can print one too, so every handler is read for it.
 
+A handler of Flask is read the same (T-422): a function decorated with ``x.errorhandler(...)`` is given the error
+as its first parameter, as an ``except`` handler is given it after ``as`` (``callback_request_refused`` of
+``app.py`` receives the errors Dash raises when it refuses a callback request, T-175). A function that is not such
+a handler has no error to quote, whatever its parameters are called.
+
 ``error_text(e)``, ``error_frames(e)``, ``type(e).__name__``, ``e.__class__.__name__`` and ``isinstance(e, ...)``
 do not quote it: they take the exception and give a safe text or the type. Neither does a bare ``raise``, nor
 ``raise ... from e``. The frames travel as text: the line keeps its words and says
 ``logger.error(f"<the same words>: {error_text(e)}\\n{error_frames(e)}")``.
 
 A hit outside a handler is not a line to change, so it has no place in ``ALLOWED``. This guard looks inside
-``except`` handlers only. A search of the text finds more: a variable named ``e`` that is not an exception, lines
+``except`` handlers and the handlers of Flask only. A search of the text finds more: a variable named ``e`` that is not an exception, lines
 that are commented out, and the function a handler handed the exception to (``_load_error`` of ``courses_tab``
 formats a parameter): there the handler is the line to change, and the helper takes the text since.
 """
@@ -43,8 +48,13 @@ DASHBOARD = CHECKOUT / "src" / "web" / "dashboard"
 QUOTE = "QUOTE"
 TRACEBACK = "TRACEBACK"
 
-# What stays as it is: (module under src/web/dashboard, function, start of the line) -> why it stays. Nothing does.
-ALLOWED: dict[tuple[str, str, str], str] = {}
+# What stays as it is: (module under src/web/dashboard, function, start of the line) -> why it stays.
+ALLOWED: dict[tuple[str, str, str], str] = {
+    ("app.py", "callback_request_refused", 'if request.path != "/_dash-update-component" or _raised_by_o'): (
+        "the error is handed to a function that only names the files of its frames and answers yes or no: no line is written there, "
+        "and a yes sends the error back to Flask (T-175)"
+    ),
+}
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 # The levels of a logger, by the name they are called by: ``logger.error(...)``, ``logging.exception(...)``.
@@ -61,7 +71,7 @@ _LOG, _PAGE, _FORMAT, _RETURN, _VALUE, _CALL, _OTHER = range(7)
 
 
 class Failure(NamedTuple):
-    """A line inside an ``except`` handler that quotes the caught error or prints its traceback."""
+    """A line inside a handler, of ``except`` or of Flask, that quotes the error it holds or prints its traceback."""
 
     line: int
     function: str
@@ -77,6 +87,13 @@ def _name_of(func: ast.AST) -> str | None:
     if isinstance(func, ast.Attribute):
         return func.attr
     return None
+
+
+def _flask_handler(function: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """The name ``function`` receives the error in, when Flask hands it one: a function decorated with ``x.errorhandler(...)`` takes it as its first parameter."""
+    if not any(isinstance(decorator, ast.Call) and _name_of(decorator.func) == "errorhandler" for decorator in function.decorator_list):
+        return None
+    return function.args.args[0].arg if function.args.args else None
 
 
 def _is_log(call: ast.Call) -> bool:
@@ -238,7 +255,7 @@ def _uses(nodes: list[ast.AST], tainted: frozenset[str]) -> list[tuple[ast.Name,
     return found
 
 
-def _own_nodes(handler: ast.ExceptHandler):
+def _own_nodes(handler: ast.ExceptHandler | ast.FunctionDef | ast.AsyncFunctionDef):
     """Every node of the handler's body; a handler nested in it is read on its own."""
     pending = list(handler.body)
     while pending:
@@ -295,7 +312,7 @@ def _assignment(node: ast.AST) -> tuple[ast.AST | None, frozenset[str]]:
     return None, frozenset()
 
 
-def _aliases(handler: ast.ExceptHandler, tainted: frozenset[str]) -> frozenset[str]:
+def _aliases(handler: ast.ExceptHandler | ast.FunctionDef | ast.AsyncFunctionDef, tainted: frozenset[str]) -> frozenset[str]:
     """``tainted`` and every name the handler fills from it: ``detail = str(e)``, ``for line in e.args``."""
     aliases = set(tainted)
     changed = True
@@ -317,13 +334,18 @@ def _start(lines: list[str], number: int) -> str:
 
 
 def _failures(tree: ast.AST, lines: list[str]) -> list[Failure]:
-    """Every failure of the ``except`` handlers of a module, in the order of the source."""
+    """Every failure of the handlers of a module, those of ``except`` and those of Flask, in the order of the source."""
 
     found: list[Failure] = []
 
     def read(node: ast.AST, tainted: frozenset[str], holder: str) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, FUNCTIONS):
+                held = _flask_handler(child)
+                if held is not None:
+                    # A handler of Flask is given the error as an ``except`` handler that names it.
+                    found.extend(_tracebacks_of(child, child.name, lines))
+                    found.extend(_quotes_of(child, _aliases(child, tainted | {held}), child.name, lines))
                 read(child, tainted, child.name)
             elif isinstance(child, ast.ExceptHandler):
                 # A traceback is printed the same whether or not the handler names its exception.
@@ -340,13 +362,13 @@ def _failures(tree: ast.AST, lines: list[str]) -> list[Failure]:
     return sorted(found, key=lambda f: (f.line, f.kind))
 
 
-def _tracebacks_of(handler: ast.ExceptHandler, holder: str, lines: list[str]) -> list[Failure]:
+def _tracebacks_of(handler: ast.ExceptHandler | ast.FunctionDef | ast.AsyncFunctionDef, holder: str, lines: list[str]) -> list[Failure]:
     """What the handler prints a traceback with: the frames, and with them the message of the error."""
     return [Failure(node.lineno, holder, TRACEBACK, how, _start(lines, node.lineno)) for node in _own_nodes(handler) if isinstance(node, ast.Call) and (how := _prints_traceback(node))]
 
 
-def _quotes_of(handler: ast.ExceptHandler, tainted: frozenset[str], holder: str, lines: list[str]) -> list[Failure]:
-    """Where the handler holds the error it names as a value text can be made of."""
+def _quotes_of(handler: ast.ExceptHandler | ast.FunctionDef | ast.AsyncFunctionDef, tainted: frozenset[str], holder: str, lines: list[str]) -> list[Failure]:
+    """Where the handler holds the error it was given as a value text can be made of."""
     return [Failure(name.lineno, holder, QUOTE, how, _start(lines, name.lineno)) for name, how in _uses(handler.body, tainted)]
 
 
@@ -496,6 +518,36 @@ def no_handler(source):
     e = source()
     logger.error(f"Error loading the sample: {e}")
     return dbc.Alert(f"Error: {e!s}")
+
+
+@server.errorhandler(KeyError)
+@server.errorhandler(IndexError)
+def refuses_as_an_except_handler_does(error: Exception):
+    if request.path != "/_dash-update-component" or raised_by_ours(error):
+        raise error
+    logger.warning("Dash refused a callback request: %s.", error)
+    logger.error("Dash refused a callback request", exc_info=True)
+    detail = str(error)
+    logger.warning("What was refused: %s", detail)
+    return "", 204
+
+
+@server.errorhandler(ValueError)
+def says_what_may_be_said_of_a_flask_handler(error):
+    logger.warning("Dash refused a callback request: %s.", error_text(error))
+    raise error
+    return "", 204
+
+
+@app.route("/elsewhere")
+def not_a_handler(error):
+    logger.error(f"Error loading the page: {error}")
+    return "", 500
+
+
+@server.errorhandler(404)
+def has_no_error_to_hold():
+    return "nothing here", 404
 '''
 
 # (a fragment of the line, the function, the kind of the failure): every line of the sample that must fail.
@@ -527,6 +579,11 @@ EXPECTED: list[tuple[str, str, str]] = [
     ('logger.exception("Security CVE filter failed")', "prints_the_traceback_without_a_name", TRACEBACK),
     ('goes on.", exc_info=True)', "prints_the_traceback_without_a_name", TRACEBACK),
     ("sys.exc_info()[1])", "prints_the_traceback_without_a_name", TRACEBACK),
+    ("or raised_by_ours(error):", "refuses_as_an_except_handler_does", QUOTE),
+    ('logger.warning("Dash refused a callback request: %s.", error)', "refuses_as_an_except_handler_does", QUOTE),
+    ('logger.error("Dash refused a callback request", exc_info=True)', "refuses_as_an_except_handler_does", TRACEBACK),
+    ("detail = str(error)", "refuses_as_an_except_handler_does", QUOTE),
+    ('What was refused: %s", detail)', "refuses_as_an_except_handler_does", QUOTE),
 ]
 
 
@@ -557,6 +614,41 @@ def test_negative_control_error_text_passes() -> None:
 
 def test_a_variable_named_e_outside_a_handler_is_not_a_line() -> None:
     assert not [f for f in _sample_failures() if f.function == "no_handler"]
+
+
+# (a fragment of the line, the kind of the failure, how): every line of the Flask handler of the sample that must fail.
+FLASK_HANDLER = "refuses_as_an_except_handler_does"
+HANDLED_BY_FLASK: list[tuple[str, str, str]] = [
+    ("or raised_by_ours(error):", QUOTE, "handed to raised_by_ours(...)"),
+    ('logger.warning("Dash refused a callback request: %s.", error)', QUOTE, "a log call: logger.warning(...)"),
+    ('logger.error("Dash refused a callback request", exc_info=True)', TRACEBACK, "exc_info in logger.error(...)"),
+    ("detail = str(error)", QUOTE, "the value of detail"),
+    ('What was refused: %s", detail)', QUOTE, "a log call: logger.warning(...)"),
+]
+
+
+def test_a_flask_handler_is_read_as_an_except_handler_is() -> None:
+    """A function decorated with ``x.errorhandler(...)`` is given the error as its first parameter: its lines fail as those of an ``except`` handler that names it."""
+    seen = {(f.line, f.function, f.kind, f.how) for f in _sample_failures()}
+
+    assert all((_line(fragment), FLASK_HANDLER, kind, how) in seen for fragment, kind, how in HANDLED_BY_FLASK)
+
+
+def test_what_passes_in_an_except_handler_passes_in_a_flask_handler_and_no_other_function_is_read() -> None:
+    """The same line through ``error_text`` and a bare ``raise`` pass. A route function, whatever its parameter is called, and a handler of a status code, which receives no error, are not read."""
+    assert not [f for f in _sample_failures() if f.function in {"says_what_may_be_said_of_a_flask_handler", "not_a_handler", "has_no_error_to_hold"}]
+
+
+def test_what_the_reader_takes_for_a_flask_handler() -> None:
+    """The first parameter of a function decorated with ``x.errorhandler(...)``, whatever the decorator is called on; nothing for any other function."""
+    decorated = {node.name: node for node in ast.walk(ast.parse(SAMPLE)) if isinstance(node, FUNCTIONS) and node.decorator_list}
+
+    assert {name: _flask_handler(node) for name, node in decorated.items()} == {
+        FLASK_HANDLER: "error",
+        "says_what_may_be_said_of_a_flask_handler": "error",
+        "not_a_handler": None,
+        "has_no_error_to_hold": None,
+    }
 
 
 def test_the_where_is_what_the_reader_sees_first() -> None:
