@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 import feedparser
 import pandas as pd
 
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 from src.utils.retry import fetch_with_retry
@@ -99,7 +100,8 @@ def get_deals() -> bool:
     try:
         deals_feed = feedparser.parse(fetch_with_retry(DEALS_RSS, headers=HEADERS))
         if deals_feed.bozo:
-            logger.warning(f"Deals RSS feed is malformed or could not be parsed properly. Bozo exception: {deals_feed.bozo_exception}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.warning(f"Deals RSS feed is malformed or could not be parsed properly. Bozo exception: {error_text(deals_feed.bozo_exception)}")
         if not deals_feed.get("version") or (deals_feed.bozo and not deals_feed.entries):
             # The site answered 200 with something else: a page, nothing at all, a feed cut before its first item.
             # feedparser raises for none of them and only a recognized feed has a version: a failed read, not a day
@@ -190,7 +192,8 @@ def get_bundles() -> bool:
     try:
         bundles_feed = feedparser.parse(fetch_with_retry(BUNDLES_RSS, headers=HEADERS))
         if bundles_feed.bozo:
-            logger.warning(f"Bundles RSS feed is malformed. Bozo exception: {bundles_feed.bozo_exception}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.warning(f"Bundles RSS feed is malformed. Bozo exception: {error_text(bundles_feed.bozo_exception)}")
         if not bundles_feed.get("version") or (bundles_feed.bozo and not bundles_feed.entries):
             # The site answered 200 with something else: a page, nothing at all, a feed cut before its first item
             logger.error(f"Bundles RSS feed read nothing: the answer is not a whole feed {BUNDLES_RSS}; nothing was saved and the previous file is kept")
@@ -273,7 +276,8 @@ def get_giveaways() -> bool:
     try:
         giveaways_feed = feedparser.parse(fetch_with_retry(GIVEAWAYS_RSS, headers=HEADERS))
         if giveaways_feed.bozo:
-            logger.warning(f"Giveaways RSS feed is malformed. Bozo exception: {giveaways_feed.bozo_exception}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.warning(f"Giveaways RSS feed is malformed. Bozo exception: {error_text(giveaways_feed.bozo_exception)}")
             # Still try to process what we can
         if not giveaways_feed.get("version") or (giveaways_feed.bozo and not giveaways_feed.entries):
             # The site answered 200 with something else: a page, nothing at all, a feed cut before its first item.
