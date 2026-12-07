@@ -24,7 +24,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("HNFrontPageETL")
+logger = get_logger("src.etl.news.news_get_hn_frontpage")
 
 HN_ALGOLIA_URL = "https://hn.algolia.com/api/v1/search"
 HITS_PER_PAGE = 30

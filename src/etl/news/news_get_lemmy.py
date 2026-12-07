@@ -34,7 +34,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("LemmyETL")
+logger = get_logger("src.etl.news.news_get_lemmy")
 
 # Community key -> native RSS feed (discovered from the community pages; the
 # ?sort=New variant is the freshest ordering Lemmy offers).

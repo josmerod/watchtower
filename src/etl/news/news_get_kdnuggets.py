@@ -34,7 +34,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 
 # Initialize logger for this module
-logger = get_logger("KDnuggetsETL")
+logger = get_logger("src.etl.news.news_get_kdnuggets")
 
 
 def get_kdnuggets_data(max_retries: int = 3, retry_delay: int = 5) -> list[dict[str, Any]]:

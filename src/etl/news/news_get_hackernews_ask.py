@@ -28,7 +28,7 @@ from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
 # Initialize logger for this module
-logger = get_logger("HackerNewsAskETL")
+logger = get_logger("src.etl.news.news_get_hackernews_ask")
 
 
 def create_session() -> requests.Session:
