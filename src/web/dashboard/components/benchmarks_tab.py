@@ -27,7 +27,7 @@ from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import create_search_input, filter_content
-from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, MONTHS_ES, get_data_path
 
 logger = get_logger(__name__)
 
@@ -340,7 +340,6 @@ COMMUNITY_CREDITS = "Arena: LMArena (CC BY 4.0)"
 
 _SORT_VALUES = frozenset(value for value, _ in LLM_SORT_OPTIONS)
 _ASCENDING_SORTS = frozenset({"price_input_per_1m", "price_output_per_1m"})  # cheapest first; every other sort puts the highest first
-_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 _DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 _NON_DIGIT = re.compile(r"\D")
@@ -495,7 +494,7 @@ def _fmt_day(value: Any) -> str:
     if not match:
         return str(value)
     year, month, day = int(match[1]), int(match[2]), int(match[3])
-    return f"{day} {_MONTHS[month - 1]} {year}" if 1 <= month <= 12 else str(value)
+    return f"{day} {MONTHS_ES[month - 1]} {year}" if 1 <= month <= 12 else str(value)
 
 
 def _count_models(count: int) -> str:

@@ -29,7 +29,7 @@ from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
-from src.web.dashboard.utils import only_inserted
+from src.web.dashboard.utils import MONTHS_ES, only_inserted
 
 logger = get_logger(__name__)
 
@@ -37,8 +37,6 @@ DATA_FILE = "insights/digest_latest.json"
 # The events of the Valencia Events tab, read for the «Hoy en València» block.
 VALENCIA_EVENTS_FILE = "valencia_events/valencia_events.json"
 _MADRID = ZoneInfo("Europe/Madrid")
-# The way the page names a month: in Spanish and in lower case, as Metrics, Notifications and Security name it.
-_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 
 def _load_digest() -> dict[str, Any]:
@@ -93,7 +91,7 @@ def _fmt_dt(raw: Any) -> str:
         moment = in_utc(read_stamp(text)).astimezone(_MADRID)
     except ValueError:
         return text
-    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M}"
+    return f"{moment.day} {MONTHS_ES[moment.month - 1]} {moment.year} {moment:%H:%M}"
 
 
 def _card(title: str, body: Any, badge_text: str | None = None, color: str = "primary") -> dbc.Card:

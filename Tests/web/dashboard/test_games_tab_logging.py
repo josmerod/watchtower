@@ -9,6 +9,12 @@ goes out at DEBUG.
 
 A file that is not a list of records, the shape every ETL of the tab writes, is one line at ERROR and no table (T-436).
 
+The packs of GG.deals are read only with a key the user opts into (``GGDEALS_API_KEY``): without it their ETL writes
+no file, and on every start of the dashboard without the key the loader of the packs warned that the file was not
+there. The tab asks for the key as the ETL does, by its variable in the environment: without it the missing file is
+said at DEBUG, with the same words, and with it the line warns as before (T-478). The fixture of the sources unsets
+the variable, so no case depends on the machine, and one case sets a word that was made up for it.
+
 Every source reads, or misses, its file under the directory of the test (fixtures only: nothing under data/ is read
 or written), and each case reads what the module's logger wrote and that nothing was printed. What an error line may
 say of a failed request is T-410's (``test_log_types_app_and_utilities``). The stand-alone block under ``__main__``
@@ -59,6 +65,7 @@ def sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(games_tab, "ALL_GAMES_DATA", dict.fromkeys(KEYS, pd.DataFrame()))
     monkeypatch.setattr(games_tab, "DATA_LOADED_SUCCESSFULLY", dict.fromkeys(KEYS, False))
     monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
+    monkeypatch.delenv("GGDEALS_API_KEY", raising=False)  # a key set on this machine changes nothing: each case says whether it has one (T-478)
     for source in ("deals", "giveaways"):
         monkeypatch.setattr(games_tab, f"{source}_repo", games_tab.GamesRepository(str(tmp_path / f"{source}.json")))
     return tmp_path
@@ -80,6 +87,16 @@ def a_file(name: str, rows: list) -> Callable[[pytest.MonkeyPatch, Path], None]:
     return prepare
 
 
+def the_three_files(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """The three files of the packs with the records their ETLs write; the addresses are made up for these tests."""
+    for name, rows in (
+        ("bundles.json", BUNDLES),
+        ("humblebundles.json", [{"title": "Humble choice", "link": "https://example.invalid/h1", "price": 1.0, "end_date": "2026-12-11T14:05:39.862597+00:00", "games": ["A", "B"]}]),
+        ("ggdeals_bundles.json", [{"title": "GG bundle", "link": "https://example.invalid/g1", "store": "GG.deals", "price": 2.0, "currency": "EUR", "items_count": 3, "games": ["A"]}]),
+    ):
+        a_file(name, rows)(monkeypatch, root)
+
+
 def a_repository_that_cannot_be_read(name: str) -> Callable[[pytest.MonkeyPatch, Path], None]:
     """The repository ``name`` of the module raises a local error from ``get``."""
 
@@ -97,13 +114,14 @@ def a_tracker_file_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, root: Pa
 # --- What the loaders write ---
 
 
-def not_found(kind: str, name: str, path: PathOf) -> tuple[int, str]:
-    return (WARNING, f"Warning ({kind}): File not found at {path(name)}")
+def not_found(kind: str, name: str, path: PathOf, level: int = WARNING) -> tuple[int, str]:
+    """A file that is not there: a warning, at DEBUG for the one whose source needs a key that is not set (T-478)."""
+    return (level, f"Warning ({kind}): File not found at {path(name)}")
 
 
 def no_bundle_file(path: PathOf) -> list[tuple[int, str]]:
-    """What the loader of the packs writes when no file is there: one warning per file, then the one that closes the load."""
-    return [not_found("Bundles", name, path) for name in BUNDLE_FILES] + [(WARNING, "Warning (Bundles): No bundle files found or processed.")]
+    """What the loader of the packs writes when no file is there and no key is set: a warning for the two files whose ETLs need no key, the one of GG.deals at DEBUG, then the one that closes the load."""
+    return [not_found("Bundles", "bundles.json", path), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path, DEBUG), (WARNING, "Warning (Bundles): No bundle files found or processed.")]
 
 
 LINES = [
@@ -113,13 +131,13 @@ LINES = [
     pytest.param(
         a_file("bundles.json", BUNDLES),
         games_tab.load_bundles_data,
-        lambda path: [(INFO, "Info (Bundles): Loaded 2 bundles from bundles.json."), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path), (INFO, "Info (Bundles): Combined total of 2 bundles.")],
+        lambda path: [(INFO, "Info (Bundles): Loaded 2 bundles from bundles.json."), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path, DEBUG), (INFO, "Info (Bundles): Combined total of 2 bundles.")],
         id="bundles-one-file",
     ),
     pytest.param(
         a_file("bundles.json", []),
         games_tab.load_bundles_data,
-        lambda path: [(INFO, f"Info (Bundles): File {path('bundles.json')} was empty."), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path)],
+        lambda path: [(INFO, f"Info (Bundles): File {path('bundles.json')} was empty."), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path, DEBUG)],
         id="bundles-an-empty-file",
     ),
     pytest.param(nothing, games_tab.load_trending_data, lambda path: [not_found("Trending", "itchio_trending.json", path)], id="trending-no-file"),
@@ -260,7 +278,8 @@ def _prefixes(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     return [(level, text.split(":")[0]) for level, text in lines]
 
 
-NOTHING_FOUND = [(ERROR, "Error (Deals)"), (ERROR, "Error (Giveaways)"), *[(WARNING, "Warning (Bundles)")] * 4, (WARNING, "Warning (Trending)")]
+# The four loaders, with no file under the directory of the test and no key: for the packs a warning for each file whose ETL needs no key, the one of GG.deals at DEBUG (T-478), and the one that closes the load
+NOTHING_FOUND = [(ERROR, "Error (Deals)"), (ERROR, "Error (Giveaways)"), (WARNING, "Warning (Bundles)"), (WARNING, "Warning (Bundles)"), (DEBUG, "Warning (Bundles)"), (WARNING, "Warning (Bundles)"), (WARNING, "Warning (Trending)")]
 
 
 def test_the_line_of_the_whole_load_goes_out_at_debug(sources: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
@@ -295,6 +314,65 @@ def test_the_lines_of_the_standalone_app_go_out_at_debug(sources: Path, monkeypa
     ]
     assert said.lines[-len(one_load) :] == one_load  # the layout it builds loads everything again, as on every visit of the tab
     assert said.printed == []
+
+
+# --- The file of GG.deals without its key (T-478) ---
+# The ETL of the GG.deals bundles reads the site only with a key the user opts into, and writes no file without it: it says
+# so and ends. On every start of the dashboard without the key the loader of the packs then warned that the file was not
+# there. The tab asks for the key as the ETL does, by its variable in the environment, and names the variable as the ETL does.
+
+A_KEY_MADE_UP = "a-word-that-opens-nothing"  # made up for these tests: it is set for one test and never leaves this file
+THE_CLOSING_LINE = "Warning (Bundles): No bundle files found or processed."
+
+
+def test_without_the_key_the_missing_gg_deals_file_is_said_at_debug_and_the_other_two_warn(sources: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
+    """No file and no key: the two files whose ETLs need no key warn, the one of GG.deals is said at DEBUG with the same words, and the line that closes the load is the same."""
+    said, _ = say.what_was_said(games_tab, games_tab.load_bundles_data, caplog, capsys)
+
+    def path(name: str) -> str:
+        return str(sources / name)
+
+    assert [line for level, line in said.lines if level == WARNING] == [not_found("Bundles", "bundles.json", path)[1], not_found("Bundles", "humblebundles.json", path)[1], THE_CLOSING_LINE]
+    assert [line for level, line in said.lines if level == DEBUG] == [not_found("Bundles", "ggdeals_bundles.json", path)[1]]  # the same words
+    assert [line for _, line in said.lines] == [not_found("Bundles", name, path)[1] for name in BUNDLE_FILES] + [THE_CLOSING_LINE]  # in the order of the loader
+    assert said.printed == []
+
+
+def test_with_the_key_the_missing_gg_deals_file_warns_like_the_other_two(sources: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
+    """With the key set the file is expected: its absence warns as it did before T-478, and the load closes as before."""
+    monkeypatch.setenv("GGDEALS_API_KEY", A_KEY_MADE_UP)
+
+    said, _ = say.what_was_said(games_tab, games_tab.load_bundles_data, caplog, capsys)
+
+    def path(name: str) -> str:
+        return str(sources / name)
+
+    assert said.lines == [not_found("Bundles", name, path) for name in BUNDLE_FILES] + [(WARNING, THE_CLOSING_LINE)]
+    assert said.printed == []
+
+
+def test_with_the_key_a_file_that_is_there_is_read_as_without_it(sources: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
+    """The key moves one line, the one of a file that is not there: a file that is there is read, and said, the same."""
+    monkeypatch.setenv("GGDEALS_API_KEY", A_KEY_MADE_UP)
+    the_three_files(monkeypatch, sources)
+
+    said, _ = say.what_was_said(games_tab, games_tab.load_bundles_data, caplog, capsys)
+
+    assert said.lines == [
+        (INFO, "Info (Bundles): Loaded 2 bundles from bundles.json."),
+        (INFO, "Info (Bundles): Loaded 1 bundles from humblebundles.json."),
+        (INFO, "Info (Bundles): Loaded 1 bundles from ggdeals_bundles.json."),
+        (INFO, "Info (Bundles): Combined total of 4 bundles."),
+    ]
+    assert len(games_tab.ALL_GAMES_DATA["bundles"]) == 4 and games_tab.DATA_LOADED_SUCCESSFULLY["bundles"] is True
+    assert said.printed == []
+
+
+def test_the_tab_names_the_variable_the_etl_of_the_bundles_reads() -> None:
+    """The dashboard imports no ETL: the name is kept in the tab, and this pins it to the one the ETL reads."""
+    from src.etl.games import games_get_ggdeals_bundles as ggdeals
+
+    assert (games_tab.GGDEALS_ENV_KEY, ggdeals.ENV_KEY) == ("GGDEALS_API_KEY", "GGDEALS_API_KEY")
 
 
 # --- The module itself ---

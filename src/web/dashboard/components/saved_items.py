@@ -22,7 +22,7 @@ from dash import Input, Output
 from src.exceptions.base import error_frames, error_text
 from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.logging import get_logger
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import MONTHS_ES, get_data_path
 
 SAVED_FILE = Path(get_data_path("garden", "saved_items.json"))
 
@@ -30,8 +30,6 @@ logger = get_logger(__name__)
 
 _lock = threading.Lock()
 _MADRID = ZoneInfo("Europe/Madrid")
-# The way the page names a month: in Spanish and in lower case, as Metrics, Notifications and Security name it.
-_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 # hash -> full item dict, filled at render time by every tab that renders a
 # star button, so a toggle callback can create a complete saved record on the
@@ -149,7 +147,7 @@ def saved_when(raw: object) -> str:
     if moment is None:
         return text
     moment = moment.astimezone(_MADRID) if moment.tzinfo is not None else moment
-    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M}"
+    return f"{moment.day} {MONTHS_ES[moment.month - 1]} {moment.year} {moment:%H:%M}"
 
 
 def lookup_candidate(h: str) -> dict[str, Any] | None:

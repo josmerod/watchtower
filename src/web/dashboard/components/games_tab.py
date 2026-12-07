@@ -20,7 +20,7 @@ from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text  # the text of a data file, through the cache of the process (T-180)
 
 # Import shared utilities
-from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
+from src.web.dashboard.utils import DROPDOWN_LABELS, cell, file_exists, get_data_path, parse_date_universal
 
 logger = get_logger(__name__)
 
@@ -125,6 +125,10 @@ _ITAD_URL = "https://isthereanydeal.com"
 # table of the Packs, and only while one of its bundles is on it. The file of its ETL names the store in every record.
 _GGDEALS_STORE = "GG.deals"
 _GGDEALS_URL = "https://gg.deals/"
+# The variable of the environment its ETL reads the key from (``ENV_KEY`` of games_get_ggdeals_bundles.py). Without the key the
+# ETL writes no file, so the tab does not warn that the file is not there (T-478). The dashboard imports no ETL, so the name is
+# kept here; a test pins the two together.
+GGDEALS_ENV_KEY = "GGDEALS_API_KEY"
 
 # A file that needs a key and that nothing renews any more (T-394). Fanatical and IsThereAnyDeal write their file
 # only with a key the user opts into. The day the key is gone the file stays where it is (nothing deletes data) and
@@ -347,23 +351,29 @@ def load_deals_data():
 
 def load_bundles_data():
     global ALL_GAMES_DATA, DATA_LOADED_SUCCESSFULLY
-    # (file, store when the file states none, currency of its prices when the file states none)
+    # (file, store when the file states none, currency of its prices when the file states none, the variable of the environment its ETL needs a key in)
     file_paths_with_store = [
         (
             get_data_path("games", "bundles.json"),
             "Varios",  # Default store if not specified in data: the tab's word, so it is Spanish
             "EUR",  # IsThereAnyDeal serves the ES/EUR feed
+            None,
         ),
-        (get_data_path("games", "humblebundles.json"), "Humble Bundle", "USD"),
-        (get_data_path("games", "ggdeals_bundles.json"), "GG.deals", "EUR"),  # there only with GGDEALS_API_KEY (T-405); the file states both in every record
+        (get_data_path("games", "humblebundles.json"), "Humble Bundle", "USD", None),
+        (get_data_path("games", "ggdeals_bundles.json"), "GG.deals", "EUR", GGDEALS_ENV_KEY),  # there only with GGDEALS_API_KEY (T-405); the file states both in every record
     ]
 
     all_bundles_dfs = []
     any_file_processed_successfully = False
 
-    for file_path, store_name_default, currency_default in file_paths_with_store:
+    for file_path, store_name_default, currency_default, key in file_paths_with_store:
         if not file_exists(file_path):
-            logger.warning(f"Warning (Bundles): File not found at {file_path}")
+            line = f"Warning (Bundles): File not found at {file_path}"
+            # The ETL of a file that needs a key writes none while the key is not set (T-478): the file is not missing, and the line goes out at DEBUG.
+            if key and not os.getenv(key):
+                logger.debug(line)
+            else:
+                logger.warning(line)
             continue  # Skip this file
 
         try:
@@ -715,14 +725,14 @@ def render_bundles_sub_tab(df, now=None):
                 [
                     html.Td(
                         html.A(
-                            row.get("title", "N/A"),
+                            cell(row, "title"),
                             href=row.get("link"),
                             target="_blank",
                         )
                     ),
-                    html.Td(row.get("store", "N/A")),
+                    html.Td(cell(row, "store")),
                     html.Td(_bundle_price(row)),
-                    html.Td(row.get("game_count_numeric", "N/A")),
+                    html.Td(cell(row, "game_count_numeric")),
                     html.Td(format_display_date(row.get("expiry_date"))),
                 ]
             )
@@ -780,12 +790,12 @@ def render_deals_sub_tab(df, now=None):
                 [
                     html.Td(
                         html.A(
-                            row.get("title", "N/A"),
+                            cell(row, "title"),
                             href=row.get("link"),
                             target="_blank",
                         )
                     ),
-                    html.Td(row.get("store", "N/A")),
+                    html.Td(cell(row, "store")),
                     html.Td(_money(row.get("price_new_numeric"), row.get("currency"))),
                     html.Td(_money(row.get("price_old_numeric"), row.get("currency"))),
                     html.Td(discount_display),
@@ -817,7 +827,7 @@ def render_giveaways_sub_tab(df):
     rows = [
         html.Tr(
             [
-                html.Td(html.A(row.get("title", "N/A"), href=row.get("link"), target="_blank")),
+                html.Td(html.A(cell(row, "title"), href=row.get("link"), target="_blank")),
                 html.Td(format_display_date(row.get("expiry_date"))),
             ]
         )
@@ -868,12 +878,12 @@ def render_trending_sub_tab(df):
                 [
                     html.Td(
                         html.A(
-                            row.get("title", "N/A"),
+                            cell(row, "title"),
                             href=row.get("link"),
                             target="_blank",
                         )
                     ),
-                    html.Td(row.get("author", "N/A")),
+                    html.Td(cell(row, "author")),
                     html.Td(price_display),
                 ]
             )
