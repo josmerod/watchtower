@@ -6,6 +6,7 @@ asked for, waited for and read, from deal cards made up for this file. No addres
 """
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -15,8 +16,10 @@ import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+import src.etl.base as etl_base
 from src.config.settings import get_settings
 from src.etl.goldigging import viajeros_piratas_etl as viajeros
+from src.exceptions.etl import ETLError
 from src.models.ecommerce import TravelDeal, TravelDealRawData
 from Tests.conftest import run_coroutine
 
@@ -368,7 +371,7 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
 # What fails, for this scraper: a navigation that runs out of time (the reading ends there), a navigation that raises another error
 # (the page is lost and the next one is read), and a page that showed none of its deals in time and has none to read. A page that
 # showed its listing with no deal in it is simply empty: its warnings say so, as before, and nothing is kept. Nor does a page that was
-# read, when its checkpoint cannot be written: what failed there is no page.
+# read, when the pause after it cannot be made: what failed there is no page.
 
 KEPT_PAGE = Path("data") / "viajeros_piratas" / "output" / "debug_viajeros_piratas.html"  # the file of the evidence, as its line names it
 THE_LISTING = "<html><body>The listing as the browser holds it: made up for this file</body></html>"
@@ -463,18 +466,21 @@ def test_when_the_evidence_cannot_be_kept_one_line_says_so_and_the_reading_goes_
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
 
 
-def test_a_page_that_was_read_and_whose_checkpoint_cannot_be_written_keeps_no_evidence(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
-    """T-449. The checkpoint of a page cannot be written: the loop catches the error, as before, and the page after it is read. The page was read, so its HTML is no evidence: nothing is kept."""
-    mistake = ValueError("the checkpoint cannot be written")  # a local error, as one of a write is
+def test_a_page_that_was_read_and_whose_pause_cannot_be_made_keeps_no_evidence(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The pause after a page is read raises: the loop catches the error, as before, and the page after it is read. The page was read, so its HTML is no evidence: nothing is kept."""
+    mistake = ValueError("the pause cannot be made")  # a local error, as one of the browser is
 
-    def losing_the_checkpoint(etl, page) -> None:
-        etl.enable_checkpointing = True
-        monkeypatch.setattr(etl, "_save_checkpoint", failing_at_once_with(mistake))
+    def losing_the_pause(etl, page) -> None:
+        async def waiting(ms: int) -> None:
+            if ms == 2000:  # the pause between two pages: the three seconds before a page is read stay
+                raise mistake
 
-    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, break_it=losing_the_checkpoint)
+        page.wait_for_timeout = waiting
+
+    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS, html={1: THE_LISTING}, break_it=losing_the_pause)
 
     assert [deal.title for deal in deals] == THE_TITLES * 2 and page.asked == [1, 2]
-    assert said_at("ERROR", caplog) == [("ERROR", f"Error on page {number}: ValueError: the checkpoint cannot be written") for number in (1, 2)]  # the line of the loop, as before
+    assert said_at("ERROR", caplog) == [("ERROR", f"Error on page {number}: ValueError: the pause cannot be made") for number in (1, 2)]  # the line of the loop, as before
     nothing_is_kept(caplog)
 
 
@@ -486,12 +492,11 @@ def test_a_page_that_was_read_and_whose_checkpoint_cannot_be_written_keeps_no_ev
 
 
 def an_etl_over(monkeypatch, *pages: list[_Card]) -> tuple[viajeros.ViajerosPrivatasETL, _Browser]:
-    """The ETL over ``pages``, with the browser of this file installed and no checkpoint written: a test then calls ``extract()`` itself."""
+    """The ETL over ``pages``, as the cycle builds it, with the browser of this file installed: a test then calls ``extract()`` or ``run()`` itself."""
     browser = _Browser(_Page(dict(enumerate(pages, 1))))
     monkeypatch.setattr(viajeros, "async_playwright", lambda: browser)
     etl = viajeros.ViajerosPrivatasETL(max_pages=len(pages))
     etl.base_url = "https://example.invalid/"  # a made-up address: no site is asked
-    etl.enable_checkpointing = False
     return etl, browser
 
 
@@ -535,3 +540,58 @@ def test_an_error_raised_inside_the_reading_comes_out_and_the_reading_is_not_mad
 
     assert caught.value is mistake and browser.readings == 1
     assert browser.page.asked == []  # no page is asked for: the reading died before its first navigation
+
+
+# --- A run reads every page, from the first one (a row of the next wave) ------------------------------------------------
+#
+# A checkpoint of a failed run said the page the reading had reached, and the next run started there with nothing read: ``load()``
+# then overwrote the file of the deals with the tail alone, a file without its first pages and new by its mtime, so the freshness
+# watcher said nothing. The source is ten pages and under a minute: a run reads every page now, from the first one, whatever a
+# checkpoint left behind says. The checkpoint of the page goes with it. Nothing would read it, and the base class would still say
+# “Resuming from checkpoint” over a run that starts again at the first page, and count it as resumed in its summary.
+
+THE_TEN_TITLES = ["Hotel en la playa", "Vuelo a Roma", "Tren a Sevilla", "Crucero por el Nilo", "Escapada a Lisboa", "Ruta por los Pueblos Blancos", "Hotel rural en Asturias", "Vuelo a Nueva York", "Circuito por Japon", "Entrada a un parque"]  # one deal a page, ten pages
+DEALS_FILE = Path("data") / "viajeros_piratas" / "output" / "viajeros_piratas_deals.json"  # the file the load writes
+
+
+def a_checkpoint_left_behind(etl: viajeros.ViajerosPrivatasETL, page: int) -> str:
+    """A checkpoint under ``checkpoints/latest.json``, as one stayed when a run died after the page ``page`` was read. The text written is returned."""
+    left = etl_base.ETLCheckpoint(etl_name=etl.name, checkpoint_id=f"{etl.name}_left-behind", timestamp=viajeros.utc_now(), processed_count=page, metadata={"current_page": page})
+    text = left.model_dump_json(indent=2)
+    (etl.checkpoint_dir / "latest.json").write_text(text, encoding="utf-8")
+    return text
+
+
+def titles_in_the_file(etl: viajeros.ViajerosPrivatasETL) -> list[str]:
+    """The titles of the deals in the file the load writes, in their order."""
+    return [deal["title"] for deal in json.loads((Path(get_settings().project_root) / DEALS_FILE).read_text(encoding="utf-8"))]
+
+
+def test_a_run_reads_from_the_first_page_whatever_a_checkpoint_left_behind_says_and_the_file_is_whole(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A checkpoint left by a failed run says page 7. The next run asks for the ten pages, from the first one, and its file holds the ten deals: not the tail alone. Each page is counted once, as T-417 pinned; nothing says that the reading resumed, and the summary of the run counts it as a new run."""
+    etl, browser = an_etl_over(monkeypatch, *[[_Card(title, "Desde 99€", "hace 21 horas")] for title in THE_TEN_TITLES])
+    left = a_checkpoint_left_behind(etl, page=7)
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        etl.run()
+
+    assert browser.page.asked == list(range(1, 11))  # every page, from the first one
+    assert titles_in_the_file(etl) == THE_TEN_TITLES  # the file is whole
+    assert _said_of_the_pages(caplog) == [("INFO", f"Extracted 1 deals from page {number}") for number in range(1, 11)]  # T-417: a page is counted once, at INFO, by the loop, and no page is said to have none
+    assert "Resuming from" not in caplog.text  # nothing says the reading resumed: it did not
+    assert json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))["checkpoint_status"] == "new_run"
+    assert (etl.checkpoint_dir / "latest.json").read_text(encoding="utf-8") == left  # the checkpoint left behind is neither read nor removed: nothing reads such a file any more
+
+
+def test_a_run_leaves_no_checkpoint_whatever_way_it_ends(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A run whose transform fails after its pages were read ends with ``ETLError``, as before, and leaves no checkpoint of its pages: a later run would start again at the first page, so the file would say nothing true."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    monkeypatch.setattr(etl_base.time, "sleep", lambda seconds: None)  # no wait between the attempts of the base class
+    etl, _ = an_etl_over(monkeypatch, A_PAGE_OF_CARDS, A_PAGE_OF_CARDS)
+    monkeypatch.setattr(etl, "transform", failing_at_once_with(ValueError("the transform failed")))
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(ETLError):
+        etl.run()
+
+    assert not (etl.checkpoint_dir / "latest.json").exists()

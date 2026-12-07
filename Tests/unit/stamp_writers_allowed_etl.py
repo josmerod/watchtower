@@ -13,11 +13,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "NAIVE",
         'checkpoint_id=f"{self.name}_{utc_now().isoformat()}",',
     ): "The moment inside the identifier of a checkpoint: it is logged and compared, and nothing reads it as an instant.",
-    (
-        "etl/goldigging/viajeros_piratas_etl.py",
-        "NAIVE",
-        'checkpoint_id=f"{self.name}_{utc_now().isoformat()}",',
-    ): "The moment inside the identifier of a checkpoint: it is logged and compared, and nothing reads it as an instant.",
     # The three ETLs that date their run summary through src/etl/run_summary.py: the clock is handed to a function
     # there, and each of them writes it through utc_stamp().
     ("etl/analytics/weekly_digest_etl.py", "HANDED", "ended=ended,"): "The end of the run goes to build_run_summary(), which writes it as end_time through utc_stamp() after naive_utc(); the line is in _run_summary() and in _note_failed_run().",

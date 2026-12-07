@@ -42,7 +42,10 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         super().__init__(
             name="viajeros_piratas",
             description="Scrapes travel deals from Viajeros Piratas website",
-            enable_checkpointing=True,
+            # No checkpoint: a run reads every page, from the first one. The checkpoint of the page made a run after a failed one start
+            # where that one died, with nothing read, and the load then overwrote the file with the tail alone. The source is ten
+            # pages and under a minute, so a run that failed costs the next one its whole reading.
+            enable_checkpointing=False,
             max_retries=3,
             retry_delay=5,
         )
@@ -380,13 +383,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 page = await context.new_page()
                 page.set_default_timeout(self.page_timeout)
 
-                # Load checkpoint if available
-                start_page = 1
-                if self.current_checkpoint:
-                    start_page = self.current_checkpoint.metadata.get("current_page", 1)
-                    self.logger.info(f"Resuming from page {start_page}")
-
-                for page_num in range(start_page, self.max_pages + 1):
+                # Every page, from the first one, whatever a checkpoint of a run before says (see the constructor)
+                for page_num in range(1, self.max_pages + 1):
                     self.logger.info(f"Scraping page {page_num}/{self.max_pages}")
 
                     url = self._build_url(page_num)
@@ -415,21 +413,6 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                         all_deals.extend(page_deals)
                         self.logger.info(f"Extracted {len(page_deals)} deals from page {page_num}")
 
-                        # Update checkpoint
-                        if self.enable_checkpointing:
-                            if not self.current_checkpoint:
-                                from src.etl.base import ETLCheckpoint
-
-                                self.current_checkpoint = ETLCheckpoint(
-                                    etl_name=self.name,
-                                    checkpoint_id=f"{self.name}_{utc_now().isoformat()}",
-                                    timestamp=utc_now(),
-                                    metadata={},
-                                )
-                            self.current_checkpoint.metadata["current_page"] = page_num
-                            self.current_checkpoint.processed_count = len(all_deals)
-                            self._save_checkpoint(self.current_checkpoint)
-
                         # Brief pause between pages
                         await page.wait_for_timeout(2000)
 
@@ -441,8 +424,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                         # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
                         self.logger.error(f"Error on page {page_num}: {error_text(e)}")
                         if not page_deals:
-                            # The page gave no deal, so it was not read: its HTML is the evidence of what the site answered. A page whose
-                            # checkpoint could not be written was read, and keeps nothing (T-449).
+                            # The page gave no deal, so it was not read: its HTML is the evidence of what the site answered. A page that gave
+                            # its deals was read, and keeps nothing (T-449).
                             await self._keep_the_page(page, page_num)
                         continue
 
