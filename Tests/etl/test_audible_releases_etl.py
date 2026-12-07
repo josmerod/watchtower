@@ -3,6 +3,7 @@
 HTML fixtures reproduce the structure of an audible.es results page (the hover card with bare rows, then the labelled list), and the pages ``extract()`` reads are served from a dict: nothing touches the network.
 """
 
+import logging
 import re
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
@@ -96,11 +97,14 @@ def _page(*items: str) -> str:
 
 
 class _FakeSettings:
-    """Minimal settings stand-in redirecting BaseETL dirs under tmp_path."""
+    """Minimal settings stand-in redirecting BaseETL dirs under tmp_path.
+
+    ``cleanup_old_data_days`` is 0: by the rule of the base class itself, 0 purges nothing, so the step of the retention runs and takes no file (T-443).
+    """
 
     def __init__(self, project_root):
         self.project_root = str(project_root)
-        self.etl = SimpleNamespace(batch_size=100)
+        self.etl = SimpleNamespace(batch_size=100, cleanup_old_data_days=0)
 
 
 @pytest.fixture
@@ -335,3 +339,19 @@ def test_transform_keeps_one_record_per_link_and_drops_the_linkless(etl):
     raw = parse_releases_page(_page(SPANISH, SPANISH)) + [{"title": "No link", "link": ""}]
 
     assert [r["title"] for r in etl.transform(raw)] == ["La escuela que quiero"]
+
+
+# ---------------------------------------------------------------------------
+# A whole run: the retention of the base class runs under the double of the settings
+# ---------------------------------------------------------------------------
+
+
+def test_a_run_reaches_the_retention_and_no_line_of_it_is_written(etl, caplog):
+    """The double of the settings carries for how many days the files of the runs are kept (T-443). The purge of the base class reads it: without it the step failed inside its own handler, where no test of this file saw it. With 0 nothing is purged, and the run ends well."""
+    etl.served.update({1: _page(SPANISH), 2: _page()})
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        metrics = etl.run()
+
+    assert metrics.records_loaded == 1 and metrics.is_successful
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == []  # the step ran, and nothing in it failed

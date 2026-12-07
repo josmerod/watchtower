@@ -5,8 +5,10 @@ It handles pagination using the 'from' parameter and supports both regular runs 
 """
 
 import asyncio
+import concurrent.futures
 import json
 from datetime import datetime
+from pathlib import Path
 
 from playwright.async_api import Browser, Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -20,10 +22,14 @@ from src.utils.datetime_utils import utc_now
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("GumroadETL")
+logger = get_logger("src.etl.goldigging.gumroad_scraper_etl")
 
 # How many times a run asks for the same offset of the search before it ends with an error (T-414)
 MAX_ATTEMPTS_PER_OFFSET = 3
+
+# Where the HTML of a page that could not be read is kept, as evidence (T-449): its path from the root of the project, as the base
+# class lays the folders of an ETL out (data/<name>/output/)
+KEPT_PAGE = Path("data") / "gumroad_scraper" / "output" / "debug_page_content.html"
 
 
 class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
@@ -97,6 +103,21 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
         return browser, page
 
+    async def _keep_the_page(self, page: Page, offset: int) -> None:
+        """Keep the HTML of a page that could not be read, as evidence (T-449).
+
+        The file is the one the first page used to be written to on every run, with a line at INFO, and nothing read it. It is written
+        now only for a page at which the reading ends because the page could not be read, and the next one overwrites it. One line at
+        WARNING names the offset and the file by its path from the root of the project, never an address. When the HTML cannot be read
+        or written, one line says so instead: the evidence never decides how the run ends.
+        """
+        try:
+            (self.output_dir / KEPT_PAGE.name).write_text(await page.content(), encoding="utf-8")
+        except Exception as e:  # broad by design: no run is worth the evidence, and the error of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"The HTML of offset {offset} could not be kept as evidence: {error_text(e)}")
+            return
+        self.logger.warning(f"Offset {offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
+
     async def _extract_product_data(self, page: Page, from_offset: int) -> list[GumroadRawData]:
         """Extract product data from a JSON API response."""
         products = []
@@ -124,7 +145,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                 if "products" in data and isinstance(data["products"], list):
                     products_list = data["products"]
-                    self.logger.info(f"Found {len(products_list)} products at offset {from_offset} from JSON response")
+                    self.logger.debug(f"Found {len(products_list)} products at offset {from_offset} from JSON response")
 
                     for idx, product in enumerate(products_list, 1):
                         try:
@@ -145,17 +166,20 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                             )
 
                         except (KeyError, TypeError, ValueError, AttributeError) as e:
-                            self.logger.warning(f"Error extracting product {idx} at offset {from_offset}: {e}")
+                            self.logger.warning(f"Error extracting product {idx} at offset {from_offset}: {error_text(e)}")
                             continue
                 else:
                     self.logger.warning(f"No products found in JSON response at offset {from_offset}")
 
             except json.JSONDecodeError as e:
-                self.logger.error(f"Failed to parse JSON response at offset {from_offset}: {e}")
+                self.logger.error(f"Failed to parse JSON response at offset {from_offset}: {error_text(e)}")
+                # The page is not the JSON of the search. The reading ends at it: the next reader finds no end of the search in the page
+                # either, and answers that there is nothing more. The HTML is the evidence of what the site answered (T-449).
+                await self._keep_the_page(page, from_offset)
                 return products
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.error(f"Error extracting products at offset {from_offset}: {e}")
+            self.logger.error(f"Error extracting products at offset {from_offset}: {error_text(e)}")
 
         return products
 
@@ -184,7 +208,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                 # If we've processed fewer products than the total available, there are more results
                 if processed_so_far < total_products:
-                    self.logger.info(f"More results available: {processed_so_far}/{total_products} processed")
+                    self.logger.debug(f"More results available: {processed_so_far}/{total_products} processed")
                     return True
 
                 # If we've processed all available products, no more results
@@ -196,7 +220,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                 return False
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.warning(f"Error checking for more results: {e}")
+            self.logger.warning(f"Error checking for more results: {error_text(e)}")
             return False
 
     def _load_existing_data(self) -> list[GumroadProduct]:
@@ -222,14 +246,14 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                     products.append(GumroadProduct(**item))
                 except (ValueError, TypeError, KeyError, AttributeError) as e:
-                    self.logger.warning(f"Error parsing existing product: {e}")
+                    self.logger.warning(f"Error parsing existing product: {error_text(e)}")
                     continue
 
             self.logger.info(f"Loaded {len(products)} existing products from {json_file}")
             return products
 
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-            self.logger.error(f"Error loading existing data: {e}")
+            self.logger.error(f"Error loading existing data: {error_text(e)}")
             return []
 
     def _merge_with_existing(
@@ -298,7 +322,10 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                 # go on without a pause and without end (T-414).
                 attempts: dict[int, int] = {}
                 last_attempt = ""
+                offsets_read = 0
 
+                # What is said once per offset goes out at DEBUG (T-449): a run asks 56 offsets, and each of its lines went to the log at
+                # INFO. What is said once per run stays at INFO, and so does the address of each ask (T-446).
                 while items_loaded < self.max_items:
                     current_offset = from_offset + items_loaded
                     attempted = attempts.get(current_offset, 0)
@@ -309,9 +336,10 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                         read = len(all_products)
                         reason = f"Offset {current_offset} asked {attempted} times in a row, the last time {last_attempt}: the run ends with {read} product{'' if read == 1 else 's'} read"
                         self.logger.error(reason)
+                        await self._keep_the_page(page, current_offset)  # the page of the last ask, as the browser holds it: the offset could not be read (T-449)
                         raise ETLError(reason, etl_name=self.name, phase="extract")
                     attempts[current_offset] = attempted + 1
-                    self.logger.info(f"Scraping from offset {current_offset} (loaded {items_loaded}/{self.max_items})")
+                    self.logger.debug(f"Scraping from offset {current_offset} (loaded {items_loaded}/{self.max_items})")
 
                     url = self._build_url(current_offset)
                     self.logger.info(f"Generated URL: {url}")
@@ -330,14 +358,6 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                         # Wait a bit for dynamic content
                         await page.wait_for_timeout(2000)
 
-                        # Save debug HTML file for the first page
-                        if current_offset == 0:
-                            debug_content = await page.content()
-                            debug_file = self.output_dir / "debug_page_content.html"
-                            with open(debug_file, "w", encoding="utf-8") as f:
-                                f.write(debug_content)
-                            self.logger.info(f"Saved debug HTML to {debug_file}")
-
                         # Extract products from this page
                         page_products = await self._extract_product_data(page, current_offset)
 
@@ -345,14 +365,15 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                             self.logger.warning(f"No products found at offset {current_offset}")
                             # Check if we've reached the end
                             if not await self._has_more_results(page, 0, current_offset):
-                                self.logger.info(f"No more results available at offset {current_offset}")
+                                self.logger.debug(f"No more results available at offset {current_offset}")
                                 break
                             last_attempt = "the page gave no product"
                             continue
 
                         all_products.extend(page_products)
                         items_loaded += len(page_products)
-                        self.logger.info(f"Extracted {len(page_products)} products from offset {current_offset}")
+                        offsets_read += 1
+                        self.logger.debug(f"Extracted {len(page_products)} products from offset {current_offset}")
 
                         # Update checkpoint
                         if self.enable_checkpointing:
@@ -365,14 +386,16 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                                     timestamp=utc_now(),
                                     metadata={},
                                 )
+                            # What the checkpoint says: the offset the reading started from, and its count of products (``processed_count``). How many
+                            # it has loaded goes under no key of its own (T-441): a reading that finds the checkpoint starts again at the offset it
+                            # names, with its count at zero, because what the reading before loaded went with it.
                             self.current_checkpoint.metadata["from_offset"] = from_offset
-                            self.current_checkpoint.metadata["items_loaded"] = items_loaded
                             self.current_checkpoint.processed_count = len(all_products)
                             self._save_checkpoint(self.current_checkpoint)
 
                         # Check if we've reached the end naturally
                         if not await self._has_more_results(page, len(page_products), current_offset):
-                            self.logger.info(f"Reached end of available results at offset {current_offset}")
+                            self.logger.debug(f"Reached end of available results at offset {current_offset}")
                             break
 
                         # Brief pause between pages
@@ -380,6 +403,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                     except PlaywrightTimeoutError:
                         self.logger.error(f"Timeout at offset {current_offset}")
+                        await self._keep_the_page(page, current_offset)  # the page never loaded in time and the reading ends here (T-449)
                         break
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
                         # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
@@ -391,34 +415,31 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                 if browser:
                     await browser.close()
 
-        self.logger.info(f"Extracted {len(all_products)} total products from {self.max_items} items max")
+        self.logger.info(f"Extracted {len(all_products)} total products from {offsets_read} offset{'' if offsets_read == 1 else 's'}, {self.max_items} items max")
         return all_products
+
+    def _read_in_its_own_loop(self) -> list[GumroadRawData]:
+        """The reading on a loop of its own, in the thread that calls: for a thread where a loop already runs."""
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(self._extract_async())
+        finally:
+            loop.close()
 
     def extract(self) -> list[GumroadRawData]:
         """Extract raw product data from Gumroad using Playwright."""
-        # Run the async extraction in an event loop
+        # The reading is a coroutine, and it needs a loop that nothing else uses. Which way it gets one is decided here, before
+        # any of it runs: ``asyncio.get_running_loop()`` says whether a loop runs in this thread. The reading used to be wrapped
+        # in a handler of ``RuntimeError``, for the thread where asyncio has no loop to give, and any such error raised inside
+        # the reading, by the browser or by asyncio, was answered with a second run of the whole reading (T-441). An error
+        # raised inside the reading comes out now, and one reading is made per call.
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                # If we're already in an event loop, create a new thread
-                import concurrent.futures
-
-                def run_in_thread():
-                    new_loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(new_loop)
-                    try:
-                        return new_loop.run_until_complete(self._extract_async())
-                    finally:
-                        new_loop.close()
-
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    future = executor.submit(run_in_thread)
-                    return future.result()
-            else:
-                return loop.run_until_complete(self._extract_async())
+            asyncio.get_running_loop()
         except RuntimeError:
-            # No event loop running, create a new one
-            return asyncio.run(self._extract_async())
+            return asyncio.run(self._extract_async())  # no loop runs in this thread
+        with concurrent.futures.ThreadPoolExecutor() as executor:  # a loop runs in this thread: the reading gets its own, in another thread
+            return executor.submit(self._read_in_its_own_loop).result()
 
     def transform(self, data: list[GumroadRawData]) -> list[GumroadProduct]:
         """Transform raw product data into structured GumroadProduct objects."""
@@ -431,7 +452,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                     transformed_products.append(product)
 
             except Exception as e:  # broad by design: transform wraps BeautifulSoup HTML parsing of raw scraped page
-                self.logger.error(f"Error transforming product {raw_product.product_id}: {e}")
+                self.logger.error(f"Error transforming product {raw_product.product_id}: {error_text(e)}")
                 continue
 
         self.logger.info(f"Transformed {len(transformed_products)} products")
@@ -512,10 +533,10 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             )
 
         except json.JSONDecodeError as e:
-            self.logger.error(f"Error parsing JSON for product {raw_product.product_id}: {e}")
+            self.logger.error(f"Error parsing JSON for product {raw_product.product_id}: {error_text(e)}")
             return None
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            self.logger.error(f"Error parsing product data for {raw_product.product_id}: {e}")
+            self.logger.error(f"Error parsing product data for {raw_product.product_id}: {error_text(e)}")
             return None
 
     def load(self, data: list[GumroadProduct]) -> None:
@@ -540,7 +561,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             write_json_whole(json_file, products_data, default=str)
             self.logger.info(f"Saved {len(products_data)} products to {json_file}")
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"Error saving JSON file: {e}")
+            self.logger.error(f"Error saving JSON file: {error_text(e)}")
 
         # Save as CSV
         csv_file = self.output_dir / "gumroad_free_products.csv"
@@ -551,7 +572,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             df.to_csv(csv_file, index=False, encoding="utf-8")
             self.logger.info(f"Saved {len(products_data)} products to {csv_file}")
         except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            self.logger.error(f"Error saving CSV file: {e}")
+            self.logger.error(f"Error saving CSV file: {error_text(e)}")
 
 
 def main():

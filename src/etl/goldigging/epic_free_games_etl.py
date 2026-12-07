@@ -47,7 +47,7 @@ from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
-logger = get_logger("EpicFreeGamesETL")
+logger = get_logger("src.etl.goldigging.epic_free_games_etl")
 
 API_URL = "https://freetokeep.gg/api/v1/offers"
 PARAMS: dict[str, str | int] = {"store": "epic-pc", "limit": 50}  # the PC store alone; the limit is what one page of the mirror holds

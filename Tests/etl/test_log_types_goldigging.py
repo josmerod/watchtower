@@ -17,7 +17,9 @@ no browser is launched, and every file a module writes goes to tmp_path, never d
 import asyncio
 import json
 import logging
+import os
 import sys
+import time
 import traceback
 from collections.abc import Iterator
 from pathlib import Path
@@ -40,6 +42,7 @@ from src.etl.goldigging import epic_free_games_etl as epic
 from src.etl.goldigging import goldigging_coursera_courses as coursera
 from src.etl.goldigging import goldigging_deeplearningai_courses as deeplearningai
 from src.etl.goldigging import goldigging_pluralsight_courses as pluralsight
+from src.etl.goldigging import goldigging_scavenging_etl as scavenging
 from src.etl.goldigging import goldigging_youtube_posts as youtube
 from src.etl.goldigging import gumroad_scraper_etl as gumroad
 from src.etl.goldigging import humble_books_etl as books_etl
@@ -166,7 +169,7 @@ def test_a_bundle_page_that_cannot_be_loaded_is_logged_by_its_title_and_the_type
 
 
 def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The line of ``transform`` quotes a local error of the parser, which stays as it is; it named the bundle by its address."""
+    """The line of ``transform`` says a local error of the parser by its class and its message; it printed the exception as it was, and named the bundle by its address."""
     first, second = _two_bundles("")
     real_parse = books_etl.parse_bundle_page
 
@@ -182,7 +185,7 @@ def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by
         books = _etl().transform(pages)
 
     assert books == []  # the page that was read holds no book: the run goes on as before
-    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to read bundle Tech Bundle A: unrecognised page"]  # a local error keeps its message
+    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to read bundle Tech Bundle A: ValueError: unrecognised page"]  # a local error keeps its message, after its class
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -681,11 +684,15 @@ THE_SECOND_PAGE = f"https://{HOST}/newreleases?page=2&key={KEY}"  # made up, key
 
 
 class _Settings:
-    """What the base class asks of the settings: the root its folders hang from."""
+    """What the base class asks of the settings: the root its folders hang from, and for how many days it keeps the files of its runs.
 
-    def __init__(self, project_root: Path) -> None:
+    ``cleanup_old_data_days`` is 0 here unless a test gives it: by the rule of the base class itself, 0 purges nothing, so the
+    step of the retention runs and takes no file (T-443).
+    """
+
+    def __init__(self, project_root: Path, cleanup_old_data_days: int = 0) -> None:
         self.project_root = str(project_root)
-        self.etl = SimpleNamespace(batch_size=100)
+        self.etl = SimpleNamespace(batch_size=100, cleanup_old_data_days=cleanup_old_data_days)
 
 
 @pytest.fixture()
@@ -772,6 +779,44 @@ def test_audible_a_page_that_cannot_be_read_ends_the_window_and_its_line_names_t
     assert [release["title"] for release in releases] == ["La escuela que quiero"]  # what the first page gave is kept, as before
     assert [line.message for line in s.loud(caplog, AUDIBLE)] == [f"Failed fetching page 2: {text}"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The double of the settings carries the retention: the purge of the base class runs under it (T-443) ---#
+#
+# The double gave the root of the project and the size of a batch alone. The purge of the base class reads how many days the
+# files of the runs are kept: it failed on the missing attribute inside its own handler ("Retention purge failed: ..."), and
+# the step never ran under the doubles of this file. The double carries the setting now; 0, its default, purges nothing.
+
+DAYS_KEPT = 30
+WHAT_IS_KEPT = [  # the days of the setting, and whether the file one day past that age stays
+    pytest.param(0, True, id="nothing-is-purged"),
+    pytest.param(DAYS_KEPT, False, id="kept-for-30-days"),
+]
+
+
+def a_file_of_age(path: Path, seconds: float) -> Path:
+    """A file at ``path`` whose modification time is ``seconds`` before now: the age the purge of the base class reads, set instead of waited for."""
+    path.write_text("{}", encoding="utf-8")
+    moment = time.time() - seconds
+    os.utime(path, (moment, moment))
+    return path
+
+
+@pytest.mark.parametrize(("days", "older_stays"), WHAT_IS_KEPT)
+def test_the_purge_of_the_base_class_runs_under_the_double_of_the_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, days: int, older_stays: bool) -> None:
+    """A run of the releases through ``run()`` reaches the purge under a double that keeps the files of the runs for ``days`` days: no line of the retention is written, the file one day past that age is gone (it stays when nothing is purged), and the file one day short of it stays."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path, cleanup_old_data_days=days))
+    etl = audible.AudibleReleasesETL(max_pages=3)
+    etl.extract = lambda: audible.parse_releases_page(A_PAGE_OF_RELEASES)  # one release, read from no site: the run goes on to its load
+    older = a_file_of_age(etl.output_dir / "an_old_run.json", (DAYS_KEPT + 1) * 86400)
+    newer = a_file_of_age(etl.output_dir / "a_recent_run.json", (DAYS_KEPT - 1) * 86400)
+
+    with caplog.at_level(logging.WARNING, logger=AUDIBLE):
+        etl.run()
+
+    assert [line.message for line in s.loud(caplog, AUDIBLE) if line.message.startswith("Retention")] == []  # the step ran, and nothing in it failed
+    assert older.exists() is older_stays
+    assert newer.exists()
 
 
 # --- Pluralsight: a catalog read in a browser, page by page ---#
@@ -924,11 +969,12 @@ def listing_browser_that(monkeypatch: pytest.MonkeyPatch, module: ModuleType, er
 
 @pytest.fixture()
 def scraper_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """The project root is ``tmp_path`` for an ETL built on the base class: its data folder, its checkpoints, its run summaries and its metrics land there, never under data/ of the checkout. No wait between two attempts, and no real browser: a test that reaches the one of the module forgot its own."""
+    """The project root is ``tmp_path`` for an ETL built on the base class: its data folder, its checkpoints, its run summaries and its metrics land there, never under data/ of the checkout. No wait between two attempts, and no real browser: a test that reaches the one of the module forgot its own. And the loop of ``extract()`` through the helper of the suite, in a thread (T-321): both listings reach ``asyncio.run`` from a thread where no loop runs, so a test that calls ``extract()`` or ``run()`` runs no coroutine on the thread of pytest."""
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
     monkeypatch.setattr(etl_base.time, "sleep", lambda seconds: None)
     for listing in (gumroad, viajeros):  # both import the browser by name at their top
         monkeypatch.setattr(listing, "async_playwright", no_browser)
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # extract() runs its loop through the helper, in a thread
     return tmp_path
 
 
@@ -942,6 +988,7 @@ def test_gumroad_an_offset_that_cannot_be_loaded_is_logged_by_its_number_and_the
     assert len(products) == 1 and len(browser.visited) == 2 and browser.visited[0] == browser.visited[1]  # the offset that failed is asked for again: nothing was loaded from it, as before
     assert [line.message for line in s.loud(caplog, GUMROAD.etl)] == ["Error at offset 0: Error"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+    nothing_is_kept(scraper_root, caplog)  # the offset was asked again and it loaded: nothing was lost, nothing is kept (T-449)
 
 
 def test_viajeros_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1047,10 +1094,10 @@ class PagedBrowser(Browser):
         return self.page
 
 
-def paged_browser_that(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | BaseException]) -> PagedBrowser:
-    """Make ``async_playwright()`` answer, for the module of Gumroad, a browser over ``pages``. The module imports the name at
+def paged_browser_that(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | BaseException], cap: int = 40) -> PagedBrowser:
+    """Make ``async_playwright()`` answer, for the module of Gumroad, a browser over ``pages``, with ``cap`` navigations before the net of the test. The module imports the name at
     its top, so the browser is installed on the module itself."""
-    browser = PagedBrowser(pages)
+    browser = PagedBrowser(pages, cap)
     monkeypatch.setattr(gumroad, "async_playwright", lambda: browser)
     return browser
 
@@ -1124,7 +1171,7 @@ def test_gumroad_an_offset_that_gives_nothing_is_asked_three_times_with_a_pause_
 
     assert browser.events == dead.trace  # asked three times, each pause in its place, and the reading ends there
     assert error_text(caught.value) == f"ETLError: {dead.line}" and caught.value.context == {"etl_name": "gumroad_scraper", "phase": "extract"}
-    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == [*dead.asks, ("ERROR", dead.line)]
+    assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == [*dead.asks, ("ERROR", dead.line), ("WARNING", f"Offset {dead.offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")]  # then the HTML of the offset is kept as evidence (T-449)
     says_nothing_of_it(str(caught.value), caplog.text, *as_logged(caplog))
 
 
@@ -1151,7 +1198,7 @@ def test_gumroad_through_the_base_class_a_dead_offset_fails_the_run_and_the_prev
     checkpoint = etl.checkpoint_dir / "latest.json"
     if dead.read:  # a checkpoint goes after each page that gives products: the run dies on the offset after it, and the checkpoint stays
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
-        assert (saved["metadata"], saved["processed_count"]) == ({"from_offset": 0, "items_loaded": dead.read}, dead.read)
+        assert (saved["metadata"], saved["processed_count"]) == ({"from_offset": 0}, dead.read)  # the offset the reading started from, and its count: how many products it had loaded goes under no key (T-441)
     else:
         assert not checkpoint.exists()  # nothing was read: no checkpoint was written
     assert deals.read_bytes() == PREVIOUS_FILE
@@ -1191,13 +1238,14 @@ class Ending(NamedTuple):
 
 
 # What stays of the loop (T-414): a time-out ends the reading, and so does a page with no product when the search says there is
-# nothing more. Neither offset is asked again, and nothing of them is counted.
+# nothing more. Neither offset is asked again, and nothing of them is counted. A time-out is a page that could not be read, so
+# its HTML is kept as evidence (T-449); the search that is over keeps nothing.
 ENDINGS = [
     pytest.param(
         Ending(
             pages=lambda: {0: a_page_of(0, 2, total=500), 2: a_navigation_that_times_out()},
             trace=["goto 0", "wait 2000", "wait 1000", "goto 2"],
-            said=[("ERROR", "Timeout at offset 2")],
+            said=[("ERROR", "Timeout at offset 2"), ("WARNING", "Offset 2 could not be read: its HTML is kept as evidence in data/gumroad_scraper/output/debug_page_content.html")],
         ),
         id="a-time-out",
     ),
@@ -1225,3 +1273,865 @@ def test_gumroad_a_time_out_or_a_page_with_nothing_more_ends_the_reading_as_befo
     assert browser.events == ending.trace  # each offset once: neither is asked again
     assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == ending.said
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The debug page of Gumroad: kept for a page that could not be read, and for nothing else (T-449) ----------------#
+#
+# The HTML of the first offset was written to ``output/debug_page_content.html`` on every run, with a line at INFO, and nothing
+# read the file: in production it was rewritten at every cycle. Nothing is written while the pages load now. A page that could not
+# be read leaves its HTML there, as evidence: one file, overwritten by the next page that fails, and one line at WARNING names it
+# by its path from the root of the project.
+#
+# What fails, for this scraper, is a page at which the reading ends because of it: a navigation that runs out of time (the reading
+# ends with what was read before), an offset asked three times without giving a product or without loading (the reading ends with
+# an error), and a page that is not the JSON of the search (neither reader finds the end of the search in it, and the reading ends
+# there). The search that is over is not a failure: a page with no product whose JSON says there is nothing more keeps nothing.
+# Nor is an ask that fails and is followed by a good one: the page is asked again, and nothing of it is lost.
+
+KEPT_PAGE = Path("data") / "gumroad_scraper" / "output" / "debug_page_content.html"  # the file of the evidence, as its line names it
+THE_FIRST_PAGE = a_page_of(0, 2, total=500)  # two products, in a search said to hold more
+NOT_THE_SEARCH = "<html><body><h1>Un momento</h1><p>The page the site answers while it is not the search: made up for this file.</p></body></html>"  # a page that is not JSON
+
+
+def the_evidence(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line of the run that speaks of the evidence."""
+    return [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl) if "evidence" in line.message]
+
+
+def nothing_is_kept(root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """No file of evidence is under the root of the project, and no message of the run speaks of one."""
+    assert not (root / KEPT_PAGE).exists()
+    said = "\n".join(record.getMessage() for record in caplog.records).lower()
+    assert "evidence" not in said and "debug" not in said, said
+
+
+def what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line of the reading quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+class LostPage(NamedTuple):
+    """A page of the search that could not be read: the pages of the search, the offset that is lost, the HTML the browser holds
+    when the reading ends (what the evidence keeps), the products read before it, ``None`` when the reading ends with them or the
+    error it ends with, and what is said at WARNING or above besides the line of the evidence."""
+
+    pages: Callable[[], dict[int, str | BaseException]]
+    offset: int
+    held: str
+    read: list[str]
+    ends: type[BaseException] | None
+    said: list[tuple[str, str]]
+
+
+def a_lost_offset(dead: Dead) -> LostPage:
+    """One of the two offsets that give nothing (T-414), as a page that could not be read: the browser still holds the page before it."""
+    return LostPage(pages=dead.pages, offset=dead.offset, held=dead.pages()[0], read=["0-1", "0-2"] if dead.read else [], ends=ETLError, said=[*dead.asks, ("ERROR", dead.line)])
+
+
+LOST_PAGES = [
+    *[pytest.param(a_lost_offset(case.values[0]), id=case.id) for case in DEAD_OFFSETS],  # an offset that gives nothing is a page that could not be read
+    pytest.param(LostPage(pages=lambda: {0: THE_FIRST_PAGE, 2: a_navigation_that_times_out()}, offset=2, held=THE_FIRST_PAGE, read=["0-1", "0-2"], ends=None, said=[("ERROR", "Timeout at offset 2")]), id="a-navigation-that-runs-out-of-time"),
+    pytest.param(LostPage(pages=lambda: {0: THE_FIRST_PAGE, 2: NOT_THE_SEARCH}, offset=2, held=NOT_THE_SEARCH, read=["0-1", "0-2"], ends=None, said=[("ERROR", f"Failed to parse JSON response at offset 2: JSONDecodeError: {what_the_decoder_says(NOT_THE_SEARCH)}"), ("WARNING", "No products found at offset 2")]), id="a-page-that-is-not-the-search"),
+]
+
+
+def test_gumroad_pages_that_load_leave_no_page_and_no_line(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. The HTML of the first offset used to be saved on every run, with a line at INFO. Two offsets give their products and the run ends well: no file is written and no line speaks of one, at any level."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)})
+    etl = a_scraper_with_a_previous_file()
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        etl.run()
+
+    assert etl.metrics.is_successful and etl.metrics.records_loaded == 4
+    nothing_is_kept(scraper_root, caplog)
+
+
+def test_gumroad_the_end_of_the_search_keeps_nothing(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449. A page with no product whose JSON says there is nothing more is not a page that failed: it is the search that is over. No file is written and no line speaks of one."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=2), 2: a_page_of(2, 0, total=2)})
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        products = a_scraper_with_a_previous_file().extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]
+    nothing_is_kept(scraper_root, caplog)
+
+
+@pytest.mark.parametrize("lost", LOST_PAGES)
+def test_gumroad_a_page_that_could_not_be_read_leaves_its_html_as_evidence_and_one_line_names_the_file(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, lost: LostPage) -> None:
+    """T-449. The page is lost to the file: the HTML the browser holds is written under ``output/``, and one line at WARNING names the offset and the file by its path from the root of the project. The reading ends as it ended before, with what was read or with its error, and every other line is the one it always wrote. No address is in any line."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, lost.pages())
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        if lost.ends is None:
+            products = a_scraper_with_a_previous_file().extract()
+            assert [product.product_id for product in products] == lost.read
+        else:
+            with pytest.raises(lost.ends):
+                a_scraper_with_a_previous_file().extract()
+
+    said = [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)]
+    evidence = ("WARNING", f"Offset {lost.offset} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
+    assert [line for line in said if "evidence" in line[1]] == [evidence]  # one line for the evidence
+    assert [line for line in said if line != evidence] == lost.said  # and the reading said what it always said
+    assert (scraper_root / KEPT_PAGE).read_text(encoding="utf-8") == lost.held  # the HTML the browser held for the page that was lost
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# What can fail when the evidence is kept: the browser raises for the HTML of the page (a page that runs out of time, whose HTML the
+# reading never asks for), or the file cannot be written.
+WITHOUT_THE_EVIDENCE = [
+    pytest.param(lambda: {0: THE_FIRST_PAGE, 2: a_navigation_that_times_out()}, 2, "the HTML", id="the-browser-raises-for-the-html"),
+    pytest.param(lambda: {0: THE_FIRST_PAGE, 2: a_navigation_that_times_out()}, 2, "the file", id="the-file-cannot-be-written"),
+    pytest.param(lambda: {0: THE_FIRST_PAGE, 2: NOT_THE_SEARCH}, 2, "the file", id="not-the-search-and-the-file-cannot-be-written"),
+]
+
+
+@pytest.mark.parametrize(("pages", "offset", "what"), WITHOUT_THE_EVIDENCE)
+def test_gumroad_when_the_evidence_cannot_be_kept_one_line_says_so_and_the_reading_ends_as_it_would(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, pages: Callable[[], dict[int, str | BaseException]], offset: int, what: str) -> None:
+    """T-449. The HTML of the page that was lost cannot be had, or its file cannot be written: one line at WARNING says it, with the class of the error and none of its address, no file is there, and the reading still ends with what it read."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = paged_browser_that(monkeypatch, pages())
+    etl = a_scraper_with_a_previous_file()
+    mistake = an_error_naming_the_address()
+    if what == "the HTML":
+
+        async def content() -> str:
+            if len(browser.visited) > 1:  # the second offset was asked for: from here only the evidence asks for the HTML
+                raise mistake
+            return browser.page
+
+        monkeypatch.setattr(browser, "content", content)
+    else:
+        etl.enable_checkpointing = False  # no checkpoint is written on the way: the one write that can fail is the one of the evidence
+        monkeypatch.setattr(Path, "write_text", fails_with(mistake))
+
+    with caplog.at_level(logging.WARNING, logger=GUMROAD.etl):
+        products = etl.extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]  # the reading ends as it ends without the evidence
+    assert the_evidence(caplog) == [("WARNING", f"The HTML of offset {offset} could not be kept as evidence: ValueError")]
+    assert not (scraper_root / KEPT_PAGE).exists()
+    says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- What a run of Gumroad says at INFO: once per run, and once per offset at DEBUG (T-449) ------------------------#
+#
+# In production one run asks 56 offsets, and wrote five lines at INFO for each: “Scraping from offset”, “Found N products”,
+# “Extracted N products”, “More results available”, and the checkpoint of the base class (that line is not this module's). The
+# lines that fire once per offset go out at DEBUG now, with the same wording. The ones that fire once per run stay at INFO, and
+# the total of the reading says from how many offsets it read. The line of each address asked for stays at INFO (T-446).
+
+MODULE = "gumroad_scraper_etl.py"  # the file of the lines of the module, as a record names it: the base class writes under the same logger
+ONCE_PER_OFFSET = ("Scraping from offset", "Found 2 products at offset", "products from offset", "More results available")  # what each one says, for a page of two products
+
+
+def said_by_the_module(caplog: pytest.LogCaptureFixture, level: str) -> list[str]:
+    """The messages of the lines at ``level`` that the module of Gumroad writes."""
+    return [record.getMessage() for record in caplog.records if record.levelname == level and record.filename == MODULE]
+
+
+def info_once_per_run(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The lines at INFO of the module besides the one of each address asked for: that one fires once per offset and stays at INFO (T-446)."""
+    return [message for message in said_by_the_module(caplog, "INFO") if not message.startswith("Generated URL: ")]
+
+
+@pytest.mark.parametrize("offsets", [1, 3, 12, 40])
+def test_gumroad_the_lines_that_fire_once_per_offset_are_read_at_debug_and_a_run_says_fewer_than_ten_lines_at_info(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, offsets: int) -> None:
+    """T-449. A search of ``offsets`` offsets, each giving two products, is read to the last product the run may load. Each line that fires once per offset is read at DEBUG, once per offset; the lines at INFO of the module, besides those of the addresses, are fewer than ten whatever the number of offsets; and the total of the run says from how many offsets it read."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, {offset: a_page_of(offset, 2, total=10**6) for offset in range(0, 2 * offsets, 2)}, cap=2 * offsets)  # two products an offset, in a search that holds more
+    etl = a_scraper_with_a_previous_file()
+    etl.max_items = 2 * offsets
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        etl.run()
+
+    assert etl.metrics.is_successful and etl.metrics.records_loaded == 2 * offsets
+    info = info_once_per_run(caplog)
+    assert len(info) < 10, info  # whatever the number of offsets
+    for wording in ONCE_PER_OFFSET:
+        lines = [(record.levelname, record.getMessage()) for record in caplog.records if record.filename == MODULE and wording in record.getMessage()]
+        assert len(lines) == offsets and {level for level, _ in lines} == {"DEBUG"}, wording  # once per offset, at DEBUG alone
+    assert f"Extracted {2 * offsets} total products from {offsets} offset{'' if offsets == 1 else 's'}, {2 * offsets} items max" in info  # the total of the run says from how many offsets it read
+    assert len(said_by_the_module(caplog, "INFO")) - len(info) == offsets  # and the line of each address asked for, once per offset (T-446)
+
+
+THE_END_OF_THE_SEARCH = [
+    pytest.param({0: a_page_of(0, 2, total=2)}, "Reached end of available results at offset 0", id="after-the-products-of-the-last-page"),
+    pytest.param({0: a_page_of(0, 2, total=4), 2: a_page_of(2, 0, total=2)}, "No more results available at offset 2", id="at-a-page-with-no-product"),
+]
+
+
+@pytest.mark.parametrize(("pages", "line"), THE_END_OF_THE_SEARCH)
+def test_gumroad_the_end_of_the_search_is_said_once_at_info_and_its_offset_at_debug(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, pages: dict[int, str], line: str) -> None:
+    """T-449. The search that is over is said by “All results processed”, once per run, at INFO; the offset at which the reading ended is said at DEBUG; and the total says from how many offsets it read."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, pages)
+    etl = a_scraper_with_a_previous_file()
+    caplog.clear()  # the line of the initialization of the ETL is not one of its reading
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        products = etl.extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]
+    said = [(record.levelname, record.getMessage()) for record in caplog.records if record.filename == MODULE and record.getMessage() in (line, "All results processed: 2/2")]
+    assert said == [("INFO", "All results processed: 2/2"), ("DEBUG", line)]
+    assert info_once_per_run(caplog) == ["All results processed: 2/2", "Extracted 2 total products from 1 offset, 500 items max"]  # the reading says two lines at INFO: the search is over, and its total
+
+
+# --- Gumroad: the reading gets a loop, and is made once (T-441) ---#
+#
+# ``extract()`` wrapped the whole reading in a handler of ``RuntimeError``, for the thread where asyncio has no loop to give, and
+# answered with it any such error raised inside the reading, by the browser or by asyncio: a second run of the whole reading.
+# Which way the reading gets a loop is decided before any of it runs now, on whether a loop runs in the thread that calls: one
+# reading per call, and an error raised inside it comes out.
+
+
+class ReadPagedBrowser(PagedBrowser):
+    """The browser of the scraper of Gumroad over a search, which counts its readings: the browser is entered once per reading."""
+
+    def __init__(self, pages: dict[int, str | BaseException]) -> None:
+        super().__init__(pages)
+        self.readings = 0
+
+    async def __aenter__(self) -> "ReadPagedBrowser":
+        self.readings += 1
+        return self
+
+
+def read_paged_browser_that(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | BaseException]) -> ReadPagedBrowser:
+    """Make ``async_playwright()`` answer, for the module of Gumroad, a browser over ``pages`` that counts its readings."""
+    browser = ReadPagedBrowser(pages)
+    monkeypatch.setattr(gumroad, "async_playwright", lambda: browser)
+    return browser
+
+
+def calling_from_inside_a_loop(etl: gumroad.GumroadScraperETL) -> list[gumroad.GumroadRawData]:
+    """``extract()`` as a caller that has a loop of its own makes it: from a coroutine that a loop runs, through the helper (T-321)."""
+
+    async def calling() -> list[gumroad.GumroadRawData]:
+        return etl.extract()
+
+    return run_coroutine(calling())
+
+
+# The two threads ``extract()`` can be called from.
+CALLERS = [pytest.param(lambda etl: etl.extract(), id="from-a-thread-where-no-loop-runs"), pytest.param(calling_from_inside_a_loop, id="from-inside-a-running-loop")]
+
+
+@pytest.mark.parametrize("call", CALLERS)
+def test_gumroad_the_reading_is_made_once_whatever_thread_asks_for_it(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, call: Callable[[gumroad.GumroadScraperETL], list[gumroad.GumroadRawData]]) -> None:
+    """A thread where no loop runs gets the reading on a loop of its own, and a thread where one runs gets it on another loop, in a thread of its own: the same products come out, and the browser is entered once."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper, in a thread (T-321)
+    browser = read_paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=2)})
+
+    products = call(gumroad.GumroadScraperETL(max_items=48))
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"] and browser.readings == 1
+
+
+# An error raised inside the reading, before its first navigation. ``RuntimeError`` is the class the old handler caught.
+RAISED_INSIDE_THE_READING = [pytest.param(lambda: raised(RuntimeError("Event loop is closed")), id="a-RuntimeError"), pytest.param(a_local_error, id="another-error")]
+
+
+@pytest.mark.parametrize("call", CALLERS)
+@pytest.mark.parametrize("failing", RAISED_INSIDE_THE_READING)
+def test_gumroad_an_error_raised_inside_the_reading_comes_out_and_the_reading_is_not_made_again(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, call: Callable[[gumroad.GumroadScraperETL], list[gumroad.GumroadRawData]], failing: Callable[[], BaseException]) -> None:
+    """The browser gives no context: the error is raised before any navigation, outside the handlers of the loop. ``extract()`` caught every ``RuntimeError`` there and answered it with a second run of the whole reading. The error comes out now, the same object, after one reading."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = read_paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=2)})
+    mistake = failing()
+    monkeypatch.setattr(browser, "new_context", fails_with_async(mistake))
+
+    with pytest.raises(type(mistake)) as caught:
+        call(gumroad.GumroadScraperETL(max_items=48))
+
+    assert caught.value is mistake and browser.readings == 1
+    assert browser.visited == []  # no page is asked for: the reading died before its first navigation
+
+
+# --- Gumroad: what the checkpoint holds, and what the reading that finds it does (T-441) ---#
+#
+# The checkpoint held ``items_loaded`` too, how many products the reading had loaded, and nothing read it back: a reading that
+# finds a checkpoint takes its ``from_offset`` and starts its own count at zero. That stays as it is. What the reading before had
+# read went with it, and a reading that skipped those products would hand ``load`` the tail of the search alone: for a first run,
+# which merges nothing, that is a file without its head. The key is no longer written.
+
+
+def a_checkpoint_left_behind(etl: gumroad.GumroadScraperETL, from_offset: int, items_loaded: int) -> Path:
+    """A checkpoint under ``checkpoints/latest.json``, as one stays when a reading dies after it saved it (T-414): ``from_offset`` is
+    the offset the reading started from, and ``items_loaded`` is there as the code wrote it until T-441."""
+    left = etl_base.ETLCheckpoint(etl_name=etl.name, checkpoint_id=f"{etl.name}_left-behind", timestamp=gumroad.utc_now(), processed_count=items_loaded, metadata={"from_offset": from_offset, "items_loaded": items_loaded})
+    path = etl.checkpoint_dir / "latest.json"
+    path.write_text(left.model_dump_json(indent=2), encoding="utf-8")
+    return path
+
+
+# What the checkpoint left behind names, how many products the reading may load, the pages of the search, and what the browser
+# sees. Both checkpoints say 96 products were loaded: the reading starts at the offset the checkpoint names, not 96 products on.
+LEFT_BEHIND = [
+    pytest.param(0, 96, {0: a_page_of(0, 48, total=96), 48: a_page_of(48, 48, total=96)}, ["goto 0", "wait 2000", "wait 1000", "goto 48", "wait 2000"], id="offset-0-two-pages-again"),
+    pytest.param(48, 48, {48: a_page_of(48, 48, total=96)}, ["goto 48", "wait 2000"], id="offset-48-one-page"),
+]
+
+
+@pytest.mark.parametrize(("from_offset", "max_items", "pages", "trace"), LEFT_BEHIND)
+def test_gumroad_a_reading_that_finds_a_checkpoint_starts_again_at_the_offset_it_names_with_its_count_at_zero(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, from_offset: int, max_items: int, pages: dict[int, str | BaseException], trace: list[str]) -> None:
+    """The reading takes the ``from_offset`` of the checkpoint, as it always did, and counts its products from zero: it loads as many again as it may. What the checkpoint says of the products loaded before is not read: the run ends well, and the checkpoint goes."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    etl = a_scraper_with_a_previous_file()
+    etl.max_items = max_items
+    a_checkpoint_left_behind(etl, from_offset, items_loaded=96)
+    browser = paged_browser_that(monkeypatch, pages)
+
+    with caplog.at_level(logging.INFO, logger=GUMROAD.etl):
+        etl.run()
+
+    assert browser.events == trace  # the first offset asked is the one the checkpoint names, and the reading goes on from there
+    assert f"Resuming from offset {from_offset}" in caplog.text
+    assert etl.metrics.is_successful and etl.metrics.records_loaded == max_items
+    assert not (etl.checkpoint_dir / "latest.json").exists()  # a run that ends well leaves no checkpoint
+
+
+# --- The logger of a scraper is named with the path of its module (T-441, T-447) ---#
+#
+# The cycle runs each script by its path, where ``__name__`` is ``__main__``, so a script names its logger with its own dotted path
+# (AGENTS.md): its lines carry the module in the common log. The module of Gumroad named it ``GumroadETL`` and that of Viajeros
+# ``ViajerosPrivatasETL``, by hand (the second with a misspelling).
+
+NAMED_BY_PATH = [pytest.param(GUMROAD, id="gumroad"), pytest.param(VIAJEROS, id="viajeros")]
+
+
+@pytest.mark.parametrize("listing", NAMED_BY_PATH)
+def test_the_logger_of_the_module_is_named_with_the_path_of_its_module(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, listing: Listing) -> None:
+    """The logger of the module carries the path of the module, and the line of the entry point comes out under that name."""
+    assert listing.module.logger.name == listing.module.__name__
+    monkeypatch.setattr(listing.scraper, "run", fails_with(a_local_error()))
+    monkeypatch.setattr(sys, "argv", listing.argv)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(ValueError):
+        listing.module.main()
+
+    assert [(record.name, record.getMessage()) for record in caplog.records if record.getMessage().startswith(SCRAPER_FAILED)] == [(listing.module.__name__, f"{SCRAPER_FAILED}: ValueError: the answer holds no price")]
+
+
+# --- The lines that quoted the error as it was: what each says now (the class of T-447) ----------------------------#
+#
+# Handlers of the package printed the exception as it was, ``{e}``. None of them stands around a request alone, so the guard of T-410
+# left each alone and no table held them; but a handler that catches everything catches the browser too, whose error carries the call
+# log with the address that was asked for, the key included, and a local error raised over a request error, or built with an address,
+# carries it as well. Each line says now what ``error_text`` keeps of the error (T-410): the class, and the message of a local error
+# alone. The level, the logger and the rest of the wording stay, and each handler still catches what it caught.
+#
+# A row is one line: what makes its stage raise and runs it, the level of the line, and what the line says before the error. The stage
+# is given an error of a class its handler catches, in the three ways of ``THREE_WAYS``. A handler that catches the error of the
+# decoder alone never sees an address (the decoder writes its message itself), and its line had no class: it read like a sentence of
+# the site. A row of the decoder is given a document the real decoder refuses, and says the class, then the message.
+#
+# The log is read at DEBUG for every row, the two lines of Pluralsight that are at DEBUG among them. The addresses are looked for at
+# WARNING and above, as everywhere in this file: a line at INFO may name one (T-446), and so may one at DEBUG.
+
+
+class _Json:
+    """The ``json`` of a module with one of its names doubled: every other name is the library's."""
+
+    def __init__(self, **doubled: Any) -> None:
+        self.__dict__["_doubled"] = doubled
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self._doubled[name]
+        except KeyError:
+            return getattr(json, name)
+
+
+class Quoted(NamedTuple):
+    """One line that quoted the error.
+
+    ``stage`` makes its stage raise ``mistake`` and runs it; a row of the decoder is given the document there, which its stage hands to
+    the real decoder. ``kind`` is the class of the error the stage is given: one its handler catches. ``said`` gives what the lines
+    say, given what ``error_text`` keeps of the error and the root of the project, for a row whose lines are not one line that says
+    ``<line>: <what error_text keeps>``.
+    """
+
+    id: str
+    stage: Callable[[pytest.MonkeyPatch, Path, BaseException | str], object]
+    level: str
+    line: str
+    kind: type[Exception] = ValueError
+    said: Callable[[str, Path], list[str]] | None = None
+
+    def lines(self, text: str, where: Path) -> list[str]:
+        """What the lines of the row say once ``error_text`` has spoken."""
+        return [f"{self.line}: {text}"] if self.said is None else self.said(text, where)
+
+
+def over_a_request_error_of(kind: type[Exception]) -> BaseException:
+    """An error of ``kind`` raised while the error of a request was being handled: the chain holds the two."""
+    try:
+        raise no_answer()
+    except requests.exceptions.ConnectionError as request_error:
+        with pytest.raises(kind) as caught:
+            raise kind("the answer holds no price") from request_error
+        return caught.value
+
+
+def ways_of(kind: type[Exception]) -> list[tuple[Callable[[], BaseException], str, str]]:
+    """The three ways of ``THREE_WAYS`` for an error of ``kind``: what makes it, what ``error_text`` keeps of it, and the name of the way."""
+    return [
+        (lambda: raised(kind("the answer holds no price")), f"{kind.__name__}: {kind('the answer holds no price')}", "local-error"),
+        (lambda: raised(kind(f"the answer of {ADDRESS} is not a list")), kind.__name__, "naming-the-address"),
+        (lambda: over_a_request_error_of(kind), kind.__name__, "over-a-request-error"),
+    ]
+
+
+def the_cases(rows: list[Quoted]) -> list[Any]:
+    """Each row of ``rows`` with each of the three ways of its kind of error."""
+    return [pytest.param(row, failing, text, id=f"{row.id}-{way}") for row in rows for failing, text, way in ways_of(row.kind)]
+
+
+def what_loud_lines_say(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Every line at WARNING or above, twice: its message, and as the rotating file of the project writes it."""
+    loud = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    return [*[record.getMessage() for record in loud], *[StructuredFormatter().format(record) for record in loud]]
+
+
+# Gumroad: eleven lines. Nine are reached by a stage that is made to raise; two catch the error of the decoder alone.
+
+
+def a_scraper_under(monkeypatch: pytest.MonkeyPatch, where: Path) -> gumroad.GumroadScraperETL:
+    """The scraper of Gumroad with its folders under ``where``, asking a made-up address, and its loop through the helper of the suite (T-321)."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    etl = gumroad.GumroadScraperETL(max_items=48)
+    etl.base_url = "https://example.invalid/products/search"
+    return etl
+
+
+def a_raw_product(raw_content: str = '{"name": "A toy made for this file", "url": "https://example.invalid/l/a-toy"}') -> gumroad.GumroadRawData:
+    """One product as the reading of an offset hands it to the transform."""
+    return gumroad.GumroadRawData(product_id="0-1", raw_content=raw_content, fetched_at=gumroad.utc_now(), page_number=1, position=1)
+
+
+def a_product(etl: gumroad.GumroadScraperETL) -> gumroad.GumroadProduct:
+    """One product as the transform hands it to the load."""
+    return etl._parse_product_html(a_raw_product())
+
+
+def a_page_of_one_product() -> ListingBrowser:
+    """The page of offset 0 as its extractor reads it after the navigation: one product, in a search that holds no more."""
+    return ListingBrowser(None, a_page_of(0, 1, total=1))
+
+
+def a_scraper_after_a_run(monkeypatch: pytest.MonkeyPatch, where: Path) -> gumroad.GumroadScraperETL:
+    """The scraper with the file of the run before in place, holding one product."""
+    etl = a_scraper_under(monkeypatch, where)
+    (etl.output_dir / "gumroad_free_products.json").write_bytes(PREVIOUS_FILE)
+    return etl
+
+
+def _gumroad_a_product_that_cannot_be_recorded(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """Offset 0 is read, and the record of its one product cannot be built: the product is lost, and the offset gives the others."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "GumroadRawData", fails_with(mistake))
+    return run_coroutine(etl._extract_product_data(a_page_of_one_product(), 0))
+
+
+def _gumroad_a_page_whose_content_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """Offset 0 loaded, and its content cannot be read: the offset gives no product."""
+    etl = a_scraper_under(monkeypatch, where)
+    page = a_page_of_one_product()
+    monkeypatch.setattr(page, "content", fails_with_async(mistake))
+    return run_coroutine(etl._extract_product_data(page, 0))
+
+
+def _gumroad_the_end_of_the_search_that_cannot_be_checked(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> bool:
+    """The page is asked whether more results follow, and its content cannot be read: the answer is that none does, as before."""
+    etl = a_scraper_under(monkeypatch, where)
+    page = a_page_of_one_product()
+    monkeypatch.setattr(page, "content", fails_with_async(mistake))
+    return run_coroutine(etl._has_more_results(page, 1, 0))
+
+
+def _gumroad_a_product_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The file of the run before holds one product whose record cannot be rebuilt: it is skipped, as before."""
+    etl = a_scraper_after_a_run(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "GumroadProduct", fails_with(mistake))
+    return etl._load_existing_data()
+
+
+def _gumroad_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The file of the run before cannot be read as a whole: the run starts from nothing, as before."""
+    etl = a_scraper_after_a_run(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "json", _Json(load=fails_with(mistake)))
+    return etl._load_existing_data()
+
+
+def _gumroad_a_product_that_cannot_be_transformed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """One product is handed to the transform, and its parsing raises out of itself: the product is skipped."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(etl, "_parse_product_html", fails_with(mistake))
+    return etl.transform([a_raw_product()])
+
+
+def _gumroad_a_product_whose_data_cannot_be_parsed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The JSON of one product is read, and its record cannot be built: the product gives none."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "GumroadProduct", fails_with(mistake))
+    return etl._parse_product_html(a_raw_product())
+
+
+def _gumroad_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load cannot write its JSON file: its CSV is written all the same, as before."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr(gumroad, "write_json_whole", fails_with(mistake))
+    etl.load([a_product(etl)])
+
+
+def _gumroad_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load wrote its JSON file and cannot write its CSV."""
+    etl = a_scraper_under(monkeypatch, where)
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    etl.load([a_product(etl)])
+
+
+def _gumroad_a_page_that_is_not_the_search(monkeypatch: pytest.MonkeyPatch, where: Path, _: None) -> list:
+    """Offset 0 answers a page that is not the JSON of the search: the reading ends there, with the HTML kept as evidence (T-449)."""
+    etl = a_scraper_under(monkeypatch, where)
+    paged_browser_that(monkeypatch, {0: NOT_THE_SEARCH})
+    return etl.extract()
+
+
+def _gumroad_a_product_whose_json_cannot_be_decoded(monkeypatch: pytest.MonkeyPatch, where: Path, _: None) -> None:
+    """One product is handed to the transform with a content that is not JSON."""
+    return a_scraper_under(monkeypatch, where)._parse_product_html(a_raw_product("Not JSON: the content of a product, made for this file"))
+
+
+GUMROAD_QUOTED = [
+    Quoted(id="gumroad-a-product-that-cannot-be-recorded", stage=_gumroad_a_product_that_cannot_be_recorded, level="WARNING", line="Error extracting product 1 at offset 0"),
+    Quoted(id="gumroad-a-page-whose-content-cannot-be-read", stage=_gumroad_a_page_whose_content_cannot_be_read, level="ERROR", line="Error extracting products at offset 0"),
+    Quoted(id="gumroad-the-end-of-the-search-that-cannot-be-checked", stage=_gumroad_the_end_of_the_search_that_cannot_be_checked, level="WARNING", line="Error checking for more results"),
+    Quoted(id="gumroad-a-product-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_product_of_the_run_before_that_cannot_be_read, level="WARNING", line="Error parsing existing product"),
+    Quoted(id="gumroad-a-file-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_file_of_the_run_before_that_cannot_be_read, level="ERROR", line="Error loading existing data"),
+    Quoted(id="gumroad-a-product-that-cannot-be-transformed", stage=_gumroad_a_product_that_cannot_be_transformed, level="ERROR", line="Error transforming product 0-1"),
+    Quoted(id="gumroad-a-product-whose-data-cannot-be-parsed", stage=_gumroad_a_product_whose_data_cannot_be_parsed, level="ERROR", line="Error parsing product data for 0-1"),
+    Quoted(id="gumroad-a-json-file-that-cannot-be-written", stage=_gumroad_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving JSON file"),
+    Quoted(id="gumroad-a-csv-file-that-cannot-be-written", stage=_gumroad_a_csv_file_that_cannot_be_written, level="ERROR", line="Error saving CSV file"),
+]
+
+GUMROAD_DECODER = [
+    pytest.param(Quoted(id="gumroad-a-page-that-is-not-the-search", stage=_gumroad_a_page_that_is_not_the_search, level="ERROR", line="Failed to parse JSON response at offset 0"), NOT_THE_SEARCH, id="gumroad-a-page-that-is-not-the-search"),
+    pytest.param(Quoted(id="gumroad-a-product-whose-json-cannot-be-decoded", stage=_gumroad_a_product_whose_json_cannot_be_decoded, level="ERROR", line="Error parsing JSON for product 0-1"), "Not JSON: the content of a product, made for this file", id="gumroad-a-product-whose-json-cannot-be-decoded"),
+]
+
+# Audible: two lines, both in the load.
+
+
+def a_release() -> dict[str, Any]:
+    """One release as the transform hands it to the load, read from the page of this file."""
+    return audible.to_record(audible.parse_releases_page(f"<html><body><ul>{A_PAGE_OF_RELEASES}</ul></body></html>")[0])
+
+
+def _audible_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load cannot write its JSON file: its CSV is written all the same, as before."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    monkeypatch.setattr(audible, "write_json_whole", fails_with(mistake))
+    audible.AudibleReleasesETL(max_pages=3).load([a_release()])
+
+
+def _audible_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load wrote its JSON file and cannot write its CSV."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    audible.AudibleReleasesETL(max_pages=3).load([a_release()])
+
+
+AUDIBLE_QUOTED = [
+    Quoted(id="audible-a-json-file-that-cannot-be-written", stage=_audible_a_json_file_that_cannot_be_written, level="ERROR", line="Failed creating JSON"),
+    Quoted(id="audible-a-csv-file-that-cannot-be-written", stage=_audible_a_csv_file_that_cannot_be_written, level="ERROR", line="Failed creating CSV"),
+]
+
+# DeepLearningAI: four lines. Three are reached by a stage that is made to raise, one of them with a ``KeyError``, the local class its
+# handler catches besides the error of the decoder; that one has a row of the decoder too.
+
+
+class _AnElementWithProps:
+    """An element of a course as the extractor reads it: it has tracking properties, and nothing else of what the extractor looks for.
+
+    Its properties are an error, raised when they are read, or their text.
+    """
+
+    def __init__(self, props: BaseException | str) -> None:
+        self._props = props
+
+    def find(self, *args: Any, **options: Any) -> Any:
+        return self if "attrs" in options else None
+
+    def __getitem__(self, name: str) -> str:
+        if isinstance(self._props, BaseException):
+            raise self._props
+        return self._props
+
+
+A_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": "Coursera"}  # at a made-up address, the key included
+
+
+def a_scraper_of_a_catalog(monkeypatch: pytest.MonkeyPatch, where: Path) -> deeplearningai.ClassCentralScraper:
+    """The scraper of DeepLearningAI with its folder under ``where``: the root of the project is doubled, and no folder of the checkout is made."""
+    monkeypatch.setattr(deeplearningai, "get_project_root", lambda: str(where))
+    monkeypatch.setattr(deeplearningai, "ensure_directories", lambda directories: None)
+    return deeplearningai.ClassCentralScraper(max_pages=1)
+
+
+def _deeplearningai_props_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> dict:
+    """The tracking properties of a course are read, and reading them raises: the course is kept, without them."""
+    return a_scraper_of_a_catalog(monkeypatch, where).extract_course_info(_AnElementWithProps(mistake), None)
+
+
+def _deeplearningai_a_course_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The first look into an element of a course raises: the course gives none."""
+    return a_scraper_of_a_catalog(monkeypatch, where).extract_course_info(SimpleNamespace(find=fails_with(mistake)), None)
+
+
+def _deeplearningai_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The catalog was written as JSON, and its CSV cannot be: the save ends well, as before."""
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    a_scraper_of_a_catalog(monkeypatch, where).save_courses([A_COURSE])
+
+
+def _deeplearningai_the_file_of_the_last_run_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The catalog was written as JSON, and the file of the last run cannot be: the error comes out, as before, and the script exits 1."""
+    monkeypatch.setattr(deeplearningai, "write_json_whole", fails_with(mistake))
+    with pytest.raises(type(mistake)):
+        a_scraper_of_a_catalog(monkeypatch, where).save_courses([A_COURSE])
+
+
+def _deeplearningai_props_that_are_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> dict:
+    """The tracking properties of a course hold a text that is not JSON: the course is kept, without them, as before."""
+    return a_scraper_of_a_catalog(monkeypatch, where).extract_course_info(_AnElementWithProps(document), None)
+
+
+DEEPLEARNINGAI_QUOTED = [
+    Quoted(id="deeplearningai-props-that-cannot-be-read", stage=_deeplearningai_props_that_cannot_be_read, level="WARNING", line="Error extracting track props", kind=KeyError),
+    Quoted(id="deeplearningai-a-course-that-cannot-be-read", stage=_deeplearningai_a_course_that_cannot_be_read, level="ERROR", line="Error extracting course info"),
+    Quoted(id="deeplearningai-a-csv-file-that-cannot-be-written", stage=_deeplearningai_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save courses to CSV"),
+    Quoted(id="deeplearningai-the-file-of-the-last-run-that-cannot-be-written", stage=_deeplearningai_the_file_of_the_last_run_that_cannot_be_written, level="ERROR", line="Error saving courses"),
+]
+
+DEEPLEARNINGAI_DECODER = [
+    pytest.param(Quoted(id="deeplearningai-props-that-are-not-json", stage=_deeplearningai_props_that_are_not_json, level="WARNING", line="Error extracting track props"), "Not JSON: the properties of a course, made for this file", id="deeplearningai-props-that-are-not-json"),
+]
+
+# Scavenging: three lines, and each names a file by its path. Two are reached by a stage that is made to raise; one catches the error of
+# the decoder alone.
+
+
+AN_ENTRY = {"title": "One entry made for this file", "link": "https://example.invalid/t/1", "published": "2026-12-01"}  # at a made-up address
+THE_ENTRIES_JSON = "courses_rss_entries.json"
+THE_ENTRIES_CSV = "courses_rss_entries.csv"
+
+
+def _scavenging_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The entries cannot be written as JSON: their CSV is written all the same, as before."""
+    monkeypatch.setattr(scavenging, "write_json_whole", fails_with(mistake))
+    scavenging._write_output([AN_ENTRY], where / THE_ENTRIES_JSON, where / THE_ENTRIES_CSV)
+
+
+def _scavenging_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The entries were written as JSON, and cannot be as CSV."""
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    scavenging._write_output([AN_ENTRY], where / THE_ENTRIES_JSON, where / THE_ENTRIES_CSV)
+
+
+def _scavenging_a_configuration_that_is_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> dict:
+    """The file of the configuration holds a text that is not JSON: the ETL goes on with no source, as before."""
+    (where / "scavenging.json").write_text(document, encoding="utf-8")
+    monkeypatch.setattr(scavenging, "CONFIG_FILE", where / "scavenging.json")
+    return scavenging.load_config()
+
+
+SCAVENGING_QUOTED = [
+    Quoted(id="scavenging-a-json-file-that-cannot-be-written", stage=_scavenging_a_json_file_that_cannot_be_written, level="ERROR", line="Error writing JSON to ", said=lambda text, where: [f"Error writing JSON to {where / THE_ENTRIES_JSON}: {text}"]),
+    Quoted(id="scavenging-a-csv-file-that-cannot-be-written", stage=_scavenging_a_csv_file_that_cannot_be_written, level="ERROR", line="Error writing CSV to ", said=lambda text, where: [f"Error writing CSV to {where / THE_ENTRIES_CSV}: {text}"]),
+]
+
+SCAVENGING_DECODER = [
+    pytest.param(Quoted(id="scavenging-a-configuration-that-is-not-json", stage=_scavenging_a_configuration_that_is_not_json, level="ERROR", line="Invalid JSON in ", said=lambda text, where: [f"Invalid JSON in {where / 'scavenging.json'}: {text}"]), "{ not json: made for this file", id="scavenging-a-configuration-that-is-not-json"),
+]
+
+# Pluralsight: seven lines. Two are at DEBUG, in the reading of a page over the elements the browser gives (a line at DEBUG may name an
+# address elsewhere, so the addresses of a row are looked for at WARNING and above, as everywhere in this file). One catches a course, one
+# the transform, one the file of the run before (by class, the error of the decoder among them: it has a row of the decoder too), and two
+# end the save, the last with the error raised again.
+
+THE_SELECTORS = ('div[data-cy*="course"]', 'a[href*="/courses/"]', ".course-card", '[class*="course"]', '[data-testid*="course"]', ".search-result", '[class*="card"]')  # as the reading of a page lists them, in their order
+A_RAW_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": "Pluralsight"}  # at a made-up address, the key included
+
+
+def a_pluralsight_etl_under(monkeypatch: pytest.MonkeyPatch, where: Path) -> pluralsight.PluralsightETL:
+    """The ETL of Pluralsight with its folders under ``where`` and one page at most."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    return pluralsight.PluralsightETL(max_pages=1)
+
+
+def a_course() -> pluralsight.PluralsightCourseModel:
+    """One course as the transform hands it to the load."""
+    return pluralsight.PluralsightCourseModel(title=A_RAW_COURSE["title"], url=ADDRESS)
+
+
+class _ThePage:
+    """The page of the catalog as the reading of one page drives it after its navigation.
+
+    ``elements`` is what the first selector asked for answers; every other selector raises ``error``. When ``elements`` is None, every
+    selector raises.
+    """
+
+    def __init__(self, elements: list[Any] | None, error: BaseException | None) -> None:
+        self.elements = elements
+        self.error = error
+        self.asked: list[str] = []
+
+    async def goto(self, url: str, timeout: int | None = None) -> None:
+        return None
+
+    async def wait_for_timeout(self, ms: int) -> None:
+        return None
+
+    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
+        return None
+
+    async def content(self) -> str:
+        return "<html><body></body></html>"
+
+    async def query_selector_all(self, selector: str) -> list[Any]:
+        self.asked.append(selector)
+        if self.elements is not None and len(self.asked) == 1:
+            return self.elements
+        raise self.error
+
+
+class _AnElementWhoseFieldsCannotBeRead(dict):
+    """An element the browser gave, of the kind the extractor reads by its fields: each of them raises when it is read."""
+
+    def __init__(self, mistake: BaseException) -> None:
+        super().__init__(type="playwright_element")
+        self.mistake = mistake
+
+    def get(self, key: str, default: Any = None) -> Any:
+        raise self.mistake
+
+
+def _pluralsight_an_element_whose_link_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """A selector of the page answers one element, and its link cannot be read: the element gives no course, as before."""
+    page = _ThePage([SimpleNamespace(get_attribute=fails_with_async(mistake))], None)
+    return run_coroutine(a_pluralsight_etl_under(monkeypatch, where)._extract_page_async(page, 1))
+
+
+def _pluralsight_a_page_that_answers_no_selector(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """Every selector of the page raises: the page is read again with the parser, as before, and gives no course."""
+    page = _ThePage(None, mistake)
+    read = run_coroutine(a_pluralsight_etl_under(monkeypatch, where)._extract_page_async(page, 1))
+    assert page.asked == list(THE_SELECTORS)  # each selector was asked for once, in the order of the module
+    return read
+
+
+def _pluralsight_a_course_whose_fields_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """An element the browser gave has fields that raise when they are read: it gives no course, as before."""
+    return a_pluralsight_etl_under(monkeypatch, where)._extract_course_from_element(_AnElementWhoseFieldsCannotBeRead(mistake))
+
+
+def _pluralsight_a_course_that_cannot_be_transformed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The model of one course cannot be built: the course is skipped and counted as failed, as before."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    monkeypatch.setattr(pluralsight, "PluralsightCourseModel", fails_with(mistake))
+    transformed = etl.transform([A_RAW_COURSE])
+    assert transformed == [] and etl.metrics.records_failed == 1
+    return transformed
+
+
+def _pluralsight_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The file of the run before is there and cannot be read: the run saves its own courses alone, as before."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    (etl.output_dir / "pluralsight_courses.json").write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(pluralsight, "json", _Json(load=fails_with(mistake)))
+    etl.load([a_course()])
+
+
+def _pluralsight_a_file_of_the_run_before_that_is_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> None:
+    """The file of the run before holds a text that is not JSON: the run saves its own courses alone, as before."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    (etl.output_dir / "pluralsight_courses.json").write_text(document, encoding="utf-8")
+    etl.load([a_course()])
+
+
+def _pluralsight_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The courses were saved as JSON, and their CSV cannot be: the run ends well, as before."""
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    a_pluralsight_etl_under(monkeypatch, where).load([a_course()])
+
+
+def _pluralsight_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The courses cannot be saved as JSON: the error comes out, as before, and the run fails."""
+    monkeypatch.setattr(pluralsight, "write_json_whole", fails_with(mistake))
+    with pytest.raises(type(mistake)):
+        a_pluralsight_etl_under(monkeypatch, where).load([a_course()])
+
+
+PLURALSIGHT_QUOTED = [
+    Quoted(id="pluralsight-an-element-whose-link-cannot-be-read", stage=_pluralsight_an_element_whose_link_cannot_be_read, level="DEBUG", line="Error extracting from element"),
+    Quoted(id="pluralsight-a-page-that-answers-no-selector", stage=_pluralsight_a_page_that_answers_no_selector, level="DEBUG", line="Selector ", said=lambda text, where: [f"Selector {selector} failed: {text}" for selector in THE_SELECTORS]),
+    Quoted(id="pluralsight-a-course-whose-fields-cannot-be-read", stage=_pluralsight_a_course_whose_fields_cannot_be_read, level="WARNING", line="Error extracting course from element"),
+    Quoted(id="pluralsight-a-course-that-cannot-be-transformed", stage=_pluralsight_a_course_that_cannot_be_transformed, level="WARNING", line="Error transforming course data"),
+    Quoted(id="pluralsight-a-file-of-the-run-before-that-cannot-be-read", stage=_pluralsight_a_file_of_the_run_before_that_cannot_be_read, level="WARNING", line="Could not load existing courses", kind=OSError),
+    Quoted(id="pluralsight-a-csv-file-that-cannot-be-written", stage=_pluralsight_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save to CSV"),
+    Quoted(id="pluralsight-a-json-file-that-cannot-be-written", stage=_pluralsight_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving courses"),
+]
+
+PLURALSIGHT_DECODER = [
+    pytest.param(Quoted(id="pluralsight-a-file-of-the-run-before-that-is-not-json", stage=_pluralsight_a_file_of_the_run_before_that_is_not_json, level="WARNING", line="Could not load existing courses"), "[not json: the file of a run before, made for this file", id="pluralsight-a-file-of-the-run-before-that-is-not-json"),
+]
+
+# Humble books: one line, in the transform. Its comment kept the message on the ground that the error is a local one, of the
+# parser; the handler catches everything, and is given an error of any class here.
+
+
+def _books_a_bundle_page_that_cannot_be_parsed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The page of one bundle cannot be parsed: it gives no book, and the bundle costs that bundle alone, as before."""
+    first, _ = _two_bundles("")
+    monkeypatch.setattr(books_etl, "parse_bundle_page", fails_with(mistake))
+    return _etl().transform([books_etl.HumbleBundlePage(bundle=first, html="<html></html>")])
+
+
+BOOKS_QUOTED = [
+    Quoted(id="humble-books-a-bundle-page-that-cannot-be-parsed", stage=_books_a_bundle_page_that_cannot_be_parsed, level="ERROR", line="Failed to read bundle Tech Bundle A"),
+]
+
+QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED, *SCAVENGING_QUOTED, *PLURALSIGHT_QUOTED, *BOOKS_QUOTED]
+DECODER_ROWS = [*GUMROAD_DECODER, *DEEPLEARNINGAI_DECODER, *SCAVENGING_DECODER, *PLURALSIGHT_DECODER]
+
+
+@pytest.mark.parametrize(("quoted", "failing", "text"), the_cases(QUOTED))
+def test_a_line_that_quoted_the_error_says_what_error_text_keeps_of_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, quoted: Quoted, failing: Callable[[], BaseException], text: str) -> None:
+    """The line printed the exception as it was, and the message of an error of the browser, or of one raised over a request error, repeats the address that was asked for, the key included. It says what ``error_text`` keeps of the error now: the class, and the message of a local error alone. The level and the rest of the wording stay, the handler still catches, and no line at WARNING or above holds the address or the key."""
+    with caplog.at_level(logging.DEBUG):
+        quoted.stage(monkeypatch, tmp_path, failing())
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.getMessage().startswith(quoted.line)] == [(quoted.level, message) for message in quoted.lines(text, tmp_path)]
+    says_nothing_of_it(*what_loud_lines_say(caplog))
+
+
+@pytest.mark.parametrize(("quoted", "document"), DECODER_ROWS)
+def test_a_line_of_the_decoder_says_the_class_of_its_error_and_its_message(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, quoted: Quoted, document: str) -> None:
+    """A handler that catches the error of the decoder alone printed its message without its class. The line says the class, then the message: a local one, which names no address."""
+    with caplog.at_level(logging.DEBUG):
+        quoted.stage(monkeypatch, tmp_path, document)
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.getMessage().startswith(quoted.line)] == [(quoted.level, message) for message in quoted.lines(f"JSONDecodeError: {what_the_decoder_says(document)}", tmp_path)]
+    says_nothing_of_it(*what_loud_lines_say(caplog))

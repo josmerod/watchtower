@@ -62,7 +62,7 @@ from src.utils.file_system import ensure_directories, get_project_root, replace_
 from src.utils.logging import get_logger
 
 # Set up logging
-logger = get_logger("goldigging_youtube_posts")
+logger = get_logger("src.etl.goldigging.goldigging_youtube_posts")
 
 BASE_OUTPUT_DIR = "data/youtube"
 

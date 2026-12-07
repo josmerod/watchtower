@@ -12,7 +12,8 @@ The rules every portal keeps live here, once:
   file stays as it was. A 429 is the one refusal a portal takes back: when its ``Retry-After``
   names a wait of at most a minute, the request waits that once and asks again (T-416). The
   waits of a run add up to at most ``PORTAL_WAIT_BUDGET_SECONDS``: a 429 whose wait does not
-  fit in what is left is the refusal it was;
+  fit in what is left is the refusal it was. Each of the two waits that are not made is said
+  once before the refusal, with its seconds (T-447);
 * a network failure or a 5xx gets one more attempt, then the run fails the same way;
 * an empty result writes nothing (exit 0): the freshness watcher is what flags the stale file;
 * one exit code for the eight portals (T-308): 0 when the portal was read, with records or without —
@@ -291,12 +292,19 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
         """The seconds a 429 asks to wait, when this attempt makes that wait (T-416): taken off what the run has left here.
 
         None when the 429 is the refusal it was before: it names no wait, it asks for a longer one than this reader makes, or for one the run
-        has no seconds left for. The last is said once: the refusal says the status, and would not say why no wait came.
+        has no seconds left for. The last two are said once: the refusal says the status, and would not say why no wait came.
         """
         if response.status_code != 429:
             return None
         wait = retry_after_seconds(response.headers.get("Retry-After"), datetime.now(UTC))
-        if wait is None or wait > PORTAL_RETRY_AFTER_MAX_SECONDS:
+        if wait is None:
+            return None
+        if wait > PORTAL_RETRY_AFTER_MAX_SECONDS:
+            # The status and both seconds, and never the address: the portal is named by the logger and the attempt by its number (T-410). The refusal
+            # that follows says the status alone, and would not say why no wait came (T-447)
+            self.logger.warning(
+                "Attempt %s/%s got HTTP 429: not waiting the %s s the portal asks, longer than the %s s this reader waits at most", attempt, PORTAL_ATTEMPTS, wait, PORTAL_RETRY_AFTER_MAX_SECONDS
+            )
             return None
         if wait > self.wait_seconds_left:
             # The status and the seconds, and never the address: the portal is named by the logger and the attempt by its number (T-410)
