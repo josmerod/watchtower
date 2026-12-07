@@ -17,7 +17,9 @@ no browser is launched, and every file a module writes goes to tmp_path, never d
 import asyncio
 import json
 import logging
+import os
 import sys
+import time
 import traceback
 from collections.abc import Iterator
 from pathlib import Path
@@ -681,11 +683,15 @@ THE_SECOND_PAGE = f"https://{HOST}/newreleases?page=2&key={KEY}"  # made up, key
 
 
 class _Settings:
-    """What the base class asks of the settings: the root its folders hang from."""
+    """What the base class asks of the settings: the root its folders hang from, and for how many days it keeps the files of its runs.
 
-    def __init__(self, project_root: Path) -> None:
+    ``cleanup_old_data_days`` is 0 here unless a test gives it: by the rule of the base class itself, 0 purges nothing, so the
+    step of the retention runs and takes no file (T-443).
+    """
+
+    def __init__(self, project_root: Path, cleanup_old_data_days: int = 0) -> None:
         self.project_root = str(project_root)
-        self.etl = SimpleNamespace(batch_size=100)
+        self.etl = SimpleNamespace(batch_size=100, cleanup_old_data_days=cleanup_old_data_days)
 
 
 @pytest.fixture()
@@ -772,6 +778,44 @@ def test_audible_a_page_that_cannot_be_read_ends_the_window_and_its_line_names_t
     assert [release["title"] for release in releases] == ["La escuela que quiero"]  # what the first page gave is kept, as before
     assert [line.message for line in s.loud(caplog, AUDIBLE)] == [f"Failed fetching page 2: {text}"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- The double of the settings carries the retention: the purge of the base class runs under it (T-443) ---#
+#
+# The double gave the root of the project and the size of a batch alone. The purge of the base class reads how many days the
+# files of the runs are kept: it failed on the missing attribute inside its own handler ("Retention purge failed: ..."), and
+# the step never ran under the doubles of this file. The double carries the setting now; 0, its default, purges nothing.
+
+DAYS_KEPT = 30
+WHAT_IS_KEPT = [  # the days of the setting, and whether the file one day past that age stays
+    pytest.param(0, True, id="nothing-is-purged"),
+    pytest.param(DAYS_KEPT, False, id="kept-for-30-days"),
+]
+
+
+def a_file_of_age(path: Path, seconds: float) -> Path:
+    """A file at ``path`` whose modification time is ``seconds`` before now: the age the purge of the base class reads, set instead of waited for."""
+    path.write_text("{}", encoding="utf-8")
+    moment = time.time() - seconds
+    os.utime(path, (moment, moment))
+    return path
+
+
+@pytest.mark.parametrize(("days", "older_stays"), WHAT_IS_KEPT)
+def test_the_purge_of_the_base_class_runs_under_the_double_of_the_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, days: int, older_stays: bool) -> None:
+    """A run of the releases through ``run()`` reaches the purge under a double that keeps the files of the runs for ``days`` days: no line of the retention is written, the file one day past that age is gone (it stays when nothing is purged), and the file one day short of it stays."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path, cleanup_old_data_days=days))
+    etl = audible.AudibleReleasesETL(max_pages=3)
+    etl.extract = lambda: audible.parse_releases_page(A_PAGE_OF_RELEASES)  # one release, read from no site: the run goes on to its load
+    older = a_file_of_age(etl.output_dir / "an_old_run.json", (DAYS_KEPT + 1) * 86400)
+    newer = a_file_of_age(etl.output_dir / "a_recent_run.json", (DAYS_KEPT - 1) * 86400)
+
+    with caplog.at_level(logging.WARNING, logger=AUDIBLE):
+        etl.run()
+
+    assert [line.message for line in s.loud(caplog, AUDIBLE) if line.message.startswith("Retention")] == []  # the step ran, and nothing in it failed
+    assert older.exists() is older_stays
+    assert newer.exists()
 
 
 # --- Pluralsight: a catalog read in a browser, page by page ---#
