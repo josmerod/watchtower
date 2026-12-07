@@ -75,7 +75,7 @@ def test_a_skipped_check_of_the_watcher_leaves_extract_empty(monkeypatch, caplog
     runs: list[dict] = []
     monkeypatch.setattr(etl.watcher, "run", lambda **kwargs: runs.append(kwargs))  # never the arXiv API from a unit test
     monkeypatch.setattr(etl.watcher, "last_check_skipped", "paced: the last request was a second ago")
-    with caplog.at_level(logging.ERROR, logger="ETL.arxiv"):
+    with caplog.at_level(logging.ERROR, logger=etl.logger.name):  # the logger of the instance, as the base class named it (T-491)
         assert etl.extract() == []
     assert runs == [{"continuous": False, "max_runs": 1}]
     assert "The watcher skipped its check (paced: the last request was a second ago)" in caplog.text
@@ -108,7 +108,7 @@ def test_a_paper_whose_lookup_got_nothing_keeps_the_previous_run_values(monkeypa
     earlier = {"id": "2401.12345v1", "github_html_url": "https://github.com/Owner/Repo", "github_stars": 12, "github_language": "Python"}
     (etl.data_dir / "arxiv_papers_latest.json").write_text(json.dumps([earlier]), encoding="utf-8")
 
-    with caplog.at_level(logging.INFO, logger="ETL.arxiv"):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         [revised] = _transform(monkeypatch, etl, [_paper("2401.12345v2", "https://github.com/owner/repo")], {})
 
     assert revised["github_stars"] == 12 and revised["github_html_url"] == "https://github.com/Owner/Repo" and revised["github_language"] == "Python"
@@ -128,7 +128,7 @@ def test_another_repository_or_an_unknown_paper_gets_nothing(monkeypatch, caplog
     (etl.data_dir / "arxiv_papers_latest.json").write_text(json.dumps([earlier]), encoding="utf-8")
     papers = [_paper("2401.12345v2", "https://github.com/another/repo"), _paper("2403.00001v1", "https://github.com/owner/repo")]
 
-    with caplog.at_level(logging.INFO, logger="ETL.arxiv"):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         first, second = _transform(monkeypatch, etl, papers, {})
 
     assert first["github_stars"] is None and second["github_stars"] is None
@@ -161,7 +161,7 @@ def test_without_a_previous_file_a_failed_lookup_is_a_warning(monkeypatch, caplo
     etl = ArxivETL()
     (etl.data_dir / "arxiv_papers_latest.json").write_text("{not json", encoding="utf-8")
 
-    with caplog.at_level(logging.INFO, logger="ETL.arxiv"):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         [paper] = _transform(monkeypatch, etl, [_paper("2401.12345v1", "https://github.com/owner/repo")], {})
 
     assert paper["github_stars"] is None and paper["github_html_url"] is None

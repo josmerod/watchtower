@@ -46,7 +46,7 @@ from src.models.spanish_public_aid import BDNS_ATTRIBUTION, AidKind, AidTerritor
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 ADDRESS = "https://example.invalid/list"  # made up: no request leaves this file
-LOGGER = "ETL.spanish_public_aid_fake"  # the name the base class gives the logger of the fake portal, and to its timer: a run writes under this one name (T-447)
+# The logger of the fake portal is read off its instance (``etl.logger.name``, T-491): the base class names it, and a run writes under that one name, the timer too (T-447)
 THE_LONGEST_WAIT = 60  # the longest wait this reader makes on a 429 (T-416), by number: the knob of the module is read against it
 REFUSED = "HTTP 429, the site refuses automated reads"  # what the refusal of a 429 says, as before
 WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: waiting %s s as the portal asks, then asking once more"  # the one line of a wait: the status and the seconds
@@ -248,13 +248,13 @@ class TestPoliteGet:
         etl.session.get.return_value = _response(429, retry_after=asked_for)
         etl.session.get.return_value.url = ADDRESS  # the answer carries the address that was asked for, as a real one does
 
-        with caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(PortalRefusedError) as refused:
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(PortalRefusedError) as refused:
             etl.get(ADDRESS)
 
         assert str(refused.value) == REFUSED
         assert etl.session.get.call_count == 1
         assert _no_wait == []
-        assert _said_loudly(caplog) == [("WARNING", LOGGER, TOO_LONG_NO_WAIT_LINE % (int(asked_for), THE_LONGEST_WAIT))]  # one line, saying the status and both seconds, at WARNING on the logger of the portal
+        assert _said_loudly(caplog) == [("WARNING", etl.logger.name, TOO_LONG_NO_WAIT_LINE % (int(asked_for), THE_LONGEST_WAIT))]  # one line, saying the status and both seconds
         assert ADDRESS not in caplog.text
 
     def test_a_wait_of_the_longest_is_waited(self, _no_wait):
@@ -281,12 +281,12 @@ class TestPoliteGet:
         etl = FakePortal()
         etl.session = Mock()
         etl.session.get.return_value = _response(429, retry_after="7")
-        with caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(PortalRefusedError) as refused:
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(PortalRefusedError) as refused:
             etl.get(ADDRESS)
         assert str(refused.value) == REFUSED
         assert etl.session.get.call_count == 2
         assert _no_wait == [7]
-        assert _said_loudly(caplog) == [("WARNING", LOGGER, WAIT_LINE % 7)]  # one line, saying the status and the seconds, at WARNING on the logger of the portal
+        assert _said_loudly(caplog) == [("WARNING", etl.logger.name, WAIT_LINE % 7)]  # one line, saying the status and the seconds, at WARNING on the logger of the portal
 
     def test_there_is_one_wait_in_a_get_whatever_comes_after_it(self, _no_wait):
         """A 429, then a 5xx after the wait, and the attempt the 5xx gets meets the 429 again: nothing more is waited, and the refusal is raised there."""
@@ -304,11 +304,11 @@ class TestPoliteGet:
         etl.session = Mock()
         ok = _response(200)
         etl.session.get.side_effect = [_response(429, retry_after="7"), requests.ConnectionError("dropped"), ok]
-        with caplog.at_level(logging.WARNING, logger=LOGGER):
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
             assert etl.get(ADDRESS) is ok
         assert etl.session.get.call_count == 3
         assert _no_wait == [7]
-        assert _said_loudly(caplog) == [("WARNING", LOGGER, WAIT_LINE % 7), ("WARNING", LOGGER, "Attempt 1/2 failed: ConnectionError")]
+        assert _said_loudly(caplog) == [("WARNING", etl.logger.name, WAIT_LINE % 7), ("WARNING", etl.logger.name, "Attempt 1/2 failed: ConnectionError")]
 
     def test_a_403_with_the_header_is_a_refusal_and_nothing_is_waited(self, _no_wait):
         """What stays: a 403 is never asked again, whatever headers it comes with."""
@@ -327,11 +327,11 @@ class TestPoliteGet:
         etl.session = Mock()
         ok = _response(200)
         etl.session.get.side_effect = [_response(503, retry_after="7"), ok]
-        with caplog.at_level(logging.WARNING, logger=LOGGER):
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
             assert etl.get(ADDRESS) is ok
         assert etl.session.get.call_count == 2
         assert _no_wait == []
-        assert _said_loudly(caplog) == [("WARNING", LOGGER, "Attempt 1/2 got HTTP 503")]
+        assert _said_loudly(caplog) == [("WARNING", etl.logger.name, "Attempt 1/2 got HTTP 503")]
 
 
 class AskingPortal(FakePortal):
@@ -381,18 +381,18 @@ class TestARateLimitedRun:
         etl.session = Mock()
         etl.session.get.return_value = _response(429, retry_after="900")
 
-        with caplog.at_level(logging.WARNING, logger=LOGGER):
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
             assert run_portal(etl) == 1
 
         assert etl.latest_file.read_text(encoding="utf-8") == before
         assert etl.session.get.call_count == 1  # refused at once: nothing is waited and the portal is not asked again
         assert _no_wait == []
-        said = [line for line in _said_loudly(caplog) if line[1] == LOGGER]  # the lines of the portal alone: the logger of performance says its own
+        said = [line for line in _said_loudly(caplog) if line[1] == etl.logger.name]  # the lines of the portal alone: the logger of performance says its own
         refused = f"PortalRefusedError: {REFUSED}"
         assert said == [  # the seconds first, then the two lines of the failure (the stage and the wrapper), as for every refusal since T-423
-            ("WARNING", LOGGER, TOO_LONG_NO_WAIT_LINE % (900, THE_LONGEST_WAIT)),
-            ("ERROR", LOGGER, f"extract failed after 1 attempt: {refused}"),
-            ("ERROR", LOGGER, f"fake failed: ETLError: ETL process 'spanish_public_aid_fake' failed: {refused}"),
+            ("WARNING", etl.logger.name, TOO_LONG_NO_WAIT_LINE % (900, THE_LONGEST_WAIT)),
+            ("ERROR", etl.logger.name, f"extract failed after 1 attempt: {refused}"),
+            ("ERROR", etl.logger.name, f"fake failed: ETLError: ETL process 'spanish_public_aid_fake' failed: {refused}"),
         ]
         assert ADDRESS not in caplog.text
 
@@ -456,7 +456,7 @@ class TestTheWaitBudget:
         ok = _response(200)
         etl.session.get.side_effect = [_response(429, retry_after="60"), ok, _response(429, retry_after="60"), _response(200)]
 
-        with caplog.at_level(logging.WARNING, logger=LOGGER):
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
             assert etl.get(ADDRESS) is ok  # sixty of the hundred seconds waited
             with pytest.raises(PortalRefusedError) as refused:
                 etl.get(ADDRESS)
@@ -464,7 +464,7 @@ class TestTheWaitBudget:
         assert str(refused.value) == REFUSED
         assert etl.session.get.call_count == 3
         assert _no_wait == [60]
-        assert _said_loudly(caplog) == [("WARNING", LOGGER, WAIT_LINE % 60), ("WARNING", LOGGER, NO_WAIT_LINE % (60, 40, 100))]
+        assert _said_loudly(caplog) == [("WARNING", etl.logger.name, WAIT_LINE % 60), ("WARNING", etl.logger.name, NO_WAIT_LINE % (60, 40, 100))]
 
     def test_the_budget_is_whole_again_on_the_next_run(self, small_budget, _no_wait):
         """One budget a run: what a run waited, the next one does not owe. The same instance is run twice, as no script does (each run is a process of its own)."""
@@ -724,12 +724,12 @@ class TestOneNamePerPortal:
             assert run_portal(etl) == 0
 
         said = [(record.levelname, record.name, record.getMessage()) for record in caplog.records]
-        assert {name for _, name, _ in said if name.startswith("ETL.")} == {LOGGER}
+        assert {name for _, name, _ in said if name.startswith("ETL.")} == {etl.logger.name}
         timer = [(level, name) for level, name, message in said if message.startswith(("Starting operation: ", "Operation "))]
-        assert [level for level, _ in timer] == ["INFO", "INFO"] and {name for _, name in timer} == {LOGGER}  # the timer of the run too
+        assert [level for level, _ in timer] == ["INFO", "INFO"] and {name for _, name in timer} == {etl.logger.name}  # the timer of the run too
         assert [(level, name, message) for level, name, message in said if " fake" in message] == [
-            ("INFO", LOGGER, "1 fake records seen for the first time"),
-            ("INFO", LOGGER, f"Saved 1 fake records to {etl.latest_file}"),
+            ("INFO", etl.logger.name, "1 fake records seen for the first time"),
+            ("INFO", etl.logger.name, f"Saved 1 fake records to {etl.latest_file}"),
         ]
 
     def test_a_failed_run_writes_its_lines_under_the_name_the_base_gave(self, caplog):
@@ -741,7 +741,7 @@ class TestOneNamePerPortal:
         with caplog.at_level(logging.DEBUG):  # the timer says the end of a failed run at DEBUG (T-423)
             assert run_portal(etl) == 1
 
-        assert {record.name for record in caplog.records if record.name.startswith("ETL.")} == {LOGGER}
+        assert {record.name for record in caplog.records if record.name.startswith("ETL.")} == {etl.logger.name}
         said = "PortalRefusedError: HTTP 403, the site refuses automated reads"
         assert [(record.levelname, record.getMessage()) for record in caplog.records if record.levelname == "ERROR"] == [
             ("ERROR", f"extract failed after 1 attempt: {said}"),
@@ -763,8 +763,8 @@ class TestOneNamePerPortal:
             assert run_portal(etl) == 0  # the breaker is open: the run is skipped, exit 0
 
         of_the_breaker = [(record.levelname, record.name, record.getMessage()) for record in caplog.records if record.getMessage().startswith("Circuit breaker for")]
-        assert of_the_breaker[0] == ("ERROR", LOGGER, "Circuit breaker for spanish_public_aid:fake TRIPPED after 1 failures.")
-        assert of_the_breaker[1][:2] == ("WARNING", LOGGER) and of_the_breaker[1][2].startswith("Circuit breaker for spanish_public_aid:fake is OPEN")
+        assert of_the_breaker[0] == ("ERROR", etl.logger.name, "Circuit breaker for spanish_public_aid:fake TRIPPED after 1 failures.")
+        assert of_the_breaker[1][:2] == ("WARNING", etl.logger.name) and of_the_breaker[1][2].startswith("Circuit breaker for spanish_public_aid:fake is OPEN")
         assert not [record for record in caplog.records if record.name == "src.etl.circuit_breaker"]
 
     def test_the_empty_run_trail_of_the_cycle_sees_each_portal_apart(self, tmp_path, monkeypatch):
