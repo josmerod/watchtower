@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from src.etl.news.valencia_events.categories import AWARDS_CATEGORY, CATEGORIES, UNKNOWN_CATEGORY, category_from_page, fold, infer_category, normalise_category
-from src.etl.news.valencia_events.dates import MADRID, Moments, build_moments, date_from_iso, format_local, iso, parse_local_moment, parse_moment
+from src.etl.news.valencia_events.dates import MADRID, Moments, build_moments, date_from_iso, format_local, iso, parse_local_moment, parse_moment, parse_stamp
 from src.etl.news.valencia_events.stamps import Stamps
 from src.etl.news.valencia_events.zones import venue_in_title, zone_of, zone_of_area
 from src.utils.text import html_to_text, plain_excerpt
@@ -281,7 +281,7 @@ def normalise_record(event: Mapping[str, Any], *, now: datetime, stamps: Stamps,
 
     identifier = event_id(source, url, title, start_date, start_time)
     stamp = stamps.get(identifier)
-    first = (parse_moment(stamp["first_detected_at"]) if stamp else None) or now
+    first = (parse_stamp(stamp["first_detected_at"]) if stamp else None) or now
     return {
         "title": title,
         "url": url,

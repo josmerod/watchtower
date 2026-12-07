@@ -22,6 +22,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from src.constants.months import MONTH_NUMBER_ES
+from src.utils.datetime_utils import in_utc, read_stamp
 
 MADRID = ZoneInfo("Europe/Madrid")
 
@@ -154,6 +155,10 @@ def parse_dates_from_text(text: Any) -> tuple[str, str]:
 def parse_moment(raw: Any) -> datetime | None:
     """Parse an ISO 8601 timestamp that carries a zone, as an aware datetime in Madrid time.
 
+    This reads a source. A stamp of ours (``first_detected_at``, ``last_seen_at``)
+    is read with :func:`parse_stamp`: there one without its zone is UTC, and here
+    it is refused, since no clock is ever read into the date of a source (T-193).
+
     Args:
         raw: Timestamp string (``Z``, ``+02:00`` and a bracketed zone name are accepted).
 
@@ -169,6 +174,31 @@ def parse_moment(raw: Any) -> datetime | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
+        return None
+    return moment.astimezone(MADRID)
+
+
+def parse_stamp(raw: Any) -> datetime | None:
+    """Read a stamp of ours, as :func:`iso` writes it, as an aware datetime in Madrid time.
+
+    The state file of the events carries its stamps with the offset of Madrid.
+    One of them goes through ``read_stamp()`` like every stamp of the project:
+    with a zone it is read at its instant, and without one it is UTC. A file a
+    hand edited loses nothing then. Until T-485 these stamps were read by
+    :func:`parse_moment`, which refuses a value without its zone: the first
+    detection of an event became the clock of the run, an entry nobody saw in
+    one run was forgotten and a stored event was not carried over.
+
+    Args:
+        raw: The stamp as the file carries it; a zone name in brackets is dropped.
+
+    Returns:
+        The moment in ``Europe/Madrid``, or None when the value is empty or
+        names no moment.
+    """
+    try:
+        moment = in_utc(read_stamp(str(raw or "").strip().split("[")[0]))
+    except ValueError:
         return None
     return moment.astimezone(MADRID)
 

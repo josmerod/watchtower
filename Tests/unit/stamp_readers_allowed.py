@@ -557,7 +557,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "etl/news/valencia_events/dates.py",
         "fromisoformat",
         'moment = datetime.fromisoformat(text.replace("Z", "+00:00"))',
-    ): "OURS: parse_moment() reads first_detected_at and last_seen_at from detected_at.json, the state file of the events, which iso() writes with the offset of Madrid, and the full timestamps a source gives an event; a stamp with Z or with another offset is moved to the clock of Madrid at its instant, and one without a zone is refused (None), never read as the clock of the machine. The same line in parse_local_moment() reads a timestamp of a source without its zone as the wall clock of Valencia, and one with a zone at its instant.",
+    ): "SOURCE: a full ISO timestamp that a source gives an event (the start and end of Meetup, the date_text), which parse_moment() reads with the zone it carries and moves to the clock of Madrid at its instant; a value without its zone is refused (None), never read as the clock of the machine. The same line in parse_local_moment() reads a timestamp of a source without its zone as the wall clock of Valencia, and one with a zone at its instant. The stamps of the state file (first_detected_at, last_seen_at) are read by parse_stamp() through read_stamp(): no stamp of ours reaches either line.",
     (
         "etl/news/valencia_events/dates.py",
         "fromisoformat",

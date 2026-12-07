@@ -600,6 +600,44 @@ def test_stamps_forget_an_event_nobody_has_seen_for_a_long_time():
     assert result["back"]["first_detected_at"] == "2026-01-01T00:00:00+01:00"
 
 
+def test_our_stamp_is_read_at_its_instant_and_without_its_zone_as_utc():
+    """``parse_stamp`` reads a stamp of ours through ``read_stamp()``: with Z, with an offset or without a zone, which is UTC, as every reader of the project does (T-485)."""
+    winter = datetime(2026, 11, 10, 19, 30, tzinfo=MADRID)
+    for text in ("2026-11-10T19:30:00+01:00", "2026-11-10T18:30:00Z", "2026-11-10T18:30:00+00:00", "2026-11-10 18:30:00+00:00", "2026-11-10T18:30:00+00:00[UTC]", "2026-11-10T18:30:00"):
+        assert dates.parse_stamp(text) == winter, text
+    for text in ("2026-07-10T17:30:00Z", "2026-07-10T17:30:00"):  # in the summer Madrid is two hours ahead of UTC
+        assert dates.parse_stamp(text) == datetime(2026, 7, 10, 19, 30, tzinfo=MADRID), text
+
+
+def test_a_stamp_that_names_no_moment_is_none_and_a_source_keeps_its_contract():
+    """``parse_stamp`` invents nothing. ``parse_moment`` reads a source and still refuses a timestamp without its zone: no clock is read into a date (T-193, T-460)."""
+    for text in ("", "  ", None, "garbage", "2026-13-40T00:00:00Z"):
+        assert dates.parse_stamp(text) is None
+    assert dates.parse_moment("2026-11-10T18:30:00") is None
+    assert dates.parse_moment("2026-11-10T18:30:00Z") == dates.parse_stamp("2026-11-10T18:30:00Z")
+
+
+def test_the_first_detection_of_a_state_whose_stamp_lost_its_zone_is_kept():
+    """The state file is written with the offset of Madrid; a hand can lose it. The detection is read as UTC then, not replaced by the clock of this run (T-485)."""
+    identifier = event_id("test.example", BASE["url"], BASE["title"], BASE["start_date"], "")
+    stamps = {identifier: {"first_detected_at": "2026-11-10T18:30:00", "last_seen_at": "2026-11-10T18:30:00"}}
+
+    record = normalise_record(BASE, now=NOW, stamps=stamps)
+
+    assert (record["first_detected_at"], record["first_detected_local"]) == ("2026-11-10T19:30:00+01:00", "mar 10/11/2026 · 19:30")
+
+
+@pytest.mark.parametrize("text", ["2026-01-10T00:00:00+01:00", "2026-01-09T23:00:00Z", "2026-01-09T23:00:00"])
+def test_an_entry_nobody_saw_in_this_run_is_kept_however_the_state_wrote_its_last_sighting(text):
+    """One instant, three ways: the entry stays until its days are counted, and a stamp without its zone no longer drops it (T-485)."""
+    gone = {"first_detected_at": "2025-01-01T00:00:00+01:00", "last_seen_at": "2025-01-01T00:00:00+01:00"}
+    kept = {"first_detected_at": text, "last_seen_at": text}
+
+    result = update_stamps({"gone": gone, "kept": kept}, [], datetime(2026, 11, 28, tzinfo=MADRID))
+
+    assert result == {"kept": kept}
+
+
 def test_the_state_file_round_trips_and_survives_garbage(tmp_path: Path):
     path = tmp_path / "sub" / "detected_at.json"
     assert load_stamps(path) == {}  # absent

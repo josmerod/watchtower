@@ -41,7 +41,7 @@ import requests
 
 from src.etl.base import BaseETL, ETLError
 from src.etl.news.valencia_events.categories import UNKNOWN_CATEGORY, fold
-from src.etl.news.valencia_events.dates import iso, madrid_now, parse_moment
+from src.etl.news.valencia_events.dates import iso, madrid_now, parse_moment, parse_stamp
 from src.etl.news.valencia_events.dates import parse_dates_from_text as _parse_dates_from_text
 from src.etl.news.valencia_events.dates import to_iso_date as _to_iso_date
 from src.etl.news.valencia_events.geocode import GEOCODE_CACHE_FILE, Geocoder, geocode_fields
@@ -489,7 +489,7 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         for stored in self._previous_events():
             if stored.get("source") not in silent:
                 continue
-            seen = parse_moment(stored.get("last_seen_at"))
+            seen = parse_stamp(stored.get("last_seen_at"))
             if seen is None or seen < horizon or _has_ended(stored, now):
                 continue
             start_date = str(stored.get("start_date") or "")
