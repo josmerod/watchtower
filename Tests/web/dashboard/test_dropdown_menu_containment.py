@@ -10,9 +10,8 @@ and refuses any rule that leaves a dropdown under `content-visibility: auto`.
 import re
 from pathlib import Path
 
-from src.utils.file_system import get_project_root
-
-STYLESHEET = Path(get_project_root()) / "src" / "web" / "dashboard" / "assets" / "zz_visual_refresh.css"
+# The checkout, where the sheet is: the project root of a test session is a folder of its own (T-461).
+STYLESHEET = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets" / "zz_visual_refresh.css"
 RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 
 

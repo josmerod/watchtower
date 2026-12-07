@@ -11,9 +11,8 @@ universal paints, and the chain is gone from both sheets.
 import re
 from pathlib import Path
 
-from src.utils.file_system import get_project_root
-
-ASSETS = Path(get_project_root()) / "src" / "web" / "dashboard" / "assets"
+# The checkout, where the sheets of the dashboard are: the project root of a test session is a folder of its own (T-461).
+ASSETS = Path(__file__).resolve().parents[3] / "src" / "web" / "dashboard" / "assets"
 LEGACY_SHEET = ASSETS / "style.css"
 FINAL_SHEET = ASSETS / "zz_visual_refresh.css"
 

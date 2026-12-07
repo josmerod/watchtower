@@ -13,10 +13,10 @@ from typing import Any
 import pytest
 from dash import html
 
-from src.utils.file_system import get_project_root
 from src.web.dashboard.components.shared.icons import ICONS, icon
 
-DASHBOARD = Path(get_project_root()) / "src" / "web" / "dashboard"
+# The checkout, where the sheets of the dashboard are: the project root of a test session is a folder of its own (T-461).
+DASHBOARD = Path(__file__).resolve().parents[2] / "src" / "web" / "dashboard"
 SHEET = DASHBOARD / "assets" / "css" / "icons.css"
 SHEET_URL = "/assets/css/icons.css"
 LEGACY_SHEET = DASHBOARD / "assets" / "style.css"

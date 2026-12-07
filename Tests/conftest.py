@@ -20,7 +20,8 @@ import pytest
 # packed from. The logs of the session go to a temporary directory, and every test is checked
 # against a snapshot of both trees: the first snapshot is taken in pytest_configure, before any
 # test module is imported, so that what an import creates is caught too. An empty data/ or logs/
-# is a tree left behind as well (T-241): the two folders are part of the snapshot.
+# is a tree left behind as well (T-241): the two folders are part of the snapshot. Since T-461 the
+# root of the session is a temporary folder, so the reads go elsewhere too (Tests/unit/test_session_root.py).
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GUARDED_TREES = ("data", "logs")
@@ -104,6 +105,42 @@ def run_coroutine(coroutine: Coroutine[Any, Any, _T]) -> _T:
         return pool.submit(_ASYNCIO_RUN, coroutine).result()
 
 
+# The files of the repository the code reads by their name from the project root: the modal of the changelog, the tab of
+# the shortcuts and the health monitor, and the registry of the scripts (imported by its path).
+ROOT_FILES = ("changelog.json", "config/predefined_shortcuts.json", "run_all_etl_orchestrator.py")
+
+
+def _root_elsewhere() -> None:
+    """Name a temporary folder as the project root of the session, instead of the checkout (T-461).
+
+    The guards below keep the suite from leaving anything under data/ and logs/ of the checkout, and they did
+    not say where its reads and its writes should go: ``get_data_path()`` kept reading in the checkout, so in
+    one that holds data (the main one does) a test read what the ETLs left, and a test outside ``Tests/etl/``
+    that built a ``BaseETL`` wrote its folders there. ``find_project_root()`` reads ``WATCHTOWER_PROJECT_ROOT``
+    on every call (T-323), and the settings, the file-system manager and the dashboard all stand on it.
+
+    Runs in ``pytest_configure``, before any test module is imported: the paths of ``data_loader`` are built
+    when it is imported, and the settings are built once. The variable is set and not defaulted: a root the
+    environment already names may be a checkout with data, and the suite never reads one. The tests that start
+    a process of the project with a root of their own name it in the environment of that process.
+
+    The folder goes away at exit, after what the session wrote into it is closed.
+
+    Three files of the repository are read by their name from the root: a copy of each goes into the folder
+    (``ROOT_FILES``). Under a root that holds none of them the registry of the scripts read as unknown, and the
+    tests of the readers of the changelog, of the shortcuts and of the registry failed. A copy, and not a link:
+    what a test writes into one is not the file of the repository.
+    """
+    root = tempfile.mkdtemp(prefix="watchtower-test-root-")
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    checkout = Path(__file__).resolve().parents[1]
+    for relative in ROOT_FILES:
+        target = Path(root) / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(checkout / relative, target)
+    os.environ["WATCHTOWER_PROJECT_ROOT"] = root
+
+
 def _logs_elsewhere() -> None:
     """Send the logs of the session to a temporary directory instead of logs/ of the checkout.
 
@@ -147,6 +184,7 @@ def pytest_configure(config: pytest.Config) -> None:
     """Run the session as if started from a plain shell, whatever started it, configure the project's logging before any test, and remember the tree before any import."""
     global _TREE_AT_START
     drop_repo_env(os.environ)
+    _root_elsewhere()
     _logs_elsewhere()
     _logging_configured_first()
     _TREE_AT_START = _tree()
