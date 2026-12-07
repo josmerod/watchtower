@@ -124,7 +124,7 @@ def test_one_failed_feed_costs_only_that_feed(monkeypatch: pytest.MonkeyPatch, r
 
     assert calls == list(etl.FEEDS.values())
     assert [entry["source"] for entry in _saved(root)] == [f"cloud_{source}" for source in others]  # the others are saved, as before
-    lines = [record.getMessage() for record in caplog.records if record.name == "CloudUpdatesETL"]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert f"Failed to fetch {failed}: ConnectionError" in lines  # the failed feed is logged, as before
 
 
@@ -135,7 +135,7 @@ def test_a_run_that_reads_nothing_logs_the_error_before_it_ends(monkeypatch: pyt
         etl.main()
 
     # The scheduler learns it from the exit code; the common log learns it from this line, as from the other feeds of the folder
-    errors = [record.getMessage() for record in caplog.records if record.name == "CloudUpdatesETL" and record.levelname == "ERROR"]
+    errors = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
     assert "Cloud Updates ETL failed: RuntimeError" in errors  # the type of the error alone (T-397): the lines above it name the feeds that failed
 
 

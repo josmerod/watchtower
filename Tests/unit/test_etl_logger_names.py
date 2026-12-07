@@ -268,16 +268,6 @@ def test_the_seven_scripts_that_named_their_logger_by_hand_name_their_own_path()
 # and an entry whose module no longer names another literal fails the rule, so the tables only shrink. ``STAYS`` holds the two
 # that are never asked: the file of T-384, which is the user's, and the dead module of T-373.
 PENDING_NEWS: dict[str, str] = {
-    "src/etl/news/microsiervos_etl.py": "MicrosiervosETL",
-    "src/etl/news/news_get_arstechnica.py": "ArsTechnicaETL",
-    "src/etl/news/news_get_azure_blog.py": "AzureBlogETL",
-    "src/etl/news/news_get_bensbites.py": "BensBitesETL",
-    "src/etl/news/news_get_changelog.py": "ChangelogETL",
-    "src/etl/news/news_get_cloud_updates.py": "CloudUpdatesETL",
-    "src/etl/news/news_get_devto.py": "DevtoETL",
-    "src/etl/news/news_get_futuretools.py": "FutureToolsETL",
-    "src/etl/news/news_get_genai_medium.py": "MediumGenAIETL",
-    "src/etl/news/news_get_google_ai_blog.py": "GoogleAIBlogETL",
     "src/etl/news/news_get_hackernews_ask.py": "HackerNewsAskETL",
     "src/etl/news/news_get_hn_frontpage.py": "HNFrontPageETL",
     "src/etl/news/news_get_indiehackers.py": "IndieHackersETL",

@@ -19,7 +19,7 @@ from src.etl.news._feed import utc_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("CloudUpdatesETL")
+logger = get_logger("src.etl.news.news_get_cloud_updates")
 
 FEEDS: dict[str, str] = {
     "aws_whats_new": "https://aws.amazon.com/about-aws/whats-new/recent/feed/",

@@ -9,7 +9,7 @@ from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
-logger = get_logger("MicrosiervosETL")
+logger = get_logger("src.etl.news.microsiervos_etl")
 
 RSS_URL = "https://www.microsiervos.com/index.xml"
 SOURCE_NAME = "microsiervos"

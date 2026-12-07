@@ -32,7 +32,7 @@ from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
 # Initialize logger for this module
-logger = get_logger("MediumGenAIETL")
+logger = get_logger("src.etl.news.news_get_genai_medium")
 
 RSS_URLS: list[str] = [
     "https://medium.com/feed/tag/generative-ai",

@@ -35,7 +35,7 @@ from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host,
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("GoogleAIBlogETL")
+logger = get_logger("src.etl.news.news_get_google_ai_blog")
 
 
 # The feed of the blog, in RSS. Until T-389 the module asked first the feed Blogger served, on ai.googleblog.com, and read this one
