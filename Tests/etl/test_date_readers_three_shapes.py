@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from src.etl.price_watch import state
 from src.etl.skills_mcp import common as skills
 from src.etl.stl import common as stl
 
@@ -61,3 +62,22 @@ def test_skills_mcp_keeps_the_oldest_sighting_of_a_file_that_says_one_instant_th
     path.write_text(json.dumps(rows), encoding="utf-8")
 
     assert skills.load_first_seen([path]) == {ONE: datetime(2026, 11, 20, 8, 30, tzinfo=UTC)}
+
+
+# --- Price watch: when a platform was last read, kept in the state file ---------------------------------------------------
+
+# One reading, half past midnight in Madrid, which is the evening before in UTC: the three shapes of one instant again.
+EVENING_BEFORE = ["2026-12-05T23:30:00Z", "2026-12-06T00:30:00+01:00", "2026-12-05T23:30:00"]
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_price_watch_reads_the_last_reading_at_its_instant(text: str) -> None:
+    """``_parse`` answers an aware moment in UTC, whichever way the state file says it (T-460)."""
+    assert state._parse(text) == INSTANT
+
+
+@pytest.mark.parametrize("text", EVENING_BEFORE, ids=["with Z", "with +01:00", "without a zone"])
+def test_price_watch_counts_the_day_of_a_reading_in_utc(text: str) -> None:
+    """A platform read before midnight of Madrid is read again by the first run after it: its day was the one before in UTC."""
+    assert state.is_due("steam", text, datetime(2026, 12, 6, 0, 15, tzinfo=UTC)) is True
+    assert state.is_due("steam", text, datetime(2026, 12, 5, 23, 45, tzinfo=UTC)) is False  # the same UTC day: not due

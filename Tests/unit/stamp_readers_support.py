@@ -55,7 +55,7 @@ WORDS = ("SOURCE", "OURS", "UNREAD")
 UNREAD_WHY = "UNREAD: it existed on cded6c22 and nobody has read it yet."
 # The number of UNREAD entries: the reader lines of the ETL packages on the day the guard was born. A wave that reads a package
 # converts its lines and lowers the ceiling in the same change.
-UNREAD_CEILING = 96
+UNREAD_CEILING = 95
 
 
 class Finding(NamedTuple):

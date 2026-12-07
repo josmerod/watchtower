@@ -253,7 +253,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/news/valencia_events/sources/filmoteca.py", "fromisoformat", "return date.fromisoformat(match.group(1))"): UNREAD_WHY,
     # etl/opensource, etl/price_watch, etl/security, etl/skills_mcp
     ("etl/opensource/opensource_projects_etl.py", "fromisoformat", 'return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/price_watch/state.py", "fromisoformat", "return _utc(datetime.fromisoformat(str(stamp)))"): UNREAD_WHY,
+    (
+        "etl/price_watch/state.py",
+        "fromisoformat",
+        "return _utc(datetime.fromisoformat(str(stamp)))",
+    ): "OURS: when a platform of a product was last read, which is_due() reads from the state file; _utc() gives a stamp without its zone the zone of UTC and turns one with an offset into UTC, so the day of a reading is the same with Z, with an offset and without a zone.",
     ("etl/security/security_feeds_etl.py", "strptime", "return datetime.strptime(published_raw, fmt).isoformat()"): UNREAD_WHY,
     ("etl/security/security_feeds_etl.py", "fromisoformat", 'return datetime.fromisoformat(published_raw.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
     (
