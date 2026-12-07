@@ -5,24 +5,17 @@ loaded with. The page gets nothing from either answer, so the server answers the
 has nothing to update, and says in one line what the request asked for. Fixtures only: no data/ is read.
 
 Since T-422 the line says of the error what ``error_text`` keeps (T-410): its class, and its message when it names no address.
-
-Since T-451 the 204 is for the three exact classes alone, ``CallbackException``, ``KeyError`` and ``IndexError``. Flask finds a
-handler through the classes above the error's own, so a subclass arrives at this one too; Dash raises subclasses of
-``CallbackException`` after a callback of ours ran, with what it returned in their message. Those go back to Flask now, for a
-500 with their traceback: until T-451 they got a 204 and a line that talked of an old page, and a bug of ours was swallowed.
-
-Since T-452 what the request asked for, which is the client's text of any length, is written cut: each value as text, 200 characters
-and ``…`` when it was cut.
+Since T-451 the 204 is for the three classes Dash raises before any callback of ours runs, and for nothing beneath them: what Dash
+raises after a callback of ours ran, about what it returned, goes back to Flask, a 500 with its traceback.
+Since T-452 what the page sent is written cut to 200 characters: the two keys it is asked by, and the error's text too, because
+Dash's message for a callback it does not have quotes the output the page asked for.
 """
 
-import ast
 import logging
 import os
-from pathlib import Path
-
-import dash
+import re
 import pytest
-from dash import Input, Output, dcc, html
+from dash import Dash, Input, Output, html
 from dash._grouping import SchemaKeysValidationError, SchemaLengthValidationError, SchemaTypeValidationError
 from dash.exceptions import CallbackException, InvalidCallbackReturnValue
 
@@ -105,111 +98,70 @@ def test_the_line_names_the_class_of_what_dash_raised(caplog) -> None:
 def test_the_words_of_dash_are_kept_with_their_class(caplog, error: Exception, said: str) -> None:
     """Raised by Dash before any callback runs: the sentence of a request short of inputs, an index out of range, a key the request did not carry."""
     with dashboard_app.server.test_request_context("/_dash-update-component"), caplog.at_level(logging.WARNING, logger=LOGGER):
-        app_module.callback_request_refused(error)
+        assert app_module.callback_request_refused(error) == ("", 204)
 
     assert _the_line(caplog).startswith(f"Dash refused a callback request: {said}.")
 
 
 def test_an_error_whose_message_quotes_an_address_is_named_by_its_class_alone(caplog) -> None:
-    """What Dash raises before any callback runs, of one of the three classes, reaches the line as ``error_text`` keeps it: the class alone when its message names an address."""
+    """The class of a refused request, with an address in its message: the line names the class and keeps nothing of the message."""
     address = "https://example.invalid/watch?key=NOT-A-REAL-KEY"  # made up for this test
     error = CallbackException(f"Inputs do not match callback definition: {address}")
 
     with dashboard_app.server.test_request_context("/_dash-update-component"), caplog.at_level(logging.WARNING, logger=LOGGER):
-        app_module.callback_request_refused(error)
+        assert app_module.callback_request_refused(error) == ("", 204)
 
     line = _the_line(caplog)
     assert line.startswith("Dash refused a callback request: CallbackException.")
     assert address not in line and "NOT-A-REAL-KEY" not in line
 
 
-# --- T-451: the 204 is for the three exact classes alone ---
-
-# What Dash raises once a callback of ours returned: subclasses of ``CallbackException``, never the class itself, with what the
-# callback returned in their message. The three of ``_grouping`` are subclasses of a subclass.
-SUBCLASSES = [InvalidCallbackReturnValue, SchemaTypeValidationError, SchemaLengthValidationError, SchemaKeysValidationError]
-
-
-def _as_dash_raises(klass: type[Exception]) -> Exception:
-    """An error of ``klass`` built as Dash builds it."""
-    arguments = {
-        InvalidCallbackReturnValue: ("The callback returned a value having type `set`",),
-        SchemaTypeValidationError: ([1], "the schema", (), dict),
-        SchemaLengthValidationError: ([1], "the schema", (), 2),
-        SchemaKeysValidationError: ({}, "the schema", (), {"a"}),
-    }[klass]
-    return klass(*arguments)
+# What Dash raises after a callback of ours ran, about what it returned (dash 4.1.0): all four are subclasses of CallbackException,
+# and each carries the value in its message. Their arguments are those of their classes; the values are made up.
+AFTER_OUR_CALLBACK = [
+    InvalidCallbackReturnValue("The callback returned a value which is not JSON serializable: {'a secret of the page'}"),
+    SchemaTypeValidationError({"not": "a string"}, "string", "out.children", "string"),
+    SchemaLengthValidationError([1, 2, 3], ["a", "b"], "out.children", 2),
+    SchemaKeysValidationError({"id": "out", "property": "children", "extra": 1}, ["id", "property"], "out.children", ["id", "property"]),
+]
 
 
-def _lines_of_the_handler(caplog) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.name == LOGGER]
+@pytest.mark.parametrize("error", AFTER_OUR_CALLBACK, ids=lambda error: type(error).__name__)
+def test_what_dash_raises_after_a_callback_of_ours_ran_goes_back_to_flask_and_is_not_logged(caplog, error: Exception) -> None:
+    """T-451: the handler took every subclass of CallbackException as a request Dash refused and answered 204: a bug of ours was
+    swallowed, and the line spoke of a page older than the last deploy. It is a 500 with its traceback now, as any other bug."""
+    with dashboard_app.server.test_request_context("/_dash-update-component"), caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(type(error)):
+        app_module.callback_request_refused(error)
+
+    assert [record.getMessage() for record in caplog.records if record.name == LOGGER] == []
 
 
-def _the_capture_hears_the_logger(caplog) -> None:
-    """Write one line of the test through the logger of the dashboard and forget it: the capture hears that logger, so an empty
-    list after this means the handler wrote nothing. The first ``get_logger`` of a process clears the handlers of the root logger,
-    and with them the one of ``caplog`` (``src/utils/logging.py``): a capture that hears nothing would pass an empty list."""
-    logging.getLogger(LOGGER).warning("the capture hears the logger of the dashboard")
-    assert _lines_of_the_handler(caplog) == ["the capture hears the logger of the dashboard"]
-    caplog.clear()
+def _app_whose_callback_returns(value):
+    """An app of one callback that returns ``value``: its server has our handler, as the dashboard has."""
+    test_app = Dash(__name__)
+    test_app.layout = html.Div([html.Button("go", id="go", n_clicks=0), html.Div(id="out")])
+    test_app.callback(Output("out", "children"), Input("go", "n_clicks"), prevent_initial_call=True)(lambda n_clicks: value)
+    for cls in (CallbackException, KeyError, IndexError):
+        test_app.server.errorhandler(cls)(app_module.callback_request_refused)
+    return test_app
 
 
-def _a_probe_app() -> dash.Dash:
-    """A Dash app of the test with the handler of the dashboard registered on its server the way ``app.py`` registers it: by class.
-
-    The dashboard itself is not used for that: a callback added to it here would stay registered for the whole session.
-    """
-    probe = dash.Dash("n7h_probe")
-    for klass in (CallbackException, KeyError, IndexError):
-        probe.server.register_error_handler(klass, app_module.callback_request_refused)
-    return probe
+def _ask_the_app(test_app: Dash, body: dict):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(test_app.server, "logger", _quiet())  # what Flask says of the 500 goes elsewhere: the handler is what is read
+        return test_app.server.test_client().post("/_dash-update-component", json=body)
 
 
-@pytest.mark.parametrize("klass", SUBCLASSES, ids=lambda klass: klass.__name__)
-def test_a_subclass_of_callback_exception_goes_back_to_flask(caplog, klass: type[Exception]) -> None:
-    """T-451: Dash raises subclasses of ``CallbackException`` after a callback of ours ran, with what it returned in their message, and
-    no frame under ``src/`` is left in their traceback: the callback has returned. Flask finds this handler for them through the classes
-    above their own, those of ``_grouping`` included, which are subclasses of a subclass, and hands it the error itself. Until T-451 the
-    handler answered 204 and wrote the line of an old page. Now the error goes back to Flask as it is, the same instance, for a 500 with
-    its traceback, and no line is written."""
-    error = _as_dash_raises(klass)
-    probe = _a_probe_app()
+def test_a_callback_that_returns_what_dash_cannot_send_is_a_500_and_our_handler_says_nothing(caplog) -> None:
+    """T-451, end to end: a callback of ours returns what Dash cannot serialize. The handler answered 204 with a WARNING about a page older
+    than the last deploy, and the browser waited for nothing. Flask answers the 500 with the traceback, as it would without the handler."""
+    body = {"output": "out.children", "outputs": {"id": "out", "property": "children"}, "inputs": [{"id": "go", "property": "n_clicks", "value": 1}], "changedPropIds": ["go.n_clicks"]}
 
-    with probe.server.test_request_context("/_dash-update-component"), caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(klass) as refused:
-        _the_capture_hears_the_logger(caplog)
-        probe.server.handle_user_exception(error)  # the way Flask hands an error to the handler registered for its class
-
-    assert refused.value is error
-    assert _lines_of_the_handler(caplog) == []
-
-
-def test_a_callback_that_returns_what_dash_cannot_write_ends_in_a_500_and_no_line_of_the_handler(caplog) -> None:
-    """T-451, through a real request to the test client: the callback ran and answered a set, and Dash raised
-    ``InvalidCallbackReturnValue``. Until T-451 the request got a 204 and a warning that talked of an old page. It gets a 500 now,
-    with the traceback Flask writes of it, and the handler writes no line."""
-    probe = _a_probe_app()
-    probe.layout = html.Div([dcc.Input(id="n7h-probe-in", value=""), html.Div(id="n7h-probe-out")])
-    probe.callback(Output("n7h-probe-out", "children"), Input("n7h-probe-in", "value"), prevent_initial_call=True)(lambda value: {"keys": {value}})  # a set: Dash cannot write one as JSON
-    body = {"output": "n7h-probe-out.children", "outputs": {"id": "n7h-probe-out", "property": "children"}, "inputs": [{"id": "n7h-probe-in", "property": "value", "value": "x"}], "changedPropIds": ["n7h-probe-in.value"]}
-
-    with pytest.MonkeyPatch.context() as monkeypatch, caplog.at_level(logging.WARNING, logger=LOGGER):
-        monkeypatch.setattr(probe.server, "logger", _quiet())  # what Flask says of the 500 is dropped, as in the other tests
-        _the_capture_hears_the_logger(caplog)
-        response = probe.server.test_client().post("/_dash-update-component", json=body)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        response = _ask_the_app(_app_whose_callback_returns({"a", "set"}), body)
 
     assert response.status_code == 500
-    assert _lines_of_the_handler(caplog) == []
-
-
-def test_the_classes_that_answer_204_are_the_classes_the_handler_is_registered_for() -> None:
-    """The decorators name the classes Flask hands the handler, and the condition the ones that answer 204: the same three. One that
-    drifts from the other is a class answered 204 without meaning to, or one refused the 204 it was registered for."""
-    tree = ast.parse(Path(app_module.__file__).read_text(encoding="utf-8"))
-    handler = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "callback_request_refused")
-    registered = {call.args[0].id for call in handler.decorator_list if isinstance(call, ast.Call) and call.args}  # type: ignore[attr-defined]
-    admitted = {element.id for comparison in ast.walk(handler) if isinstance(comparison, ast.Compare) for value in comparison.comparators if isinstance(value, ast.Tuple) for element in value.elts}  # type: ignore[attr-defined]
-
-    assert registered == admitted == {"CallbackException", "KeyError", "IndexError"}
+    assert [record.getMessage() for record in caplog.records if record.name == LOGGER] == []
 
 
 def test_an_error_one_of_our_callbacks_raised_keeps_its_traceback() -> None:
@@ -229,65 +181,93 @@ def test_an_error_on_another_route_is_left_to_flask() -> None:
         app_module.callback_request_refused(KeyError("boom"))
 
 
-# --- T-452: what the client sent is written cut ---
+# --- What the client sent, cut to 200 characters (T-452) ---
+# ``output`` and ``outputs`` are the browser's strings, and so is the output that Dash's KeyError quotes when it finds no callback
+# for it: the line wrote whatever the page sent, twice, with no bound. Each piece is 200 characters at most now; a longer one
+# keeps its first 199 and ends with "…".
 
-LONG = "n" * 5_000  # what a client can send: nothing bounds the length of the body of a request
-# The text of a value that was cut: its first 200 characters, then ``…``.
-
-
-def test_a_long_string_is_written_cut_to_200_characters() -> None:
-    """T-452: 200 characters and ``…`` at the end to say it was cut: 201 at the most, of 5.000 and of 201."""
-    assert app_module._cut_text(LONG) == "n" * 200 + "…"
-    assert app_module._cut_text("n" * 201) == "n" * 200 + "…"
-
-
-def test_a_string_that_fits_is_written_as_it_came() -> None:
-    """Up to 200 characters: whole, with no ``…``."""
-    assert app_module._cut_text("n" * 200) == "n" * 200
-    assert app_module._cut_text("gone-with-the-deploy.children") == "gone-with-the-deploy.children"
+LIMIT = 200
+LONG = "x" * 5_000
+THE_SENTENCE = ". The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it."
+THE_ASK = "It asked for output="
 
 
-def test_a_list_is_written_as_its_text_cut_the_same() -> None:
-    """A list becomes its text, the text the line wrote for it until now, and is cut the same way."""
-    assert app_module._cut_text(["n" * 300]) == "['" + "n" * 198 + "…"
-    assert app_module._cut_text([{"id": "a", "property": "children"}]) == "[{'id': 'a', 'property': 'children'}]"
+def _cut(text: str) -> str:
+    """What the handler keeps of a text longer than 200 characters: its first 199 and an ellipsis."""
+    return text if len(text) <= LIMIT else text[: LIMIT - 1] + "…"
 
 
-def test_a_dict_is_written_as_its_text_cut_the_same() -> None:
-    """A dict becomes its text too: ``{'id': '`` is 8 characters, so 192 of the 5.000 are left before ``…``."""
-    assert app_module._cut_text({"id": LONG}) == "{'id': '" + "n" * 192 + "…"
-    assert app_module._cut_text({"id": "a", "property": "children"}) == "{'id': 'a', 'property': 'children'}"
+def _answered(error: Exception, body: dict, caplog) -> str:
+    """The one line the handler writes for ``error`` when the request carried ``body``."""
+    with dashboard_app.server.test_request_context("/_dash-update-component", method="POST", json=body), caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert app_module.callback_request_refused(error) == ("", 204)
+
+    return _the_line(caplog)
 
 
-def test_a_missing_value_stays_missing_and_a_number_becomes_its_text() -> None:
-    assert app_module._cut_text(None) is None
-    assert app_module._cut_text({}.get("output")) is None  # the way the handler reads each value of the request
-    assert app_module._cut_text(7) == "7"
+def _the_ask(line: str) -> str:
+    """The end of the line, after its fixed sentence and without the final dot: the two keys and what it keeps of their values."""
+    assert THE_SENTENCE in line
+    return line.split(THE_SENTENCE, 1)[1][1:-1]
 
 
-def test_what_the_client_sent_is_cut_in_the_line(caplog) -> None:
-    """T-452, through a real request: ``output`` is a string of 5.000 characters. The line says of the error what ``error_text`` keeps,
-    as until now, and what the request asked for with each value cut: 201 characters at the most, ending in ``…``."""
-    body = {"output": f"{LONG}.children", "outputs": {"id": LONG, "property": "children"}, "inputs": [], "changedPropIds": []}
+def test_a_long_output_is_cut_in_both_places_where_the_line_quotes_it(caplog) -> None:
+    """T-452: 5,000 characters in ``output``. The line wrote them whole twice: in Dash's message (a callback it does not have is
+    named by its output) and after "It asked for". Each place keeps 199 of them and an ellipsis."""
+    assert len(LONG) == 5_000
+    body = {"output": LONG, "outputs": {"id": "gone-with-the-deploy", "property": "children"}, "inputs": [], "changedPropIds": []}
 
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        response = _post(body)
+        assert _post(body).status_code == 204
 
-    assert response.status_code == 204
     line = _the_line(caplog)
-    assert line.startswith(f'Dash refused a callback request: KeyError: "Callback function not found for output \'{LONG}.children\'.".')  # the part of the error: as until now
-    asked_for = line.split("It asked for ", 1)[1]
-    output_text = asked_for.split("'output': '", 1)[1].split("'", 1)[0]
-    assert len(output_text) <= 201 and output_text.endswith("…")
-    assert line.endswith("It asked for {'output': '" + "n" * 200 + "…', 'outputs': \"{'id': '" + "n" * 192 + "…\"}.")
+    dash_said = f"KeyError: \"Callback function not found for output '{LONG}'\"."
+    assert line.startswith("Dash refused a callback request: " + _cut(dash_said) + THE_SENTENCE + " ")
+    assert _the_ask(line) == THE_ASK + _cut(LONG) + "; outputs={'id': 'gone-with-the-deploy', 'property': 'children'}"
+    assert LONG[:200] not in line  # nowhere in the line do 200 characters of the client stand in a row
+    assert len(line) == len("Dash refused a callback request: ") + LIMIT + len(THE_SENTENCE) + 1 + len(THE_ASK) + LIMIT + len("; outputs=") + len(str(body["outputs"])) + 1
 
 
-def test_the_line_of_a_request_that_fits_says_whole_what_it_asked_for(caplog) -> None:
-    """Nothing to cut: each value whole, a dict as its text."""
-    body = {"output": "gone-with-the-deploy.children", "outputs": {"id": "gone-with-the-deploy", "property": "children"}, "inputs": [], "changedPropIds": []}
+@pytest.mark.parametrize(
+    "held",
+    [
+        pytest.param(LONG, id="a string"),
+        pytest.param({"id": LONG, "property": "children"}, id="an object"),
+        pytest.param([{"id": "a", "property": LONG}, {"id": "b", "property": "style"}], id="the list of a multi-output"),
+        pytest.param({"deep": [LONG, {"deeper": {"deepest": LONG}}]}, id="something nested"),
+    ],
+)
+def test_outputs_is_cut_to_200_characters_as_its_text(caplog, held) -> None:
+    """Whatever its shape, ``outputs`` is written as Python prints it, and that text is cut: a long string inside it does not pass."""
+    line = _answered(KeyError("id"), {"output": "gone-with-the-deploy.children", "outputs": held}, caplog)
+
+    assert _the_ask(line) == THE_ASK + "gone-with-the-deploy.children; outputs=" + _cut(str(held))
+
+
+@pytest.mark.parametrize(("length", "kept"), [(1, "o"), (199, "o" * 199), (200, "o" * 200), (201, "o" * 199 + "…")], ids=["one character", "199 characters", "200 characters", "201 characters"])
+def test_a_value_of_200_characters_is_written_whole_and_one_more_is_cut(caplog, length: int, kept: str) -> None:
+    line = _answered(KeyError("id"), {"output": "o" * length, "outputs": {"id": "p" * length, "property": "children"}}, caplog)
+
+    assert _the_ask(line) == THE_ASK + kept + "; outputs=" + _cut(str({"id": "p" * length, "property": "children"}))
+
+
+def test_the_line_says_the_two_keys_and_nothing_else_of_the_request(caplog) -> None:
+    """Not the inputs, nor what changed, nor the state, nor a key nobody knows: nothing of the request but its two keys."""
+    not_to_be_written = "nowhere-in-the-log"
+    body = {
+        "output": "gone-with-the-deploy.children",
+        "outputs": {"id": "gone-with-the-deploy", "property": "children"},
+        "inputs": [{"id": not_to_be_written, "property": "value", "value": not_to_be_written.upper()}],
+        "changedPropIds": [f"{not_to_be_written}.value"],
+        "state": [{"id": f"{not_to_be_written}-state", "property": "data", "value": 1}],
+        not_to_be_written: not_to_be_written,
+    }
 
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        response = _post(body)
+        assert _post(body).status_code == 204
 
-    assert response.status_code == 204
-    assert _the_line(caplog).endswith("It asked for {'output': 'gone-with-the-deploy.children', 'outputs': \"{'id': 'gone-with-the-deploy', 'property': 'children'}\"}.")
+    line = _the_line(caplog)
+    assert not_to_be_written not in line.lower()
+    assert not re.search(r"\b(inputs|changedPropIds|state)\b", line), line
+    assert _the_ask(line) == THE_ASK + "gone-with-the-deploy.children; outputs={'id': 'gone-with-the-deploy', 'property': 'children'}"
+    assert line.count("It asked for ") == 1

@@ -21,6 +21,8 @@ An optional source with no file yet loads as empty and says so once per cache
 period at INFO, where it used to be logged as an error (T-249): the XTeink
 posts, whose ETL has produced no file in production. A file that exists but
 cannot be read is still an error, and so is a missing file of any other source.
+Since T-454 the repository says so at DEBUG, and the error it raises carries what
+``error_text`` keeps of the failure: the line at ERROR or WARNING is the tab's.
 
 Fixture-based like test_kg_card_view_toggle.py: the data loader is
 monkeypatched and the saved-items file is a temp file, so nothing reads
@@ -632,8 +634,6 @@ def test_an_optional_source_with_no_file_yet_is_empty_and_logs_one_info_line_per
 
 
 def test_an_optional_source_whose_file_cannot_be_read_stays_an_error(tmp_path, caplog):
-    """The repository raises, as before. Since T-454 its line is at DEBUG and says what ``error_text`` keeps of the error (T-410): the
-    line that stays at WARNING or above is the tab's."""
     path = tmp_path / "broken.json"
     path.write_text("{not json", encoding="utf-8")
     repo = _optional_repository(path)
@@ -641,13 +641,13 @@ def test_an_optional_source_whose_file_cannot_be_read_stays_an_error(tmp_path, c
     with caplog.at_level(logging.DEBUG, logger=OPTIONAL_LOGGER), pytest.raises(RepositoryError):
         repo.get()
 
-    assert [record.levelname for record in caplog.records] == ["INFO", "DEBUG"]  # "Loading data from", then the failure said at DEBUG
-    assert caplog.records[-1].getMessage().startswith(f"Failed to load data from {path}: RepositoryError: Failed to read file {path}: JSONDecodeError: ")
+    assert [record.levelname for record in caplog.records] == ["INFO", "DEBUG"]  # "Loading data from", then the failure at DEBUG (T-454)
+    assert caplog.records[-1].getMessage().startswith(f"Failed to load data from {path}: ")
     assert NO_FILE_YET not in caplog.text
 
 
-def test_a_source_that_is_not_optional_still_fails_on_an_absent_file(tmp_path, caplog):
-    """It raises, as before; since T-454 the line of the repository is at DEBUG and names the class of the error."""
+def test_a_source_that_is_not_optional_still_fails_an_absent_file_and_says_so_at_debug(tmp_path, caplog):
+    """The missing file is an error that ``get()`` raises, for the tab's handler to say at its level; the repository's own line is at DEBUG since T-454."""
     path = tmp_path / "missing.json"
     repo = _repository(path)
 

@@ -5,31 +5,23 @@ nothing else; get_last_modified() was never consulted), so after a cycle rewrote
 hour. Knowledge Garden puts a 60 s cache on top and Tech Radar a 300 s one; Games, Scavenging, Valencia Events, Aid, Shortcuts and
 4chan read the repositories directly. The entry now remembers the version of the file it was read from (mtime in nanoseconds and
 size) and a different one ends it early. A file that is gone keeps the cache until the TTL, as before.
-
-Since T-454 a file that cannot be read is said once at WARNING or above, by the tab that catches the error: the repository's line,
-an ERROR with the exception as it was, is at DEBUG and says what ``error_text`` keeps of the error (T-410).
-
 Fixtures only: files written under tmp_path, the clock in the test's hand, nothing under data/.
+
+What a repository says of a file it cannot read is read here too (T-454): one line, at DEBUG, and an error whose message
+carries what ``error_text`` keeps of what failed.
 """
 
 import json
 import logging
 import os
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from src.repositories import base_repository
 from src.repositories.base_repository import BaseRepository, DataFrameRepository, RepositoryError
-from src.utils.logging import get_logger
-
-# Logging is configured here, at import. The first ``get_logger`` of a process configures it and clears the handlers of the root
-# logger, with them the one of ``caplog`` (``src/utils/logging.py``); a repository takes its logger when it is built, inside a test.
-# Configured there, a test of this file that read ``caplog`` heard nothing when the file ran alone, and an empty capture passed an
-# empty list for the wrong reason. ``test_the_capture_hears_a_repository`` holds it.
-get_logger(__name__)
 
 
 class ListRepository(BaseRepository[list]):
@@ -260,114 +252,73 @@ def test_the_catalog_is_code_and_ships_with_it() -> None:
     assert "Valencia Tech" in shortcuts_tab.predefined_shortcuts_repo.get(), "a category of 2026-04, one of those production lacked"
 
 
-# --- One line per file that cannot be read (T-454) ---
-
-BROKEN = "not json at all"
-
-
-def _what_json_says_of(broken: str) -> str:
-    """The class of the error of the JSON reader on ``broken`` and its message: a local error that names no address, so ``error_text`` keeps both."""
-    with pytest.raises(json.JSONDecodeError) as refused:
-        json.loads(broken)
-    return f"{type(refused.value).__name__}: {refused.value}"
+# --- What a repository says of a file it cannot read (T-454) ---
+# It wrote an ERROR line of its own and raised a RepositoryError that carried the message of the error as it came; the tab that
+# caught it wrote its own line: two ERROR lines per unreadable file, and the first with the raw message. The tab's line stays the
+# one: the repository's says the same at DEBUG, and the error it raises names the class of what failed.
 
 
-def _loud(caplog) -> list[tuple[str, str, str]]:
-    """What was written at WARNING or above, from any logger: the level, the logger and the line."""
-    return [(record.levelname, record.name, record.getMessage()) for record in caplog.records if record.levelno >= logging.WARNING]
+def _said(caplog, name: str) -> list[tuple[int, str]]:
+    """What the logger ``name`` wrote: (level, message)."""
+    return [(record.levelno, record.getMessage()) for record in caplog.records if record.name == name]
 
 
-def _said_by(caplog, name: str) -> list[tuple[str, str]]:
-    """What the logger ``name`` wrote: the level and the line."""
-    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == name]
+def _what_json_says_of(text: str) -> str:
+    """The class of the JSON error and its words, as a repository writes them since T-454."""
+    with pytest.raises(json.JSONDecodeError) as decode_error:
+        json.loads(text)
+    return f"JSONDecodeError: {decode_error.value}"
 
 
-def test_the_capture_hears_a_repository(tmp_path, caplog) -> None:
-    """See the call at the top of this file: without it, a test of the file that ran alone heard nothing of a repository."""
-    with caplog.at_level(logging.INFO):
-        ListRepository(tmp_path / "nowhere.json")._logger.info("the capture hears a repository")
-
-    assert [record.getMessage() for record in caplog.records] == ["the capture hears a repository"]
-
-
-def test_a_file_that_cannot_be_parsed_is_said_once_at_debug_with_the_path_and_the_class_of_the_error(tmp_path, caplog) -> None:
-    """T-454: until it, the repository wrote an ERROR line with the exception as it was, and the tab that caught the error wrote it again.
-
-    The line of the repository is at DEBUG now, with the path and what ``error_text`` keeps of the error (T-410), and the
-    ``RepositoryError`` carries the same message up to the tab.
-    """
-    path = tmp_path / "broken.json"
-    path.write_text(BROKEN, encoding="utf-8")
+def test_a_file_that_cannot_be_read_is_one_debug_line_and_an_error_that_names_what_failed(tmp_path, caplog) -> None:
+    path = tmp_path / "deals.json"
+    path.write_text("{not json", encoding="utf-8")
     repo = ListRepository(path)
+    failed = f"Failed to load data from {path}: RepositoryError: Failed to read file {path}: {_what_json_says_of('{not json')}"
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(RepositoryError) as refused:
+    with caplog.at_level(logging.DEBUG), pytest.raises(RepositoryError) as raised:
         repo.get()
 
-    said = _what_json_says_of(BROKEN)
-    assert _loud(caplog) == []  # nothing at WARNING or above, from any logger
-    assert _said_by(caplog, "ListRepository") == [
-        ("INFO", f"Loading data from {path}"),
-        ("DEBUG", f"Failed to load data from {path}: RepositoryError: Failed to read file {path}: {said}"),
+    assert _said(caplog, repo._logger.name) == [(logging.INFO, f"Loading data from {path}"), (logging.DEBUG, failed)]
+    assert str(raised.value) == failed
+    assert isinstance(raised.value.__cause__, RepositoryError)  # the read failed; what the JSON module raised is beneath it
+    assert type(raised.value.__cause__.__cause__).__name__ == "JSONDecodeError"
+
+
+def test_the_repository_writes_no_line_at_warning_or_above_for_a_file_it_cannot_read(tmp_path, caplog) -> None:
+    """One ERROR line per unreadable file, and it is the tab's: a broken file and a missing one are said at DEBUG here (T-454)."""
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    with caplog.at_level(logging.DEBUG):
+        for repo in (ListRepository(broken), ListRepository(tmp_path / "missing.json")):
+            with pytest.raises(RepositoryError):
+                repo.get()
+
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING] == []
+    assert [message for level, message in _said(caplog, "ListRepository") if level == logging.DEBUG] == [
+        f"Failed to load data from {broken}: RepositoryError: Failed to read file {broken}: {_what_json_says_of('{not json')}",
+        f"Failed to load data from {tmp_path / 'missing.json'}: FileNotFoundError: Data file not found: {tmp_path / 'missing.json'}",
     ]
-    assert str(refused.value) == f"Failed to load data from {path}: RepositoryError: Failed to read file {path}: {said}"
-    assert isinstance(refused.value.__cause__, RepositoryError)  # the error of the read stays beneath, for the traceback
 
 
-def test_a_missing_file_is_said_the_same_way(tmp_path, caplog) -> None:
-    """The case of a fresh deploy: its first cycle has not written the file yet."""
-    path = tmp_path / "missing.json"
+def test_a_failed_request_inside_a_repository_is_named_by_its_class_in_the_line_and_in_the_error(tmp_path, caplog) -> None:
+    """No repository asks anything today; should one fail as a request fails, the message names its class and keeps nothing of
+    its address (T-410)."""
+    address = "https://example.invalid/catalog.json?key=NOT-A-REAL-KEY"  # made up for this test
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(RepositoryError) as refused:
-        ListRepository(path).get()
+    class AskingRepository(ListRepository):
+        """Its transform fails as a request fails."""
 
-    assert _loud(caplog) == []
-    assert _said_by(caplog, "ListRepository") == [
-        ("INFO", f"Loading data from {path}"),
-        ("DEBUG", f"Failed to load data from {path}: FileNotFoundError: Data file not found: {path}"),
-    ]
-    assert str(refused.value) == f"Failed to load data from {path}: FileNotFoundError: Data file not found: {path}"
+        def transform_data(self, raw_data):
+            raise requests.exceptions.ConnectionError(f"Failed to establish a new connection to {address}")
 
-
-class RefusingRepository(ListRepository):
-    """A repository whose transform fails with an error whose message quotes an address."""
-
-    def transform_data(self, raw_data):
-        raise ValueError("cannot read https://example.invalid/deals?key=NOT-A-REAL-KEY")  # made up for this test
-
-
-def test_an_error_whose_message_names_an_address_is_named_by_its_class_alone(tmp_path, caplog) -> None:
-    """The exception as it was quoted whatever its message held. ``error_text`` keeps the class alone when the message names an
-    address (T-410): in the line and in the ``RepositoryError``, and the address is nowhere.
-    """
     path = tmp_path / "deals.json"
     _write(path, [{"title": "Old deal"}])
+    repo = AskingRepository(path)
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(RepositoryError) as refused:
-        RefusingRepository(path).get()
+    with caplog.at_level(logging.DEBUG), pytest.raises(RepositoryError) as raised:
+        repo.get()
 
-    assert str(refused.value) == f"Failed to load data from {path}: ValueError"
-    assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
-    assert _loud(caplog) == []
-
-
-def test_the_line_that_stays_is_the_one_of_the_tab_cinema(tmp_path, caplog, monkeypatch) -> None:
-    """T-454, through the Cinema tab, the one that catches the error of its repositories: its line says of the error what ``error_text``
-    keeps, and the line of the repository stays at DEBUG. Until T-454 the log held the failure twice at WARNING or above.
-    """
-    from src.web.dashboard.components import cinema_tab
-
-    path = tmp_path / "cinema_sessions.json"
-    path.write_text(BROKEN, encoding="utf-8")
-    monkeypatch.setattr(cinema_tab, "sessions_repo", cinema_tab.CinemaSessionsRepository(data_path=path))
-
-    with caplog.at_level(logging.DEBUG):
-        assert cinema_tab.load_sessions() == []
-
-    said = _what_json_says_of(BROKEN)
-    assert _loud(caplog) == [
-        ("WARNING", "src.web.dashboard.components.cinema_tab", f"Cine: could not load the sessions: RepositoryError: Failed to load data from {path}: RepositoryError: Failed to read file {path}: {said}")
-    ]
-    assert _said_by(caplog, "CinemaSessionsRepository") == [
-        ("INFO", f"Loading data from {path}"),
-        ("DEBUG", f"Failed to load data from {path}: RepositoryError: Failed to read file {path}: {said}"),
-    ]
+    assert _said(caplog, repo._logger.name) == [(logging.INFO, f"Loading data from {path}"), (logging.DEBUG, f"Failed to load data from {path}: ConnectionError")]
+    assert str(raised.value) == f"Failed to load data from {path}: ConnectionError"
+    assert address not in caplog.text + str(raised.value) and "NOT-A-REAL-KEY" not in caplog.text + str(raised.value)

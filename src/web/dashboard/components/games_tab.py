@@ -1,3 +1,5 @@
+import io
+import json
 import os
 import re  # For parsing prices
 from pathlib import Path
@@ -15,6 +17,7 @@ from src.exceptions.base import error_text
 from src.repositories import BaseRepository
 from src.utils.datetime_utils import in_utc
 from src.utils.logging import get_logger
+from src.web.dashboard.components.shared.cache import read_text  # the text of a data file, through the cache of the process (T-180)
 
 # Import shared utilities
 from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
@@ -67,7 +70,6 @@ ALL_GAMES_DATA = {
     "deals": pd.DataFrame(),
     "giveaways": pd.DataFrame(),
     "bundles": pd.DataFrame(),
-    "new_releases": pd.DataFrame(),
 }
 DATA_LOADED_SUCCESSFULLY = dict.fromkeys(ALL_GAMES_DATA, False)
 
@@ -245,6 +247,15 @@ def parse_price(price_str):
         return 0.0
 
 
+def _is_a_list_of_records(rows: Any) -> bool:
+    """Whether ``rows`` is what every ETL of the tab writes: a JSON array of records (``to_json(orient="records")``), ``[]`` when a run found nothing.
+
+    An object, a list of scalars or a list of empty things is not it. pandas made a table of the first two without a
+    word, and called the third an empty file (T-436).
+    """
+    return isinstance(rows, list) and all(isinstance(row, dict) for row in rows) and (not rows or any(rows))
+
+
 # --- Data Loading Functions (using repositories) ---
 
 
@@ -260,13 +271,19 @@ def load_deals_data():
             DATA_LOADED_SUCCESSFULLY["deals"] = False
             return
 
+        # games_get_deals.py writes an array of records; the repository hands it back as {"results": [...]}
+        rows = data.get("results") if isinstance(data, dict) else data
+        if not _is_a_list_of_records(rows):
+            logger.error("Error (Deals): deals.json is not a list of records as games_get_deals.py writes it; nothing was loaded from it.")
+            ALL_GAMES_DATA["deals"] = pd.DataFrame()
+            DATA_LOADED_SUCCESSFULLY["deals"] = False
+            return
+
         # Convert to DataFrame
-        if isinstance(data, dict) and "results" in data:
+        if isinstance(data, dict):
             df = pd.json_normalize(data, "results")
-        elif isinstance(data, list):
-            df = pd.DataFrame(data)
         else:
-            df = pd.DataFrame([data])
+            df = pd.DataFrame(rows)
 
         if df.empty:
             ALL_GAMES_DATA["deals"] = pd.DataFrame()
@@ -352,7 +369,12 @@ def load_bundles_data():
             continue  # Skip this file
 
         try:
-            df = pd.read_json(file_path)
+            # The text is read once, through the cache of the dashboard: its shape is looked at before pandas makes a table of it, and pandas converts it as it always did
+            text = read_text(file_path)
+            if not _is_a_list_of_records(json.loads(text)):  # a text that is not JSON raises here, and the handler below says so
+                logger.error(f"Error (Bundles): {file_path} is not a list of records as its ETL writes it; nothing was loaded from it.")
+                continue
+            df = pd.read_json(io.StringIO(text))
             if df.empty:
                 logger.info(f"Info (Bundles): File {file_path} was empty.")
                 any_file_processed_successfully = True  # File existed and was valid
@@ -478,7 +500,14 @@ def load_trending_data():
         return
 
     try:
-        df = pd.read_json(file_path)
+        # As in the loader of the packs: the text is read once through the cache, its shape is looked at first, and pandas converts it as it always did
+        text = read_text(file_path)
+        if not _is_a_list_of_records(json.loads(text)):  # a text that is not JSON raises here, and the handler below says so
+            logger.error(f"Error (Trending): {file_path} is not a list of records as games_get_itchio_trending.py writes it; nothing was loaded from it.")
+            ALL_GAMES_DATA["trending"] = pd.DataFrame()
+            DATA_LOADED_SUCCESSFULLY["trending"] = False
+            return
+        df = pd.read_json(io.StringIO(text))
     except ValueError as e:
         logger.error(f"Error (Trending): Could not decode JSON from {file_path}. Error: {error_text(e)}")
         ALL_GAMES_DATA["trending"] = pd.DataFrame()
@@ -542,12 +571,18 @@ def load_giveaways_data():
 
     try:
         data = giveaways_repo.get()
+        rows = data.get("results") if isinstance(data, dict) else data
+        if rows is None and not data:
+            rows = []  # the repository hands back {} for a file that holds nothing: the empty file
+        if not _is_a_list_of_records(rows):
+            logger.error("Error (Giveaways): giveaways.json is not a list of records as games_get_deals.py writes it; nothing was loaded from it.")
+            ALL_GAMES_DATA["giveaways"] = pd.DataFrame()
+            DATA_LOADED_SUCCESSFULLY["giveaways"] = False
+            return
         if isinstance(data, dict) and "results" in data:
             df = pd.json_normalize(data, "results")
-        elif isinstance(data, list):
-            df = pd.DataFrame(data)
         else:
-            df = pd.DataFrame([data] if data else [])
+            df = pd.DataFrame(rows)
 
         for col in ("title", "link", "expires"):
             if col not in df.columns:
@@ -573,7 +608,6 @@ def load_all_games_data():
     load_giveaways_data()
     load_bundles_data()
     load_trending_data()
-    # load_new_releases_data() # Removed
     # GiantBomb games/reviews removed
     logger.debug("Attempted to load all games data.")
 
@@ -1188,8 +1222,6 @@ def render_games_tab():
                 file_path = get_data_path("games", "bundles.json")
             if key == "trending":
                 file_path = get_data_path("games", "itchio_trending.json")
-            if key == "new_releases":
-                file_path = get_data_path("games", "new_releases.json")
 
             if file_exists(file_path):  # A bit simplified, assumes direct mapping for check
                 all_files_missing = False

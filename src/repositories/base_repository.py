@@ -142,8 +142,7 @@ class BaseRepository(ABC, Generic[T]):
             Data instance
 
         Raises:
-            RepositoryError: If data loading fails. Its message says the path and what ``error_text`` keeps of the error (T-410);
-                the line of this class is at DEBUG, so that the tab that catches it writes the one line (T-454)
+            RepositoryError: If data loading fails
         """
         # Check cache
         if not force_refresh and self._is_cached():
@@ -171,11 +170,11 @@ class BaseRepository(ABC, Generic[T]):
             return transformed_data
 
         except Exception as e:
-            said = error_text(e)  # the class of the error, and its message when it names no address (T-410)
-            # The line is at DEBUG (T-454): a file that cannot be read is said once at WARNING or above, by the tab that catches the error.
-            # Until T-454 this was an ERROR line with the exception as it was, and the log held the failure twice.
-            self._logger.debug(f"Failed to load data from {self.data_path}: {said}")
-            raise RepositoryError(f"Failed to load data from {self.data_path}: {said}") from e
+            # One ERROR line per unreadable file, and it is the tab's: this one says the same at DEBUG. The error carries what
+            # error_text keeps of what failed, never the message of a failed request (T-454).
+            error_msg = f"Failed to load data from {self.data_path}: {error_text(e)}"
+            self._logger.debug(error_msg)
+            raise RepositoryError(error_msg) from e
 
     def _load_from_file(self) -> Any:
         """Load raw data from file.
@@ -201,7 +200,7 @@ class BaseRepository(ABC, Generic[T]):
         except Exception as e:
             if isinstance(e, RepositoryError):
                 raise
-            raise RepositoryError(f"Failed to read file {self.data_path}: {error_text(e)}") from e
+            raise RepositoryError(f"Failed to read file {self.data_path}: {error_text(e)}") from e  # the class of what failed, as in get() (T-454)
 
     def _load_json(self) -> Any:
         """Load JSON file."""

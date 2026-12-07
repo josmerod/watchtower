@@ -6,6 +6,7 @@ Fixtures only: the loader reads a file written under tmp_path, never data/; the 
 """
 
 import json
+import logging
 import time
 from datetime import datetime
 
@@ -321,6 +322,30 @@ def test_the_courses_join_the_unified_catalog_under_their_provider(monkeypatch, 
 
     badges = [node.children for node in _walk(page["content"]) if isinstance(node, dbc.Badge)]
     assert badges == ["LinkedIn Learning"]
+
+
+def test_the_loader_keeps_the_stamp_the_unified_catalog_dates(monkeypatch, tmp_path, caplog):
+    """T-444: the frame the loader stored dropped ``scraped_at``, so «Fecha» stayed empty for LinkedIn Learning in the unified catalog.
+
+    A stamp is read with ``read_stamp()`` and painted in the clock of Madrid: a course seen at half past eleven at night UTC on the 1st of
+    December is dated the 2nd, and one whose stamp names no moment is dated "N/A", with one line of debug that does not quote it.
+    """
+    night = _record("Seen at night", "https://example.invalid/night", scraped_at="2026-12-01 23:30:00")  # an address made up for tests
+    unreadable = _record("Unreadable", "https://example.invalid/unreadable", scraped_at="yesterday")  # an address made up for tests
+    _load(monkeypatch, tmp_path, COURSES + [night, unreadable])
+
+    with caplog.at_level(logging.DEBUG, logger=courses_tab.logger.name):
+        dates = {course["title"]: course["date"] for course in courses_tab.unified_catalog()}
+
+    assert dates == {
+        "Advanced Facebook Advertising": "2026-12-01",
+        "Python for Data Analysis": "2026-12-01",
+        "Excel: Advanced Formulas and Functions": "2026-12-01",
+        "Seen at night": "2026-12-02",
+        "Unreadable": "N/A",
+    }
+    debug = [record.getMessage() for record in caplog.records if record.name == courses_tab.logger.name and record.levelno == logging.DEBUG]
+    assert debug == ["Debug (Courses): a stamp read by the unified catalog names no moment (ValueError): its cell shows N/A."]
 
 
 def test_the_controller_reads_the_search_box_and_the_free_only_box():

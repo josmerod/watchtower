@@ -556,21 +556,17 @@ def _raised_by_one_of_our_callbacks(error: BaseException) -> bool:
     return False
 
 
-# Characters of each value of what a callback request asked for, in the line (T-452).
-ASKED_MAX_CHARS = 200
+CLIENT_TEXT_LIMIT = 200
 
 
-def _cut_text(value: object) -> str | None:
-    """``value`` as text, cut to ``ASKED_MAX_CHARS`` characters and ending in ``…`` when it was cut (T-452).
+def _cut_client_text(value: object, limit: int = CLIENT_TEXT_LIMIT) -> str:
+    """What the page sent in one key of a request, as text of at most ``limit`` characters; a longer one keeps its start and ends with "…" (T-452).
 
-    What a callback request asked for is what the client sent, and nothing bounds its length: the line could grow as long as the
-    body of the request. A value that is missing stays ``None``. A list or a dict is written as its text, as the line wrote them
-    until now, and cut the same.
+    A string is its own text; anything else (``outputs`` is an object or a list) is written as Python prints it, so that a long
+    string nested in it is cut with it.
     """
-    if value is None:
-        return None
     text = value if isinstance(value, str) else str(value)
-    return text if len(text) <= ASKED_MAX_CHARS else text[:ASKED_MAX_CHARS] + "…"
+    return text if len(text) <= limit else f"{text[: limit - 1]}…"
 
 
 @server.errorhandler(CallbackException)
@@ -584,24 +580,26 @@ def callback_request_refused(error: Exception):
     ``Inputs do not match callback definition``: a tab left open across the deploy asks for the callbacks it was
     loaded with. Such a tab can also send fewer inputs than the callback now declares, which raises ``IndexError``
     inside Dash. Either way the page gets from a 204 what it got from a 500, nothing, and the line says what the
-    request asked for, each value cut to ``ASKED_MAX_CHARS`` characters (T-452), and of the error what ``error_text``
-    keeps (T-410, T-422).
-
-    The 204 is for the three exact classes alone (T-451): ``type(error)`` is ``CallbackException``, ``KeyError``
-    or ``IndexError``, the classes the decorators register this handler for. Flask finds a handler through the
-    classes above the error's own and hands it the error itself, so a subclass arrives here too, and Dash raises
-    subclasses of ``CallbackException`` after a callback of ours ran, with what the callback returned in their
-    message (``InvalidCallbackReturnValue``, and those of ``_grouping``): a bug of ours. Every other class goes
-    back to Flask with ``raise error``, as an error a callback of ours raised does (T-422), for a 500 with its
-    traceback; so does one raised on another route, which is not ours to answer.
+    request asked for. An error a callback of ours raised keeps its traceback, and elsewhere the error is not
+    ours to answer: both go back to Flask. So does every other error (T-451): the 204 is for the three classes
+    Dash raises before any callback of ours runs, ``CallbackException``, ``KeyError`` and ``IndexError``, and for
+    nothing beneath them. After a callback of ours ran, Dash raises subclasses of ``CallbackException`` about what
+    it returned (``InvalidCallbackReturnValue`` and the three schema errors), with the value in their message: a
+    bug of ours, which keeps its 500 and its traceback. The line says of the error what ``error_text`` keeps
+    (T-410, T-422). What the page sent is written cut to 200 characters (T-452): the two keys it is asked
+    by, and the error's text too, because Dash's message for a callback it does not have quotes the output
+    the page asked for.
     """
-    if type(error) not in (CallbackException, KeyError, IndexError) or request.path != "/_dash-update-component" or _raised_by_one_of_our_callbacks(error):
+    if request.path != "/_dash-update-component" or _raised_by_one_of_our_callbacks(error):
+        raise error
+    if type(error) not in (CallbackException, KeyError, IndexError):  # the class exactly: a subclass is raised after a callback of ours ran
         raise error
     asked = request.get_json(silent=True) or {}
     logger.warning(
-        "Dash refused a callback request: %s. The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it. It asked for %s.",
-        error_text(error),
-        {name: _cut_text(asked.get(name)) for name in ("output", "outputs")},
+        "Dash refused a callback request: %s. The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it. It asked for output=%s; outputs=%s.",
+        _cut_client_text(error_text(error)),
+        _cut_client_text(asked.get("output")),
+        _cut_client_text(asked.get("outputs")),
     )
     return "", 204
 
@@ -983,10 +981,11 @@ if __name__ == "__main__":
     # - Each tab loads its data when it is first rendered (videos and courses call their ensure_* there).
     # - Importing app.py (as run_watchtower_dashboard.py does) reads nothing and logs nothing (T-322).
     # The paths within each component are resolved from the project root of get_project_root(), not the CWD.
-    print("Verifying data loaded for Watchtower Dashboard:")
+    # The three lines of the check go through the logger, at DEBUG (T-454): the tab of the shortcuts says itself, at WARNING, when it cannot load them.
+    logger.debug("Verifying data loaded for Watchtower Dashboard:")
     if get_shortcuts_data():
-        print("  Shortcuts data loaded successfully.")
+        logger.debug("Shortcuts data loaded successfully.")
     else:
-        print("  Warning: Shortcuts data might be missing.")
+        logger.debug("Shortcuts data might be missing.")
 
     app.run(debug=False, port=7780)  # same default as run_watchtower_dashboard.py
