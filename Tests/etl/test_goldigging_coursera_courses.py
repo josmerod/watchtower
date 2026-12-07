@@ -8,6 +8,9 @@ answers fakes, and the scraper's files go to tmp_path.
 The freshness watcher dates the catalog by ``scraped_at``, read as UTC (T-390): the stamp of a course is the instant of
 the run in UTC, whatever the clock of the machine. The test of that hands the module a ``datetime`` whose clock is
 Madrid's (``Tests.etl.clocks``), because the zone of the machine that runs the tests is not decided here.
+
+What a run keeps under data/coursera/debug/ (T-449): the HTML of a page that lists no course, the evidence of the failure,
+and nothing else. Every run used to save the HTML and a screenshot of its first page there, and said so at INFO.
 """
 
 import asyncio
@@ -102,6 +105,7 @@ class _FakeSite:
 
     def __init__(self, pages: dict[int, str | Exception]) -> None:
         self.pages, self.visited, self._content = pages, [], ""
+        self.screenshots: list = []  # every screenshot the scraper asked for
 
     async def goto(self, url, timeout=None):
         found = re.search(r"page=(\d+)", url)
@@ -119,7 +123,7 @@ class _FakeSite:
         return self._content
 
     async def screenshot(self, path=None):
-        pass
+        self.screenshots.append(path)
 
 
 class _FakeContext:
@@ -179,9 +183,13 @@ class _FakePlaywright:
 
 @pytest.fixture
 def root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """The project root is ``tmp_path``: the scraper's paths and folders land there, never under data/."""
+    """The project root is ``tmp_path``: the scraper's paths and folders land there, never under data/.
+
+    ``ensure_directories`` makes the folders it is asked for under the root the scraper is given, as the real one does under the root of the
+    project: until T-449 the tests leaned on the debug folder, which the scraper created beside the catalog, for the folder of the catalog to exist.
+    """
     monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-    monkeypatch.setattr(etl, "ensure_directories", lambda directories: None)
+    monkeypatch.setattr(etl, "ensure_directories", lambda directories: [Path(etl.get_project_root()).joinpath(directory).mkdir(parents=True, exist_ok=True) for directory in directories])
     return tmp_path
 
 
@@ -227,6 +235,54 @@ def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch,
     assert last_run["new_courses_added"] == 2 and datetime.fromisoformat(last_run["timestamp"]).tzinfo is not None  # the time of the run, with its zone
     assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
     assert site.visited == [0, 1]  # the cookie visit, then the one page asked for
+
+
+# --- The debug folder (T-449) ---
+
+
+def _debug_files(root: Path) -> list[str]:
+    """The files under the debug folder of the output, by name; none when the folder was never created."""
+    folder = root / OUTPUT / "debug"
+    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
+def _loud_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """What the ETL said at WARNING or above: the level and the line."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelno >= logging.WARNING]
+
+
+def test_a_run_where_every_page_loads_saves_nothing_under_debug(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449: every run saved the HTML and a screenshot of its first page under data/coursera/debug/ and said so at INFO, and nothing read them.
+    A page that loads leaves nothing there: the folder itself is not created."""
+    site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course")), 2: _catalog(_course("beta", "Beta Course"))})
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+
+    run_coroutine(etl.main_async(max_pages=2))
+
+    assert site.visited == [0, 1, 2]
+    assert _debug_files(root) == [] and not (root / OUTPUT / "debug").exists()
+    assert site.screenshots == []  # no screenshot of a page that loads
+    assert not [record.getMessage() for record in caplog.records if record.getMessage().startswith("Saved debug info")]  # and the line that said so is gone
+    assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
+
+
+def test_a_page_that_lists_no_course_keeps_its_html_and_says_so_at_warning(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-449: the evidence of the failure stays, the HTML the site answered; the screenshot goes, and the line is a WARNING by the number
+    of the page, never by its address (it was an ERROR: the run does not fail for a page after the first)."""
+    site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course")), 2: MAINTENANCE})
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+
+    run_coroutine(etl.main_async(max_pages=3))  # the crawl ends at the page without courses; the run ends well with what it read before
+
+    assert site.visited == [0, 1, 2]
+    assert _debug_files(root) == ["page_2_failed.html"]  # one file, the HTML: no page of a run that loaded, no screenshot
+    assert (root / OUTPUT / "debug" / "page_2_failed.html").read_text(encoding="utf-8") == MAINTENANCE
+    assert site.screenshots == []
+    assert _loud_lines(caplog) == [
+        ("WARNING", "No courses found on page 2; its HTML was kept as data/coursera/debug/page_2_failed.html"),  # by its number, never by its address
+        ("WARNING", "Found only 1 courses, which is suspiciously low. Check scraping."),  # what the save says of a short read, as before
+    ]
+    assert [course["title"] for course in _catalog_as_saved(root)] == ["Alpha Course"]
 
 
 # --- The stamp of a course ---
@@ -291,17 +347,21 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_files(monkeypatch
 
 
 @pytest.mark.parametrize("page", [EMPTY_GRID, MAINTENANCE], ids=["an empty results grid", "a maintenance page"])
-def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, page: str) -> None:
+def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, page: str) -> None:
     """The request succeeded and the page lists no course: nothing was read, and nothing is saved or stamped again."""
     previous = _previous_run(root)
     site = _site(monkeypatch, {1: page})
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
 
     with pytest.raises(RuntimeError, match="read nothing"):
         run_coroutine(etl.main_async(max_pages=2))
 
     assert site.visited == [0, 1]
     assert _saved(root) == previous  # the catalog, its CSV and the record of the last good run
-    assert (root / OUTPUT / "debug" / "page_1_failed.html").read_text(encoding="utf-8") == page  # what the browser got, for a look
+    assert _debug_files(root) == ["page_1_failed.html"]  # what the browser got, for a look, and the only file there
+    assert (root / OUTPUT / "debug" / "page_1_failed.html").read_text(encoding="utf-8") == page
+    assert site.screenshots == []
+    assert _loud_lines(caplog) == [("WARNING", "No courses found on page 1; its HTML was kept as data/coursera/debug/page_1_failed.html")]
 
 
 def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:

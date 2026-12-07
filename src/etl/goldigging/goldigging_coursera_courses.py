@@ -9,6 +9,10 @@ scraper built without ``max_pages`` reads 150 pages when no run is recorded yet 
 reached from the command line since the argument got a default (5 in April 2025, five days after it was added
 without one; 10 since May 2025). It stays as production runs it: a fresh volume then gets the newest ten pages,
 not 150.
+
+What a run keeps under data/coursera/debug/ (T-449): the HTML of a page that lists no course, the evidence of that failure,
+under the name ``page_N_failed.html``. A page that loads leaves nothing there, and the folder is created only when a dump
+is written; nothing else is saved, no screenshot.
 """
 
 import argparse
@@ -36,7 +40,8 @@ logger = get_logger("CourseraCoursesETL")
 BASE_OUTPUT_DIR = "data/coursera"
 MAX_PAGES_FIRST_RUN = 150
 MAX_PAGES_SUBSEQUENT_RUN = 10
-DEBUG_DIR = os.path.join(BASE_OUTPUT_DIR, "debug")
+# Named with a slash on every platform: the line of a page that lists no course says where its HTML was kept.
+DEBUG_DIR = f"{BASE_OUTPUT_DIR}/debug"
 
 
 class CourseraScraper:
@@ -60,9 +65,8 @@ class CourseraScraper:
         self.output_dir = os.path.join(project_root, BASE_OUTPUT_DIR)
         ensure_directories([BASE_OUTPUT_DIR])
 
-        # Ensure debug directory exists
+        # Where the HTML of a page that lists no course is kept (T-449). The folder is created when such a dump is written, and at no other time.
         self.debug_dir = os.path.join(self.output_dir, "debug")
-        os.makedirs(self.debug_dir, exist_ok=True)
 
         # Define output files
         self.courses_file = os.path.join(self.output_dir, "coursera_courses.json")
@@ -118,16 +122,6 @@ class CourseraScraper:
                         await page.goto(url, timeout=60000)
                         await page.wait_for_timeout(random.randint(5000, 8000))  # Wait with random delay to avoid detection
 
-                        # Save debug info for the first page
-                        if page_num == 1:
-                            debug_file = os.path.join(self.debug_dir, f"page_{page_num}.html")
-                            debug_screenshot = os.path.join(self.debug_dir, f"page_{page_num}.png")
-                            content = await page.content()
-                            with open(debug_file, "w", encoding="utf-8") as f:
-                                f.write(content)
-                            await page.screenshot(path=debug_screenshot)
-                            logger.info(f"Saved debug info to {debug_file} and {debug_screenshot}")
-
                         # Extract page content, fallback to cloudscraper if Cloudflare challenge
                         content = await page.content()
                         # Detect Cloudflare challenge page
@@ -155,13 +149,12 @@ class CourseraScraper:
                             course_elements = soup.select("div.catalog-grid__results li")
 
                         if not course_elements:
-                            # Save debug info
-                            debug_file = os.path.join(self.debug_dir, f"page_{page_num}_failed.html")
-                            debug_screenshot = os.path.join(self.debug_dir, f"page_{page_num}_failed.png")
-                            with open(debug_file, "w", encoding="utf-8") as f:
+                            # The evidence of a page that lists no course: what the site answered, for a look at why (T-449). A page that loads
+                            # leaves nothing under debug/. The page is named by its number here, never by its address.
+                            os.makedirs(self.debug_dir, exist_ok=True)
+                            with open(os.path.join(self.debug_dir, f"page_{page_num}_failed.html"), "w", encoding="utf-8") as f:
                                 f.write(content)
-                            await page.screenshot(path=debug_screenshot)
-                            logger.error(f"No courses found on page {page_num}, saved debug info")
+                            logger.warning(f"No courses found on page {page_num}; its HTML was kept as {DEBUG_DIR}/page_{page_num}_failed.html")
                             break
 
                         logger.info(f"Found {len(course_elements)} course elements on page {page_num}")
