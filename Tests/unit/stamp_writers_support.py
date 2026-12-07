@@ -370,14 +370,20 @@ def _in_the_name_of_a_file(module: Module, node: ast.AST) -> bool:
 
 
 class Source:
-    """Every module walked, parsed once."""
+    """Every module walked, read once and parsed once.
+
+    The text stays next to its tree, and a finding quotes it: a commit in another shell takes the unstaged changes out of
+    the worktree while its hooks run and puts them back, and a module read in between gave the line of one text with the
+    words of another (T-484).
+    """
 
     def __init__(self, root: Path = CHECKOUT):
         self.root = root
         self.modules = walked(root)
+        self.texts = {path: path.read_text(encoding="utf-8") for path in self.modules}
         self.stamped: set[tuple[str, str]] = set()  # (the class, the field) of every field typed ``Stamp``
         stamp_names: set[str] = set()
-        trees = {path: ast.parse(path.read_text(encoding="utf-8")) for path in self.modules}
+        trees = {path: ast.parse(text) for path, text in self.texts.items()}
         for tree in trees.values():
             for node in ast.walk(tree):
                 for field in _stamp_fields(node):
@@ -392,7 +398,7 @@ class Source:
     def findings(self, relative: str) -> list[Finding]:
         """The findings of a module, by line."""
         path = self.root / "src" / relative
-        return _findings(self.module(path), path.read_text(encoding="utf-8").split("\n"), self.stamped, self.stamp_names)
+        return _findings(self.module(path), self.texts[path].split("\n"), self.stamped, self.stamp_names)
 
 
 def _findings(module: Module, lines: list[str], stamped: set[tuple[str, str]], stamp_names: set[str]) -> list[Finding]:
