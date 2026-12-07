@@ -10,6 +10,9 @@ Since T-451 the 204 is for the three exact classes alone, ``CallbackException``,
 handler through the classes above the error's own, so a subclass arrives at this one too; Dash raises subclasses of
 ``CallbackException`` after a callback of ours ran, with what it returned in their message. Those go back to Flask now, for a
 500 with their traceback: until T-451 they got a 204 and a line that talked of an old page, and a bug of ours was swallowed.
+
+Since T-452 what the request asked for, which is the client's text of any length, is written cut: each value as text, 200 characters
+and ``…`` when it was cut.
 """
 
 import ast
@@ -224,3 +227,67 @@ def test_an_error_one_of_our_callbacks_raised_keeps_its_traceback() -> None:
 def test_an_error_on_another_route_is_left_to_flask() -> None:
     with dashboard_app.server.test_request_context("/health"), pytest.raises(KeyError, match="boom"):
         app_module.callback_request_refused(KeyError("boom"))
+
+
+# --- T-452: what the client sent is written cut ---
+
+LONG = "n" * 5_000  # what a client can send: nothing bounds the length of the body of a request
+# The text of a value that was cut: its first 200 characters, then ``…``.
+
+
+def test_a_long_string_is_written_cut_to_200_characters() -> None:
+    """T-452: 200 characters and ``…`` at the end to say it was cut: 201 at the most, of 5.000 and of 201."""
+    assert app_module._cut_text(LONG) == "n" * 200 + "…"
+    assert app_module._cut_text("n" * 201) == "n" * 200 + "…"
+
+
+def test_a_string_that_fits_is_written_as_it_came() -> None:
+    """Up to 200 characters: whole, with no ``…``."""
+    assert app_module._cut_text("n" * 200) == "n" * 200
+    assert app_module._cut_text("gone-with-the-deploy.children") == "gone-with-the-deploy.children"
+
+
+def test_a_list_is_written_as_its_text_cut_the_same() -> None:
+    """A list becomes its text, the text the line wrote for it until now, and is cut the same way."""
+    assert app_module._cut_text(["n" * 300]) == "['" + "n" * 198 + "…"
+    assert app_module._cut_text([{"id": "a", "property": "children"}]) == "[{'id': 'a', 'property': 'children'}]"
+
+
+def test_a_dict_is_written_as_its_text_cut_the_same() -> None:
+    """A dict becomes its text too: ``{'id': '`` is 8 characters, so 192 of the 5.000 are left before ``…``."""
+    assert app_module._cut_text({"id": LONG}) == "{'id': '" + "n" * 192 + "…"
+    assert app_module._cut_text({"id": "a", "property": "children"}) == "{'id': 'a', 'property': 'children'}"
+
+
+def test_a_missing_value_stays_missing_and_a_number_becomes_its_text() -> None:
+    assert app_module._cut_text(None) is None
+    assert app_module._cut_text({}.get("output")) is None  # the way the handler reads each value of the request
+    assert app_module._cut_text(7) == "7"
+
+
+def test_what_the_client_sent_is_cut_in_the_line(caplog) -> None:
+    """T-452, through a real request: ``output`` is a string of 5.000 characters. The line says of the error what ``error_text`` keeps,
+    as until now, and what the request asked for with each value cut: 201 characters at the most, ending in ``…``."""
+    body = {"output": f"{LONG}.children", "outputs": {"id": LONG, "property": "children"}, "inputs": [], "changedPropIds": []}
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        response = _post(body)
+
+    assert response.status_code == 204
+    line = _the_line(caplog)
+    assert line.startswith(f'Dash refused a callback request: KeyError: "Callback function not found for output \'{LONG}.children\'.".')  # the part of the error: as until now
+    asked_for = line.split("It asked for ", 1)[1]
+    output_text = asked_for.split("'output': '", 1)[1].split("'", 1)[0]
+    assert len(output_text) <= 201 and output_text.endswith("…")
+    assert line.endswith("It asked for {'output': '" + "n" * 200 + "…', 'outputs': \"{'id': '" + "n" * 192 + "…\"}.")
+
+
+def test_the_line_of_a_request_that_fits_says_whole_what_it_asked_for(caplog) -> None:
+    """Nothing to cut: each value whole, a dict as its text."""
+    body = {"output": "gone-with-the-deploy.children", "outputs": {"id": "gone-with-the-deploy", "property": "children"}, "inputs": [], "changedPropIds": []}
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        response = _post(body)
+
+    assert response.status_code == 204
+    assert _the_line(caplog).endswith("It asked for {'output': 'gone-with-the-deploy.children', 'outputs': \"{'id': 'gone-with-the-deploy', 'property': 'children'}\"}.")

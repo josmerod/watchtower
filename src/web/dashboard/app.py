@@ -556,6 +556,23 @@ def _raised_by_one_of_our_callbacks(error: BaseException) -> bool:
     return False
 
 
+# Characters of each value of what a callback request asked for, in the line (T-452).
+ASKED_MAX_CHARS = 200
+
+
+def _cut_text(value: object) -> str | None:
+    """``value`` as text, cut to ``ASKED_MAX_CHARS`` characters and ending in ``…`` when it was cut (T-452).
+
+    What a callback request asked for is what the client sent, and nothing bounds its length: the line could grow as long as the
+    body of the request. A value that is missing stays ``None``. A list or a dict is written as its text, as the line wrote them
+    until now, and cut the same.
+    """
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else str(value)
+    return text if len(text) <= ASKED_MAX_CHARS else text[:ASKED_MAX_CHARS] + "…"
+
+
 @server.errorhandler(CallbackException)
 @server.errorhandler(KeyError)
 @server.errorhandler(IndexError)
@@ -567,7 +584,8 @@ def callback_request_refused(error: Exception):
     ``Inputs do not match callback definition``: a tab left open across the deploy asks for the callbacks it was
     loaded with. Such a tab can also send fewer inputs than the callback now declares, which raises ``IndexError``
     inside Dash. Either way the page gets from a 204 what it got from a 500, nothing, and the line says what the
-    request asked for, and of the error what ``error_text`` keeps (T-410, T-422).
+    request asked for, each value cut to ``ASKED_MAX_CHARS`` characters (T-452), and of the error what ``error_text``
+    keeps (T-410, T-422).
 
     The 204 is for the three exact classes alone (T-451): ``type(error)`` is ``CallbackException``, ``KeyError``
     or ``IndexError``, the classes the decorators register this handler for. Flask finds a handler through the
@@ -583,7 +601,7 @@ def callback_request_refused(error: Exception):
     logger.warning(
         "Dash refused a callback request: %s. The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it. It asked for %s.",
         error_text(error),
-        {name: asked.get(name) for name in ("output", "outputs")},
+        {name: _cut_text(asked.get(name)) for name in ("output", "outputs")},
     )
     return "", 204
 
