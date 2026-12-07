@@ -21,6 +21,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from src.constants.months import MONTH_NUMBER_ES
+
 MADRID = ZoneInfo("Europe/Madrid")
 
 WEEKDAYS_SHORT = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
@@ -29,28 +31,9 @@ _ISO_DATE_RE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
 _ES_DATE_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 _CLOCK_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 
-# Spanish, Valencian and English month names, told apart by their first letters.
-_MONTH_PREFIXES = {
-    "jan": 1,
-    "ene": 1,
-    "gen": 1,
-    "feb": 2,
-    "mar": 3,
-    "abr": 4,
-    "apr": 4,
-    "may": 5,
-    "mai": 5,
-    "jun": 6,
-    "jul": 7,
-    "ago": 8,
-    "aug": 8,
-    "sep": 9,
-    "set": 9,
-    "oct": 10,
-    "nov": 11,
-    "dic": 12,
-    "dec": 12,
-}
+# A month is read by its first three letters, in Spanish, Valencian and English: the twelve of the page
+# (``MONTH_NUMBER_ES``, T-488), with the forms of the other two languages.
+_MONTH_PREFIXES = {**MONTH_NUMBER_ES, "jan": 1, "gen": 1, "apr": 4, "mai": 5, "aug": 8, "set": 9, "dec": 12}
 
 # "28 de noviembre de 2026", "29 nov 2026", "01 dic. 2026", "5 d'abril", "27 Nov".
 # The letters must spell a real month: "10 años" or "Ciclo 12 mar" are not dates.

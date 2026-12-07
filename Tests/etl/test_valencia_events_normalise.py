@@ -140,6 +140,33 @@ def test_a_day_that_does_not_exist_is_not_a_date():
     assert dates.parse_written_range("29 de febrero de 2028") == (date(2028, 2, 29), None)
 
 
+@pytest.mark.parametrize(
+    ("word", "month"),
+    [
+        ("enero", 1),
+        ("ENE", 1),
+        ("novembre", 11),
+        ("març", 3),
+        ("maig", 5),
+        ("setembre", 9),
+        ("January", 1),
+        ("APR", 4),
+        ("August", 8),
+        ("December", 12),
+        ("dic.", 12),
+    ],
+)
+def test_a_month_is_read_by_its_first_letters_in_three_languages(word, month):
+    """The twelve of the page (T-488), and the Valencian and the English forms: a listing may write a month in any of the three."""
+    assert dates.month_number(word) == month
+
+
+@pytest.mark.parametrize("word", ["", None, "123", "10 ", "xyz", " de", "desembre", "desde"])
+def test_no_month_is_read_from_anything_else(word):
+    # "desembre" is not read either (the Valencian forms read are gener, maig and setembre): "des" would take "desde" too.
+    assert dates.month_number(word) is None
+
+
 def test_a_run_of_days_never_starts_on_the_minutes_of_a_clock():
     """T-280: a span with a clock on each side is two dates, not three.
 

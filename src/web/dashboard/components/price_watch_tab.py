@@ -27,6 +27,7 @@ from dash import Dash, Input, Output, State, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.alerts.rules_store import format_amount
+from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_frames, error_text
 from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
@@ -34,7 +35,7 @@ from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate, pagination_controls
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
-from src.web.dashboard.utils import MONTHS_ES, get_data_path
+from src.web.dashboard.utils import get_data_path
 from src.web.dashboard.visibility import is_public_request
 
 logger = get_logger(__name__)

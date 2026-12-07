@@ -21,13 +21,14 @@ from typing import Any, TypedDict
 import dash_bootstrap_components as dbc
 from dash import Input, Output, dcc, html
 
+from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_text
 from src.utils.datetime_utils import read_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.search_utils import create_search_input, filter_content
-from src.web.dashboard.utils import DROPDOWN_LABELS, MONTHS_ES, get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 logger = get_logger(__name__)
 

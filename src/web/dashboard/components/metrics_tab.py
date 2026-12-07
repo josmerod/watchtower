@@ -17,6 +17,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, dash_table, dcc, html
 from dash.dash_table.Format import Format, Group, Scheme
 
+from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_text
 from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.etl_runs import dead_rows, registered_scripts
@@ -24,7 +25,7 @@ from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
-from src.web.dashboard.utils import DARK_FIGURE, MONTHS_ES, get_data_path
+from src.web.dashboard.utils import DARK_FIGURE, get_data_path
 
 # Configure logging
 logger = get_logger(__name__)
@@ -35,7 +36,7 @@ _FRESHNESS_STYLES = {
     "critical": ("🔴", "danger"),
 }
 
-_MONTHS = MONTHS_ES  # the tab's name for the one table of the dashboard (``utils.MONTHS_ES``); Tests/unit/test_metrics_language.py reads it
+_MONTHS = MONTHS_ES  # the tab's name for the one table of the months (``constants.months.MONTHS_ES``); Tests/unit/test_metrics_language.py reads it
 
 # The state of a source's last run, as the loader writes it and as the table says it.
 STATUS_ES = {"success": "Correcta", "failed": "Fallida", "unknown": "Sin datos"}
