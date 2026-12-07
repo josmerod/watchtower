@@ -334,14 +334,16 @@ MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message o
 
 
 def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """The clause of an aggregator: a feed that cannot be read is logged as before and the run saves the others."""
+    """The clause of an aggregator: a feed that cannot be read is said in a warning and the run saves the others without an
+    error line: the line of error is the verdict of a run that fails, one per run (T-397, T-423)."""
     attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: requests.ConnectionError(MARK) if subreddit == FEEDS[0] else _http_answer(200, ONE_POST_FEED))
-    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+    caplog.set_level(logging.WARNING, logger="RedditUnifiedETL")
 
     reddit.main()
 
     assert attempts == [(name, 1) for name in FEEDS]
-    assert f"Error fetching r/{FEEDS[0]} via RSS: ConnectionError" in caplog.text  # the type of the error alone (T-397): its message quotes an address
+    assert f"Error fetching r/{FEEDS[0]} via RSS: ConnectionError" in _warnings(caplog)  # the type of the error alone (T-397): its message quotes an address
+    assert _errors(caplog) == []
     assert MARK not in caplog.text
     folder = run_root / "data" / "reddit_unified"
     assert [post["subreddit"] for post in json.loads((folder / "reddit_unified_latest.json").read_text(encoding="utf-8"))] == FEEDS[1:]
@@ -690,6 +692,11 @@ def _errors(caplog: pytest.LogCaptureFixture) -> list[tuple[str, bool]]:
     return [(record.getMessage(), record.exc_info is not None) for record in caplog.records if record.name == "RedditUnifiedETL" and record.levelno == logging.ERROR]
 
 
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The warning lines of the module."""
+    return [record.getMessage() for record in caplog.records if record.name == "RedditUnifiedETL" and record.levelno == logging.WARNING]
+
+
 def test_the_lines_of_a_checkpoint_that_cannot_be_read_or_written_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Both are swallowed, as before: a run on a checkpoint it cannot read starts from an empty one, and one it cannot write is logged.
     The lines interpolated the error."""
@@ -713,19 +720,36 @@ def test_the_lines_of_a_checkpoint_that_cannot_be_read_or_written_name_the_type_
 
 
 def test_the_line_of_a_group_that_cannot_be_processed_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, caplog: pytest.LogCaptureFixture) -> None:
-    """The wrapper of a group logs and goes on with the others: the group is saved as empty, and the run does not fail."""
+    """The wrapper of a group says it in a warning and goes on with the others: the group is saved as empty, the run does not
+    fail, and no line of error is left behind."""
     def fake(subreddit: str, stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         if subreddit == FEEDS[0]:
             raise RuntimeError(MARK)
         return [{"title": f"from r/{subreddit}"}]
 
     monkeypatch.setattr(reddit, "fetch_subreddit_rss", fake)
-    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+    caplog.set_level(logging.WARNING, logger="RedditUnifiedETL")
 
     posts = reddit.fetch_all_subreddits()
 
     assert [name for name, group in posts.items() if group] == FEEDS[1:] and posts[FEEDS[0]] == []
-    assert _errors(caplog) == [(f"Error processing r/{FEEDS[0]}: RuntimeError", False)]
+    assert f"Error processing r/{FEEDS[0]}: RuntimeError" in _warnings(caplog)
+    assert _errors(caplog) == []
+    assert MARK not in caplog.text
+
+
+def test_a_run_that_no_feed_answers_leaves_one_error_line_and_names_each_feed_that_raised_in_a_warning(monkeypatch: pytest.MonkeyPatch, waits: list[float], credentials: None, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What the log of a cycle showed on 2026-12-07, with Reddit refusing every feed: three lines of error, one per feed that
+    raised, and the fatal one. A feed that raises is said in a warning; the line of error is the verdict of the run."""
+    _rss_answers(monkeypatch, lambda subreddit, attempt: requests.HTTPError(f"429 Client Error for url: {MARK}"))
+    caplog.set_level(logging.WARNING, logger="RedditUnifiedETL")
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        reddit.main()
+
+    refused = [line for line in _warnings(caplog) if line.startswith("Error fetching r/")]
+    assert refused == [f"Error fetching r/{name} via RSS: HTTPError" for name in FEEDS[: reddit.EMPTY_FEEDS_BEFORE_STOPPING]]
+    assert _errors(caplog) == [("Fatal error in Reddit Unified ETL: RuntimeError", False)]
     assert MARK not in caplog.text
 
 

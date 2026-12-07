@@ -34,7 +34,7 @@ class BaseRepository(ABC, Generic[T]):
 ```
 
 - **`transform_data()`** is the only abstract method. It receives the parsed file (what `json.load` returned for a `.json` file, a pandas DataFrame for `.csv` and `.tsv`) and returns it in the shape the component wants.
-- **`get()`** is the entry point the components call. It returns the cached value while the time-to-live is valid and the file has not changed since it was read, and reloads the file otherwise; `force_refresh=True` skips the cache. Any failure, a missing file included, is raised as `RepositoryError`.
+- **`get()`** is the entry point the components call. It returns the cached value while the time-to-live is valid and the file has not changed since it was read, and reloads the file otherwise; `force_refresh=True` skips the cache. Any failure, a missing file included, is raised as `RepositoryError`: its message says the path once and the class of what failed, never the message of a failed request (an address can carry a key, T-410), and the repository's own line is at DEBUG since T-454, so that the tab that catches the error writes the one line at WARNING or above. `Tests/unit/test_dashboard_log_types.py` reads every module of this package for a line that quotes the exception, as it reads the dashboard's.
 - **`load_data()`** reads and transforms the file on every call, without touching the cache, and a missing file raises `FileNotFoundError` instead of `RepositoryError`.
 - **`optional=True`** is for a file that legitimately does not exist yet, because nothing has been saved under that name (the user's own shortcuts before the first one): `get()` then returns what the subclass's `load_empty()` gives, without an error and without caching, so the first save shows at the next call. The base `load_empty()` raises, which keeps a missing file a failure for every other repository.
 - **`is_available()`** reports whether the data file exists, and **`get_last_modified()`** returns its modification time.
@@ -50,7 +50,7 @@ Seven dashboard components under `src/web/dashboard/components/` use the pattern
 | :-- | :-- | :-- |
 | `cinema_tab.py` | `CinemaFileRepository`, with `CinemaSessionsRepository` and `CinemaStatusRepository` derived from it | Cinema sessions (one record per screening) and the status of the last run |
 | `fourchan_tab.py` | `FourChanRepository` | 4chan generals |
-| `games_tab.py` | `GamesRepository` | Game deals, bundles and itch.io trending |
+| `games_tab.py` | `GamesRepository` | Game deals and giveaways (the bundles and the itch.io trending of the tab are read from their files without a repository) |
 | `knowledge_garden_tab.py` | `KnowledgeGardenRepository` | One instance per configured source |
 | `shortcuts_tab.py` | `ShortcutsRepository` | Predefined and custom shortcuts |
 | `spanish_public_aid_tab.py` | `AidRecordsRepository` | The records of each aid portal file: one instance per entry of `AID_FILES` |

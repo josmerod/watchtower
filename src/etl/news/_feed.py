@@ -1,10 +1,15 @@
-"""What the news feeds share: the date of an entry, and how a feed is asked for and read.
+"""What the news feeds share: the date of an entry, how a feed is asked for and read, and what a run keeps of a feed that gave nothing.
 
 Internal to ``src.etl.news``: a module imports from here instead of keeping a copy of the helper.
 """
 
+import json
+import logging
+import os
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import feedparser
@@ -154,3 +159,65 @@ def parse(response: requests.Response) -> feedparser.FeedParserDict:
     """
     headers = {name.lower(): value for name, value in response.headers.items()}
     return feedparser.parse(response.content, response_headers=headers | {"content-location": urljoin(response.url, headers.get("content-location", ""))})
+
+
+# ---- What a run keeps of a feed that gave nothing ----
+
+
+def kept_of_missing_feeds(
+    missing: Mapping[str, str],
+    previous_file: str | os.PathLike[str],
+    *,
+    by: str,
+    record: str,
+    records: str,
+    could_not_read: str,
+    logger: logging.Logger,
+) -> dict[str, list[dict[str, Any]]]:
+    """For each feed that gave nothing in a run, the records the previous file holds of it, and one warning that says what was kept (T-413, T-438).
+
+    A feed that was down, or that answered with nothing, took its records out of the file until it gave some again, and the
+    run ended well. Each feed of ``missing`` gets back the records it has in ``previous_file``, as they are there, dates and
+    all. One warning per feed names it by its name, never by its address, and says one of two things: how many were kept and
+    why the feed gave nothing; or that nothing was kept, why the feed gave nothing, and that the previous file held none of it.
+
+    A previous file that cannot be read gives nothing, and a warning says so by its cause: a run that could read a feed does
+    not fail for it. The file is not read while ``missing`` is empty.
+
+    Args:
+        missing: Each feed that gave nothing in the run, by the name that names it in the log, with the words that end its
+            warning.
+        previous_file: The file of the previous run.
+        by: The field of a record that names its feed.
+        record: What the file holds, in the singular: ``"entry"`` or ``"episode"``, the word of the line when one was kept.
+        records: The same in the plural, ``"entries"`` or ``"episodes"``: the word of the other lines.
+        could_not_read: How the warning of a previous file that cannot be read begins, as the ETL writes it, up to the
+            colon.
+        logger: The logger of the ETL: the warnings go out under its name.
+
+    Returns:
+        The records kept, by feed, in the order of ``missing``; each feed of ``missing`` has its key.
+    """
+    if not missing:
+        return {}
+    previous: Any = []
+    try:
+        with open(previous_file, encoding="utf-8") as handle:
+            previous = json.load(handle)
+    except FileNotFoundError:
+        pass  # the first run: nothing to keep
+    except (OSError, ValueError) as exc:
+        # The type of the error alone (T-397).
+        logger.warning(f"{could_not_read}: {type(exc).__name__}")
+    if not isinstance(previous, list):
+        logger.warning(f"{could_not_read}: the file holds no list of {records}")
+        previous = []
+    kept: dict[str, list[dict[str, Any]]] = {}
+    for feed, why in missing.items():
+        kept[feed] = [item for item in previous if isinstance(item, dict) and item.get(by) == feed]
+        count = len(kept[feed])
+        if count:
+            logger.warning(f"Kept {count} {record if count == 1 else records} of {feed} from the previous file: {why}")
+        else:
+            logger.warning(f"Kept nothing of {feed} from the previous file: {why}, and the file held none of its {records}")
+    return kept

@@ -37,6 +37,8 @@ DATA_FILE = "insights/digest_latest.json"
 # The events of the Valencia Events tab, read for the «Hoy en València» block.
 VALENCIA_EVENTS_FILE = "valencia_events/valencia_events.json"
 _MADRID = ZoneInfo("Europe/Madrid")
+# The way the page names a month: in Spanish and in lower case, as Metrics, Notifications and Security name it.
+_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 
 def _load_digest() -> dict[str, Any]:
@@ -73,21 +75,25 @@ def _fmt_pct(value: Any) -> str:
 
 
 def _fmt_dt(raw: Any) -> str:
-    """Human-friendly '28 Aug 2026 10:06' from an ISO string (fallback: raw).
+    """Human-friendly '28 ago 2026 10:06' from an ISO string (fallback: raw).
 
     The instant is printed in the time of València, as Cinema and Valencia print
     theirs: the digest and the watchers write their stamps in UTC, and a stamp
     without its zone is UTC as well (T-409), so one instant is never printed two
     ways. ``read_stamp()`` answers the instant whichever way it is said (T-428).
-    A stamp that is no ISO date is shown as it comes.
+    The month is named in Spanish and the day carries no zero, as on the other
+    tabs: ``%b`` of ``strftime`` answers in the locale of the process, and the
+    page said «Dec» inside a sentence in Spanish. A stamp that is no ISO date is
+    shown as it comes.
     """
     text = str(raw or "")
     if not text:
         return ""
     try:
-        return in_utc(read_stamp(text)).astimezone(_MADRID).strftime("%d %b %Y %H:%M")
+        moment = in_utc(read_stamp(text)).astimezone(_MADRID)
     except ValueError:
         return text
+    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M}"
 
 
 def _card(title: str, body: Any, badge_text: str | None = None, color: str = "primary") -> dbc.Card:

@@ -299,6 +299,20 @@ def _is_placeholder(text: Any) -> bool:
     return not text or " ".join(str(text).split()).lower() in _PLACEHOLDER_TITLES
 
 
+def _post_name(record: dict[str, Any]) -> str:
+    """What names the post of ``record`` in a log line.
+
+    Its title, and beside it the key of its repository (``github.com/owner/repo``), because
+    two posts can share a headline; the key alone, as the lines about GitHub name a record
+    (T-410), when the title is a placeholder. Never the address of the post's page (T-446).
+    """
+    title = " ".join(str(record.get("title") or "").split())
+    key = str(record.get("_key") or normalize_repo_url(record.get("url")) or "")
+    if _is_placeholder(title):
+        return key or "a post without a title"
+    return f"«{title}» ({key})" if key else f"«{title}»"
+
+
 def _github_due(record: dict[str, Any], now: datetime) -> bool:
     """Whether GitHub is asked about a repository in this run: never asked, or asked a week ago while the post is recent."""
     checked = _naive_utc_text(record.get("github_checked_at"))
@@ -543,7 +557,8 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
             try:
                 page = parse_post_page(self._get(record["post_url"]))
             except requests.RequestException as error:
-                self.logger.warning(f"Post page {record['post_url']} could not be read, the rest waits for the next run: {error_text(error)}")
+                # The post by its title and its repository: never the address of its page (T-446).
+                self.logger.warning(f"Post page {_post_name(record)} could not be read, the rest waits for the next run: {error_text(error)}")
                 break
             record["detail_fetched"] = True
             for field in ("description", "views_count", "published_at"):

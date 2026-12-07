@@ -271,7 +271,7 @@ class TestKnowledgeGardenDelegation:
         subtab = _render_saved_subtab()
         assert "Cross tab" in str(subtab)
         assert "news" in str(subtab)  # origin badge distinguishes tabs
-        assert "28 Aug 2026 10:00" in str(subtab)  # the «Guardado» cell says the moment on the clock of Madrid, not the raw stamp
+        assert "28 ago 2026 10:00" in str(subtab)  # the «Guardado» cell says the moment on the clock of Madrid, not the raw stamp
 
 
 class TestSavedWhen:
@@ -280,10 +280,10 @@ class TestSavedWhen:
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [
-            ("2026-08-28T19:48:07", "28 Aug 2026 19:48"),  # written with the clock of the machine until T-409: its wall clock stays
-            ("2026-08-28T17:48:07Z", "28 Aug 2026 19:48"),  # the same moment, said the way the file says it since T-409
-            ("2026-12-06T20:15:00+00:00", "06 Dec 2026 21:15"),  # winter: Madrid is an hour ahead of UTC
-            ("2026-12-06T21:15:00+01:00", "06 Dec 2026 21:15"),  # a stamp that names another zone is converted
+            ("2026-08-28T19:48:07", "28 ago 2026 19:48"),  # written with the clock of the machine until T-409: its wall clock stays
+            ("2026-08-28T17:48:07Z", "28 ago 2026 19:48"),  # the same moment, said the way the file says it since T-409
+            ("2026-12-06T20:15:00+00:00", "6 dic 2026 21:15"),  # winter: Madrid is an hour ahead of UTC
+            ("2026-12-06T21:15:00+01:00", "6 dic 2026 21:15"),  # a stamp that names another zone is converted
             ("", ""),
             (None, ""),
             ("not a stamp", "not a stamp"),
@@ -291,3 +291,14 @@ class TestSavedWhen:
     )
     def test_the_stamp_on_the_clock_of_madrid(self, raw, expected):
         assert saved_items.saved_when(raw) == expected
+
+    @pytest.mark.parametrize("month", range(1, 13))
+    def test_every_month_is_named_in_spanish_and_the_day_carries_no_zero(self, month):
+        """The page speaks Spanish, and Metrics, Notifications and Security name a moment «6 dic 2026 21:15».
+
+        ``saved_when`` asked ``strftime`` for ``%b``, which answers in the locale of the process: the «Guardado» cell said
+        «06 Dec 2026» on a page in Spanish. A stamp without its zone keeps the wall clock it was written with, so the hour
+        here is the one written.
+        """
+        spanish = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+        assert saved_items.saved_when(f"2026-{month:02d}-06T21:15:00") == f"6 {spanish[month - 1]} 2026 21:15"

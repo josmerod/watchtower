@@ -248,6 +248,7 @@ FEED_NAMES = list(etl.PODCAST_FEEDS)  # the order of the file: by feed, as the m
 OTHERS = FEED_NAMES[1:]  # every feed but the first
 READ_TITLES = [f"Episode of {source}" for source in OTHERS]  # what a run reads when the first feed gives none
 KEPT = "Kept {} episode{} of {} from the previous file: the feed gave no episode in this run"
+NOTHING_KEPT = "Kept nothing of {} from the previous file: the feed gave no episode in this run, and the file held none of its episodes"  # T-438: the previous file held nothing of the feed
 
 
 def _episode_of_the_file(source: str, number: int, published: str = PUBLISHED) -> dict[str, Any]:
@@ -374,14 +375,15 @@ def test_a_run_that_reads_nothing_fails_and_the_previous_files_stay_however_much
 
 
 def test_a_first_run_with_a_feed_that_cannot_be_read_writes_what_it_read_and_says_it(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
-    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says how much was kept: nothing."""
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says that nothing was kept, why the feed gave nothing, and that
+    the previous file held none of its episodes (T-438)."""
     _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
 
     assert _titles(_file(root)) == READ_TITLES
-    assert _kept_lines(caplog) == [KEPT.format(0, "s", FIRST)]
+    assert _kept_lines(caplog) == [NOTHING_KEPT.format(FIRST)]
 
 
 def test_a_run_where_every_feed_answers_writes_what_it_read_without_a_line_of_warning(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -436,8 +438,39 @@ def test_a_previous_file_that_cannot_be_read_keeps_nothing_and_says_it(monkeypat
     etl.main()
 
     assert _titles(_file(root)) == READ_TITLES
-    assert _kept_lines(caplog) == [KEPT.format(0, "s", FIRST)]
+    assert _kept_lines(caplog) == [NOTHING_KEPT.format(FIRST)]
     assert _lines(caplog, "WARNING", "Could not read the previous file") == [f"Could not read the previous file to keep the episodes of a feed that gives none: {why}"]
+
+
+# ---- T-438: a feed of which the previous file holds nothing keeps nothing, and the line says that there was nothing to keep ----
+
+
+def test_a_feed_of_which_the_previous_file_holds_nothing_keeps_nothing_and_says_that_there_was_nothing_to_keep(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """A feed of which the previous file holds no episode: a program added to the list after that file was written. Nothing is kept, and the warning says so.
+    Until T-438 it said that zero episodes were kept, as it does for a first run, where there is no file at all: it did not say that there was nothing to keep."""
+    _write_previous(root, [_episode_of_the_file(SECOND, 1)])
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert _titles(_file(root)) == READ_TITLES  # what the second feed answers replaces its episode of the run before
+    assert _kept_lines(caplog) == [NOTHING_KEPT.format(FIRST)]
+    _no_address(caplog)
+
+
+def test_two_feeds_that_gave_none_say_each_its_own_line_when_the_previous_file_knows_one_and_not_the_other(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
+    """One warning per feed, in the order of the feeds, and each says its own thing (T-438): the feed the previous file knows says how many episodes were kept, and the
+    other says that none were, because the file held none of it. The first feed cannot be read and the second answers with nothing: both gave no episode."""
+    _write_previous(root, [_episode_of_the_file(SECOND, 1)])
+    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError, etl.PODCAST_FEEDS[SECOND]: _rss()}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert _titles(_file(root)) == [f"Episode 1 of {SECOND}"] + [f"Episode of {source}" for source in FEED_NAMES[2:]]
+    assert _kept_lines(caplog) == [NOTHING_KEPT.format(FIRST), KEPT.format(1, "", SECOND)]
+    _no_address(caplog)
 
 
 def test_what_is_not_an_episode_in_the_previous_file_is_left_alone(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:

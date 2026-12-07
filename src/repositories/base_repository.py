@@ -12,6 +12,7 @@ from typing import Any, Generic, TypeVar
 
 import pandas as pd
 
+from src.exceptions.base import error_text
 from src.utils.datetime_utils import utc_now
 from src.utils.logging import get_logger
 
@@ -141,7 +142,8 @@ class BaseRepository(ABC, Generic[T]):
             Data instance
 
         Raises:
-            RepositoryError: If data loading fails
+            RepositoryError: If data loading fails. Its message says the path once and what ``error_text`` keeps of the error; the
+                repository's own line is at DEBUG, so that the tab that catches it writes the one line (T-454)
         """
         # Check cache
         if not force_refresh and self._is_cached():
@@ -168,9 +170,16 @@ class BaseRepository(ABC, Generic[T]):
 
             return transformed_data
 
+        except RepositoryError:
+            # The read, or the transform of a subclass, said the path and what failed, and the read said it at DEBUG too (T-454):
+            # wrapped again with the path in front, the tab's line carried the path twice.
+            raise
         except Exception as e:
-            error_msg = f"Failed to load data from {self.data_path}: {e}"
-            self._logger.error(error_msg)
+            # One ERROR line per unreadable file, and it is the tab's: this one says the same at DEBUG. The error carries what
+            # error_text keeps of what failed, never the message of a failed request (T-454).
+            said = type(e).__name__ if isinstance(e, FileNotFoundError) else error_text(e)  # a missing file is named by its class: its message repeats the path
+            error_msg = f"Failed to load data from {self.data_path}: {said}"
+            self._logger.debug(error_msg)
             raise RepositoryError(error_msg) from e
 
     def _load_from_file(self) -> Any:
@@ -181,7 +190,7 @@ class BaseRepository(ABC, Generic[T]):
 
         Raises:
             FileNotFoundError: If file doesn't exist
-            RepositoryError: If file read fails
+            RepositoryError: If file read fails; it says the path once and the class of what failed, and is said at DEBUG (T-454)
         """
         if not self.data_path.exists():
             raise FileNotFoundError(f"Data file not found: {self.data_path}")
@@ -197,7 +206,9 @@ class BaseRepository(ABC, Generic[T]):
         except Exception as e:
             if isinstance(e, RepositoryError):
                 raise
-            raise RepositoryError(f"Failed to read file {self.data_path}: {e}") from e
+            error_msg = f"Failed to read file {self.data_path}: {error_text(e)}"  # the class of what failed, never the message of a failed request (T-454)
+            self._logger.debug(error_msg)
+            raise RepositoryError(error_msg) from e
 
     def _load_json(self) -> Any:
         """Load JSON file."""

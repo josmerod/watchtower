@@ -214,7 +214,8 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
             self._source_detail[source.key] = f"HTTP {error.status_code}" + (f" (Retry-After: {error.retry_after})" if error.retry_after else "")
             return [], "blocked"
         except PageChangedError as error:
-            self.logger.error(f"{source.label}: failed - {PAGE_CHANGED_REASON} ({error.url})")
+            # The label names the source; the address of the page that changed stays out of the line (T-446)
+            self.logger.error(f"{source.label}: failed - {PAGE_CHANGED_REASON}")
             # The reason names what the page no longer shows: the source is named beside it, and its address stays out of the file (T-410)
             self._source_detail[source.key] = f"answered but showed no {error.what}: {PAGE_CHANGED_REASON}"
             return [], "failed"

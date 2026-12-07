@@ -616,10 +616,10 @@ class TestExtractCompletion:
         assert raw["created_at"] == old["created_at"]
         assert raw["published_at"] == datetime(2026, 11, 27, 1, 47, 25, 430000, tzinfo=timezone.utc)  # the post page's date replaces the older one
 
-    def test_a_post_page_whose_error_repeats_an_address_and_a_key_is_logged_by_its_page_and_the_status_alone(self, etl, monkeypatch, caplog):
-        """The post page answers with an error whose message repeats an address and its key: the line names the page and what ``error_text`` says, and the record waits for the next run as before (T-410)."""
-        r = repo("antfu", "node-modules-inspector", "2026-11-27T02:47:25.430000")
-        stored(etl, stored_record(r["owner"], r["name"], "2026-11-27 02:00:00", post_url=post_url(r), detail_fetched=False, github_checked_at=checked_now()))
+    def test_a_post_page_whose_error_repeats_an_address_and_a_key_is_logged_by_its_post_and_the_status_alone(self, etl, monkeypatch, caplog):
+        """The post page answers with an error whose message repeats an address and its key: the line names the post and what ``error_text`` says, and the record waits for the next run as before (T-410)."""
+        r = repo("antfu", "node-modules-inspector", "2026-11-27T02:47:25.430000", title="A UI for the dependencies of a Node project")
+        stored(etl, stored_record(r["owner"], r["name"], "2026-11-27 02:00:00", title=r["title"], post_url=post_url(r), detail_fetched=False, github_checked_at=checked_now()))
         web = FakeWeb()
         web.install(etl, monkeypatch)
         web.pages[FEED_URL] = fixture("opensource_feed.xml")
@@ -630,9 +630,38 @@ class TestExtractCompletion:
 
         assert not [item for item in records if item["url"] == r["url"] and item.get("detail_fetched")]  # the record is not marked read: it waits for the next run
         assert [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("Post page")] == [
-            f"Post page {post_url(r)} could not be read, the rest waits for the next run: HTTPError 503"
+            f"Post page «{r['title']}» (github.com/antfu/node-modules-inspector) could not be read, the rest waits for the next run: HTTPError 503"
         ]
         assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text and "Server Error" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("fields", "named"),
+        [
+            ({"title": "A hierarchical note-taking app"}, "«A hierarchical note-taking app» (github.com/antfu/node-modules-inspector)"),
+            ({"title": None}, "github.com/antfu/node-modules-inspector"),
+            ({"title": "Open Source Project"}, "github.com/antfu/node-modules-inspector"),
+            ({"title": "  A  note-taking\napp ", "url": None}, "«A note-taking app»"),
+            ({"title": None, "url": None}, "a post without a title"),
+        ],
+        ids=["headline", "no title", "placeholder title", "title alone", "nothing to name it"],
+    )
+    def test_the_line_of_a_post_page_that_cannot_be_read_names_the_post_and_never_the_address_of_its_page(self, etl, monkeypatch, caplog, fields, named):
+        """The line names the post by what its record holds (its title, and the key of its repository beside it): the address of the page is written by no line (T-446)."""
+        made_up = "https://example.invalid/post/antfu-node-modules-inspector"  # made up
+        stored(etl, stored_record("antfu", "node-modules-inspector", "2026-11-27 02:00:00", post_url=made_up, detail_fetched=False, github_checked_at=checked_now(), **fields))
+        web = FakeWeb()
+        web.install(etl, monkeypatch)
+        web.pages[FEED_URL] = fixture("opensource_feed.xml")
+        web.pages[made_up] = s.http_error(made_up, status=503)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            records = etl.extract()
+
+        assert [item.message for item in s.loud(caplog, etl.logger.name) if item.message.startswith("Post page")] == [
+            f"Post page {named} could not be read, the rest waits for the next run: HTTPError 503"
+        ]
+        assert "example.invalid" not in caplog.text
+        assert not [item for item in records if item.get("post_url") == made_up and item.get("detail_fetched")]  # the record is not marked read: it waits for the next run, as before
 
     def test_github_is_asked_newest_first_within_the_budget(self, etl, monkeypatch):
         etl.github_lookups_per_run = 2

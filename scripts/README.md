@@ -26,6 +26,10 @@ Scripts here are organized loosely by purpose:
 - **Hook**: `pre_push_tests.py` — the test run of the pre-push hook
   (`pytest-check` in `.pre-commit-config.yaml`): the whole suite in two
   sequential halves, the one without browsers first.
+- **Hook**: `check_test_names.py` — the `check-test-names` hook of every
+  commit (`.pre-commit-config.yaml`): a module under `Tests/` that holds tests
+  under another name, and a `test_*.py` outside `Tests/`: pytest never
+  collects either.
 - **ETL runners (subset / specialty)**: `run_new_watchtower_etls.py`,
   `run_valencia_etls.py`, `run_remote_audible.py`.
 - **Coda integration**: `fetch_coda_tasks.py`, `sync_to_coda.py`,

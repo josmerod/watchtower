@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import sys
 import threading
 import time
@@ -556,6 +557,23 @@ def _raised_by_one_of_our_callbacks(error: BaseException) -> bool:
     return False
 
 
+CLIENT_TEXT_LIMIT = 200
+# Every character str.splitlines() cuts at: each of them ended the line of the log when the page sent one.
+_LINE_BREAK = re.compile(r"[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
+
+
+def _cut_client_text(value: object, limit: int = CLIENT_TEXT_LIMIT) -> str:
+    """What the page sent in one key of a request, as text of at most ``limit`` characters; a longer one keeps its start and ends with "…" (T-452).
+
+    A string is its own text; anything else (``outputs`` is an object or a list) is written as Python prints it, so that a long
+    string nested in it is cut with it. A line break is written as its escape (``\\n``): the text is the client's, and a raw one
+    cut the line of the log in two, where the second half passed for a line of its own.
+    """
+    text = value if isinstance(value, str) else str(value)
+    text = _LINE_BREAK.sub(lambda found: found.group().encode("unicode_escape").decode("ascii"), text)
+    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+
+
 @server.errorhandler(CallbackException)
 @server.errorhandler(KeyError)
 @server.errorhandler(IndexError)
@@ -568,17 +586,25 @@ def callback_request_refused(error: Exception):
     loaded with. Such a tab can also send fewer inputs than the callback now declares, which raises ``IndexError``
     inside Dash. Either way the page gets from a 204 what it got from a 500, nothing, and the line says what the
     request asked for. An error a callback of ours raised keeps its traceback, and elsewhere the error is not
-    ours to answer: both go back to Flask. The line says of the error what ``error_text`` keeps (T-410, T-422):
-    Dash also raises subclasses of ``CallbackException`` after a callback of ours ran, with what the callback
-    returned in their message.
+    ours to answer: both go back to Flask. So does every other error (T-451): the 204 is for the three classes
+    Dash raises before any callback of ours runs, ``CallbackException``, ``KeyError`` and ``IndexError``, and for
+    nothing beneath them. After a callback of ours ran, Dash raises subclasses of ``CallbackException`` about what
+    it returned (``InvalidCallbackReturnValue`` and the three schema errors), with the value in their message: a
+    bug of ours, which keeps its 500 and its traceback. The line says of the error what ``error_text`` keeps
+    (T-410, T-422). What the page sent is written cut to 200 characters (T-452): the two keys it is asked
+    by, and the error's text too, because Dash's message for a callback it does not have quotes the output
+    the page asked for.
     """
     if request.path != "/_dash-update-component" or _raised_by_one_of_our_callbacks(error):
         raise error
+    if type(error) not in (CallbackException, KeyError, IndexError):  # the class exactly: a subclass is raised after a callback of ours ran
+        raise error
     asked = request.get_json(silent=True) or {}
     logger.warning(
-        "Dash refused a callback request: %s. The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it. It asked for %s.",
-        error_text(error),
-        {name: asked.get(name) for name in ("output", "outputs")},
+        "Dash refused a callback request: %s. The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it. It asked for output=%s; outputs=%s.",
+        _cut_client_text(error_text(error)),
+        _cut_client_text(asked.get("output")),
+        _cut_client_text(asked.get("outputs")),
     )
     return "", 204
 
@@ -599,9 +625,9 @@ _render_watchdog: threading.Thread | None = None
 _render_watchdog_stop = threading.Event()
 
 
-def _callback_outputs(asked: dict) -> dict:
-    """What a callback request asked for, the way the refused-callback line says it."""
-    return {name: asked.get(name) for name in ("output", "outputs")}
+def _callback_outputs(asked: dict) -> str:
+    """What a callback request asked for, its two keys cut the way the refused-callback line cuts them (T-452): the slow-render line quotes it."""
+    return f"output={_cut_client_text(asked.get('output'))}; outputs={_cut_client_text(asked.get('outputs'))}"
 
 
 @server.before_request
@@ -610,7 +636,10 @@ def _callback_request_started() -> None:
     if request.path == "/_dash-update-component":
         asked = request.get_json(silent=True) or {}
         with _render_lock:
-            _render_started[threading.get_ident()] = (time.perf_counter(), {"asked": _callback_outputs(asked), "changed": asked.get("changedPropIds")})  # ids only: input values may be the user's own text
+            _render_started[threading.get_ident()] = (
+                time.perf_counter(),
+                {"asked": _callback_outputs(asked), "changed": _cut_client_text(asked.get("changedPropIds"))},
+            )  # ids only: input values may be the user's own text
 
 
 _DASH_CATCH_ALL = "/<path:path>"  # Dash names a route's endpoint after its rule
@@ -960,10 +989,11 @@ if __name__ == "__main__":
     # - Each tab loads its data when it is first rendered (videos and courses call their ensure_* there).
     # - Importing app.py (as run_watchtower_dashboard.py does) reads nothing and logs nothing (T-322).
     # The paths within each component are resolved from the project root of get_project_root(), not the CWD.
-    print("Verifying data loaded for Watchtower Dashboard:")
+    # The three lines of the check go through the logger, at DEBUG (T-454): the tab of the shortcuts says itself, at WARNING, when it cannot load them.
+    logger.debug("Verifying data loaded for Watchtower Dashboard:")
     if get_shortcuts_data():
-        print("  Shortcuts data loaded successfully.")
+        logger.debug("Shortcuts data loaded successfully.")
     else:
-        print("  Warning: Shortcuts data might be missing.")
+        logger.debug("Shortcuts data might be missing.")
 
     app.run(debug=False, port=7780)  # same default as run_watchtower_dashboard.py

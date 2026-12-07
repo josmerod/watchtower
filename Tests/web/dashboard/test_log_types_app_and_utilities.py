@@ -8,7 +8,9 @@ message.
 ``app.py`` has four lines: the watch of the slow renders, the fallback of ``/health`` and of ``/metrics`` (the
 error goes into the JSON), and the cards of the header. The loaders of Learning and of Games log through the logger
 of their module (T-422); two of Games catch ``ValueError`` only, so they are met with a failure of that class that
-carries the request error's message. Five lines printed a traceback without naming their exception (Mi cartera
+carries the request error's message. The four lines of Games that say a file is not a list of records (T-436) carry no
+error: each is met with a file that holds what the failed request said where its records should be, and what is read
+of the line is that it never quotes it. Five lines printed a traceback without naming their exception (Mi cartera
 twice, the star of the saved items, the filter of the CVEs, the watch): each handler takes one, keeps its words and
 carries the frames of ``error_frames``. Two files are read behind a handler of ``(OSError, ValueError)``: the
 changelog and the CVEs of NVD, both at WARNING, which stays their level. No handler of this unit prints: the console
@@ -21,6 +23,8 @@ written (the files a handler needs are written under the directory of the test),
 error is built from a host that resolves to nothing and a key that was made up for these tests.
 """
 
+import ast
+import json
 import logging
 from pathlib import Path
 from types import ModuleType
@@ -106,10 +110,34 @@ LEARNING = [
 # --- Games: the four loaders and a file of a tracker ---
 
 
+# The files the four loaders read
+GAME_FILES = ("deals.json", "giveaways.json", "bundles.json", "humblebundles.json", "ggdeals_bundles.json", "itchio_trending.json")
+
+
+def game_files_under(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> None:
+    """Every file of the tab is under the directory of the test: the loaders read the text of a file before pandas gets it (T-436)."""
+    monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(workdir / name))
+    for source in ("deals", "giveaways"):
+        monkeypatch.setattr(games_tab, f"{source}_repo", games_tab.GamesRepository(str(workdir / f"{source}.json")))
+
+
 def game_files_that_pandas_cannot_read(monkeypatch: pytest.MonkeyPatch, error: BaseException, workdir: Path | None) -> None:
-    """The files of the tab are there, and pandas cannot read them (its empty frame is still what the loader fills in)."""
-    monkeypatch.setattr(games_tab, "file_exists", lambda path: True)
+    """The files of the tab are under the directory of the test and hold nothing, and pandas cannot read them (its empty frame is still what the loader fills in)."""
+    game_files_under(monkeypatch, workdir)
+    for name in GAME_FILES:
+        (workdir / name).write_text("[]", encoding="utf-8")
     monkeypatch.setattr(games_tab, "pd", say.Broken(error, {"DataFrame": pd.DataFrame}))
+
+
+def game_files_that_are_not_lists_of_records(monkeypatch: pytest.MonkeyPatch, error: BaseException, workdir: Path | None) -> None:
+    """The files of the tab are under the directory of the test, and four of them hold what the failed request said where their records should be.
+
+    One shape each, the ones no ETL of the tab writes (T-436): an object, a list of scalars, an object of lists, a list of empty things.
+    """
+    game_files_under(monkeypatch, workdir)
+    said = str(error)
+    for name, held in (("deals.json", {"error": said}), ("giveaways.json", [said]), ("bundles.json", {"title": [said], "link": [said]}), ("itchio_trending.json", [None, said])):
+        (workdir / name).write_text(json.dumps(held), encoding="utf-8")
 
 
 def a_tracker_file_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, error: BaseException, workdir: Path | None) -> None:
@@ -123,15 +151,22 @@ def a_tracker_file_whose_being_there_cannot_be_told(monkeypatch: pytest.MonkeyPa
 
 
 GAMES = [
-    say.direct("games:394", games_tab, games_tab.load_deals_data, broken=("deals_repo",), log=True),
-    say.direct("games:491", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
-    say.direct("games:493", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, log=True),
-    say.direct("games:549", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
-    say.direct("games:554", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, log=True),
-    say.direct("games:631", games_tab, games_tab.load_giveaways_data, broken=("giveaways_repo",), log=True),
-    say.direct("games:1023", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_that_cannot_be_read, log=True),
+    # The ids name the line of each handler on the branch this was written on; they were moved to where T-436 left them.
+    say.direct("games:345", games_tab, games_tab.load_deals_data, broken=("deals_repo",), log=True),
+    say.direct("games:447", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
+    say.direct("games:449", games_tab, games_tab.load_bundles_data, fail=game_files_that_pandas_cannot_read, log=True),
+    say.direct("games:512", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, as_type=ValueError, log=True),
+    say.direct("games:517", games_tab, games_tab.load_trending_data, fail=game_files_that_pandas_cannot_read, log=True),
+    say.direct("games:600", games_tab, games_tab.load_giveaways_data, broken=("giveaways_repo",), log=True),
+    say.direct("games:990", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_that_cannot_be_read, log=True),
     # Asked inside the same try since T-422: a repository that fails before its file is read reaches the same line.
-    say.direct("games:1020", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_whose_being_there_cannot_be_told, log=True),
+    say.direct("games:990-unavailable", games_tab, lambda: games_tab._tracker_frame("eshop_jp"), fail=a_tracker_file_whose_being_there_cannot_be_told, log=True),
+    # The four lines that say a file is not a list of records carry no error (T-436), so no type is named in them: what is read of them is
+    # that they never quote what the file holds. Their ids name their line on the branch: they have none on main.
+    *[
+        say.direct(f"games:{line}", games_tab, loader, fail=game_files_that_are_not_lists_of_records)
+        for line, loader in ((277, games_tab.load_deals_data), (375, games_tab.load_bundles_data), (506, games_tab.load_trending_data), (578, games_tab.load_giveaways_data))
+    ],
 ]
 
 
@@ -227,3 +262,22 @@ def test_the_check_sees_a_console_line_that_still_quotes_the_error(caplog: pytes
     said, _ = say.what_was_said(printed, lambda: print("Error (Deals): nothing is named"), caplog, capsys)
     with pytest.raises(AssertionError, match="the console does not name the type"):
         say.assert_named(said, "request", printed=True)
+
+
+def test_the_app_prints_nothing_and_its_main_block_speaks_at_debug() -> None:
+    """T-454: the three ``print`` of the block under ``__main__`` are DEBUG lines of the app's logger.
+
+    The block cannot be run by a test (it starts the server): the source is read as a tree, as the module of Games is for its own.
+    """
+    tree = ast.parse(Path(app_module.__file__).read_text(encoding="utf-8"))
+
+    printed = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"]
+    assert printed == []
+
+    block = next(node for node in tree.body if isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'")
+    said = [(ast.unparse(node.func), ast.unparse(node.args[0])) for node in ast.walk(block) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger"]
+    assert said == [
+        ("logger.debug", "'Verifying data loaded for Watchtower Dashboard:'"),
+        ("logger.debug", "'Shortcuts data loaded successfully.'"),
+        ("logger.debug", "'Shortcuts data might be missing.'"),
+    ]

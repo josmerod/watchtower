@@ -11,6 +11,7 @@ import json
 import os
 import re
 import time
+from zoneinfo import ZoneInfo
 
 import dash
 import dash_bootstrap_components as dbc
@@ -18,6 +19,7 @@ import pandas as pd
 from dash import Input, Output, State, dcc, html
 
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.table import TABLE_SCROLL_STYLE, paginate, pagination_controls, render_items_table
 from src.web.dashboard.utils import DROPDOWN_LABELS, file_exists, get_data_path, parse_date_universal
@@ -451,6 +453,7 @@ def load_linkedin_learning_data():
             "rating": df["rating"],
             "rating_stars": df["rating"].map(_stars),
             "is_free": df["is_free"].map(lambda value: value is True or str(value).strip().lower() in ("true", "1")),
+            "scraped_at": df["scraped_at"],  # the stamp as the file carries it: the unified catalog dates the course by it (T-444)
         }
     ).fillna("N/A")
 
@@ -492,14 +495,50 @@ def ensure_courses_data(force_refresh: bool = False):
 
 
 # --- Layout Rendering Functions ---
-def format_coursera_display_date(dt_obj):
-    """The day a row's stamp names, as the Udemy table shows it: ISO, and "N/A" for a row without a stamp."""
-    if dt_obj is None or pd.isna(dt_obj):
+_MADRID = ZoneInfo("Europe/Madrid")
+# The words that stand for nothing in a cell: the filler of the loaders of the cloud catalogs, and what a missing value reads like.
+_NOTHING = frozenset({"n/a", "nan", "null", "none", "undefined"})
+
+
+def _filled(value):
+    """The value when it says something: not missing, not blank, not an empty list and not a word that stands for nothing; else ``None``."""
+    if isinstance(value, (list, tuple, dict)):
+        return value if value else None
+    if value is None or pd.isna(value):
+        return None
+    text = str(value).strip()
+    return value if text and text.lower() not in _NOTHING else None
+
+
+def _cell(row: dict, key: str):
+    """What a Coursera cell shows: the value when it says something, "N/A" when the key is missing or its value is empty (T-444)."""
+    value = _filled(row.get(key))
+    return value if value is not None else "N/A"
+
+
+def _day_in_madrid(stamp, where: str) -> str:
+    """The day a stamp names in the clock of Madrid; "N/A" when there is no stamp or it names no moment.
+
+    The stamp is read with ``read_stamp()`` (T-409): one without its zone is UTC, and one with it is the instant it names. The day
+    is then the one Spain lives by, as the Primera detección column reads it (T-185). The Coursera and Udemy tables took the day
+    of the stamp as it came, in UTC: during the first hour of the day in Spain in winter, and the first two in summer, UTC still
+    calls it the day before, and they painted that day (T-444).
+
+    Args:
+        stamp: The stamp as the record carries it: a text or a ``datetime``.
+        where: What reads the stamp, for the line of one that names no moment.
+
+    Returns:
+        The day as ``YYYY-MM-DD``, or "N/A".
+    """
+    value = _filled(stamp)
+    if value is None:
         return "N/A"
     try:
-        return dt_obj.strftime("%Y-%m-%d")
-    except Exception:  # not a moment (a text the loader could not read): its first ten characters, as the Udemy table shows
-        return str(dt_obj)[:10]
+        return in_utc(read_stamp(value)).astimezone(_MADRID).strftime("%Y-%m-%d")
+    except ValueError:  # the one class read_stamp() raises; its message quotes the stamp, so the line names the class and nothing else
+        logger.debug(f"Debug (Courses): a stamp read by {where} names no moment (ValueError): its cell shows N/A.")
+        return "N/A"
 
 
 def create_coursera_table(df_subset):
@@ -533,11 +572,11 @@ def create_coursera_table(df_subset):
                             target="_blank",
                         )
                     ),
-                    html.Td(row.get("institution", "N/A")),
-                    html.Td(row.get("subject", "N/A")),
-                    html.Td(row.get("language", "N/A")),
-                    html.Td(row.get("duration", "N/A")),
-                    html.Td(format_coursera_display_date(row.get("scraped_at"))),
+                    html.Td(_cell(row, "institution")),
+                    html.Td(_cell(row, "subject")),
+                    html.Td(_cell(row, "language")),
+                    html.Td(_cell(row, "duration")),
+                    html.Td(_day_in_madrid(row.get("scraped_at"), "the Coursera table")),
                 ]
             )
         )
@@ -562,12 +601,6 @@ def create_udemy_table(df_subset):
     table_header = [html.Thead(html.Tr([html.Th("Título"), html.Th("Idioma"), html.Th("Categoría"), html.Th("Subcategoría"), html.Th("Fecha de alta")]))]
     table_body_rows = []
     for row in df_subset.to_dict("records"):
-        date_str = "N/A"
-        if pd.notna(row.get("scraped_at")):
-            try:
-                date_str = row["scraped_at"].strftime("%Y-%m-%d")
-            except Exception:
-                date_str = str(row["scraped_at"])[:10]
         table_body_rows.append(
             html.Tr(
                 [
@@ -575,7 +608,7 @@ def create_udemy_table(df_subset):
                     html.Td(row.get("language", "N/A")),
                     html.Td(row.get("category", "N/A")),
                     html.Td(row.get("subcategory", "N/A")),
-                    html.Td(date_str),
+                    html.Td(_day_in_madrid(row.get("scraped_at"), "the Udemy table")),
                 ]
             )
         )
@@ -1091,8 +1124,24 @@ def _normalize_course(record: dict, provider: str) -> dict:
     title = record.get("title") or record.get("name") or record.get("course_title") or ""
     url = record.get("url") or record.get("link") or ""
     free_flag = record.get("is_free") or record.get("free") or (str(record.get("price", "")).lower() in ("free", "0", "0.0"))
-    date_value = record.get("published") or record.get("date") or record.get("last_updated") or ""
-    return {"title": str(title), "url": url, "provider": provider, "is_free": bool(free_flag), "date": str(date_value)}
+    return {"title": str(title), "url": url, "provider": provider, "is_free": bool(free_flag), "date": _catalog_date(record)}
+
+
+def _catalog_date(record: dict) -> str:
+    """The date the unified table shows for one course; "N/A" for a course that carries none (T-444).
+
+    ``published``, ``date`` and ``last_updated`` are shown as they came, as before: no source writes them. A course of the three
+    cloud catalogs is dated by the day its loader computed in Madrid from ``first_detected_at`` (``detected_str``, with the hour
+    for GCP Skills Boost). Any other is dated by its stamp, ``scraped_at``: Coursera, Udemy and LinkedIn Learning date their
+    courses by it, and the catalog looked for the three names above alone, so «Fecha» stood empty for every provider.
+    """
+    stated = record.get("published") or record.get("date") or record.get("last_updated")
+    if stated:
+        return str(stated)
+    detected = _filled(record.get("detected_str"))
+    if detected is not None:
+        return str(detected)[:10]
+    return _day_in_madrid(record.get("scraped_at"), "the unified catalog")
 
 
 def unified_catalog() -> list[dict]:
@@ -1142,7 +1191,7 @@ def _unified_courses_table(courses: list[dict]):
         },
         {"header": "Proveedor", "cell": lambda c: dbc.Badge(c["provider"], color="secondary")},
         {"header": "Gratis", "cell": lambda c: "✅" if c["is_free"] else "—"},
-        {"header": "Fecha", "cell": lambda c: c["date"][:10] if c["date"] else ""},
+        {"header": "Fecha", "cell": lambda c: c["date"][:10]},
     ]
     return render_items_table(courses, columns, empty_message="Sin resultados.", wrap_scroll=False)
 

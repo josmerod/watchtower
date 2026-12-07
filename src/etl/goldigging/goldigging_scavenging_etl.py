@@ -9,13 +9,14 @@ from urllib.parse import urlsplit
 import pandas as pd
 from dateutil import parser as date_parser
 
+from src.exceptions.base import error_text
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 
 # Local utilities
 from src.utils.logging import get_logger
 
-logger = get_logger("ScavengingETL")
+logger = get_logger("src.etl.goldigging.goldigging_scavenging_etl")
 
 # Constants
 CONFIG_FILE = Path(__file__).parent / "scavenging.json"
@@ -63,7 +64,7 @@ def load_config() -> dict[str, Any]:
         with open(CONFIG_FILE, encoding="utf-8") as f:
             return json.load(f)
     except json.JSONDecodeError as e:
-        logger.error(f"Invalid JSON in {CONFIG_FILE}: {e}")
+        logger.error(f"Invalid JSON in {CONFIG_FILE}: {error_text(e)}")
         return {}
 
 
@@ -186,13 +187,13 @@ def _write_output(entries: list[dict[str, Any]], json_path: Path, csv_path: Path
     try:
         write_json_whole(json_path, entries)
     except (OSError, TypeError, ValueError) as e:
-        logger.error(f"Error writing JSON to {json_path}: {e}")
+        logger.error(f"Error writing JSON to {json_path}: {error_text(e)}")
 
     try:
         df = pd.DataFrame(entries)
         df.to_csv(csv_path, index=False, encoding="utf-8")
     except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-        logger.error(f"Error writing CSV to {csv_path}: {e}")
+        logger.error(f"Error writing CSV to {csv_path}: {error_text(e)}")
 
 
 def main() -> None:

@@ -421,6 +421,32 @@ def test_what_is_allowed_is_still_there(key: tuple[str, str, str]) -> None:
 
 
 # ---------------------------------------------------------------------------------------------
+# The repositories of the dashboard, read the same way (T-454)
+# ---------------------------------------------------------------------------------------------
+
+REPOSITORIES = CHECKOUT / "src" / "repositories"
+
+
+def _repository_modules() -> list[Path]:
+    """Every module of the repositories: the base, the repositories of the tabs and the manager."""
+    return sorted(path for path in REPOSITORIES.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def _of_the_package(path: Path) -> str:
+    return path.relative_to(REPOSITORIES).as_posix()
+
+
+@pytest.mark.parametrize("path", _repository_modules(), ids=_of_the_package)
+def test_no_repository_quotes_the_error_or_prints_its_traceback(path: Path) -> None:
+    """The repositories are read as the components are: until T-454 nothing read ``src/repositories``, and its base wrote the exception as it was for
+    every file it could not read. Nothing of the package is on ``ALLOWED``: a line that must stay gets its entry, with its reason."""
+    relative = _of_the_package(path)
+    failures = _failures_of(path.read_text(encoding="utf-8"))
+    if failures:
+        pytest.fail("\n".join(f"{relative}:{f.line}: {f.function}: {f.kind} ({f.how}): {f.start}" for f in failures))
+
+
+# ---------------------------------------------------------------------------------------------
 # The guard itself, on a sample module
 # ---------------------------------------------------------------------------------------------
 

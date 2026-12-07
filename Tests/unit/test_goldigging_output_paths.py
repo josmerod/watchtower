@@ -6,6 +6,7 @@ data/scavenging/ directory. No network, no real data/ files touched.
 """
 
 import json
+import logging
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -16,17 +17,20 @@ import src.etl.goldigging.epic_free_games_etl as epic_etl
 import src.etl.goldigging.goldigging_scavenging_etl as rss_etl
 from src.etl.goldigging.audible_releases_etl import AudibleReleasesETL
 from src.etl.goldigging.gumroad_scraper_etl import GumroadScraperETL
-from src.etl.goldigging.humble_books_etl import HumbleBook, HumbleBooksETL, HumbleOffer
+from src.etl.goldigging.humble_books_etl import HumbleBook, HumbleBooksETL, HumbleBundle, HumbleBundlePage, HumbleOffer
 from src.etl.goldigging.viajeros_piratas_etl import ViajerosPrivatasETL
 from src.models.ecommerce import GumroadProduct, TravelDeal
 
 
 class _FakeSettings:
-    """Minimal settings stand-in redirecting BaseETL dirs under tmp_path."""
+    """Minimal settings stand-in redirecting BaseETL dirs under tmp_path.
+
+    ``cleanup_old_data_days`` is 0: by the rule of the base class itself, 0 purges nothing, so the step of the retention runs and takes no file (T-443).
+    """
 
     def __init__(self, project_root):
         self.project_root = str(project_root)
-        self.etl = SimpleNamespace(batch_size=100)
+        self.etl = SimpleNamespace(batch_size=100, cleanup_old_data_days=0)
 
 
 @pytest.fixture
@@ -180,3 +184,22 @@ def test_rss_aggregator_writes_canonical_only(tmp_path, monkeypatch):
     # Per-source debug output also lives under the canonical dir now.
     assert (out_dir / "courses" / "ipt_entries.json").is_file()
     assert not (tmp_path / "data" / "scavenging").exists()
+
+
+# --- A whole run: the retention of the base class runs under the double of the settings (T-443) ---
+
+
+def test_a_run_reaches_the_retention_and_no_line_of_it_is_written(fake_root, monkeypatch, caplog):
+    """The double of the settings carries for how many days the files of the runs are kept (T-443). The purge of the base class reads it: without it the step failed inside its own handler, where no test of this file saw it. With 0 nothing is purged, and the run ends well."""
+    etl = HumbleBooksETL()
+    # A made-up address, in the shape of a bundle of the index site: no site is asked.
+    bundle = HumbleBundle(title="Tech Bundle A", url="https://example.invalid/bundles/356", humble_url="", formats=["ebook"], starts_at=None, ends_at=None)
+    page = HumbleBundlePage(bundle=bundle, html='<div class="book-list-item"><h4 class="book-title"><a href="/books/9">One book</a></h4></div>')
+    monkeypatch.setattr(etl, "extract", lambda: [page])  # read from no site: the run goes on to its load
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        metrics = etl.run()
+
+    assert metrics.records_loaded == 1 and metrics.is_successful
+    assert (fake_root / "data" / "humble_books" / "output" / "humble_books_latest.json").is_file()
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("Retention")] == []  # the step ran, and nothing in it failed

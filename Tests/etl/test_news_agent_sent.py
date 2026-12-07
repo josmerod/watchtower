@@ -37,7 +37,7 @@ READERS = [
     ("news_get_producthunt_radar", lambda module: module.fetch_producthunt()),
     ("news_get_spanish_tech", lambda module: module.fetch_feeds()),
     ("news_get_sth", lambda module: module.fetch_servethehome()),
-    ("news_get_unraid_forums", lambda module: module._fetch_feed(ADDRESS)),
+    ("news_get_unraid_forums", lambda module: module._fetch_feed(ADDRESS, "announcements")),
     ("news_get_valencia_local", lambda module: module.fetch_feeds()),
     ("news_get_venturebeat", lambda module: module.fetch_venturebeat_feed("a_feed", ADDRESS)),
     ("news_get_xataka", lambda module: module.fetch_xataka()),

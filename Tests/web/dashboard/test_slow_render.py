@@ -50,6 +50,21 @@ def test_a_slow_callback_request_leaves_one_line_without_the_values_it_sent(capl
     assert not app_module._render_started  # teardown forgot the request
 
 
+def test_the_slow_line_cuts_what_the_client_sent_and_writes_its_line_breaks_escaped(caplog) -> None:
+    """The slow-render line quotes what the page asked for, and that is the client's text: nothing bounded its length, and a raw line
+    break in it cut the line of the log in two (the family of T-452). The three keys it quotes are cut and written in one line."""
+    body = {"output": "first\nsecond" + "x" * 5_000, "outputs": ["y" * 5_000], "inputs": [], "changedPropIds": ["search.value\na forged line"]}
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        _run_hooks("/_dash-update-component", body, elapsed=4.3)
+
+    slow = [record.getMessage() for record in caplog.records if record.getMessage().startswith("Slow render:")]
+    assert len(slow) == 1
+    assert "\n" not in slow[0] and "\r" not in slow[0]
+    assert "first\\nsecond" in slow[0] and "search.value\\na forged line" in slow[0]
+    assert "x" * 200 not in slow[0] and "y" * 200 not in slow[0]  # nowhere in the line do 200 characters of the client stand in a row
+    assert len(slow[0]) < 600
+
+
 def test_a_quick_callback_request_leaves_nothing(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         _run_hooks("/_dash-update-component", BODY, elapsed=0.4)

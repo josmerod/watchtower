@@ -5,8 +5,10 @@ It handles pagination and extracts deal information including price, destination
 """
 
 import asyncio
+import concurrent.futures
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
@@ -21,7 +23,11 @@ from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("ViajerosPrivatasETL")
+logger = get_logger("src.etl.goldigging.viajeros_piratas_etl")
+
+# Where the HTML of a page that could not be read is kept, as evidence (T-449): its path from the root of the project, as the base
+# class lays the folders of an ETL out (data/<name>/output/)
+KEPT_PAGE = Path("data") / "viajeros_piratas" / "output" / "debug_viajeros_piratas.html"
 
 
 class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
@@ -36,7 +42,10 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         super().__init__(
             name="viajeros_piratas",
             description="Scrapes travel deals from Viajeros Piratas website",
-            enable_checkpointing=True,
+            # No checkpoint: a run reads every page, from the first one. The checkpoint of the page made a run after a failed one start
+            # where that one died, with nothing read, and the load then overwrote the file with the tail alone. The source is ten
+            # pages and under a minute, so a run that failed costs the next one its whole reading.
+            enable_checkpointing=False,
             max_retries=3,
             retry_delay=5,
         )
@@ -81,6 +90,21 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         page.set_default_timeout(self.page_timeout)
 
         return browser, page
+
+    async def _keep_the_page(self, page: Page, page_num: int) -> None:
+        """Keep the HTML of a page that could not be read, as evidence (T-449).
+
+        The file is the one the first page used to be written to on every run, with a line at INFO, and nothing read it. It is written
+        now only for a page whose deals are lost, and the next page that fails overwrites it. One line at WARNING names the page and
+        the file by its path from the root of the project, never an address. When the HTML cannot be read or written, one line says
+        so instead: the evidence never decides how the run ends.
+        """
+        try:
+            (self.output_dir / KEPT_PAGE.name).write_text(await page.content(), encoding="utf-8")
+        except Exception as e:  # broad by design: no run is worth the evidence, and the error of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"The HTML of page {page_num} could not be kept as evidence: {error_text(e)}")
+            return
+        self.logger.warning(f"Page {page_num} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
 
     def _parse_relative_time(self, time_str: str) -> datetime:
         """Parse relative time strings like 'hace 21 horas' into a datetime.
@@ -162,17 +186,6 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             # Wait for the page to load
             await page.wait_for_load_state("networkidle", timeout=self.wait_timeout)
 
-            # Save debug HTML for first page (moved before selector wait)
-            if page_num == 1:
-                try:
-                    debug_content = await page.content()
-                    debug_file = self.output_dir / "debug_viajeros_piratas.html"
-                    with open(debug_file, "w", encoding="utf-8") as f:
-                        f.write(debug_content)
-                    self.logger.info(f"Saved debug HTML to {debug_file}")
-                except Exception as e:  # broad by design: Playwright page.content() debug dump
-                    self.logger.warning(f"Failed to save debug HTML: {e}")
-
             # The selectors the page is read with, in order: the first that finds deal cards wins
             deal_selectors = [
                 "a[href*='/vacaciones/']",
@@ -186,10 +199,13 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
 
             # Wait for the deals to be present, with the selectors the page is then read with (T-417). Until 2026-12-06 the wait asked for
             # "article, .deal, .offer, .post": the page no longer had them, so the wait ran out on every page, ten seconds each.
+            the_wait_ran_out = False
             try:
                 await page.wait_for_selector(", ".join(deal_selectors), timeout=self.wait_timeout)
             except Exception as e:  # broad by design: Playwright navigation on external site
-                self.logger.warning(f"Timeout waiting for selectors: {e}")
+                # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                self.logger.warning(f"Timeout waiting for selectors: {error_text(e)}")
+                the_wait_ran_out = True
                 # Continue to try parsing anyway, as content might be there just not matching selectors exactly
 
             deal_elements = []
@@ -211,6 +227,11 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
 
             if not deal_elements:
                 self.logger.warning(f"No deal elements found on page {page_num}")
+                if the_wait_ran_out:
+                    # The page showed none of its deals in time, and it has none to read: the deals of the page are lost, and its HTML
+                    # is the evidence of what the site answered. A page that showed its listing with no deal in it is simply empty
+                    # (T-449).
+                    await self._keep_the_page(page, page_num)
                 return deals
 
             for idx, element in enumerate(deal_elements, 1):
@@ -221,12 +242,14 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                         deals.append(deal_data)
 
                 except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                    self.logger.warning(f"Error extracting deal {idx} on page {page_num}: {e}")
+                    # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                    self.logger.warning(f"Error extracting deal {idx} on page {page_num}: {error_text(e)}")
                     continue
             # The count of the page is said once, by the loop over the pages (T-417): there it stands next to its warning for a page that gave none
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.error(f"Error extracting deals from page {page_num}: {e}")
+            # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+            self.logger.error(f"Error extracting deals from page {page_num}: {error_text(e)}")
 
         return deals
 
@@ -329,7 +352,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             )
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.warning(f"Error extracting single deal: {e}")
+            # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"Error extracting single deal: {error_text(e)}")
             return None
 
     async def _extract_async(self) -> list[TravelDealRawData]:
@@ -359,18 +383,14 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                 page = await context.new_page()
                 page.set_default_timeout(self.page_timeout)
 
-                # Load checkpoint if available
-                start_page = 1
-                if self.current_checkpoint:
-                    start_page = self.current_checkpoint.metadata.get("current_page", 1)
-                    self.logger.info(f"Resuming from page {start_page}")
-
-                for page_num in range(start_page, self.max_pages + 1):
+                # Every page, from the first one, whatever a checkpoint of a run before says (see the constructor)
+                for page_num in range(1, self.max_pages + 1):
                     self.logger.info(f"Scraping page {page_num}/{self.max_pages}")
 
                     url = self._build_url(page_num)
                     self.logger.info(f"Generated URL: {url}")
 
+                    page_deals: list[TravelDealRawData] = []
                     try:
                         # Navigate to page
                         await page.goto(
@@ -393,30 +413,20 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                         all_deals.extend(page_deals)
                         self.logger.info(f"Extracted {len(page_deals)} deals from page {page_num}")
 
-                        # Update checkpoint
-                        if self.enable_checkpointing:
-                            if not self.current_checkpoint:
-                                from src.etl.base import ETLCheckpoint
-
-                                self.current_checkpoint = ETLCheckpoint(
-                                    etl_name=self.name,
-                                    checkpoint_id=f"{self.name}_{utc_now().isoformat()}",
-                                    timestamp=utc_now(),
-                                    metadata={},
-                                )
-                            self.current_checkpoint.metadata["current_page"] = page_num
-                            self.current_checkpoint.processed_count = len(all_deals)
-                            self._save_checkpoint(self.current_checkpoint)
-
                         # Brief pause between pages
                         await page.wait_for_timeout(2000)
 
                     except PlaywrightTimeoutError:
                         self.logger.error(f"Timeout on page {page_num}")
+                        await self._keep_the_page(page, page_num)  # the page never loaded in time, and the reading ends here (T-449)
                         break
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
                         # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
                         self.logger.error(f"Error on page {page_num}: {error_text(e)}")
+                        if not page_deals:
+                            # The page gave no deal, so it was not read: its HTML is the evidence of what the site answered. A page that gave
+                            # its deals was read, and keeps nothing (T-449).
+                            await self._keep_the_page(page, page_num)
                         continue
 
             finally:
@@ -426,28 +436,28 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         self.logger.info(f"Extracted {len(all_deals)} total deals from {self.max_pages} pages")
         return all_deals
 
+    def _read_in_its_own_loop(self) -> list[TravelDealRawData]:
+        """The reading on a loop of its own, in the thread that calls: for a thread where a loop already runs."""
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(self._extract_async())
+        finally:
+            loop.close()
+
     def extract(self) -> list[TravelDealRawData]:
         """Extract raw deal data from Viajeros Piratas using Playwright."""
+        # The reading is a coroutine, and it needs a loop that nothing else uses. Which way it gets one is decided here, before
+        # any of it runs: ``asyncio.get_running_loop()`` says whether a loop runs in this thread. The reading used to be wrapped
+        # in a handler of ``RuntimeError``, for the thread where asyncio has no loop to give, and any such error raised inside
+        # the reading, by the browser or by asyncio, was answered with a second run of the whole reading (T-441). An error
+        # raised inside the reading comes out now, and one reading is made per call.
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                import concurrent.futures
-
-                def run_in_thread():
-                    new_loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(new_loop)
-                    try:
-                        return new_loop.run_until_complete(self._extract_async())
-                    finally:
-                        new_loop.close()
-
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    future = executor.submit(run_in_thread)
-                    return future.result()
-            else:
-                return loop.run_until_complete(self._extract_async())
+            asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(self._extract_async())
+            return asyncio.run(self._extract_async())  # no loop runs in this thread
+        with concurrent.futures.ThreadPoolExecutor() as executor:  # a loop runs in this thread: the reading gets its own, in another thread
+            return executor.submit(self._read_in_its_own_loop).result()
 
     def transform(self, data: list[TravelDealRawData]) -> list[TravelDeal]:
         """Transform raw deal data into structured TravelDeal objects."""
@@ -460,7 +470,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
                     transformed_deals.append(deal)
 
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:
-                self.logger.error(f"Error transforming deal {raw_deal.deal_id}: {e}")
+                # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+                self.logger.error(f"Error transforming deal {raw_deal.deal_id}: {error_text(e)}")
                 continue
 
         self.logger.info(f"Transformed {len(transformed_deals)} deals")
@@ -503,7 +514,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             )
 
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as e:
-            self.logger.error(f"Error parsing deal data for {raw_deal.deal_id}: {e}")
+            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+            self.logger.error(f"Error parsing deal data for {raw_deal.deal_id}: {error_text(e)}")
             return None
 
     def load(self, data: list[TravelDeal]) -> None:
@@ -527,7 +539,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             write_json_whole(json_file, deals_data, default=str)
             self.logger.info(f"Saved {len(deals_data)} deals to {json_file}")
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"Error saving JSON file: {e}")
+            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+            self.logger.error(f"Error saving JSON file: {error_text(e)}")
 
         # Save as CSV
         csv_file = self.output_dir / "viajeros_piratas_deals.csv"
@@ -538,7 +551,8 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             df.to_csv(csv_file, index=False, encoding="utf-8")
             self.logger.info(f"Saved {len(deals_data)} deals to {csv_file}")
         except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            self.logger.error(f"Error saving CSV file: {e}")
+            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
+            self.logger.error(f"Error saving CSV file: {error_text(e)}")
 
 
 def main():

@@ -152,11 +152,11 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                                     }
                                     course_elements.append(element_data)
                             except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                                self.logger.debug(f"Error extracting from element: {e}")
+                                self.logger.debug(f"Error extracting from element: {error_text(e)}")
                                 continue
                         break
                 except Exception as e:  # broad by design: Playwright selector strategy attempts on messy DOM
-                    self.logger.debug(f"Selector {selector} failed: {e}")
+                    self.logger.debug(f"Selector {selector} failed: {error_text(e)}")
                     continue
 
             # If no elements found with Playwright selectors, fall back to BeautifulSoup parsing
@@ -297,7 +297,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
             return course_data
 
         except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
-            self.logger.warning(f"Error extracting course from element: {e}")
+            self.logger.warning(f"Error extracting course from element: {error_text(e)}")
             return None
 
     def _build_full_url(self, relative_url: str) -> str:
@@ -335,7 +335,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                 transformed.append(course)
 
             except (ValueError, TypeError, KeyError, AttributeError) as e:
-                self.logger.warning(f"Error transforming course data: {e}")
+                self.logger.warning(f"Error transforming course data: {error_text(e)}")
                 self.metrics.records_failed += 1
                 continue
 
@@ -361,7 +361,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                     existing_courses = json.load(f)
                 self.logger.info(f"Loaded {len(existing_courses)} existing courses")
             except (OSError, json.JSONDecodeError) as e:
-                self.logger.warning(f"Could not load existing courses: {e}")
+                self.logger.warning(f"Could not load existing courses: {error_text(e)}")
 
         # Combine and deduplicate by URL (keep newer scraped_at). The stamps are compared as instants, through the one date reader:
         # as text, 10:00:00Z was more than 10:00:00.25+00:00, and it is a quarter of a second earlier.
@@ -399,10 +399,10 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
             except ImportError:
                 self.logger.info("Pandas not available, skipping CSV export")
             except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-                self.logger.warning(f"Could not save to CSV: {e}")
+                self.logger.warning(f"Could not save to CSV: {error_text(e)}")
 
         except Exception as e:  # broad by design: whole save function incl. json + pandas
-            self.logger.error(f"Error saving courses: {e}")
+            self.logger.error(f"Error saving courses: {error_text(e)}")
             raise
 
 

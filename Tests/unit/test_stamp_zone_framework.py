@@ -27,6 +27,7 @@ from src.etl import run_summary as rs
 from src.etl.base import ETLCheckpoint, ETLError, SimpleETL
 from src.etl.circuit_breaker import CircuitBreaker
 from src.utils import etl_runs
+from src.web.dashboard import app as app_module
 from src.web.dashboard import health_monitor as dashboard
 from src.web.dashboard import models as dashboard_models
 from src.web.dashboard.components import metrics_tab
@@ -518,6 +519,56 @@ def test_the_times_of_the_summary_read_every_way_and_write_one() -> None:
     assert all(moment is None or moment.tzinfo is None for moment in summary.last_etl_run_times.values())
     assert summary.model_dump()["last_etl_run_times"] == {"offset": ZONED, "zulu": ZONED, "naked": ZONED, "never": None}
     assert json.loads(summary.model_dump_json())["last_etl_run_times"] == {"offset": ZONED, "zulu": ZONED, "naked": ZONED, "never": None}
+
+
+# --- The health of the dashboard: where it looks for its data (T-462) ---
+#
+# ``HealthMonitor()`` took ``data`` from the folder the process was started in, and the dashboard builds it with the default:
+# started from anywhere else, ``/health`` and ``/metrics`` read no run. A relative ``data_dir`` is the one under the project root
+# now; an absolute one is taken as it is. The root the monitor reads is the name of its own module, and the client is the one
+# ``test_log_types_app_and_utilities`` builds: Flask's, on the server of the dashboard's own app.
+
+
+def test_a_relative_data_dir_of_the_health_monitor_is_under_the_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-462: the default is the ``data`` of the project root, wherever the current directory is."""
+    project = tmp_path / "project"
+    started_from = tmp_path / "started_from" / "data" / "metrics"
+    started_from.mkdir(parents=True)
+    monkeypatch.chdir(started_from)
+    monkeypatch.setattr(dashboard, "get_project_root", lambda: str(project))
+
+    monitor = dashboard.HealthMonitor()
+
+    assert monitor.data_dir == project / "data"
+    assert monitor.metrics_dir == project / "data" / "metrics"
+
+
+def test_an_absolute_data_dir_of_the_health_monitor_is_taken_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests of the stamps above hand ``str(tmp_path / "data")``: an absolute path names its own root."""
+    monkeypatch.setattr(dashboard, "get_project_root", lambda: str(tmp_path / "project"))
+    given = tmp_path / "given"
+
+    monitor = dashboard.HealthMonitor(str(given))
+
+    assert monitor.data_dir == given and monitor.metrics_dir == given / "metrics"
+
+
+def test_the_health_and_metrics_routes_read_the_data_of_the_project_wherever_the_process_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-462: started from a folder that holds a ``data`` of its own, with no run in it, the two routes answer with the runs of the project."""
+    project = tmp_path / "project"
+    runs = _three_etls(project)
+    started_from = tmp_path / "started_from"
+    _write(started_from / "data" / "metrics" / "etl_runs_latest.json", {"generated_at": "2026-12-06T06:00:04", "runs": {}})
+    monkeypatch.setattr(dashboard, "get_project_root", lambda: str(project))
+    monkeypatch.chdir(started_from)
+    monkeypatch.setattr(app_module, "health_monitor", dashboard.HealthMonitor())  # the app built its own when it was imported
+    client = app_module.server.test_client()
+
+    health = client.get("/health").get_json()
+    metrics = client.get("/metrics").get_json()
+
+    assert health["status"] == "ok" and health["details"]["total_etl_runs"] == 3
+    assert metrics["total_sources"] == 3 and sorted(metrics["last_etl_run_times"]) == sorted(runs)
 
 
 # --- The Metrics tab reads the summaries: a reader that changes nothing and takes every way ---

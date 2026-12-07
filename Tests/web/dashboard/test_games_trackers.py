@@ -181,7 +181,7 @@ def root(tmp_path, monkeypatch) -> Path:
         file_name = tracker["file"]
         (tmp_path / file_name).write_text(json.dumps(RECORDS[key](), ensure_ascii=False), encoding="utf-8")
         monkeypatch.setitem(tracker, "repos", {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]})
-    for name in ("deals_repo", "giveaways_repo", "trending_repo"):
+    for name in ("deals_repo", "giveaways_repo"):
         monkeypatch.setattr(games_tab, name, games_tab.GamesRepository(str(tmp_path / f"{name}.json")))
     return tmp_path
 
@@ -192,7 +192,7 @@ def _only_tracker_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *names: 
     monkeypatch.setattr(games_tab, "get_data_path", lambda domain, name: str(tmp_path / name))
     for tracker in games_tab.GAME_TRACKERS.values():
         monkeypatch.setitem(tracker, "repos", {name: games_tab.GamesRepository(str(tmp_path / name)) for name in tracker["repos"]})
-    for name in ("deals_repo", "giveaways_repo", "trending_repo"):
+    for name in ("deals_repo", "giveaways_repo"):
         monkeypatch.setattr(games_tab, name, games_tab.GamesRepository(str(tmp_path / f"{name}.json")))
     for name, records in (("key_shop_deals.json", RECORDS["key_shops"]), ("fanatical_deals.json", _fanatical_records)):
         if name in names:
@@ -873,6 +873,22 @@ def test_a_file_that_nothing_can_date_is_not_called_stale(tmp_path) -> None:
 
     assert games_tab._items_last_seen([{"title": "A deal", "last_seen_at": None}], gone) is None
     assert games_tab._items_last_seen([], gone) is None
+
+
+def test_a_file_with_the_stamps_of_before_next_to_those_of_today_is_dated_by_its_newest_item(tmp_path) -> None:
+    """Mixed (T-427): a run keeps the first sighting of a known record as the file wrote it, so the file of a tracker holds the
+    stamps of before, without their zone, next to the stamps of today. The file is dated by its newest item whichever class that
+    one is in, and a stamp without its zone is UTC: read as the clock of Madrid, the bare stamp here would be an hour older than
+    the other, and the file would be dated by that one."""
+    gone = SimpleNamespace(data_path=tmp_path / "fanatical_deals.json")  # no file there: only the stamps date it
+    newest = pd.Timestamp("2026-11-25 06:00", tz="UTC")
+    bare_is_newest = [{"last_seen_at": "2026-11-25T06:00:00"}, {"last_seen_at": "2026-11-25T05:30:00+00:00"}]
+    zoned_is_newest = [{"last_seen_at": "2026-11-25T05:30:00"}, {"last_seen_at": "2026-11-25T07:00:00+01:00"}]
+    one_instant_in_two_ways = [{"last_seen_at": "2026-11-25T06:00:00"}, {"last_seen_at": "2026-11-25T07:00:00+01:00"}]
+
+    assert games_tab._items_last_seen(bare_is_newest, gone) == newest
+    assert games_tab._items_last_seen(zoned_is_newest, gone) == newest
+    assert games_tab._items_last_seen(one_instant_in_two_ways, gone) == newest
 
 
 def test_the_threshold_of_a_keyed_file_is_the_one_the_watcher_holds() -> None:

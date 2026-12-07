@@ -246,14 +246,15 @@ def test_a_run_where_no_feed_gives_an_entry_fails_and_the_previous_file_stays_ho
 
 @pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING, ids=["cannot be read", "answers with no entry"])
 def test_a_first_run_with_a_feed_that_gives_nothing_writes_what_it_read_and_says_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture, gives: Any, ending: str):
-    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says how much was kept, nothing, and why."""
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says that nothing was kept, why the feed gave nothing, and
+    that the previous file held none of its entries (T-438)."""
     _serve(monkeypatch, {SELFHST: gives, LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
 
     assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image"]
-    assert _kept_lines(caplog) == [f"Kept 0 entries of {SELFHST_PLATFORM} from the previous file: {ending}"]
+    assert _kept_lines(caplog) == [f"Kept nothing of {SELFHST_PLATFORM} from the previous file: {ending}, and the file held none of its entries"]
 
 
 def test_a_run_where_every_feed_answers_writes_what_it_read_without_a_line_of_warning(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
@@ -339,7 +340,45 @@ def test_a_previous_file_that_cannot_be_read_keeps_nothing_and_says_it(monkeypat
     assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image"]
     assert _lines(caplog, "WARNING") == [
         f"Could not read the previous file to keep the entries of a feed that is down: {why}",
-        f"Kept 0 entries of {SELFHST_PLATFORM} from the previous file: the feed could not be read in this run",
+        f"Kept nothing of {SELFHST_PLATFORM} from the previous file: the feed could not be read in this run, and the file held none of its entries",
+    ]
+
+
+# ---- T-438: a feed of which the previous file holds nothing keeps nothing, and the line says that there was nothing to keep ----
+
+NOTHING_KEPT = "Kept nothing of {} from the previous file: {}, and the file held none of its entries"
+
+
+def test_a_feed_of_which_the_previous_file_holds_nothing_keeps_nothing_and_says_that_there_was_nothing_to_keep(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """A feed of which the previous file holds no entry: one added to the list after that file was written. Nothing is kept, and the warning says so.
+    Until T-438 it said that zero entries were kept, as it does for a first run, where there is no file at all: it did not say that there was nothing to keep."""
+    _write_previous(tmp_path, [_entry(LINUXSERVER_PLATFORM, "An image of the run before", READ_DAY)])
+    _serve(monkeypatch, {SELFHST: DOWN, LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image"]  # what LinuxServer.io answered replaces its entry of the run before
+    assert _kept_lines(caplog) == [NOTHING_KEPT.format(SELFHST_PLATFORM, "the feed could not be read in this run")]
+    assert not any("http" in record.getMessage() for record in caplog.records if record.levelname in ("WARNING", "ERROR"))
+
+
+def test_two_feeds_that_gave_nothing_say_each_its_own_line_when_the_previous_file_knows_one_and_not_the_other(tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    """One warning per feed, in the order of the feeds, and each says its own thing (T-438): the feed the previous file knows says how many entries were kept, and the
+    other says that none were, because the file held none of it.
+
+    ``main()`` cannot get here with both feeds missing and an entry read: the module has two, and a run where both give nothing reads nothing and fails
+    first (T-413). The step is called as ``main()`` calls it, with the two feeds missing and the entries they gave: none.
+    """
+    _write_previous(tmp_path, [_entry(SELFHST_PLATFORM, "Kept, alone", KEPT_DAY)])
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    entries = etl.keep_missing_feeds([], {SELFHST_PLATFORM: etl.GAVE_NO_ENTRY, LINUXSERVER_PLATFORM: etl.COULD_NOT_BE_READ})
+
+    assert [entry["title"] for entry in entries] == ["Kept, alone"]
+    assert _kept_lines(caplog) == [
+        f"Kept 1 entry of {SELFHST_PLATFORM} from the previous file: the feed gave no entry in this run",
+        NOTHING_KEPT.format(LINUXSERVER_PLATFORM, "the feed could not be read in this run"),
     ]
 
 

@@ -27,6 +27,7 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import utc_name_as_offset
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -41,14 +42,21 @@ ALL_TOPICS_FEED_URL = "https://forums.unraid.net/rss/1-all-unraid-topics.xml/"
 MAX_ITEMS = 25
 
 
-def _fetch_feed(url: str) -> list[dict[str, Any]]:
-    """Fetch and normalize one Invision RSS feed into raw feedparser entries."""
+def _fetch_feed(url: str, feed_name: str) -> list[dict[str, Any]]:
+    """Fetch and normalize one Invision RSS feed into raw feedparser entries.
+
+    Args:
+        url: The address of the feed. It is asked for, and never named at WARNING or above.
+        feed_name: What names the feed in the log: ``announcements`` or ``all-topics``, as the lines of a failed request
+            say it (T-446).
+    """
     logger.info(f"Fetching Unraid feed {url}")
     response = requests.get(url, headers={"User-Agent": WATCHTOWER_USER_AGENT}, timeout=30)
     response.raise_for_status()
     feed = feedparser.parse(response.content)
     if feed.bozo:
-        logger.warning(f"Feed parse warning for {url}: {feed.bozo_exception}")
+        # The class of the error, and its message when it quotes no address (T-410)
+        logger.warning(f"Feed parse warning for the Unraid {feed_name} feed: {error_text(feed.bozo_exception)}")
     return list(feed.entries)
 
 
@@ -86,7 +94,7 @@ def fetch_unraid_forums() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     feed_url, feed_name = NEWS_FEED_URL, "announcements"
     try:
-        raw_entries = _fetch_feed(feed_url)
+        raw_entries = _fetch_feed(feed_url, "announcements")
     except requests.RequestException as exc:
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Could not fetch the Unraid announcements feed: {type(exc).__name__}")
@@ -94,9 +102,9 @@ def fetch_unraid_forums() -> list[dict[str, Any]]:
 
     if not raw_entries:
         logger.warning("Announcements feed empty or unreachable — falling back to the all-topics feed.")
-        feed_url, feed_name = ALL_TOPICS_FEED_URL, "all_topics"
+        feed_url, feed_name = ALL_TOPICS_FEED_URL, "all-topics"  # the name the log gives it, and the one the entries keep in their "feed"
         try:
-            raw_entries = _fetch_feed(feed_url)
+            raw_entries = _fetch_feed(feed_url, "all-topics")
         except requests.RequestException as exc:
             # The type of the error alone: its message may quote an address (T-397).
             logger.error(f"Could not fetch the Unraid all-topics feed either: {type(exc).__name__}")

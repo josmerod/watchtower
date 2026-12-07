@@ -10,6 +10,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.exceptions.base import error_text
 from src.repositories.base_repository import BaseRepository, DataFrameRepository
 from src.utils.logging import get_logger
 
@@ -89,7 +90,8 @@ class RepositoryManager:
                 repo.get(force_refresh=True)
                 self._logger.info(f"Refreshed repository: {key}")
             except Exception as e:
-                self._logger.error(f"Failed to refresh {key}: {e}")
+                # The class of the error, and its message when it names no address (T-410)
+                self._logger.error(f"Failed to refresh {key}: {error_text(e)}")
 
     def clear_cache_all(self) -> None:
         """Clear cache for all repositories."""
@@ -98,7 +100,7 @@ class RepositoryManager:
                 repo.clear_cache()
                 self._logger.debug(f"Cleared cache for: {key}")
             except Exception as e:
-                self._logger.error(f"Failed to clear cache for {key}: {e}")
+                self._logger.error(f"Failed to clear cache for {key}: {error_text(e)}")
 
     def get_available_repositories(self) -> list[str]:
         """Get list of repository identifiers.
@@ -148,7 +150,7 @@ class RepositoryManager:
                         "available": repo.is_available(),
                     }
             except Exception as e:
-                summaries[key] = {"error": str(e)}
+                summaries[key] = {"error": error_text(e)}
 
         return summaries
 
@@ -200,7 +202,7 @@ class AggregatedRepository(DataFrameRepository):
                     dataframes.append(df)
                     self._logger.info(f"Loaded {len(df)} rows from {name}")
             except Exception as e:
-                self._logger.warning(f"Failed to load from {name}: {e}")
+                self._logger.warning(f"Failed to load from {name}: {error_text(e)}")
 
         if not dataframes:
             self._logger.warning("No data loaded from any repository")
@@ -327,13 +329,6 @@ def create_games_repository_manager() -> RepositoryManager:
         DataFrameRepository(
             get_data_path("games", "free_games_latest.json"),
             default_columns=["title", "url", "platform"],
-        ),
-    )
-    manager.register(
-        "new_releases",
-        DataFrameRepository(
-            get_data_path("games", "new_releases_latest.json"),
-            default_columns=["title", "url", "release_date"],
         ),
     )
 

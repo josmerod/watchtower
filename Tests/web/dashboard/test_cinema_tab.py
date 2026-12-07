@@ -458,9 +458,10 @@ class TestEmptyState:
             shown = texts(cinema_tab.render_cinema_tab())
 
         assert NOTHING_PUBLISHED in shown
-        # A file that is there and cannot be read is a failure, unlike one not written yet.
+        # A file that is there and cannot be read is a failure, unlike one not written yet: the tab says so, once. The repository's
+        # own line is at DEBUG since T-454, so it is not among the loud ones.
         loud = [record.levelname for record in caplog.records if record.name in CINEMA_LOGGERS and record.levelname in {"ERROR", "WARNING"}]
-        assert loud == (["ERROR", "WARNING"] if payload == "{not json" else [])
+        assert loud == (["WARNING"] if payload == "{not json" else [])
 
 
 # --- what the last run could not read ---

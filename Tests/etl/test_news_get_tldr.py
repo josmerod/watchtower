@@ -502,3 +502,26 @@ def test_the_line_of_an_entry_that_cannot_be_parsed_names_the_type_of_the_error_
     lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert lines == [f"Error parsing entry from {name}: TypeError" for name in FEEDS]  # once per edition: each one gave that entry
     assert MARK not in "\n".join(record.getMessage() for record in caplog.records)
+
+
+# --- A feed is named by its name, never by its address (T-446) ---
+
+MADE_UP = "https://example.invalid/api/rss/{edition}"  # made up: the three editions are put under it below; no site answers it
+
+
+def test_the_line_of_a_feed_without_entries_names_the_edition_and_never_its_address(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """T-446: the line interpolated the address of the feed. It names the edition by its key in the table of the module, as every other line of the module does."""
+    for edition in etl.FEEDS:
+        monkeypatch.setitem(etl.FEEDS, edition, MADE_UP.format(edition=edition))
+    empty, *rest = list(etl.FEEDS.values())
+    documents = {url: _Answer(_rss(_item(f"A story of {edition}", f"https://tldr.tech/{edition}/a-story"))) for edition, url in etl.FEEDS.items()}
+    calls = _serve(monkeypatch, DEFAULT, **(documents | {empty: _Answer(_rss())}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [call["url"] for call in calls] == [empty, *rest]
+    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.WARNING] == ["No entries in tldr.tech/tech"]
+    assert "example.invalid" not in caplog.text
+    assert [row[3] for row in saved(root)] == list(etl.FEEDS)[1:]  # the edition of each story: the other editions are saved, as before
+    assert sleeps == []

@@ -68,7 +68,8 @@ ALWAYS run Python through **uv** so the locked environment is used.
   `stamp_writers_allowed_platform.py`, with its reason. One module at a time:
   `-k "<a word of its path>"`. `Tests/unit/test_stamp_readers.py` reads every
   module of `src` but the time helpers for a date read by hand (`fromisoformat`,
-  `strptime`, `timestamp`): a stamp of ours is read through `read_stamp()`
+  `strptime`, `timestamp`, and `fromtimestamp` when the call gives no zone): a
+  stamp of ours is read through `read_stamp()`
   (`in_utc(read_stamp(text))` next to an aware clock), and a line that stays goes
   into `ALLOWED` of `Tests/unit/stamp_readers_allowed.py` with a reason that
   starts with `SOURCE:`, `OURS:` or `UNREAD:`. The `UNREAD` entries are reader
@@ -257,9 +258,11 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
 
 ## Testing
 
-- Tests live in `Tests/` (`test_*.py` / `*_test.py`), grouped by area
-  (`unit/`, `etl/`, `api/`, `dashboard/`, `e2e/`, ...). `--strict-markers` is
-  on and only `e2e` and `slow` are registered.
+- Tests live in `Tests/`, named `test_*.py`, grouped by area (`unit/`, `etl/`,
+  `api/`, `dashboard/`, `e2e/`, ...). `--strict-markers` is on and only `e2e`
+  and `slow` are registered. The hook `check-test-names` fails a module under
+  `Tests/` that holds tests under another name and a `test_*.py` outside
+  `Tests/`: pytest never collects either.
 - Unit tests never hit real external services: fixtures and stubs only.
 - A test that runs a coroutine calls `run_coroutine()` from `Tests/conftest`,
   never `asyncio.run()`: the browser specs keep Playwright's sync client alive
@@ -267,6 +270,11 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   `asyncio.run()` passes alone and fails in the whole suite (T-321). When the
   code under test calls `asyncio.run()` itself, redirect it with
   `monkeypatch.setattr(asyncio, "run", run_coroutine)`.
+- The project's logging is configured once in `pytest_configure`, before
+  any test runs: the first `get_logger()` of a process clears the handlers
+  of the root logger, and inside a test that clear dropped the handler
+  `caplog` had just put there — that test captured nothing and passed in
+  its file but failed alone (T-463). Never let a test be the first.
 - Two guards fail when a shared list gets out of date:
   `Tests/unit/test_tab_render.py` (tab renderers) and
   `Tests/unit/test_deploy.py` (what the container ships).
@@ -281,7 +289,8 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   imperative; small, focused commits; branches `feat/`, `fix/`, `chore/`,
   `docs/` + kebab-case.
 - pre-commit (`.pre-commit-config.yaml`) runs on every commit: Ruff, codespell,
-  detect-secrets, shellcheck and file hygiene hooks. The pre-push hook runs the
+  detect-secrets, shellcheck, file hygiene hooks and `check-test-names`
+  (`scripts/check_test_names.py`, stdlib only). The pre-push hook runs the
   full pytest suite in two sequential halves (`scripts/pre_push_tests.py`: the
   half without browsers peaks at about 5 GB, one process of the whole suite at
   7–8 GB; about 5 minutes on a laptop, 1 in CI) when the push touches code —

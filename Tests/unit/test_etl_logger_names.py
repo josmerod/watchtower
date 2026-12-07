@@ -70,6 +70,21 @@ NAMED_IN_T388 = frozenset(
     }
 )
 
+# The seven scripts of the package of goldigging that named their logger by hand until N7: a name of one's own choosing
+# hides which module wrote a line, and two scripts under one name merge their lines. One of them, ``goldigging_youtube_posts``,
+# is no entry of the cycle: its five wrappers call its ``main``, so it is read here by its path and not off ``ETL_SCRIPTS``.
+NAMED_IN_N7 = frozenset(
+    {
+        "src/etl/goldigging/abtorrents_etl.py",
+        "src/etl/goldigging/audible_releases_etl.py",
+        "src/etl/goldigging/epic_free_games_etl.py",
+        "src/etl/goldigging/goldigging_deeplearningai_courses.py",
+        "src/etl/goldigging/goldigging_scavenging_etl.py",
+        "src/etl/goldigging/goldigging_youtube_posts.py",
+        "src/etl/goldigging/humble_books_etl.py",
+    }
+)
+
 
 def _dotted(script: str) -> str:
     """The dotted path of a script: the name its logger takes."""
@@ -223,6 +238,19 @@ def test_the_scripts_of_t388_name_their_own_path() -> None:
     wrong = []
     for script in sorted(NAMED_IN_T388):
         named = _module_level_logger_names((REPO_ROOT / script).read_text(encoding="utf-8"))
+        if named != [_dotted(script)]:
+            wrong.append(f"{script} names {named}, not {_dotted(script)}")
+    assert wrong == [], "\n".join(wrong)
+
+
+def test_the_seven_scripts_that_named_their_logger_by_hand_name_their_own_path() -> None:
+    """Each of the seven names its logger with its own dotted path, so that a name by hand cannot come back."""
+    assert not NAMED_IN_N7 & NAMED_IN_T388, "a script is on both lists"
+    wrong = []
+    for script in sorted(NAMED_IN_N7):
+        path = REPO_ROOT / script
+        assert path.is_file(), f"a script of the list that is gone: {script}"
+        named = _module_level_logger_names(path.read_text(encoding="utf-8"))
         if named != [_dotted(script)]:
             wrong.append(f"{script} names {named}, not {_dotted(script)}")
     assert wrong == [], "\n".join(wrong)

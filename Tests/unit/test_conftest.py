@@ -1,6 +1,6 @@
-"""The suite runs as if from a plain shell, even when a git hook started it, and leaves nothing behind: not under
-``data/`` or ``logs/`` of the checkout, not in the temporary folder of the session's logs. And it starts a coroutine
-through the one helper that still works after the browser specs."""
+"""The suite runs as if from a plain shell, even when a git hook started it, configures the project's logging before
+any test, and leaves nothing behind: not under ``data/`` or ``logs/`` of the checkout, not in the temporary folder of
+the session's logs. And it starts a coroutine through the one helper that still works after the browser specs."""
 
 import asyncio
 import importlib.util
@@ -12,11 +12,12 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 from src.config.settings import Settings
+from src.utils.logging import WatchtowerLogger
 
 CONFTEST = Path(__file__).resolve().parents[1] / "conftest.py"
 REPO_ROOT = CONFTEST.parent.parent
@@ -39,6 +40,43 @@ from src.utils.logging import get_logger
 get_logger("logs-elsewhere").warning("one record to the file")
 print("records in the file:", (folder / "watchtower.log").read_text(encoding="utf-8").count("one record to the file"))
 print("folder:", folder)
+'''
+
+# A session in miniature, as pytest sees one: the handler of ``caplog`` goes on the root logger when a test starts,
+# and then comes the first ``get_logger`` of that test. The same again without the configuration of ``pytest_configure``.
+FIRST_GET_LOGGER = r'''
+import importlib.util
+import logging
+import sys
+
+spec = importlib.util.spec_from_file_location("root_conftest", sys.argv[1])
+conftest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(conftest)
+conftest._logs_elsewhere()
+conftest._logging_configured_first()
+
+from src.utils.logging import WatchtowerLogger, get_logger
+
+
+class Capture(logging.Handler):
+    """What ``caplog`` puts on the root logger: it counts the records and writes nowhere."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.seen += 1
+
+
+root = logging.getLogger()
+capture = Capture()
+root.addHandler(capture)
+get_logger("the.first.module.a.test.imports").warning("one line")
+print("with the hook, the capture saw:", capture.seen)
+WatchtowerLogger._configured = False  # a session whose first get_logger falls inside a test
+get_logger("the.first.module.of.another.session").warning("one line")
+print("without it, the capture saw:", capture.seen - 1)
 '''
 
 
@@ -166,3 +204,49 @@ def test_the_folder_of_the_logs_is_gone_after_the_session(tmp_path: Path) -> Non
     folder = Path(next(line[len("folder: ") :] for line in process.stdout.splitlines() if line.startswith("folder: ")))
     assert folder.name.startswith("watchtower-test-logs-"), folder
     assert not folder.exists(), f"the folder of the logs stayed behind: {folder}"
+
+
+def test_pytest_configure_configures_the_project_s_logging(conftest: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The project's logging is configured before any test, not by the first test that asks for a logger (T-463).
+
+    The first ``get_logger`` of a process configures the root logger and clears its handlers. Under pytest that first
+    call fell inside a test, after ``caplog`` had put its handler on the root: the clear dropped it, and that test
+    captured nothing while its line went out. It passed in its file and failed alone (the test of T-397 in
+    ``test_valencia_events_pages.py``, 2026-12-07).
+    """
+    root = logging.getLogger()
+    handlers_before, level_before = list(root.handlers), root.level
+    monkeypatch.setattr(conftest.tempfile, "mkdtemp", lambda prefix: str(tmp_path / "logs-of-the-session"))
+    monkeypatch.setattr(conftest.atexit, "register", lambda function, *args, **kwargs: None)
+    monkeypatch.setattr(WatchtowerLogger, "_configured", False)  # a process where nothing has configured logging yet
+    try:
+        conftest.pytest_configure(SimpleNamespace())
+
+        assert WatchtowerLogger._configured is True
+    finally:
+        for handler in root.handlers:
+            if handler not in handlers_before:
+                handler.close()  # the ones this configuration added: closed, so that no file stays open
+        root.handlers = handlers_before
+        root.setLevel(level_before)
+
+
+def test_the_first_get_logger_of_a_test_spares_the_handler_of_caplog(tmp_path: Path) -> None:
+    """The proof in a fresh process: with the configuration of ``pytest_configure``, the handler ``caplog`` puts on the
+    root logger survives the first ``get_logger`` of a test and sees its line; without it, the clear drops it (T-463)."""
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("WATCHTOWER_")}
+    environment["WATCHTOWER_PROJECT_ROOT"] = str(tmp_path / "root")  # nothing of the settings points at the checkout
+    environment["PYTHONPATH"] = str(REPO_ROOT)
+    process = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", FIRST_GET_LOGGER, str(CONFTEST)],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+
+    assert process.returncode == 0, f"the session ended with {process.returncode}\nstdout:\n{process.stdout}\nstderr:\n{process.stderr}"
+    seen = [line for line in process.stdout.splitlines() if "the capture saw:" in line]
+    assert seen == ["with the hook, the capture saw: 1", "without it, the capture saw: 0"], process.stdout

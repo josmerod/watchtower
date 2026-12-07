@@ -9,11 +9,9 @@ from bs4 import BeautifulSoup
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.ecommerce import LifetimeDeal
 from src.utils.file_system import ensure_directories, write_json_whole
-from src.utils.logging import get_logger
-
-logger = get_logger("LifetimoETL")
 
 
 class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
@@ -44,10 +42,12 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
         self.logger.info(f"Found {len(articles)} deal articles.")
 
         extracted_data = []
+        skipped_without_title = 0
         for art in articles:
             try:
                 title_tag = art.find("h3", class_="elementor-post__title")
                 if not title_tag:
+                    skipped_without_title += 1
                     continue
                 a_tag = title_tag.find("a")
                 title = a_tag.text.strip() if a_tag else title_tag.text.strip()
@@ -69,13 +69,23 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
                 extracted_data.append({"deal_id": deal_id, "title": title, "url": url, "description": description, "date_str": date_str, "categories": categories})
             except Exception as e:
-                self.logger.warning(f"Error parsing deal article: {e}")
+                self.logger.warning(f"Error parsing deal article: {error_text(e)}")
+
+        if skipped_without_title:
+            # One line per run, with the two counts and never an address: each article used to be skipped in silence (T-440)
+            self.logger.warning(f"Skipped {skipped_without_title} of {len(articles)} articles: no title element")
+        if articles and skipped_without_title == len(articles):
+            # Articles were found and not one has its title: the markup of the page changed. A run that ends at zero every cycle
+            # looks like a quiet day, so it fails here instead, and the file of the run before stays. A page with no article at all
+            # is an empty run, which the streak rule of the base class counts (T-214).
+            raise ETLError(f"All {len(articles)} articles of the page were skipped, none with a title element: the page's markup changed", etl_name=self.name, phase="extract")
 
         return extracted_data
 
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Transform raw extracted data into LifetimeDeal format."""
         transformed = []
+        dates_unread = 0
         for item in data:
             try:
                 # Attempt to parse date (DD/MM/YYYY)
@@ -85,7 +95,9 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                         # Common format on Lifetimo seems to be DD/MM/YYYY
                         day, month, year = item["date_str"].split("/")
                         published_at = datetime(int(year), int(month), int(day), tzinfo=UTC)
-                    except:
+                    except (ValueError, TypeError, AttributeError):
+                        # What the reading raises: a date that is not DD/MM/YYYY, one that is bytes, one of another type. The deal goes in
+                        # without its date, as before, and is counted below (the handler was bare, and the date was dropped in silence).
                         pass
 
                 deal = LifetimeDeal(
@@ -105,8 +117,13 @@ class LifetimoETL(BaseETL[dict[str, Any], dict[str, Any]]):
                     deal_dict["published_at"] = deal_dict["published_at"].isoformat()
 
                 transformed.append(deal_dict)
+                dates_unread += published_at is None and bool(item.get("date_str"))  # the deal is in, without the date the page states
             except Exception as e:
-                self.logger.warning(f"Transformation error for deal {item.get('title')}: {e}")
+                self.logger.warning(f"Transformation error for deal {item.get('title')}: {error_text(e)}")
+
+        if dates_unread:
+            # One line per run, with the two counts and never an address, as the articles without a title are counted in extract (T-440)
+            self.logger.warning(f"Left {dates_unread} of {len(data)} deals without a date: theirs could not be read")
 
         return transformed
 

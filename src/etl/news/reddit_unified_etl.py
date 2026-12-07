@@ -168,8 +168,9 @@ def fetch_subreddit_rss(subreddit: str, stats: dict[str, Any] | None = None) -> 
         return posts
 
     except Exception as e:  # broad by design: whole per-subreddit fetch wrapper incl. network
-        # The type of the error alone: its message may quote an address (T-397).
-        logger.error(f"Error fetching r/{subreddit} via RSS: {type(e).__name__}")
+        # A warning, and the type of the error alone: its message may quote an address (T-397). The line of error is the
+        # verdict of a run that fails, one per run: this feed is a loss the others may make up for.
+        logger.warning(f"Error fetching r/{subreddit} via RSS: {type(e).__name__}")
         return []
 
 
@@ -313,8 +314,9 @@ def fetch_all_subreddits() -> dict[str, list[dict[str, Any]]]:
                 feed_stats["rate_limited"] = False
 
         except Exception as e:  # broad by design: per-subreddit processing incl. network fetch
-            # The type of the error alone: its message may quote an address (T-397).
-            logger.error(f"Error processing r/{subreddit}: {type(e).__name__}")
+            # A warning, and the type of the error alone: its message may quote an address (T-397). The line of error is
+            # the verdict of a run that fails, one per run.
+            logger.warning(f"Error processing r/{subreddit}: {type(e).__name__}")
             all_posts[subreddit] = []
 
     if fell_back:

@@ -59,6 +59,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ): "SOURCE: the name of a file of event, fourteen digits that are the wall clock of UTC at which the watcher wrote it; the name of a file is no stamp of ours, and the zone is given on the line.",
     # --- utils -------------------------------------------------------------------------------------------------------------
     (
+        "utils/logging.py",
+        "fromtimestamp",
+        '"timestamp": datetime.fromtimestamp(record.created).astimezone().isoformat(),',
+    ): "OURS: the moment a record was made, the epoch of the clock of the process and no date read from a file; the line of the common log shows the local time on purpose.",
+    (
         "utils/backup_utils.py",
         "fromisoformat",
         "return datetime.datetime.fromisoformat(modified_date_str)",
@@ -74,11 +79,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         'ts_obj = datetime.datetime.strptime(ts_part_match, "%Y%m%d_%H%M%S")',
     ): "SOURCE: the name of a backup without its fraction of a second, read like the line above; the name of a file is no stamp of ours.",
     # --- watchers ----------------------------------------------------------------------------------------------------------
-    (
-        "watchers/base_watcher.py",
-        "timestamp",
-        'self.event_id = event_id or f"{self.timestamp.timestamp()}_{event_type}"',
-    ): "OURS: an identifier built from the epoch of a moment the line above took from the clock of UTC, aware; no date is read by hand, and that epoch is the same under every clock of the machine.",
     (
         "watchers/data_freshness_watcher.py",
         "timestamp",
