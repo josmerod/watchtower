@@ -19,6 +19,7 @@ included. They say what ``error_text`` keeps: the class of the error, and the me
 The logger is named by the path of its module, as every script of the cycle is since T-388: ``CourseraCoursesETL`` was a name by hand (T-378).
 """
 
+import ast
 import asyncio
 import json
 import logging
@@ -375,7 +376,7 @@ def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monke
 
 def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """One page gave its courses and the next one fails: the crawl stops there, the run ends normally, as it always did."""
-    caplog.set_level(logging.ERROR, logger="CourseraCoursesETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
     _previous_run(root)
     site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course")), 2: TIMEOUT})
 
@@ -383,7 +384,7 @@ def test_a_crawl_that_read_some_pages_keeps_what_it_read(monkeypatch: pytest.Mon
 
     assert sorted(course["title"] for course in _catalog_as_saved(root)) == ["Alpha Course", "Yesterday Course"]  # merged into the catalog
     assert site.visited == [0, 1, 2]  # the failed page ended the crawl: no third page was asked
-    assert f"Error processing page 2: Error: {TIMEOUT}" in [record.getMessage() for record in caplog.records if record.name == "CourseraCoursesETL"]  # the type of the error, then its message: this one names no address (T-410)
+    assert f"Error processing page 2: Error: {TIMEOUT}" in [record.getMessage() for record in caplog.records if record.name == etl.logger.name]  # the type of the error, then its message: this one names no address (T-410)
 
 
 def test_the_script_exits_1_and_saves_nothing_when_no_course_was_read(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -515,12 +516,22 @@ def test_a_save_that_fails_names_the_type_of_the_error_and_fails_the_run(monkeyp
 # --- The logger ---
 
 
+def test_the_logger_is_named_by_the_path_of_its_module_written_out() -> None:
+    """The name of the logger was written by hand (``CourseraCoursesETL``, T-378): it said which catalog the lines were about, and neither the package nor
+    the script. It is the path of the module now, as for every script of the cycle (T-388): ``src.etl.goldigging.goldigging_coursera_courses``. The path
+    is written out in the line, not read from ``__name__``: that is ``__main__`` when the orchestrator runs the script by path."""
+    assert etl.logger.name == "src.etl.goldigging.goldigging_coursera_courses" == etl.__name__  # imported here, the module is named by its path
+    tree = ast.parse(Path(etl.__file__).read_text(encoding="utf-8"))
+    (given,) = [node.value for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "logger" for target in node.targets)]
+    assert isinstance(given, ast.Call) and isinstance(given.func, ast.Name) and given.func.id == "get_logger"  # the logger of the module is the one this line builds
+    # The argument of the call as the tree holds it: the string written out, or the name of a variable
+    assert [argument.value if isinstance(argument, ast.Constant) else argument.id if isinstance(argument, ast.Name) else "?" for argument in given.args] == [etl.__name__]
+
+
 def test_each_course_scraper_logs_under_its_own_name() -> None:
     """Until T-378 both course scrapers logged as ``classcentral_scraper``, the site's name: one name for two scripts, and neither said which
-    course catalog it was about. Each has its own now. It is a name written out, not ``__name__``: the orchestrator runs the scripts by
-    path, where ``__name__`` is ``__main__`` for both."""
-    assert etl.logger.name == "CourseraCoursesETL"
-    assert deeplearningai.logger.name == "DeepLearningAICoursesETL"
+    course catalog it was about. Each has its own still; what the other one is named is its own test's to say."""
+    assert etl.logger.name != deeplearningai.logger.name
 
 
 # --- A failed run is logged once ---

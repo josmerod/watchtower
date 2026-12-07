@@ -33,8 +33,9 @@ from src.utils.course_deduplication import deduplicate_courses
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-# The logger's name is written out: the orchestrator runs this file by path, where ``__name__`` is ``__main__`` (T-378).
-logger = get_logger("CourseraCoursesETL")
+# The logger is named by the path of the module, written out: the orchestrator runs this file by path, where ``__name__`` is ``__main__`` (T-388; until
+# then the name was written by hand, T-378).
+logger = get_logger("src.etl.goldigging.goldigging_coursera_courses")
 
 # Constants
 BASE_OUTPUT_DIR = "data/coursera"
