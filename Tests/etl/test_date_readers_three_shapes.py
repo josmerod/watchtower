@@ -10,22 +10,22 @@ Nothing is asked of a site and nothing is read under ``data/``: every file is wr
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from src.config.settings import get_settings
+from src.etl.opensource import opensource_projects_etl as opensource
+from src.etl.opensource.opensource_projects_etl import OpenSourceProjectsETL
 from src.etl.price_watch import state
 from src.etl.skills_mcp import common as skills
 from src.etl.stl import common as stl
 
 INSTANT = datetime(2026, 12, 6, 17, 5, tzinfo=UTC)  # 18:05 in Madrid in December
 # One instant as the files of Watchtower say it: with Z, with an offset, and without a zone (UTC, as the files carried it before).
-SHAPES = [
-    pytest.param("2026-12-06T17:05:00Z", id="with Z"),
-    pytest.param("2026-12-06T18:05:00+01:00", id="with +01:00"),
-    pytest.param("2026-12-06T17:05:00", id="without a zone"),
-]
+ZONED, OFFSET, BARE = "2026-12-06T17:05:00Z", "2026-12-06T18:05:00+01:00", "2026-12-06T17:05:00"
+SHAPES = [pytest.param(ZONED, id="with Z"), pytest.param(OFFSET, id="with +01:00"), pytest.param(BARE, id="without a zone")]
 
 
 # --- STL: the first sighting of a model, kept from the previous files -------------------------------------------------
@@ -81,3 +81,33 @@ def test_price_watch_counts_the_day_of_a_reading_in_utc(text: str) -> None:
     """A platform read before midnight of Madrid is read again by the first run after it: its day was the one before in UTC."""
     assert state.is_due("steam", text, datetime(2026, 12, 6, 0, 15, tzinfo=UTC)) is True
     assert state.is_due("steam", text, datetime(2026, 12, 5, 23, 45, tzinfo=UTC)) is False  # the same UTC day: not due
+
+
+# --- Open source: when GitHub was last asked about a repository, kept in the file ------------------------------------
+
+NAIVE = INSTANT.replace(tzinfo=None)  # the clock of this module: UTC without its zone
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_opensource_reads_the_last_check_at_its_instant(text: str) -> None:
+    """``_naive_utc_text`` answers the clock of the module, whichever way the file says the stamp (T-460)."""
+    assert opensource._naive_utc_text(text) == NAIVE
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_opensource_asks_github_again_a_week_after_the_last_check_however_it_was_written(text: str) -> None:
+    """A stamp read with its zone next to the naive clock of the module would raise; a week less a second is not yet."""
+    record = {"published_at": "2026-12-05T02:00:00", "github_checked_at": text}
+
+    assert opensource._github_due(record, NAIVE + timedelta(days=7, seconds=-1)) is False
+    assert opensource._github_due(record, NAIVE + timedelta(days=7)) is True
+
+
+def test_opensource_finds_the_newest_stored_post_whatever_way_the_file_wrote_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The dates of a file are compared side by side: three records that say one instant three ways give one boundary."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))  # BaseETL resolves every path from the cached settings
+    etl = OpenSourceProjectsETL(max_retries=0)
+    stored = {f"key{index}": {"published_at": text} for index, text in enumerate((ZONED, OFFSET, BARE))}
+    feed_items = [{"published_at": "2026-12-01T00:00:00Z"}]
+
+    assert etl._boundaries(stored, feed_items) == (NAIVE, datetime(2026, 12, 1))

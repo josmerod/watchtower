@@ -252,7 +252,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/news/valencia_events/sources/ayuntamiento.py", "fromisoformat", "return date.fromisoformat(text) if text else None"): UNREAD_WHY,
     ("etl/news/valencia_events/sources/filmoteca.py", "fromisoformat", "return date.fromisoformat(match.group(1))"): UNREAD_WHY,
     # etl/opensource, etl/price_watch, etl/security, etl/skills_mcp
-    ("etl/opensource/opensource_projects_etl.py", "fromisoformat", 'return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
+    (
+        "etl/opensource/opensource_projects_etl.py",
+        "fromisoformat",
+        'return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))',
+    ): "OURS: when GitHub was last asked about a repository and the date of its post, which _naive_utc_text() reads from the file next to the naive clock of the module: one with a zone is taken to UTC and one without is kept, so one instant reads the same with Z, with an offset and without a zone; _site_clock() reads a date of the site on the clock of Madrid.",
     (
         "etl/price_watch/state.py",
         "fromisoformat",
