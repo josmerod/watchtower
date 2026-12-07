@@ -230,12 +230,36 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         'scraped_at = datetime.strptime(str(date_added).strip(), "%m/%d/%Y")',
     ): "SOURCE: the day a course was added to the spreadsheet, its column Date Added, as a day in the second of the two ways the sheet writes it, MM/DD/YYYY, after the first refused it; a day carries no zone, and no stamp of ours reaches the line.",
     # etl/expanded
-    ("etl/expanded/github_analytics_etl.py", "fromisoformat", "return datetime.fromisoformat(date_str)"): UNREAD_WHY,
-    ("etl/expanded/hashnode_etl.py", "fromisoformat", 'published_at = datetime.fromisoformat(raw["publishedAt"].replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/expanded/hashnode_etl.py", "fromisoformat", 'updated_at = datetime.fromisoformat(raw["updatedAt"].replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/expanded/newsapi_etl.py", "fromisoformat", "published_at = datetime.fromisoformat(published_at_str)"): UNREAD_WHY,
-    ("etl/expanded/openalex_etl.py", "fromisoformat", 'publication_date = datetime.fromisoformat(created_date.replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/expanded/package_registry_etl.py", "fromisoformat", "return datetime.fromisoformat(date_str)"): UNREAD_WHY,
+    (
+        "etl/expanded/github_analytics_etl.py",
+        "fromisoformat",
+        "return datetime.fromisoformat(date_str)",
+    ): "SOURCE: the dates the site gives a repository, created_at, updated_at and pushed_at, as ISO 8601 texts with a Z; _parse_date() is called on the answer of the request alone, and no stamp of ours reaches the line.",
+    (
+        "etl/expanded/hashnode_etl.py",
+        "fromisoformat",
+        'published_at = datetime.fromisoformat(raw["publishedAt"].replace("Z", "+00:00"))',
+    ): "SOURCE: the publication date of a post, publishedAt, which the GraphQL answer of the site gives as an ISO 8601 date-time with a Z; it is read in _transform_post() from that answer, and no stamp of ours reaches the line.",
+    (
+        "etl/expanded/hashnode_etl.py",
+        "fromisoformat",
+        'updated_at = datetime.fromisoformat(raw["updatedAt"].replace("Z", "+00:00"))',
+    ): "SOURCE: the date a post was last changed, updatedAt, which the GraphQL answer of the site gives as an ISO 8601 date-time with a Z; it is read in _transform_post() from that answer, and no stamp of ours reaches the line.",
+    (
+        "etl/expanded/newsapi_etl.py",
+        "fromisoformat",
+        "published_at = datetime.fromisoformat(published_at_str)",
+    ): "SOURCE: the publication date of an article, publishedAt, which the answer of the news API gives as an ISO 8601 date-time with a Z, turned into an offset by the line above; it is read in _transform_article() from that answer, and no stamp of ours reaches the line.",
+    (
+        "etl/expanded/openalex_etl.py",
+        "fromisoformat",
+        'publication_date = datetime.fromisoformat(created_date.replace("Z", "+00:00"))',
+    ): "SOURCE: the day a work was created, created_date, which the answer of OpenAlex gives as an ISO 8601 date; it is read in the transformation of one work, and no stamp of ours reaches the line.",
+    (
+        "etl/expanded/package_registry_etl.py",
+        "fromisoformat",
+        "return datetime.fromisoformat(date_str)",
+    ): "SOURCE: the dates the registry gives a package, created_at, updated_at and published_at, as ISO 8601 texts with a Z; _parse_date() is called on the answer of the request alone, and no stamp of ours reaches the line.",
     ("etl/expanded/stackexchange_etl.py", "fromisoformat", 'return datetime.fromisoformat(date_str.replace("Z", "+00:00"))'): UNREAD_WHY,
     # etl/games
     (
