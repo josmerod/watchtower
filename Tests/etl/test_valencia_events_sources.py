@@ -767,3 +767,23 @@ def test_the_lines_of_the_four_parsers_of_the_featured_agenda_name_the_type_of_t
     assert lines[0] == "Error parsing standard-card event: TypeError"  # the listing card first, as the page lists it
     assert set(lines) == {"Error parsing standard-card event: TypeError", "Error in Approach 1 parsing event: TypeError", "Error in Approach 2 parsing event: TypeError", "Error in Approach 3 parsing event: TypeError"}  # then each fallback parser
     assert MARK not in caplog.text
+
+
+# --- the line of a listing without its cards names the month, never the address of the listing (T-446) ----------------
+
+MADE_UP = "https://example.invalid"  # made up: the host the featured agenda is put under below; no site answers it
+
+
+def test_the_line_of_a_listing_without_its_cards_names_the_month_and_never_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The line interpolated the address of the listing, which carries the month as a parameter. It names the month, as the line of a month that
+    cannot be read does."""
+    monkeypatch.setattr(visitvalencia, "BASE_URL", MADE_UP)
+    _answer(monkeypatch, visitvalencia, page=SILENT_PAGE)
+    log = logging.getLogger("valencia_events.test.no_cards")
+    caplog.set_level(logging.WARNING, logger=log.name)
+
+    with pytest.raises(http.PageChangedError):  # the fallback parsers find no event in that page either, as before
+        visitvalencia.fetch_month("2026-12", log)
+
+    assert [record.getMessage() for record in caplog.records if record.name == log.name and record.levelno == logging.WARNING] == ["No standard-card on the agenda of 2026-12: reading the page with the fallback parsers"]
+    assert "example.invalid" not in caplog.text
