@@ -31,6 +31,7 @@ import feedparser
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -106,7 +107,11 @@ def parse_release_feed(content: bytes, key: str) -> list[dict[str, Any]]:
     name = RELEASE_FEEDS[key]["name"]
     feed = feedparser.parse(content)
     if not feed.entries:
-        raise ValueError(f"{name}: no release in the answer ({getattr(feed, 'bozo_exception', '')})")
+        # What error_text keeps of the error of the parser, when it left one (T-410): its class, and its message when it quotes
+        # no address. A document the parser reads without a fault has none, and the message says that as it did: nothing
+        lost = getattr(feed, "bozo_exception", None)
+        said = error_text(lost) if lost is not None else ""
+        raise ValueError(f"{name}: no release in the answer ({said})")
     records: list[dict[str, Any]] = []
     for entry in feed.entries[:MAX_RELEASES_PER_FIRMWARE]:
         link = entry.get("link", "") or entry.get("id", "")

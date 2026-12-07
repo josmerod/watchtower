@@ -4,6 +4,7 @@ import json
 import logging
 from pathlib import Path
 
+import feedparser
 import pytest
 import tenacity
 
@@ -369,6 +370,60 @@ def test_the_line_that_closes_a_run_names_the_class_and_the_status_of_a_request_
 
     assert s.loud(caplog, "SecurityFeedsETL") == [s.Said("ERROR", "Security feeds ETL failed: HTTPError 503", False)]
     assert "example.invalid" not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
+
+
+# --- T-465: the warning of a feed that did not parse says the error of the parser the way T-410 says one -------------------
+# The warning interpolated the exception of the feed parser as text. Its message can carry the address of the feed, and with it what the address
+# carries. The line says now what ``error_text`` keeps of the error: its class, and its message only when it quotes no address. The feed keeps
+# being named, as before, by its source, and the entries are returned as they were. The address here is made up (https://example.invalid/...).
+KREBS = {"url": "https://x/feed", "source": "krebs", "platform": "krebsonsecurity"}
+MADE_UP = "https://example.invalid/feeds/security/krebs/feed"  # made up: the address the error of the parser quotes below; no site answers it
+TRUNCATED = RSS.partition("<item>")[0]  # a channel that is never closed: the strict parser stops on it
+
+
+def _parser_that_stops_with(monkeypatch, lost):
+    """The parser reads the document for real and hands it back as one it stopped on, with ``lost`` as its error, as feedparser does when its
+    strict parser gives up."""
+    real_parse = feedparser.parse
+
+    def parse(document: bytes) -> feedparser.FeedParserDict:
+        parsed = real_parse(document)
+        parsed["bozo"] = 1
+        parsed["bozo_exception"] = lost
+        return parsed
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+
+
+def _answering(monkeypatch, document: str):
+    """The one feed asked for answers with ``document``."""
+    monkeypatch.setattr(etl.requests, "get", lambda *a, **kw: _FakeResponse(None, content=document.encode()))
+
+
+def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_and_the_class_of_an_error_whose_message_quotes_its_address(monkeypatch, caplog):
+    """T-465: the line interpolated the exception of the parser as text. It names the feed, as before, by its source, and says the error the way
+    T-410 says one: its class, and its message only when it quotes no address. The entries are returned, as before."""
+    _answering(monkeypatch, RSS)
+    _parser_that_stops_with(monkeypatch, ValueError(f"could not parse {MADE_UP}"))
+    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+
+    entries = etl._fetch_rss_feed(KREBS)
+
+    assert [entry["title"] for entry in entries] == ["News A"]  # the entry is returned, as before
+    assert s.loud(caplog, "SecurityFeedsETL") == [s.Said("WARNING", "Feed parse warning (krebs): ValueError", False)]
+    assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
+
+
+def test_the_line_of_a_feed_that_is_not_well_formed_names_the_feed_and_keeps_what_the_parser_said_of_it(monkeypatch, caplog):
+    """The error of the parser itself quotes no address: its class and where it stopped are said, and the feed is named, as before, by its source."""
+    _answering(monkeypatch, TRUNCATED)
+    caplog.set_level(logging.WARNING, logger="SecurityFeedsETL")
+
+    assert etl._fetch_rss_feed(KREBS) == []  # no entry in it, as before
+
+    (said, *others) = s.loud(caplog, "SecurityFeedsETL")
+    assert not others and said.level == "WARNING" and said.message.startswith("Feed parse warning (krebs): SAXParseException: ")
+    assert "example.invalid" not in caplog.text
 
 
 def test_tab_renders_sections_with_data(tmp_path, monkeypatch):

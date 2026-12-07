@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import feedparser
 import pytest
 import requests
 import tenacity
@@ -198,3 +199,55 @@ def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.Mo
     etl.main()
 
     assert seen == [{"User-Agent": WATCHTOWER_USER_AGENT}]
+
+
+# --- The error of the parser is said as T-410 says an error, never as it is (T-465) ---
+# The warning of a feed that did not parse interpolated the exception of the parser as text. Its message can carry the address of the feed, and
+# with it what the address carries. The line says now what error_text keeps of the error: its class, and its message only when it quotes no
+# address. The line named no feed, and the run ends as it ended.
+MADE_UP = "https://example.invalid/feeds/the-verge/ai/feed.xml"  # made up: the address the error of the parser quotes below; no site answers it
+TRUNCATED = _feed(ONE_ITEM).partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+
+
+def _parser_that_stops_with(monkeypatch: pytest.MonkeyPatch, lost: Exception) -> None:
+    """The parser reads the feed for real and hands it back as one it stopped on, with ``lost`` as its error, as feedparser does when its strict
+    parser gives up."""
+    real_parse = feedparser.parse
+
+    def parse(body: bytes) -> feedparser.FeedParserDict:
+        parsed = real_parse(body)
+        parsed["bozo"] = 1
+        parsed["bozo_exception"] = lost
+        return parsed
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+
+
+def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the module's logger wrote."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+
+
+def test_the_line_of_a_feed_that_did_not_parse_says_the_class_of_an_error_whose_message_quotes_an_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """T-465: the line interpolated the exception of the parser as text. It says the error the way T-410 says one: its class, and its message
+    only when it quotes no address. The entry is returned, as before."""
+    _serve(monkeypatch, _feed(ONE_ITEM))
+    _parser_that_stops_with(monkeypatch, ValueError(f"could not parse {MADE_UP}"))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    assert [entry["title"] for entry in etl.fetch_verge_ai()] == ["One entry"]  # the entry is returned, as before
+
+    assert _lines(caplog) == ["Feed parse warning: ValueError"]
+    assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
+
+
+def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_of_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """The error of the parser itself quotes no address: its class and where it stopped are said."""
+    _serve(monkeypatch, TRUNCATED)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    assert etl.fetch_verge_ai() == []  # no entry in it, as before
+
+    (line, *others) = _lines(caplog)
+    assert not others and line.startswith("Feed parse warning: SAXParseException: ")
+    assert "example.invalid" not in caplog.text

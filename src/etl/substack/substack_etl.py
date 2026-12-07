@@ -24,6 +24,7 @@ import os
 from datetime import UTC, datetime
 
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
 from src.utils.file_system import write_json_whole
 from src.utils.text import html_to_text, plain_excerpt
@@ -108,7 +109,8 @@ class SubstackETL(BaseETL):
                 parsed = fetch_feed(feed_url, slug, self.logger)
 
                 if parsed.bozo and not parsed.entries:
-                    self.logger.warning(f"Feed for '{slug}' returned errors: {parsed.bozo_exception}")
+                    # The class of the error, and its message when it quotes no address (T-410)
+                    self.logger.warning(f"Feed for '{slug}' returned errors: {error_text(parsed.bozo_exception)}")
                     continue
 
                 entries = parsed.entries[: self.max_posts_per_newsletter]
