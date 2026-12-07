@@ -22,6 +22,9 @@ from src.etl.courses import gcp_skills_boost_etl as gcp
 from src.etl.courses.ms_applied_skills_etl import MsAppliedSkillsETL
 from src.etl.github import trendshift_etl as trendshift
 from src.etl.goldigging import goldigging_youtube_posts as youtube
+from src.etl.news.valencia_events import dates as events
+from src.etl.news.valencia_events import normalise
+from src.etl.news.valencia_events import stamps as detections
 from src.etl.opensource import opensource_projects_etl as opensource
 from src.etl.opensource.opensource_projects_etl import OpenSourceProjectsETL
 from src.etl.price_watch import state
@@ -238,3 +241,29 @@ def test_youtube_posts_orders_the_themes_by_their_last_fetch_however_the_state_w
     state = {"a": ZONED, "b": OFFSET, "c": BARE, "old": "2026-12-05T17:05:00Z"}
 
     assert youtube.run_order(["a", "b", "c", "old"], state) == ["old", "a", "b", "c"]
+
+
+# --- Valencia events: when an event was first detected and last seen, kept in the state file ---------------------------
+# The state file is written with the offset of Madrid; the same instant with the offset of its summer is the third zoned shape here.
+SUMMER_OFFSET = "2026-12-06T19:05:00+02:00"
+ZONED_SHAPES = [pytest.param(ZONED, id="with Z"), pytest.param(OFFSET, id="with +01:00"), pytest.param(SUMMER_OFFSET, id="with +02:00")]
+EVENT = {"title": "Taller de paella", "source": "test.example", "url": "https://example.invalid/paella", "start_date": "2026-12-10"}  # a test address: nothing is asked
+DETECTED = "2026-12-06T18:05:00+01:00"  # the instant of the shapes on the clock of Valencia, as a record writes it
+RUN = datetime(2026, 12, 7, 8, 0, tzinfo=events.MADRID)  # the clock of the package, the day after
+
+
+@pytest.mark.parametrize("text", ZONED_SHAPES)
+def test_valencia_events_keeps_when_an_event_was_first_detected_however_the_state_wrote_it(text: str) -> None:
+    """A stamp with Z or with another offset is taken to the clock of Valencia at its instant, and the record writes it there (T-460)."""
+    identifier = normalise.event_id(EVENT["source"], EVENT["url"], EVENT["title"], EVENT["start_date"])
+    stamps = {identifier: {"first_detected_at": text, "last_seen_at": text}}
+
+    assert normalise.normalise_record(EVENT, now=RUN, stamps=stamps)["first_detected_at"] == DETECTED
+
+
+def test_valencia_events_keeps_the_sightings_of_a_state_said_three_ways_and_refuses_a_stamp_without_a_zone() -> None:
+    """``parse_moment`` answers ``None`` for a stamp without its zone, by its contract: the state file never holds one, and no clock is read into it."""
+    stamps = {name: {"first_detected_at": text, "last_seen_at": text} for name, text in zip(("a", "b", "c", "bare"), (ZONED, OFFSET, SUMMER_OFFSET, BARE), strict=True)}
+
+    assert events.parse_moment(BARE) is None
+    assert sorted(detections.update_stamps(stamps, [], RUN)) == ["a", "b", "c"]  # not seen in this run, and seen the day before however it was written
