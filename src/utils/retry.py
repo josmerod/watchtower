@@ -3,6 +3,8 @@
 Provides:
   - ``with_retry``: Decorator to retry any function on transient network errors.
   - ``fetch_with_retry``: One-liner to fetch a URL (urllib) with retry logic.
+  - ``retry_after_seconds``: The seconds a ``Retry-After`` header asks to wait, and the two
+    numbers of the rule a caller keeps that reads the header itself.
 
 Retry policy
 ------------
@@ -26,6 +28,22 @@ Retry policy
   query string, and an address can carry a key (T-410). A local error keeps its
   message there.
 
+The wait a 429 names
+--------------------
+Nothing here reads ``Retry-After``: a decorated function that got a 429 waits the backoff
+alone. A caller that handles the 429 itself and reads the header keeps one rule, the one of
+the aid portals (T-416), whose reader and numbers live here:
+
+- ``retry_after_seconds(value, now)``: the seconds the header asks to wait, or ``None`` when
+  it names no wait;
+- ``RETRY_AFTER_MAX_SECONDS``: the longest wait made (60). One that asks for more is never
+  waited, nor cut to it;
+- ``WAIT_BUDGET_SECONDS``: what the waits of a run add up to at most, across its requests
+  (300).
+
+One wait per request, then one request more. A wait that does not fit in what the run has
+left is the refusal, never a shorter wait.
+
 Usage
 -----
 Decorator::
@@ -45,14 +63,18 @@ Function::
 
 from __future__ import annotations
 
+import math
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, TypeVar
 
 from tenacity import RetryCallState, retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from src.exceptions.base import error_text
+from src.utils.datetime_utils import in_utc
 from src.utils.logging import get_logger
 
 logger = get_logger("watchtower.retry")
@@ -135,6 +157,38 @@ _TENACITY_KW: dict[str, Any] = {
 }
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+# ---------------------------------------------------------------------------
+# The wait a ``Retry-After`` header names (T-416)
+# ---------------------------------------------------------------------------
+# The rule of a wait on a 429, by number: the eight aid portals keep it, and so does Stack Exchange (T-431). Until 2026-12-07 the
+# reader and the two numbers lived in ``src/etl/spanish_public_aid/_portal_base.py``.
+RETRY_AFTER_MAX_SECONDS = 60  # the longest wait made on a 429: one that asks for more is a refusal at once, neither waited nor cut to this
+WAIT_BUDGET_SECONDS = 300  # the seconds of waits a run adds up to at most, across its requests: five of the longest, so a site that keeps answering 429 holds a run five minutes
+
+
+def retry_after_seconds(value: Any, now: datetime) -> int | None:
+    """The seconds a ``Retry-After`` header asks to wait, as whole seconds; None when it names no wait.
+
+    Two forms exist (RFC 9110, section 10.2.3): a number of seconds, and an HTTP-date, read as the seconds until it on the
+    clock of ``now`` and counted up, so that the site is never asked before it said. A date in the past, a date that is the
+    moment itself, and a value that cannot be read name no wait.
+
+    Args:
+        value: The header as the site sent it.
+        now: The clock a date is read against.
+    """
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return None
+    if text.isdecimal():
+        return int(text)
+    try:
+        moment = in_utc(parsedate_to_datetime(text))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return math.ceil((moment - in_utc(now)).total_seconds()) if moment > in_utc(now) else None
 
 
 # ---------------------------------------------------------------------------

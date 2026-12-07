@@ -38,10 +38,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import time
 from datetime import UTC, date, datetime
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -54,8 +52,8 @@ from src.etl.circuit_breaker import CircuitBreaker
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel, PortalCallStatus
-from src.utils.datetime_utils import in_utc
 from src.utils.file_system import write_json_whole
+from src.utils.retry import RETRY_AFTER_MAX_SECONDS, WAIT_BUDGET_SECONDS, retry_after_seconds
 
 # Every portal ETL shares the subpackage's data directory (sibling convention): the records of the
 # seven portals live together under data/spanish_public_aid/.
@@ -76,8 +74,10 @@ PORTAL_USER_AGENT = SCRAPER_BRANDED_USER_AGENT
 PORTAL_REQUEST_DELAY_SECONDS = 1.0
 PORTAL_REQUEST_TIMEOUT_SECONDS = 30
 PORTAL_ATTEMPTS = 2  # network failure or 5xx: one retry after the delay. A 4xx is never retried; a 429 that says how long to wait gets that wait and one request more.
-PORTAL_RETRY_AFTER_MAX_SECONDS = 60  # the longest wait made on a 429 (T-416): one that asks for more is a refusal at once, neither waited nor cut to this
-PORTAL_WAIT_BUDGET_SECONDS = 300  # the seconds of waits a run adds up to at most, across its requests (T-416): five of the longest, so a portal that keeps answering 429 holds a run five minutes
+# The rule of a wait on a 429 (T-416), by number. The two are the rule's own, which ``src/utils/retry.py`` holds since T-431: names of this module, so
+# that a test can set them here, as it does, and the portals read them at every call.
+PORTAL_RETRY_AFTER_MAX_SECONDS = RETRY_AFTER_MAX_SECONDS  # the longest wait made on a 429: one that asks for more is a refusal at once, neither waited nor cut to this
+PORTAL_WAIT_BUDGET_SECONDS = WAIT_BUDGET_SECONDS  # the seconds of waits a run adds up to at most, across its requests: five of the longest, so a portal that keeps answering 429 holds a run five minutes
 
 # --- BDNS (SNPSAP) public API, keyless; spec: /bdnstrans/estaticos/doc/snpsap-api.json ---
 BDNS_API_BASE = "https://www.pap.hacienda.gob.es/bdnstrans/api"
@@ -140,29 +140,6 @@ def _status_text(status: int) -> str:
 def _sleep(seconds: float) -> None:
     """Wait ``seconds``: the wait a 429 asks for. A name of the module, looked up when the call is made, so that a test doubles it and never waits (T-416)."""
     time.sleep(seconds)
-
-
-def retry_after_seconds(value: Any, now: datetime) -> int | None:
-    """The seconds a ``Retry-After`` header asks to wait, as whole seconds; None when it names no wait.
-
-    Two forms exist (RFC 9110, section 10.2.3): a number of seconds, and an HTTP-date, read as the seconds until it on the
-    clock of ``now`` and counted up, so that the portal is never asked before it said. A date in the past, a date that is the
-    moment itself, and a value that cannot be read name no wait.
-
-    Args:
-        value: The header as the portal sent it.
-        now: The clock a date is read against.
-    """
-    text = "" if value is None else str(value).strip()
-    if not text:
-        return None
-    if text.isdecimal():
-        return int(text)
-    try:
-        moment = in_utc(parsedate_to_datetime(text))
-    except (ValueError, TypeError, OverflowError):
-        return None
-    return math.ceil((moment - in_utc(now)).total_seconds()) if moment > in_utc(now) else None
 
 
 def bdns_public_url(bdns_id: str | int | None) -> str | None:

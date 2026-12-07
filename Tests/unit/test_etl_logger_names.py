@@ -38,7 +38,8 @@ WHY = {
 # ``goldigging``): it sends no record through it, and the guard does not count it.
 ALLOWED: dict[str, str] = {}
 
-# The scripts T-388 gave a name: the twenty-one that took it with ``__name__`` and the five wrappers of YouTube.
+# The scripts T-388 gave a name: the twenty-one that took it with ``__name__`` and the five wrappers of YouTube; and
+# ``stackexchange_etl``, which named its logger by hand until T-431.
 NAMED_IN_T388 = frozenset(
     {
         "src/etl/ai_platforms/ollama_library_etl.py",
@@ -51,6 +52,7 @@ NAMED_IN_T388 = frozenset(
         "src/etl/courses/gcp_skills_boost_etl.py",
         "src/etl/courses/ms_applied_skills_etl.py",
         "src/etl/expanded/kaggle_etl.py",
+        "src/etl/expanded/stackexchange_etl.py",
         "src/etl/github/github_trending_etl.py",
         "src/etl/github/trendshift_etl.py",
         "src/etl/goldigging/goldigging_youtube_daily_1.py",
@@ -214,7 +216,7 @@ def test_what_the_module_level_reader_reads(source: str, expected: list[str]) ->
 
 
 def test_the_scripts_of_t388_name_their_own_path() -> None:
-    """Each of the 26 names its logger with its own dotted path.
+    """Each of the 27 names its logger with its own dotted path.
 
     The five wrappers of YouTube are near copies of one another: two of them under one name would again merge the
     lines of two groups, and ``main_0`` and ``main_1`` fetch two halves of one theme at the same time.
