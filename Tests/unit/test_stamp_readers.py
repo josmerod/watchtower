@@ -10,7 +10,7 @@ file says it, and each module keeps its clock: ``in_utc(read_stamp(text))`` wher
 The guard reads the source: the syntax tree of every module under ``src`` but the time helpers, which define the readers. A
 reader line holds a call named ``fromisoformat``, ``strptime``, ``timestamp`` or ``fromtimestamp``. The last is named only when
 the call gives no zone, no second argument and no ``tz`` or ``timezone`` keyword (T-458): an epoch read with its zone is right
-by construction. It passes when it reads through ``read_stamp()`` (such a line holds no call of the three) or when it has an
+by construction. It passes when it reads through ``read_stamp()`` (such a line holds no call of the four) or when it has an
 entry with its reason: ``ALLOWED`` in ``stamp_readers_allowed``. An entry that matches no reader call any more fails too: it
 is removed. What the three words of a reason are is in the docstring of ``Tests/unit/stamp_readers_support.py``.
 
