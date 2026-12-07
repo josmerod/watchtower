@@ -1401,3 +1401,79 @@ def test_a_successful_run_logs_no_error_and_still_logs_its_end_at_info(simple_et
     assert _timer(said) == [("INFO", "Starting operation: ETL_test_etl"), ("INFO", "Operation ETL_test_etl completed")]
     ends = [record.getMessage() for record in caplog.records if record.getMessage().startswith("Operation ETL_test_etl")]
     assert len(ends) == 1 and re.fullmatch(r"Operation ETL_test_etl completed in \d+\.\d{3}s", ends[0])
+
+
+# --- the step at the start of a run (T-448) ---
+#
+# ``BaseETL.run()`` had no step a class built on it could take where a run starts, and such a class defines no ``run`` of its
+# own (T-359): what an instance carries from one run to the next could be made whole only outside ``run()``. ``on_run_start``
+# is that step, and ``run()`` is the only one that calls it.
+
+
+class HookedETL(SimpleTestETL):
+    """An ETL that writes down when its start hook and its first stage run, in the list the test holds."""
+
+    def __init__(self, events: list[str], **kwargs):
+        self.events = events
+        super().__init__(**kwargs)
+
+    def on_run_start(self) -> None:
+        self.events.append("on_run_start")
+
+    def extract(self) -> list[dict]:
+        self.events.append("extract")
+        return super().extract()
+
+
+def _breaker_writes_down_when_it_is_read(etl, events: list[str], monkeypatch) -> None:
+    """Make the breaker of ``etl`` add a line to ``events`` each time a run reads whether it may go on."""
+    can_proceed = etl.circuit_breaker.can_proceed
+
+    def reading() -> bool:
+        events.append("circuit breaker read")
+        return can_proceed()
+
+    monkeypatch.setattr(etl.circuit_breaker, "can_proceed", reading)
+
+
+def test_run_calls_the_start_hook_once_before_the_breaker_is_read_and_before_the_first_stage(monkeypatch):
+    events: list[str] = []
+    etl = HookedETL(events, name="hooked_etl")
+    _breaker_writes_down_when_it_is_read(etl, events, monkeypatch)
+
+    assert etl.run().is_successful
+
+    assert events == ["on_run_start", "circuit breaker read", "extract"]
+
+
+def test_run_calls_the_start_hook_when_the_breaker_skips_the_run_too(monkeypatch):
+    """The skip comes after the hook: a run that starts and is skipped has made whole what its class makes whole there."""
+    events: list[str] = []
+    etl = HookedETL(events, name="hooked_skipped_etl")
+    _breaker_writes_down_when_it_is_read(etl, events, monkeypatch)
+    for _ in range(etl.circuit_breaker.failure_threshold):
+        etl.circuit_breaker.record_failure()
+
+    metrics = etl.run()  # an open breaker skips the run: exit 0, as in every ETL
+
+    assert [detail["type"] for detail in metrics.errors_detail] == ["CircuitBreakerOpen"]
+    assert events == ["on_run_start", "circuit breaker read"]
+
+
+def test_a_run_that_fails_has_called_the_start_hook_too(simple_etl):
+    """The hook comes before anything that can fail: a run that fails has called it, once."""
+    events: list[str] = []
+    simple_etl.on_run_start = lambda: events.append("on_run_start") or None
+    simple_etl.extract = MagicMock(side_effect=ETLError("the parser lost the feed"))
+
+    with pytest.raises(ETLError):
+        simple_etl.run()
+
+    assert events == ["on_run_start"]
+
+
+def test_the_hook_of_the_base_class_does_nothing(simple_etl):
+    """A class that defines no hook runs as before; the base says in the hook's docstring when ``run()`` calls it."""
+    assert BaseETL.on_run_start(simple_etl) is None
+    said = " ".join((BaseETL.on_run_start.__doc__ or "").split())
+    assert "run()" in said and "circuit breaker" in said and "before the first stage" in said

@@ -46,7 +46,7 @@ from src.models.spanish_public_aid import BDNS_ATTRIBUTION, AidKind, AidTerritor
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 ADDRESS = "https://example.invalid/list"  # made up: no request leaves this file
-LOGGER = "ETL.spanish_public_aid.fake"  # the name the base class gives the logger of the fake portal
+LOGGER = "ETL.spanish_public_aid_fake"  # the name the base class gives the logger of the fake portal, and to its timer: a run writes under this one name (T-447)
 THE_LONGEST_WAIT = 60  # the longest wait this reader makes on a 429 (T-416), by number: the knob of the module is read against it
 REFUSED = "HTTP 429, the site refuses automated reads"  # what the refusal of a 429 says, as before
 WAIT_LINE = f"Attempt 1/{_portal_base.PORTAL_ATTEMPTS} got HTTP 429: waiting %s s as the portal asks, then asking once more"  # the one line of a wait: the status and the seconds
@@ -438,6 +438,34 @@ class TestTheWaitBudget:
         assert etl.session.get.call_count == 4
         assert _no_wait == [60, 60]
 
+    def test_a_run_started_with_run_on_an_instance_that_already_waited_has_its_budget_whole(self, small_budget, _no_wait):
+        """The case of T-448. The budget is made whole where the run starts, in ``on_run_start``, which ``BaseETL.run()`` calls itself: a run started
+        with ``run()`` and not with ``run_portal()``, on an instance whose request outside any run already spent sixty of the hundred seconds, has the whole budget."""
+        etl = AskingPortal()
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200)] * 2
+        assert etl.get(ADDRESS).status_code == 200  # a request outside any run: sixty of the hundred seconds waited
+        assert etl.wait_seconds_left == 40
+
+        assert etl.run().records_loaded == 1
+
+        assert etl.wait_seconds_left == 40  # the request of the run waited its sixty too: the budget was whole when the run started
+        assert _no_wait == [60, 60]
+
+    def test_the_budget_is_repaid_by_the_class_at_the_start_of_a_run_and_by_nothing_else(self, small_budget, monkeypatch, _no_wait):
+        """Where the budget is repaid: in ``on_run_start`` of the class. ``run_portal()`` only runs: with the hook put out, a second run finds the seconds the first left."""
+        etl = AskingPortal()
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="60"), _response(200)] * 2
+        monkeypatch.setattr(PortalAidETL, "on_run_start", lambda self: None, raising=False)  # the hook of the class, put out
+
+        assert run_portal(etl) == 0  # the first run waits sixty of the hundred seconds
+        assert run_portal(etl) == 1  # the second asks for sixty with forty left: the refusal
+
+        assert _no_wait == [60]
+
 
 class TestRetryAfterSeconds:
     """``Retry-After`` as a portal may write it (RFC 9110): a number of seconds, or an HTTP-date. ``retry_after_seconds`` answers how many whole seconds to wait, or None when there is no wait (T-416)."""
@@ -641,6 +669,43 @@ class TestOneNamePerPortal:
         assert {"spanish_public_aid_fake", "spanish_public_aid_other"} <= set(aggregate["runs"])
         assert "spanish_public_aid" not in aggregate["runs"]
         assert [path.name for path in busy.records_dir.glob("*_latest.json")] == ["spanish_public_aid_other_latest.json"]  # the busy one wrote where every reader looks; the quiet one wrote nothing
+
+    def test_a_run_writes_every_line_under_the_name_the_base_gave(self, caplog):
+        """T-447 (4). The constructor of the portal replaced the logger the base had built for the instance and its timer, ``ETL.spanish_public_aid_fake``, by
+        a child of the aid name, ``ETL.spanish_public_aid.fake``: the lines of the timer of a run and those of the portal went under two names. A run writes
+        under one, as every ETL does; the lines that name the portal keep naming it in their text, and the logger's name holds it too."""
+        etl = AskingPortal()
+        etl.extracted = [_call("new")]
+        etl.session = Mock()
+        etl.session.get.side_effect = [_response(429, retry_after="7"), _response(200)]
+
+        with caplog.at_level(logging.DEBUG):  # every line of the run, at every level
+            assert run_portal(etl) == 0
+
+        said = [(record.levelname, record.name, record.getMessage()) for record in caplog.records]
+        assert {name for _, name, _ in said if name.startswith("ETL.")} == {LOGGER}
+        timer = [(level, name) for level, name, message in said if message.startswith(("Starting operation: ", "Operation "))]
+        assert [level for level, _ in timer] == ["INFO", "INFO"] and {name for _, name in timer} == {LOGGER}  # the timer of the run too
+        assert [(level, name, message) for level, name, message in said if " fake" in message] == [
+            ("INFO", LOGGER, "1 fake records seen for the first time"),
+            ("INFO", LOGGER, f"Saved 1 fake records to {etl.latest_file}"),
+        ]
+
+    def test_a_failed_run_writes_its_lines_under_the_name_the_base_gave(self, caplog):
+        """The two ERROR lines of a run that fails (T-423: the stage's and the wrapper's), the timer's line of the end, and every other: under one name."""
+        etl = AskingPortal()
+        etl.session = Mock()
+        etl.session.get.return_value = _response(403)
+
+        with caplog.at_level(logging.DEBUG):  # the timer says the end of a failed run at DEBUG (T-423)
+            assert run_portal(etl) == 1
+
+        assert {record.name for record in caplog.records if record.name.startswith("ETL.")} == {LOGGER}
+        said = "PortalRefusedError: HTTP 403, the site refuses automated reads"
+        assert [(record.levelname, record.getMessage()) for record in caplog.records if record.levelname == "ERROR"] == [
+            ("ERROR", f"extract failed after 1 attempt: {said}"),
+            ("ERROR", f"fake failed: ETLError: ETL process '{etl.name}' failed: {said}"),
+        ]
 
     def test_the_empty_run_trail_of_the_cycle_sees_each_portal_apart(self, tmp_path, monkeypatch):
         """The orchestrator names the runs of a cycle that ended without records (T-214) from data/<name>/output/run_summary_latest.json:

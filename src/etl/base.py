@@ -640,18 +640,29 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             # Return original data if deduplication fails
             return data
 
+    def on_run_start(self) -> None:
+        """The step a class built on this one takes where each run starts; nothing here.
+
+        ``run()`` calls it once each run, first thing after it starts the metrics and the timer of the run: before the circuit
+        breaker is read and before the first stage, so a run that the breaker then skips has called it too (T-448). It is the door
+        for what an instance carries from one run to the next and every run makes whole again: a class built on this one defines
+        no ``run`` of its own (T-359), so until this hook existed that could be done only outside ``run()``.
+        """
+
     def run(self) -> ETLMetrics:
         """Executes the complete ETL pipeline.
 
         This method orchestrates the ETL process by:
         1. Initializing metrics and performance logging.
-        2. Attempting to load a checkpoint if enabled.
-        3. Calling the `extract` method to get data.
-        4. Calling the `transform` method to process the extracted data.
-        5. Calling the `load` method to store the transformed data.
-        6. Handling retries for each stage (extract, transform, load).
-        7. Managing checkpoint saving and deletion.
-        8. Capturing metrics, logging results, and handling exceptions.
+        2. Calling the `on_run_start` hook, the step a class built on this one takes where a run starts (T-448).
+        3. Reading the circuit breaker: an open one skips the run.
+        4. Attempting to load a checkpoint if enabled.
+        5. Calling the `extract` method to get data.
+        6. Calling the `transform` method to process the extracted data.
+        7. Calling the `load` method to store the transformed data.
+        8. Handling retries for each stage (extract, transform, load).
+        9. Managing checkpoint saving and deletion.
+        10. Capturing metrics, logging results, and handling exceptions.
 
         Returns:
             ETLMetrics: An object containing metrics about the ETL run.
@@ -665,6 +676,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         self.metrics = ETLMetrics(start_time=utc_now())
         # T-423: a run starts without a failure said by a stage of the one before
         self._stage_said_failure = False
+        # T-448: the step of the class built on this one, once per run, before the breaker is read and before the first stage
+        self.on_run_start()
 
         # Story 7.1: Check Circuit Breaker
         if not self.circuit_breaker.can_proceed():
