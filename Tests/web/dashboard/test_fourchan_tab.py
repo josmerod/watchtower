@@ -4,14 +4,19 @@ The threads are a fixture written under tmp_path; the tab's ``DATA_FILE`` and it
 nothing under the real ``data/`` is read. The clock is fixed, so relative times and activity scores are exact. The
 search callback is called the way the browser calls it: POST /_dash-update-component on a Dash app through Flask's
 test client.
+
+Since T-458 the tab reads an epoch with its zone and takes ``now()`` on the clock of UTC. The clock of the fixture is
+one instant, and ``TestTheClock`` reads a thread under the clock of Madrid and under that of UTC (``Tests/etl/clocks``)
+and under the zone of the production container across its change of hour.
 """
 
 import json
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import dash
 import dash_bootstrap_components as dbc
@@ -20,17 +25,18 @@ from dash import html
 from dash.dash_table.DataTable import DataTable
 
 from src.web.dashboard.components import fourchan_tab as tab
+from Tests.etl.clocks import madrid_clock, utc_clock
 
-NOW = datetime(2026, 12, 1, 12, 0, 0)
+NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)  # the instant the tab's clock reads: the first of December of 2026, noon in UTC
 LONG_OP = ">be me\nop text goes here\n" + "x" * 200  # longer than the preview keeps
 
 
 class _Clock(datetime):
-    """datetime with a fixed now()."""
+    """datetime with a fixed now(): ``NOW``, aware on the clock asked for and naive on the wall clock of UTC without one."""
 
     @classmethod
     def now(cls, tz=None):
-        return NOW
+        return NOW.astimezone(tz) if tz is not None else NOW.replace(tzinfo=None)
 
 
 def _ts(**ago: float) -> int:
@@ -324,6 +330,62 @@ class TestBoardTable:
         monkeypatch.setitem(tab.DEFAULT_BOARDS, "yy", "Why no dash")
         assert tab.get_board_description("yy") == "Why no dash"
         assert tab.get_board_description("xx") == "Board /xx/"
+
+
+# The zone of the production container, with its change of hour: what the doubles of ``Tests/etl/clocks`` keep out of theirs.
+ZONE_OF_THE_CONTAINER = ZoneInfo("Europe/Madrid")
+
+
+def _clock_of_the_container(moment: datetime) -> type[datetime]:
+    """``datetime`` for the tab in a process whose zone is that of the production container (``TZ=Europe/Madrid``) and whose clock reads ``moment``.
+
+    The double of ``madrid_clock`` with the real zone in place of its fixed hour of winter. A clock or an epoch read
+    without a zone comes back on the wall clock of that zone, as CPython reads it there; a read that names its zone is
+    the real one.
+    """
+
+    class ContainerClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz) if tz is not None else moment.astimezone(ZONE_OF_THE_CONTAINER).replace(tzinfo=None)
+
+        @classmethod
+        def fromtimestamp(cls, timestamp, tz=None):
+            if tz is None:
+                return datetime.fromtimestamp(timestamp, ZONE_OF_THE_CONTAINER).replace(tzinfo=None)
+            return datetime.fromtimestamp(timestamp, tz)
+
+    return ContainerClock
+
+
+class TestTheClock:
+    """T-458: the epoch of a thread is read with its zone, and ``now()`` is taken on the clock of UTC."""
+
+    @pytest.mark.parametrize("clock", [madrid_clock, utc_clock], ids=["Madrid's clock", "UTC's clock"])
+    def test_a_thread_is_as_old_as_it_is_whatever_the_zone_of_the_machine(self, monkeypatch, clock) -> None:
+        """The doubles of ``Tests/etl/clocks``: a read without a zone goes wrong the way it does in a process of that zone.
+
+        Three hours old, past the floor of one hour of the score: 12 replies in 3 hours are 4 an hour.
+        """
+        monkeypatch.setattr(tab, "datetime", clock(NOW))
+        thread = {"replies": 12, "last_modified": _ts(hours=3)}
+
+        assert tab._relative_date(thread["last_modified"]) == "3 h"
+        assert tab._activity_score(thread) == 4.0
+
+    def test_a_thread_of_before_a_change_of_hour_is_as_old_as_it_is(self, monkeypatch) -> None:
+        """On the 25th of October of 2026 the clocks of the zone of the container went back, at three to two in the morning.
+
+        A thread last modified at 22:30 UTC the day before and read at 01:15 UTC is 2 hours and 45 minutes old, and 55
+        replies in that time are 20 an hour. On two clocks of the machine read without their zone, it was 1 hour and 45
+        minutes old («1 h») and scored 31,43: the hour that was repeated is counted twice.
+        """
+        read_at = datetime(2026, 10, 25, 1, 15, tzinfo=UTC)
+        monkeypatch.setattr(tab, "datetime", _clock_of_the_container(read_at))
+        thread = {"replies": 55, "last_modified": int(datetime(2026, 10, 24, 22, 30, tzinfo=UTC).timestamp())}
+
+        assert tab._relative_date(thread["last_modified"]) == "2 h"
+        assert tab._activity_score(thread) == 20.0
 
 
 class TestActivityBands:

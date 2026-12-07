@@ -25,9 +25,11 @@ class HealthMonitor:
         """Initialize health monitor.
 
         Args:
-            data_dir: Base data directory path
+            data_dir: Base data directory path. A relative one is under the project root (T-462): the dashboard
+                builds this monitor with the default, and ``/health`` and ``/metrics`` read the ``data`` of the
+                project wherever the server was started from. An absolute one is taken as it is.
         """
-        self.data_dir = Path(data_dir)
+        self.data_dir = Path(data_dir) if Path(data_dir).is_absolute() else Path(get_project_root()) / data_dir
         self.metrics_dir = self.data_dir / "metrics"
         self.start_time = time.time()
         self._cache: dict[str, MetricsCacheEntry] = {}

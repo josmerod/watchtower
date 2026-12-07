@@ -74,7 +74,7 @@ def test_the_one_date_reader_of_the_tabs_answers_one_instant_whatever_the_clock(
 
 @pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
 def test_a_unix_time_read_by_the_tabs_is_the_epoch_of_utc_whatever_the_clock(clock: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``web/dashboard/utils.py:147``: the epoch is read with its zone named."""
+    """``web/dashboard/utils.py:152``: the epoch is read with its zone named."""
     monkeypatch.setattr(dashboard_utils, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
 
     assert dashboard_utils.parse_date_universal(str(int(MOMENT.replace(tzinfo=UTC).timestamp()))) == MOMENT.replace(tzinfo=UTC)
@@ -95,7 +95,7 @@ def test_the_one_date_reader_of_the_tabs_holds_stamps_of_both_kinds_side_by_side
 
 
 # The formats of the sources that ISO refuses (``30/11/2026``), and what each names: the wall clock it prints when the format
-# has no zone, read as UTC; the instant it names when it has an offset. ``web/dashboard/utils.py:137`` tries them after
+# has no zone, read as UTC; the instant it names when it has an offset. ``web/dashboard/utils.py:142`` tries them after
 # ``read_stamp()`` raised (T-428).
 SOURCE_FORMATS = [
     ("30/11/2026", datetime(2026, 11, 30)),
@@ -108,13 +108,43 @@ SOURCE_FORMATS = [
 @pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
 @pytest.mark.parametrize(("text", "instant"), SOURCE_FORMATS, ids=[text for text, _ in SOURCE_FORMATS])
 def test_the_one_date_reader_of_the_tabs_reads_the_formats_of_the_sources_in_utc(monkeypatch: pytest.MonkeyPatch, clock: str, text: str, instant: datetime) -> None:
-    """T-428: ``web/dashboard/utils.py:137`` reads the formats of the sources, and stays as it is: none of them is a stamp of ours.
+    """T-428: ``web/dashboard/utils.py:142`` reads the formats of the sources, and stays as it is: none of them is a stamp of ours.
 
     A format without a zone is read as UTC, never on the clock of the process; one with an offset is the instant it names.
     """
     monkeypatch.setattr(dashboard_utils, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
 
     assert dashboard_utils.parse_date_universal(text) == instant.replace(tzinfo=UTC)
+
+
+# A date with slashes and four digits is read day-first since T-457: ``%d/%m/%Y`` is tried before ``%m/%d/%Y``. The only
+# files of production that hold such a date are the events of València, which write the day first. The American format
+# stays in the list after the day-first one, so a date that only it reads still reads.
+DAY_FIRST = [
+    ("01/02/2026", datetime(2026, 2, 1)),  # ambiguous until T-457: the first of February, not the second of January
+    ("13/02/2026", datetime(2026, 2, 13)),  # can only be day-first: read as it was
+    ("12/25/2026", datetime(2026, 12, 25)),  # can only be month-first: the American format stays in the list
+]
+
+
+@pytest.mark.parametrize("clock", list(CLOCKS), ids=list(CLOCKS))
+@pytest.mark.parametrize(("text", "instant"), DAY_FIRST, ids=[text for text, _ in DAY_FIRST])
+def test_a_date_with_slashes_and_four_digits_is_read_day_first(monkeypatch: pytest.MonkeyPatch, clock: str, text: str, instant: datetime) -> None:
+    """T-457: ``web/dashboard/utils.py:142`` tries ``%d/%m/%Y`` before ``%m/%d/%Y``, whatever the clock of the process."""
+    monkeypatch.setattr(dashboard_utils, "datetime", CLOCKS[clock](MOMENT.replace(tzinfo=UTC)))
+
+    assert dashboard_utils.parse_date_universal(text) == instant.replace(tzinfo=UTC)
+
+
+def test_what_no_slashed_format_reads_falls_through_to_the_rest_of_the_list_as_before() -> None:
+    """T-457 moves one format and no other: the rest of the list gets its turn as before, and the formats on two digits stay month-first."""
+    unread = ["31/02/2026", "13/13/2026"]  # no 31st of February and no thirteenth month: neither order reads them
+
+    assert [dashboard_utils.parse_date_universal(text) for text in unread] == [None, None]
+    assert dashboard_utils.parse_date_universal("2026/12/01") == datetime(2026, 12, 1, tzinfo=UTC)  # the format that follows the slashed ones
+    assert dashboard_utils.parse_date_universal("25 Dec 2026") == datetime(2026, 12, 25, tzinfo=UTC)
+    assert dashboard_utils.parse_date_universal("6/14/25") == datetime(2025, 6, 14, tzinfo=UTC)  # the family of two digits
+    assert dashboard_utils.parse_date_universal("01/02/26") == datetime(2026, 1, 2, tzinfo=UTC)
 
 
 # --- The tabs that read a date one value at a time ---------------------------------------------------------------
