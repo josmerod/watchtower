@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from src.config.models import LLMProvider
 from src.config.settings import get_settings
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -67,8 +68,9 @@ class OpenAIClient(LLMClient):
             )
             return response.choices[0].message.content or ""
         except Exception as e:
-            logger.error(f"OpenAI API error: {e}")
-            return f"Error analyzing text: {e!s}"
+            # The message of a failed request repeats what the provider answered and the address asked for, key included (T-479)
+            logger.error(f"OpenAI API error: {error_text(e)}")
+            return f"Error analyzing text: {error_text(e)}"
 
     def extract_structured_data(self, text: str, schema: Any, prompt: str) -> Any | None:
         """Extract structured data using OpenAI tools/function calling."""
@@ -94,7 +96,7 @@ class OpenAIClient(LLMClient):
                 if content:
                     return schema.model_validate_json(content)
             except Exception as e:
-                logger.warning(f"Manual extraction failed for custom provider ({e}). Trying strict mode...")
+                logger.warning(f"Manual extraction failed for custom provider ({error_text(e)}). Trying strict mode...")
 
         # Strategy 2: Strict Structured Outputs (Beta SDK) - Default for OpenAI
         try:
@@ -107,7 +109,7 @@ class OpenAIClient(LLMClient):
         except Exception as e:
             # If we haven't tried manual yet (i.e., we are standard OpenAI), try manual as fallback
             if not is_custom_provider:
-                logger.warning(f"Strict structured extraction failed ({e}). Falling back to manual parsing.")
+                logger.warning(f"Strict structured extraction failed ({error_text(e)}). Falling back to manual parsing.")
                 try:
                     schema_json = json.dumps(schema.model_json_schema(), indent=2)
                     response = self.client.chat.completions.create(
@@ -123,9 +125,9 @@ class OpenAIClient(LLMClient):
                     if content:
                         return schema.model_validate_json(content)
                 except Exception as ex:
-                    logger.error(f"Manual fallback also failed: {ex}")
+                    logger.error(f"Manual fallback also failed: {error_text(ex)}")
             else:
-                logger.error(f"Structured extraction (strict) also failed: {e}")
+                logger.error(f"Structured extraction (strict) also failed: {error_text(e)}")
 
             return None
 
