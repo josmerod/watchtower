@@ -5,6 +5,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel, Field
 
+from src.exceptions.base import error_text
 from src.intelligence.llm_client import get_llm_client
 from src.models.base import AIEnhancedModel
 from src.utils.datetime_utils import utc_now
@@ -53,7 +54,8 @@ class ContentEnricher:
             try:
                 self._enrich_item(item)
             except Exception as e:
-                logger.error(f"Failed to enrich item {getattr(item, 'id', 'unknown')}: {e}")
+                # A client may let the error of its request out, and the validation of a field names an address (T-479)
+                logger.error(f"Failed to enrich item {getattr(item, 'id', 'unknown')}: {error_text(e)}")
 
         return items
 
