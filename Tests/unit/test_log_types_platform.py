@@ -25,11 +25,15 @@ reason: a line the walker fails and that stays for a said reason. A line that no
 fails the second test: the list cannot rot. A log call that quotes a local exception in a handler whose ``try`` holds no request is no
 finding here, as in the other guardians: ``local_quotes`` of the walker lists those.
 
+The modules nothing runs and nothing imports are retired, not repaired: they are on ``DEAD``, and what the walker fails in one stays
+on ``ALLOWED`` as dead. A test holds that each is still dead.
+
 What the walker does not see: a request made through an object a library made (``self.client.chat.completions.create`` of the OpenAI
 SDK, ``gfile.Upload()`` of PyDrive2). Those lines are held by the tests of their modules, and not by this guard.
 """
 
 import ast
+import os
 from pathlib import Path
 
 import pytest
@@ -47,11 +51,26 @@ FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 CLIENT = "CLIENT"
 DETAIL = "detail"  # the keyword of HTTPException FastAPI turns into the body of the answer
 RETURNED = "return"  # what the handler returns: the body of the response
+DEAD_REASON = "dead: candidate for retirement"
+
+# The modules of the seven folders that nothing runs and nothing imports outside the tests (T-479). A dead module is retired, not
+# repaired: its lines stay as they are, and each one the walker fails is on ALLOWED below as dead. ``test_a_dead_module_is_still_dead``
+# holds that nothing of the checkout names one outside the tests and the documents: the day something does, the module is alive and its
+# lines are repaired.
+#
+# ``watchers/courses_watcher.py`` was on the list of the dead of T-479 and is not one of them: the cycle runs it (``ETL_SCRIPTS`` of
+# ``run_all_etl_orchestrator.py``), and the digest of the week and its tab read what it writes.
+DEAD: dict[str, str] = {
+    "intelligence/ai_engines.py": "nothing outside docs/ names it (docs/data-models-main.md alone); its one quoted line, 50, quotes a local error and is no finding",
+    "miners/crypto_sentiment_miner.py": "out of the cycle since PR #107 and nothing imports it; CODEBASE_SUMMARY.md:34 names it, and Tests/etl/test_run_all_etl_orchestrator.py holds that it is not in ETL_SCRIPTS",
+    "watchers/update_ms_skills.py": "nothing outside docs/ names it (docs/TASK_BOARD_ARCHIVE.md alone); its three quoted lines, 41, 87 and 119, quote local errors and are no finding",
+}
 
 # What stays, by module, by the function that holds the line and by the start of its message, with the reason. A line that no longer
 # fails, or that moved or changed its message, fails the second test: the list cannot rot.
 ALLOWED: dict[tuple[str, str, str], str] = {
-    # ("watchers/example.py", "function", "the start of the message"): "why it stays",
+    ("miners/crypto_sentiment_miner.py", "mine_reddit_sentiment", "f'Error fetching Reddit data for r/{subreddit}: {e}'"): f"{DEAD_REASON}: {DEAD['miners/crypto_sentiment_miner.py']}",
+    ("miners/crypto_sentiment_miner.py", "main", "f'Error in cryptocurrency sentiment mining: {e}'"): f"{DEAD_REASON}: {DEAD['miners/crypto_sentiment_miner.py']}",
 }
 
 SOURCE = s.Source()
@@ -218,6 +237,58 @@ def test_the_seven_folders_alone_are_walked() -> None:
     assert not {folder for folder, _ in walked} & OTHERS
     assert len(walked) == sum(1 for folder in FOLDERS for path in (SRC / folder).rglob("*.py") if "__pycache__" not in path.parts)
     assert ("api", "api/routers.py") in walked and ("watchers", "watchers/ms_skills_watcher.py") in walked and ("miners", "miners/__init__.py") in walked
+
+
+# --- The dead modules ---
+
+# What can run or import a module of this checkout. The documents and the tests name the dead modules and say so on DEAD.
+CODED = (".py", ".sh", ".yml", ".yaml", ".toml")
+NOT_CODE = {"Tests", "docs", ".git", "data", "logs", ".venv", "node_modules", "__pycache__"}
+
+
+def _mentions(module: str) -> list[str]:
+    """The lines of the checkout that can run or import something and name the stem of ``module``, outside the tests, the documents
+    and the module itself."""
+    stem = Path(module).stem
+    found = []
+    for folder, subfolders, files in os.walk(CHECKOUT):
+        subfolders[:] = sorted(name for name in subfolders if name not in NOT_CODE)
+        for name in files:
+            path = Path(folder) / name
+            if (path.suffix not in CODED and name != "Dockerfile") or path == SRC / module:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            found += [f"{path.relative_to(CHECKOUT).as_posix()}:{number}" for number, line in enumerate(text.splitlines(), 1) if stem in line]
+    return sorted(found)
+
+
+@pytest.mark.parametrize("module", sorted(DEAD), ids=lambda module: module)
+def test_a_dead_module_is_still_dead(module: str) -> None:
+    """Nothing lists or names a dead module outside the tests and the documents. The day something does, it is alive: take it out of
+    DEAD, repair its lines as any other module's, and remove its entries from ALLOWED."""
+    assert f"src/{module}" not in (CHECKOUT / "run_all_etl_orchestrator.py").read_text(encoding="utf-8"), f"{module} is in ETL_SCRIPTS: it is alive"
+    assert _mentions(module) == [], f"{module} is named outside the tests and the documents: it is alive"
+
+
+def test_the_reader_names_a_module_that_is_alive() -> None:
+    """``courses_watcher`` was on the list of the dead and the cycle runs it: the reader names the line that lists it, and the test
+    above would fail on it. A reader that finds nothing anywhere holds nothing dead."""
+    mentioned = _mentions("watchers/courses_watcher.py")
+
+    assert "run_all_etl_orchestrator.py:103" in mentioned
+    assert not any(line.startswith(("Tests/", "docs/")) for line in mentioned)
+
+
+def test_every_line_of_a_dead_module_that_fails_is_allowed_as_dead() -> None:
+    """A dead module is repaired the day it is alive, and not before: what the walker fails in one stays, said as dead, and nothing
+    else is said dead."""
+    dead_entries = {key for key in ALLOWED if key[0] in DEAD}
+
+    assert all(ALLOWED[key].startswith(DEAD_REASON) for key in dead_entries)
+    assert all(key[0] in DEAD for key, reason in ALLOWED.items() if reason.startswith(DEAD_REASON))
+    for module in DEAD:
+        failing = {finding.call.key() for finding in failures(SRC / module)}
+        assert failing == {key[1:] for key in dead_entries if key[0] == module}, f"{module}: {sorted(failing)}"
 
 
 # --- The fifth kind, on a sample module. The names ``error_text`` and ``error_frames`` are those of src/exceptions/base.py ---
