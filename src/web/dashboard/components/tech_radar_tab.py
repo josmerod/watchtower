@@ -44,7 +44,7 @@ from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.source_names import SOURCE_NAMES
-from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS
+from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS, MONTHS_ES
 
 logger = get_logger(__name__)
 
@@ -979,8 +979,6 @@ MOMENTUM_TOP_N = 5
 # every source), so it gets its own longer cache; the refresh button bypasses it.
 _MOMENTUM_CACHE = TTLDataCache(ttl_seconds=1800)
 
-_MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
-
 
 def _week_start(moment: datetime) -> str:
     """ISO date (YYYY-MM-DD) of the Monday of ``moment``'s week (bucket key)."""
@@ -994,7 +992,7 @@ def _week_label(week_key: str) -> str:
         moment = datetime.strptime(week_key, "%Y-%m-%d")
     except ValueError:
         return week_key
-    return f"{moment.day} {_MESES[moment.month - 1]}"
+    return f"{moment.day} {MONTHS_ES[moment.month - 1]}"
 
 
 def _momentum_snapshot_targets() -> list[tuple[str, str]]:

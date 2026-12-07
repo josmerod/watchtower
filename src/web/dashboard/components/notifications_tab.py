@@ -14,6 +14,7 @@ from src.exceptions.base import error_text
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
 from src.utils.datetime_utils import read_stamp, utc_now, utc_stamp
 from src.utils.logging import get_logger
+from src.web.dashboard.utils import MONTHS_ES
 from src.web.dashboard.visibility import is_public_request
 
 logger = get_logger(__name__)
@@ -21,8 +22,6 @@ logger = get_logger(__name__)
 # Severity as the producers write it (``rules_store``) and as the dashboard says it; a level
 # missing here is shown as written, upper-cased as before.
 SEVERITY_ES = {"critical": "Crítica", "high": "Alta", "medium": "Media", "low": "Baja"}
-
-_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 
 def _format_created(value: Any) -> str:
@@ -40,7 +39,7 @@ def _format_created(value: Any) -> str:
         moment = read_stamp(text)
     except ValueError:
         return text
-    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
+    return f"{moment.day} {MONTHS_ES[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
 
 
 # Who keeps an ``auto_managed`` rule in step, by the ``source`` its producer writes

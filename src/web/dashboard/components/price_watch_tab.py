@@ -34,7 +34,7 @@ from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import paginate, pagination_controls
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import MONTHS_ES, get_data_path
 from src.web.dashboard.visibility import is_public_request
 
 logger = get_logger(__name__)
@@ -54,7 +54,6 @@ NOT_READ_YET = "Aún sin datos: el primer ciclo tarda unos minutos."
 NOTHING_UNDER = "Nada por debajo del objetivo ahora mismo."
 UNDER_TITLE = "por debajo de su objetivo"
 UNDER_SHOWN = 5  # products the card on top names at once; the rest wait under its fold (T-257)
-MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 EXAMPLE = """{
   "products": [
     {
@@ -176,7 +175,7 @@ def short_day(day: str) -> str:
         moment = datetime.strptime(str(day)[:10], "%Y-%m-%d")
     except ValueError:
         return str(day)
-    return f"{moment.day} {MONTHS[moment.month - 1]}"
+    return f"{moment.day} {MONTHS_ES[moment.month - 1]}"
 
 
 def read_moment(stamp: Any) -> datetime | None:

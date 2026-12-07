@@ -36,6 +36,7 @@ from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
+from src.web.dashboard.utils import MONTHS_ES
 
 logger = get_logger(__name__)
 
@@ -61,7 +62,6 @@ SEVERITY_LEVELS: tuple[tuple[str, str, str], ...] = (
 )
 UNRATED_LABEL = "Sin puntuar"
 UNRATED_COLOR = "secondary"
-_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 DESCRIPTION_CHARS = 240
 _NO_DESCRIPTION = "No description available."  # what the ETL writes when NVD gives no English description
 
@@ -415,7 +415,7 @@ def _format_cve_date(raw: Any) -> str:
     moment = _parse_date(raw) if isinstance(raw, str) else None
     if moment is None:
         return "—"
-    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
+    return f"{moment.day} {MONTHS_ES[moment.month - 1]} {moment.year} {moment:%H:%M} UTC"
 
 
 def _shorten(text: str, limit: int = DESCRIPTION_CHARS) -> str:

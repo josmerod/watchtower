@@ -24,7 +24,7 @@ from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
-from src.web.dashboard.utils import DARK_FIGURE, get_data_path
+from src.web.dashboard.utils import DARK_FIGURE, MONTHS_ES, get_data_path
 
 # Configure logging
 logger = get_logger(__name__)
@@ -35,7 +35,7 @@ _FRESHNESS_STYLES = {
     "critical": ("🔴", "danger"),
 }
 
-_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+_MONTHS = MONTHS_ES  # the tab's name for the one table of the dashboard (``utils.MONTHS_ES``); Tests/unit/test_metrics_language.py reads it
 
 # The state of a source's last run, as the loader writes it and as the table says it.
 STATUS_ES = {"success": "Correcta", "failed": "Fallida", "unknown": "Sin datos"}

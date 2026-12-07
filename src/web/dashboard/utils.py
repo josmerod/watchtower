@@ -69,6 +69,18 @@ def file_exists(filepath):
     return os.path.isfile(filepath)
 
 
+# The names of the months of the page, abbreviated («6 dic 2026 04:30») and in full («miércoles 6 de enero»). The
+# page speaks Spanish, and the locale of the process has no say in it: ``%b`` of ``strftime`` answers in that locale,
+# and the header of Digest said «Semana del 29 Nov … al 06 Dec …» inside a sentence in Spanish. Ten tabs had each
+# stopped that with a table of its own, all the same twelve (T-467); they read these two now. The abbreviated names:
+# Benchmarks (``_fmt_day``), Cinema (``_short_day``, ``_updated_line``), Digest (``_fmt_dt``), Metrics (``_MONTHS``),
+# Notifications (``_format_created``), Price Watch (``short_day``), Saved items (``saved_when``), Security
+# (``_format_cve_date``) and Tech Radar (``_week_label``). The full names: Cinema (``day_heading``) and Valencia
+# (``_MONTHS``). ``Tests/web/dashboard/test_one_table_of_months.py`` fails on a copy of the twelve elsewhere.
+MONTHS_ES: tuple[str, ...] = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+MONTHS_FULL_ES: tuple[str, ...] = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+
+
 def parse_date_universal(date_str, component_name="Unknown"):
     """Universal date parsing function for all dashboard components.
 

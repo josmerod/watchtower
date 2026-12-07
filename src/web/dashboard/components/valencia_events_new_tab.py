@@ -63,7 +63,7 @@ from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.table import paginate, pagination_controls, render_items_table
 from src.web.dashboard.search_utils import create_search_input
-from src.web.dashboard.utils import get_data_path
+from src.web.dashboard.utils import MONTHS_FULL_ES, get_data_path
 
 logger = get_logger(__name__)
 
@@ -220,7 +220,7 @@ MAP_COL_CLASSES = "col-12"
 MAP_COL_HIDDEN = "col-12 d-none"
 CAL_TITLES = 3  # the titles a day shows before saying how many more; below 768 px the days show dots and a count
 CAL_WEEKS = 6  # the rows of the grid: the months that need five leave the last one to the next month
-_MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+_MONTHS = MONTHS_FULL_ES  # the full names, of the one table of the dashboard (``utils.MONTHS_FULL_ES``)
 
 # The period choices; the value is what the select holds.
 DEFAULT_PERIOD = "week7"
