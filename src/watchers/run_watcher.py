@@ -11,8 +11,9 @@ import argparse
 from src.utils.logging import get_logger
 from src.watchers.ms_skills_watcher import MSAppliedSkillsWatcher
 
-# Initialize logger
-logger = get_logger("WatcherRunner")
+# The logger of the module, named by its path as a script with an entry point does: run by its own file, ``__name__`` is
+# "__main__".
+logger = get_logger("src.watchers.run_watcher")
 
 
 def list_available_watchers() -> list[str]:
