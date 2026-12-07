@@ -145,7 +145,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                 if "products" in data and isinstance(data["products"], list):
                     products_list = data["products"]
-                    self.logger.info(f"Found {len(products_list)} products at offset {from_offset} from JSON response")
+                    self.logger.debug(f"Found {len(products_list)} products at offset {from_offset} from JSON response")
 
                     for idx, product in enumerate(products_list, 1):
                         try:
@@ -208,7 +208,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                 # If we've processed fewer products than the total available, there are more results
                 if processed_so_far < total_products:
-                    self.logger.info(f"More results available: {processed_so_far}/{total_products} processed")
+                    self.logger.debug(f"More results available: {processed_so_far}/{total_products} processed")
                     return True
 
                 # If we've processed all available products, no more results
@@ -322,7 +322,10 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                 # go on without a pause and without end (T-414).
                 attempts: dict[int, int] = {}
                 last_attempt = ""
+                offsets_read = 0
 
+                # What is said once per offset goes out at DEBUG (T-449): a run asks 56 offsets, and each of its lines went to the log at
+                # INFO. What is said once per run stays at INFO, and so does the address of each ask (T-446).
                 while items_loaded < self.max_items:
                     current_offset = from_offset + items_loaded
                     attempted = attempts.get(current_offset, 0)
@@ -336,7 +339,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                         await self._keep_the_page(page, current_offset)  # the page of the last ask, as the browser holds it: the offset could not be read (T-449)
                         raise ETLError(reason, etl_name=self.name, phase="extract")
                     attempts[current_offset] = attempted + 1
-                    self.logger.info(f"Scraping from offset {current_offset} (loaded {items_loaded}/{self.max_items})")
+                    self.logger.debug(f"Scraping from offset {current_offset} (loaded {items_loaded}/{self.max_items})")
 
                     url = self._build_url(current_offset)
                     self.logger.info(f"Generated URL: {url}")
@@ -362,14 +365,15 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                             self.logger.warning(f"No products found at offset {current_offset}")
                             # Check if we've reached the end
                             if not await self._has_more_results(page, 0, current_offset):
-                                self.logger.info(f"No more results available at offset {current_offset}")
+                                self.logger.debug(f"No more results available at offset {current_offset}")
                                 break
                             last_attempt = "the page gave no product"
                             continue
 
                         all_products.extend(page_products)
                         items_loaded += len(page_products)
-                        self.logger.info(f"Extracted {len(page_products)} products from offset {current_offset}")
+                        offsets_read += 1
+                        self.logger.debug(f"Extracted {len(page_products)} products from offset {current_offset}")
 
                         # Update checkpoint
                         if self.enable_checkpointing:
@@ -391,7 +395,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                         # Check if we've reached the end naturally
                         if not await self._has_more_results(page, len(page_products), current_offset):
-                            self.logger.info(f"Reached end of available results at offset {current_offset}")
+                            self.logger.debug(f"Reached end of available results at offset {current_offset}")
                             break
 
                         # Brief pause between pages
@@ -411,7 +415,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                 if browser:
                     await browser.close()
 
-        self.logger.info(f"Extracted {len(all_products)} total products from {self.max_items} items max")
+        self.logger.info(f"Extracted {len(all_products)} total products from {offsets_read} offset{'' if offsets_read == 1 else 's'}, {self.max_items} items max")
         return all_products
 
     def _read_in_its_own_loop(self) -> list[GumroadRawData]:

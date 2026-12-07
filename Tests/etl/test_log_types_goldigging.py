@@ -1092,10 +1092,10 @@ class PagedBrowser(Browser):
         return self.page
 
 
-def paged_browser_that(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | BaseException]) -> PagedBrowser:
-    """Make ``async_playwright()`` answer, for the module of Gumroad, a browser over ``pages``. The module imports the name at
+def paged_browser_that(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | BaseException], cap: int = 40) -> PagedBrowser:
+    """Make ``async_playwright()`` answer, for the module of Gumroad, a browser over ``pages``, with ``cap`` navigations before the net of the test. The module imports the name at
     its top, so the browser is installed on the module itself."""
-    browser = PagedBrowser(pages)
+    browser = PagedBrowser(pages, cap)
     monkeypatch.setattr(gumroad, "async_playwright", lambda: browser)
     return browser
 
@@ -1417,6 +1417,71 @@ def test_gumroad_when_the_evidence_cannot_be_kept_one_line_says_so_and_the_readi
     assert the_evidence(caplog) == [("WARNING", f"The HTML of offset {offset} could not be kept as evidence: ValueError")]
     assert not (scraper_root / KEPT_PAGE).exists()
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- What a run of Gumroad says at INFO: once per run, and once per offset at DEBUG (T-449) ------------------------#
+#
+# In production one run asks 56 offsets, and wrote five lines at INFO for each: “Scraping from offset”, “Found N products”,
+# “Extracted N products”, “More results available”, and the checkpoint of the base class (that line is not this module's). The
+# lines that fire once per offset go out at DEBUG now, with the same wording. The ones that fire once per run stay at INFO, and
+# the total of the reading says from how many offsets it read. The line of each address asked for stays at INFO (T-446).
+
+MODULE = "gumroad_scraper_etl.py"  # the file of the lines of the module, as a record names it: the base class writes under the same logger
+ONCE_PER_OFFSET = ("Scraping from offset", "Found 2 products at offset", "products from offset", "More results available")  # what each one says, for a page of two products
+
+
+def said_by_the_module(caplog: pytest.LogCaptureFixture, level: str) -> list[str]:
+    """The messages of the lines at ``level`` that the module of Gumroad writes."""
+    return [record.getMessage() for record in caplog.records if record.levelname == level and record.filename == MODULE]
+
+
+def info_once_per_run(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The lines at INFO of the module besides the one of each address asked for: that one fires once per offset and stays at INFO (T-446)."""
+    return [message for message in said_by_the_module(caplog, "INFO") if not message.startswith("Generated URL: ")]
+
+
+@pytest.mark.parametrize("offsets", [1, 3, 12, 40])
+def test_gumroad_the_lines_that_fire_once_per_offset_are_read_at_debug_and_a_run_says_fewer_than_ten_lines_at_info(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, offsets: int) -> None:
+    """T-449. A search of ``offsets`` offsets, each giving two products, is read to the last product the run may load. Each line that fires once per offset is read at DEBUG, once per offset; the lines at INFO of the module, besides those of the addresses, are fewer than ten whatever the number of offsets; and the total of the run says from how many offsets it read."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, {offset: a_page_of(offset, 2, total=10**6) for offset in range(0, 2 * offsets, 2)}, cap=2 * offsets)  # two products an offset, in a search that holds more
+    etl = a_scraper_with_a_previous_file()
+    etl.max_items = 2 * offsets
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        etl.run()
+
+    assert etl.metrics.is_successful and etl.metrics.records_loaded == 2 * offsets
+    info = info_once_per_run(caplog)
+    assert len(info) < 10, info  # whatever the number of offsets
+    for wording in ONCE_PER_OFFSET:
+        lines = [(record.levelname, record.getMessage()) for record in caplog.records if record.filename == MODULE and wording in record.getMessage()]
+        assert len(lines) == offsets and {level for level, _ in lines} == {"DEBUG"}, wording  # once per offset, at DEBUG alone
+    assert f"Extracted {2 * offsets} total products from {offsets} offset{'' if offsets == 1 else 's'}, {2 * offsets} items max" in info  # the total of the run says from how many offsets it read
+    assert len(said_by_the_module(caplog, "INFO")) - len(info) == offsets  # and the line of each address asked for, once per offset (T-446)
+
+
+THE_END_OF_THE_SEARCH = [
+    pytest.param({0: a_page_of(0, 2, total=2)}, "Reached end of available results at offset 0", id="after-the-products-of-the-last-page"),
+    pytest.param({0: a_page_of(0, 2, total=4), 2: a_page_of(2, 0, total=2)}, "No more results available at offset 2", id="at-a-page-with-no-product"),
+]
+
+
+@pytest.mark.parametrize(("pages", "line"), THE_END_OF_THE_SEARCH)
+def test_gumroad_the_end_of_the_search_is_said_once_at_info_and_its_offset_at_debug(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, pages: dict[int, str], line: str) -> None:
+    """T-449. The search that is over is said by “All results processed”, once per run, at INFO; the offset at which the reading ended is said at DEBUG; and the total says from how many offsets it read."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    paged_browser_that(monkeypatch, pages)
+    etl = a_scraper_with_a_previous_file()
+    caplog.clear()  # the line of the initialization of the ETL is not one of its reading
+
+    with caplog.at_level(logging.DEBUG, logger=GUMROAD.etl):
+        products = etl.extract()
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"]
+    said = [(record.levelname, record.getMessage()) for record in caplog.records if record.filename == MODULE and record.getMessage() in (line, "All results processed: 2/2")]
+    assert said == [("INFO", "All results processed: 2/2"), ("DEBUG", line)]
+    assert info_once_per_run(caplog) == ["All results processed: 2/2", "Extracted 2 total products from 1 offset, 500 items max"]  # the reading says two lines at INFO: the search is over, and its total
 
 
 # --- Gumroad: the reading gets a loop, and is made once (T-441) ---#
