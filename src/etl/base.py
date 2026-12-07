@@ -236,8 +236,9 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         # Initialize deduplication engine
         self.deduplication_engine = DeduplicationEngine(title_similarity_threshold=self.title_similarity_threshold) if self.enable_deduplication else None
 
-        # Story 7.1: Initialize Circuit Breaker
-        self.circuit_breaker = CircuitBreaker(etl_name=name, base_path=self.data_dir)
+        # Story 7.1: Initialize Circuit Breaker. With the logger of this ETL: a trip, and a state that cannot be saved, are read under
+        # the name of the ETL whose breaker opened (T-456), as the rest of its run is
+        self.circuit_breaker = CircuitBreaker(etl_name=name, base_path=self.data_dir, etl_logger=self.logger)
 
         # Story 7.2: Initialize Proxy Manager
         self.proxy_manager = ProxyManager()

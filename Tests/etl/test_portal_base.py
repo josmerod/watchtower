@@ -707,6 +707,25 @@ class TestOneNamePerPortal:
             ("ERROR", f"fake failed: ETLError: ETL process '{etl.name}' failed: {said}"),
         ]
 
+    def test_the_breaker_of_the_portal_writes_under_the_name_the_base_gave(self, caplog):
+        """T-456. The portal builds its own breaker, and the breaker wrote under ``src.etl.circuit_breaker``: whoever read the log of a
+        portal did not see that its breaker had opened. It is built with the logger of the instance: the line of the trip, and the
+        WARNING that says the breaker is open when the next run is skipped, come under the name of the portal."""
+        etl = AskingPortal()
+        etl.circuit_breaker.failure_threshold = 1  # one failure opens it
+        etl.session = Mock()
+        etl.session.get.return_value = _response(403)
+        assert etl.circuit_breaker.logger is etl.logger
+
+        with caplog.at_level(logging.DEBUG):
+            assert run_portal(etl) == 1
+            assert run_portal(etl) == 0  # the breaker is open: the run is skipped, exit 0
+
+        of_the_breaker = [(record.levelname, record.name, record.getMessage()) for record in caplog.records if record.getMessage().startswith("Circuit breaker for")]
+        assert of_the_breaker[0] == ("ERROR", LOGGER, "Circuit breaker for spanish_public_aid:fake TRIPPED after 1 failures.")
+        assert of_the_breaker[1][:2] == ("WARNING", LOGGER) and of_the_breaker[1][2].startswith("Circuit breaker for spanish_public_aid:fake is OPEN")
+        assert not [record for record in caplog.records if record.name == "src.etl.circuit_breaker"]
+
     def test_the_empty_run_trail_of_the_cycle_sees_each_portal_apart(self, tmp_path, monkeypatch):
         """The orchestrator names the runs of a cycle that ended without records (T-214) from data/<name>/output/run_summary_latest.json:
         with one summary per portal, a quiet portal is named next to a busy one instead of being overwritten by it."""

@@ -235,7 +235,8 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
         shared_dir = Path(cast("str", self.settings.project_root)) / "data" / AID_ETL_NAME
         self.records_dir = shared_dir / "output"
         self.records_dir.mkdir(parents=True, exist_ok=True)
-        self.circuit_breaker = CircuitBreaker(etl_name=f"{AID_ETL_NAME}:{self.portal}", base_path=shared_dir / "circuit_breakers" / self.portal)
+        # With the logger of the instance, as the breaker the base built had (T-456): this one replaces it, and writes under the same name
+        self.circuit_breaker = CircuitBreaker(etl_name=f"{AID_ETL_NAME}:{self.portal}", base_path=shared_dir / "circuit_breakers" / self.portal, etl_logger=self.logger)
         self.request_delay_seconds = PORTAL_REQUEST_DELAY_SECONDS
         self._last_request_at = 0.0
         self.wait_seconds_left = PORTAL_WAIT_BUDGET_SECONDS  # the waits the run may still make (T-416): made whole where each run starts, in on_run_start
