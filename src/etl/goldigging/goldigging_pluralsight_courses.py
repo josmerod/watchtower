@@ -1,10 +1,18 @@
-"""ETL for extracting latest courses from Pluralsight."""
+"""ETL for extracting latest courses from Pluralsight.
+
+What the reading keeps (T-477): nothing while its pages load. A page that could not be read, by an error of its reading or by a wait
+for its course selectors that ran out with no course to read after it, keeps its HTML as evidence under
+``data/pluralsight_courses/output/debug_page_failed_playwright.html``, which the next page that fails overwrites, and one line at
+WARNING names the file by its path from the root of the project. What is said per page and per course goes out at DEBUG; the address
+of each page and the count of the run stay at INFO.
+"""
 
 import asyncio
 import json
 import random
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, cast
 
 from bs4 import BeautifulSoup, Tag
@@ -15,6 +23,10 @@ from src.exceptions.base import error_text
 from src.models.course import PluralsightCourseModel
 from src.utils.datetime_utils import sortable_date, utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
+
+# Where the HTML of a page that could not be read is kept, as evidence (T-477): its path from the root of the project, as the base
+# class lays the folders of an ETL out (data/<name>/output/)
+KEPT_PAGE = Path("data") / "pluralsight_courses" / "output" / "debug_page_failed_playwright.html"
 
 
 class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
@@ -59,7 +71,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                 page = await context.new_page()
 
                 for page_num in range(1, self.max_pages + 1):
-                    self.logger.info(f"Extracting from page {page_num}")
+                    self.logger.debug(f"Extracting from page {page_num}")
 
                     try:
                         page_courses = await self._extract_page_async(page, page_num)
@@ -84,6 +96,9 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
     async def _extract_page_async(self, page, page_num: int) -> list[dict]:
         """Extract courses from a single page using Playwright."""
         url = f"{self.browse_url}?sort=new&page={page_num}"
+        # What the wait for the course selectors catches (T-477): the class of every error of the browser, ``Error``, and under it the one of a
+        # wait that ran out, ``TimeoutError``. It used to catch anything, a task cancelled or an interrupt included.
+        from playwright.async_api import Error as PlaywrightError
 
         try:
             self.logger.info(f"Navigating to: {url}")
@@ -93,21 +108,15 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
             await page.wait_for_timeout(5000)
 
             # Try to wait for course content to load
+            the_wait_ran_out = False
             try:
                 await page.wait_for_selector(
                     'div[data-cy*="course"], a[href*="/courses/"], .course-card, [class*="course"]',
                     timeout=10000,
                 )
-            except:
+            except PlaywrightError:
                 self.logger.warning(f"No course selectors found on page {page_num}, continuing anyway")
-
-            # Debug: Save HTML for inspection on first page
-            if page_num == 1:
-                debug_file = self.output_dir / f"debug_page_{page_num}_playwright.html"
-                content = await page.content()
-                with open(debug_file, "w", encoding="utf-8") as f:
-                    f.write(content)
-                self.logger.info(f"Saved debug HTML to {debug_file}")
+                the_wait_ran_out = True
 
             # Get page content and parse with BeautifulSoup
             content = await page.content()
@@ -134,7 +143,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                 try:
                     elements = await page.query_selector_all(selector)
                     if elements:
-                        self.logger.info(f"Found {len(elements)} elements with selector: {selector}")
+                        self.logger.debug(f"Found {len(elements)} elements with selector: {selector}")
                         # Extract data directly from Playwright elements
                         for element in elements[:20]:  # Limit to first 20
                             # Get href and text content directly from Playwright element
@@ -171,9 +180,9 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                     # list invariance: list[Tag] -> list[dict | Tag] needs the cast; the
                     # consumer duck-types both element kinds anyway
                     course_elements = cast("list[dict[str, str] | Tag]", course_links[:20])
-                    self.logger.info(f"Found {len(course_elements)} course links via BeautifulSoup")
+                    self.logger.debug(f"Found {len(course_elements)} course links via BeautifulSoup")
 
-            self.logger.info(f"Found {len(course_elements)} course elements on page {page_num}")
+            self.logger.debug(f"Found {len(course_elements)} course elements on page {page_num}")
 
             # Extract course data from elements
             for i, element in enumerate(course_elements):
@@ -181,15 +190,37 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
                 course_data = self._extract_course_from_element(element)
                 if course_data:
                     courses.append(course_data)
-                    self.logger.info(f"Successfully extracted course: {course_data.get('title', 'No title')}")
+                    self.logger.debug(f"Successfully extracted course: {course_data.get('title', 'No title')}")
                 else:
                     self.logger.debug(f"Failed to extract course data from element {i + 1}")
 
+            if the_wait_ran_out and not courses:
+                # The page showed none of its course selectors in time, and it has no course to read either: the page could not be read, and its
+                # HTML is the evidence of what the site answered. A page that gave its courses after the wait ran out was read, and keeps nothing (T-449).
+                await self._keep_the_page(page, page_num)
             return courses
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
+            # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
             self.logger.error(f"Error extracting page {page_num}: {error_text(e)}")
+            # The page could not be read, and gives no course: its HTML is the evidence of what the site answered (T-477)
+            await self._keep_the_page(page, page_num)
             return []
+
+    async def _keep_the_page(self, page: Any, page_num: int) -> None:
+        """Keep the HTML of a page that could not be read, as evidence (T-477).
+
+        Until T-477 the first page was written on every run, as ``debug_page_1_playwright.html``, with a line at INFO, and nothing read it.
+        The file is written now only for a page that could not be read, and the next page that fails overwrites it. One line at WARNING
+        names the page and the file by its path from the root of the project, never an address. When the HTML cannot be read or written,
+        one line says so instead: the evidence never decides how the run ends.
+        """
+        try:
+            (self.output_dir / KEPT_PAGE.name).write_text(await page.content(), encoding="utf-8")
+        except Exception as e:  # broad by design: no run is worth the evidence, and the error of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"The HTML of page {page_num} could not be kept as evidence: {error_text(e)}")
+            return
+        self.logger.warning(f"Page {page_num} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
 
     def _extract_course_from_element(self, element) -> dict | None:
         """Extract course information from a course element."""

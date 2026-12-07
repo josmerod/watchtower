@@ -259,6 +259,9 @@ class Browser:
     async def wait_for_timeout(self, ms: int) -> None:
         return None
 
+    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:  # a real page has it, and the reading of Pluralsight waits for its selectors (T-477): a bare except used to hide that this double did not
+        return None
+
     async def content(self) -> str:
         return "<html><body></body></html>"
 
