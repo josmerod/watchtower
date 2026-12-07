@@ -18,7 +18,10 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
+import feedparser
 import pytest
 import requests
 import tenacity
@@ -190,3 +193,54 @@ def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_t
     monkeypatch.setattr(datetime_utils, "datetime", clock(THE_DAY_AFTER))  # the clock of the reader
     assert [entry["title"] for entry in sorted(saved, key=lambda entry: datetime_utils.sortable_date(entry["published"]), reverse=True)] == ["Dated ten", "Dated half past nine"]
     assert [(entry["title"], entry["published"]) for entry in saved] == [("Dated ten", "2026-12-05T10:00:00+00:00"), ("Dated half past nine", "2026-12-05T09:30:00+00:00")]
+
+
+# --- A feed is named by its community, never by its address (T-446) ---
+
+MADE_UP = "https://example.invalid/feeds/{community}.xml"  # made up: the two feeds are put under it below; no site answers it
+TRUNCATED = ONE_ENTRY_FEED.partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+
+
+def _warnings_of_a_feed_that_did_not_parse(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, body: bytes, lost: Exception | None) -> str:
+    """Both feeds under made-up addresses, the first one answering ``body``; ``lost`` stands in for the error of the parser when it is given.
+
+    Return what the logger of the module wrote at WARNING.
+    """
+    community, *others = etl.FEEDS
+    for name in etl.FEEDS:
+        monkeypatch.setitem(etl.FEEDS, name, MADE_UP.format(community=name))
+    _answer(monkeypatch, **{name: _one_entry(name) for name in others}, **{community: body})
+    real_parse = feedparser.parse
+
+    def parse(document: bytes) -> Any:
+        if lost is not None and document == body:
+            return SimpleNamespace(bozo=1, bozo_exception=lost, entries=[])
+        return real_parse(document)
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+    caplog.set_level(logging.WARNING, logger="LemmyETL")
+
+    assert [(entry["community"], entry["title"]) for entry in etl.fetch_lemmy()] == [(name, f"A post of {name}") for name in others]  # the other community is read, as before
+    return "\n".join(record.getMessage() for record in caplog.records if record.name == "LemmyETL" and record.levelno == logging.WARNING)
+
+
+def test_the_line_of_a_feed_that_did_not_parse_names_the_community_and_the_class_of_an_error_whose_message_quotes_the_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-446: the line interpolated the address of the feed and the exception of the parser as text. It names the community, as the lines beside it do, and
+    says the error the way T-410 says a local one: its class, and its message only when it quotes no address."""
+    community, *_ = etl.FEEDS
+    address = MADE_UP.format(community=community)
+
+    written = _warnings_of_a_feed_that_did_not_parse(monkeypatch, caplog, b"<rss", ValueError(f"could not parse {address}"))
+
+    assert written == f"Feed parse warning for the Lemmy {community} feed: ValueError"
+    assert "example.invalid" not in caplog.text
+
+
+def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_of_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The error of the parser itself quotes no address: its class and where it stopped are said."""
+    community, *_ = etl.FEEDS
+
+    written = _warnings_of_a_feed_that_did_not_parse(monkeypatch, caplog, TRUNCATED, None)
+
+    assert written.startswith(f"Feed parse warning for the Lemmy {community} feed: SAXParseException: ")
+    assert "example.invalid" not in caplog.text
