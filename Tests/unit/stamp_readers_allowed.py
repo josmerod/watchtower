@@ -150,7 +150,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "strptime",
         "dt = datetime.strptime(date_str, fmt)",
     ): "SOURCE: a date in one of the formats of the sources, tried after ISO was refused, such as 30/11/2026 or Nov 30, 2026; these are no stamps of ours, and the next line gives the answer the zone of UTC when the format left none.",
-    # --- the ETL packages: UNREAD on cded6c22, for a later wave ------------------------------------------------------------
+    # --- the ETL packages: read one by one (T-460); an entry still UNREAD is one that no wave has read yet -----------------
     # etl/adhd
     ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"{day} {month} {year}", "%d %b %Y")'): UNREAD_WHY,
     ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"01 {month} {year}", "%d %b %Y")'): UNREAD_WHY,
@@ -261,5 +261,9 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/spanish_public_aid/_portal_base.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,
     ("etl/spanish_public_aid/godella_ayudas_etl.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,
     ("etl/spanish_public_aid/gva_subvenciones_etl.py", "strptime", "return datetime.strptime(text[:10], fmt).date()"): UNREAD_WHY,
-    ("etl/stl/common.py", "fromisoformat", 'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))'): UNREAD_WHY,
+    (
+        "etl/stl/common.py",
+        "fromisoformat",
+        'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))',
+    ): "OURS: the first sighting of a model, which load_first_seen() reads from the previous files, and the publication date the site gives a model; a value without its zone leaves as_datetime() with the zone of UTC and one with an offset keeps its instant, so a sighting reads the same with Z, with an offset and without a zone, and min() compares aware moments only.",
 }
