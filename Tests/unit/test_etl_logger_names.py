@@ -190,6 +190,15 @@ def test_a_script_on_the_list_is_not_read(tmp_path: Path) -> None:
     assert _offenders(tmp_path, ["x.py"], {"x.py": "written before T-388"}) == []
 
 
+def test_the_launcher_sends_no_record_through_the_root_logger() -> None:
+    """The launcher is run by its path, like a script of the cycle, and is not one of them: read apart.
+
+    The fatal line of its ``main()`` went through the root logger, which carries no name, until T-472.
+    """
+    found = violations((REPO_ROOT / "src" / "launcher" / "main.py").read_text(encoding="utf-8"))
+    assert [kind for _, kind in found] == [], "the launcher names it src.launcher.main: " + ", ".join(f"{line}: {WHY[kind]}" for line, kind in found)
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [

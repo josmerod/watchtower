@@ -511,6 +511,31 @@ def test_an_explicit_mode_wins_over_the_environment(monkeypatch: pytest.MonkeyPa
     assert stopped.value.code == 2  # argparse says what the valid modes are
 
 
+def test_a_fatal_error_is_said_by_the_module_logger_never_by_the_root_one(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """The last line of the entry point says who speaks: ``src.launcher.main``.
+
+    It went through the root logger, which carries no name, until T-472.
+    """
+
+    class BrokenLauncher:
+        def __init__(self, mode):
+            pass
+
+        async def run(self):
+            raise RuntimeError("the loop broke")
+
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    monkeypatch.setattr(launcher, "WatchtowerLauncher", BrokenLauncher)
+    monkeypatch.setattr(sys, "argv", ["main.py"])
+    monkeypatch.delenv("WATCHTOWER_MODE", raising=False)
+
+    with pytest.raises(SystemExit) as stopped:
+        launcher.main()
+    assert stopped.value.code == 1
+    fatal = [record for record in caplog.records if record.getMessage() == "Fatal error: the loop broke"]
+    assert [record.name for record in fatal] == ["src.launcher.main"]
+
+
 # ---------------------------------------------------------------------------
 # The health monitor: recovery restarts what failed, and never deletes data
 # ---------------------------------------------------------------------------

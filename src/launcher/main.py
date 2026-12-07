@@ -432,7 +432,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     except Exception as error:
-        logging.error("Fatal error: %s", error)
+        logger.error("Fatal error: %s", error)
         sys.exit(1)
 
 
