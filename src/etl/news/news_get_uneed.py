@@ -17,7 +17,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 
 # Initialize logger
-logger = get_logger("UneedETL")
+logger = get_logger("src.etl.news.news_get_uneed")
 
 # A launch card is the link that covers it: it points to /tool/<slug> and carries the product's name as its aria-label.
 # The home page links /tool/<slug> from other places too (the tags inside the community posts of its sidebar, a second

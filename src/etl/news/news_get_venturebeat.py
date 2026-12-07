@@ -33,7 +33,7 @@ from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("VentureBeatETL")
+logger = get_logger("src.etl.news.news_get_venturebeat")
 
 # VentureBeat RSS feeds for different categories
 RSS_FEEDS: dict[str, str] = {

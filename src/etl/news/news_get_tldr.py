@@ -39,7 +39,7 @@ from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, parse
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("TldrETL")
+logger = get_logger("src.etl.news.news_get_tldr")
 
 FEEDS: dict[str, str] = {
     "tldr.tech/tech": "https://tldr.tech/api/rss/tech",

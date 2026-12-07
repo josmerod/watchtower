@@ -106,15 +106,15 @@ def _saved(root: Path) -> list[dict[str, object]]:
 def test_a_failed_request_of_every_community_fails_the_run_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     previous = _previous(root)
     calls = _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, requests.ConnectionError(MARK)))
-    caplog.set_level(logging.WARNING, logger="LemmyETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(RuntimeError, match="read nothing"):
         etl.main()
 
     assert calls == list(etl.FEEDS.values())  # each community once: the failures are logged inside the fetch, so nothing propagates to retry
-    lines = [record.getMessage() for record in caplog.records if record.name == "LemmyETL"]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert lines == [f"Could not fetch the Lemmy {community} feed: ConnectionError" for community in etl.FEEDS] + ["Lemmy ETL failed: RuntimeError"]  # the type of the error: its message quotes the address (T-397)
-    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "LemmyETL")
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == etl.logger.name)
     assert previous.read_bytes() == PREVIOUS
     assert [path.name for path in previous.parent.iterdir()] == ["lemmy_latest.json"]  # no timestamped copy of a failure
 
@@ -139,7 +139,7 @@ def test_one_failed_community_costs_only_that_community(monkeypatch: pytest.Monk
 
     assert calls == list(etl.FEEDS.values())  # the failed community is asked once: the error is logged, not propagated
     assert [(entry["community"], entry["title"]) for entry in _saved(root)] == [(community, f"A post of {community}") for community in others]
-    lines = [record.getMessage() for record in caplog.records if record.name == "LemmyETL"]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert f"Could not fetch the Lemmy {failed} feed: ConnectionError" in lines  # the type of the error, never its message (T-397); the other community is saved, as before
 
 
@@ -218,10 +218,10 @@ def _warnings_of_a_feed_that_did_not_parse(monkeypatch: pytest.MonkeyPatch, capl
         return real_parse(document)
 
     monkeypatch.setattr(etl.feedparser, "parse", parse)
-    caplog.set_level(logging.WARNING, logger="LemmyETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert [(entry["community"], entry["title"]) for entry in etl.fetch_lemmy()] == [(name, f"A post of {name}") for name in others]  # the other community is read, as before
-    return "\n".join(record.getMessage() for record in caplog.records if record.name == "LemmyETL" and record.levelno == logging.WARNING)
+    return "\n".join(record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.WARNING)
 
 
 def test_the_line_of_a_feed_that_did_not_parse_names_the_community_and_the_class_of_an_error_whose_message_quotes_the_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

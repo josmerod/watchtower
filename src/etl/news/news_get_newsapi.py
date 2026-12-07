@@ -17,7 +17,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 # Add project root to Python path
 from src.utils.logging import get_logger
 
-logger = get_logger("NewsApiETL")
+logger = get_logger("src.etl.news.news_get_newsapi")
 
 
 def create_session():

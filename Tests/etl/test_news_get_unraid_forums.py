@@ -120,12 +120,12 @@ def test_a_failed_request_of_the_last_feed_fails_the_run_and_keeps_the_previous_
 def test_the_error_lines_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     _previous(root)
     _answer(monkeypatch, requests.ConnectionError(MARK), requests.ConnectionError(MARK))
-    caplog.set_level(logging.WARNING, logger="UnraidForumsETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(requests.ConnectionError):
         etl.main()
 
-    lines = [record.getMessage() for record in caplog.records if record.name == "UnraidForumsETL"]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert lines == ["Could not fetch the Unraid announcements feed: ConnectionError", "Announcements feed empty or unreachable — falling back to the all-topics feed.", "Could not fetch the Unraid all-topics feed either: ConnectionError"] * 4 + ["Unraid forums ETL failed: ConnectionError"]  # the type of the error: its message quotes the address (T-397)
     assert not any(MARK in line for line in lines)
 
@@ -151,7 +151,7 @@ def test_an_announcements_feed_that_is_not_read_still_saves_the_fallback(monkeyp
 
     assert calls == [etl.NEWS_FEED_URL, etl.ALL_TOPICS_FEED_URL]  # the fallback, asked once: nothing propagated, nothing to retry
     assert [(entry["title"], entry["feed"]) for entry in _saved(root)] == [("Unraid 7 released", "all-topics")]
-    lines = [record.getMessage() for record in caplog.records if record.name == "UnraidForumsETL"]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert "Announcements feed empty or unreachable — falling back to the all-topics feed." in lines
     errors = [line for line in lines if line.startswith("Could not fetch the Unraid announcements feed: ")]
     assert len(errors) == (1 if isinstance(announcements, Exception) else 0)  # a failed request is logged as before; an empty feed is not an error
@@ -233,11 +233,11 @@ def _warnings_of_a_run_where_a_feed_did_not_parse(monkeypatch: pytest.MonkeyPatc
         return real_parse(document)
 
     monkeypatch.setattr(etl.feedparser, "parse", parse)
-    caplog.set_level(logging.WARNING, logger="UnraidForumsETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     entries = etl.fetch_unraid_forums()
     assert calls == [MADE_UP["announcements"], MADE_UP["all-topics"]]  # each feed once, under its made-up address
-    return [(entry["title"], entry["feed"]) for entry in entries], [record.getMessage() for record in caplog.records if record.name == "UnraidForumsETL" and record.levelno == logging.WARNING]
+    return [(entry["title"], entry["feed"]) for entry in entries], [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.WARNING]
 
 
 @pytest.mark.parametrize("feed", list(MADE_UP))

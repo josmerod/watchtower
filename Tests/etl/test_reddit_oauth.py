@@ -412,7 +412,7 @@ def test_no_error_or_log_line_holds_a_credential_or_a_token(no_credentials: None
     client, _, _ = _client(http)
     said: list[str] = []
 
-    with caplog.at_level(logging.DEBUG, logger="RedditOAuth"):
+    with caplog.at_level(logging.DEBUG, logger=reddit_oauth.logger.name):
         for _ in range(3):  # 401 (a new token) then 403; then a 429 twice; then a 429 twice again
             try:
                 client.fetch_new("homelab")

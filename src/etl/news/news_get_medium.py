@@ -43,7 +43,7 @@ from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 from src.utils.text import html_to_text, plain_excerpt
 
-logger = get_logger("MediumGeneralETL")
+logger = get_logger("src.etl.news.news_get_medium")
 
 TAG_FEEDS = ("https://medium.com/feed/tag/technology", "https://medium.com/feed/tag/programming")
 PAUSE_BETWEEN_FEEDS_SECONDS = 1.0

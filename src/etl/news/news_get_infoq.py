@@ -32,7 +32,7 @@ from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host,
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("InfoQETL")
+logger = get_logger("src.etl.news.news_get_infoq")
 
 RSS_URL = "https://feed.infoq.com/"
 SOURCE_NAME = "infoq.com"

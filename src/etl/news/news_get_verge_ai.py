@@ -26,7 +26,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("VergeAIETL")
+logger = get_logger("src.etl.news.news_get_verge_ai")
 
 RSS_FEED = "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"
 

@@ -31,7 +31,7 @@ import requests
 import src
 from src.utils.logging import get_logger
 
-logger = get_logger("RedditOAuth")
+logger = get_logger(__name__)
 
 TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 OAUTH_API_BASE = "https://oauth.reddit.com"
