@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
+import pytest
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news.valencia_events import http, pages
@@ -305,7 +306,7 @@ MARK = "https://example.test/feeds/marker-of-the-message/"  # what the message o
 
 
 def test_the_line_of_a_page_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(tmp_path, monkeypatch, caplog):
-    """The message of the error quoted an address. The line keeps the page, which the other lines of the reader name too, and names the type of the error."""
+    """The message of the error quoted an address. The line names the type of the error, and the page by what it is (T-446): never an address."""
     fetch = _Fetch({PAGE: requests.HTTPError(f"500 Server Error for url: {MARK}")}, monkeypatch)
     reader = _reader(tmp_path)
     caplog.set_level(logging.WARNING, logger=reader.logger.name)
@@ -313,6 +314,67 @@ def test_the_line_of_a_page_that_cannot_be_read_names_the_type_of_the_error_and_
     reader.read([_event(PAGE)])
 
     assert fetch.urls == [PAGE] and reader.asked == 0  # asked once: the error of a page is not retried
-    assert reader.failed == [pages.canonical_url(PAGE)]
-    assert [record.getMessage() for record in caplog.records if record.name == reader.logger.name and record.levelno == logging.WARNING] == [f"Could not read the event page {pages.canonical_url(PAGE)}: HTTPError"]  # the page as the cache names it
+    assert reader.failed == [pages.canonical_url(PAGE)]  # the page is remembered as the cache names it
+    assert [record.getMessage() for record in caplog.records if record.name == reader.logger.name and record.levelno == logging.WARNING] == ["Could not read the event page «Un evento» (Visit València · agenda mensual): HTTPError"]
     assert MARK not in caplog.text
+
+
+# --- the line names the page by what it is and the source by its label, never by an address (T-446) -----------------
+
+MADE_UP = "https://www.example.invalid/agenda-valencia/un-evento"  # made up: the link of the event below; no site answers it
+# A logger of the test. The one the reader takes by default is the first of the process to configure the root logger when this test runs
+# alone, and that configuration drops the handler of ``caplog``: nothing would be captured.
+LOG = logging.getLogger("valencia_events.test.pages")
+THE_AGENDAS = [  # (the key of each source whose records link to event pages, the label the registry holds for it)
+    ("visitvalencia.com", "Visit València"),
+    ("visitvalencia.com/agenda-mensual", "Visit València · agenda mensual"),
+    ("valencia.es", "Ayuntamiento de València"),
+]
+
+
+def _read_a_page_that_cannot_be_read(tmp_path: Path, monkeypatch, caplog, source: str, **fields) -> tuple[_Fetch, PageReader]:
+    """An event of ``source`` whose link is the made-up address, whose page cannot be read; the line of it is left in ``caplog``."""
+    monkeypatch.setitem(pages.PAGE_HOSTS, source, "example.invalid")  # the pages of the source live at the made-up host
+    fetch = _Fetch({MADE_UP: requests.ConnectionError(f"the wire was cut for {MADE_UP}")}, monkeypatch)
+    reader = _reader(tmp_path, logger=LOG)
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+
+    reader.read([_event(MADE_UP, source=source, **fields)])
+
+    assert fetch.urls == [MADE_UP] and reader.asked == 0  # asked once: the error of a page is not retried
+    return fetch, reader
+
+
+def _warnings(caplog, reader: PageReader) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name == reader.logger.name and record.levelno == logging.WARNING]
+
+
+@pytest.mark.parametrize("source, label", THE_AGENDAS)
+def test_the_line_of_a_page_that_cannot_be_read_names_the_event_and_its_source_and_never_the_address(tmp_path, monkeypatch, caplog, source: str, label: str):
+    """The line printed the address of the page. It names the page by the title of its event and the source by the label of the registry."""
+    fetch, reader = _read_a_page_that_cannot_be_read(tmp_path, monkeypatch, caplog, source, title="Concierto de prueba")
+
+    assert reader.failed == [pages.canonical_url(MADE_UP)]  # remembered as failed under the address, as before: only the line changes
+    assert _warnings(caplog, reader) == [f"Could not read the event page «Concierto de prueba» ({label}): ConnectionError"]
+    assert "example.invalid" not in caplog.text
+
+
+def test_the_line_of_a_page_that_cannot_be_read_names_the_page_by_its_slug_when_the_event_has_no_title(tmp_path, monkeypatch, caplog):
+    fetch, reader = _read_a_page_that_cannot_be_read(tmp_path, monkeypatch, caplog, "visitvalencia.com/agenda-mensual", title="")
+
+    assert _warnings(caplog, reader) == ["Could not read the event page «un-evento» (Visit València · agenda mensual): ConnectionError"]  # the slug of the link, never the address
+    assert "example.invalid" not in caplog.text
+
+
+def test_the_page_that_cannot_be_read_is_the_one_of_the_event_the_line_names(tmp_path, monkeypatch, caplog):
+    """Two events link to two pages: each line names the event of the page that could not be read."""
+    monkeypatch.setitem(pages.PAGE_HOSTS, "visitvalencia.com/agenda-mensual", "example.invalid")
+    first = MADE_UP.replace("un-evento", "primer-evento")  # made up as well
+    fetch = _Fetch({first: _page("visitvalencia_event_page.html"), MADE_UP: requests.ConnectionError("the wire was cut")}, monkeypatch)
+    reader = _reader(tmp_path, logger=LOG)
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+
+    reader.read([_event(MADE_UP, title="Segundo evento"), _event(first, title="Primer evento")])
+
+    assert fetch.urls == [first, MADE_UP] and reader.facts(first).venue == "Roig Arena"
+    assert _warnings(caplog, reader) == ["Could not read the event page «Segundo evento» (Visit València · agenda mensual): ConnectionError"]
