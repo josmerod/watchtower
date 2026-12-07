@@ -150,7 +150,7 @@ def test_an_announcements_feed_that_is_not_read_still_saves_the_fallback(monkeyp
     etl.main()
 
     assert calls == [etl.NEWS_FEED_URL, etl.ALL_TOPICS_FEED_URL]  # the fallback, asked once: nothing propagated, nothing to retry
-    assert [(entry["title"], entry["feed"]) for entry in _saved(root)] == [("Unraid 7 released", "all_topics")]
+    assert [(entry["title"], entry["feed"]) for entry in _saved(root)] == [("Unraid 7 released", "all-topics")]
     lines = [record.getMessage() for record in caplog.records if record.name == "UnraidForumsETL"]
     assert "Announcements feed empty or unreachable — falling back to the all-topics feed." in lines
     errors = [line for line in lines if line.startswith("Could not fetch the Unraid announcements feed: ")]
@@ -212,7 +212,7 @@ def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_t
 MADE_UP = {"announcements": "https://example.invalid/forum/7-announcements.xml", "all-topics": "https://example.invalid/rss/1-all-unraid-topics.xml"}  # made up: the two feeds are put under them below; no site answers them
 TRUNCATED = ONE_ENTRY_FEED.partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
 FALLBACK = "Announcements feed empty or unreachable — falling back to the all-topics feed."
-THE_FALLBACK_SAVED = [("Unraid 7 released", "all_topics")]  # what the run saves when the announcements feed gives nothing and the all-topics feed answers
+THE_FALLBACK_SAVED = [("Unraid 7 released", "all-topics")]  # what the run saves when the announcements feed gives nothing and the all-topics feed answers
 
 
 def _warnings_of_a_run_where_a_feed_did_not_parse(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, feed: str, body: bytes, lost: Exception | None) -> tuple[list[tuple[str, str]], list[str]]:

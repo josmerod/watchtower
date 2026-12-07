@@ -102,7 +102,7 @@ def fetch_unraid_forums() -> list[dict[str, Any]]:
 
     if not raw_entries:
         logger.warning("Announcements feed empty or unreachable — falling back to the all-topics feed.")
-        feed_url, feed_name = ALL_TOPICS_FEED_URL, "all_topics"
+        feed_url, feed_name = ALL_TOPICS_FEED_URL, "all-topics"  # the name the log gives it, and the one the entries keep in their "feed"
         try:
             raw_entries = _fetch_feed(feed_url, "all-topics")
         except requests.RequestException as exc:

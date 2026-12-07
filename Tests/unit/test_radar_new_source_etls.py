@@ -170,7 +170,7 @@ def test_unraid_falls_back_to_all_topics_when_news_feed_fails(monkeypatch):
     entries = unraid_etl.fetch_unraid_forums()
     assert calls == [unraid_etl.NEWS_FEED_URL, unraid_etl.ALL_TOPICS_FEED_URL]
     assert len(entries) == 2
-    assert all(e["feed"] == "all_topics" for e in entries)
+    assert all(e["feed"] == "all-topics" for e in entries)
 
 
 def test_unraid_falls_back_when_news_feed_is_empty(monkeypatch):
@@ -179,7 +179,7 @@ def test_unraid_falls_back_when_news_feed_is_empty(monkeypatch):
 
     monkeypatch.setattr(unraid_etl, "_fetch_feed", _empty_then_feed)
     entries = unraid_etl.fetch_unraid_forums()
-    assert len(entries) == 2 and entries[0]["feed"] == "all_topics"
+    assert len(entries) == 2 and entries[0]["feed"] == "all-topics"
 
 
 def test_unraid_caps_items_at_25(monkeypatch):
