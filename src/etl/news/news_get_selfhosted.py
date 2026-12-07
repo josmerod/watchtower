@@ -30,6 +30,7 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import kept_of_missing_feeds, utc_name_as_offset
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -90,7 +91,8 @@ def _fetch_single_feed(feed_info: dict[str, str]) -> list[dict[str, Any]]:
         response.raise_for_status()
         feed = feedparser.parse(response.content)
         if feed.bozo:
-            logger.warning(f"{platform} feed parse warning: {feed.bozo_exception}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.warning(f"{platform} feed parse warning: {error_text(feed.bozo_exception)}")
     except requests.RequestException as exc:
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Could not fetch {platform} feed: {type(exc).__name__}")

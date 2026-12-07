@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import feedparser
 import pytest
 import requests
 
@@ -485,3 +486,57 @@ def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.Mo
     etl.main()
 
     assert seen == [{"User-Agent": WATCHTOWER_USER_AGENT}] * 2
+
+
+# --- The error of the parser is said as T-410 says an error, never as it is (T-465) ---
+# The warning of a feed that did not parse interpolated the exception of the parser as text. Its message can carry the address of the feed, and
+# with it what the address carries. The line says now what error_text keeps of the error: its class, and its message only when it quotes no
+# address. The feed keeps being named by its platform, as before, and the run ends as it ended.
+MADE_UP = "https://example.invalid/feeds/self-hosted/{}.xml"  # made up: the address the error of the parser quotes below, by platform; no site answers it
+TRUNCATED = _rss(_item("Cut short", 1)).partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+PLATFORMS = [feed["platform"] for feed in etl.RSS_FEEDS]  # how a line names a feed
+
+
+def _parser_that_stops_on(monkeypatch: pytest.MonkeyPatch, stopped: dict[bytes, Exception]) -> None:
+    """The parser reads every feed for real and hands back as one it stopped on each feed whose bytes are in ``stopped``, with the exception as
+    its error, as feedparser does when its strict parser gives up."""
+    real_parse = feedparser.parse
+
+    def parse(document: bytes, *args: Any, **options: Any) -> feedparser.FeedParserDict:
+        parsed = real_parse(document, *args, **options)
+        if document in stopped:
+            parsed["bozo"] = 1
+            parsed["bozo_exception"] = stopped[document]
+        return parsed
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+
+
+def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_by_its_platform_and_the_class_of_an_error_whose_message_quotes_an_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """T-465: the line interpolated the exception of the parser as text. It names the feed, as before, by its platform, and says the error the
+    way T-410 says one: its class, and its message only when it quotes no address. The entries are returned, as before, and the run ends well."""
+    bodies = {url: _rss(_item(f"An entry of {feed['platform']}", second)) for (url, second), feed in zip(zip((SELFHST, LINUXSERVER), (0, 1), strict=True), etl.RSS_FEEDS, strict=True)}
+    _serve(monkeypatch, bodies)
+    _parser_that_stops_on(monkeypatch, {bodies[url]: ValueError(f"could not parse {MADE_UP.format(feed['platform'])}") for url, feed in zip((SELFHST, LINUXSERVER), etl.RSS_FEEDS, strict=True)})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()  # ends well: both feeds were read, each with its entry
+
+    assert _lines(caplog, "WARNING") == [f"{platform} feed parse warning: ValueError" for platform in PLATFORMS]
+    assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
+    assert [entry["title"] for entry in _saved(tmp_path)] == [f"An entry of {platform}" for platform in reversed(PLATFORMS)]  # the entry dated a second later comes first
+
+
+def test_the_line_of_a_feed_that_is_not_well_formed_names_the_feed_and_keeps_what_the_parser_said_of_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture):
+    """The error of the parser itself quotes no address: its class and where it stopped are said, and the feed is named by its platform. A feed
+    that did not parse gives no entry: what it had in the previous file is kept, as for any other that gave nothing (T-413)."""
+    _write_previous(tmp_path, [_entry(SELFHST_PLATFORM, "Kept, alone", KEPT_DAY)])
+    _serve(monkeypatch, {SELFHST: TRUNCATED, LINUXSERVER: _rss(_item("A LinuxServer image", 1))})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    (line, *others) = _lines(caplog, "WARNING", f"{SELFHST_PLATFORM} feed parse warning: ")
+    assert not others and line.startswith(f"{SELFHST_PLATFORM} feed parse warning: SAXParseException: ")
+    assert "example.invalid" not in caplog.text
+    assert [entry["title"] for entry in _saved(tmp_path)] == ["A LinuxServer image", "Kept, alone"]  # the run ends well, with what was kept (T-413)
