@@ -108,7 +108,7 @@ def get_tldr_articles(max_retries: int = 3, retry_delay: int = 5) -> list[dict[s
         except TldrFeedUnavailable:
             continue  # logged with its cause by ``_fetch_feed``: one dead edition is not a dead source
         if not feed.entries:
-            logger.warning(f"No entries in {url}")
+            logger.warning(f"No entries in {source_name}")  # the edition, as the lines of a failed request name it: never the address (T-446)
             continue
 
         for entry in feed.entries:

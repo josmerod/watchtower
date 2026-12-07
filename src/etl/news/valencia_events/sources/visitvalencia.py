@@ -117,7 +117,7 @@ def fetch_month(date: str, logger: logging.Logger | None = None) -> list[dict[st
 
     log.debug(f"Approach 0: extracted {len(events)} events from standard cards")
     if not events:
-        log.warning(f"No standard-card on {url}: reading the page with the fallback parsers")
+        log.warning(f"No standard-card on the agenda of {date}: reading the page with the fallback parsers")  # the month names the listing, never its address (T-446)
 
     # APPROACH 1 (fallback): Based on the example HTML, events seem to be contained in
     # elements with specific text in their titles

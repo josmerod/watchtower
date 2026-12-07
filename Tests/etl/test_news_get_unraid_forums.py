@@ -19,7 +19,10 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
+import feedparser
 import pytest
 import requests
 import tenacity
@@ -202,3 +205,58 @@ def test_an_entry_dated_gmt_or_ut_keeps_its_zone_and_is_the_newer_one_whatever_t
     monkeypatch.setattr(datetime_utils, "datetime", clock(THE_DAY_AFTER))  # the clock of the search service
     assert [result["title"] for result in ContentSearchIndex(data_dir=root / "data").search("dated")] == ["Dated ten", "Dated half past nine"]
     assert [(entry["title"], entry["published"]) for entry in saved] == [("Dated half past nine", "2026-12-05T09:30:00+00:00"), ("Dated ten", "2026-12-05T10:00:00+00:00")]
+
+
+# --- A feed is named by its name, never by its address (T-446) ---
+
+MADE_UP = {"announcements": "https://example.invalid/forum/7-announcements.xml", "all-topics": "https://example.invalid/rss/1-all-unraid-topics.xml"}  # made up: the two feeds are put under them below; no site answers them
+TRUNCATED = ONE_ENTRY_FEED.partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+FALLBACK = "Announcements feed empty or unreachable — falling back to the all-topics feed."
+THE_FALLBACK_SAVED = [("Unraid 7 released", "all_topics")]  # what the run saves when the announcements feed gives nothing and the all-topics feed answers
+
+
+def _warnings_of_a_run_where_a_feed_did_not_parse(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, feed: str, body: bytes, lost: Exception | None) -> tuple[list[tuple[str, str]], list[str]]:
+    """Both feeds under made-up addresses: ``feed`` answers ``body``, and the other one what lets the run go on.
+
+    ``lost`` stands in for the error of the parser when it is given. Run the fetch; return what it saved and what the logger of the module wrote at WARNING.
+    """
+    monkeypatch.setattr(etl, "NEWS_FEED_URL", MADE_UP["announcements"])
+    monkeypatch.setattr(etl, "ALL_TOPICS_FEED_URL", MADE_UP["all-topics"])
+    other = EMPTY_FEED if feed == "all-topics" else ONE_ENTRY_FEED
+    announcements, all_topics = (body, other) if feed == "announcements" else (other, body)
+    calls = _answer(monkeypatch, announcements, all_topics)
+    real_parse = feedparser.parse
+
+    def parse(document: bytes) -> Any:
+        if lost is not None and document == body:
+            return SimpleNamespace(bozo=1, bozo_exception=lost, entries=[])
+        return real_parse(document)
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+    caplog.set_level(logging.WARNING, logger="UnraidForumsETL")
+
+    entries = etl.fetch_unraid_forums()
+    assert calls == [MADE_UP["announcements"], MADE_UP["all-topics"]]  # each feed once, under its made-up address
+    return [(entry["title"], entry["feed"]) for entry in entries], [record.getMessage() for record in caplog.records if record.name == "UnraidForumsETL" and record.levelno == logging.WARNING]
+
+
+@pytest.mark.parametrize("feed", list(MADE_UP))
+def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_and_the_class_of_an_error_whose_message_quotes_the_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, feed: str) -> None:
+    """T-446: the line interpolated the address of the feed and the exception of the parser as text. It names the feed as the lines of a failed request do,
+    and says the error the way T-410 says a local one: its class, and its message only when it quotes no address."""
+    saved, lines = _warnings_of_a_run_where_a_feed_did_not_parse(monkeypatch, caplog, feed, b"<rss", ValueError(f"could not parse {MADE_UP[feed]}"))
+
+    assert [line for line in lines if line.startswith("Feed parse warning")] == [f"Feed parse warning for the Unraid {feed} feed: ValueError"]
+    assert FALLBACK in lines and saved == (THE_FALLBACK_SAVED if feed == "announcements" else [])  # the run goes on to the other feed, as before
+    assert "example.invalid" not in caplog.text
+
+
+@pytest.mark.parametrize("feed", list(MADE_UP))
+def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_of_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, feed: str) -> None:
+    """The error of the parser itself quotes no address: its class and where it stopped are said."""
+    saved, lines = _warnings_of_a_run_where_a_feed_did_not_parse(monkeypatch, caplog, feed, TRUNCATED, None)
+
+    (line, *_) = [line for line in lines if line.startswith("Feed parse warning")]
+    assert line.startswith(f"Feed parse warning for the Unraid {feed} feed: SAXParseException: ")
+    assert saved == (THE_FALLBACK_SAVED if feed == "announcements" else [])
+    assert "example.invalid" not in caplog.text

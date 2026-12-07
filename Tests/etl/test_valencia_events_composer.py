@@ -174,6 +174,23 @@ def test_a_changed_page_is_failed_and_says_why(monkeypatch, caplog):
     assert "://" not in json.dumps(entries)  # the file the tab reads holds no address
 
 
+MADE_UP = "https://example.invalid/agenda"  # made up: the address of the page that changed below; no site answers it
+
+
+def test_the_line_of_a_changed_page_names_the_source_and_never_the_address_of_the_page(monkeypatch, caplog):
+    """T-446: the line ended with the address of the page that changed, in brackets. The label of the source already names it: the address goes."""
+    changed = _source("changed", error=http.PageChangedError(MADE_UP, "div.standard-card"))
+    _use(monkeypatch, changed)
+    etl = _etl()
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl._fetch_source(changed) == ([], "failed")
+
+    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.ERROR] == ["Agenda changed: failed - the page changed, or lists nothing"]
+    assert "example.invalid" not in caplog.text
+    assert etl.source_detail == {"changed": "answered but showed no div.standard-card: the page changed, or lists nothing"}  # the file the tab reads, as before
+
+
 def test_a_local_error_keeps_its_message_when_it_names_no_address(monkeypatch):
     _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]), _source("broken", error=KeyError("start_date")), _source("dead", error=ValueError(f"page read from {MARK} is not HTML")))
 

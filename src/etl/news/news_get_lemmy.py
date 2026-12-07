@@ -29,6 +29,7 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news._feed import utc_name_as_offset
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -50,8 +51,12 @@ MAX_ITEMS_PER_FEED = 25
 MAX_ITEMS = 30
 
 
-def _fetch_community_feed(url: str) -> list[Any]:
+def _fetch_community_feed(url: str, community: str) -> list[Any]:
     """Fetch and feed-parse one community RSS URL.
+
+    Args:
+        url: The address of the feed.
+        community: The key of the feed in ``FEEDS``: what names it in the log, never its address (T-446).
 
     Raises:
         requests.RequestException: propagated for the caller's per-feed
@@ -61,7 +66,8 @@ def _fetch_community_feed(url: str) -> list[Any]:
     response.raise_for_status()
     feed = feedparser.parse(response.content)
     if feed.bozo:
-        logger.warning(f"Feed parse warning for {url}: {feed.bozo_exception}")
+        # The class of the error, and its message when it quotes no address (T-410)
+        logger.warning(f"Feed parse warning for the Lemmy {community} feed: {error_text(feed.bozo_exception)}")
     return list(feed.entries)
 
 
@@ -95,7 +101,7 @@ def fetch_lemmy() -> list[dict[str, Any]]:
     for community, url in FEEDS.items():
         logger.info(f"Fetching Lemmy community {community} from {url}")
         try:
-            entries = _fetch_community_feed(url)
+            entries = _fetch_community_feed(url, community)
         except requests.RequestException as exc:
             # The type of the error alone: its message may quote an address (T-397).
             logger.error(f"Could not fetch the Lemmy {community} feed: {type(exc).__name__}")

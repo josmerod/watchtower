@@ -62,7 +62,8 @@ def fetch_feed(url: str = RSS_URL, max_retries: int = 3, retry_delay: int = 5) -
             logger.warning(f"Attempt {attempt + 1}/{max_retries} failed: {type(e).__name__}")
         if attempt < max_retries - 1:
             time.sleep(retry_delay)
-    logger.error(f"Error fetching {url} after {max_retries} attempts")
+    # The feed by its name, the one the configuration holds: never its address (T-446)
+    logger.error(f"Error fetching {SOURCE_NAME} after {max_retries} attempts")
     return []
 
 

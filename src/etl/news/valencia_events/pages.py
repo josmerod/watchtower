@@ -31,6 +31,7 @@ from src.etl.news.valencia_events.dates import date_from_iso, iso, madrid_now
 from src.etl.news.valencia_events.geocode import clean_address, is_region, is_street
 from src.etl.news.valencia_events.http import SourceBlockedError, fetch_page, pause
 from src.etl.news.valencia_events.normalise import canonical_url, is_permanent
+from src.etl.news.valencia_events.sources import SOURCE_BY_KEY
 from src.etl.news.valencia_events.storage import write_text_atomic
 from src.utils.logging import get_logger
 
@@ -211,6 +212,18 @@ def page_wanted(event: Mapping[str, Any]) -> bool:
     return host is not None and urlsplit(str(event.get("url") or "")).netloc.lower().removeprefix("www.") == host
 
 
+def page_name(event: Mapping[str, Any], url: str) -> str:
+    """What names the page of an event in the log: the title of the event, else the slug of its link; never the address (T-446)."""
+    return _text(event.get("title")) or url.rstrip("/").rsplit("/", 1)[-1] or "an event without a title"
+
+
+def source_label(event: Mapping[str, Any]) -> str:
+    """The label of the source of ``event``, as the registry of the sources holds it; its key when the registry does not know it."""
+    key = str(event.get("source") or "")
+    source = SOURCE_BY_KEY.get(key)
+    return source.label if source is not None else key
+
+
 def asked_url(canonical: str) -> str:
     """The link to ask: the page keeps one form of a link (without ``www.``), and the certificate of valencia.es names ``www.valencia.es`` alone."""
     parts = urlsplit(canonical)
@@ -304,15 +317,15 @@ class PageReader:
     def read(self, events: Iterable[Mapping[str, Any]]) -> None:
         """Read the pages not read yet of ``events``, the most useful first, up to the budget of the run."""
         now = self._now()
-        best: dict[str, tuple[int, int, int, str]] = {}
+        best: dict[str, tuple[tuple[int, int, int, str], Mapping[str, Any]]] = {}  # each page with the rank of its most useful event, and that event
         for event in events:
             if not page_wanted(event):
                 continue
             url = canonical_url(event.get("url"))
             rank = _priority(event, now.date())
-            if url not in best or rank < best[url]:
-                best[url] = rank
-        todo = sorted((rank, url) for url, rank in best.items() if self._to_ask(url, now))
+            if url not in best or rank < best[url][0]:
+                best[url] = (rank, event)
+        todo = sorted((rank, url) for url, (rank, _) in best.items() if self._to_ask(url, now))
         for _, url in todo[: max(0, self._budget - self.asked)]:
             pause()
             try:
@@ -323,8 +336,10 @@ class PageReader:
                 break
             except requests.RequestException as error:
                 self.failed.append(url)
-                # The type of the error alone: its message may quote an address (T-397).
-                self.logger.warning(f"Could not read the event page {url}: {type(error).__name__}")
+                # The type of the error alone: its message may quote an address (T-397). The page by the title of its event and
+                # the source by its label: never the address (T-446)
+                event = best[url][1]
+                self.logger.warning(f"Could not read the event page «{page_name(event, url)}» ({source_label(event)}): {type(error).__name__}")
                 continue
             facts = parse_page(body) or PageFacts()
             self._pages[url] = replace(facts, asked_at=iso(now))
