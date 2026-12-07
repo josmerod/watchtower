@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import feedparser
 import pandas as pd
 import pytest
 import requests
@@ -444,6 +445,43 @@ def test_an_unexpected_error_is_not_swallowed(monkeypatch: pytest.MonkeyPatch, i
 
     with pytest.raises(OSError, match="disk full"):
         _run_as_script(medium)
+
+
+# --- A feed is named by its name, never by its address (T-446) ---
+
+MADE_UP = "https://example.invalid/feed/tag/technology"  # made up: the address the feed is given under below; no site answers it
+TRUNCATED = TECHNOLOGY_FIXTURE.read_bytes().partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+
+
+def _a_feed_that_did_not_parse(lost: Exception) -> feedparser.FeedParserDict:
+    """A parsed feed as feedparser hands it back when its strict parser stopped: one story all the same, and the error."""
+    parsed = feedparser.FeedParserDict(bozo=1, entries=[{"title": "A story", "link": "https://example.invalid/@someone/a-story-abc123"}])  # the link is made up too
+    parsed["bozo_exception"] = lost
+    return parsed
+
+
+def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_by_its_tag_and_the_class_of_an_error_whose_message_quotes_the_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """T-446: the line interpolated the address of the feed and the exception of the parser as text. It names the feed by its tag, and says the error the
+    way T-410 says a local one: its class, and its message only when it quotes no address."""
+    monkeypatch.setattr(medium.feedparser, "parse", lambda body: _a_feed_that_did_not_parse(ValueError(f"could not parse {MADE_UP}")))
+    caplog.set_level(logging.WARNING, logger=medium.logger.name)
+
+    assert [article["title"] for article in medium.parse_tag_feed(b"<rss", MADE_UP)] == ["A story"]  # the stories are returned, as before
+
+    assert [record.getMessage() for record in caplog.records if record.name == medium.logger.name] == ["Feed parse warning for the Medium feed of tag technology: ValueError"]
+    assert "example.invalid" not in caplog.text
+
+
+def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_of_it(caplog: pytest.LogCaptureFixture):
+    """The error of the parser itself quotes no address: its class and where it stopped are said."""
+    caplog.set_level(logging.WARNING, logger=medium.logger.name)
+
+    with pytest.raises(medium.MediumFeedsUnavailable):  # no story in it: the run fails, as before
+        medium.parse_tag_feed(TRUNCATED, MADE_UP)
+
+    (line, *_) = [record.getMessage() for record in caplog.records if record.name == medium.logger.name and record.levelno == logging.WARNING]
+    assert line.startswith("Feed parse warning for the Medium feed of tag technology: SAXParseException: ")
+    assert "example.invalid" not in caplog.text
 
 
 # --- What production needs so the stories are read and do not go stale unseen (the integrator's wiring) ---

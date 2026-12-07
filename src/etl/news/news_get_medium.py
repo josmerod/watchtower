@@ -37,6 +37,7 @@ import feedparser
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
@@ -69,6 +70,11 @@ def _story_link(link: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
 
 
+def _label(url: str) -> str:
+    """What names a Medium feed in the log: its tag, the last stretch of its address; never the address (T-446)."""
+    return f"the Medium feed of tag {url.rsplit('/', 1)[-1]}"
+
+
 def _published_iso(entry: Any) -> str:
     """The instant the entry was published, ISO 8601 in UTC; empty when the entry carries none that reads.
 
@@ -99,7 +105,8 @@ def parse_tag_feed(feed_body: bytes, feed_url: str) -> list[dict[str, Any]]:
     """
     feed = feedparser.parse(feed_body)
     if feed.get("bozo"):
-        logger.warning(f"Feed parse warning for {feed_url}: {feed.get('bozo_exception')}")
+        # The class of the error, and its message when it quotes no address (T-410)
+        logger.warning(f"Feed parse warning for {_label(feed_url)}: {error_text(feed.get('bozo_exception'))}")
     articles: list[dict[str, Any]] = []
     left_out = 0
     for entry in feed.entries:
