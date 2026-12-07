@@ -114,17 +114,19 @@ class TestBaseWatcher(unittest.TestCase):
             self.assertEqual(parsed.utcoffset(), timedelta(0))
             self.assertTrue(before <= parsed)
 
-    def test_the_package_exports_the_base_watcher_and_holds_no_event_class(self):
-        """T-459: ``WatcherEvent`` was built by nothing and is gone; ``check()`` writes the events of a watcher as JSON.
+    def test_the_package_exports_the_base_watcher_and_holds_no_dead_class(self):
+        """T-459: ``WatcherEvent`` and ``WatcherState`` were built by nothing and are gone; ``check()`` writes the state and the events of a watcher as JSON.
 
         The package exports ``BaseWatcher`` alone. The block of ``__init__`` that imported from ``enhanced_watcher``, a module
-        that was never in the tree, went with the class.
+        that was never in the tree, went with the first class; the comment that kept an import of ``ms_skills_watcher`` out
+        went with the second, since ``run_watcher.py`` imports it where it uses it.
         """
         from src import watchers
 
         self.assertEqual(watchers.__all__, ["BaseWatcher"])
         self.assertIs(watchers.BaseWatcher, base_watcher.BaseWatcher)
         self.assertFalse(hasattr(base_watcher, "WatcherEvent"))
+        self.assertFalse(hasattr(base_watcher, "WatcherState"))
 
 
 if __name__ == "__main__":

@@ -23,24 +23,6 @@ from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
 
-class WatcherState:
-    """State of a watcher."""
-
-    def __init__(
-        self,
-        last_check: datetime | None = None,
-        check_count: int = 0,
-        event_count: int = 0,
-        last_event_id: str = "",
-        metadata: dict[str, Any] | None = None,
-    ):
-        self.last_check = last_check or datetime.now(UTC)
-        self.check_count = check_count
-        self.event_count = event_count
-        self.last_event_id = last_event_id
-        self.metadata = metadata or {}
-
-
 class BaseWatcher(ABC):
     """Base class for all watchers.
 
