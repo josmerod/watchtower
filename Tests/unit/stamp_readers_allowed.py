@@ -256,7 +256,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/price_watch/state.py", "fromisoformat", "return _utc(datetime.fromisoformat(str(stamp)))"): UNREAD_WHY,
     ("etl/security/security_feeds_etl.py", "strptime", "return datetime.strptime(published_raw, fmt).isoformat()"): UNREAD_WHY,
     ("etl/security/security_feeds_etl.py", "fromisoformat", 'return datetime.fromisoformat(published_raw.replace("Z", "+00:00")).isoformat()'): UNREAD_WHY,
-    ("etl/skills_mcp/common.py", "fromisoformat", 'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))'): UNREAD_WHY,
+    (
+        "etl/skills_mcp/common.py",
+        "fromisoformat",
+        'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))',
+    ): "OURS: the first sighting of an item, which load_first_seen() reads from the previous files, and the dates the sources give a server or a repository; a value without its zone leaves datetime_or_none() with the zone of UTC and one with an offset keeps its instant, so a sighting reads the same with Z, with an offset and without a zone, and min() compares aware moments only.",
     # etl/spanish_public_aid, etl/stl
     ("etl/spanish_public_aid/_portal_base.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,
     ("etl/spanish_public_aid/godella_ayudas_etl.py", "strptime", "return datetime.strptime(text, fmt).date()"): UNREAD_WHY,

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from src.etl.skills_mcp import common as skills
 from src.etl.stl import common as stl
 
 INSTANT = datetime(2026, 12, 6, 17, 5, tzinfo=UTC)  # 18:05 in Madrid in December
@@ -41,3 +42,22 @@ def test_stl_keeps_the_oldest_sighting_of_a_file_that_says_one_instant_three_way
     path.write_text(json.dumps(rows), encoding="utf-8")
 
     assert stl.load_first_seen([path]) == {"a/one": datetime(2026, 11, 20, 8, 30, tzinfo=UTC)}
+
+
+# --- Skills & MCPs: the first sighting of an item, kept from the previous files --------------------------------------
+
+ONE = "https://example.invalid/one"  # a test address: the domain is never asked
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_skills_mcp_reads_the_first_sighting_at_its_instant(text: str) -> None:
+    """``datetime_or_none`` answers an aware moment, and a value without its zone is taken as UTC (T-460)."""
+    assert skills.datetime_or_none(text) == INSTANT
+
+
+def test_skills_mcp_keeps_the_oldest_sighting_of_a_file_that_says_one_instant_three_ways(tmp_path: Path) -> None:
+    path = tmp_path / "registry_top_latest.json"
+    rows = [{"url": ONE, "first_seen": "2026-11-21T08:30:00"}, {"url": ONE, "first_seen": "2026-11-20T09:30:00+01:00"}, {"url": ONE, "first_seen": "2026-11-20T08:30:00Z"}]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+
+    assert skills.load_first_seen([path]) == {ONE: datetime(2026, 11, 20, 8, 30, tzinfo=UTC)}
