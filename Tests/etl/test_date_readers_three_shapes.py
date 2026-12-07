@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from src.config.settings import get_settings
+from src.etl.arxiv import hf_daily_papers_etl as hf
 from src.etl.github import trendshift_etl as trendshift
 from src.etl.opensource import opensource_projects_etl as opensource
 from src.etl.opensource.opensource_projects_etl import OpenSourceProjectsETL
@@ -129,3 +130,17 @@ def test_trendshift_keeps_the_oldest_sighting_of_a_file_that_says_one_instant_th
     path.write_text(json.dumps(rows), encoding="utf-8")
 
     assert trendshift.load_first_seen([path]) == {"one/repo": datetime(2026, 11, 20, 8, 30, tzinfo=UTC)}
+
+
+# --- arXiv: when the citations of a paper were last checked, kept in the cache ---------------------------------------
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_hf_daily_papers_reads_the_last_check_at_its_instant(text: str) -> None:
+    """``_cache_entry_is_fresh`` counts from the instant of the stamp, whichever way the cache says it (T-460)."""
+    entry = {"citation_count": 5, "checked_at": text}
+    week_less_a_second = INSTANT.timestamp() + hf.CITATION_CACHE_TTL_SECONDS - 1
+
+    assert hf._cache_entry_is_fresh(entry, INSTANT.timestamp()) is True
+    assert hf._cache_entry_is_fresh(entry, week_less_a_second) is True
+    assert hf._cache_entry_is_fresh(entry, week_less_a_second + 1) is False  # the cache lives seven days

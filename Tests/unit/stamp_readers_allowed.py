@@ -160,9 +160,21 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/analytics/weekly_digest_etl.py", "timestamp", 'event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)'): UNREAD_WHY,
     ("etl/analytics/weekly_digest_etl.py", "timestamp", "if event_time >= now.timestamp() - LOOKBACK_DAYS * 86400:"): UNREAD_WHY,
     # etl/arxiv
-    ("etl/arxiv/hf_daily_papers_etl.py", "fromisoformat", "checked_ts = in_utc(datetime.fromisoformat(str(checked_at))).timestamp()"): UNREAD_WHY,
-    ("etl/arxiv/hf_daily_papers_etl.py", "timestamp", "checked_ts = in_utc(datetime.fromisoformat(str(checked_at))).timestamp()"): UNREAD_WHY,
-    ("etl/arxiv/hf_daily_papers_etl.py", "timestamp", "now_ts = now_ts if now_ts is not None else datetime.now(UTC).timestamp()"): UNREAD_WHY,
+    (
+        "etl/arxiv/hf_daily_papers_etl.py",
+        "fromisoformat",
+        "checked_ts = in_utc(datetime.fromisoformat(str(checked_at))).timestamp()",
+    ): "OURS: when the citations of a paper were last checked, which _cache_entry_is_fresh() reads from the cache; in_utc() gives a stamp without its zone the zone of UTC before its epoch is taken, so one instant reads the same with Z, with an offset and without a zone.",
+    (
+        "etl/arxiv/hf_daily_papers_etl.py",
+        "timestamp",
+        "checked_ts = in_utc(datetime.fromisoformat(str(checked_at))).timestamp()",
+    ): "OURS: the epoch of the stamp of the line, when the citations of a paper were last checked, taken after in_utc() gave it the zone of UTC or kept the one it names; the three shapes of one instant give one epoch.",
+    (
+        "etl/arxiv/hf_daily_papers_etl.py",
+        "timestamp",
+        "now_ts = now_ts if now_ts is not None else datetime.now(UTC).timestamp()",
+    ): "OURS: the epoch of the clock of the process, read with the zone of UTC, from which the cache of the citations counts its week; the line reads no date by hand.",
     # etl/base.py and the script at the root of etl/
     ("etl/base.py", "timestamp", "cutoff = in_utc(utc_now()).timestamp() - (days * 86400)"): UNREAD_WHY,
     (
