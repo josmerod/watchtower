@@ -162,7 +162,7 @@ class TestAFailedFetch:
         assert _snapshot(data_dir) == before
         assert list((data_dir / "events").iterdir()) == []
         assert watcher.previous_state["last_value"] == TWO_PAPERS
-        assert watcher.last_check_skipped == "the fetch failed: 403 Client Error: Forbidden for url: https://export.arxiv.org/api/query"
+        assert watcher.last_check_skipped == "the fetch failed: HTTPError"  # the class alone: a request error says no address (T-479)
         assert session.requests == 1
 
     def test_a_failed_group_counts_too(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
