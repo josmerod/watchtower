@@ -123,17 +123,22 @@ def test_a_repository_of_the_search_keeps_the_dates_of_the_source_as_they_came(m
         assert record[field].endswith(("Z", "+00:00"))
 
 
-def test_a_repository_of_the_search_whose_answer_dates_no_update_keeps_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The search dates its repositories, so nothing showed it: the ETL hands the model ``None`` when the answer carries no ``updated_at``, and the model
-    took the clock of the run in the field. It keeps ``None``: the clock is in ``scraped_at``, and it names its zone."""
+THE_DATES = {"created_at": "2024-05-01T10:00:00Z", "updated_at": "2026-12-01T08:30:00Z", "pushed_at": "2026-12-05T09:00:00Z"}  # the three dates of GITHUB_REPO, made up
+
+
+@pytest.mark.parametrize("absent", ["updated_at", "created_at"], ids=["an item with no updated_at", "an item with no created_at"])
+def test_a_repository_of_the_search_whose_item_brings_no_date_keeps_none_in_it(monkeypatch: pytest.MonkeyPatch, absent: str) -> None:
+    """The search documents the three dates in every item, so a real answer shows nothing: the ETL hands the model ``None`` for a date its item does not
+    carry, and the model took the clock of the run in ``updated_at``. It keeps ``None`` there, and the other dates as they came: the clock is in
+    ``scraped_at``, and it names its zone."""
     monkeypatch.setattr(the_base, "utc_now", lambda: FROZEN.replace(tzinfo=None))  # the clock the base's validator reads: pinned, so the field shows it if the model inherits it again
-    etl = _etl(_Answer(200, payload={"items": [{key: value for key, value in GITHUB_REPO.items() if key != "updated_at"}]}))
+    etl = _etl(_Answer(200, payload={"items": [{key: value for key, value in GITHUB_REPO.items() if key != absent}]}))
 
     etl.run()
 
     (record,) = _saved(etl)
-    assert record["updated_at"] is None
-    assert (record["created_at"], record["pushed_at"]) == ("2024-05-01T10:00:00Z", "2026-12-05T09:00:00Z")
+    assert record[absent] is None
+    assert {field: record[field] for field in THE_DATES} == {**THE_DATES, absent: None}  # the other two, as the search wrote them
     assert record["scraped_at"].endswith("+00:00")
 
 

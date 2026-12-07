@@ -1,10 +1,12 @@
 """``GithubRepoModel``: ``created_at`` and ``updated_at`` are the dates of GitHub, or nothing; the clock is in ``scraped_at``.
 
 The same defect as in ``PackageModel`` (``Tests/models/test_package_model_dates.py``): the model re-types the two fields
-of ``TimestampedModel`` from ``Stamp`` to a plain ``datetime``, and a validator is bound by the NAME of its field, so it
-inherited ``set_updated_at`` from the base. GitHub dates its repositories, and the search of the ETL always brings the
-two dates, so the defect stayed latent: a repository built with ``updated_at=None``, as the ETL builds one whose answer
-carries none, took the clock of the run in the field, and a dump wrote it without its zone.
+of ``TimestampedModel`` from ``Stamp`` to a plain ``datetime``, and a validator is bound by the NAME of its function, so it
+inherited ``set_updated_at`` from the base. The documentation of the search of GitHub lists ``created_at`` and ``updated_at``
+as required in every item of an answer (REST API, `GET /search/repositories`), and the ETL copies them as they come, so
+the defect stayed latent on the search: a repository built with ``updated_at=None``, as the ETL builds one whose item
+carries none, took the clock of the run in the field, and a dump wrote it without its zone. That a record keeps ``None``
+in a date its item does not bring is the matter of ``Tests/etl/test_github_analytics_stamps.py``.
 
 The model declares a validator of the same name, which takes the base's place. The clock is pinned here where the
 inherited validator reads it, in ``src.models.base``: were it to land in a date of the source, it would be ``NOW``.
