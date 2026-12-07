@@ -5,17 +5,26 @@ element, and the run goes on from there: the model, the merge with the file of t
 
 A course of the previous file that the run did not read again is written as it came, zone or not: this file keeps the stamps
 without a zone of those courses until they are read again.
+
+What the reading keeps and what it says per page (T-477): a browser made for these tests answers page by page, and the reading
+is the coroutine the ETL runs. A page that loads leaves nothing in the folder of the run, and what is said per page and per
+course is said at DEBUG; only a page that could not be read keeps its HTML, with one line at WARNING.
 """
 
 import json
+import logging
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.config.settings import get_settings
 from src.etl.goldigging import goldigging_pluralsight_courses as module
 from src.models.course import PluralsightCourseModel
+from Tests.conftest import run_coroutine
 from Tests.etl.clocks import madrid_clock, utc_clock
 
 FILE = Path("data") / "pluralsight_courses" / "output" / "pluralsight_courses.json"  # where the run writes, under the root of the settings
@@ -124,3 +133,265 @@ def test_a_course_without_a_stamp_is_the_oldest_and_takes_the_stamp_of_the_run_t
     saved = _file(etl)
     assert [course["title"] for course in saved] == ["Plain, five past six", "Read again, six sharp"]
     assert [course["scraped_at"] for course in saved] == ["2026-12-06T18:05:00.000000", "2026-12-06T18:00:00+00:00"]
+
+
+# --- What the reading keeps, and what it says per page (T-477) ---#
+
+LOGGER = "ETL.pluralsight_courses"  # the name the base class gives the logger of the ETL
+KEPT_PAGE = "data/pluralsight_courses/output/debug_page_failed_playwright.html"  # as the line of a page that could not be read names the file
+KEPT_NAME = "debug_page_failed_playwright.html"
+FIRST_SELECTOR = 'div[data-cy*="course"]'  # the first selector the reading of a page asks for
+TIMED_OUT = PlaywrightError("Page.goto: Timeout 60000ms exceeded.")  # a page that does not load
+THE_WAIT_RAN_OUT = PlaywrightTimeoutError("Page.wait_for_selector: Timeout 10000ms exceeded.")  # a page that shows no course in time
+GONE = PlaywrightError("Page.content: Target page, context or browser has been closed")  # the browser holds nothing
+A_PAGE = "<html><body>A page made for this file</body></html>"
+
+
+class _Element:
+    """An element the browser gave, as the reading reads it: by its link and its text."""
+
+    def __init__(self, slug: str, title: str) -> None:
+        self.href, self.text = f"/courses/{slug}", f"{title} by Someone Libraries: Python"
+
+    async def get_attribute(self, name: str) -> str | None:
+        return self.href if name == "href" else None
+
+    async def text_content(self) -> str:
+        return self.text
+
+
+class _Answer:
+    """What one page of the catalog answers: its elements, and what raises where. ``held`` is what the browser holds of it."""
+
+    def __init__(self, elements: list[_Element] | None = None, navigation: Exception | None = None, wait: Exception | None = None, content_error: Exception | None = None, held: str = A_PAGE) -> None:
+        self.elements, self.navigation, self.wait, self.content_error, self.held = elements, navigation, wait, content_error, held
+
+
+class _Page:
+    """The page of the browser as the reading drives it: one object for the whole run, which answers each navigation as ``pages`` says, by the number in the address."""
+
+    def __init__(self, pages: dict[int, _Answer]) -> None:
+        self.pages, self.current, self.visited = pages, _Answer(), []
+
+    async def goto(self, url: str, timeout: int | None = None) -> None:
+        found = re.search(r"page=(\d+)", url)
+        self.visited.append(int(found.group(1)) if found else 1)
+        self.current = self.pages.get(self.visited[-1], _Answer())
+        if self.current.navigation is not None:
+            raise self.current.navigation
+
+    async def wait_for_timeout(self, ms: int) -> None:
+        return None
+
+    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
+        if self.current.wait is not None:
+            raise self.current.wait
+
+    async def content(self) -> str:
+        if self.current.content_error is not None:
+            raise self.current.content_error
+        return self.current.held
+
+    async def query_selector_all(self, selector: str) -> list[_Element]:
+        return list(self.current.elements or []) if selector == FIRST_SELECTOR else []
+
+
+class _Browser:
+    """``async_playwright()`` as the reading uses it: one browser, one context, one page."""
+
+    def __init__(self, page: _Page) -> None:
+        self.page = page
+        self.chromium = self
+
+    async def __aenter__(self) -> "_Browser":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def launch(self, **options: object) -> "_Browser":
+        return self
+
+    async def new_context(self, **options: object) -> "_Browser":
+        return self
+
+    async def new_page(self) -> _Page:
+        return self.page
+
+    async def close(self) -> None:
+        return None
+
+
+def _reading(monkeypatch: pytest.MonkeyPatch, *answers: _Answer) -> tuple[module.PluralsightETL, _Page]:
+    """An ETL of as many pages as ``answers``, read in a browser that answers as they say and with no wait between two pages."""
+    page = _Page(dict(enumerate(answers, 1)))
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _Browser(page))
+    monkeypatch.setattr(module.random, "uniform", lambda low, high: 0)
+    return module.PluralsightETL(max_pages=len(answers)), page
+
+
+def _read(etl: module.PluralsightETL) -> list[dict]:
+    """The reading, in a loop of its own through the helper of the tests."""
+    return run_coroutine(etl._extract_async())
+
+
+def _titles(courses: list[dict]) -> list[str]:
+    return [course["title"] for course in courses]
+
+
+def _files(etl: module.PluralsightETL) -> list[str]:
+    """What the folder of the run holds, by name."""
+    return sorted(path.name for path in etl.output_dir.iterdir())
+
+
+def _said(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    """What the ETL said at ``level``, one line per record."""
+    return [record.getMessage() for record in caplog.records if record.name == LOGGER and record.levelno == level]
+
+
+def _loud(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """What the ETL said at WARNING or above: the level and the line."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.levelno >= logging.WARNING]
+
+
+def test_a_run_where_every_page_loads_leaves_no_file_and_says_nothing_of_a_page_at_info(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Until T-477 every run saved ``debug_page_1_playwright.html`` with a line at INFO, and wrote one line at INFO per page and per course. A page that loads leaves
+    nothing in the folder of the run; what is said per page and per course is said at DEBUG, with the same words; the address of each page (T-446) and the line
+    that closes the run stay at INFO."""
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer([_Element("beta", "Beta"), _Element("gamma", "Gamma")]))
+
+    courses = _read(etl)
+
+    assert _titles(courses) == ["Alpha", "Beta", "Gamma"] and page.visited == [1, 2]
+    assert _files(etl) == []  # no debug page of a run where every page loads
+    assert _said(caplog, logging.INFO) == [f"Navigating to: {etl.browse_url}?sort=new&page={number}" for number in (1, 2)] + ["Extracted 3 courses total"]
+    said_at_debug = _said(caplog, logging.DEBUG)
+    for line in ("Extracting from page 1", "Extracting from page 2", "Found 1 elements with selector:", "Found 2 elements with selector:", "Found 1 course elements on page 1", "Found 2 course elements on page 2", "Successfully extracted course: Alpha", "Successfully extracted course: Beta", "Successfully extracted course: Gamma"):
+        assert any(message.startswith(line) for message in said_at_debug)  # said per page and per course, at DEBUG
+    assert not [message for message in said_at_debug if message.startswith("Saved debug HTML")]  # the line that said where the page was saved is gone
+
+
+def test_a_page_read_by_the_parser_says_its_line_at_debug(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """No selector gave an element and the parser found the course links in the HTML: the line that says how many is said at DEBUG, with its words."""
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer(held='<html><body><a href="/courses/delta">Delta</a></body></html>'))
+
+    assert _titles(_read(etl)) == ["Delta"]
+
+    assert [message for message in _said(caplog, logging.DEBUG) if message.startswith("Found ")] == ["Found 1 course links via BeautifulSoup", "Found 1 course elements on page 1"]
+    assert "Found 1 course links via BeautifulSoup" not in _said(caplog, logging.INFO)
+
+
+def test_a_page_that_cannot_be_read_keeps_its_html_and_one_line_names_the_file_by_its_path(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-477: the page that fails keeps its HTML as evidence, under the one name that the next page that fails overwrites, and one line at WARNING names the file by
+    its path from the root of the project, never an address. The page gives no course and the next one is read, as before."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer(navigation=TIMED_OUT), _Answer([_Element("gamma", "Gamma")]))
+
+    courses = _read(etl)
+
+    assert _titles(courses) == ["Alpha", "Gamma"] and page.visited == [1, 2, 3]
+    assert _files(etl) == [KEPT_NAME]  # the page that loaded left nothing
+    assert (etl.output_dir / KEPT_NAME).read_text(encoding="utf-8") == A_PAGE  # what the browser held
+    assert _loud(caplog) == [
+        ("ERROR", f"Error extracting page 2: Error: {TIMED_OUT}"),
+        ("WARNING", f"Page 2 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
+    ]
+
+
+def test_the_next_page_that_fails_overwrites_the_dump(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-477: the name is fixed, so a dump never piles up: the page that fails after another one overwrote what that one left."""
+    etl, page = _reading(monkeypatch, _Answer(navigation=TIMED_OUT))
+    _read(etl)
+    later = "<html><body>Another page made for this file</body></html>"
+    etl, page = _reading(monkeypatch, _Answer(navigation=TIMED_OUT, held=later))
+
+    _read(etl)  # a second reading: the dump of the first is there, and it is replaced
+
+    assert _files(etl) == [KEPT_NAME]
+    assert (etl.output_dir / KEPT_NAME).read_text(encoding="utf-8") == later
+
+
+def test_a_page_that_showed_no_course_in_time_and_has_none_keeps_its_html(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The wait for the course selectors ran out, and the page gave no course either: the page could not be read, and its HTML is the evidence of what the site
+    answered, as in Viajeros Piratas since T-449. The line of the wait stays, as before."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer(wait=THE_WAIT_RAN_OUT))
+
+    assert _read(etl) == []
+
+    assert _files(etl) == [KEPT_NAME]
+    assert _loud(caplog) == [
+        ("WARNING", "No course selectors found on page 1, continuing anyway"),
+        ("WARNING", f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
+    ]
+
+
+def test_a_page_whose_wait_ran_out_and_then_gave_its_courses_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The wait ran out and the reading went on, as it does, and found the courses: the page was read, and nothing is kept of it (T-449)."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")], wait=THE_WAIT_RAN_OUT))
+
+    assert _titles(_read(etl)) == ["Alpha"]
+
+    assert _files(etl) == [] and _loud(caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
+
+
+def test_a_page_that_loads_and_brings_no_course_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The page loaded and shows none of its selectors nor any course link: an empty answer. Nothing is kept and nothing is said at WARNING or above."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer())
+
+    assert _read(etl) == []
+
+    assert _files(etl) == [] and _loud(caplog) == []
+
+
+def test_when_the_html_cannot_be_read_one_line_says_so_and_no_file_is_written(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The evidence never decides how the run ends: the browser holds nothing, one line at WARNING says so by the class of the error, and no file is written.
+    The page gives no course, as before."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer(content_error=GONE))
+
+    assert _read(etl) == []
+
+    assert _files(etl) == []
+    assert _loud(caplog) == [
+        ("ERROR", f"Error extracting page 1: Error: {GONE}"),
+        ("WARNING", f"The HTML of page 1 could not be kept as evidence: Error: {GONE}"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        PlaywrightTimeoutError("Page.wait_for_selector: Timeout 10000ms exceeded."),  # the wait ran out
+        PlaywrightError("Page.wait_for_selector: Target page, context or browser has been closed"),  # the page or the browser is gone: a private subclass of Error, which the import of the package does not give
+    ],
+    ids=["TimeoutError", "Error"],
+)
+def test_the_wait_for_the_selectors_catches_the_errors_of_the_browser_and_goes_on(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raised: Exception) -> None:
+    """The wait for the course selectors catches what the browser raises: the two classes its package gives, ``TimeoutError`` and ``Error``, under which its private
+    ``TargetClosedError`` sits. It does what it did inside: one line at WARNING, and the reading goes on."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")], wait=raised))
+
+    assert _titles(_read(etl)) == ["Alpha"]
+
+    assert _loud(caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
+
+
+def test_an_error_of_another_class_out_of_the_wait_is_not_hidden_by_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Until T-477 a bare ``except`` took anything out of the wait, a task cancelled or an interrupt included, and the reading went on as if no selector had shown.
+    An error of another class comes out of the wait now, and the handler of the page says it by its class, as every error of a page."""
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    etl, page = _reading(monkeypatch, _Answer(wait=RuntimeError("not the error of a browser")))
+
+    assert _read(etl) == []
+
+    assert _loud(caplog) == [
+        ("ERROR", "Error extracting page 1: RuntimeError: not the error of a browser"),
+        ("WARNING", f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
+    ]
+    assert _files(etl) == [KEPT_NAME]  # the page could not be read: its HTML is kept

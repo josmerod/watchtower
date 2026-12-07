@@ -24,7 +24,8 @@ from src.utils.logging import get_logger
 
 logger = get_logger("src.etl.goldigging.gumroad_scraper_etl")
 
-# How many times a run asks for the same offset of the search before it ends with an error (T-414)
+# How many times one reading asks for the same offset of the search before it ends with an error (T-414). The base class starts up
+# to three readings more over a run: each of them counts its asks from zero.
 MAX_ATTEMPTS_PER_OFFSET = 3
 
 # Where the HTML of a page that could not be read is kept, as evidence (T-449): its path from the root of the project, as the base
@@ -37,12 +38,14 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
     Uses 'from' parameter for pagination instead of page numbers.
     """
 
-    def __init__(self, first_run: bool = False, max_items: int = None):
+    def __init__(self, first_run: bool = False, max_items: int | None = None):
         """Initialize the Gumroad scraper.
 
         Args:
             first_run: If True, scrapes up to 10000 items. If False, scrapes up to 500 items.
-            max_items: Override the default item limit.
+            max_items: How many products the run loads at most. ``None``, which is what the command line gives when ``--max-items`` is
+                absent, is no limit of its own: the run then takes the default of its kind, 10000 products on a first run and 500
+                otherwise. What the run reads, ``max_items`` of the ETL, is always an ``int``.
         """
         super().__init__(
             name="gumroad_scraper",
@@ -173,9 +176,9 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
             except json.JSONDecodeError as e:
                 self.logger.error(f"Failed to parse JSON response at offset {from_offset}: {error_text(e)}")
-                # The page is not the JSON of the search. The reading ends at it: the next reader finds no end of the search in the page
-                # either, and answers that there is nothing more. The HTML is the evidence of what the site answered (T-449).
-                await self._keep_the_page(page, from_offset)
+                # The page is not the JSON of the search: no product is read from it, and no end of the search either, which the
+                # caller reads next (T-480). The offset counts there as one that could not be read, and its HTML is kept as evidence
+                # when the reading gives it up, not before (T-449): an offset that answers on its next ask keeps nothing.
                 return products
 
         except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
@@ -184,44 +187,46 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         return products
 
     async def _has_more_results(self, page: Page, products_count: int, current_offset: int = 0) -> bool:
-        """Check if there are more results available based on the JSON response."""
-        try:
-            # Get the page content and parse JSON
-            content = await page.content()
+        """Say whether the search has more results after the page in front of the reader.
 
-            # Extract JSON from the HTML
-            if "<pre>" in content:
-                json_start = content.find("<pre>") + 5
-                json_end = content.find("</pre>")
-                json_str = content[json_start:json_end]
-            else:
-                json_str = content
+        The page has to be the JSON of the search and to name its ``total``: the answer is whether fewer products were read than that.
 
-            try:
-                data = json.loads(json_str)
+        Raises:
+            json.JSONDecodeError: The page is not JSON, so it is not the JSON of the search.
+            ValueError: The JSON of the page names no total: it is not the JSON of the search either, and says nothing of its end.
+            Exception: Whatever the read of the page raises, a time-out of the browser included.
+        Nothing of the three is caught here (T-480). Each used to answer that the search was over, and the run ended well with what
+        it had read while the offsets behind were never read. The caller counts the offset as one that could not be read, asks for
+        it again as for any page that fails, and ends the run when it never answers.
+        """
+        content = await page.content()
 
-                # Check the total number of products available
-                total_products = data.get("total", 0)
+        # Extract JSON from the HTML
+        if "<pre>" in content:
+            json_start = content.find("<pre>") + 5
+            json_end = content.find("</pre>")
+            json_str = content[json_start:json_end]
+        else:
+            json_str = content
 
-                # Calculate how many products we've processed so far
-                processed_so_far = current_offset + products_count
+        data = json.loads(json_str)
 
-                # If we've processed fewer products than the total available, there are more results
-                if processed_so_far < total_products:
-                    self.logger.debug(f"More results available: {processed_so_far}/{total_products} processed")
-                    return True
+        # The total of the search. An answer that names none is not the JSON of the search: it is not the end either
+        total_products = data.get("total")
+        if total_products is None:
+            raise ValueError("the JSON of the page names no total: it is not the JSON of the search")
 
-                # If we've processed all available products, no more results
-                self.logger.info(f"All results processed: {processed_so_far}/{total_products}")
-                return False
+        # Calculate how many products we've processed so far
+        processed_so_far = current_offset + products_count
 
-            except json.JSONDecodeError:
-                # If we can't parse JSON, assume no more results
-                return False
+        # If we've processed fewer products than the total available, there are more results
+        if processed_so_far < total_products:
+            self.logger.debug(f"More results available: {processed_so_far}/{total_products} processed")
+            return True
 
-        except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.warning(f"Error checking for more results: {error_text(e)}")
-            return False
+        # If we've processed all available products, no more results
+        self.logger.info(f"All results processed: {processed_so_far}/{total_products}")
+        return False
 
     def _load_existing_data(self) -> list[GumroadProduct]:
         """Load existing data from JSON file if it exists."""
@@ -316,13 +321,16 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
 
                 items_loaded = 0
 
-                # How many times this run asked for each offset, and how the last ask of the one in front ended. Two turns of
+                # How many times this reading asked for each offset, and how the last ask of the one in front ended. Three turns of
                 # the loop below end without moving ``items_loaded`` (a page with no product while more results are said to
-                # exist, and any error that is not a time-out), and the next turn asks for the same offset again: that used to
-                # go on without a pause and without end (T-414).
+                # exist, any error that is not a time-out, and a page whose end of the search could not be read, T-480), and the
+                # next turn asks for the same offset again: that used to go on without a pause and without end (T-414).
                 attempts: dict[int, int] = {}
                 last_attempt = ""
                 offsets_read = 0
+                # How many asks of an offset ended without the end of the search being read (T-480), by offset: the ask that
+                # reads it after them says how many there were.
+                unread_ends: dict[int, int] = {}
 
                 # What is said once per offset goes out at DEBUG (T-449): a run asks 56 offsets, and each of its lines went to the log at
                 # INFO. What is said once per run stays at INFO, and so does the address of each ask (T-446).
@@ -361,10 +369,31 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                         # Extract products from this page
                         page_products = await self._extract_product_data(page, current_offset)
 
+                        # The end of the search is read before anything of the page is counted (T-480): a page is read when its
+                        # products are and its end is. The end could not be read in three cases, and each of them ended the search
+                        # there, as if nothing more existed: a page that is not the JSON of the search, a read that raises, and an
+                        # answer that names no total. The offset counts now as one that could not be read, under the rule of the
+                        # asks of this loop: nothing of the page goes into the count, the offset is asked for again, and the reading
+                        # ends with an error when it never answers, before anything is loaded.
+                        try:
+                            more = await self._has_more_results(page, len(page_products), current_offset)
+                        except Exception as e:  # broad by design: whatever the read of the end raises, a time-out of the browser included, is an offset that could not be read (T-480)
+                            # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
+                            self.logger.error(f"Error at offset {current_offset}: {error_text(e)}")
+                            last_attempt = f"it failed with {error_text(e)}"
+                            unread_ends[current_offset] = unread_ends.get(current_offset, 0) + 1
+                            continue
+
+                        # The offset answers after one or more of its asks could not read the end of the search (T-480): one line
+                        # says so, with the offset and never an address, as for a page read again
+                        failed_asks = unread_ends.pop(current_offset, 0)
+                        if failed_asks:
+                            self.logger.warning(f"The end of the search could not be read at offset {current_offset} on {failed_asks} ask{'' if failed_asks == 1 else 's'} before this one: it is read now")
+
                         if not page_products:
                             self.logger.warning(f"No products found at offset {current_offset}")
-                            # Check if we've reached the end
-                            if not await self._has_more_results(page, 0, current_offset):
+                            # The search is over
+                            if not more:
                                 self.logger.debug(f"No more results available at offset {current_offset}")
                                 break
                             last_attempt = "the page gave no product"
@@ -393,8 +422,8 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                             self.current_checkpoint.processed_count = len(all_products)
                             self._save_checkpoint(self.current_checkpoint)
 
-                        # Check if we've reached the end naturally
-                        if not await self._has_more_results(page, len(page_products), current_offset):
+                        # The end of the search, read before the page was counted
+                        if not more:
                             self.logger.debug(f"Reached end of available results at offset {current_offset}")
                             break
 

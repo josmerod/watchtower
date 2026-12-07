@@ -7,6 +7,11 @@ Learning tab (Coursera subtab).
 How many pages a run reads (T-378): the scraper decides, because ``--max-pages`` has no default: 50 pages when no
 run is recorded yet, 10 on every run after. Each run replaces the catalog with what it read. It stays as
 production runs it; a default on the argument would change what a fresh volume reads.
+
+What a run keeps under data/classcentral/debug/ (T-477): only a page that could not be read, its HTML and its
+screenshot when the browser gives one, under the fixed names ``page_failed.html`` and ``page_failed.png``, which
+the next page that fails overwrites. A page that loads, with courses or without, leaves nothing there: one that
+lists no course is an empty answer. The folder is created only when such a dump is written.
 """
 
 import argparse
@@ -32,7 +37,8 @@ logger = get_logger("src.etl.goldigging.goldigging_deeplearningai_courses")
 BASE_OUTPUT_DIR = "data/classcentral"
 MAX_PAGES_FIRST_RUN = 50
 MAX_PAGES_SUBSEQUENT_RUN = 10
-DEBUG_DIR = os.path.join(BASE_OUTPUT_DIR, "debug")
+# Named with a slash on every platform: the line of a page that could not be read says where its dump was kept.
+DEBUG_DIR = f"{BASE_OUTPUT_DIR}/debug"
 
 
 class ClassCentralScraper:
@@ -56,9 +62,8 @@ class ClassCentralScraper:
         self.output_dir = os.path.join(project_root, BASE_OUTPUT_DIR)
         ensure_directories([BASE_OUTPUT_DIR])
 
-        # Ensure debug directory exists
+        # Where the dump of a page that could not be read is kept (T-477). The folder is created when such a dump is written, and at no other time.
         self.debug_dir = os.path.join(self.output_dir, "debug")
-        os.makedirs(self.debug_dir, exist_ok=True)
 
         # Define output files
         self.courses_file = os.path.join(self.output_dir, "coursera_courses.json")
@@ -113,16 +118,6 @@ class ClassCentralScraper:
                         await page.goto(url, timeout=60000)
                         await page.wait_for_timeout(5000)  # Wait for page to load
 
-                        # Save debug info for the first page
-                        if page_num == 1:
-                            debug_file = os.path.join(self.debug_dir, f"page_{page_num}.html")
-                            debug_screenshot = os.path.join(self.debug_dir, f"page_{page_num}.png")
-                            content = await page.content()
-                            with open(debug_file, "w", encoding="utf-8") as f:
-                                f.write(content)
-                            await page.screenshot(path=debug_screenshot)
-                            logger.info(f"Saved debug info to {debug_file} and {debug_screenshot}")
-
                         # Extract course elements
                         content = await page.content()
                         soup = BeautifulSoup(content, "html.parser")
@@ -135,13 +130,8 @@ class ClassCentralScraper:
                             course_elements = soup.select("div.catalog-grid__results li")
 
                         if not course_elements:
-                            # Save debug info
-                            debug_file = os.path.join(self.debug_dir, f"page_{page_num}_failed.html")
-                            debug_screenshot = os.path.join(self.debug_dir, f"page_{page_num}_failed.png")
-                            with open(debug_file, "w", encoding="utf-8") as f:
-                                f.write(content)
-                            await page.screenshot(path=debug_screenshot)
-                            logger.error(f"No courses found on page {page_num}, saved debug info")
+                            # The page loaded and lists no course: an empty answer, not a page that failed, so nothing is kept of it (T-477)
+                            logger.info(f"No courses found on page {page_num}")
 
                             # Check if we've reached the end (no next page link)
                             next_link = soup.find("link", attrs={"rel": "next"})
@@ -172,6 +162,7 @@ class ClassCentralScraper:
                     except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
                         # The page by its number and the type of the error: the call log of the browser names the address of the page (T-410)
                         logger.error(f"Error processing page {page_num}: {error_text(e)}")
+                        await self._keep_the_page(page, page_num)
                         break
 
                 await browser.close()
@@ -182,6 +173,31 @@ class ClassCentralScraper:
 
         logger.info(f"Scraped {len(all_courses)} courses in total")
         return all_courses
+
+    async def _keep_the_page(self, page: Any, page_num: int) -> None:
+        """Keep what the browser holds of a page that could not be read, as evidence (T-477): its HTML and, when the browser gives one, its screenshot.
+
+        Both go under fixed names in the debug folder, which is created here and at no other time, so the page that fails after another one
+        overwrites what that one left. One line at WARNING names the files by their path from the root of the project, never an address.
+        The evidence never decides how the run ends: when the HTML cannot be had or written, one line at WARNING says so and nothing is kept,
+        and when the screenshot cannot be taken the HTML stays, named alone.
+        """
+        kept = os.path.join(self.debug_dir, "page_failed.html")
+        try:
+            content = await page.content()
+            os.makedirs(self.debug_dir, exist_ok=True)
+            with open(kept, "w", encoding="utf-8") as f:
+                f.write(content)
+        except Exception as e:  # broad by design: no run is worth its evidence, and the error of the browser names the address that was asked for (T-410)
+            logger.warning(f"The HTML of page {page_num} could not be kept as evidence: {error_text(e)}")
+            return
+        named = f"{DEBUG_DIR}/page_failed.html"
+        try:
+            await page.screenshot(path=os.path.join(self.debug_dir, "page_failed.png"))
+            named += f" and its screenshot in {DEBUG_DIR}/page_failed.png"
+        except Exception as e:  # broad by design: as above
+            logger.warning(f"The screenshot of page {page_num} could not be kept as evidence: {error_text(e)}")
+        logger.warning(f"Page {page_num} could not be read: its HTML is kept as evidence in {named}")
 
     def extract_course_info(self, course_element, soup) -> dict[str, Any] | None:
         """Extract course information from a course element.

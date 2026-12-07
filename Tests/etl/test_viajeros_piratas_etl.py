@@ -169,20 +169,20 @@ def _said_of_the_pages(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]
 
 
 def test_a_page_is_counted_once(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
-    """T-417. Each page said “Extracted N deals from page P” twice: once where the page is read and once more in the loop over the pages. Both counted the same thing, the deals the page gave. The line of the loop stays, at INFO on the logger of the ETL."""
-    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")], [_Card("Tren a Sevilla", "Desde 19€", "hace 5 horas", href="/viajes/sevilla")])
+    """T-417. Each page said “Extracted N deals from page P” twice: once where the page is read and once more in the loop over the pages. Both counted the same thing, the deals the page gave. The line of the loop stays, on the logger of the ETL; since T-477 it goes out at DEBUG."""
+    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")], [_Card("Tren a Sevilla", "Desde 19€", "hace 5 horas", href="/viajes/sevilla")], said_at=logging.DEBUG)
 
     assert [deal.title for deal in deals] == ["Hotel en la playa", "Vuelo a Roma", "Tren a Sevilla"]  # the same deals as before
-    assert _said_of_the_pages(caplog) == [("INFO", "Extracted 2 deals from page 1"), ("INFO", "Extracted 1 deals from page 2")]
+    assert _said_of_the_pages(caplog) == [("DEBUG", "Extracted 2 deals from page 1"), ("DEBUG", "Extracted 1 deals from page 2")]
     assert all(record.name == LOGGER for record in caplog.records if record.getMessage().startswith("Extracted") and "deals from page" in record.getMessage())
 
 
 def test_a_page_whose_cards_give_no_deal_is_said_by_its_warning_alone(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-417. On the one path where the two lines said different things they spoke of a page that gave nothing: the inner one counted “Extracted 0 deals from page P” and the loop warned “No deals found on page P”. The warning says it, once."""
-    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")], [_Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma", whole=False)])
+    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas")], [_Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma", whole=False)], said_at=logging.DEBUG)
 
     assert [deal.title for deal in deals] == ["Hotel en la playa"]  # the deal that could be read is kept, as before
-    assert _said_of_the_pages(caplog) == [("INFO", "Extracted 1 deals from page 1"), ("WARNING", "No deals found on page 2")]
+    assert _said_of_the_pages(caplog) == [("DEBUG", "Extracted 1 deals from page 1"), ("WARNING", "No deals found on page 2")]
 
 
 # --- What a page is waited for ----------------------------------------------------------------------
@@ -215,7 +215,7 @@ def test_the_wait_ends_on_a_page_whose_deals_are_under_the_first_selector(monkey
 
 def test_a_wait_that_runs_out_is_one_warning_and_the_reading_goes_on(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-417. The day the page changes again and no deal is there in time, the wait runs out: its handler stays, with its line at WARNING on the logger of the ETL, and the reading goes on as before."""
-    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")], visible=frozenset())
+    deals, _ = _read_pages(monkeypatch, caplog, [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas"), _Card("Vuelo a Roma", "Desde 39€", "hace 2 horas", href="/vuelos/roma")], visible=frozenset(), said_at=logging.DEBUG)
 
     assert [deal.title for deal in deals] == ["Hotel en la playa", "Vuelo a Roma"]
     assert _lines_that_ran_out(caplog) == [("WARNING", A_WAIT_THAT_RAN_OUT)]
@@ -225,11 +225,12 @@ def test_a_wait_that_runs_out_is_one_warning_and_the_reading_goes_on(monkeypatch
 
 # --- What a handler says of the error it caught (T-447) ------------------------------------------------
 #
-# Nine handlers wrote the error as it was. The message of an error of the browser carries its call log, which names the address of the
+# Eight handlers wrote the error as it was. The message of an error of the browser carries its call log, which names the address of the
 # page that was asked for, and an address can carry a key; so can the message of an error of a write. Each line says now what
 # ``error_text`` keeps of the error (T-410): the class of an error whose message names an address, the class and the message of a local
 # one. The level, the logger and the rest of the wording stay, and each handler still catches what it caught. The handler of the debug
-# page went with the page that was saved on every run (T-449); the one of the evidence that replaced it says the same.
+# page went with the page that was saved on every run (T-449); the one of the evidence that replaced it says the same. The handler of
+# the transform could not be reached, and went too (T-477).
 
 THE_ADDRESS = "https://example.invalid/vacaciones/un-hotel?key=NOT-A-REAL-KEY"  # made up, the key too: what the call log of the browser repeats
 KEY = "NOT-A-REAL-KEY"
@@ -271,7 +272,7 @@ def a_deal() -> TravelDeal:
 
 
 class _Handler(NamedTuple):
-    """One of the nine handlers: where its stage is, what makes that stage raise, the level of its line, what the line says of the error's
+    """One of the eight handlers: where its stage is, what makes that stage raise, the level of its line, what the line says of the error's
     place before the error, and the class of the error it is given."""
 
     where: str  # in a page (the reading), in the transform, in the load
@@ -308,11 +309,6 @@ def _the_html_of_a_card(monkeypatch, etl, page, mistake) -> None:
     page.cards_by_page[1] = [_Card("Hotel en la playa", "Desde 99€", "hace 21 horas", gone=mistake)]
 
 
-def _the_parsing(monkeypatch, etl, page, mistake) -> None:
-    """The parsing of a deal raises out of itself."""
-    monkeypatch.setattr(etl, "_parse_deal_data", failing_at_once_with(mistake))
-
-
 def _the_price(monkeypatch, etl, page, mistake) -> None:
     """The price of a deal cannot be read."""
     monkeypatch.setattr(etl, "_extract_price", failing_at_once_with(mistake))
@@ -334,7 +330,6 @@ HANDLERS = [
     pytest.param(_Handler("in a page", _a_deal_of_the_loop, "WARNING", "Error extracting deal 1 on page 1", PlaywrightError), id="a-deal-of-the-loop"),
     pytest.param(_Handler("in a page", _the_cards, "ERROR", "Error extracting deals from page 1", PlaywrightError), id="the-cards-of-a-page"),
     pytest.param(_Handler("in a page", _the_html_of_a_card, "WARNING", "Error extracting single deal", PlaywrightError), id="a-single-deal"),
-    pytest.param(_Handler("in the transform", _the_parsing, "ERROR", "Error transforming deal vp_1_1", ValueError), id="transform"),
     pytest.param(_Handler("in the transform", _the_price, "ERROR", "Error parsing deal data for vp_1_1", KeyError), id="parse"),
     pytest.param(_Handler("in the load", _the_json_file, "ERROR", "Error saving JSON file", OSError), id="the-json-file"),
     pytest.param(_Handler("in the load", _the_csv_file, "ERROR", "Error saving CSV file", ValueError), id="the-csv-file"),
@@ -360,6 +355,61 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.getMessage().startswith(handler.line)] == [(handler.level, f"{handler.line}: {handler.kind.__name__}")]
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text  # the message of the error, with its address and its key, is in no line
+
+
+# --- The transform has no handler of its own (T-477) ---------------------------------------------------
+#
+# ``transform()`` wrapped its call to the parser in a handler of five classes, and the parser catches the same five first and answers
+# ``None``: with the real parser the line of that handler was never written, and a class outside the five came out of both and failed
+# the run, as the fail-loudly rule of AGENTS.md wants. The handler is gone. A record the parser refuses is ``None`` and is not loaded,
+# as before, and the parser alone says it; and whatever comes out of the parser comes out of the transform, and fails the run.
+
+THE_FIVE_CLASSES = [pytest.param(kind, id=kind.__name__) for kind in (ValueError, TypeError, KeyError, AttributeError, OverflowError)]  # what the parser catches
+OUTSIDE_THE_FIVE = [pytest.param(kind, id=kind.__name__) for kind in (RuntimeError, IndexError)]
+
+
+@pytest.mark.parametrize("kind", THE_FIVE_CLASSES + OUTSIDE_THE_FIVE)
+def test_whatever_comes_out_of_the_parser_comes_out_of_the_transform(monkeypatch, caplog: pytest.LogCaptureFixture, kind: type[Exception]) -> None:
+    """T-477. The parser raises out of itself (here: it is doubled, for a class it would otherwise catch). Nothing hides it in the transform any more: the same object comes out, no deal is loaded, and no line of the transform says it was skipped. With the real parser none of the five classes comes out (the test after this one); an error outside them did come out before, and still does."""
+    mistake = an_error_naming_an_address(kind)
+    etl = viajeros.ViajerosPrivatasETL(max_pages=1)
+    monkeypatch.setattr(etl, "_parse_deal_data", failing_at_once_with(mistake))
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER), pytest.raises(kind) as caught:
+        etl.transform([a_raw_deal()])
+
+    assert caught.value is mistake
+    assert [record.getMessage() for record in caplog.records if record.name == LOGGER and record.levelno >= logging.WARNING] == []  # the handler of the transform is gone, and its line with it (the line of the constructor stays at INFO)
+
+
+def test_a_record_the_real_parser_refuses_is_not_loaded_and_the_parser_alone_says_it(caplog: pytest.LogCaptureFixture) -> None:
+    """T-477. The price of a record is not text: reading it raises a ``TypeError`` inside the real parser, one of the five classes it catches. The parser answers ``None``, the record is not loaded and the next one is, as before. The parser alone says it, with the line it always wrote; the handler of the transform, gone, never wrote its own over a real record."""
+    refused = a_raw_deal().model_copy(update={"price_text": 123})  # the copy is not validated: a record no page gives
+    etl = viajeros.ViajerosPrivatasETL(max_pages=1)
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        deals = etl.transform([refused, a_raw_deal()])
+
+    assert [deal.title for deal in deals] == ["Hotel en la playa"]  # the record refused is not loaded, and the next one is
+    loud = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.levelno >= logging.WARNING]
+    assert len(loud) == 1 and loud[0][0] == "ERROR" and loud[0][1].startswith("Error parsing deal data for vp_1_1: TypeError")
+
+
+def test_what_is_said_of_each_page_is_said_at_debug_and_the_address_stays_at_info(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-477. Three lines went out at INFO for every page next to the one of its address: “Scraping page N/M”, “Found N elements with selector” and “Extracted N deals from page”; ten pages made thirty of them in a run. They go out at DEBUG now, with the same words and on the logger of the ETL. The line of the address (T-446) and the total of the reading stay at INFO."""
+    deals, page = _read_pages(monkeypatch, caplog, A_PAGE_OF_CARDS, [_Card("Tren a Sevilla", "Desde 19€", "hace 5 horas", href="/viajes/sevilla")], said_at=logging.DEBUG)
+
+    assert [deal.title for deal in deals] == THE_TITLES + ["Tren a Sevilla"] and page.asked == [1, 2]
+    said_at_info = [line for line in said_at("INFO", caplog) if not line[1].startswith("Initialized")]  # the line of the constructor, once a run, is not one of the pages: it stays
+    assert said_at_info == [("INFO", "Generated URL: https://example.invalid/"), ("INFO", "Generated URL: https://example.invalid/?page=2"), ("INFO", "Extracted 3 total deals from 2 pages")]
+    assert said_at("DEBUG", caplog) == [
+        ("DEBUG", "Scraping page 1/2"),
+        ("DEBUG", f"Found 2 elements with selector: {FIRST}"),
+        ("DEBUG", "Extracted 2 deals from page 1"),
+        ("DEBUG", "Scraping page 2/2"),
+        ("DEBUG", f"Found 1 elements with selector: {FIRST}"),
+        ("DEBUG", "Extracted 1 deals from page 2"),
+    ]
 
 
 # --- What a page that could not be read leaves (T-449) ------------------------------------------------
@@ -573,12 +623,12 @@ def test_a_run_reads_from_the_first_page_whatever_a_checkpoint_left_behind_says_
     left = a_checkpoint_left_behind(etl, page=7)
     monkeypatch.setattr(asyncio, "run", run_coroutine)
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         etl.run()
 
     assert browser.page.asked == list(range(1, 11))  # every page, from the first one
     assert titles_in_the_file(etl) == THE_TEN_TITLES  # the file is whole
-    assert _said_of_the_pages(caplog) == [("INFO", f"Extracted 1 deals from page {number}") for number in range(1, 11)]  # T-417: a page is counted once, at INFO, by the loop, and no page is said to have none
+    assert _said_of_the_pages(caplog) == [("DEBUG", f"Extracted 1 deals from page {number}") for number in range(1, 11)]  # T-417: a page is counted once, by the loop (at DEBUG since T-477), and no page is said to have none
     assert "Resuming from" not in caplog.text  # nothing says the reading resumed: it did not
     assert json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))["checkpoint_status"] == "new_run"
     assert (etl.checkpoint_dir / "latest.json").read_text(encoding="utf-8") == left  # the checkpoint left behind is neither read nor removed: nothing reads such a file any more

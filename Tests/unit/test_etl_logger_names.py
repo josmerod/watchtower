@@ -73,13 +73,12 @@ NAMED_IN_T388 = frozenset(
     }
 )
 
-# The seven scripts of the package of goldigging that named their logger by hand until N7: a name of one's own choosing
+# The six scripts of the package of goldigging that named their logger by hand until N7: a name of one's own choosing
 # hides which module wrote a line, and two scripts under one name merge their lines. One of them, ``goldigging_youtube_posts``,
 # is no entry of the cycle: its five wrappers call its ``main``, so it is read here by its path and not off ``ETL_SCRIPTS``.
 NAMED_IN_N7 = frozenset(
     {
         "src/etl/goldigging/abtorrents_etl.py",
-        "src/etl/goldigging/audible_releases_etl.py",
         "src/etl/goldigging/epic_free_games_etl.py",
         "src/etl/goldigging/goldigging_deeplearningai_courses.py",
         "src/etl/goldigging/goldigging_scavenging_etl.py",
@@ -255,8 +254,8 @@ def test_the_scripts_of_t388_name_their_own_path() -> None:
     assert wrong == [], "\n".join(wrong)
 
 
-def test_the_seven_scripts_that_named_their_logger_by_hand_name_their_own_path() -> None:
-    """Each of the seven names its logger with its own dotted path, so that a name by hand cannot come back."""
+def test_the_six_scripts_that_named_their_logger_by_hand_name_their_own_path() -> None:
+    """Each of the six names its logger with its own dotted path, so that a name by hand cannot come back."""
     assert not NAMED_IN_N7 & NAMED_IN_T388, "a script is on both lists"
     wrong = []
     for script in sorted(NAMED_IN_N7):
@@ -276,10 +275,9 @@ def test_the_seven_scripts_that_named_their_logger_by_hand_name_their_own_path()
 # one literal its module gives today. An entry leaves the table when its module takes its path. ``STAYS`` holds the two that are
 # never asked: the file of T-384, which is the user's, and the dead module of T-373.
 # :func:`table_errors` reads both against the tree, so that the table only shrinks: a module that names another literal and has
-# no entry for it; an entry whose module no longer names another literal, or is gone.
-PENDING: dict[str, str] = {
-    "src/etl/expanded/package_registry_etl.py": "PackageRegistryETL",
-}
+# no entry for it; an entry whose module no longer names another literal, or is gone. ``PENDING`` is empty since T-469 named the
+# logger of the package registry by its path.
+PENDING: dict[str, str] = {}
 
 STAYS: dict[str, str] = {
     "src/etl/news/news_get_gooddevs.py": "T-384: the file is the user's, and is never opened by hand",
