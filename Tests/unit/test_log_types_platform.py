@@ -59,11 +59,11 @@ DEAD_REASON = "dead: candidate for retirement"
 # lines are repaired.
 #
 # ``watchers/courses_watcher.py`` was on the list of the dead of T-479 and is not one of them: the cycle runs it (``ETL_SCRIPTS`` of
-# ``run_all_etl_orchestrator.py``), and the digest of the week and its tab read what it writes.
+# ``run_all_etl_orchestrator.py``), and the digest of the week and its tab read what it writes. ``watchers/update_ms_skills.py`` was
+# the third of the list and is retired (PR of wave N8): it edited a list of known skills the watcher no longer has, and nothing named it.
 DEAD: dict[str, str] = {
     "intelligence/ai_engines.py": "nothing outside docs/ names it (docs/data-models-main.md alone); its one quoted line, 50, quotes a local error and is no finding",
     "miners/crypto_sentiment_miner.py": "out of the cycle since PR #107 and nothing imports it; CODEBASE_SUMMARY.md:34 names it, and Tests/etl/test_run_all_etl_orchestrator.py holds that it is not in ETL_SCRIPTS",
-    "watchers/update_ms_skills.py": "nothing outside docs/ names it (docs/TASK_BOARD_ARCHIVE.md alone); its three quoted lines, 41, 87 and 119, quote local errors and are no finding",
 }
 
 # Why a line of the public API that hands the exception to the client stays: the handler quotes a local error alone.

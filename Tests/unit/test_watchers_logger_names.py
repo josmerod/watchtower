@@ -6,8 +6,7 @@ path (T-388, for the scripts of the cycle). Under ``src/watchers/`` three named 
 ``WatcherRunner``, and the two scripts of the cycle ``CoursesWatcher`` and ``DataFreshnessWatcher``. Each takes its
 path now. These tests read the name off the logger of each module and off a record that one of its lines sends.
 
-``update_ms_skills.py`` names its logger ``MSSkillsUpdater`` too, and is not read here: nothing imports it outside
-Tests, and it is a candidate for retirement, not a module to repair.
+A fourth, ``update_ms_skills.py``, named it ``MSSkillsUpdater`` and is not here: it is retired (T-479), and nothing ran it.
 
 Nothing is read under the checkout's ``data/``: the files are under ``tmp_path``.
 """
