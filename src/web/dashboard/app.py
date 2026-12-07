@@ -556,6 +556,19 @@ def _raised_by_one_of_our_callbacks(error: BaseException) -> bool:
     return False
 
 
+CLIENT_TEXT_LIMIT = 200
+
+
+def _cut_client_text(value: object, limit: int = CLIENT_TEXT_LIMIT) -> str:
+    """What the page sent in one key of a request, as text of at most ``limit`` characters; a longer one keeps its start and ends with "…" (T-452).
+
+    A string is its own text; anything else (``outputs`` is an object or a list) is written as Python prints it, so that a long
+    string nested in it is cut with it.
+    """
+    text = value if isinstance(value, str) else str(value)
+    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+
+
 @server.errorhandler(CallbackException)
 @server.errorhandler(KeyError)
 @server.errorhandler(IndexError)
@@ -573,7 +586,9 @@ def callback_request_refused(error: Exception):
     nothing beneath them. After a callback of ours ran, Dash raises subclasses of ``CallbackException`` about what
     it returned (``InvalidCallbackReturnValue`` and the three schema errors), with the value in their message: a
     bug of ours, which keeps its 500 and its traceback. The line says of the error what ``error_text`` keeps
-    (T-410, T-422).
+    (T-410, T-422). What the page sent is written cut to 200 characters (T-452): the two keys it is asked
+    by, and the error's text too, because Dash's message for a callback it does not have quotes the output
+    the page asked for.
     """
     if request.path != "/_dash-update-component" or _raised_by_one_of_our_callbacks(error):
         raise error
@@ -581,9 +596,10 @@ def callback_request_refused(error: Exception):
         raise error
     asked = request.get_json(silent=True) or {}
     logger.warning(
-        "Dash refused a callback request: %s. The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it. It asked for %s.",
-        error_text(error),
-        {name: asked.get(name) for name in ("output", "outputs")},
+        "Dash refused a callback request: %s. The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it. It asked for output=%s; outputs=%s.",
+        _cut_client_text(error_text(error)),
+        _cut_client_text(asked.get("output")),
+        _cut_client_text(asked.get("outputs")),
     )
     return "", 204
 

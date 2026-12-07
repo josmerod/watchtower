@@ -7,10 +7,13 @@ has nothing to update, and says in one line what the request asked for. Fixtures
 Since T-422 the line says of the error what ``error_text`` keeps (T-410): its class, and its message when it names no address.
 Since T-451 the 204 is for the three classes Dash raises before any callback of ours runs, and for nothing beneath them: what Dash
 raises after a callback of ours ran, about what it returned, goes back to Flask, a 500 with its traceback.
+Since T-452 what the page sent is written cut to 200 characters: the two keys it is asked by, and the error's text too, because
+Dash's message for a callback it does not have quotes the output the page asked for.
 """
 
 import logging
 import os
+import re
 import pytest
 from dash import Dash, Input, Output, html
 from dash._grouping import SchemaKeysValidationError, SchemaLengthValidationError, SchemaTypeValidationError
@@ -176,3 +179,95 @@ def test_an_error_one_of_our_callbacks_raised_keeps_its_traceback() -> None:
 def test_an_error_on_another_route_is_left_to_flask() -> None:
     with dashboard_app.server.test_request_context("/health"), pytest.raises(KeyError, match="boom"):
         app_module.callback_request_refused(KeyError("boom"))
+
+
+# --- What the client sent, cut to 200 characters (T-452) ---
+# ``output`` and ``outputs`` are the browser's strings, and so is the output that Dash's KeyError quotes when it finds no callback
+# for it: the line wrote whatever the page sent, twice, with no bound. Each piece is 200 characters at most now; a longer one
+# keeps its first 199 and ends with "…".
+
+LIMIT = 200
+LONG = "x" * 5_000
+THE_SENTENCE = ". The page that sent it may date from before the last deploy, which asks for callbacks that changed: reload it."
+THE_ASK = "It asked for output="
+
+
+def _cut(text: str) -> str:
+    """What the handler keeps of a text longer than 200 characters: its first 199 and an ellipsis."""
+    return text if len(text) <= LIMIT else text[: LIMIT - 1] + "…"
+
+
+def _answered(error: Exception, body: dict, caplog) -> str:
+    """The one line the handler writes for ``error`` when the request carried ``body``."""
+    with dashboard_app.server.test_request_context("/_dash-update-component", method="POST", json=body), caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert app_module.callback_request_refused(error) == ("", 204)
+
+    return _the_line(caplog)
+
+
+def _the_ask(line: str) -> str:
+    """The end of the line, after its fixed sentence and without the final dot: the two keys and what it keeps of their values."""
+    assert THE_SENTENCE in line
+    return line.split(THE_SENTENCE, 1)[1][1:-1]
+
+
+def test_a_long_output_is_cut_in_both_places_where_the_line_quotes_it(caplog) -> None:
+    """T-452: 5,000 characters in ``output``. The line wrote them whole twice: in Dash's message (a callback it does not have is
+    named by its output) and after "It asked for". Each place keeps 199 of them and an ellipsis."""
+    assert len(LONG) == 5_000
+    body = {"output": LONG, "outputs": {"id": "gone-with-the-deploy", "property": "children"}, "inputs": [], "changedPropIds": []}
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert _post(body).status_code == 204
+
+    line = _the_line(caplog)
+    dash_said = f"KeyError: \"Callback function not found for output '{LONG}'\"."
+    assert line.startswith("Dash refused a callback request: " + _cut(dash_said) + THE_SENTENCE + " ")
+    assert _the_ask(line) == THE_ASK + _cut(LONG) + "; outputs={'id': 'gone-with-the-deploy', 'property': 'children'}"
+    assert LONG[:200] not in line  # nowhere in the line do 200 characters of the client stand in a row
+    assert len(line) == len("Dash refused a callback request: ") + LIMIT + len(THE_SENTENCE) + 1 + len(THE_ASK) + LIMIT + len("; outputs=") + len(str(body["outputs"])) + 1
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        pytest.param(LONG, id="a string"),
+        pytest.param({"id": LONG, "property": "children"}, id="an object"),
+        pytest.param([{"id": "a", "property": LONG}, {"id": "b", "property": "style"}], id="the list of a multi-output"),
+        pytest.param({"deep": [LONG, {"deeper": {"deepest": LONG}}]}, id="something nested"),
+    ],
+)
+def test_outputs_is_cut_to_200_characters_as_its_text(caplog, held) -> None:
+    """Whatever its shape, ``outputs`` is written as Python prints it, and that text is cut: a long string inside it does not pass."""
+    line = _answered(KeyError("id"), {"output": "gone-with-the-deploy.children", "outputs": held}, caplog)
+
+    assert _the_ask(line) == THE_ASK + "gone-with-the-deploy.children; outputs=" + _cut(str(held))
+
+
+@pytest.mark.parametrize(("length", "kept"), [(1, "o"), (199, "o" * 199), (200, "o" * 200), (201, "o" * 199 + "…")], ids=["one character", "199 characters", "200 characters", "201 characters"])
+def test_a_value_of_200_characters_is_written_whole_and_one_more_is_cut(caplog, length: int, kept: str) -> None:
+    line = _answered(KeyError("id"), {"output": "o" * length, "outputs": {"id": "p" * length, "property": "children"}}, caplog)
+
+    assert _the_ask(line) == THE_ASK + kept + "; outputs=" + _cut(str({"id": "p" * length, "property": "children"}))
+
+
+def test_the_line_says_the_two_keys_and_nothing_else_of_the_request(caplog) -> None:
+    """Not the inputs, nor what changed, nor the state, nor a key nobody knows: nothing of the request but its two keys."""
+    not_to_be_written = "nowhere-in-the-log"
+    body = {
+        "output": "gone-with-the-deploy.children",
+        "outputs": {"id": "gone-with-the-deploy", "property": "children"},
+        "inputs": [{"id": not_to_be_written, "property": "value", "value": not_to_be_written.upper()}],
+        "changedPropIds": [f"{not_to_be_written}.value"],
+        "state": [{"id": f"{not_to_be_written}-state", "property": "data", "value": 1}],
+        not_to_be_written: not_to_be_written,
+    }
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert _post(body).status_code == 204
+
+    line = _the_line(caplog)
+    assert not_to_be_written not in line.lower()
+    assert not re.search(r"\b(inputs|changedPropIds|state)\b", line), line
+    assert _the_ask(line) == THE_ASK + "gone-with-the-deploy.children; outputs={'id': 'gone-with-the-deploy', 'property': 'children'}"
+    assert line.count("It asked for ") == 1
