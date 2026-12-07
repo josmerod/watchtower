@@ -127,11 +127,28 @@ def _logs_elsewhere() -> None:
     os.environ.setdefault("WATCHTOWER_LOGGING__FILE_PATH", logs)
 
 
+def _logging_configured_first() -> None:
+    """Configure the project's logging here, before any test can be the first ``get_logger`` of the process (T-463).
+
+    The first ``get_logger`` of a process configures the root logger and clears its handlers (AGENTS.md). Under
+    pytest that first call fell inside whichever test first imported a module of the project or built an ETL: by
+    then ``caplog`` had put its handler on the root, the clear dropped it, and that one test captured nothing
+    while its line went out. It passed in its file and failed alone (the test of T-397 in the event pages,
+    2026-12-07). Configured here, before any handler of pytest exists, no test is the first.
+
+    Runs after ``_logs_elsewhere``: the file handler, opened with its first record, goes to the folder of the session.
+    """
+    from src.utils.logging import WatchtowerLogger
+
+    WatchtowerLogger.configure_logging()
+
+
 def pytest_configure(config: pytest.Config) -> None:
-    """Run the session as if started from a plain shell, whatever started it, and remember the tree before any import."""
+    """Run the session as if started from a plain shell, whatever started it, configure the project's logging before any test, and remember the tree before any import."""
     global _TREE_AT_START
     drop_repo_env(os.environ)
     _logs_elsewhere()
+    _logging_configured_first()
     _TREE_AT_START = _tree()
 
 
