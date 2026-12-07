@@ -165,7 +165,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/arxiv/hf_daily_papers_etl.py", "timestamp", "now_ts = now_ts if now_ts is not None else datetime.now(UTC).timestamp()"): UNREAD_WHY,
     # etl/base.py and the script at the root of etl/
     ("etl/base.py", "timestamp", "cutoff = in_utc(utc_now()).timestamp() - (days * 86400)"): UNREAD_WHY,
-    ("etl/youtube_shorts_ocr_etl.py", "strptime", 'dt = datetime.strptime(upload_date, "%Y%m%d")'): UNREAD_WHY,
+    (
+        "etl/youtube_shorts_ocr_etl.py",
+        "strptime",
+        'dt = datetime.strptime(upload_date, "%Y%m%d")',
+    ): "SOURCE: the upload date of a short, which yt-dlp gives in its listing as eight digits, YYYYMMDD; the line is read in the loop over that listing, and no stamp of ours reaches it.",
     # etl/courses
     ("etl/courses/aws_skill_builder_etl.py", "fromisoformat", "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,"): UNREAD_WHY,
     ("etl/courses/gcp_skills_boost_etl.py", "fromisoformat", "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,"): UNREAD_WHY,
