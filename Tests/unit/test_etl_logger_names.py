@@ -78,7 +78,6 @@ NAMED_IN_T388 = frozenset(
 NAMED_IN_N7 = frozenset(
     {
         "src/etl/goldigging/abtorrents_etl.py",
-        "src/etl/goldigging/audible_releases_etl.py",
         "src/etl/goldigging/epic_free_games_etl.py",
         "src/etl/goldigging/goldigging_deeplearningai_courses.py",
         "src/etl/goldigging/goldigging_scavenging_etl.py",
