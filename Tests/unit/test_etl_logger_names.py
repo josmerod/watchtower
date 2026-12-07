@@ -267,12 +267,7 @@ def test_the_seven_scripts_that_named_their_logger_by_hand_name_their_own_path()
 # the name it gives today: the package of news, and everything else. An entry leaves its table when its module takes its path,
 # and an entry whose module no longer names another literal fails the rule, so the tables only shrink. ``STAYS`` holds the two
 # that are never asked: the file of T-384, which is the user's, and the dead module of T-373.
-PENDING_NEWS: dict[str, str] = {
-    "src/etl/news/news_get_ycombinator.py": "YCombinatorETL",
-    "src/etl/news/reddit_oauth.py": "RedditOAuth",
-    "src/etl/news/reddit_unified_etl.py": "RedditUnifiedETL",
-    "src/etl/news/xteink_firmware_etl.py": "XteinkFirmwareETL",
-}
+PENDING_NEWS: dict[str, str] = {}
 
 PENDING_REST: dict[str, str] = {
     "src/etl/ai_platforms/replicate_explore_playwright_etl.py": "ReplicateExploreETL",

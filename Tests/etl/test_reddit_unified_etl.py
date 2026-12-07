@@ -100,7 +100,7 @@ def answer_with(monkeypatch: pytest.MonkeyPatch, empty: set[str]) -> list[str]:
 def test_a_run_reddit_refuses_ends_after_three_empty_feeds(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, caplog: pytest.LogCaptureFixture) -> None:
     asked = answer_with(monkeypatch, empty=set(FEEDS))
 
-    with caplog.at_level(logging.WARNING, logger="RedditUnifiedETL"):
+    with caplog.at_level(logging.WARNING, logger=reddit.logger.name):
         posts = reddit.fetch_all_subreddits()
 
     assert asked == FEEDS[: reddit.EMPTY_FEEDS_BEFORE_STOPPING] == FEEDS[:3]
@@ -337,7 +337,7 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest
     """The clause of an aggregator: a feed that cannot be read is said in a warning and the run saves the others without an
     error line: the line of error is the verdict of a run that fails, one per run (T-397, T-423)."""
     attempts = _rss_answers(monkeypatch, lambda subreddit, attempt: requests.ConnectionError(MARK) if subreddit == FEEDS[0] else _http_answer(200, ONE_POST_FEED))
-    caplog.set_level(logging.WARNING, logger="RedditUnifiedETL")
+    caplog.set_level(logging.WARNING, logger=reddit.logger.name)
 
     reddit.main()
 
@@ -624,7 +624,7 @@ def test_a_refused_token_sends_the_whole_run_to_rss_with_one_warning(monkeypatch
     calls = _reddit(monkeypatch, token_status=401)
     asked = answer_with(monkeypatch, empty=set(FEEDS))
 
-    with caplog.at_level(logging.WARNING, logger="RedditUnifiedETL"):
+    with caplog.at_level(logging.WARNING, logger=reddit.logger.name):
         posts = reddit.fetch_all_subreddits()
 
     assert asked == FEEDS[:3] and posts == {name: [] for name in FEEDS[:3]}  # today's run, early stop included
@@ -640,7 +640,7 @@ def test_a_group_the_api_refuses_is_fetched_through_rss_and_only_that_one(monkey
     calls = _reddit(monkeypatch, refused={"hypeurls", "XTEINK"})
     asked = answer_with(monkeypatch, empty=set())
 
-    with caplog.at_level(logging.WARNING, logger="RedditUnifiedETL"):
+    with caplog.at_level(logging.WARNING, logger=reddit.logger.name):
         posts = reddit.fetch_all_subreddits()
 
     assert asked == ["hypeurls", "XTEINK"]  # only the two refused groups, each once
@@ -689,18 +689,18 @@ def test_the_files_of_a_json_run_feed_the_garden_the_radar_and_the_api(monkeypat
 
 def _errors(caplog: pytest.LogCaptureFixture) -> list[tuple[str, bool]]:
     """The error lines of the module, each with whether a traceback follows it."""
-    return [(record.getMessage(), record.exc_info is not None) for record in caplog.records if record.name == "RedditUnifiedETL" and record.levelno == logging.ERROR]
+    return [(record.getMessage(), record.exc_info is not None) for record in caplog.records if record.name == reddit.logger.name and record.levelno == logging.ERROR]
 
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     """The warning lines of the module."""
-    return [record.getMessage() for record in caplog.records if record.name == "RedditUnifiedETL" and record.levelno == logging.WARNING]
+    return [record.getMessage() for record in caplog.records if record.name == reddit.logger.name and record.levelno == logging.WARNING]
 
 
 def test_the_lines_of_a_checkpoint_that_cannot_be_read_or_written_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Both are swallowed, as before: a run on a checkpoint it cannot read starts from an empty one, and one it cannot write is logged.
     The lines interpolated the error."""
-    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+    caplog.set_level(logging.ERROR, logger=reddit.logger.name)
 
     def refusing_open(*args: Any, **kwargs: Any) -> Any:
         raise OSError(f"[Errno 13] Permission denied: {MARK}")
@@ -728,7 +728,7 @@ def test_the_line_of_a_group_that_cannot_be_processed_names_the_type_of_the_erro
         return [{"title": f"from r/{subreddit}"}]
 
     monkeypatch.setattr(reddit, "fetch_subreddit_rss", fake)
-    caplog.set_level(logging.WARNING, logger="RedditUnifiedETL")
+    caplog.set_level(logging.WARNING, logger=reddit.logger.name)
 
     posts = reddit.fetch_all_subreddits()
 
@@ -742,7 +742,7 @@ def test_a_run_that_no_feed_answers_leaves_one_error_line_and_names_each_feed_th
     """What the log of a cycle showed on 2026-12-07, with Reddit refusing every feed: three lines of error, one per feed that
     raised, and the fatal one. A feed that raises is said in a warning; the line of error is the verdict of the run."""
     _rss_answers(monkeypatch, lambda subreddit, attempt: requests.HTTPError(f"429 Client Error for url: {MARK}"))
-    caplog.set_level(logging.WARNING, logger="RedditUnifiedETL")
+    caplog.set_level(logging.WARNING, logger=reddit.logger.name)
 
     with pytest.raises(RuntimeError, match="read nothing"):
         reddit.main()
@@ -759,7 +759,7 @@ def test_the_line_of_a_run_that_fails_names_the_type_of_the_error_and_never_its_
         raise RuntimeError(MARK)
 
     monkeypatch.setattr(reddit, "fetch_all_subreddits", lost)
-    caplog.set_level(logging.ERROR, logger="RedditUnifiedETL")
+    caplog.set_level(logging.ERROR, logger=reddit.logger.name)
 
     with pytest.raises(RuntimeError):
         reddit.main()
