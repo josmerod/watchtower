@@ -190,7 +190,8 @@ class HumbleBundleScraper:
         with open(debug_html_path, "w", encoding="utf-8") as f:
             f.write(content)
         await page.screenshot(path=debug_screenshot_path)
-        logger.info(f"Kept what the {bundle_type} listing showed in {debug_html_path} and {debug_screenshot_path}")
+        # A warning: a run that reads every listing keeps nothing, so this line means that one of them could not be read (T-475)
+        logger.warning(f"Kept what the {bundle_type} listing showed in {debug_html_path} and {debug_screenshot_path}")
 
     def _extract_bundles_with_bs(self, soup, bundle_type: str, all_bundles: list):
         """Extracts bundle elements from HTML content using BeautifulSoup."""
@@ -646,7 +647,8 @@ class HumbleBundleScraper:
             }
 
         except Exception as e:  # broad by design: BeautifulSoup DOM extraction from messy external HTML
-            logger.debug(f"Failed to extract bundle info: {e!s}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.debug(f"Failed to extract bundle info: {error_text(e)}")
             return None
 
     def _extract_bundle_from_js_object(self, bundle: dict[str, Any], bundle_type: str) -> dict[str, Any] | None:
@@ -808,7 +810,8 @@ class HumbleBundleScraper:
             }
 
         except Exception as e:  # broad by design: JS-object bundle extraction from scraped page
-            logger.debug(f"Failed to extract bundle from JS object: {e!s}")
+            # The class of the error, and its message when it quotes no address (T-410)
+            logger.debug(f"Failed to extract bundle from JS object: {error_text(e)}")
             return None
 
 
