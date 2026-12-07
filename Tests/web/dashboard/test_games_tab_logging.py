@@ -7,6 +7,8 @@ words, prefix included (``Info (Deals): Loaded 2 deals.``), and goes out at the 
 is INFO, ``Warning`` WARNING, ``Error`` ERROR. A line that begins with no word ("Attempted to load all games data.")
 goes out at DEBUG.
 
+A file that is not a list of records, the shape every ETL of the tab writes, is one line at ERROR and no table (T-436).
+
 Every source reads, or misses, its file under the directory of the test (fixtures only: nothing under data/ is read
 or written), and each case reads what the module's logger wrote and that nothing was printed. What an error line may
 say of a failed request is T-410's (``test_log_types_app_and_utilities``). The stand-alone block under ``__main__``
@@ -140,7 +142,10 @@ def test_every_line_goes_out_through_the_logger_at_the_level_of_its_word(prepare
 
 
 def test_a_bundle_file_that_is_not_json_names_the_file_and_the_class(sources: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
-    """The line keeps ``error_text``: the class of the error, then what pandas says of the file (pandas' words are not asserted)."""
+    """The line keeps ``error_text``: the class of the error, then what the ``json`` module says of the file (its words are not asserted).
+
+    Since T-436 the shape of the file is looked at before pandas reads it, so the ``json`` module is the one that refuses it, and the class it names is its own.
+    """
     (sources / "bundles.json").write_text("{not json", encoding="utf-8")
 
     said, _ = say.what_was_said(games_tab, games_tab.load_bundles_data, caplog, capsys)
@@ -149,8 +154,69 @@ def test_a_bundle_file_that_is_not_json_names_the_file_and_the_class(sources: Pa
         return str(sources / name)
 
     (level, line), *rest = said.lines
-    assert level == ERROR and line.startswith(f"Error (Bundles): Could not decode JSON from {path('bundles.json')}. Error: ValueError: ")
+    assert level == ERROR and line.startswith(f"Error (Bundles): Could not decode JSON from {path('bundles.json')}. Error: JSONDecodeError: ")
     assert rest == no_bundle_file(path)[1:]  # the two files that are not there, and the load that found nothing
+    assert said.printed == []
+
+
+# --- A file that is not a list of records (T-436) ---
+# Every ETL of the tab writes a JSON array of objects, ``[]`` when a run found nothing. Something else in the file used to
+# become a table: an object gave a row of N/A, a list of scalars as many, and a list of empty things was called an empty file.
+
+NOT_A_LIST_OF_RECORDS = [
+    pytest.param({"error": "the page changed"}, id="an object"),
+    pytest.param({"title": ["Alpha", "Beta"], "link": ["https://example.invalid/1", "https://example.invalid/2"]}, id="an object of lists"),  # the addresses are made up for these tests
+    pytest.param(["Alpha", "Beta"], id="a list of scalars"),
+    pytest.param([None, None], id="a list of empty things"),
+    pytest.param([{}, {}], id="a list of empty records"),
+]
+
+THE_FOUR_SOURCES = [
+    pytest.param(games_tab.load_deals_data, "deals.json", "deals", lambda path: [(ERROR, "Error (Deals): deals.json is not a list of records as games_get_deals.py writes it; nothing was loaded from it.")], id="deals"),
+    pytest.param(games_tab.load_giveaways_data, "giveaways.json", "giveaways", lambda path: [(ERROR, "Error (Giveaways): giveaways.json is not a list of records as games_get_deals.py writes it; nothing was loaded from it.")], id="giveaways"),
+    pytest.param(games_tab.load_bundles_data, "bundles.json", "bundles", lambda path: [(ERROR, f"Error (Bundles): {path('bundles.json')} is not a list of records as its ETL writes it; nothing was loaded from it."), *no_bundle_file(path)[1:]], id="bundles"),
+    pytest.param(games_tab.load_trending_data, "itchio_trending.json", "trending", lambda path: [(ERROR, f"Error (Trending): {path('itchio_trending.json')} is not a list of records as games_get_itchio_trending.py writes it; nothing was loaded from it.")], id="trending"),
+]
+
+
+@pytest.mark.parametrize("held", NOT_A_LIST_OF_RECORDS)
+@pytest.mark.parametrize(("load", "file", "source", "expected"), THE_FOUR_SOURCES)
+def test_a_file_that_is_not_a_list_of_records_is_one_line_and_no_table(held, load, file: str, source: str, expected, sources: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
+    """The level is the one of a file whose JSON could not be decoded, the frame is the one of an empty file, and the source counts as not loaded."""
+    a_file(file, held)(monkeypatch, sources)
+
+    said, _ = say.what_was_said(games_tab, load, caplog, capsys)
+
+    assert said.lines == expected(lambda name: str(sources / name))
+    assert games_tab.ALL_GAMES_DATA[source].empty
+    assert games_tab.DATA_LOADED_SUCCESSFULLY[source] is False
+    assert said.printed == []
+
+
+def test_a_bundle_file_that_is_not_a_list_of_records_leaves_the_other_files_their_rows(sources: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
+    """One file of the three is wrong: its one line is written, and the loader goes on with the two others, as it does for a file it cannot decode."""
+    a_file("bundles.json", {"title": ["Alpha"], "link": ["https://example.invalid/1"]})(monkeypatch, sources)
+    # The two other files hold their records, as their ETLs write them; the addresses are made up for these tests
+    others = {
+        "humblebundles.json": [{"title": "Humble choice", "link": "https://example.invalid/h1", "price": 1.0, "end_date": "2026-12-11T14:05:39.862597+00:00", "games": ["A", "B"]}],
+        "ggdeals_bundles.json": [{"title": "GG bundle", "link": "https://example.invalid/g1", "store": "GG.deals", "price": 2.0, "currency": "EUR", "items_count": 3, "games": ["A"]}],
+    }
+    for name, rows in others.items():
+        (sources / name).write_text(json.dumps(rows), encoding="utf-8")
+
+    said, _ = say.what_was_said(games_tab, games_tab.load_bundles_data, caplog, capsys)
+
+    def path(name: str) -> str:
+        return str(sources / name)
+
+    assert said.lines == [
+        (ERROR, f"Error (Bundles): {path('bundles.json')} is not a list of records as its ETL writes it; nothing was loaded from it."),
+        (INFO, "Info (Bundles): Loaded 1 bundles from humblebundles.json."),
+        (INFO, "Info (Bundles): Loaded 1 bundles from ggdeals_bundles.json."),
+        (INFO, "Info (Bundles): Combined total of 2 bundles."),
+    ]
+    assert sorted(games_tab.ALL_GAMES_DATA["bundles"]["title"]) == ["GG bundle", "Humble choice"]
+    assert games_tab.DATA_LOADED_SUCCESSFULLY["bundles"] is True
     assert said.printed == []
 
 
