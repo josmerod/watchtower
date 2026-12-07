@@ -192,9 +192,21 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/games/games_get_humblebundles.py", "fromisoformat", 'return utc_stamp(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))'): UNREAD_WHY,
     ("etl/games/games_get_humblebundles.py", "fromisoformat", "end_date = datetime.fromisoformat(date_val).isoformat()"): UNREAD_WHY,
     # etl/github
-    ("etl/github/stack_eol_etl.py", "fromisoformat", "return date.fromisoformat(value)"): UNREAD_WHY,
-    ("etl/github/stack_eol_etl.py", "fromisoformat", 'dates = [date.fromisoformat(c["eol"]) for c in cycles if c.get("eol")]'): UNREAD_WHY,
-    ("etl/github/trendshift_etl.py", "fromisoformat", 'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))'): UNREAD_WHY,
+    (
+        "etl/github/stack_eol_etl.py",
+        "fromisoformat",
+        "return date.fromisoformat(value)",
+    ): "SOURCE: a day of the end-of-life calendar of a product, YYYY-MM-DD, which the answer of the source gives for each cycle; a day carries no zone, and no stamp of ours reaches the line.",
+    (
+        "etl/github/stack_eol_etl.py",
+        "fromisoformat",
+        'dates = [date.fromisoformat(c["eol"]) for c in cycles if c.get("eol")]',
+    ): "SOURCE: the day of the nearest end of life, read back from the cycles that parse_iso_date() normalized in the same run from the answer of the source; the text is a day, YYYY-MM-DD, and no stamp of ours reaches the line.",
+    (
+        "etl/github/trendshift_etl.py",
+        "fromisoformat",
+        'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))',
+    ): "OURS: the first sighting of a repository, which load_first_seen() reads from the previous files, and the dates the source gives a repository and the start of its period; a value without its zone leaves _datetime_or_none() with the zone of UTC and one with an offset keeps its instant, so a sighting reads the same with Z, with an offset and without a zone, and min() compares aware moments only.",
     # etl/goldigging
     ("etl/goldigging/epic_free_games_etl.py", "fromisoformat", 'moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
     ("etl/goldigging/epic_free_games_etl.py", "fromisoformat", 'return datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M UTC")'): UNREAD_WHY,

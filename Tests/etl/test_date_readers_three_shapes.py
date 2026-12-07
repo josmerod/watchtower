@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from src.config.settings import get_settings
+from src.etl.github import trendshift_etl as trendshift
 from src.etl.opensource import opensource_projects_etl as opensource
 from src.etl.opensource.opensource_projects_etl import OpenSourceProjectsETL
 from src.etl.price_watch import state
@@ -111,3 +112,20 @@ def test_opensource_finds_the_newest_stored_post_whatever_way_the_file_wrote_it(
     feed_items = [{"published_at": "2026-12-01T00:00:00Z"}]
 
     assert etl._boundaries(stored, feed_items) == (NAIVE, datetime(2026, 12, 1))
+
+
+# --- Trendshift: the first sighting of a repository, kept from the previous files ----------------------------------
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_trendshift_reads_the_first_sighting_at_its_instant(text: str) -> None:
+    """``_datetime_or_none`` answers an aware moment, and a value without its zone is taken as UTC (T-460)."""
+    assert trendshift._datetime_or_none(text) == INSTANT
+
+
+def test_trendshift_keeps_the_oldest_sighting_of_a_file_that_says_one_instant_three_ways(tmp_path: Path) -> None:
+    path = tmp_path / "trendshift_daily_latest.json"
+    rows = [{"full_name": "one/repo", "first_seen": "2026-11-21T08:30:00"}, {"full_name": "one/repo", "first_seen": "2026-11-20T09:30:00+01:00"}, {"full_name": "one/repo", "first_seen": "2026-11-20T08:30:00Z"}]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+
+    assert trendshift.load_first_seen([path]) == {"one/repo": datetime(2026, 11, 20, 8, 30, tzinfo=UTC)}
