@@ -5,6 +5,7 @@ It handles pagination using the 'from' parameter and supports both regular runs 
 """
 
 import asyncio
+import concurrent.futures
 import json
 from datetime import datetime
 
@@ -394,31 +395,28 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         self.logger.info(f"Extracted {len(all_products)} total products from {self.max_items} items max")
         return all_products
 
+    def _read_in_its_own_loop(self) -> list[GumroadRawData]:
+        """The reading on a loop of its own, in the thread that calls: for a thread where a loop already runs."""
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(self._extract_async())
+        finally:
+            loop.close()
+
     def extract(self) -> list[GumroadRawData]:
         """Extract raw product data from Gumroad using Playwright."""
-        # Run the async extraction in an event loop
+        # The reading is a coroutine, and it needs a loop that nothing else uses. Which way it gets one is decided here, before
+        # any of it runs: ``asyncio.get_running_loop()`` says whether a loop runs in this thread. The reading used to be wrapped
+        # in a handler of ``RuntimeError``, for the thread where asyncio has no loop to give, and any such error raised inside
+        # the reading, by the browser or by asyncio, was answered with a second run of the whole reading (T-441). An error
+        # raised inside the reading comes out now, and one reading is made per call.
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                # If we're already in an event loop, create a new thread
-                import concurrent.futures
-
-                def run_in_thread():
-                    new_loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(new_loop)
-                    try:
-                        return new_loop.run_until_complete(self._extract_async())
-                    finally:
-                        new_loop.close()
-
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    future = executor.submit(run_in_thread)
-                    return future.result()
-            else:
-                return loop.run_until_complete(self._extract_async())
+            asyncio.get_running_loop()
         except RuntimeError:
-            # No event loop running, create a new one
-            return asyncio.run(self._extract_async())
+            return asyncio.run(self._extract_async())  # no loop runs in this thread
+        with concurrent.futures.ThreadPoolExecutor() as executor:  # a loop runs in this thread: the reading gets its own, in another thread
+            return executor.submit(self._read_in_its_own_loop).result()
 
     def transform(self, data: list[GumroadRawData]) -> list[GumroadProduct]:
         """Transform raw product data into structured GumroadProduct objects."""

@@ -1225,3 +1225,74 @@ def test_gumroad_a_time_out_or_a_page_with_nothing_more_ends_the_reading_as_befo
     assert browser.events == ending.trace  # each offset once: neither is asked again
     assert [(line.level, line.message) for line in s.loud(caplog, GUMROAD.etl)] == ending.said
     says_nothing_of_it(caplog.text, *as_logged(caplog))
+
+
+# --- Gumroad: the reading gets a loop, and is made once (T-441) ---#
+#
+# ``extract()`` wrapped the whole reading in a handler of ``RuntimeError``, for the thread where asyncio has no loop to give, and
+# answered with it any such error raised inside the reading, by the browser or by asyncio: a second run of the whole reading.
+# Which way the reading gets a loop is decided before any of it runs now, on whether a loop runs in the thread that calls: one
+# reading per call, and an error raised inside it comes out.
+
+
+class ReadPagedBrowser(PagedBrowser):
+    """The browser of the scraper of Gumroad over a search, which counts its readings: the browser is entered once per reading."""
+
+    def __init__(self, pages: dict[int, str | BaseException]) -> None:
+        super().__init__(pages)
+        self.readings = 0
+
+    async def __aenter__(self) -> "ReadPagedBrowser":
+        self.readings += 1
+        return self
+
+
+def read_paged_browser_that(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | BaseException]) -> ReadPagedBrowser:
+    """Make ``async_playwright()`` answer, for the module of Gumroad, a browser over ``pages`` that counts its readings."""
+    browser = ReadPagedBrowser(pages)
+    monkeypatch.setattr(gumroad, "async_playwright", lambda: browser)
+    return browser
+
+
+def calling_from_inside_a_loop(etl: gumroad.GumroadScraperETL) -> list[gumroad.GumroadRawData]:
+    """``extract()`` as a caller that has a loop of its own makes it: from a coroutine that a loop runs, through the helper (T-321)."""
+
+    async def calling() -> list[gumroad.GumroadRawData]:
+        return etl.extract()
+
+    return run_coroutine(calling())
+
+
+# The two threads ``extract()`` can be called from.
+CALLERS = [pytest.param(lambda etl: etl.extract(), id="from-a-thread-where-no-loop-runs"), pytest.param(calling_from_inside_a_loop, id="from-inside-a-running-loop")]
+
+
+@pytest.mark.parametrize("call", CALLERS)
+def test_gumroad_the_reading_is_made_once_whatever_thread_asks_for_it(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, call: Callable[[gumroad.GumroadScraperETL], list[gumroad.GumroadRawData]]) -> None:
+    """A thread where no loop runs gets the reading on a loop of its own, and a thread where one runs gets it on another loop, in a thread of its own: the same products come out, and the browser is entered once."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # the loop through the helper, in a thread (T-321)
+    browser = read_paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=2)})
+
+    products = call(gumroad.GumroadScraperETL(max_items=48))
+
+    assert [product.product_id for product in products] == ["0-1", "0-2"] and browser.readings == 1
+
+
+# An error raised inside the reading, before its first navigation. ``RuntimeError`` is the class the old handler caught.
+RAISED_INSIDE_THE_READING = [pytest.param(lambda: raised(RuntimeError("Event loop is closed")), id="a-RuntimeError"), pytest.param(a_local_error, id="another-error")]
+
+
+@pytest.mark.parametrize("call", CALLERS)
+@pytest.mark.parametrize("failing", RAISED_INSIDE_THE_READING)
+def test_gumroad_an_error_raised_inside_the_reading_comes_out_and_the_reading_is_not_made_again(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, call: Callable[[gumroad.GumroadScraperETL], list[gumroad.GumroadRawData]], failing: Callable[[], BaseException]) -> None:
+    """The browser gives no context: the error is raised before any navigation, outside the handlers of the loop. ``extract()`` caught every ``RuntimeError`` there and answered it with a second run of the whole reading. The error comes out now, the same object, after one reading."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    browser = read_paged_browser_that(monkeypatch, {0: a_page_of(0, 2, total=2)})
+    mistake = failing()
+    monkeypatch.setattr(browser, "new_context", fails_with_async(mistake))
+
+    with pytest.raises(type(mistake)) as caught:
+        call(gumroad.GumroadScraperETL(max_items=48))
+
+    assert caught.value is mistake and browser.readings == 1
+    assert browser.visited == []  # no page is asked for: the reading died before its first navigation
