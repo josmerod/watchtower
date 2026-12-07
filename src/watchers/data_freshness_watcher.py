@@ -19,6 +19,17 @@ every 2 h whose newest item is from 2024-05), so the sources registered with
 ``content_date`` are also judged by the age of their newest item: a week without
 anything new is stale, a month is critical.
 
+A file that merges several feeds is judged by its WORST feed (T-439): an
+entry with ``content_feed`` names the key that says which feed an entry came
+from, and ``content_feeds`` the feeds the file is expected to hold. The newest
+entry of each feed is taken and the oldest of those dates is the one compared
+with the thresholds, so a feed that stopped publishing shows next to the
+others. A feed that is missing from the file, or whose entries carry no
+readable date, is not a date: the watcher names it in a line, and the feeds
+that are dated decide. A file no entry of which carries a readable date is
+judged by its own age, as an entry without ``content_date`` is, and the
+watcher says so.
+
 An entry with ``requires`` names a file under ``data/`` that decides whether the
 source exists at all (the price watch and the user's products list): while that
 file is absent the entry is left out of the assessment. A source that writes
@@ -53,8 +64,35 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "google_ai", "label": "Google AI Blog", "path": "news/google_ai_blog_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "verge_ai", "label": "The Verge AI", "path": "news/verge_ai_latest.json", "warn_hours": 26, "critical_hours": 168},
     {"key": "kdnuggets", "label": "KDnuggets", "path": "kdnuggets/kdnuggets.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
-    {"key": "cloud_updates", "label": "Cloud Updates", "path": "cloud_updates/cloud_updates_latest.json", "warn_hours": 26, "critical_hours": 168},
-    {"key": "selfhosted", "label": "Self-Hosted (selfh.st + LS.io)", "path": "selfhosted/selfhosted_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # Three feeds in one file (AWS What's New, the CNCF blog, the GitHub Blog), rewritten whenever one of them answers: until 2026-12-07
+    # a feed that could not be read left the file and nothing said so. Its entries carry "source", "cloud_" and the key of the feed,
+    # and "published" (an entry without a date carries "", which dates nothing). Judged by its worst feed (T-439): a week without
+    # news in one of them is stale and a month critical. A test ties the feeds to the ETL's FEEDS.
+    {
+        "key": "cloud_updates",
+        "label": "Cloud Updates",
+        "path": "cloud_updates/cloud_updates_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_feed": "source",
+        "content_feeds": ["cloud_aws_whats_new", "cloud_cncc_blog", "cloud_github_blog"],
+    },
+    # Self-Hosted merges the feeds of RSS_FEEDS of news_get_selfhosted.py, and the file is rewritten whenever one of them answers: its
+    # age says that the ETL ran, never that each feed is alive. Since T-413 a feed that gave nothing keeps the entries it had in the
+    # previous file, with their dates, and until 2026-12-07 this entry had no "content_date": on 2026-12-06 the file passed as fresh,
+    # an hour old, with a feed down and its newest entry months old. Judged by its worst feed (T-439): "platform" names the feed of an
+    # entry and "published" dates it; a week without news in one of them is stale and a month critical. A test ties the feeds to RSS_FEEDS.
+    {
+        "key": "selfhosted",
+        "label": "Self-Hosted (selfh.st + LS.io)",
+        "path": "selfhosted/selfhosted_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_feed": "platform",
+        "content_feeds": ["selfh.st", "linuxserver.io"],
+    },
     # By its age alone: the Reddit ETL rewrites SelfHosted_latest.json only when r/SelfHosted's own feed gives posts, so the age of the
     # file is the time since that feed last answered, which is what the pulse is; its posts ("published") are minutes to an hour old
     # whenever it is written. The combined Reddit file, under Research below, carries the date window.
@@ -361,8 +399,23 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "replicate", "label": "Replicate (modelos)", "path": "ai_platforms/replicate_explore_latest.json", "warn_hours": 26, "critical_hours": 168},
     # Markets
     {"key": "coingecko", "label": "CoinGecko markets", "path": "markets/coingecko_latest.json", "warn_hours": 26, "critical_hours": 168},
-    # Security
-    {"key": "security", "label": "Security feed (KEV + news)", "path": "security/security_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # Security. The KEV catalog and three news feeds in one envelope (T-050): a listing that fails is skipped and the others are saved,
+    # so the file stayed new with a listing gone. Each record names its listing by "source" and carries "published": the day a news
+    # entry was published, and for the catalog the day a vulnerability was added. Judged by its worst feed (T-439); a test ties the
+    # feeds to the ETL. The catalog is added to about once a week, with longer gaps, so a week is too short a line for it: two weeks
+    # without news in any listing is stale and a month critical. Chosen from that cadence, not measured on the files of production.
+    {
+        "key": "security",
+        "label": "Security feed (KEV + news)",
+        "path": "security/security_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published",
+        "content_feed": "source",
+        "content_feeds": ["cisa_kev", "thehackernews", "securityweek", "krebs"],
+        "content_warn_hours": 336,
+        "content_critical_hours": 720,
+    },
     # Games
     {"key": "humblebundles", "label": "Humble bundles", "path": "games/humblebundles.json", "warn_hours": 72, "critical_hours": 336},
     {"key": "itchio_trending", "label": "Itch.io trending", "path": "games/itchio_trending.json", "warn_hours": 72, "critical_hours": 336},
@@ -806,6 +859,27 @@ def _date_epoch(value: Any) -> float | None:
     return parsed.timestamp()
 
 
+def _items_of(path: Path) -> list[Any] | None:
+    """The items of a JSON file: the list itself, or the first list among the values of an object (the envelope of a feed keeps its
+    items there). ``None`` when the file cannot be read, which is said."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning(f"Could not read {path.name} to date its content")
+        return None
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        return next((value for value in data.values() if isinstance(value, list)), [])
+    return []
+
+
+def _newest_epoch(items: list[Any], field: str) -> float | None:
+    """Epoch of the newest readable ``field`` among ``items``; ``None`` when no item carries one."""
+    epochs = [epoch for item in items if isinstance(item, dict) for epoch in (_date_epoch(item.get(field)),) if epoch is not None]
+    return max(epochs) if epochs else None
+
+
 def newest_item_epoch(path: Path, field: str) -> float | None:
     """Epoch of the newest ``field`` among the items of a JSON file.
 
@@ -815,19 +889,55 @@ def newest_item_epoch(path: Path, field: str) -> float | None:
     leaves it to ``fetched_at``) dates nothing: ``fetched_at`` is the clock of
     the run, not of a publication, and is never taken for a date here.
     """
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        logger.warning(f"Could not read {path.name} to date its content")
+    items = _items_of(path)
+    return None if items is None else _newest_epoch(items, field)
+
+
+def newest_feed_epochs(items: list[Any], field: str, feed_field: str) -> dict[str, float]:
+    """Epoch of the newest readable ``field`` of each feed among ``items``, the feed an item names by ``feed_field``.
+
+    A feed none of whose entries carries a readable date is not in the result: it dates nothing, and is not a feed forever old.
+    """
+    of_each: dict[str, float] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        epoch = _date_epoch(item.get(field))
+        feed = item.get(feed_field)
+        if epoch is None or feed is None:
+            continue
+        if feed not in of_each or epoch > of_each[feed]:
+            of_each[feed] = epoch
+    return of_each
+
+
+def _newest_content_epoch(path: Path, src: dict[str, Any]) -> float | None:
+    """The epoch the content of a file is judged by; ``None`` when its entries date nothing.
+
+    The newest entry dated ``src["content_date"]``. An entry with ``content_feed`` merges several feeds and is judged by its worst
+    one (T-439): the oldest of the dates of the feeds that are dated. What is not a date is said in a line: a feed of
+    ``content_feeds`` that the file does not date, because it is missing from the file or because its entries carry no readable date;
+    and a file no entry of which carries a readable date, which its own age then judges, as it judges a source without ``content_date``.
+    """
+    items = _items_of(path)
+    if items is None:
         return None
-    if isinstance(data, list):
-        items = data
-    elif isinstance(data, dict):
-        items = next((value for value in data.values() if isinstance(value, list)), [])
-    else:
-        items = []
-    epochs = [epoch for item in items if isinstance(item, dict) for epoch in (_date_epoch(item.get(field)),) if epoch is not None]
-    return max(epochs) if epochs else None
+    field = src["content_date"]
+    feed_field = src.get("content_feed")
+    if not feed_field:
+        return _newest_epoch(items, field)
+    of_each = newest_feed_epochs(items, field, feed_field)
+    if not of_each:
+        logger.warning(f"Freshness of {src['label']}: no entry of {path.name} carries a readable '{field}'; the file's own date decides")
+        return None
+    expected = src.get("content_feeds") or []
+    undated = [feed for feed in expected if feed not in of_each]
+    if undated:
+        present = {item.get(feed_field) for item in items if isinstance(item, dict)}
+        # Each feed that dates nothing, and why: the file holds none of it, or what it holds of it carries no readable date (T-439)
+        said = ", ".join(f"{feed} (missing from the file)" if feed not in present else f"{feed} (no readable '{field}')" for feed in undated)
+        logger.warning(f"Freshness of {src['label']}: {len(undated)} of its {len(expected)} feeds dates nothing in {path.name}: {said}")
+    return min(of_each.values())
 
 
 def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir: Path | None = None, now: float | None = None) -> dict[str, Any]:
@@ -835,8 +945,10 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
 
     The age of the file is checked against the entry's thresholds. An entry with
     ``content_date`` is also judged by the age of its newest item (see
-    ``CONTENT_WARN_HOURS``), and the worse of the two verdicts wins; ``age_hours``
-    then holds the age that decided and ``content_age_hours`` the item's.
+    ``CONTENT_WARN_HOURS``), by the newest item of its worst feed when it names
+    a feed with ``content_feed``, and the worse of the two verdicts wins;
+    ``age_hours`` then holds the age that decided and ``content_age_hours`` the
+    item's.
 
     Pure function (seam for tests): paths resolve under ``data_dir`` (defaults
     to the project's ``data/``), and ``now`` defaults to the current epoch.
@@ -868,7 +980,7 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
             file_age_hours = max(0.0, (now - path.stat().st_mtime) / 3600)
             record["age_hours"] = round(file_age_hours, 1)
             record["status"] = _level(file_age_hours, src["warn_hours"], src["critical_hours"])
-            newest = newest_item_epoch(path, src["content_date"]) if src.get("content_date") else None
+            newest = _newest_content_epoch(path, src) if src.get("content_date") else None
             if newest is not None:
                 content_age_hours = max(0.0, (now - newest) / 3600)
                 record["content_age_hours"] = round(content_age_hours, 1)
