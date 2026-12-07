@@ -1151,7 +1151,7 @@ def test_gumroad_through_the_base_class_a_dead_offset_fails_the_run_and_the_prev
     checkpoint = etl.checkpoint_dir / "latest.json"
     if dead.read:  # a checkpoint goes after each page that gives products: the run dies on the offset after it, and the checkpoint stays
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
-        assert (saved["metadata"], saved["processed_count"]) == ({"from_offset": 0, "items_loaded": dead.read}, dead.read)
+        assert (saved["metadata"], saved["processed_count"]) == ({"from_offset": 0}, dead.read)  # the offset the reading started from, and its count: how many products it had loaded goes under no key (T-441)
     else:
         assert not checkpoint.exists()  # nothing was read: no checkpoint was written
     assert deals.read_bytes() == PREVIOUS_FILE
@@ -1296,3 +1296,46 @@ def test_gumroad_an_error_raised_inside_the_reading_comes_out_and_the_reading_is
 
     assert caught.value is mistake and browser.readings == 1
     assert browser.visited == []  # no page is asked for: the reading died before its first navigation
+
+
+# --- Gumroad: what the checkpoint holds, and what the reading that finds it does (T-441) ---#
+#
+# The checkpoint held ``items_loaded`` too, how many products the reading had loaded, and nothing read it back: a reading that
+# finds a checkpoint takes its ``from_offset`` and starts its own count at zero. That stays as it is. What the reading before had
+# read went with it, and a reading that skipped those products would hand ``load`` the tail of the search alone: for a first run,
+# which merges nothing, that is a file without its head. The key is no longer written.
+
+
+def a_checkpoint_left_behind(etl: gumroad.GumroadScraperETL, from_offset: int, items_loaded: int) -> Path:
+    """A checkpoint under ``checkpoints/latest.json``, as one stays when a reading dies after it saved it (T-414): ``from_offset`` is
+    the offset the reading started from, and ``items_loaded`` is there as the code wrote it until T-441."""
+    left = etl_base.ETLCheckpoint(etl_name=etl.name, checkpoint_id=f"{etl.name}_left-behind", timestamp=gumroad.utc_now(), processed_count=items_loaded, metadata={"from_offset": from_offset, "items_loaded": items_loaded})
+    path = etl.checkpoint_dir / "latest.json"
+    path.write_text(left.model_dump_json(indent=2), encoding="utf-8")
+    return path
+
+
+# What the checkpoint left behind names, how many products the reading may load, the pages of the search, and what the browser
+# sees. Both checkpoints say 96 products were loaded: the reading starts at the offset the checkpoint names, not 96 products on.
+LEFT_BEHIND = [
+    pytest.param(0, 96, {0: a_page_of(0, 48, total=96), 48: a_page_of(48, 48, total=96)}, ["goto 0", "wait 2000", "wait 1000", "goto 48", "wait 2000"], id="offset-0-two-pages-again"),
+    pytest.param(48, 48, {48: a_page_of(48, 48, total=96)}, ["goto 48", "wait 2000"], id="offset-48-one-page"),
+]
+
+
+@pytest.mark.parametrize(("from_offset", "max_items", "pages", "trace"), LEFT_BEHIND)
+def test_gumroad_a_reading_that_finds_a_checkpoint_starts_again_at_the_offset_it_names_with_its_count_at_zero(monkeypatch: pytest.MonkeyPatch, scraper_root: Path, caplog: pytest.LogCaptureFixture, from_offset: int, max_items: int, pages: dict[int, str | BaseException], trace: list[str]) -> None:
+    """The reading takes the ``from_offset`` of the checkpoint, as it always did, and counts its products from zero: it loads as many again as it may. What the checkpoint says of the products loaded before is not read: the run ends well, and the checkpoint goes."""
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    etl = a_scraper_with_a_previous_file()
+    etl.max_items = max_items
+    a_checkpoint_left_behind(etl, from_offset, items_loaded=96)
+    browser = paged_browser_that(monkeypatch, pages)
+
+    with caplog.at_level(logging.INFO, logger=GUMROAD.etl):
+        etl.run()
+
+    assert browser.events == trace  # the first offset asked is the one the checkpoint names, and the reading goes on from there
+    assert f"Resuming from offset {from_offset}" in caplog.text
+    assert etl.metrics.is_successful and etl.metrics.records_loaded == max_items
+    assert not (etl.checkpoint_dir / "latest.json").exists()  # a run that ends well leaves no checkpoint

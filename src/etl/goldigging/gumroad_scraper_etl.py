@@ -366,8 +366,10 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
                                     timestamp=utc_now(),
                                     metadata={},
                                 )
+                            # What the checkpoint says: the offset the reading started from, and its count of products (``processed_count``). How many
+                            # it has loaded goes under no key of its own (T-441): a reading that finds the checkpoint starts again at the offset it
+                            # names, with its count at zero, because what the reading before loaded went with it.
                             self.current_checkpoint.metadata["from_offset"] = from_offset
-                            self.current_checkpoint.metadata["items_loaded"] = items_loaded
                             self.current_checkpoint.processed_count = len(all_products)
                             self._save_checkpoint(self.current_checkpoint)
 
