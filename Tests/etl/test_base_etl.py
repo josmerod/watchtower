@@ -20,6 +20,7 @@ from src.etl.base import BaseETL, ETLCheckpoint, ETLError
 from src.etl.base import DataFrameETL as ActualDataFrameETL
 from src.etl.base import SimpleETL as ActualSimpleETL
 from src.models.base import BaseModel, TimestampedModel
+from src.utils.datetime_utils import utc_now
 
 
 # Basic Test Model
@@ -633,6 +634,26 @@ def test_checkpointing_load_and_save(mock_load_checkpoint, mock_save_checkpoint,
     # For simplicity, we've tested that _save_checkpoint is called.
     # Testing _load_checkpoint's effect on resuming an ETL is more complex and
     # would involve mocking extract/transform to behave differently based on checkpoint.
+
+
+def test_a_checkpoint_the_base_saves_is_said_at_debug_and_nothing_of_it_reaches_the_common_log(tmp_path, caplog):
+    """T-449: the base wrote an INFO line for each checkpoint it saved, and an ETL that checkpoints every page wrote 56 of them
+    in a run (Gumroad) and 10 in another (Viajeros). The line is at DEBUG now: at INFO, the level of the common log, a save
+    says nothing. The text of the line is as it was."""
+    etl = SimpleTestETL(name="checkpoint_levels", retry_delay=0)
+    checkpoint = ETLCheckpoint(etl_name=etl.name, checkpoint_id="page_1", timestamp=utc_now(), processed_count=1)
+    path = etl.checkpoint_dir / "latest.json"
+
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):  # the level of the common log
+        etl._save_checkpoint(checkpoint)
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == []
+
+    with caplog.at_level(logging.DEBUG, logger=etl.logger.name):
+        etl._save_checkpoint(checkpoint)
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("DEBUG", f"Saving checkpoint to {path}"),
+        ("DEBUG", f"Checkpoint page_1 saved successfully to {path}"),
+    ]
 
 
 

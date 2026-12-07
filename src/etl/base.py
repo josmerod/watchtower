@@ -312,7 +312,8 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
             self.logger.debug(f"Saving checkpoint to {checkpoint_file_path}")
             checkpoint_json = checkpoint.model_dump_json(indent=2)
             checkpoint_file_path.write_text(checkpoint_json, encoding="utf-8")
-            self.logger.info(f"Checkpoint {checkpoint.checkpoint_id} saved successfully to {checkpoint_file_path}")
+            # At DEBUG since T-449: an ETL that checkpoints every page wrote one INFO line per page, 56 in a run of Gumroad
+            self.logger.debug(f"Checkpoint {checkpoint.checkpoint_id} saved successfully to {checkpoint_file_path}")
         except OSError as e:
             self.logger.error(f"I/O error saving checkpoint {checkpoint_file_path}: {e}")
             raise CheckpointError(
