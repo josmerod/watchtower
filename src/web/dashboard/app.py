@@ -981,10 +981,11 @@ if __name__ == "__main__":
     # - Each tab loads its data when it is first rendered (videos and courses call their ensure_* there).
     # - Importing app.py (as run_watchtower_dashboard.py does) reads nothing and logs nothing (T-322).
     # The paths within each component are resolved from the project root of get_project_root(), not the CWD.
-    print("Verifying data loaded for Watchtower Dashboard:")
+    # The three lines of the check go through the logger, at DEBUG (T-454): the tab of the shortcuts says itself, at WARNING, when it cannot load them.
+    logger.debug("Verifying data loaded for Watchtower Dashboard:")
     if get_shortcuts_data():
-        print("  Shortcuts data loaded successfully.")
+        logger.debug("Shortcuts data loaded successfully.")
     else:
-        print("  Warning: Shortcuts data might be missing.")
+        logger.debug("Shortcuts data might be missing.")
 
     app.run(debug=False, port=7780)  # same default as run_watchtower_dashboard.py

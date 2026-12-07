@@ -23,6 +23,7 @@ written (the files a handler needs are written under the directory of the test),
 error is built from a host that resolves to nothing and a key that was made up for these tests.
 """
 
+import ast
 import json
 import logging
 from pathlib import Path
@@ -261,3 +262,22 @@ def test_the_check_sees_a_console_line_that_still_quotes_the_error(caplog: pytes
     said, _ = say.what_was_said(printed, lambda: print("Error (Deals): nothing is named"), caplog, capsys)
     with pytest.raises(AssertionError, match="the console does not name the type"):
         say.assert_named(said, "request", printed=True)
+
+
+def test_the_app_prints_nothing_and_its_main_block_speaks_at_debug() -> None:
+    """T-454: the three ``print`` of the block under ``__main__`` are DEBUG lines of the app's logger.
+
+    The block cannot be run by a test (it starts the server): the source is read as a tree, as the module of Games is for its own.
+    """
+    tree = ast.parse(Path(app_module.__file__).read_text(encoding="utf-8"))
+
+    printed = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"]
+    assert printed == []
+
+    block = next(node for node in tree.body if isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'")
+    said = [(ast.unparse(node.func), ast.unparse(node.args[0])) for node in ast.walk(block) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger"]
+    assert said == [
+        ("logger.debug", "'Verifying data loaded for Watchtower Dashboard:'"),
+        ("logger.debug", "'Shortcuts data loaded successfully.'"),
+        ("logger.debug", "'Shortcuts data might be missing.'"),
+    ]
