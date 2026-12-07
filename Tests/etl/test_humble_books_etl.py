@@ -131,7 +131,7 @@ class _FakeSettings:
 
     def __init__(self, project_root):
         self.project_root = str(project_root)
-        self.etl = SimpleNamespace(batch_size=100, cleanup_old_data_days=0)
+        self.etl = SimpleNamespace(cleanup_old_data_days=0)
 
 
 @pytest.fixture

@@ -692,7 +692,7 @@ class _Settings:
 
     def __init__(self, project_root: Path, cleanup_old_data_days: int = 0) -> None:
         self.project_root = str(project_root)
-        self.etl = SimpleNamespace(batch_size=100, cleanup_old_data_days=cleanup_old_data_days)
+        self.etl = SimpleNamespace(cleanup_old_data_days=cleanup_old_data_days)
 
 
 @pytest.fixture()

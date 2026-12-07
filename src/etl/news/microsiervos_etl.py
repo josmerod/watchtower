@@ -17,7 +17,7 @@ SOURCE_NAME = "microsiervos"
 
 class MicrosiervosETL(SimpleETL):
     def __init__(self):
-        super().__init__(name=SOURCE_NAME, batch_size=50)
+        super().__init__(name=SOURCE_NAME)
 
     def load(self, data: list[dict]) -> None:
         """Persist the timestamped snapshot (SimpleETL) plus a stable latest file.
