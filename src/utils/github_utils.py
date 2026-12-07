@@ -10,10 +10,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import requests
 
+from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -115,6 +116,29 @@ def extract_github_owner_repo(url: str) -> tuple[str, str] | None:
     return None
 
 
+def _named(repo_url: str) -> str:
+    """What names a repository in a log line, never the address as it was given (T-446).
+
+    Its key (``owner/repo``) when the address is one of a GitHub repository. An address that is none is said by its
+    scheme, its host and its path: the user before the host and what follows the question mark go, where a key
+    rides. An address that does not parse is said so.
+
+    Args:
+        repo_url (str): The address a caller gave.
+
+    Returns:
+        str: The key of the repository, or the address without what may carry a key.
+    """
+    try:
+        parsed = urlparse(repo_url)
+    except ValueError:
+        return "an address that does not parse"
+    owner_repo = extract_github_owner_repo(repo_url)
+    if owner_repo:
+        return f"{owner_repo[0]}/{owner_repo[1]}"
+    return urlunparse((parsed.scheme, parsed.hostname or "", parsed.path, "", "", ""))
+
+
 def get_github_repo_info(
     repo_url: str,
     github_token: str | None = None,
@@ -138,7 +162,9 @@ def get_github_repo_info(
     """
     owner_repo = extract_github_owner_repo(repo_url)
     if not owner_repo:
-        logger.warning(f"Invalid GitHub URL format: {repo_url}")
+        # The address without what may carry a key: the user before the host and the query (T-446)
+        named = _named(repo_url)
+        logger.warning(f"Invalid GitHub URL format: {named}")
         return None
 
     owner, repo = owner_repo
@@ -200,11 +226,11 @@ def get_github_repo_info(
             # not the ERROR it was until T-381 (28), which put a healthy arXiv run among the errors of every cycle
             logger.warning(f"GitHub repo {owner}/{repo} answers 404: gone, private or misspelt; skipped")
         else:
-            logger.error(f"HTTP error fetching GitHub repo {owner}/{repo}: {e}")
+            logger.error(f"HTTP error fetching GitHub repo {owner}/{repo}: {error_text(e)}")
     except requests.exceptions.RequestException as e:
-        logger.error(f"Request error fetching GitHub repo {owner}/{repo}: {e}")
+        logger.error(f"Request error fetching GitHub repo {owner}/{repo}: {error_text(e)}")
     except Exception as e:
-        logger.error(f"Unexpected error fetching GitHub repo {owner}/{repo}: {e}")
+        logger.error(f"Unexpected error fetching GitHub repo {owner}/{repo}: {error_text(e)}")
 
     return None
 
@@ -278,7 +304,9 @@ def get_github_repo_info_batch(
             try:
                 results[url] = future.result()
             except Exception as e:
-                logger.error(f"Worker error fetching {url}: {e}")
+                # The repository by its key, never by its address (T-446); the worker catches every request error of its own
+                named = _named(url)
+                logger.error(f"Worker error fetching {named}: {error_text(e)}")
                 results[url] = None
 
     # Expand results back to all input URLs (including duplicates)
@@ -329,6 +357,7 @@ if __name__ == "__main__":
             logger.info(f"  Languages: {repo_info.get('github_languages')}")
             logger.info(f"  Topics: {repo_info.get('github_topics')}")
         else:
-            logger.warning(f"Could not fetch info for {url}")
+            named = _named(url)  # its key: never its address (T-446)
+            logger.warning(f"Could not fetch info for {named}")
 
     logger.info("GitHub Utils example finished")

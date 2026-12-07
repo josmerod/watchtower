@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError
 
 from src.api.models import UnifiedItem
+from src.exceptions.base import error_text
 from src.services.data_loader import (
     AI_PLATFORMS_SOURCES_CONFIG,
     ARXIV_SOURCES_CONFIG,
@@ -136,8 +137,8 @@ async def get_news(source: str | None = Query(None, description="Filter by sourc
     try:
         return _load_and_process_items(NEWS_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching news: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching news: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/knowledge-garden", response_model=list[UnifiedItem])
@@ -154,8 +155,8 @@ async def get_knowledge(
     try:
         return _load_and_process_items(KNOWLEDGE_SOURCES_CONFIG, source, limit, offset)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching knowledge: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching knowledge: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/games", response_model=list[UnifiedItem])
@@ -164,8 +165,8 @@ async def get_games(source: str | None = Query(None, description="Filter by sour
     try:
         return _load_and_process_items(GAMES_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching games: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching games: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/benchmarks")
@@ -186,8 +187,8 @@ async def get_arxiv(source: str | None = Query(None, description="Filter by sour
     try:
         return _load_and_process_items(ARXIV_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching arxiv: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching arxiv: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/ai-platforms", response_model=list[UnifiedItem])
@@ -196,8 +197,8 @@ async def get_ai_platforms(source: str | None = Query(None, description="Filter 
     try:
         return _load_and_process_items(AI_PLATFORMS_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching ai-platforms: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching ai-platforms: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/expanded", response_model=list[UnifiedItem])
@@ -208,8 +209,8 @@ async def get_expanded(
     try:
         return _load_and_process_items(EXPANDED_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching expanded: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching expanded: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/spanish-aid", response_model=list[UnifiedItem])
@@ -218,8 +219,8 @@ async def get_spanish_aid(source: str | None = Query(None, description="Filter b
     try:
         return _load_and_process_items(SPANISH_AID_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching spanish-aid: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching spanish-aid: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/cloud-updates", response_model=list[UnifiedItem])
@@ -228,8 +229,8 @@ async def get_cloud_updates(source: str | None = Query(None, description="Filter
     try:
         return _load_and_process_items(CLOUD_UPDATES_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching cloud-updates: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching cloud-updates: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/valencia-local", response_model=list[UnifiedItem])
@@ -238,8 +239,8 @@ async def get_valencia_local(source: str | None = Query(None, description="Filte
     try:
         return _load_and_process_items(VALENCIA_LOCAL_SOURCES_CONFIG, source, limit)
     except (OSError, json.JSONDecodeError, ValueError, TypeError, ValidationError) as e:
-        logger.error(f"Error fetching valencia-local: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.error(f"Error fetching valencia-local: {error_text(e)}")
+        raise HTTPException(status_code=500, detail=error_text(e)) from e
 
 
 @router.get("/sources", response_model=dict)

@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 
+from src.exceptions.base import error_text
 from src.models.base import TimestampedModel
 from src.utils.datetime_utils import naive_utc, read_stamp, utc_now
 from src.utils.logging import get_logger
@@ -684,7 +685,8 @@ class DeduplicationEngine:
                     processed_items.add(_item_id(item))
 
             except Exception as e:
-                logger.error(f"Error creating duplicate group {group_id}: {e}")
+                # The building of the group and the marking of its items are validations, whose message names an address (T-479)
+                logger.error(f"Error creating duplicate group {group_id}: {error_text(e)}")
                 continue
 
         # Filter out duplicate items to get unique items
