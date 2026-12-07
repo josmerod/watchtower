@@ -199,12 +199,36 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         'dt = datetime.strptime(upload_date, "%Y%m%d")',
     ): "SOURCE: the upload date of a short, which yt-dlp gives in its listing as eight digits, YYYYMMDD; the line is read in the loop over that listing, and no stamp of ours reaches it.",
     # etl/courses
-    ("etl/courses/aws_skill_builder_etl.py", "fromisoformat", "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,"): UNREAD_WHY,
-    ("etl/courses/gcp_skills_boost_etl.py", "fromisoformat", "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,"): UNREAD_WHY,
-    ("etl/courses/ms_applied_skills_etl.py", "fromisoformat", "first_detected = datetime.datetime.fromisoformat(self.previous_state[url])"): UNREAD_WHY,
-    ("etl/courses/ms_applied_skills_etl.py", "fromisoformat", "published_date = datetime.datetime.fromisoformat(last_modified_str)"): UNREAD_WHY,
-    ("etl/courses/udemy_spreadsheet_etl.py", "strptime", 'scraped_at = datetime.strptime(str(date_added).strip(), "%Y-%m-%d")'): UNREAD_WHY,
-    ("etl/courses/udemy_spreadsheet_etl.py", "strptime", 'scraped_at = datetime.strptime(str(date_added).strip(), "%m/%d/%Y")'): UNREAD_WHY,
+    (
+        "etl/courses/aws_skill_builder_etl.py",
+        "fromisoformat",
+        "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,",
+    ): "OURS: when a course was first detected, read from the previous file by its address and handed to first_detected_at, a field of the model that takes a stamp of any shape to its instant in UTC; a course read again keeps its instant with Z, with an offset and without a zone.",
+    (
+        "etl/courses/gcp_skills_boost_etl.py",
+        "fromisoformat",
+        "first_detected_at=datetime.fromisoformat(detected_at) if detected_at else now,",
+    ): "OURS: when a course was first detected, read from the previous file by its address and handed to first_detected_at, a field of the model that takes a stamp of any shape to its instant in UTC; a course read again keeps its instant with Z, with an offset and without a zone.",
+    (
+        "etl/courses/ms_applied_skills_etl.py",
+        "fromisoformat",
+        "first_detected = datetime.datetime.fromisoformat(self.previous_state[url])",
+    ): "OURS: when a credential was first detected, read from the previous file by its address and handed to first_detected_at, a field of the model that takes a stamp of any shape to its instant in UTC, or to the clock of the run when the text names no moment; a credential read again keeps its instant with Z, with an offset and without a zone.",
+    (
+        "etl/courses/ms_applied_skills_etl.py",
+        "fromisoformat",
+        "published_date = datetime.datetime.fromisoformat(last_modified_str)",
+    ): "SOURCE: the date the catalog of Microsoft Learn gives for the last change of a credential, last_modified, an ISO 8601 date-time; it is read from the answer of the catalog, and no stamp of ours reaches the line.",
+    (
+        "etl/courses/udemy_spreadsheet_etl.py",
+        "strptime",
+        'scraped_at = datetime.strptime(str(date_added).strip(), "%Y-%m-%d")',
+    ): "SOURCE: the day a course was added to the spreadsheet, its column Date Added, as a day in one of the two ways the sheet writes it, YYYY-MM-DD or MM/DD/YYYY; a day carries no zone, and no stamp of ours reaches the line.",
+    (
+        "etl/courses/udemy_spreadsheet_etl.py",
+        "strptime",
+        'scraped_at = datetime.strptime(str(date_added).strip(), "%m/%d/%Y")',
+    ): "SOURCE: the day a course was added to the spreadsheet, its column Date Added, as a day in the second of the two ways the sheet writes it, MM/DD/YYYY, after the first refused it; a day carries no zone, and no stamp of ours reaches the line.",
     # etl/expanded
     ("etl/expanded/github_analytics_etl.py", "fromisoformat", "return datetime.fromisoformat(date_str)"): UNREAD_WHY,
     ("etl/expanded/hashnode_etl.py", "fromisoformat", 'published_at = datetime.fromisoformat(raw["publishedAt"].replace("Z", "+00:00"))'): UNREAD_WHY,

@@ -17,12 +17,16 @@ import pytest
 
 from src.config.settings import get_settings
 from src.etl.arxiv import hf_daily_papers_etl as hf
+from src.etl.courses import aws_skill_builder_etl as aws
+from src.etl.courses import gcp_skills_boost_etl as gcp
+from src.etl.courses.ms_applied_skills_etl import MsAppliedSkillsETL
 from src.etl.github import trendshift_etl as trendshift
 from src.etl.opensource import opensource_projects_etl as opensource
 from src.etl.opensource.opensource_projects_etl import OpenSourceProjectsETL
 from src.etl.price_watch import state
 from src.etl.skills_mcp import common as skills
 from src.etl.stl import common as stl
+from src.models.course import AwsSkillBuilderModel
 
 INSTANT = datetime(2026, 12, 6, 17, 5, tzinfo=UTC)  # 18:05 in Madrid in December
 # One instant as the files of Watchtower say it: with Z, with an offset, and without a zone (UTC, as the files carried it before).
@@ -144,3 +148,67 @@ def test_hf_daily_papers_reads_the_last_check_at_its_instant(text: str) -> None:
     assert hf._cache_entry_is_fresh(entry, INSTANT.timestamp()) is True
     assert hf._cache_entry_is_fresh(entry, week_less_a_second) is True
     assert hf._cache_entry_is_fresh(entry, week_less_a_second + 1) is False  # the cache lives seven days
+
+
+# --- Courses: when a course was first detected, kept from the previous file ----------------------------------------
+
+COURSE = "https://example.invalid/course/one"  # a test address: the domain is never asked
+NEW_COURSE = "https://example.invalid/course/new"
+DETECTED_AGAIN = "2026-12-06T17:05:00+00:00"  # the instant of the shapes, as a model writes it
+
+
+def _file_of_the_run_before(tmp_path: Path, name: str, *rows: dict) -> None:
+    """The file of the run before: each course ETL keeps its courses in ``data/courses/<name>.json``."""
+    path = tmp_path / "data" / "courses" / f"{name}.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(list(rows)), encoding="utf-8")
+
+
+def _by_url(records: list[dict]) -> dict:
+    return {record["url"]: record for record in records}
+
+
+def _a_course_read_again(url: str) -> dict:
+    """A course as the AWS listing hands it over (``parse_listing``)."""
+    return {"url": url, "title": "One course", "level": "Beginner", "duration": "1 hour", "subject": "Cloud", "rating": 4.5, "rating_count": 7, "is_free": True, "language": "en", "no_longer_offered": False}
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_aws_keeps_the_instant_a_course_was_detected_however_the_file_wrote_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """A course read again keeps the instant the previous file names, with Z, with an offset or without a zone (T-460)."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))  # BaseETL resolves every path from the cached settings
+    row = AwsSkillBuilderModel(title="One course", url=COURSE, language="en", rating=4.5, rating_count=7).model_dump(mode="json")
+    _file_of_the_run_before(tmp_path, "aws_skill_builder", {**row, "first_detected_at": text})
+    etl = aws.AwsSkillBuilderETL(name="aws_test")
+
+    records = _by_url(etl.transform([_a_course_read_again(COURSE), _a_course_read_again(NEW_COURSE)]))
+
+    assert records[COURSE]["first_detected_at"] == DETECTED_AGAIN
+    assert records[NEW_COURSE]["first_detected_at"].endswith("+00:00")  # the clock of the run, with its zone
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_gcp_keeps_the_instant_a_course_was_detected_however_the_file_wrote_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """A course read again keeps the instant the previous file names, with Z, with an offset or without a zone (T-460)."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    known, new = f"{gcp.BASE_URL}/focuses/1", f"{gcp.BASE_URL}/focuses/2"
+    _file_of_the_run_before(tmp_path, "gcp_skills_boost", {"url": known, "first_detected_at": text})
+    etl = gcp.GcpSkillsBoostETL(name="gcp_test")
+
+    records = _by_url(etl.transform([{"type": "lab", "title": "One lab", "path": "/focuses/1"}, {"type": "lab", "title": "New lab", "path": "/focuses/2"}]))
+
+    assert records[known]["first_detected_at"] == DETECTED_AGAIN
+    assert records[new]["first_detected_at"].endswith("+00:00")  # the clock of the run, with its zone
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_ms_applied_skills_keeps_the_instant_a_credential_was_detected_however_the_file_wrote_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """A credential read again keeps the instant the previous file names, with Z, with an offset or without a zone (T-460)."""
+    monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
+    _file_of_the_run_before(tmp_path, "ms_applied_skills", {"url": COURSE, "first_detected_at": text})
+    etl = MsAppliedSkillsETL()  # built after the file of the run before: it reads it as it is built
+
+    credentials = {item.url: item for item in etl.transform([{"title": "One", "url": COURSE}, {"title": "New", "url": NEW_COURSE}])}
+
+    assert credentials[COURSE].first_detected_at == NAIVE
+    assert credentials[NEW_COURSE].first_detected_at is not None  # the clock of the run
