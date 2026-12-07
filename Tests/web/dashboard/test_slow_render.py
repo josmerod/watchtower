@@ -13,7 +13,7 @@ import pytest
 from src.web.dashboard import app as app_module
 from src.web.dashboard.app import server
 
-LOGGER = "src.web.dashboard.app"
+LOGGER = app_module.logger.name  # read off the module, never typed: a renamed logger leaves no test of this file mute (T-491)
 BODY = {"output": "slow-tab-content.children", "outputs": {"id": "slow-tab-content", "property": "children"}, "inputs": [{"id": "search", "value": "the user's own text"}], "changedPropIds": ["search.value"]}
 
 

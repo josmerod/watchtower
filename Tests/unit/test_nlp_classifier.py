@@ -161,22 +161,30 @@ def test_a_resource_kept_as_the_zip_counts(project, monkeypatch):
     assert asked == []
 
 
+def _said(caplog, classifier) -> str:
+    """What the classifier's own logger said, as ``caplog`` heard it. Its name is read off the classifier and never typed: it is known
+    only once the classifier is built, and its building is what logs (T-491)."""
+    return " ".join(record.getMessage() for record in caplog.records if record.name == classifier.logger.name)
+
+
 def test_a_download_nltk_refuses_is_logged_once_and_not_repeated(project, monkeypatch, caplog):
     """The index answering nothing is a warning about the keyword extraction, not a crash, and not a request per run."""
     asked = _no_data(monkeypatch, served=False)
-    with caplog.at_level(logging.WARNING, logger="NLP_first"):
-        NLPContentClassifier("first")
+    with caplog.at_level(logging.WARNING):  # every logger: the classifier's own is read off it once it is built
+        first = NLPContentClassifier("first")
     NLPContentClassifier("second")
     assert asked == [name for name, _ in NLTK_RESOURCES]
-    assert "NLTK did not serve punkt_tab" in caplog.text and "keyword extraction will fail" in caplog.text
+    said = _said(caplog, first)
+    assert "NLTK did not serve punkt_tab" in said and "keyword extraction will fail" in said
 
 
 def test_an_unreachable_index_is_a_warning_too(project, monkeypatch, caplog):
     asked = _no_data(monkeypatch, broken=True)
-    with caplog.at_level(logging.WARNING, logger="NLP_offline"):
-        NLPContentClassifier("offline")
+    with caplog.at_level(logging.WARNING):  # every logger, as above
+        offline = NLPContentClassifier("offline")
     assert len(asked) == len(NLTK_RESOURCES)
-    assert "Could not ask NLTK for stopwords" in caplog.text and "index unreachable" in caplog.text
+    said = _said(caplog, offline)
+    assert "Could not ask NLTK for stopwords" in said and "index unreachable" in said
 
 
 def _local_nltk_data() -> bool:

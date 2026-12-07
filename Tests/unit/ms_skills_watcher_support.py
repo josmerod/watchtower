@@ -21,6 +21,9 @@ from src.watchers import base_watcher, ms_skills_watcher
 from src.watchers.ms_skills_watcher import MSAppliedSkillsWatcher
 from Tests.conftest import run_coroutine
 
+# Typed by hand, although T-491 asks for the name of a logger to be read off the object that keeps it: Tests/unit/test_ms_skills_watcher_failed_page.py
+# imports ``LOGGER`` by name and compares ``record.name`` to it, so it must be the name already when that module is imported, and no
+# watcher is built by then. The ``watcher`` fixture fails every test if the name parts ways with the logger the watcher gives itself.
 LOGGER = "Watcher_ms_applied_skills"
 
 # Made up for the tests of the watcher: the host, the key and the address of the page of one skill of the catalog.
@@ -191,7 +194,10 @@ def watcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MSAppliedSkillsW
 
     monkeypatch.setattr(base_watcher, "get_project_root", lambda: tmp_path)
     monkeypatch.setattr(base_watcher, "ensure_directories", make_the_folders)
-    return MSAppliedSkillsWatcher()
+    built = MSAppliedSkillsWatcher()
+    # The two part ways: every reader of the watcher's lines, here and in the modules that import ``LOGGER``, would then read none.
+    assert built.logger.name == LOGGER, (built.logger.name, LOGGER)
+    return built
 
 
 @pytest.fixture
