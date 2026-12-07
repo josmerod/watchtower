@@ -568,11 +568,16 @@ def callback_request_refused(error: Exception):
     loaded with. Such a tab can also send fewer inputs than the callback now declares, which raises ``IndexError``
     inside Dash. Either way the page gets from a 204 what it got from a 500, nothing, and the line says what the
     request asked for. An error a callback of ours raised keeps its traceback, and elsewhere the error is not
-    ours to answer: both go back to Flask. The line says of the error what ``error_text`` keeps (T-410, T-422):
-    Dash also raises subclasses of ``CallbackException`` after a callback of ours ran, with what the callback
-    returned in their message.
+    ours to answer: both go back to Flask. So does every other error (T-451): the 204 is for the three classes
+    Dash raises before any callback of ours runs, ``CallbackException``, ``KeyError`` and ``IndexError``, and for
+    nothing beneath them. After a callback of ours ran, Dash raises subclasses of ``CallbackException`` about what
+    it returned (``InvalidCallbackReturnValue`` and the three schema errors), with the value in their message: a
+    bug of ours, which keeps its 500 and its traceback. The line says of the error what ``error_text`` keeps
+    (T-410, T-422).
     """
     if request.path != "/_dash-update-component" or _raised_by_one_of_our_callbacks(error):
+        raise error
+    if type(error) not in (CallbackException, KeyError, IndexError):  # the class exactly: a subclass is raised after a callback of ours ran
         raise error
     asked = request.get_json(silent=True) or {}
     logger.warning(
