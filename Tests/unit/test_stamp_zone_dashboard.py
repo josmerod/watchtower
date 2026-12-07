@@ -187,7 +187,7 @@ def _texts(component: Any) -> list[str]:
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)
 def test_the_digest_prints_the_week_in_the_hour_of_valencia_whichever_way_its_stamps_say_it(text: str, way: str) -> None:
     """``digest_tab._fmt_dt``: the header of the week, the freshness check and the days of the period."""
-    assert digest_tab._fmt_dt(text) == "28 Nov 2026 13:20"
+    assert digest_tab._fmt_dt(text) == "28 nov 2026 13:20"
 
 
 def test_the_digest_prints_a_stamp_of_another_zone_at_its_instant() -> None:
@@ -195,7 +195,7 @@ def test_the_digest_prints_a_stamp_of_another_zone_at_its_instant() -> None:
 
     ``_fmt_dt`` reads through ``read_stamp()`` (T-428); the module keeps the clock of Madrid it printed in.
     """
-    assert digest_tab._fmt_dt(ANOTHER_ZONE) == "28 Nov 2026 13:20"
+    assert digest_tab._fmt_dt(ANOTHER_ZONE) == "28 nov 2026 13:20"
 
 
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)

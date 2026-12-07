@@ -198,10 +198,10 @@ def test_the_valencia_block_is_there_without_a_digest_and_says_so_without_events
 @pytest.mark.parametrize(
     ("raw", "printed"),
     [
-        ("2026-12-06T03:30:00+00:00", "06 Dec 2026 04:30"),  # winter: one hour
-        ("2026-12-06T03:30:00Z", "06 Dec 2026 04:30"),
-        ("2026-07-01T09:00:00+00:00", "01 Jul 2026 11:00"),  # summer: two
-        ("2026-08-28T11:56:43.193774", "28 Aug 2026 13:56"),  # a stamp without a zone is UTC, and prints like the two above it (T-409)
+        ("2026-12-06T03:30:00+00:00", "6 dic 2026 04:30"),  # winter: one hour
+        ("2026-12-06T03:30:00Z", "6 dic 2026 04:30"),
+        ("2026-07-01T09:00:00+00:00", "1 jul 2026 11:00"),  # summer: two
+        ("2026-08-28T11:56:43.193774", "28 ago 2026 13:56"),  # a stamp without its zone is UTC, and prints like the two above it (T-409)
         ("", ""),
         ("ayer", "ayer"),
     ],
@@ -217,6 +217,21 @@ def test_an_instant_with_its_zone_is_printed_in_valencias_time(raw, printed):
     assert digest_tab._fmt_dt(raw) == printed
 
 
+SPANISH_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+
+@pytest.mark.parametrize("month", range(1, 13))
+def test_every_month_is_named_in_spanish_and_the_day_carries_no_zero(month):
+    """The page speaks Spanish, and Metrics, Notifications and Security name a moment «6 dic 2026 04:30».
+
+    The digest asked ``strftime`` for ``%b``, which answers in the locale of the process: its header said
+    «Semana del 29 Nov … al 06 Dec …» inside a sentence in Spanish, with a zero in front of the day. The month is read
+    from a table now, so the locale of the machine no longer has a say.
+    """
+    at_ten = datetime(2026, month, 6, 10, 6, tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo("Europe/Madrid"))
+    assert digest_tab._fmt_dt(f"2026-{month:02d}-06T10:06:00+00:00") == f"6 {SPANISH_MONTHS[month - 1]} 2026 {at_ten:%H:%M}"
+
+
 def test_the_digest_prints_its_moments_in_valencias_time(tmp_path, monkeypatch):
     """The footer and the subtitle read the instants of the file, with their zone or without it (T-409)."""
     payload = _digest_payload()
@@ -228,9 +243,9 @@ def test_the_digest_prints_its_moments_in_valencias_time(tmp_path, monkeypatch):
     content = _text(digest_tab._render_content(digest_tab._load_digest()))
     layout = _text(digest_tab.render_digest_tab())
 
-    assert "Generado: 06 Dec 2026 04:30" in content
-    assert "Comprobado: 06 Dec 2026 04:15" in content
-    assert "Semana del 29 Nov 2026 04:30 al 06 Dec 2026 04:30" in layout
+    assert "Generado: 6 dic 2026 04:30" in content
+    assert "Comprobado: 6 dic 2026 04:15" in content
+    assert "Semana del 29 nov 2026 04:30 al 6 dic 2026 04:30" in layout
 
     (tmp_path / "data" / "insights" / "digest_latest.json").write_text(json.dumps(_digest_payload()), encoding="utf-8")  # stamps without their zone: UTC
-    assert "Generado: 28 Aug 2026 12:00" in _text(digest_tab._render_content(digest_tab._load_digest()))
+    assert "Generado: 28 ago 2026 12:00" in _text(digest_tab._render_content(digest_tab._load_digest()))

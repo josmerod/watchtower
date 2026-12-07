@@ -30,6 +30,8 @@ logger = get_logger(__name__)
 
 _lock = threading.Lock()
 _MADRID = ZoneInfo("Europe/Madrid")
+# The way the page names a month: in Spanish and in lower case, as Metrics, Notifications and Security name it.
+_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 # hash -> full item dict, filled at render time by every tab that renders a
 # star button, so a toggle callback can create a complete saved record on the
@@ -126,11 +128,12 @@ def toggle_saved(item: dict[str, Any]) -> bool:
 
 
 def saved_when(raw: object) -> str:
-    """The moment an item was saved, on the clock of Madrid: ``28 Aug 2026 19:48``.
+    """The moment an item was saved, on the clock of Madrid: ``28 ago 2026 19:48``.
 
     A stamp that carries its zone is converted, as every record written since T-409. One without it keeps the wall
     clock it was written with: this file dated its items with the clock of the machine, Madrid's in the container,
-    until that day, and those records read the hour their user saw.
+    until that day, and those records read the hour their user saw. The month is named in Spanish and the day carries
+    no zero, as on the other tabs: ``%b`` of ``strftime`` answers in the locale of the process.
 
     Args:
         raw: The ``saved_at`` of a record, as the file holds it.
@@ -145,7 +148,8 @@ def saved_when(raw: object) -> str:
         moment = None
     if moment is None:
         return text
-    return (moment.astimezone(_MADRID) if moment.tzinfo is not None else moment).strftime("%d %b %Y %H:%M")
+    moment = moment.astimezone(_MADRID) if moment.tzinfo is not None else moment
+    return f"{moment.day} {_MONTHS[moment.month - 1]} {moment.year} {moment:%H:%M}"
 
 
 def lookup_candidate(h: str) -> dict[str, Any] | None:
