@@ -275,13 +275,13 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
             write_json_whole(json_file, data)
             self.logger.info(f"Saved {len(data)} entries to {json_file}")
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"Failed creating JSON: {e}")
+            self.logger.error(f"Failed creating JSON: {error_text(e)}")
 
         try:
             df = pd.DataFrame(data)
             df.to_csv(csv_file, index=False, encoding="utf-8")
         except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            self.logger.error(f"Failed creating CSV: {e}")
+            self.logger.error(f"Failed creating CSV: {error_text(e)}")
 
 
 if __name__ == "__main__":

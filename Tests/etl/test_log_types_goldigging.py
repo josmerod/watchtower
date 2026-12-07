@@ -1829,7 +1829,34 @@ GUMROAD_DECODER = [
     pytest.param(Quoted(id="gumroad-a-product-whose-json-cannot-be-decoded", stage=_gumroad_a_product_whose_json_cannot_be_decoded, level="ERROR", line="Error parsing JSON for product 0-1"), "Not JSON: the content of a product, made for this file", id="gumroad-a-product-whose-json-cannot-be-decoded"),
 ]
 
-QUOTED = [*GUMROAD_QUOTED]
+# Audible: two lines, both in the load.
+
+
+def a_release() -> dict[str, Any]:
+    """One release as the transform hands it to the load, read from the page of this file."""
+    return audible.to_record(audible.parse_releases_page(f"<html><body><ul>{A_PAGE_OF_RELEASES}</ul></body></html>")[0])
+
+
+def _audible_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load cannot write its JSON file: its CSV is written all the same, as before."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    monkeypatch.setattr(audible, "write_json_whole", fails_with(mistake))
+    audible.AudibleReleasesETL(max_pages=3).load([a_release()])
+
+
+def _audible_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The load wrote its JSON file and cannot write its CSV."""
+    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
+    audible.AudibleReleasesETL(max_pages=3).load([a_release()])
+
+
+AUDIBLE_QUOTED = [
+    Quoted(id="audible-a-json-file-that-cannot-be-written", stage=_audible_a_json_file_that_cannot_be_written, level="ERROR", line="Failed creating JSON"),
+    Quoted(id="audible-a-csv-file-that-cannot-be-written", stage=_audible_a_csv_file_that_cannot_be_written, level="ERROR", line="Failed creating CSV"),
+]
+
+QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED]
 DECODER_ROWS = [*GUMROAD_DECODER]
 
 
