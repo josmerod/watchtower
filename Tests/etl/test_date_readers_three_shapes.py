@@ -21,6 +21,7 @@ from src.etl.courses import aws_skill_builder_etl as aws
 from src.etl.courses import gcp_skills_boost_etl as gcp
 from src.etl.courses.ms_applied_skills_etl import MsAppliedSkillsETL
 from src.etl.github import trendshift_etl as trendshift
+from src.etl.goldigging import goldigging_youtube_posts as youtube
 from src.etl.opensource import opensource_projects_etl as opensource
 from src.etl.opensource.opensource_projects_etl import OpenSourceProjectsETL
 from src.etl.price_watch import state
@@ -73,7 +74,9 @@ def test_skills_mcp_keeps_the_oldest_sighting_of_a_file_that_says_one_instant_th
 # --- Price watch: when a platform was last read, kept in the state file ---------------------------------------------------
 
 # One reading, half past midnight in Madrid, which is the evening before in UTC: the three shapes of one instant again.
-EVENING_BEFORE = ["2026-12-05T23:30:00Z", "2026-12-06T00:30:00+01:00", "2026-12-05T23:30:00"]
+BEFORE_MIDNIGHT = [pytest.param("2026-12-05T23:30:00Z", id="with Z"), pytest.param("2026-12-06T00:30:00+01:00", id="with +01:00"), pytest.param("2026-12-05T23:30:00", id="without a zone")]
+AFTER_MIDNIGHT = datetime(2026, 12, 6, 0, 15, tzinfo=UTC)  # a quarter past midnight in Madrid, on the 5th still in UTC
+SAME_UTC_DAY = datetime(2026, 12, 5, 23, 45, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("text", SHAPES)
@@ -82,11 +85,11 @@ def test_price_watch_reads_the_last_reading_at_its_instant(text: str) -> None:
     assert state._parse(text) == INSTANT
 
 
-@pytest.mark.parametrize("text", EVENING_BEFORE, ids=["with Z", "with +01:00", "without a zone"])
+@pytest.mark.parametrize("text", BEFORE_MIDNIGHT)
 def test_price_watch_counts_the_day_of_a_reading_in_utc(text: str) -> None:
     """A platform read before midnight of Madrid is read again by the first run after it: its day was the one before in UTC."""
-    assert state.is_due("steam", text, datetime(2026, 12, 6, 0, 15, tzinfo=UTC)) is True
-    assert state.is_due("steam", text, datetime(2026, 12, 5, 23, 45, tzinfo=UTC)) is False  # the same UTC day: not due
+    assert state.is_due("steam", text, AFTER_MIDNIGHT) is True
+    assert state.is_due("steam", text, SAME_UTC_DAY) is False  # the same UTC day: not due
 
 
 # --- Open source: when GitHub was last asked about a repository, kept in the file ------------------------------------
@@ -212,3 +215,26 @@ def test_ms_applied_skills_keeps_the_instant_a_credential_was_detected_however_t
 
     assert credentials[COURSE].first_detected_at == NAIVE
     assert credentials[NEW_COURSE].first_detected_at is not None  # the clock of the run
+
+
+# --- Videos: when a theme of channels was last fetched, kept in the state file -------------------------------------
+
+
+@pytest.mark.parametrize("text", SHAPES)
+def test_youtube_posts_reads_the_last_fetch_at_its_instant(text: str) -> None:
+    """``_utc_moment`` answers an aware moment in UTC, whichever way the state file says it (T-460)."""
+    assert youtube._utc_moment(text) == INSTANT
+
+
+@pytest.mark.parametrize("text", BEFORE_MIDNIGHT)
+def test_youtube_posts_counts_the_day_of_a_fetch_in_utc(text: str) -> None:
+    """A theme fetched before midnight of Madrid is fetched again by the first run after it: its day was the one before in UTC."""
+    assert youtube.theme_is_due("zz-chill", {"zz-chill": text}, AFTER_MIDNIGHT) is True
+    assert youtube.theme_is_due("zz-chill", {"zz-chill": text}, SAME_UTC_DAY) is False  # the same UTC day: not due
+
+
+def test_youtube_posts_orders_the_themes_by_their_last_fetch_however_the_state_wrote_them() -> None:
+    """The stamps of a state are sorted side by side: three themes fetched at one instant come after one fetched the day before."""
+    state = {"a": ZONED, "b": OFFSET, "c": BARE, "old": "2026-12-05T17:05:00Z"}
+
+    assert youtube.run_order(["a", "b", "c", "old"], state) == ["old", "a", "b", "c"]

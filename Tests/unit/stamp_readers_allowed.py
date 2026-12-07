@@ -304,14 +304,38 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         'parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))',
     ): "OURS: the first sighting of a repository, which load_first_seen() reads from the previous files, and the dates the source gives a repository and the start of its period; a value without its zone leaves _datetime_or_none() with the zone of UTC and one with an offset keeps its instant, so a sighting reads the same with Z, with an offset and without a zone, and min() compares aware moments only.",
     # etl/goldigging
-    ("etl/goldigging/epic_free_games_etl.py", "fromisoformat", 'moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/goldigging/epic_free_games_etl.py", "fromisoformat", 'return datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M UTC")'): UNREAD_WHY,
-    ("etl/goldigging/goldigging_pluralsight_courses.py", "fromisoformat", 'item["published_date"] = datetime.fromisoformat(item["published_date"].replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/goldigging/goldigging_youtube_posts.py", "strptime", 'published_at = datetime.strptime(upload_date, "%Y%m%d").isoformat() + "Z"'): UNREAD_WHY,
-    ("etl/goldigging/goldigging_youtube_posts.py", "fromisoformat", 'moment = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))'): UNREAD_WHY,
+    (
+        "etl/goldigging/epic_free_games_etl.py",
+        "fromisoformat",
+        'moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))',
+    ): "SOURCE: the dates an offer of the mirror starts and ends, startsAt, endsAt and publishedAt, as ISO 8601 texts with a Z; _utc_iso() is called on one offer of the answer, and no stamp of ours reaches the line.",
+    (
+        "etl/goldigging/epic_free_games_etl.py",
+        "fromisoformat",
+        'return datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M UTC")',
+    ): "SOURCE: the end date of an offer, read back from the text _utc_iso() built in the same run from the date of the mirror, always in UTC with its offset; the line only lays it out for the «Fecha» column, and no stamp of ours reaches it.",
+    (
+        "etl/goldigging/goldigging_pluralsight_courses.py",
+        "fromisoformat",
+        'item["published_date"] = datetime.fromisoformat(item["published_date"].replace("Z", "+00:00"))',
+    ): "SOURCE: the publication date of a course, published_date, as the listing gives it, an ISO 8601 text with a Z or without a zone; the line is read in transform() from the listing, and no stamp of ours reaches it.",
+    (
+        "etl/goldigging/goldigging_youtube_posts.py",
+        "strptime",
+        'published_at = datetime.strptime(upload_date, "%Y%m%d").isoformat() + "Z"',
+    ): "SOURCE: the upload date of a video, which the listing of the channel gives as eight digits, YYYYMMDD; the line reads that listing and appends a Z, and no stamp of ours reaches it.",
+    (
+        "etl/goldigging/goldigging_youtube_posts.py",
+        "fromisoformat",
+        'moment = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))',
+    ): "OURS: when a theme of channels was last fetched, which theme_is_due() and run_order() read from the state file; a stamp without its zone is taken as UTC and one with an offset is turned into UTC, so one instant reads the same with Z, with an offset and without a zone.",
     ("etl/goldigging/gumroad_scraper_etl.py", "fromisoformat", 'item["fetched_at"] = datetime.fromisoformat(item["fetched_at"].replace("Z", "+00:00"))'): UNREAD_WHY,
     ("etl/goldigging/gumroad_scraper_etl.py", "fromisoformat", 'item["parsed_at"] = datetime.fromisoformat(item["parsed_at"].replace("Z", "+00:00"))'): UNREAD_WHY,
-    ("etl/goldigging/humble_books_etl.py", "fromisoformat", "return datetime.fromisoformat(value) if value else None"): UNREAD_WHY,
+    (
+        "etl/goldigging/humble_books_etl.py",
+        "fromisoformat",
+        "return datetime.fromisoformat(value) if value else None",
+    ): "SOURCE: the dates a bundle of books starts and ends, which the page prints in the data-start-date and data-end-date of its cards, as ISO 8601 dates; a day carries no zone, and no stamp of ours reaches the line.",
     # etl/intelligence
     (
         "etl/intelligence/lesswrong_etl.py",
