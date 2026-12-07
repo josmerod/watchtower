@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import sys
 import threading
 import time
@@ -557,15 +558,19 @@ def _raised_by_one_of_our_callbacks(error: BaseException) -> bool:
 
 
 CLIENT_TEXT_LIMIT = 200
+# Every character str.splitlines() cuts at: each of them ended the line of the log when the page sent one.
+_LINE_BREAK = re.compile(r"[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 
 
 def _cut_client_text(value: object, limit: int = CLIENT_TEXT_LIMIT) -> str:
     """What the page sent in one key of a request, as text of at most ``limit`` characters; a longer one keeps its start and ends with "…" (T-452).
 
     A string is its own text; anything else (``outputs`` is an object or a list) is written as Python prints it, so that a long
-    string nested in it is cut with it.
+    string nested in it is cut with it. A line break is written as its escape (``\\n``): the text is the client's, and a raw one
+    cut the line of the log in two, where the second half passed for a line of its own.
     """
     text = value if isinstance(value, str) else str(value)
+    text = _LINE_BREAK.sub(lambda found: found.group().encode("unicode_escape").decode("ascii"), text)
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
 
 
@@ -620,9 +625,9 @@ _render_watchdog: threading.Thread | None = None
 _render_watchdog_stop = threading.Event()
 
 
-def _callback_outputs(asked: dict) -> dict:
-    """What a callback request asked for, the way the refused-callback line says it."""
-    return {name: asked.get(name) for name in ("output", "outputs")}
+def _callback_outputs(asked: dict) -> str:
+    """What a callback request asked for, its two keys cut the way the refused-callback line cuts them (T-452): the slow-render line quotes it."""
+    return f"output={_cut_client_text(asked.get('output'))}; outputs={_cut_client_text(asked.get('outputs'))}"
 
 
 @server.before_request
@@ -631,7 +636,10 @@ def _callback_request_started() -> None:
     if request.path == "/_dash-update-component":
         asked = request.get_json(silent=True) or {}
         with _render_lock:
-            _render_started[threading.get_ident()] = (time.perf_counter(), {"asked": _callback_outputs(asked), "changed": asked.get("changedPropIds")})  # ids only: input values may be the user's own text
+            _render_started[threading.get_ident()] = (
+                time.perf_counter(),
+                {"asked": _callback_outputs(asked), "changed": _cut_client_text(asked.get("changedPropIds"))},
+            )  # ids only: input values may be the user's own text
 
 
 _DASH_CATCH_ALL = "/<path:path>"  # Dash names a route's endpoint after its rule

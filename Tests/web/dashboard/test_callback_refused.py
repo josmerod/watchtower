@@ -8,12 +8,15 @@ Since T-422 the line says of the error what ``error_text`` keeps (T-410): its cl
 Since T-451 the 204 is for the three classes Dash raises before any callback of ours runs, and for nothing beneath them: what Dash
 raises after a callback of ours ran, about what it returned, goes back to Flask, a 500 with its traceback.
 Since T-452 what the page sent is written cut to 200 characters: the two keys it is asked by, and the error's text too, because
-Dash's message for a callback it does not have quotes the output the page asked for.
+Dash's message for a callback it does not have quotes the output the page asked for. A line break in it is written as its escape.
 """
 
+import ast
 import logging
 import os
 import re
+from pathlib import Path
+
 import pytest
 from dash import Dash, Input, Output, html
 from dash._grouping import SchemaKeysValidationError, SchemaLengthValidationError, SchemaTypeValidationError
@@ -271,3 +274,37 @@ def test_the_line_says_the_two_keys_and_nothing_else_of_the_request(caplog) -> N
     assert not re.search(r"\b(inputs|changedPropIds|state)\b", line), line
     assert _the_ask(line) == THE_ASK + "gone-with-the-deploy.children; outputs={'id': 'gone-with-the-deploy', 'property': 'children'}"
     assert line.count("It asked for ") == 1
+
+
+# --- The two lists of classes, and a line break in what the client sent ---
+
+DECORATED = "server.errorhandler"
+
+
+def test_the_classes_that_answer_204_are_the_classes_the_handler_is_registered_for() -> None:
+    """The decorators name the classes Flask hands the handler, and the condition the ones that answer 204: the same three. One that
+    drifts from the other is a class answered 204 without meaning to, or one refused the 204 it was registered for."""
+    tree = ast.parse(Path(app_module.__file__).read_text(encoding="utf-8"))
+    handler = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "callback_request_refused")
+    registered = {call.args[0].id for call in handler.decorator_list if isinstance(call, ast.Call) and call.args}  # type: ignore[attr-defined]
+    admitted = {element.id for comparison in ast.walk(handler) if isinstance(comparison, ast.Compare) for value in comparison.comparators if isinstance(value, ast.Tuple) for element in value.elts}  # type: ignore[attr-defined]
+
+    assert registered == admitted == {"CallbackException", "KeyError", "IndexError"}
+
+
+@pytest.mark.parametrize(
+    ("sent", "written"),
+    [
+        pytest.param("first\nsecond", "first\\nsecond", id="a line feed"),
+        pytest.param("first\r\nsecond", "first\\r\\nsecond", id="the pair of Windows"),
+        pytest.param("first\u2028second", "first\\u2028second", id="the separator of Unicode"),
+        pytest.param(["first\nsecond"], "['first\\nsecond']", id="inside a list"),
+    ],
+)
+def test_a_line_break_in_what_the_client_sent_is_written_as_its_escape(caplog, sent, written: str) -> None:
+    """What the page sends is the client's text, and a raw line break in it cut the line of the log in two: the second half looked like a
+    line of its own. Every character ``str.splitlines()`` cuts at is written as its escape."""
+    line = _answered(KeyError("id"), {"output": sent, "outputs": sent}, caplog)
+
+    assert "\n" not in line and "\r" not in line and "\u2028" not in line, line
+    assert _the_ask(line) == THE_ASK + written + "; outputs=" + written
