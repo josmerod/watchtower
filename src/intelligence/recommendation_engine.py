@@ -226,10 +226,6 @@ class ContentBasedRecommendationEngine:
 class LearningPathOptimizer:
     """Learning path optimizer (placeholder for future implementation)."""
 
-    def __init__(self):
-        """Initialize the learning path optimizer."""
-        self.logger = logger
-
     def suggest_next_steps(self, user_profile: UserProfile, completed_papers: list[AIResearchPaper]) -> list[str]:
         """Suggest next steps based on completed papers.
 
