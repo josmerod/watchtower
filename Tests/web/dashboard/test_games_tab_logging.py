@@ -12,7 +12,8 @@ A file that is not a list of records, the shape every ETL of the tab writes, is 
 The packs of GG.deals are read only with a key the user opts into (``GGDEALS_API_KEY``): without it their ETL writes
 no file, and on every start of the dashboard without the key the loader of the packs warned that the file was not
 there. The tab asks for the key as the ETL does, by its variable in the environment: without it the missing file is
-said at DEBUG, with the same words, and with it the line warns as before (T-478). The fixture of the sources unsets
+said at DEBUG, naming the cause and not as a warning (a reader of the log counts the lines that begin with
+"Warning"), and with it the line warns as before (T-478). The fixture of the sources unsets
 the variable, so no case depends on the machine, and one case sets a word that was made up for it.
 
 Every source reads, or misses, its file under the directory of the test (fixtures only: nothing under data/ is read
@@ -114,14 +115,19 @@ def a_tracker_file_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, root: Pa
 # --- What the loaders write ---
 
 
-def not_found(kind: str, name: str, path: PathOf, level: int = WARNING) -> tuple[int, str]:
-    """A file that is not there: a warning, at DEBUG for the one whose source needs a key that is not set (T-478)."""
-    return (level, f"Warning ({kind}): File not found at {path(name)}")
+def not_found(kind: str, name: str, path: PathOf) -> tuple[int, str]:
+    """A file that is not there and that its source should have written: a warning."""
+    return (WARNING, f"Warning ({kind}): File not found at {path(name)}")
+
+
+def no_key_no_file(name: str, path: PathOf) -> tuple[int, str]:
+    """The file of a source whose ETL needs a key that is not set: said at DEBUG, naming the cause, and not as a warning (T-478)."""
+    return (DEBUG, f"Bundles: no file at {path(name)}: its ETL writes one only with a key in {games_tab.GGDEALS_ENV_KEY}, and none is set.")
 
 
 def no_bundle_file(path: PathOf) -> list[tuple[int, str]]:
     """What the loader of the packs writes when no file is there and no key is set: a warning for the two files whose ETLs need no key, the one of GG.deals at DEBUG, then the one that closes the load."""
-    return [not_found("Bundles", "bundles.json", path), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path, DEBUG), (WARNING, "Warning (Bundles): No bundle files found or processed.")]
+    return [not_found("Bundles", "bundles.json", path), not_found("Bundles", "humblebundles.json", path), no_key_no_file("ggdeals_bundles.json", path), (WARNING, "Warning (Bundles): No bundle files found or processed.")]
 
 
 LINES = [
@@ -131,13 +137,13 @@ LINES = [
     pytest.param(
         a_file("bundles.json", BUNDLES),
         games_tab.load_bundles_data,
-        lambda path: [(INFO, "Info (Bundles): Loaded 2 bundles from bundles.json."), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path, DEBUG), (INFO, "Info (Bundles): Combined total of 2 bundles.")],
+        lambda path: [(INFO, "Info (Bundles): Loaded 2 bundles from bundles.json."), not_found("Bundles", "humblebundles.json", path), no_key_no_file("ggdeals_bundles.json", path), (INFO, "Info (Bundles): Combined total of 2 bundles.")],
         id="bundles-one-file",
     ),
     pytest.param(
         a_file("bundles.json", []),
         games_tab.load_bundles_data,
-        lambda path: [(INFO, f"Info (Bundles): File {path('bundles.json')} was empty."), not_found("Bundles", "humblebundles.json", path), not_found("Bundles", "ggdeals_bundles.json", path, DEBUG)],
+        lambda path: [(INFO, f"Info (Bundles): File {path('bundles.json')} was empty."), not_found("Bundles", "humblebundles.json", path), no_key_no_file("ggdeals_bundles.json", path)],
         id="bundles-an-empty-file",
     ),
     pytest.param(nothing, games_tab.load_trending_data, lambda path: [not_found("Trending", "itchio_trending.json", path)], id="trending-no-file"),
@@ -278,8 +284,8 @@ def _prefixes(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     return [(level, text.split(":")[0]) for level, text in lines]
 
 
-# The four loaders, with no file under the directory of the test and no key: for the packs a warning for each file whose ETL needs no key, the one of GG.deals at DEBUG (T-478), and the one that closes the load
-NOTHING_FOUND = [(ERROR, "Error (Deals)"), (ERROR, "Error (Giveaways)"), (WARNING, "Warning (Bundles)"), (WARNING, "Warning (Bundles)"), (DEBUG, "Warning (Bundles)"), (WARNING, "Warning (Bundles)"), (WARNING, "Warning (Trending)")]
+# The four loaders, with no file under the directory of the test and no key: for the packs a warning for each file whose ETL needs no key, the one of GG.deals at DEBUG and not as a warning (T-478), and the one that closes the load
+NOTHING_FOUND = [(ERROR, "Error (Deals)"), (ERROR, "Error (Giveaways)"), (WARNING, "Warning (Bundles)"), (WARNING, "Warning (Bundles)"), (DEBUG, "Bundles"), (WARNING, "Warning (Bundles)"), (WARNING, "Warning (Trending)")]
 
 
 def test_the_line_of_the_whole_load_goes_out_at_debug(sources: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
@@ -320,21 +326,24 @@ def test_the_lines_of_the_standalone_app_go_out_at_debug(sources: Path, monkeypa
 # The ETL of the GG.deals bundles reads the site only with a key the user opts into, and writes no file without it: it says
 # so and ends. On every start of the dashboard without the key the loader of the packs then warned that the file was not
 # there. The tab asks for the key as the ETL does, by its variable in the environment, and names the variable as the ETL does.
+# The line goes out at DEBUG and does not begin with "Warning": a reader of the log counts the lines that do, and this one is no loss.
 
 A_KEY_MADE_UP = "a-word-that-opens-nothing"  # made up for these tests: it is set for one test and never leaves this file
 THE_CLOSING_LINE = "Warning (Bundles): No bundle files found or processed."
 
 
 def test_without_the_key_the_missing_gg_deals_file_is_said_at_debug_and_the_other_two_warn(sources: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
-    """No file and no key: the two files whose ETLs need no key warn, the one of GG.deals is said at DEBUG with the same words, and the line that closes the load is the same."""
+    """No file and no key: the two files whose ETLs need no key warn, the one of GG.deals is said at DEBUG with its cause and not as a warning, and the line that closes the load is the same."""
     said, _ = say.what_was_said(games_tab, games_tab.load_bundles_data, caplog, capsys)
 
     def path(name: str) -> str:
         return str(sources / name)
 
     assert [line for level, line in said.lines if level == WARNING] == [not_found("Bundles", "bundles.json", path)[1], not_found("Bundles", "humblebundles.json", path)[1], THE_CLOSING_LINE]
-    assert [line for level, line in said.lines if level == DEBUG] == [not_found("Bundles", "ggdeals_bundles.json", path)[1]]  # the same words
-    assert [line for _, line in said.lines] == [not_found("Bundles", name, path)[1] for name in BUNDLE_FILES] + [THE_CLOSING_LINE]  # in the order of the loader
+    said_at_debug = no_key_no_file("ggdeals_bundles.json", path)[1]
+    assert [line for level, line in said.lines if level == DEBUG] == [said_at_debug]
+    assert not said_at_debug.startswith("Warning") and all(level == WARNING for level, line in said.lines if line.startswith("Warning"))  # a reader of the log counts the lines that do
+    assert [line for _, line in said.lines] == [not_found("Bundles", "bundles.json", path)[1], not_found("Bundles", "humblebundles.json", path)[1], said_at_debug, THE_CLOSING_LINE]  # in the order of the loader
     assert said.printed == []
 
 

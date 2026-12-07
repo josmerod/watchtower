@@ -368,12 +368,12 @@ def load_bundles_data():
 
     for file_path, store_name_default, currency_default, key in file_paths_with_store:
         if not file_exists(file_path):
-            line = f"Warning (Bundles): File not found at {file_path}"
-            # The ETL of a file that needs a key writes none while the key is not set (T-478): the file is not missing, and the line goes out at DEBUG.
             if key and not os.getenv(key):
-                logger.debug(line)
+                # The ETL of a file that needs a key writes none while the key is not set (T-478): the file is not missing. Said at DEBUG, and not as a
+                # warning: a reader of the log counts the lines that begin with "Warning", and this one is no loss.
+                logger.debug(f"Bundles: no file at {file_path}: its ETL writes one only with a key in {key}, and none is set.")
             else:
-                logger.warning(line)
+                logger.warning(f"Warning (Bundles): File not found at {file_path}")
             continue  # Skip this file
 
         try:
