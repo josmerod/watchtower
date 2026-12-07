@@ -16,7 +16,7 @@ text) and about the two stamps the dashboard writes itself, which name UTC and t
 
 import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -207,6 +207,18 @@ def test_the_cinema_tab_says_when_it_was_updated_in_the_hour_of_the_cinemas_whic
 def test_the_cinema_tab_prints_a_stamp_of_another_zone_at_its_instant() -> None:
     """``_updated_line`` reads through ``read_stamp()`` and keeps the clock of Madrid (T-428): ``+02:00`` is 13:20 there."""
     assert cinema_tab._updated_line({"generated_at": ANOTHER_ZONE}) == "Actualizado: 28 nov 2026 · 13:20"
+
+
+def test_the_cinema_tab_reads_the_day_and_the_time_of_a_pass_as_the_listing_prints_them() -> None:
+    """T-428: ``_day`` and ``_start`` read the date of a source, and stay as they are.
+
+    A day printed ``YYYY-MM-DD`` and a time printed ``HH:MM`` on the listing of a cinema: no stamp of ours reaches them. The
+    tab gives the time the zone of Madrid, and a time that is no clock time starts never.
+    """
+    assert cinema_tab._day("2026-11-28") == date(2026, 11, 28) and cinema_tab._day("28/11/2026") is None
+
+    assert cinema_tab._start({"time": "19:30"}, date(2026, 11, 28)) == datetime(2026, 11, 28, 19, 30, tzinfo=cinema_tab._MADRID)
+    assert cinema_tab._start({"time": "7:30 pm"}, date(2026, 11, 28)) == cinema_tab._NEVER
 
 
 @pytest.mark.parametrize(("text", "way"), SAID_CASES, ids=SAID_IDS)

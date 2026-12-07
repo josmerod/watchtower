@@ -127,6 +127,12 @@ def test_the_price_tab_reads_a_stamp_of_another_offset_at_its_instant() -> None:
     assert price_watch_tab.footer_text({"generated_at": stamped(MOMENT, ANOTHER_ZONE)}, []) == "Última lectura: 28 nov 2026 12:20 UTC · 0 productos · 0 plataformas"
 
 
+def test_the_price_tab_reads_the_day_of_a_date_and_nothing_else() -> None:
+    """T-428: ``short_day`` reads the first ten signs of a date as a day of the source, and stays so: no zone reaches it."""
+    assert price_watch_tab.short_day("2026-11-28T12:20:00+00:00") == price_watch_tab.short_day("2026-11-28") == "28 nov"
+    assert price_watch_tab.short_day("28/11/2026") == "28/11/2026"
+
+
 @pytest.mark.parametrize("way", WAY_IDS)
 def test_the_aids_tab_reads_the_day_of_a_record_the_same(way: str) -> None:
     """``spanish_public_aid_tab.py:183``: the day of a deadline, from a date or a stamp, in UTC."""
