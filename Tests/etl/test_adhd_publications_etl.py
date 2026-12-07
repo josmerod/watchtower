@@ -467,7 +467,7 @@ def test_transform_handles_empty_input(adhd_etl_instance):
     assert transformed_papers == []
 
 
-def test_transform_handles_missing_critical_fields(adhd_etl_instance, caplog):
+def test_transform_handles_missing_critical_fields(adhd_etl_instance):
     # 'title' is a required field in ADHDPublication Pydantic model
     malformed_data = [
         {"title": "Valid Title", "authors": ["Author A"], "url": "https://pubmed.ncbi.nlm.nih.gov/1"},
@@ -475,19 +475,8 @@ def test_transform_handles_missing_critical_fields(adhd_etl_instance, caplog):
         {"title": "No URL", "authors": ["Author C"]},  # missing url
     ]
 
-    # To capture logs from adhd_etl_instance.logger specifically:
-    # Method 1: Patch the logger on the instance if it's already configured
-    # with patch.object(adhd_etl_instance.logger, 'error') as mock_logger_error:
-    #     transformed_papers = adhd_etl_instance.transform(malformed_data)
-    #     assert mock_logger_error.call_count >= 1 # At least one error for the missing title
-
-    # Method 2: Use pytest's caplog fixture (simpler if logger is standard logging)
-    # This requires the logger used in the ETL to propagate to root or be captured by pytest.
-    # BaseETL's logger is named after the class, so it should be captured by caplog.
-
-    import logging  # Required for caplog to work with named loggers
-
-    caplog.set_level(logging.ERROR, logger="ADHDPublicationETL")  # Ensure we capture errors from this logger
+    # What the transform answers is asserted below; no log line is read here. (Until T-472 the test set the level of a
+    # logger "ADHDPublicationETL", which no module creates today, and read nothing from it.)
 
     transformed_papers = adhd_etl_instance.transform(malformed_data)
 
