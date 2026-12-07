@@ -169,7 +169,7 @@ def test_a_bundle_page_that_cannot_be_loaded_is_logged_by_its_title_and_the_type
 
 
 def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The line of ``transform`` quotes a local error of the parser, which stays as it is; it named the bundle by its address."""
+    """The line of ``transform`` says a local error of the parser by its class and its message; it printed the exception as it was, and named the bundle by its address."""
     first, second = _two_bundles("")
     real_parse = books_etl.parse_bundle_page
 
@@ -185,7 +185,7 @@ def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by
         books = _etl().transform(pages)
 
     assert books == []  # the page that was read holds no book: the run goes on as before
-    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to read bundle Tech Bundle A: unrecognised page"]  # a local error keeps its message
+    assert [line.message for line in s.loud(caplog, BOOKS_LOGGER)] == ["Failed to read bundle Tech Bundle A: ValueError: unrecognised page"]  # a local error keeps its message, after its class
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -2097,7 +2097,22 @@ PLURALSIGHT_DECODER = [
     pytest.param(Quoted(id="pluralsight-a-file-of-the-run-before-that-is-not-json", stage=_pluralsight_a_file_of_the_run_before_that_is_not_json, level="WARNING", line="Could not load existing courses"), "[not json: the file of a run before, made for this file", id="pluralsight-a-file-of-the-run-before-that-is-not-json"),
 ]
 
-QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED, *SCAVENGING_QUOTED, *PLURALSIGHT_QUOTED]
+# Humble books: one line, in the transform. Its comment kept the message on the ground that the error is a local one, of the
+# parser; the handler catches everything, and is given an error of any class here.
+
+
+def _books_a_bundle_page_that_cannot_be_parsed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The page of one bundle cannot be parsed: it gives no book, and the bundle costs that bundle alone, as before."""
+    first, _ = _two_bundles("")
+    monkeypatch.setattr(books_etl, "parse_bundle_page", fails_with(mistake))
+    return _etl().transform([books_etl.HumbleBundlePage(bundle=first, html="<html></html>")])
+
+
+BOOKS_QUOTED = [
+    Quoted(id="humble-books-a-bundle-page-that-cannot-be-parsed", stage=_books_a_bundle_page_that_cannot_be_parsed, level="ERROR", line="Failed to read bundle Tech Bundle A"),
+]
+
+QUOTED = [*GUMROAD_QUOTED, *AUDIBLE_QUOTED, *DEEPLEARNINGAI_QUOTED, *SCAVENGING_QUOTED, *PLURALSIGHT_QUOTED, *BOOKS_QUOTED]
 DECODER_ROWS = [*GUMROAD_DECODER, *DEEPLEARNINGAI_DECODER, *SCAVENGING_DECODER, *PLURALSIGHT_DECODER]
 
 

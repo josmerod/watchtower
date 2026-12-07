@@ -248,8 +248,8 @@ class HumbleBooksETL(BaseETL[HumbleBundlePage, HumbleBook]):
             try:
                 parsed.append(parse_bundle_page(page))
             except Exception as e:  # broad by design: a page the parser does not recognise must not take the others down
-                # The bundle by its title: an address has no place at ERROR. The message stays: the error is a local one, of the parser (T-410)
-                self.logger.error(f"Failed to read bundle {page.bundle.title}: {e}")
+                # The bundle by its title, and what error_text keeps of the error (T-410): the class, and the message of a local error alone. An address has no place at ERROR.
+                self.logger.error(f"Failed to read bundle {page.bundle.title}: {error_text(e)}")
 
         books = merge_books(parsed)
         self.logger.info(f"{len(books)} books across {len(parsed)} bundles.")
