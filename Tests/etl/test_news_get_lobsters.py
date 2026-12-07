@@ -13,6 +13,7 @@ import json
 import logging
 from pathlib import Path
 
+import feedparser
 import pytest
 import requests
 import tenacity
@@ -140,3 +141,55 @@ def test_a_feed_with_one_entry_is_saved_as_before(root: Path, monkeypatch: pytes
     dated = list((root / "data" / "news").glob("lobsters_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
     assert (root / "data" / "news" / "lobsters_latest.csv").is_file()
+
+
+# --- The error of the parser is said as T-410 says an error, never as it is (T-465) ---
+# The warning of a feed that did not parse interpolated the exception of the parser as text. Its message can carry the address of the feed, and
+# with it what the address carries. The line says now what error_text keeps of the error: its class, and its message only when it quotes no
+# address. The feed is named as before, by its name, and the run ends as it ended.
+MADE_UP = "https://example.invalid/feeds/lobsters/feed.xml"  # made up: the address the error of the parser quotes below; no site answers it
+TRUNCATED = ONE_ENTRY.partition(b"<item>")[0]  # a channel that is never closed: the strict parser stops on it
+
+
+def _parser_that_stops_with(monkeypatch: pytest.MonkeyPatch, lost: Exception) -> None:
+    """The parser reads the feed for real and hands it back as one it stopped on, with ``lost`` as its error, as feedparser does when its strict
+    parser gives up."""
+    real_parse = feedparser.parse
+
+    def parse(body: bytes) -> feedparser.FeedParserDict:
+        parsed = real_parse(body)
+        parsed["bozo"] = 1
+        parsed["bozo_exception"] = lost
+        return parsed
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+
+
+def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the module's logger wrote."""
+    return [record.getMessage() for record in caplog.records if record.name == "LobstersETL"]
+
+
+def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_and_the_class_of_an_error_whose_message_quotes_the_address(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-465: the line interpolated the exception of the parser as text. It names the feed, as before, and says the error the way T-410 says one:
+    its class, and its message only when it quotes no address. The entry is returned, as before."""
+    _parser_that_stops_with(monkeypatch, ValueError(f"could not parse {MADE_UP}"))
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(ONE_ENTRY))
+    caplog.set_level(logging.WARNING, logger="LobstersETL")
+
+    assert [entry["title"] for entry in etl.fetch_lobsters()] == [TITLE]  # the entry is returned, as before
+
+    assert _lines(caplog) == ["Lobsters feed parse warning: ValueError"]
+    assert "example.invalid" not in caplog.text and "could not parse" not in caplog.text  # neither the address nor the message
+
+
+def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_of_it(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The error of the parser itself quotes no address: its class and where it stopped are said."""
+    monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(TRUNCATED))
+    caplog.set_level(logging.WARNING, logger="LobstersETL")
+
+    assert etl.fetch_lobsters() == []  # no entry in it, as before
+
+    (line, *others) = _lines(caplog)
+    assert not others and line.startswith("Lobsters feed parse warning: SAXParseException: ")
+    assert "example.invalid" not in caplog.text
