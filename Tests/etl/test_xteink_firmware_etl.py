@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import feedparser
 import pytest
 import requests
 
@@ -180,6 +181,57 @@ def test_long_notes_are_cut_and_a_repeated_title_is_not() -> None:
 
     assert len(record["summary"]) == etl.SUMMARY_MAX_CHARS and record["summary"].endswith("…")
     assert record["summary"].startswith("A note that goes on.")  # the headline went out, whoever spaced the title
+
+
+# --- T-465: the refusal of an answer without a release says the error of the parser the way T-410 says one ---
+# The message of the refusal carried the exception of the parser as text, inside the message of a local error, and the wrapper of the entry point
+# writes that message. The message keeps its words and says now what error_text keeps of the error of the parser: its class, and its message only
+# when it quotes no address. With no error of the parser, it says what it said. The address here is made up (https://example.invalid/...).
+MADE_UP = "https://example.invalid/feeds/xteink/duet/releases.atom"  # made up: the address the error of the parser quotes below; no site answers it
+ILL_FORMED = b'<feed xmlns="http://www.w3.org/2005/Atom"><title>Release notes from duet-xteink</title>'  # a feed that is never closed: the strict parser stops on it
+WELL_FORMED_WITHOUT_A_RELEASE = b'<feed xmlns="http://www.w3.org/2005/Atom"><title>Release notes from duet-xteink</title></feed>'
+
+
+def _parser_that_stops_with(monkeypatch: pytest.MonkeyPatch, lost: Exception) -> None:
+    """The parser reads the document for real and hands it back as one it stopped on, with ``lost`` as its error, as feedparser does when its
+    strict parser gives up."""
+    real_parse = feedparser.parse
+
+    def parse(document: bytes) -> feedparser.FeedParserDict:
+        parsed = real_parse(document)
+        parsed["bozo"] = 1
+        parsed["bozo_exception"] = lost
+        return parsed
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+
+
+def test_the_refusal_of_an_answer_without_a_release_names_the_source_and_the_class_of_a_parser_error_whose_message_quotes_an_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-465: the message of the refusal carried the text of the parser's exception. It names the source and says the error the way T-410 says one:
+    its class, and its message only when it quotes no address. The answer is refused all the same."""
+    _parser_that_stops_with(monkeypatch, ValueError(f"could not parse {MADE_UP}"))
+
+    with pytest.raises(ValueError) as refused:
+        etl.parse_release_feed(b"", "duet")
+
+    assert str(refused.value) == "Duet: no release in the answer (ValueError)"  # neither the address nor the message
+    assert "example.invalid" not in str(refused.value) and "could not parse" not in str(refused.value)
+
+
+def test_the_refusal_of_an_ill_formed_answer_names_the_source_and_the_class_of_the_error_of_the_parser() -> None:
+    """An empty document that is not well-formed: the error of the parser itself quotes no address, and its class and where it stopped are said."""
+    with pytest.raises(ValueError) as refused:
+        etl.parse_release_feed(ILL_FORMED, "duet")
+
+    assert str(refused.value).startswith("Duet: no release in the answer (SAXParseException: ")
+
+
+def test_the_refusal_of_an_answer_the_parser_read_without_an_error_says_what_it_said() -> None:
+    """A feed that is well-formed and holds no release: the parser left no error, and the message is the one it always was."""
+    with pytest.raises(ValueError) as refused:
+        etl.parse_release_feed(WELL_FORMED_WITHOUT_A_RELEASE, "duet")
+
+    assert str(refused.value) == "Duet: no release in the answer ()"
 
 
 # --- The BookFusion Ink index ---
