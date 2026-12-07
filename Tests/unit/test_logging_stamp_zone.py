@@ -10,22 +10,26 @@ Those clocks answer plain values without a zone, and ``astimezone()`` reads such
 has no ``time.tzset``), which is the call added here. So this file has its own: a ``datetime`` whose ``fromtimestamp()``
 answers one of its instances, and whose ``astimezone()`` on one of them names the zone of the clock, as CPython names the
 zone of the process.
+
+``MADRID`` is the real zone (T-466), not a fixed hour ahead of UTC: its offset belongs to the date, so the test asks for
+it at the moment of the record. ``utcoffset(None)`` answers nothing for a zone with changes of hour.
 """
 
 import json
 import logging
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime, tzinfo
 
 import pytest
 
 from src.utils import logging as logging_module
 from Tests.etl.clocks import MADRID
 
-# A moment with its zone, so that the epoch is one number wherever the test runs.
-MOMENT = datetime(2026, 11, 28, 6, 0, tzinfo=UTC)
+# Two moments with their zone, so that the epoch is one number wherever the test runs: one on each side of the changes of hour.
+WINTER = datetime(2026, 11, 28, 6, 0, tzinfo=UTC)
+SUMMER = datetime(2026, 7, 28, 6, 0, tzinfo=UTC)
 
 
-def _clock_of(zone: timezone) -> type[datetime]:
+def _clock_of(zone: tzinfo) -> type[datetime]:
     """``datetime`` for a process whose zone is ``zone``: a timestamp read without a zone is the wall clock of the zone, an instance of the class, and ``astimezone()`` on it names the zone."""
 
     class Clock(datetime):
@@ -44,10 +48,10 @@ def _clock_of(zone: timezone) -> type[datetime]:
     return Clock
 
 
-def _record() -> logging.LogRecord:
-    """A record created at ``MOMENT``."""
+def _record(moment: datetime) -> logging.LogRecord:
+    """A record created at ``moment``."""
     record = logging.LogRecord("etl.example", logging.INFO, __file__, 1, "a line", None, None)
-    record.created = MOMENT.timestamp()
+    record.created = moment.timestamp()
     return record
 
 
@@ -55,20 +59,24 @@ def _stamp(record: logging.LogRecord) -> str:
     return json.loads(logging_module.StructuredFormatter().format(record))["timestamp"]
 
 
-@pytest.mark.parametrize(("zone", "stamp"), [(MADRID, "2026-11-28T07:00:00+01:00"), (UTC, "2026-11-28T06:00:00+00:00")], ids=["in Madrid", "in UTC"])
-def test_the_stamp_is_the_wall_clock_of_the_zone_and_ends_with_its_offset(monkeypatch: pytest.MonkeyPatch, zone: timezone, stamp: str) -> None:
+# The zone, the moment of the record and its stamp: an hour ahead of UTC in a Madrid winter and two in its summer (T-466).
+CASES = [(MADRID, WINTER, "2026-11-28T07:00:00+01:00"), (MADRID, SUMMER, "2026-07-28T08:00:00+02:00"), (UTC, WINTER, "2026-11-28T06:00:00+00:00")]
+
+
+@pytest.mark.parametrize(("zone", "moment", "stamp"), CASES, ids=["in Madrid in winter", "in Madrid in summer", "in UTC"])
+def test_the_stamp_is_the_wall_clock_of_the_zone_and_ends_with_its_offset(monkeypatch: pytest.MonkeyPatch, zone: tzinfo, moment: datetime, stamp: str) -> None:
     """The production container runs in Madrid and the runner of CI in UTC: in each, the hour is the one of the zone and the offset follows it.
 
     Until now the stamp was ``2026-11-28T07:00:00`` in one process and ``2026-11-28T06:00:00`` in the other, and nothing said which was which.
     """
     monkeypatch.setattr(logging_module, "datetime", _clock_of(zone))
 
-    written = _stamp(_record())
+    written = _stamp(_record(moment))
 
     assert written == stamp
     read = datetime.fromisoformat(written)  # the real datetime: the stamp alone places the record on the timeline
-    assert read.timestamp() == MOMENT.timestamp()  # the same instant
-    assert read.utcoffset() == zone.utcoffset(None)
+    assert read.timestamp() == moment.timestamp()  # the same instant
+    assert read.utcoffset() == zone.utcoffset(moment)  # the offset of the zone on the date of the record
 
 
 def test_with_the_real_clock_the_stamp_names_the_zone_of_the_machine() -> None:
