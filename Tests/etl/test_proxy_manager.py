@@ -25,7 +25,7 @@ from src.etl.expanded.github_analytics_etl import GithubAnalyticsETL
 from src.etl.expanded.openalex_etl import OpenAlexETL
 from src.etl.news.microsiervos_etl import MicrosiervosETL
 from src.etl.proxy_manager import ProxyManager
-from src.utils.logging import _NoRetryLines, _keep_the_retry_lines_of_urllib3_out
+from src.utils.logging import WatchtowerLogger, _NoAddressLines, _keep_the_addresses_of_urllib3_out
 
 PROXIES = ["http://proxy1:8080", "http://proxy2:8080"]
 
@@ -35,6 +35,7 @@ PATH = "/path"
 KEY = "NOT-A-REAL-KEY"
 ASKED = "/path?key=NOT-A-REAL-KEY"  # what the transport sees of the address: its path and its query
 POOL = "urllib3.connectionpool"  # the logger the connection pool of urllib3 writes through
+CONNECTION = "urllib3.connection"  # the logger of the connection of urllib3, which reads the answer of a request
 
 
 def test_the_proxies_take_turns() -> None:
@@ -153,12 +154,150 @@ def test_another_line_of_the_pool_still_reaches_the_handlers(caplog) -> None:
 
 def test_the_filter_sits_once_on_each_logger_even_if_the_root_is_configured_again() -> None:
     """``configure_logging`` may run again in a process. One filter per logger, never a pile of them."""
-    filters = {name: [type(one) for one in logging.getLogger(name).filters] for name in (POOL, COUNTER)}
-    assert filters == {POOL: [_NoRetryLines], COUNTER: [_NoRetryLines]}  # the root was configured at import, as in every process of the project
+    loggers = (POOL, COUNTER, CONNECTION)
+    filters = {name: [type(one) for one in logging.getLogger(name).filters] for name in loggers}
+    assert filters == {name: [_NoAddressLines] for name in loggers}  # the root was configured at import, as in every process of the project
 
-    _keep_the_retry_lines_of_urllib3_out()
+    _keep_the_addresses_of_urllib3_out()
 
-    assert {name: [type(one) for one in logging.getLogger(name).filters] for name in (POOL, COUNTER)} == filters
+    assert {name: [type(one) for one in logging.getLogger(name).filters] for name in loggers} == filters
+
+
+# --- the line of headers that cannot be parsed (T-433) ---
+#
+# The filter of T-423 dropped the lines of a retry and let through another line of the same library with the address in it. When
+# ``http.client`` reads a defect in the headers of an answer, the connection of urllib3 logs at WARNING, under ``urllib3.connection``,
+# «Failed to parse headers (url=…)»: the address of the request, key included, the headers as they came, and a traceback. The
+# same filter drops it. Nothing doubles the library here: a connection whose socket is made up answers with bytes that are made
+# up too, and ``http.client`` parses them.
+#
+# The line of the request itself is another matter. At DEBUG the pool writes «"GET /path?key=…" HTTP/1.1»: the address again,
+# and no filter drops it. It does not reach the common log because the root logger sits at INFO and ``urllib3`` has no level of
+# its own: the level is what keeps it out, and the last test of this section pins it.
+
+HEADER_LINE = "Failed to parse headers (url="  # how the line begins; the address follows, its port written out
+SAID_ADDRESS = f"https://{HOST}:443{ASKED}"  # the address as the lines of urllib3 hold it
+REQUEST_LINE = f'https://{HOST}:443 "GET {ASKED} HTTP/1.1"'  # how the line of the request begins, at DEBUG under the pool
+ANSWER = b"HTTP/1.1 200 OK\r\nX-Broken\r\nContent-Length: 0\r\n\r\n"  # made up: a header without a colon, which http.client reads with a defect
+
+
+def _a_connection_that_answers(monkeypatch, answer: bytes) -> list[bytes]:
+    """The pool builds a connection whose socket answers ``answer``, a made-up socket that keeps what was sent on it. Above the
+    socket everything is the real code: ``http.client`` parses the bytes and urllib3 reads the headers. No request leaves."""
+
+    class Socket:
+        def sendall(self, data: bytes) -> None:
+            sent.append(bytes(data))
+
+        def makefile(self, *args, **kwargs) -> io.BytesIO:
+            return io.BytesIO(answer)
+
+        def settimeout(self, *args: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    sent: list[bytes] = []
+
+    def new_conn(pool):
+        connection = pool.ConnectionCls(host=pool.host, port=pool.port, timeout=pool.timeout.connect_timeout)
+        connection.sock = Socket()
+        connection.is_verified = True  # the socket was never wrapped in TLS: without this the pool would warn
+        return connection
+
+    monkeypatch.setattr(urllib3.connectionpool.HTTPSConnectionPool, "_new_conn", new_conn)
+    return sent
+
+
+def _records_made_by(monkeypatch, name: str) -> list[logging.LogRecord]:
+    """Every record the logger ``name`` hands over to be handled, before any filter reads it: what the library tried to write."""
+    made: list[logging.LogRecord] = []
+    handle = logging.Logger.handle
+
+    def spying(logger: logging.Logger, record: logging.LogRecord) -> None:
+        if logger.name == name:
+            made.append(record)
+        handle(logger, record)
+
+    monkeypatch.setattr(logging.Logger, "handle", spying)
+    return made
+
+
+def test_the_line_of_headers_that_cannot_be_parsed_is_dropped_with_its_address_and_its_traceback(monkeypatch, caplog) -> None:
+    """The case of the row: urllib3 wrote «Failed to parse headers (url=https://…:443/path?key=…)», a traceback under it, and
+    nothing filtered ``urllib3.connection``. The record is still made; no handler reads it."""
+    sent = _a_connection_that_answers(monkeypatch, ANSWER)
+    made = _records_made_by(monkeypatch, CONNECTION)
+
+    response = ProxyManager().get_session().get(ADDRESS, timeout=5)
+
+    assert response.status_code == 200 and f"GET {ASKED} HTTP/1.1".encode() in b"".join(sent)  # the premise: the request went through the pool
+    assert len(made) == 1 and made[0].levelname == "WARNING"  # the premise: the library writes one line for these headers, and the filter saw it
+    assert made[0].getMessage().startswith(f"{HEADER_LINE}{SAID_ADDRESS}): "), made[0].getMessage()
+    assert made[0].exc_info is not None, "a traceback goes with the line"
+    assert [record.getMessage() for record in caplog.records if record.name == CONNECTION] == []
+    assert HEADER_LINE not in caplog.text and "Traceback" not in caplog.text, caplog.text
+    assert HOST not in caplog.text and PATH not in caplog.text and KEY not in caplog.text, caplog.text
+
+
+@pytest.mark.parametrize(("logger", "level"), [("urllib3", logging.INFO), (CONNECTION, logging.DEBUG), (COUNTER, logging.DEBUG)])
+def test_a_level_another_module_gives_urllib3_later_does_not_bring_the_header_line_back(monkeypatch, caplog, logger: str, level: int) -> None:
+    """As with the lines of a retry: the record is dropped before any level is read. The pool at DEBUG is not among these levels:
+    it would write its own line of the request, which only the level keeps out (the last test of this section)."""
+    _a_connection_that_answers(monkeypatch, ANSWER)
+    made = _records_made_by(monkeypatch, CONNECTION)
+
+    with caplog.at_level(level, logger=logger):
+        assert ProxyManager().get_session().get(ADDRESS, timeout=5).status_code == 200
+
+    assert len(made) == 1 and made[0].levelname == "WARNING"  # the premise: the line was made
+    assert HEADER_LINE not in caplog.text and "Traceback" not in caplog.text, caplog.text
+    assert HOST not in caplog.text and PATH not in caplog.text and KEY not in caplog.text, caplog.text
+
+
+class _Collector(logging.Handler):
+    """A handler that keeps every record it is handed, at any level."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_under_the_configuration_of_the_root_logger_the_debug_line_of_the_pool_is_never_made(monkeypatch, caplog) -> None:
+    """``configure_logging``, as the first ``get_logger`` of a process runs it, gives the root logger and its two handlers the
+    level of the settings, INFO, and ``urllib3`` gets no level of its own. The pool writes at DEBUG the line of the request:
+    there it is below the level and is never made, while a WARNING of the pool does reach the handlers."""
+    sent = _a_connection_that_answers(monkeypatch, ANSWER)
+    session = ProxyManager().get_session()
+    root = logging.getLogger()
+    level_before = root.level
+
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(root, "handlers", [])  # the list the configuration fills; the handlers of pytest stay on the root's own list
+            scoped.setattr(WatchtowerLogger, "_configured", False)
+            WatchtowerLogger.configure_logging()
+
+            assert root.level == logging.INFO
+            assert [handler.level for handler in root.handlers] == [logging.INFO, logging.INFO], "the console and the file, at the level of the root"
+            collector = _Collector()
+            root.handlers[:] = [collector]  # what reaches the handlers of the root under this configuration, and nothing is written
+
+            assert session.get(ADDRESS, timeout=5).status_code == 200 and f"GET {ASKED} HTTP/1.1".encode() in b"".join(sent)  # the request went through the pool
+
+            logging.getLogger(POOL).warning("Connection pool is full, discarding connection: %s. Connection pool size: %s", HOST, 10)
+            assert [record.getMessage() for record in collector.records] == [f"Connection pool is full, discarding connection: {HOST}. Connection pool size: 10"], "a WARNING of the pool reaches the handlers; the line of the request, at DEBUG, was never made"
+
+        # The premise of the pin: with its logger at DEBUG the pool writes the line of the request, the address in it, and no filter drops it
+        with caplog.at_level(logging.DEBUG, logger=POOL):
+            session.get(ADDRESS, timeout=5)
+        assert any(message.startswith(REQUEST_LINE) for message in (record.getMessage() for record in caplog.records if record.name == POOL)), caplog.text
+    finally:
+        root.setLevel(level_before)
 
 
 # --- a 429 is the caller's to handle (T-434) ---

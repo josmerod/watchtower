@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import re
@@ -987,6 +988,66 @@ def test_a_run_whose_transport_gave_up_says_it_once_at_error_and_never_through_u
     assert new_conn.call_count == 16  # four connections per attempt of the stage, four attempts of the stage
     said = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name]
     assert [message for level, message in said if level == "ERROR"] == ["extract failed after 4 attempts: ConnectionError"]
+    assert [record.getMessage() for record in caplog.records if record.name.startswith("urllib3")] == []
+    _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
+
+
+ANSWER = b"HTTP/1.1 200 OK\r\nX-Broken\r\nContent-Length: 0\r\n\r\n"  # made up: a header without a colon, which http.client reads with a defect
+
+
+def _a_connection_that_answers(monkeypatch, answer: bytes) -> list[logging.LogRecord]:
+    """The pool builds a connection whose socket answers ``answer``, a made-up socket: above it everything is the real code of
+    urllib3 and of ``http.client``, which parses the bytes, and no request leaves (the same double as in ``test_proxy_manager.py``).
+
+    Returns the records ``urllib3.connection`` hands over, before any filter reads them: the line the library writes for these headers.
+    """
+
+    class Socket:
+        def sendall(self, data: bytes) -> None:
+            pass
+
+        def makefile(self, *args, **kwargs) -> io.BytesIO:
+            return io.BytesIO(answer)
+
+        def settimeout(self, *args: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    def new_conn(pool):
+        connection = pool.ConnectionCls(host=pool.host, port=pool.port, timeout=pool.timeout.connect_timeout)
+        connection.sock = Socket()
+        connection.is_verified = True  # the socket was never wrapped in TLS: without this the pool would warn
+        return connection
+
+    monkeypatch.setattr(urllib3.connectionpool.HTTPSConnectionPool, "_new_conn", new_conn)
+
+    made: list[logging.LogRecord] = []
+    handle = logging.Logger.handle
+
+    def spying(logger: logging.Logger, record: logging.LogRecord) -> None:
+        if logger.name == "urllib3.connection":
+            made.append(record)
+        handle(logger, record)
+
+    monkeypatch.setattr(logging.Logger, "handle", spying)
+    return made
+
+
+def test_a_run_whose_answer_carries_a_defective_header_reads_it_and_says_no_address_through_urllib3(monkeypatch, caplog):
+    """The other line of urllib3 with the address in it (T-433): at WARNING, under ``urllib3.connection``, «Failed to parse
+    headers (url=…)» with a traceback, when ``http.client`` reads a defect in the headers of the answer. The run reads the
+    answer, a 200, and the log holds neither the address nor the key."""
+    etl = AskingThroughTheTransportETL()
+    _no_proxies(etl, monkeypatch)
+    made = _a_connection_that_answers(monkeypatch, ANSWER)
+
+    with caplog.at_level(logging.INFO):  # as the common log: nothing below INFO
+        assert etl.run().is_successful
+
+    assert len(made) == 1 and made[0].levelname == "WARNING"  # the premise: the library writes one line for these headers, and the filter saw it
+    assert HOST in made[0].getMessage() and KEY in made[0].getMessage()
     assert [record.getMessage() for record in caplog.records if record.name.startswith("urllib3")] == []
     _nothing_of_the_message(caplog.text, *(str(record.__dict__) for record in caplog.records))
 
