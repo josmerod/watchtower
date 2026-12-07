@@ -969,11 +969,12 @@ def listing_browser_that(monkeypatch: pytest.MonkeyPatch, module: ModuleType, er
 
 @pytest.fixture()
 def scraper_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """The project root is ``tmp_path`` for an ETL built on the base class: its data folder, its checkpoints, its run summaries and its metrics land there, never under data/ of the checkout. No wait between two attempts, and no real browser: a test that reaches the one of the module forgot its own."""
+    """The project root is ``tmp_path`` for an ETL built on the base class: its data folder, its checkpoints, its run summaries and its metrics land there, never under data/ of the checkout. No wait between two attempts, and no real browser: a test that reaches the one of the module forgot its own. And the loop of ``extract()`` through the helper of the suite, in a thread (T-321): both listings reach ``asyncio.run`` from a thread where no loop runs, so a test that calls ``extract()`` or ``run()`` runs no coroutine on the thread of pytest."""
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
     monkeypatch.setattr(etl_base.time, "sleep", lambda seconds: None)
     for listing in (gumroad, viajeros):  # both import the browser by name at their top
         monkeypatch.setattr(listing, "async_playwright", no_browser)
+    monkeypatch.setattr(asyncio, "run", run_coroutine)  # extract() runs its loop through the helper, in a thread
     return tmp_path
 
 
