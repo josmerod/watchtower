@@ -155,10 +155,26 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"{day} {month} {year}", "%d %b %Y")'): UNREAD_WHY,
     ("etl/adhd/adhd_publications_etl.py", "strptime", 'dt = datetime.strptime(f"01 {month} {year}", "%d %b %Y")'): UNREAD_WHY,
     # etl/analytics
-    ("etl/analytics/weekly_digest_etl.py", "timestamp", "cutoff = now.timestamp() - LOOKBACK_DAYS * 86400"): UNREAD_WHY,
-    ("etl/analytics/weekly_digest_etl.py", "strptime", 'event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)'): UNREAD_WHY,
-    ("etl/analytics/weekly_digest_etl.py", "timestamp", 'event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)'): UNREAD_WHY,
-    ("etl/analytics/weekly_digest_etl.py", "timestamp", "if event_time >= now.timestamp() - LOOKBACK_DAYS * 86400:"): UNREAD_WHY,
+    (
+        "etl/analytics/weekly_digest_etl.py",
+        "timestamp",
+        "cutoff = now.timestamp() - LOOKBACK_DAYS * 86400",
+    ): "OURS: the epoch of the clock of the module, made aware by _now_in_utc(), less the days of the window; it is taken from that clock and no date is read by hand.",
+    (
+        "etl/analytics/weekly_digest_etl.py",
+        "strptime",
+        'event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)',
+    ): "SOURCE: the name of a file of event of the courses watcher, fourteen digits that are the wall clock of UTC at which the watcher wrote it; the name of a file is no stamp of ours, and the zone is given on the line.",
+    (
+        "etl/analytics/weekly_digest_etl.py",
+        "timestamp",
+        'event_time = datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=UTC).timestamp()  # named in UTC (T-334)',
+    ): "OURS: the epoch of the moment the line builds from the name of the file with the zone of UTC; no other date is read by hand.",
+    (
+        "etl/analytics/weekly_digest_etl.py",
+        "timestamp",
+        "if event_time >= now.timestamp() - LOOKBACK_DAYS * 86400:",
+    ): "OURS: the epoch of the clock of the module, made aware by _now_in_utc(), less the days of the window, against which an event is counted; no date is read by hand.",
     # etl/arxiv
     (
         "etl/arxiv/hf_daily_papers_etl.py",
