@@ -25,7 +25,6 @@ from typing import Any
 import feedparser
 import requests
 
-# Add the project root to the path to ensure imports work correctly
 from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
