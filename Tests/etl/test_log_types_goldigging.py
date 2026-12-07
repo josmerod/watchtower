@@ -193,17 +193,26 @@ def test_a_bundle_page_that_cannot_be_parsed_is_logged_by_its_title_and_never_by
 
 
 class Catalog(NamedTuple):
-    """A scraper of Class Central: its module, its class, the name of its logger, the words its last line starts with, and what it says when it read nothing."""
+    """A scraper of Class Central: its module, its class, the name of its logger, the words its last line starts with, what it says when it read nothing,
+    and the lines it says of the dump of a page that could not be read (T-477), after the line of the page."""
 
     module: ModuleType
     scraper: type
     logger: str
     failed: str
     read_nothing: str
+    evidence: tuple[str, ...] = ()
 
 
 COURSERA = Catalog(coursera, coursera.CourseraScraper, coursera.logger.name, "Coursera courses ETL failed", "Coursera courses ETL read nothing: no course was read from the Class Central catalog; nothing was saved and the previous file is kept")
-DEEPLEARNINGAI = Catalog(deeplearningai, deeplearningai.ClassCentralScraper, deeplearningai.logger.name, "Class Central courses ETL failed", "Class Central Coursera courses ETL read nothing: no course was read from the provider catalog; nothing was saved and the previous file is kept")
+DEEPLEARNINGAI = Catalog(
+    deeplearningai,
+    deeplearningai.ClassCentralScraper,
+    deeplearningai.logger.name,
+    "Class Central courses ETL failed",
+    "Class Central Coursera courses ETL read nothing: no course was read from the provider catalog; nothing was saved and the previous file is kept",
+    evidence=("Page 1 could not be read: its HTML is kept as evidence in data/classcentral/debug/page_failed.html and its screenshot in data/classcentral/debug/page_failed.png",),
+)
 CATALOGS = [pytest.param(COURSERA, id="coursera"), pytest.param(DEEPLEARNINGAI, id="deeplearningai")]
 
 
@@ -310,7 +319,7 @@ def test_a_page_that_cannot_be_loaded_is_logged_by_its_number_and_the_type_of_th
         courses = run_coroutine(catalog.scraper(max_pages=3).scrape_courses())
 
     assert courses == [] and len(browser.visited) == 2  # the visit that establishes the cookies, then the first page: the crawl ends there
-    assert [line.message for line in s.loud(caplog, catalog.logger)] == ["Error processing page 1: Error"]
+    assert [line.message for line in s.loud(caplog, catalog.logger)] == ["Error processing page 1: Error", *catalog.evidence]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -339,7 +348,7 @@ def test_a_run_whose_request_fails_names_the_type_keeps_the_frames_and_exits_one
 
     assert stopped.value.code == 1
     said = s.loud(caplog, catalog.logger)
-    assert [line.message.split("\n", 1)[0] for line in said] == ["Error processing page 1: Error", f"{catalog.failed}: RuntimeError: {catalog.read_nothing}"]
+    assert [line.message.split("\n", 1)[0] for line in said] == ["Error processing page 1: Error", *catalog.evidence, f"{catalog.failed}: RuntimeError: {catalog.read_nothing}"]
     assert all(line.traceback is False for line in said)  # no traceback object on a record either: it quotes every message of the chain
     frames = said[-1].message
     assert frames.startswith(f"{catalog.failed}: RuntimeError: {catalog.read_nothing}\nTraceback (most recent call last):\n")
@@ -1884,9 +1893,13 @@ A_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": 
 
 
 def a_scraper_of_a_catalog(monkeypatch: pytest.MonkeyPatch, where: Path) -> deeplearningai.ClassCentralScraper:
-    """The scraper of DeepLearningAI with its folder under ``where``: the root of the project is doubled, and no folder of the checkout is made."""
+    """The scraper of DeepLearningAI with its folder under ``where``: the root of the project is doubled, and no folder of the checkout is made.
+
+    ``ensure_directories`` makes the folders it is asked for under ``where``, as the real one does under the root of the project: since T-477 the
+    scraper no longer creates its debug folder when it is built, which is what made the folder of the catalog exist here.
+    """
     monkeypatch.setattr(deeplearningai, "get_project_root", lambda: str(where))
-    monkeypatch.setattr(deeplearningai, "ensure_directories", lambda directories: None)
+    monkeypatch.setattr(deeplearningai, "ensure_directories", lambda directories: [Path(where, directory).mkdir(parents=True, exist_ok=True) for directory in directories])
     return deeplearningai.ClassCentralScraper(max_pages=1)
 
 
