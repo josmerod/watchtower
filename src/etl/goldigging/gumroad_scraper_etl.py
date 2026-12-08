@@ -8,7 +8,6 @@ import asyncio
 import concurrent.futures
 import json
 from pathlib import Path
-from typing import cast
 
 from playwright.async_api import Browser, Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -38,7 +37,7 @@ def what_was_refused(error: Exception) -> str:
     """What the model refused of a record of the file of the run before: its fields and the kind of refusal, never their values
     (``name: missing, url: url_parsing``). Any other error is said as ``error_text`` says it (T-493)."""
     if isinstance(error, ValidationError):
-        return ", ".join(".".join(str(part) for part in cast("tuple[int | str, ...]", refused["loc"])) + ": " + refused["type"] for refused in error.errors())
+        return ", ".join(".".join(str(part) for part in refused["loc"]) + ": " + refused["type"] for refused in error.errors())
     return error_text(error)
 
 
