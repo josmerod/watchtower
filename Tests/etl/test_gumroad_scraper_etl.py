@@ -30,7 +30,6 @@ from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from Tests.conftest import run_coroutine
 
-LOGGER = "ETL.gumroad_scraper"  # the name the base class gives the logger of the ETL
 FILE = Path("data") / "gumroad_scraper" / "output" / "gumroad_free_products.json"  # where the load writes, under the root of the settings
 KEPT_PAGE = Path("data") / "gumroad_scraper" / "output" / "debug_page_content.html"  # the evidence of a page that could not be read (T-449)
 THE_ADDRESS = "https://example.invalid/products/search?key=NOT-A-REAL-KEY"  # made up, the key too: what the call log of the browser repeats
@@ -173,9 +172,9 @@ def the_kept_page() -> Path:
     return Path(get_settings().project_root) / KEPT_PAGE
 
 
-def loud(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """``(level, message)`` of each line at WARNING or above that the logger of the ETL wrote, in order."""
-    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.levelno >= logging.WARNING]
+def loud(etl: module.GumroadScraperETL, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line at WARNING or above that the logger of ``etl`` wrote, in order (its name is read off the instance, T-491)."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelno >= logging.WARNING]
 
 
 def says_no_address(caplog: pytest.LogCaptureFixture) -> None:
@@ -252,13 +251,15 @@ def test_an_offset_whose_end_cannot_be_read_is_asked_three_times_and_the_reading
     """T-480. The end of the search cannot be read at offset 2: the offset is asked for again, with a pause before each new ask, as for a page that fails (T-414), and the third failed ask ends the reading with an ``ETLError`` that names the offset and what was read until then. Its HTML is kept as evidence once, when the reading gives the offset up (T-449)."""
     browser = a_browser_over(monkeypatch, unread.pages, unread.refuses)
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
+    etl = a_scraper_with_a_previous_file()
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         with pytest.raises(ETLError) as caught:
-            a_scraper_with_a_previous_file().extract()
+            etl.extract()
 
     assert browser.asked == [0, 2, 2, 2]  # asked three times, and the reading ends there
     assert error_text(caught.value) == f"ETLError: {unread.line}" and caught.value.context == {"etl_name": "gumroad_scraper", "phase": "extract"}
-    assert loud(caplog) == [*unread.said * 3, ("ERROR", unread.line), ("WARNING", EVIDENCE)]
+    assert loud(etl, caplog) == [*unread.said * 3, ("ERROR", unread.line), ("WARNING", EVIDENCE)]
     assert the_kept_page().read_text(encoding="utf-8") == unread.held  # the page of the last ask, as the browser held it
     says_no_address(caplog)
 
@@ -271,7 +272,7 @@ def test_through_the_base_class_the_run_fails_and_the_file_of_the_run_before_sta
     attempts = etl.max_retries + 1
     ended = None
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         try:
             etl.run()
         except ETLError as error:  # the way the run ends when its reading fails
@@ -281,7 +282,7 @@ def test_through_the_base_class_the_run_fails_and_the_file_of_the_run_before_sta
     assert ended is not None and error_text(ended) == f"ETLError: ETL process 'gumroad_scraper' failed: ETLError: {unread.line}"
     assert browser.asked == [0, 2, 2, 2] * attempts  # three asks of the offset per attempt of the base class, and no more
     assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
-    assert loud(caplog).count(("ERROR", unread.line)) == attempts
+    assert loud(etl, caplog).count(("ERROR", unread.line)) == attempts
     assert "All results processed" not in caplog.text  # the search was never said to be over
     assert KEY not in caplog.text
 
@@ -291,12 +292,14 @@ def test_a_read_of_the_end_that_raises_once_and_answers_next_is_one_warning_and_
     pages = {offset: a_page_of(offset, 2, total=6) for offset in (0, 2, 4)}
     browser = a_browser_over(monkeypatch, pages, lambda offset, ask, read: THE_PAGE_IS_GONE if (offset, ask, read) == (2, 1, THE_READ_OF_THE_END) else None)  # the end of the search at offset 2, on its first ask alone
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
-        products = a_scraper_with_a_previous_file().extract()
+    etl = a_scraper_with_a_previous_file()
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        products = etl.extract()
 
     assert [product.product_id for product in products] == ["0-1", "0-2", "2-1", "2-2", "4-1", "4-2"]  # every offset is read, once
     assert browser.asked == [0, 2, 2, 4]  # the offset is asked again, and the search goes on
-    assert loud(caplog) == [("ERROR", "Error at offset 2: Error"), ("WARNING", "The end of the search could not be read at offset 2 on 1 ask before this one: it is read now")]
+    assert loud(etl, caplog) == [("ERROR", "Error at offset 2: Error"), ("WARNING", "The end of the search could not be read at offset 2 on 1 ask before this one: it is read now")]
     assert not the_kept_page().exists()  # an ask that fails and is followed by a good one keeps nothing (T-449)
     says_no_address(caplog)
 
@@ -306,14 +309,14 @@ def test_the_end_of_the_search_reached_ends_the_run_well_with_every_offset_read(
     browser = a_browser_over(monkeypatch, {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)})
     etl = a_scraper_with_a_previous_file()
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         etl.run()
 
     assert etl.metrics.is_successful and etl.metrics.records_loaded == 4
     assert browser.asked == [0, 2]  # each offset once
     assert [product["product_id"] for product in json.loads(the_file().read_text(encoding="utf-8"))] == ["0-1", "0-2", "2-1", "2-2", "kept"]  # what it read first, then the run before
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("All results processed")] == ["All results processed: 4/4"]
-    assert loud(caplog) == [] and not the_kept_page().exists()  # the search that is over is no failure
+    assert loud(etl, caplog) == [] and not the_kept_page().exists()  # the search that is over is no failure
 
 
 # The limit of a run (T-480): what ``max_items`` means when the command line gives none

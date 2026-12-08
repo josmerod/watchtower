@@ -137,7 +137,6 @@ def test_a_course_without_a_stamp_is_the_oldest_and_takes_the_stamp_of_the_run_t
 
 # --- What the reading keeps, and what it says per page (T-477) ---#
 
-LOGGER = "ETL.pluralsight_courses"  # the name the base class gives the logger of the ETL
 KEPT_PAGE = "data/pluralsight_courses/output/debug_page_failed_playwright.html"  # as the line of a page that could not be read names the file
 KEPT_NAME = "debug_page_failed_playwright.html"
 FIRST_SELECTOR = 'div[data-cy*="course"]'  # the first selector the reading of a page asks for
@@ -244,29 +243,29 @@ def _files(etl: module.PluralsightETL) -> list[str]:
     return sorted(path.name for path in etl.output_dir.iterdir())
 
 
-def _said(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
-    """What the ETL said at ``level``, one line per record."""
-    return [record.getMessage() for record in caplog.records if record.name == LOGGER and record.levelno == level]
+def _said(etl: module.PluralsightETL, caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    """What the ETL said at ``level``, one line per record, among those written under its logger (its name is read off the instance, T-491)."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == level]
 
 
-def _loud(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """What the ETL said at WARNING or above: the level and the line."""
-    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.levelno >= logging.WARNING]
+def _loud(etl: module.PluralsightETL, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """What the ETL said at WARNING or above, among those written under its logger: the level and the line."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelno >= logging.WARNING]
 
 
 def test_a_run_where_every_page_loads_leaves_no_file_and_says_nothing_of_a_page_at_info(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """Until T-477 every run saved ``debug_page_1_playwright.html`` with a line at INFO, and wrote one line at INFO per page and per course. A page that loads leaves
     nothing in the folder of the run; what is said per page and per course is said at DEBUG, with the same words; the address of each page (T-446) and the line
     that closes the run stay at INFO."""
-    caplog.set_level(logging.DEBUG, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer([_Element("beta", "Beta"), _Element("gamma", "Gamma")]))
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
 
     courses = _read(etl)
 
     assert _titles(courses) == ["Alpha", "Beta", "Gamma"] and page.visited == [1, 2]
     assert _files(etl) == []  # no debug page of a run where every page loads
-    assert _said(caplog, logging.INFO) == [f"Navigating to: {etl.browse_url}?sort=new&page={number}" for number in (1, 2)] + ["Extracted 3 courses total"]
-    said_at_debug = _said(caplog, logging.DEBUG)
+    assert _said(etl, caplog, logging.INFO) == [f"Navigating to: {etl.browse_url}?sort=new&page={number}" for number in (1, 2)] + ["Extracted 3 courses total"]
+    said_at_debug = _said(etl, caplog, logging.DEBUG)
     for line in ("Extracting from page 1", "Extracting from page 2", "Found 1 elements with selector:", "Found 2 elements with selector:", "Found 1 course elements on page 1", "Found 2 course elements on page 2", "Successfully extracted course: Alpha", "Successfully extracted course: Beta", "Successfully extracted course: Gamma"):
         assert any(message.startswith(line) for message in said_at_debug)  # said per page and per course, at DEBUG
     assert not [message for message in said_at_debug if message.startswith("Saved debug HTML")]  # the line that said where the page was saved is gone
@@ -274,27 +273,27 @@ def test_a_run_where_every_page_loads_leaves_no_file_and_says_nothing_of_a_page_
 
 def test_a_page_read_by_the_parser_says_its_line_at_debug(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """No selector gave an element and the parser found the course links in the HTML: the line that says how many is said at DEBUG, with its words."""
-    caplog.set_level(logging.DEBUG, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer(held='<html><body><a href="/courses/delta">Delta</a></body></html>'))
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
 
     assert _titles(_read(etl)) == ["Delta"]
 
-    assert [message for message in _said(caplog, logging.DEBUG) if message.startswith("Found ")] == ["Found 1 course links via BeautifulSoup", "Found 1 course elements on page 1"]
-    assert "Found 1 course links via BeautifulSoup" not in _said(caplog, logging.INFO)
+    assert [message for message in _said(etl, caplog, logging.DEBUG) if message.startswith("Found ")] == ["Found 1 course links via BeautifulSoup", "Found 1 course elements on page 1"]
+    assert "Found 1 course links via BeautifulSoup" not in _said(etl, caplog, logging.INFO)
 
 
 def test_a_page_that_cannot_be_read_keeps_its_html_and_one_line_names_the_file_by_its_path(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """T-477: the page that fails keeps its HTML as evidence, under the one name that the next page that fails overwrites, and one line at WARNING names the file by
     its path from the root of the project, never an address. The page gives no course and the next one is read, as before."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer(navigation=TIMED_OUT), _Answer([_Element("gamma", "Gamma")]))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     courses = _read(etl)
 
     assert _titles(courses) == ["Alpha", "Gamma"] and page.visited == [1, 2, 3]
     assert _files(etl) == [KEPT_NAME]  # the page that loaded left nothing
     assert (etl.output_dir / KEPT_NAME).read_text(encoding="utf-8") == A_PAGE  # what the browser held
-    assert _loud(caplog) == [
+    assert _loud(etl, caplog) == [
         ("ERROR", f"Error extracting page 2: Error: {TIMED_OUT}"),
         ("WARNING", f"Page 2 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
     ]
@@ -316,13 +315,13 @@ def test_the_next_page_that_fails_overwrites_the_dump(monkeypatch: pytest.Monkey
 def test_a_page_that_showed_no_course_in_time_and_has_none_keeps_its_html(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """The wait for the course selectors ran out, and the page gave no course either: the page could not be read, and its HTML is the evidence of what the site
     answered, as in Viajeros Piratas since T-449. The line of the wait stays, as before."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer(wait=THE_WAIT_RAN_OUT))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert _read(etl) == []
 
     assert _files(etl) == [KEPT_NAME]
-    assert _loud(caplog) == [
+    assert _loud(etl, caplog) == [
         ("WARNING", "No course selectors found on page 1, continuing anyway"),
         ("WARNING", f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
     ]
@@ -330,34 +329,34 @@ def test_a_page_that_showed_no_course_in_time_and_has_none_keeps_its_html(monkey
 
 def test_a_page_whose_wait_ran_out_and_then_gave_its_courses_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """The wait ran out and the reading went on, as it does, and found the courses: the page was read, and nothing is kept of it (T-449)."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")], wait=THE_WAIT_RAN_OUT))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert _titles(_read(etl)) == ["Alpha"]
 
-    assert _files(etl) == [] and _loud(caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
+    assert _files(etl) == [] and _loud(etl, caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
 
 
 def test_a_page_that_loads_and_brings_no_course_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """The page loaded and shows none of its selectors nor any course link: an empty answer. Nothing is kept and nothing is said at WARNING or above."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer())
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert _read(etl) == []
 
-    assert _files(etl) == [] and _loud(caplog) == []
+    assert _files(etl) == [] and _loud(etl, caplog) == []
 
 
 def test_when_the_html_cannot_be_read_one_line_says_so_and_no_file_is_written(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """The evidence never decides how the run ends: the browser holds nothing, one line at WARNING says so by the class of the error, and no file is written.
     The page gives no course, as before."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer(content_error=GONE))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert _read(etl) == []
 
     assert _files(etl) == []
-    assert _loud(caplog) == [
+    assert _loud(etl, caplog) == [
         ("ERROR", f"Error extracting page 1: Error: {GONE}"),
         ("WARNING", f"The HTML of page 1 could not be kept as evidence: Error: {GONE}"),
     ]
@@ -374,23 +373,23 @@ def test_when_the_html_cannot_be_read_one_line_says_so_and_no_file_is_written(mo
 def test_the_wait_for_the_selectors_catches_the_errors_of_the_browser_and_goes_on(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raised: Exception) -> None:
     """The wait for the course selectors catches what the browser raises: the two classes its package gives, ``TimeoutError`` and ``Error``, under which its private
     ``TargetClosedError`` sits. It does what it did inside: one line at WARNING, and the reading goes on."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")], wait=raised))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert _titles(_read(etl)) == ["Alpha"]
 
-    assert _loud(caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
+    assert _loud(etl, caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
 
 
 def test_an_error_of_another_class_out_of_the_wait_is_not_hidden_by_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """Until T-477 a bare ``except`` took anything out of the wait, a task cancelled or an interrupt included, and the reading went on as if no selector had shown.
     An error of another class comes out of the wait now, and the handler of the page says it by its class, as every error of a page."""
-    caplog.set_level(logging.WARNING, logger=LOGGER)
     etl, page = _reading(monkeypatch, _Answer(wait=RuntimeError("not the error of a browser")))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert _read(etl) == []
 
-    assert _loud(caplog) == [
+    assert _loud(etl, caplog) == [
         ("ERROR", "Error extracting page 1: RuntimeError: not the error of a browser"),
         ("WARNING", f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
     ]

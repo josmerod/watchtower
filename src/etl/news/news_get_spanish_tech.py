@@ -15,7 +15,7 @@ import feedparser
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
-from src.etl.news._feed import utc_name_as_offset
+from src.utils.datetime_utils import zone_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
@@ -39,20 +39,20 @@ def _parse_date(date_str: str) -> str:
     the sort and the date it shows; the search service), so the entry sorts and shows as before. The freshness watcher takes no date for
     it: until T-390 the invented one made the file look published at every run.
 
-    A date that names UTC (``GMT``, ``UTC``, ``UT``, ``Z``) is saved as the offset it is. Until T-390 (2) it went through ``%Z``, which
-    drops the zone (and does not know ``UT``, which stayed raw): the stamp came out without one.
+    A date that ends in a zone name of the table (``GMT``, ``UTC``, ``UT``, ``Z``, ``CET``) is saved as the offset it is, on every machine
+    (T-390, T-482); one that ends in any other zone name stays as it was written, and one line names the zone.
     """
     if not date_str:
         return ""
-    # The zone name as the offset it is ("Sat, 05 Dec 2026 10:00:00 GMT" becomes "... +00:00"): strptime reads that with %z, and with its zone
-    text = utc_name_as_offset(date_str)
+    # A zone name at the end is written as the offset it is first ("Sat, 05 Dec 2026 10:00:00 GMT" becomes "... +00:00"), through the table of
+    # src/utils/datetime_utils.py: no format reads a name, and the date keeps its zone on every machine (T-390, T-482)
+    text = zone_name_as_offset(date_str, logger=logger)
     try:
         return datetime.fromisoformat(text).isoformat()
     except ValueError:
         pass
     for fmt in [
         "%a, %d %b %Y %H:%M:%S %z",
-        "%a, %d %b %Y %H:%M:%S %Z",
         "%Y-%m-%dT%H:%M:%S%z",
     ]:
         try:

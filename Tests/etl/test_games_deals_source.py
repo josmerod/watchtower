@@ -439,3 +439,142 @@ def test_what_the_line_about_a_malformed_feed_quotes_carries_no_address(feeds, t
     malformed = _lines_of_a_malformed_feed(caplog)
     assert malformed == [f"{MALFORMED[name]}SAXParseException: <unknown>:2:0: syntax error"]
     assert "http" not in malformed[0] and "Maintenance" not in malformed[0]  # neither an address nor the body
+
+
+# --- What the nine lines that wrote an exception as it was say (T-483) ---
+# Six of them interpolated the exception with ``exc_info=True``, so the whole traceback went under the line; three more
+# did the same inside the blocks that read an entry. What these blocks catch is local: a write, a DataFrame, the fields of
+# an entry, a step of the run. But a traceback prints the message of the exception, and the message of one a request raises
+# repeats an address, with what the address carries (T-410). Each line says now what error_text keeps of the error: its
+# class, and its message only when it quotes no address, and no traceback goes with it. The address here is made up.
+MADE_UP_ERROR = "https://example.invalid/a?token=x"  # the address the errors below quote: made up, no site answers it
+
+
+def _error_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+
+
+def _no_traceback_and_no_address(caplog: pytest.LogCaptureFixture, message: str) -> None:
+    """No record carries a traceback, and no line the address the error quoted or its message."""
+    assert all(record.exc_info is None for record in caplog.records)
+    assert "example.invalid/a" not in caplog.text and message not in caplog.text
+
+
+def test_the_line_of_a_write_that_failed_names_the_class_of_an_error_whose_message_quotes_an_address(feeds, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-483: the line of ``_save`` printed the exception and its traceback."""
+
+    def no_room(source: str, target: str) -> None:
+        raise OSError(f"[Errno 28] writing {MADE_UP_ERROR}: no space left on the device")
+
+    monkeypatch.setattr(etl.os, "replace", no_room)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl._save(etl.pd.DataFrame([{"title": "A"}]), "deals") is False
+
+    assert _error_lines(caplog) == ["Error saving deals data: OSError"]
+    _no_traceback_and_no_address(caplog, "no space left")
+
+
+def test_the_line_of_a_serialisation_that_failed_names_the_class_of_an_error_whose_message_quotes_an_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-483: the other line of ``_save`` printed the exception and its traceback."""
+
+    def cannot_serialise(self, *args, **options):
+        raise TypeError(f"cannot serialise a frame read from {MADE_UP_ERROR}")
+
+    monkeypatch.setattr(etl.pd.DataFrame, "to_csv", cannot_serialise)
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
+
+    assert etl._save(etl.pd.DataFrame([{"title": "A"}]), "bundles") is False
+
+    assert _error_lines(caplog) == ["An unexpected error occurred while saving bundles: TypeError"]
+    _no_traceback_and_no_address(caplog, "cannot serialise")
+
+
+class _EntryWhoseDescriptionRaises(dict):
+    """An entry that raises while it is read, with an address in the message of its error."""
+
+    def __init__(self, title: str = "Broken one"):
+        super().__init__(title=title, link="https://example.invalid/x/broken", published="")
+        self.title = title
+        self.link = "https://example.invalid/x/broken"
+
+    @property
+    def description(self):
+        raise ValueError(f"could not read the description at {MADE_UP_ERROR}")
+
+
+TWO_ENTRIES = {  # a feed whose two entries can be read: the first is replaced by one that raises, and the other is saved
+    "deals": _rss([_deal("Cheap", "0,47", 93, "Fanatical"), _deal("Pricey", "10,80", 6, "Steam")]),
+    "bundles": _rss([_bundle("Two tiers", [("one", "4,57"), ("two", "12,30")], ["Alpha", "Beta"]), _bundle("One tier", [("one", "1,00")], ["Gamma"])]),
+    "giveaways": _rss([_giveaway("Live one", 48), _giveaway("Live two", 24)]),
+}
+KEPT = {"deals": ["Pricey"], "bundles": ["One tier"], "giveaways": ["Live two"]}  # the entry each feed still saves
+
+
+def _a_feed_whose_first_entry_raises(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
+    """The parser reads ``body`` for real and hands it back with its first entry replaced by one that raises; the other feeds it
+    parses untouched."""
+    real_parse = etl.feedparser.parse
+
+    def parse(document: bytes, *args, **options):
+        parsed = real_parse(document, *args, **options)
+        if document == body:
+            parsed["entries"] = [_EntryWhoseDescriptionRaises(), *parsed.entries[1:]]
+        return parsed
+
+    monkeypatch.setattr(etl.feedparser, "parse", parse)
+
+
+@pytest.mark.parametrize(("name", "said"), [("deals", "deal"), ("bundles", "bundle"), ("giveaways", "giveaway")])
+def test_the_line_of_an_entry_that_could_not_be_read_names_the_class_of_an_error_whose_message_quotes_an_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, name: str, said: str) -> None:
+    """T-483: the three lines printed the exception and its traceback. The entry is skipped and the other one is saved, as before."""
+    feeds["bodies"][_feed_url(name)] = TWO_ENTRIES[name]
+    _a_feed_whose_first_entry_raises(monkeypatch, TWO_ENTRIES[name])
+
+    with caplog.at_level(logging.WARNING):
+        etl.main()  # no SystemExit: one entry of the feed was read
+
+    assert [line for line in _error_lines(caplog) if line.startswith("Error processing")] == [f"Error processing {said} entry 'Broken one': ValueError"]
+    _no_traceback_and_no_address(caplog, "could not read the description")
+    assert [record["title"] for record in _records(tmp_path, name)] == KEPT[name]
+
+
+def _a_sort_that_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    def cannot_sort(self, *args, **options):
+        raise TypeError(f"cannot sort a frame read from {MADE_UP_ERROR}")
+
+    monkeypatch.setattr(etl.pd.DataFrame, "sort_values", cannot_sort)
+
+
+@pytest.mark.parametrize("name", list(SAID_AS))
+def test_the_line_of_a_frame_that_could_not_be_prepared_names_the_class_of_an_error_whose_message_quotes_an_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """T-483: the three lines printed the exception and their traceback. Nothing of that feed is saved and the run fails, as before."""
+    previous = _previous_file(tmp_path / "data" / "games", name)
+    feeds["bodies"] = {url: _rss([]) for url in LIVE}  # only this feed holds an entry: its line is the only one of its kind
+    feeds["bodies"][_feed_url(name)] = TWO_ENTRIES[name]
+    _a_sort_that_raises(monkeypatch)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert [line for line in _error_lines(caplog) if line.startswith("An unexpected error occurred while preparing")] == [f"An unexpected error occurred while preparing {name}: TypeError"]
+    _no_traceback_and_no_address(caplog, "cannot sort")
+    assert previous.read_bytes() == PREVIOUS
+
+
+def test_the_line_of_a_step_that_raises_out_of_its_own_blocks_names_the_class_of_an_error_whose_message_quotes_an_address(feeds, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-483: the wrapper of the run printed the exception and its traceback. The steps around it run, and the run fails, as before."""
+
+    def get_bundles() -> bool:
+        raise RuntimeError(f"the step broke at {MADE_UP_ERROR}")
+
+    monkeypatch.setattr(etl, "get_bundles", get_bundles)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1
+    assert _error_lines(caplog) == ["Games ETL process failed in get_bundles: RuntimeError", "Games ETL process finished with a feed that could not be read"]
+    _no_traceback_and_no_address(caplog, "the step broke")
+    assert _records(tmp_path, "deals") and _records(tmp_path, "giveaways")

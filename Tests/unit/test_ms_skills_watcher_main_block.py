@@ -22,7 +22,7 @@ import pytest
 from src.watchers import ms_skills_watcher
 from Tests.unit.ms_skills_watcher_support import HOST, KEY, page_refused
 
-MODULE_LOGGER = "src.watchers.ms_skills_watcher"
+MODULE_LOGGER = ms_skills_watcher.logger.name  # read off the module, which takes its logger at import; never typed (T-491)
 
 # How the line of the standalone run names the dump: its path from the root of the project.
 DUMP = "data/watchers/ms_applied_skills/events/debug/ms_skills_page_failed.html"
@@ -67,8 +67,9 @@ def test_the_standalone_run_prints_the_result_alone_and_writes_no_path_by_hand()
 
 
 def test_the_module_takes_its_logger_at_import_and_the_standalone_run_speaks_through_it() -> None:
-    """The logger of the module at import, named by its path since the module has an entry point; the block says everything else
-    through it, the error through ``error_text`` and its frames, and never with ``exc_info``."""
+    """The logger of the module at import, by one literal, and that literal is the name the logger got; that the name is the path of
+    the module, since it has an entry point, Tests/unit/test_etl_logger_names.py holds. The block says everything else through it,
+    the error through ``error_text`` and its frames, and never with ``exc_info``."""
     tree = _tree()
     taken_at_import = [ast.unparse(node) for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "logger" for target in node.targets)]
     assert taken_at_import == [f"logger = get_logger('{MODULE_LOGGER}')"], taken_at_import

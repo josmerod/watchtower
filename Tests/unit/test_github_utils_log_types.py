@@ -23,7 +23,7 @@ import requests
 from src.utils import github_utils
 from src.utils.github_utils import _GitHubRateLimiter, get_github_repo_info, get_github_repo_info_batch
 
-LOGGER = "src.utils.github_utils"
+LOGGER = github_utils.logger.name  # read off the module, never typed (T-491)
 HOST = "example.invalid"  # made up
 KEY = "NOT-A-REAL-KEY"  # made up
 KEYED = f"https://{HOST}/x?key={KEY}"  # an address that is no GitHub repository, with a key in its query

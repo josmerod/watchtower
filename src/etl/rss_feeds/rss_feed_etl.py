@@ -174,7 +174,9 @@ class RSSFeedETL(BaseETL):
                     }
                 )
             except Exception as e:
-                self.logger.warning(f"Skipping entry due to transform error: {e}")
+                # The class of the error, and its message only when it quotes no address (T-410): an error raised while an entry is read can
+                # quote one (T-483)
+                self.logger.warning(f"Skipping entry due to transform error: {error_text(e)}")
 
         self.logger.info(f"Transformed {len(transformed)} entries")
         self.metrics.records_transformed = len(transformed)

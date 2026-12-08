@@ -34,7 +34,6 @@ from src.web.dashboard.components.saved_items import SAVE_CANDIDATES
 
 SEARCH = "knowledge-search-reddit_xteink-xteink_firmware"
 SUBTAB = "knowledge-tab-xteink"
-OPTIONAL_LOGGER = "KnowledgeGardenRepository"
 
 
 def _post(subreddit: str, title: str, url: str, published: str) -> dict:
@@ -419,7 +418,9 @@ def test_a_missing_posts_file_is_logged_as_info_once_and_the_releases_show(tmp_p
     posts_file = tmp_path / "reddit_xteink_latest.json"
     releases_file = tmp_path / "xteink_firmware_latest.json"
     releases_file.write_text(json.dumps(RELEASES), encoding="utf-8")
-    monkeypatch.setattr(tab, "_repositories", {"reddit_xteink": tab.KnowledgeGardenRepository(str(posts_file), "Reddit XTeink", optional=True), "xteink_firmware": tab.KnowledgeGardenRepository(str(releases_file), "XTeink Firmware")})
+    posts = tab.KnowledgeGardenRepository(str(posts_file), "Reddit XTeink", optional=True)  # its logger is read off it, never typed (T-491)
+    releases = tab.KnowledgeGardenRepository(str(releases_file), "XTeink Firmware")
+    monkeypatch.setattr(tab, "_repositories", {"reddit_xteink": posts, "xteink_firmware": releases})
     tab._knowledge_cache.invalidate()  # the 60 s module cache is shared between tests
     try:
         with caplog.at_level(logging.ERROR):
@@ -434,7 +435,7 @@ def test_a_missing_posts_file_is_logged_as_info_once_and_the_releases_show(tmp_p
 
         for repo in tab._repositories.values():  # a new cache period: each line is written again, once
             repo.clear_cache()
-        with caplog.at_level(logging.INFO, logger=OPTIONAL_LOGGER):
+        with caplog.at_level(logging.INFO, logger=posts._logger.name):
             tab._load_all_knowledge_data()
             tab._load_all_knowledge_data()
         assert [record.getMessage() for record in caplog.records] == [
