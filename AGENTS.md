@@ -287,6 +287,11 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   every test that leans on that code:
   `TZ=UTC0 uv run --no-project --python 3.11 --with pytest --with tzdata python -m pytest <file>`
   (add with `--with` what the file imports beyond the standard library).
+- A change to what a module says or does runs, before the push, every
+  test that reads that module, not only the files written with the
+  change: a test of an earlier wave can hold the old behaviour on purpose
+  (eighteen cases of the goldigging log types failed only on the tree where
+  PR 161 and PR 162 met, each green on its own branch).
 - Two guards fail when a shared list gets out of date:
   `Tests/unit/test_tab_render.py` (tab renderers) and
   `Tests/unit/test_deploy.py` (what the container ships).
