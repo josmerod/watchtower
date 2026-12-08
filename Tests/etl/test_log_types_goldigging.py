@@ -258,7 +258,7 @@ class Browser:
     async def wait_for_timeout(self, ms: int) -> None:
         return None
 
-    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:  # a real page has it, and the reading of Pluralsight waits for its selectors (T-477): a bare except used to hide that this double did not
+    async def wait_for_selector(self, selector: str, timeout: int | None = None, state: str | None = None) -> None:  # a real page has it, and the reading of Pluralsight waits for its selectors (T-477): a bare except used to hide that this double did not
         return None
 
     async def content(self) -> str:
@@ -687,7 +687,7 @@ def test_abtorrents_a_feed_that_cannot_be_read_ends_the_run_and_its_line_names_t
         assert KEY not in text and "://" not in text and "/rss.php" not in text, text  # the address never: its query carries the key
 
 
-# --- Audible releases: a page of the window that cannot be read ends the reading, and the pages read before it are kept ---#
+# --- Audible releases: a page of the window that cannot be read ends the reading with its error (T-494) ---#
 
 A_PAGE_OF_RELEASES = '<li class="productListItem"><h3 class="bc-heading"><a href="/p/B00000001">La escuela que quiero</a></h3></li>'  # a page of the window, at its smallest
 THE_SECOND_PAGE = f"https://{HOST}/newreleases?page=2&key={KEY}"  # made up, key included: what the error of the request repeats
@@ -770,24 +770,28 @@ def the_parser_failed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return site_that(monkeypatch)
 
 
-AUDIBLE_READINGS = [
-    pytest.param(nobody_answered, "ConnectionError", id="no-answer"),
-    pytest.param(the_site_refused, "HTTPError 403", id="refused"),  # the class of an error of the library, then the status: no colon
-    pytest.param(the_parser_failed, "ValueError: the answer holds no price", id="parser"),
+AUDIBLE_READINGS = [  # what makes the second page fail, the class its error comes out with, and what it says: a local error keeps its message, an error of the library its status
+    pytest.param(nobody_answered, requests.exceptions.ConnectionError, None, id="no-answer"),
+    pytest.param(the_site_refused, requests.exceptions.HTTPError, 403, id="refused"),
+    pytest.param(the_parser_failed, ValueError, "the answer holds no price", id="parser"),
 ]
 
 
-@pytest.mark.parametrize(("failing", "text"), AUDIBLE_READINGS)
-def test_audible_a_page_that_cannot_be_read_ends_the_window_and_its_line_names_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, releases_etl: audible.AudibleReleasesETL, caplog: pytest.LogCaptureFixture, failing: Callable[[pytest.MonkeyPatch], list[int]], text: str) -> None:
-    """The line of a page that failed quoted the error, whose message repeats the whole address that was asked for. The pages read before it are kept and the reading stops there, as before; the line says the class of the error, and a local error keeps its message."""
+@pytest.mark.parametrize(("failing", "kind", "said"), AUDIBLE_READINGS)
+def test_audible_a_page_that_cannot_be_read_ends_the_reading_with_its_error(monkeypatch: pytest.MonkeyPatch, releases_etl: audible.AudibleReleasesETL, caplog: pytest.LogCaptureFixture, failing: Callable[[pytest.MonkeyPatch], list[int]], kind: type[Exception], said: int | str | None) -> None:
+    """The line of a page that failed quoted the error, whose message repeats the whole address that was asked for. Until 2026-12-08 that page ended the window with what the pages before it gave, and the run went on to load that: the line said the class of the error, and a local error kept its message. Now nothing catches what the page raises (T-494): its error comes out of ``extract()`` as it is, the ETL says no line of it, and the run fails there."""
     asked = failing(monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger=releases_etl.logger.name):  # the logger of the instance, as the base class named it (T-491)
-        releases = releases_etl.extract()
+    with caplog.at_level(logging.WARNING, logger=releases_etl.logger.name), pytest.raises(Exception) as caught:  # the logger of the instance, as the base class named it (T-491)
+        releases_etl.extract()
 
-    assert asked == [1, 2]  # the reading ends at the page that failed: the third is never asked for, as before
-    assert [release["title"] for release in releases] == ["La escuela que quiero"]  # what the first page gave is kept, as before
-    assert [line.message for line in s.loud(caplog, releases_etl.logger.name)] == [f"Failed fetching page 2: {text}"]
+    assert type(caught.value) is kind  # the error of the page itself: not wrapped, not swapped for another
+    if kind is requests.exceptions.HTTPError:
+        assert caught.value.response.status_code == said
+    elif said is not None:
+        assert str(caught.value) == said
+    assert asked == [1, 2]  # the page that failed is the last one asked for: the third is never asked for, as before
+    assert s.loud(caplog, releases_etl.logger.name) == []  # nothing caught the error, so no line says it was
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -1786,18 +1790,26 @@ def _gumroad_a_page_whose_content_cannot_be_read(monkeypatch: pytest.MonkeyPatch
     return run_coroutine(etl._extract_product_data(page, 0))
 
 
-def _gumroad_a_product_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
-    """The file of the run before holds one product whose record cannot be rebuilt: it is skipped, as before."""
+REFUSED_RECORD = "Record 1 of the file of the run before is not a product the model takes"
+UNREAD_FILE = "The file of the run before could not be read whole"
+
+
+def _gumroad_a_product_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The file of the run before holds one product whose record cannot be rebuilt: the reading ends with ``ETLError`` before anything is written (T-493). Until 2026-12-08 the record was skipped, with a line of warning."""
     etl = a_scraper_after_a_run(monkeypatch, where)
     monkeypatch.setattr(gumroad, "GumroadProduct", fails_with(mistake))
-    return etl._load_existing_data()
+    with pytest.raises(ETLError) as caught:
+        etl._load_existing_data()
+    assert caught.value.__cause__ is mistake  # the error of the record is under the one the reading ends with
 
 
-def _gumroad_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
-    """The file of the run before cannot be read as a whole: the run starts from nothing, as before."""
+def _gumroad_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """The file of the run before cannot be read as a whole: the reading ends with ``ETLError`` before anything is written (T-493). Until 2026-12-08 the run started from nothing, with a line of error."""
     etl = a_scraper_after_a_run(monkeypatch, where)
     monkeypatch.setattr(gumroad, "json", _Json(load=fails_with(mistake)))
-    return etl._load_existing_data()
+    with pytest.raises(ETLError) as caught:
+        etl._load_existing_data()
+    assert caught.value.__cause__ is mistake
 
 
 def _gumroad_a_product_that_cannot_be_transformed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
@@ -1843,8 +1855,8 @@ def _gumroad_a_product_whose_json_cannot_be_decoded(monkeypatch: pytest.MonkeyPa
 GUMROAD_QUOTED = [
     Quoted(id="gumroad-a-product-that-cannot-be-recorded", stage=_gumroad_a_product_that_cannot_be_recorded, level="WARNING", line="Error extracting product 1 at offset 0"),
     Quoted(id="gumroad-a-page-whose-content-cannot-be-read", stage=_gumroad_a_page_whose_content_cannot_be_read, level="ERROR", line="Error extracting products at offset 0"),
-    Quoted(id="gumroad-a-product-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_product_of_the_run_before_that_cannot_be_read, level="WARNING", line="Error parsing existing product"),
-    Quoted(id="gumroad-a-file-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_file_of_the_run_before_that_cannot_be_read, level="ERROR", line="Error loading existing data"),
+    Quoted(id="gumroad-a-product-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_product_of_the_run_before_that_cannot_be_read, level="ERROR", line=REFUSED_RECORD, said=lambda text, where: [f"{REFUSED_RECORD} ({text}): the run ends here and leaves the file as it is"]),  # the class of the error in parentheses (T-493), not after a colon
+    Quoted(id="gumroad-a-file-of-the-run-before-that-cannot-be-read", stage=_gumroad_a_file_of_the_run_before_that_cannot_be_read, level="ERROR", line=UNREAD_FILE, said=lambda text, where: [f"{UNREAD_FILE} ({text}): the run ends here and leaves the file as it is"]),
     Quoted(id="gumroad-a-product-that-cannot-be-transformed", stage=_gumroad_a_product_that_cannot_be_transformed, level="ERROR", line="Error transforming product 0-1"),
     Quoted(id="gumroad-a-product-whose-data-cannot-be-parsed", stage=_gumroad_a_product_whose_data_cannot_be_parsed, level="ERROR", line="Error parsing product data for 0-1"),
     Quoted(id="gumroad-a-json-file-that-cannot-be-written", stage=_gumroad_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving JSON file"),
@@ -2000,7 +2012,7 @@ SCAVENGING_DECODER = [
 # the transform, one the file of the run before (by class, the error of the decoder among them: it has a row of the decoder too), and two
 # end the save, the last with the error raised again.
 
-THE_SELECTORS = ('div[data-cy*="course"]', 'a[href*="/courses/"]', ".course-card", '[class*="course"]', '[data-testid*="course"]', ".search-result", '[class*="card"]')  # as the reading of a page lists them, in their order
+THE_SELECTORS = ('a[href*="/courses/"]', 'div[data-cy*="course"]', ".course-card", '[class*="course"]', '[data-testid*="course"]', ".search-result", '[class*="card"]')  # as the reading of a page lists them, in their order: the course links first, since T-492
 A_RAW_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": "Pluralsight"}  # at a made-up address, the key included
 
 
@@ -2033,7 +2045,7 @@ class _ThePage:
     async def wait_for_timeout(self, ms: int) -> None:
         return None
 
-    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
+    async def wait_for_selector(self, selector: str, timeout: int | None = None, state: str | None = None) -> None:  # the wait of T-492 asks for its links attached; this double answers at once
         return None
 
     async def content(self) -> str:

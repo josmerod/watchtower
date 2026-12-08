@@ -28,7 +28,6 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.config.settings import get_settings
 from src.etl.goldigging import goldigging_pluralsight_courses as module
-from src.exceptions.base import error_text
 from src.models.course import PluralsightCourseModel
 from Tests.conftest import run_coroutine
 from Tests.etl.clocks import madrid_clock, utc_clock
@@ -397,7 +396,7 @@ def test_when_the_html_cannot_be_read_one_line_says_so_and_no_file_is_written(mo
     ("raised", "said"),
     [
         (THE_WAIT_RAN_OUT, RAN_OUT),  # the wait ran out
-        (THE_BROWSER_IS_GONE, f"The wait for the course links of page 1 ended with {error_text(THE_BROWSER_IS_GONE)}: the page is read as it is"),  # the page or the browser is gone
+        (THE_BROWSER_IS_GONE, f"The wait for the course links of page 1 ended with Error: {THE_BROWSER_IS_GONE}: the page is read as it is"),  # the page or the browser is gone: its class, then its message, which names no address
     ],
     ids=["TimeoutError", "Error"],
 )
