@@ -16,7 +16,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from src.config.settings import Settings
+from src.config.settings import Settings, get_settings
 from src.utils.logging import WatchtowerLogger
 
 CONFTEST = Path(__file__).resolve().parents[1] / "conftest.py"
@@ -213,9 +213,24 @@ def test_pytest_configure_configures_the_project_s_logging(conftest: ModuleType,
     call fell inside a test, after ``caplog`` had put its handler on the root: the clear dropped it, and that test
     captured nothing while its line went out. It passed in its file and failed alone (the test of T-397 in
     ``test_valencia_events_pages.py``, 2026-12-07).
+
+    ``pytest_configure`` does more than configure the logging: it names a root for the session, keeps the tree of its
+    start, and asks for the settings of the project. Until 2026-12-08 this test gave back the handlers and the level
+    and nothing else: from then on, in a whole run, the variable named the folder of this test as the root of the
+    session, and ``get_settings()``, which keeps one instance for the process, was built under that folder when a test
+    before this one had emptied it (``test_config_comprehensive.py``, which runs first): the tests of the root of the
+    session (T-461), which ran after it, failed on a root that was not theirs. The two monkeypatch lines give the
+    variable and the tree back, and ``undo`` runs here, where the test can see it. The settings are asked for before
+    the hook runs again, with the root of the session: asked for inside it, the instance would be built under the
+    other root and stay.
     """
+    cache_was_empty = get_settings.cache_info().currsize == 0
+    settings_of_the_session = get_settings()
     root = logging.getLogger()
     handlers_before, level_before = list(root.handlers), root.level
+    root_of_the_session, tree_of_the_session = os.environ["WATCHTOWER_PROJECT_ROOT"], conftest._TREE_AT_START
+    monkeypatch.setenv("WATCHTOWER_PROJECT_ROOT", root_of_the_session)  # whatever the hook names, the session keeps its own
+    monkeypatch.setattr(conftest, "_TREE_AT_START", tree_of_the_session)
     monkeypatch.setattr(conftest.tempfile, "mkdtemp", lambda prefix: str(tmp_path / "logs-of-the-session"))
     monkeypatch.setattr(conftest.atexit, "register", lambda function, *args, **kwargs: None)
     monkeypatch.setattr(WatchtowerLogger, "_configured", False)  # a process where nothing has configured logging yet
@@ -223,12 +238,20 @@ def test_pytest_configure_configures_the_project_s_logging(conftest: ModuleType,
         conftest.pytest_configure(SimpleNamespace())
 
         assert WatchtowerLogger._configured is True
+        assert os.environ["WATCHTOWER_PROJECT_ROOT"] == str(tmp_path / "logs-of-the-session")  # the hook named another root
+        assert conftest._TREE_AT_START is not tree_of_the_session  # and kept another tree
     finally:
         for handler in root.handlers:
             if handler not in handlers_before:
                 handler.close()  # the ones this configuration added: closed, so that no file stays open
         root.handlers = handlers_before
         root.setLevel(level_before)
+    monkeypatch.undo()  # what the fixture does when the test ends
+    assert os.environ["WATCHTOWER_PROJECT_ROOT"] == root_of_the_session
+    assert conftest._TREE_AT_START is tree_of_the_session
+    assert get_settings() is settings_of_the_session  # the hook asked for the settings and found these: none was built under the other root
+    if cache_was_empty:
+        get_settings.cache_clear()  # as it was before the test
 
 
 def test_the_first_get_logger_of_a_test_spares_the_handler_of_caplog(tmp_path: Path) -> None:
