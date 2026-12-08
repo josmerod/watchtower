@@ -213,19 +213,21 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
         return response.text
 
     def extract(self) -> list[dict[str, Any]]:
-        """Read every results page of the window, in order, until the site starts repeating itself."""
+        """Read every results page of the window, in order, until the site starts repeating itself.
+
+        A page that fails to load ends the reading with its error: the run fails and nothing is loaded (T-494).
+        """
         window = publication_window(days=self.window_days)
         self.logger.info(f"Reading Audible new releases from {window[0]} to {window[1]}")
         releases: list[dict[str, Any]] = []
         seen_pages: set[tuple[str, ...]] = set()
         for page in range(1, self.max_pages + 1):
             self.logger.info(f"Scraping Audible releases page {page}...")
-            try:
-                found = parse_releases_page(self._get(build_url(window, page)))
-            except Exception as e:  # broad by design: a page that fails to load keeps what the earlier ones gave
-                # The class of the error, and what error_text keeps of its message: never the address of the page, which the message of a request repeats (T-410)
-                self.logger.error(f"Failed fetching page {page}: {error_text(e)}")
-                break
+            # Nothing catches what the page raises (T-494). Until 2026-12-08 a page that failed ended the reading with what the pages
+            # before it gave, with a line of error, and the run went on to load that and to end well: the pages behind it were never
+            # read until the next run, and the orchestrator counted a success. The error comes out of ``extract()`` now: the base class
+            # fails the run and leaves the file of the run before as it is. The two ends below are the ends of the results.
+            found = parse_releases_page(self._get(build_url(window, page)))
 
             if not found:
                 self.logger.info("No more products found, stopping extraction.")

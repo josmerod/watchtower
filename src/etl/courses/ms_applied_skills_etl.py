@@ -90,11 +90,10 @@ def retirement_notice(description: str | None, today: datetime.date | None = Non
 class MsAppliedSkillsETL(BaseETL):
     """ETL process for fetching Microsoft Applied Skills."""
 
-    def __init__(self, batch_size: int | None = None, enable_checkpointing: bool = False):
+    def __init__(self, enable_checkpointing: bool = False):
         super().__init__(
             name="ms_applied_skills_etl",
             description="ETL for Microsoft Applied Skills from Microsoft Learn API.",
-            batch_size=batch_size,
             enable_checkpointing=enable_checkpointing,
         )
         # We save data under data/courses/. The settings' validator backfills

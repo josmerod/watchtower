@@ -206,7 +206,6 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         self,
         name: str,
         description: str | None = None,
-        batch_size: int | None = None,
         enable_checkpointing: bool = True,
         max_retries: int = 3,
         retry_delay: int = 5,
@@ -217,7 +216,6 @@ class BaseETL(ABC, Generic[InputType, OutputType]):
         self.name = name
         self.description = description or f"ETL process: {name}"
         self.settings = get_settings()
-        self.batch_size = batch_size or self.settings.etl.batch_size
         self.enable_checkpointing = enable_checkpointing
         self.max_retries = max_retries
         self.retry_delay = retry_delay

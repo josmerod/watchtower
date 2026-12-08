@@ -50,7 +50,13 @@ STATUS = {"generated_at": "2026-11-28T06:12:00+00:00", "reference_day": TODAY_IS
 NO_MATCH = "No hay sesiones que coincidan con este día y estos filtros."
 NO_DATA = "Aún sin datos: el primer ciclo tarda unos minutos."
 NOTHING_PUBLISHED = "No hay sesiones publicadas a partir de hoy."
-CINEMA_LOGGERS = {"CinemaSessionsRepository", "CinemaStatusRepository", "src.web.dashboard.components.cinema_tab"}
+
+
+def _cinema_loggers() -> set[str]:
+    """The loggers the tab speaks under: its own, and those of its two repositories. Read off the objects as each test finds them, never typed (T-491)."""
+    return {cinema_tab.logger.name, cinema_tab.sessions_repo._logger.name, cinema_tab.status_repo._logger.name}
+
+
 DAY_CHANGED, WINDOW_CHANGED = ["cinema-day.active_tab"], ["cinema-window.value"]
 RELEASES_CHANGED = ["cinema-releases.value"]
 FRIDAY, LAST_FRIDAY = "2026-11-27", "2026-11-20"  # the day films open: yesterday, and the Friday before
@@ -430,7 +436,7 @@ class TestEmptyState:
             with pytest.raises(StopIteration):
                 by_id(layout, ident)
         # Two files not written yet: two INFO lines, and not the two ERROR and two WARNING lines there used to be.
-        logged = [record for record in caplog.records if record.name in CINEMA_LOGGERS]
+        logged = [record for record in caplog.records if record.name in _cinema_loggers()]
         assert [(record.levelname, record.getMessage()) for record in logged] == [
             ("INFO", "cinema_sessions_latest.json is not written yet: the first cycle after a deploy writes it"),
             ("INFO", "cinema_sources_latest.json is not written yet: the first cycle after a deploy writes it"),
@@ -460,7 +466,7 @@ class TestEmptyState:
         assert NOTHING_PUBLISHED in shown
         # A file that is there and cannot be read is a failure, unlike one not written yet: the tab says so, once. The repository's
         # own line is at DEBUG since T-454, so it is not among the loud ones.
-        loud = [record.levelname for record in caplog.records if record.name in CINEMA_LOGGERS and record.levelname in {"ERROR", "WARNING"}]
+        loud = [record.levelname for record in caplog.records if record.name in _cinema_loggers() and record.levelname in {"ERROR", "WARNING"}]
         assert loud == (["WARNING"] if payload == "{not json" else [])
 
 
@@ -572,7 +578,7 @@ class TestCallback:
             raise RuntimeError("file locked")
 
         monkeypatch.setattr(cinema_tab, "load_sessions", broken)
-        with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.cinema_tab"):
+        with caplog.at_level(logging.ERROR, logger=cinema_tab.logger.name):
             shown = call(app)
 
         assert "No se pudo actualizar la lista: RuntimeError: file locked" in shown  # the type before the message (T-410)

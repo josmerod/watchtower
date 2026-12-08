@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from src.utils import github_utils
 from src.utils.github_utils import (
     _GitHubRateLimiter,
     GitHubQuotaExhausted,
@@ -114,7 +115,7 @@ class TestGitHubRateLimiter:
         limiter._remaining = 3
         limiter._reset_epoch = time.time() + 1800
 
-        with caplog.at_level(logging.WARNING, logger="src.utils.github_utils"):
+        with caplog.at_level(logging.WARNING, logger=github_utils.logger.name):
             for _ in range(9):
                 with pytest.raises(GitHubQuotaExhausted):
                     limiter.acquire()
@@ -307,7 +308,7 @@ class TestGetGitHubRepoInfoBatch:
         with (
             patch("src.utils.github_utils.requests.get", side_effect=side_effect) as mock_get,
             patch("src.utils.github_utils.time.sleep") as sleep,
-            caplog.at_level(logging.WARNING, logger="src.utils.github_utils"),
+            caplog.at_level(logging.WARNING, logger=github_utils.logger.name),
         ):
             result = get_github_repo_info_batch(urls)
 
@@ -358,7 +359,7 @@ class TestGetGitHubRepoInfoWithLimiter:
         limiter._remaining = 3
         limiter._reset_epoch = time.time() + 1800
 
-        with patch("src.utils.github_utils.requests.get") as mock_get, caplog.at_level(logging.DEBUG, logger="src.utils.github_utils"):
+        with patch("src.utils.github_utils.requests.get") as mock_get, caplog.at_level(logging.DEBUG, logger=github_utils.logger.name):
             assert get_github_repo_info("https://github.com/test/repo", rate_limiter=limiter) is None
 
         mock_get.assert_not_called()
@@ -384,7 +385,7 @@ class TestARepoThatAnswers404:
 
     def test_a_404_is_a_warning_and_none(self, caplog) -> None:
         """A repository that answers 404 is gone, private or misspelt: a datum of the paper, not a failed lookup. It is skipped with a warning."""
-        with patch("src.utils.github_utils.requests.get", return_value=_refused(404)), caplog.at_level(logging.WARNING, logger="src.utils.github_utils"):
+        with patch("src.utils.github_utils.requests.get", return_value=_refused(404)), caplog.at_level(logging.WARNING, logger=github_utils.logger.name):
             assert get_github_repo_info("https://github.com/gone/repo") is None
 
         assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
@@ -393,7 +394,7 @@ class TestARepoThatAnswers404:
     @pytest.mark.parametrize("status_code", [403, 429, 500])
     def test_any_other_error_status_stays_an_error(self, caplog, status_code: int) -> None:
         """A block, a rate limit or a server error is a failed lookup: said at ERROR, as before, and the result is None."""
-        with patch("src.utils.github_utils.requests.get", return_value=_refused(status_code)), caplog.at_level(logging.WARNING, logger="src.utils.github_utils"):
+        with patch("src.utils.github_utils.requests.get", return_value=_refused(status_code)), caplog.at_level(logging.WARNING, logger=github_utils.logger.name):
             assert get_github_repo_info("https://github.com/test/repo") is None
 
         errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]

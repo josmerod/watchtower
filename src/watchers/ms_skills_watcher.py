@@ -875,6 +875,7 @@ class MSAppliedSkillsWatcher(BaseWatcher):
             "Cache-Control": "max-age=0",
         }
 
+        session: requests.Session | None = None  # nothing to close when the build below raises (T-495)
         try:
             self.logger.info(f"Fetching browse page: {browse_url}")
 
@@ -942,10 +943,12 @@ class MSAppliedSkillsWatcher(BaseWatcher):
             self.logger.error(f"Critical error in _get_browse_page_html: {error_text(e)}")
             return None
         finally:
-            try:
-                session.close()
-            except:
-                pass
+            # By its class (T-495): a bare ``except`` took an interrupt or a task cancelled like an error of the connection, and hid it.
+            if session is not None:
+                try:
+                    session.close()
+                except Exception as e:  # closing a connection must never fail the reading
+                    self.logger.debug(f"Could not close the session: {error_text(e)}")
 
 
 def main() -> None:

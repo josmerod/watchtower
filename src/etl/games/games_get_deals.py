@@ -74,10 +74,12 @@ def _save(frame: pd.DataFrame, name: str) -> bool:
         os.replace(partial_path, json_path)
         frame.to_csv(csv_path, index=False, sep="|", date_format="%Y-%m-%dT%H:%M:%SZ")
     except OSError as e:
-        logger.error(f"Error saving {name} data: {e}", exc_info=True)
+        # The class of the error, and its message only when it quotes no address (T-410). No traceback with the line: it prints
+        # that message (T-483)
+        logger.error(f"Error saving {name} data: {error_text(e)}")
         return False
     except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-        logger.error(f"An unexpected error occurred while saving {name}: {e}", exc_info=True)
+        logger.error(f"An unexpected error occurred while saving {name}: {error_text(e)}")
         return False
     logger.info(f"{name.capitalize()} saved to {json_path} and {csv_path}")
     return True
@@ -139,10 +141,8 @@ def get_deals() -> bool:
                     }
                 )
             except (ValueError, TypeError, AttributeError) as e:
-                logger.error(
-                    f"Error processing deal entry '{entry.get('title', 'Unknown title')}': {e}",
-                    exc_info=True,
-                )
+                # The class of the error, and its message only when it quotes no address (T-410). No traceback with the line (T-483)
+                logger.error(f"Error processing deal entry '{entry.get('title', 'Unknown title')}': {error_text(e)}")
                 unreadable += 1
                 continue  # Skip to next entry
 
@@ -166,7 +166,7 @@ def get_deals() -> bool:
         logger.debug(f"Created DataFrame with {len(deals_df)} deals")
         deals_df = deals_df.sort_values(by="discount", ascending=False)
     except Exception as e:  # broad by design: pandas DataFrame operations on scraped data
-        logger.error(f"An unexpected error occurred while preparing deals: {e}", exc_info=True)
+        logger.error(f"An unexpected error occurred while preparing deals: {error_text(e)}")
         return False
     return _save(deals_df, "deals")
 
@@ -224,10 +224,7 @@ def get_bundles() -> bool:
                     }
                 )
             except (ValueError, TypeError, AttributeError) as e:
-                logger.error(
-                    f"Error processing bundle entry '{entry.get('title', 'Unknown title')}': {e}",
-                    exc_info=True,
-                )
+                logger.error(f"Error processing bundle entry '{entry.get('title', 'Unknown title')}': {error_text(e)}")
                 unreadable += 1
                 continue
 
@@ -251,7 +248,7 @@ def get_bundles() -> bool:
         logger.debug(f"Created DataFrame with {len(bundles_df)} bundles")
         bundles_df = bundles_df.sort_values(by="published", ascending=False)
     except Exception as e:  # broad by design: pandas DataFrame operations on scraped data
-        logger.error(f"An unexpected error occurred while preparing bundles: {e}", exc_info=True)
+        logger.error(f"An unexpected error occurred while preparing bundles: {error_text(e)}")
         return False
     return _save(bundles_df, "bundles")
 
@@ -316,10 +313,7 @@ def get_giveaways() -> bool:
                     }
                 )
             except (ValueError, TypeError, AttributeError) as e:
-                logger.error(
-                    f"Error processing giveaway entry '{entry.get('title', 'Unknown title')}': {e}",
-                    exc_info=True,
-                )
+                logger.error(f"Error processing giveaway entry '{entry.get('title', 'Unknown title')}': {error_text(e)}")
                 unreadable += 1
                 continue
 
@@ -343,7 +337,7 @@ def get_giveaways() -> bool:
         logger.debug(f"Created DataFrame with {len(giveaways_df)} active giveaways")
         giveaways_df = giveaways_df.sort_values(by="published", ascending=False)
     except Exception as e:  # broad by design: pandas DataFrame operations on scraped data
-        logger.error(f"An unexpected error occurred while preparing giveaways: {e}", exc_info=True)
+        logger.error(f"An unexpected error occurred while preparing giveaways: {error_text(e)}")
         return False
     return _save(giveaways_df, "giveaways")
 
@@ -357,7 +351,7 @@ def main() -> None:
             if not step():
                 ok = False
         except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
-            logger.error(f"Games ETL process failed in {step.__name__}: {e}", exc_info=True)
+            logger.error(f"Games ETL process failed in {step.__name__}: {error_text(e)}")
             ok = False
     if not ok:
         # A feed that could not be read leaves its previous file in place: that is a failed run, not a quiet one

@@ -156,7 +156,8 @@ def parse_build_index(content: bytes) -> list[dict[str, Any]]:
     try:
         payload = json.loads(content)
     except ValueError as exc:  # an error page in place of the index
-        raise ValueError(f"BookFusion Ink: no build in the index ({exc})") from exc
+        # The class of the decoder's error and what it says of the body: a page in place of the index, or an index cut short (T-483)
+        raise ValueError(f"BookFusion Ink: no build in the index ({error_text(exc)})") from exc
     builds = payload.get("builds") if isinstance(payload, dict) else None
     if not isinstance(builds, list) or not builds or not all(isinstance(build, dict) and build.get("version") for build in builds):
         raise ValueError("BookFusion Ink: no build in the index")

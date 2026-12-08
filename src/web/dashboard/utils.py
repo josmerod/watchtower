@@ -8,7 +8,7 @@ import dash
 import pandas as pd
 from dash import dcc
 
-from src.utils.datetime_utils import first_of_year_or_month, in_utc, read_stamp
+from src.utils.datetime_utils import first_of_year_or_month, in_utc, read_stamp, zone_name_as_offset
 from src.utils.file_system import find_project_root
 from src.utils.logging import get_logger
 
@@ -91,6 +91,10 @@ def parse_date_universal(date_str, component_name="Unknown"):
 
     date_str = str(date_str).strip()
 
+    # A date that ends in a zone name ("Sat, 05 Dec 2026 10:00:00 GMT") is read with the offset of the name, through the table of
+    # src/utils/datetime_utils.py: no format reads a name, so the instant is the same on every machine (T-482)
+    date_str = zone_name_as_offset(date_str, logger=logger)
+
     # A date that names a year and no day: "2026-11" is the instant the month began and "2026" the first of January, the oldest the
     # record can be. Until T-398 no month was read (the record sorted last and showed «Sin fecha») and a year alone fell to the
     # timestamps below: 2026 seconds into 1970. The freshness watcher reads a month the same way, through the same function.
@@ -114,11 +118,8 @@ def parse_date_universal(date_str, component_name="Unknown"):
         "%Y-%b-%d",
         "%b %d, %Y",
         "%B %d, %Y",
-        "%a, %d %b %Y %H:%M:%S %Z",
         "%a, %d %b %Y %H:%M:%S %z",
-        "%d %b %Y %H:%M:%S %Z",
         "%d %b %Y %H:%M:%S %z",
-        "%d %B %Y %H:%M:%S %Z",
         "%d %B %Y %H:%M:%S %z",
         "%m.%d.%y",
         # Day first for a date with slashes and four digits (T-457): the events of València write it so. The American format

@@ -21,7 +21,6 @@ class TestConfigurationModels(unittest.TestCase):
         """Test ETLConfig with default values."""
         config = ETLConfig()
 
-        self.assertEqual(config.batch_size, 1000)
         self.assertEqual(config.max_workers, 4)
         self.assertTrue(config.checkpoint_enabled)
 
@@ -107,7 +106,7 @@ name = "test-project"
         {
             "WATCHTOWER_ENVIRONMENT": "production",
             "WATCHTOWER_DEBUG": "true",
-            "WATCHTOWER_ETL__BATCH_SIZE": "500",
+            "WATCHTOWER_ETL__MAX_WORKERS": "8",
         },
         clear=True,
     )
@@ -117,14 +116,14 @@ name = "test-project"
 
         self.assertEqual(settings.environment, Environment.PRODUCTION)
         self.assertTrue(settings.debug)
-        self.assertEqual(settings.etl.batch_size, 500)
+        self.assertEqual(settings.etl.max_workers, 8)
 
     def test_settings_nested_config_access(self):
         """Test accessing nested configuration objects."""
         settings = Settings(_env_file=None)
 
         # Test ETL config access
-        self.assertEqual(settings.etl.batch_size, 1000)
+        self.assertEqual(settings.etl.max_workers, 4)
 
         # Test logging config access
         self.assertEqual(settings.logging.level, "INFO")
@@ -211,7 +210,6 @@ class TestConfigurationIntegration(unittest.TestCase):
         env_vars = {
             "WATCHTOWER_ENVIRONMENT": "production",
             "WATCHTOWER_DEBUG": "false",
-            "WATCHTOWER_ETL__BATCH_SIZE": "1000",
             "WATCHTOWER_ETL__MAX_WORKERS": "8",
             "WATCHTOWER_LOGGING__LEVEL": "WARNING",
             "WATCHTOWER_LLM__OPENAI_API_KEY": "sk-test123",  # pragma: allowlist secret
@@ -226,7 +224,6 @@ class TestConfigurationIntegration(unittest.TestCase):
         self.assertFalse(settings.debug)
 
         # ETL config
-        self.assertEqual(settings.etl.batch_size, 1000)
         self.assertEqual(settings.etl.max_workers, 8)
 
         # Logging config
@@ -255,7 +252,7 @@ class TestConfigurationIntegration(unittest.TestCase):
         new_settings = Settings(**settings_dict)
         # Compare critical fields
         self.assertEqual(new_settings.environment, settings.environment)
-        self.assertEqual(new_settings.etl.batch_size, settings.etl.batch_size)
+        self.assertEqual(new_settings.etl.max_workers, settings.etl.max_workers)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ from src.api.main import app
 
 client = TestClient(app)
 
-LOGGER = "src.api.public"
+LOGGER = public_api.logger.name  # read off the module (T-491): every use below follows a rename of its logger
 
 # Made up: the host and the key.
 HOST = "example.invalid"

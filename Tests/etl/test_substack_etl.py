@@ -712,3 +712,25 @@ def test_the_warning_of_a_feed_that_is_not_well_formed_names_the_newsletter_and_
     assert not others and line.startswith("Feed for 'alpha' returned errors: SAXParseException: ")
     assert [post["newsletter"] for post in _saved(etl)] == ["beta"]
     _assert_no_address(caplog.records)
+
+
+# --- T-483: the line of a post the transform skips names the class of its error ---
+# The warning interpolated the exception of the transform as text. What the block catches is local, but an error raised
+# while a post is read can quote an address. The line says now what error_text keeps of the error: its class, and its
+# message only when it quotes no address. The post is skipped, as before.
+
+
+def test_the_line_of_a_post_the_transform_skips_names_the_class_of_an_error_whose_message_quotes_an_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-483: the warning carried the message of the exception."""
+    etl = _etl()
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    def raising(html: str) -> str:
+        raise ValueError(f"could not read {MADE_UP}")
+
+    monkeypatch.setattr(substack_etl, "html_to_text", raising)
+
+    assert etl.transform([{"title": "One post", "link": "https://example.com/one"}]) == []
+
+    assert [line for line in _warnings(caplog) if line.startswith("Skipping post")] == ["Skipping post due to transform error: ValueError"]
+    assert "example.invalid" not in caplog.text and "could not read" not in caplog.text  # neither the address nor the message

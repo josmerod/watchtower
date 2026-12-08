@@ -75,7 +75,11 @@ ALWAYS run Python through **uv** so the locked environment is used.
   starts with `SOURCE:`, `OURS:` or `UNREAD:`. The `UNREAD` entries are reader
   lines of the ETL packages that nobody has read yet: `UNREAD_CEILING` in
   `stamp_readers_support.py` is their number, and a wave that reads a package
-  lowers it.
+  lowers it. A date of a source that ends in a zone name (`GMT`, `CET`) is
+  read through `zone_name_as_offset()` first, in the same module, and never
+  with `%Z`, which knows the zone of the machine alone and drops the zone:
+  `Tests/unit/test_zone_names.py` fails on a string of `src` that holds it
+  (T-482).
 - Resolve paths with `src.utils.file_system.get_project_root()` — never hardcode
   absolute paths.
 - Dependencies: runtime in `[project.dependencies]`, dev tools in

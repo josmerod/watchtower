@@ -180,7 +180,9 @@ class SubstackETL(BaseETL):
                     }
                 )
             except (AttributeError, KeyError, TypeError, ValueError, IndexError, OverflowError) as e:
-                self.logger.warning(f"Skipping post due to transform error: {e}")
+                # The class of the error, and its message only when it quotes no address (T-410): an error raised while a post is read can
+                # quote one (T-483)
+                self.logger.warning(f"Skipping post due to transform error: {error_text(e)}")
 
         self.logger.info(f"Transformed {len(transformed)} posts")
         self.metrics.records_transformed = len(transformed)

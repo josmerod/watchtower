@@ -363,18 +363,13 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     (
         "etl/news/_feed.py",
         "strptime",
-        "return datetime.strptime(utc_name_as_offset(published_raw), RFC_2822).isoformat()",
-    ): "SOURCE: the publication date of an entry as an RSS feed wrote it, RFC 2822 (Sat, 05 Dec 2026 10:00:00 GMT), with a zone name that means UTC written as +00:00 so that the date keeps its zone; the date of the entry, and no stamp of ours reaches the line.",
-    (
-        "etl/news/_feed.py",
-        "strptime",
-        'return datetime.strptime(published_raw, "%a, %d %b %Y %H:%M:%S %Z").isoformat()',
-    ): "SOURCE: the publication date of an entry as an RSS feed wrote it, RFC 2822 with a zone name that the format before did not read, read here through %Z, which drops the zone; the date of the entry, and no stamp of ours reaches the line.",
+        "return datetime.strptime(zone_name_as_offset(published_raw), RFC_2822).isoformat()",
+    ): "SOURCE: the publication date of an entry as an RSS feed wrote it, RFC 2822 (Sat, 05 Dec 2026 10:00:00 GMT), with a zone name of the table written as its offset so that the date keeps its zone; the date of the entry, and no stamp of ours reaches the line.",
     (
         "etl/news/microsiervos_etl.py",
         "strptime",
-        'dt = datetime.strptime(utc_name_as_offset(date_str), "%a, %d %b %Y %H:%M:%S %z")',
-    ): "SOURCE: published of an entry of the feed, an RSS date in RFC 2822 with its offset (a zone name that means UTC is written as +00:00 first), which parse_date() reads into UTC; a date of the source on its way into the file.",
+        'dt = datetime.strptime(zone_name_as_offset(date_str, logger=logger), "%a, %d %b %Y %H:%M:%S %z")',
+    ): "SOURCE: published of an entry of the feed, an RSS date in RFC 2822 with its offset (a zone name of the table is written as its offset first), which parse_date() reads into UTC; a date of the source on its way into the file.",
     (
         "etl/news/news_get_arstechnica.py",
         "strptime",
@@ -404,7 +399,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "etl/news/news_get_cloud_updates.py",
         "strptime",
         "return datetime.strptime(text, fmt).isoformat()",
-    ): "SOURCE: published of an entry of one of the three feeds of the module, an RSS date or an ISO date read in one of three formats; a date of the source on its way into the file.",
+    ): "SOURCE: published of an entry of one of the three feeds of the module, an RSS date or an ISO date read in one of two formats; a date of the source on its way into the file.",
     (
         "etl/news/news_get_google_ai_blog.py",
         "fromisoformat",
@@ -413,8 +408,8 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     (
         "etl/news/news_get_google_ai_blog.py",
         "strptime",
-        "return datetime.strptime(utc_name_as_offset(date_str), fmt).isoformat()",
-    ): "SOURCE: published or updated of an entry of the feed when it is an RSS date in RFC 2822 and not ISO 8601; a date of the source on its way into the file.",
+        "return datetime.strptime(zone_name_as_offset(date_str, logger=logger), fmt).isoformat()",
+    ): "SOURCE: published or updated of an entry of the feed when it is an RSS date in RFC 2822 and not ISO 8601, a zone name of the table being written as its offset first; a date of the source on its way into the file.",
     (
         "etl/news/news_get_hackernews_ask.py",
         "fromisoformat",
@@ -499,7 +494,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "etl/news/news_get_spanish_tech.py",
         "strptime",
         "return datetime.strptime(text, fmt).isoformat()",
-    ): "SOURCE: published of an entry of one of the four feeds of the module, an RSS date or an ISO date read in one of three formats; a date of the source on its way into the file.",
+    ): "SOURCE: published of an entry of one of the four feeds of the module, an RSS date or an ISO date read in one of two formats; a date of the source on its way into the file.",
     (
         "etl/news/news_get_sth.py",
         "strptime",
@@ -529,7 +524,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "etl/news/news_get_valencia_local.py",
         "strptime",
         "return datetime.strptime(text, fmt).isoformat()",
-    ): "SOURCE: published of an entry of one of the local feeds of the module, an RSS date or an ISO date read in one of three formats; a date of the source on its way into the file.",
+    ): "SOURCE: published of an entry of one of the local feeds of the module, an RSS date or an ISO date read in one of two formats; a date of the source on its way into the file.",
     (
         "etl/news/news_get_verge_ai.py",
         "strptime",
@@ -599,8 +594,8 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     (
         "etl/security/security_feeds_etl.py",
         "strptime",
-        "return datetime.strptime(published_raw, fmt).isoformat()",
-    ): "SOURCE: the publication date of an entry of a security feed, which an RSS feed writes as RFC 2822, with its zone as an offset or as a name; _parse_date() is called on the date of the feed alone, and no stamp of ours reaches the line.",
+        "return datetime.strptime(offset_form, fmt).isoformat()",
+    ): "SOURCE: the publication date of an entry of a security feed, which an RSS feed writes as RFC 2822, with its zone as an offset or as a name of the table written as its offset first; _parse_date() is called on the date of the feed alone, and no stamp of ours reaches the line.",
     (
         "etl/security/security_feeds_etl.py",
         "fromisoformat",

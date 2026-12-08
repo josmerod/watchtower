@@ -340,7 +340,7 @@ class TestRenderFunctions:
         """T-386: a store that cannot be read is an error state of the tab, one sentence of the tab's own; the rest of the tab is drawn."""
         store = _a_store_that_cannot_be_read(isolated_data_root, wrecked)
 
-        with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.notifications_tab"):
+        with caplog.at_level(logging.ERROR, logger=notifications_tab.logger.name):
             texts = list(_iter_text(render_notifications_tab()))
 
         assert "🔔 Reglas de alerta" in texts  # the tab is drawn
@@ -617,7 +617,7 @@ class TestTheButtonsAct:
         store = _a_store_that_cannot_be_read(isolated_data_root, "not_json")
         ident = _confirm(rule_id) if action is None else _action(action, rule_id)
 
-        with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.notifications_tab"):
+        with caplog.at_level(logging.ERROR, logger=notifications_tab.logger.name):
             status, (listed, note) = _ask_list(_app(), [f"{_sid(ident)}.{prop}"], [(ident, prop, 1)])
 
         assert status == 200
@@ -855,7 +855,7 @@ class TestSpanishCopy:
         """T-386: a rule is not saved over a store that cannot be read; the tab says so and the log keeps the type of the error."""
         store = _a_store_that_cannot_be_read(isolated_data_root, "not_json")
 
-        with caplog.at_level(logging.ERROR, logger="src.web.dashboard.components.notifications_tab"):
+        with caplog.at_level(logging.ERROR, logger=notifications_tab.logger.name):
             status = self._save(**{"rule-name-input": "Cursos de Go"})
 
         assert list(_json_texts(status)) == ["Error al guardar la regla"]

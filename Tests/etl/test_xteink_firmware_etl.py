@@ -274,6 +274,15 @@ def test_an_index_without_a_build_is_refused_and_a_build_without_a_day_is_undate
     assert record["title"] == "BookFusion Ink soon"
 
 
+def test_the_refusal_of_an_index_that_is_no_json_names_the_class_of_the_error_of_the_decoder() -> None:
+    """T-483: the message gave what the decoder said, without its class. The class is what tells a page answered in place of
+    the index from an index cut short."""
+    with pytest.raises(ValueError, match=r"^BookFusion Ink: no build in the index \(JSONDecodeError: ") as refused:
+        etl.parse_build_index(b"<html>Not found</html>")
+
+    assert isinstance(refused.value.__cause__, json.JSONDecodeError)  # the error of the decoder stays beneath it
+
+
 # --- The run ---
 
 

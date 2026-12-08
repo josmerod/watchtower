@@ -25,7 +25,7 @@ from dash.exceptions import CallbackException, InvalidCallbackReturnValue
 from src.web.dashboard import app as app_module
 from src.web.dashboard.app import app as dashboard_app
 
-LOGGER = "src.web.dashboard.app"
+LOGGER = app_module.logger.name  # read off the module, never typed: a renamed logger leaves no test of this file mute (T-491)
 
 
 def _quiet() -> logging.Logger:

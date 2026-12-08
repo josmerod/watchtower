@@ -15,6 +15,7 @@ Nothing is read or written under the checkout's ``data/`` or ``logs/``: the stan
 
 from __future__ import annotations
 
+import ast
 import datetime
 import logging
 import sys
@@ -31,8 +32,8 @@ from src.config.models import GoogleDriveConfig
 from src.utils import backup_utils
 from src.utils.backup_utils import BackupManager
 
-LOGGER = "watchtower.src.utils.backup_utils"
-BLOCK_LOGGER = "watchtower.__main__"  # the standalone block names its logger after __name__
+LOGGER = backup_utils.module_logger.name  # read off the module (T-491): every use below follows a rename of its logger
+BLOCK_LOGGER = "watchtower.__main__"  # typed by hand; ``test_the_standalone_block_names_its_logger_as_this_file_reads_it`` fails if the module names its logger in another way
 HOST = "example.invalid"  # made up
 KEY = "NOT-A-REAL-KEY"  # made up
 KEYED = f"https://{HOST}/upload/drive/v3/files?uploadType=multipart&key={KEY}"  # made up: the address of an upload, as the error of a failed request repeats it
@@ -480,6 +481,20 @@ def run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gauth: MagicMock,
     script = tmp_path / "src" / "utils" / "backup_utils.py"
     exec(compile(source, str(script), "exec"), {"__name__": "__main__", "__file__": str(script)})
     return script.resolve().parent.parent.parent
+
+
+def test_the_standalone_block_names_its_logger_as_this_file_reads_it() -> None:
+    """``BLOCK_LOGGER`` is the one name of a logger of the source this file types by hand, and no module keeps it: it exists only while the
+    block runs the module under ``__main__``. The module makes its one logger out of ``__name__``, so the name is what that call of
+    ``get_logger`` gives there. The day the module names its logger in another way, this fails: the four tests below would read the
+    lines of a logger nobody writes under, and pass (T-491)."""
+    tree = ast.parse(Path(backup_utils.__file__).read_text(encoding="utf-8"))
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "get_logger"]
+    assert len(calls) == 1, "the module names one logger: the block writes through it and makes none of its own"
+    (named,) = calls
+    # as ``run_alone`` runs the module: under ``__main__``, with its file
+    given = eval(compile(ast.Expression(named.args[0]), backup_utils.__file__, "eval"), {"__name__": "__main__", "__file__": backup_utils.__file__})
+    assert given == BLOCK_LOGGER, "the module names its logger in another way than this file reads the lines of its block"
 
 
 def test_the_standalone_block_says_the_class_of_an_error_of_its_dummy_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

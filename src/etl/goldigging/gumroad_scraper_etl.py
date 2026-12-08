@@ -11,6 +11,7 @@ from pathlib import Path
 
 from playwright.async_api import Browser, Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from pydantic import ValidationError
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
@@ -30,6 +31,14 @@ MAX_ATTEMPTS_PER_OFFSET = 3
 # Where the HTML of a page that could not be read is kept, as evidence (T-449): its path from the root of the project, as the base
 # class lays the folders of an ETL out (data/<name>/output/)
 KEPT_PAGE = Path("data") / "gumroad_scraper" / "output" / "debug_page_content.html"
+
+
+def what_was_refused(error: Exception) -> str:
+    """What the model refused of a record of the file of the run before: its fields and the kind of refusal, never their values
+    (``name: missing, url: url_parsing``). Any other error is said as ``error_text`` says it (T-493)."""
+    if isinstance(error, ValidationError):
+        return ", ".join(".".join(str(part) for part in refused["loc"]) + ": " + refused["type"] for refused in error.errors())
+    return error_text(error)
 
 
 class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
@@ -228,7 +237,18 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         return False
 
     def _load_existing_data(self) -> list[GumroadProduct]:
-        """Load existing data from JSON file if it exists."""
+        """Read the file of the run before, whole, or end the run with its error before anything is written (T-493).
+
+        The file is missing only before the first run that loads: the answer is then an empty list. A file that is there and cannot
+        be read whole (cut where a run died, not JSON, not a list of products) raises ``ETLError``, and so does a record the model
+        refuses. Until 2026-12-08 the first answered an empty list and the second left its record out, with a line of error or one
+        of warning, and ``load()`` went on to write the JSON and the CSV with what the run read alone: the products of the file were
+        lost, all at once or one by one, and the run ended well. The base class asks ``load()`` again three times over a run; the
+        file fails the same way each time, and the run ends with ``ETLError`` and leaves the file as it is.
+
+        Raises:
+            ETLError: The file of the run before could not be read whole, or one of its records is not a product the model takes.
+        """
         json_file = self.output_dir / "gumroad_free_products.json"
 
         if not json_file.exists():
@@ -237,23 +257,26 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         try:
             with open(json_file, encoding="utf-8") as f:
                 data = json.load(f)
+            if not isinstance(data, list):
+                raise ValueError("the file holds no list of products")
+        except (OSError, ValueError) as e:
+            reason = f"The file of the run before could not be read whole ({error_text(e)}): the run ends here and leaves the file as it is"
+            self.logger.error(reason)
+            raise ETLError(reason, etl_name=self.name, phase="load") from e
 
-            # Convert to GumroadProduct objects. A stamp of the file comes in as it was written, with Z, with an offset or
-            # without its zone: the model reads it as the instant it names, in UTC (``Stamp``)
-            products = []
-            for item in data:
-                try:
-                    products.append(GumroadProduct(**item))
-                except (ValueError, TypeError, KeyError, AttributeError) as e:
-                    self.logger.warning(f"Error parsing existing product: {error_text(e)}")
-                    continue
+        # Convert to GumroadProduct objects. A stamp of the file comes in as it was written, with Z, with an offset or
+        # without its zone: the model reads it as the instant it names, in UTC (``Stamp``)
+        products = []
+        for position, item in enumerate(data, 1):
+            try:
+                products.append(GumroadProduct(**item))
+            except (ValueError, TypeError, KeyError, AttributeError) as e:
+                reason = f"Record {position} of the file of the run before is not a product the model takes ({what_was_refused(e)}): the run ends here and leaves the file as it is"
+                self.logger.error(reason)
+                raise ETLError(reason, etl_name=self.name, phase="load") from e
 
-            self.logger.info(f"Loaded {len(products)} existing products from {json_file}")
-            return products
-
-        except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-            self.logger.error(f"Error loading existing data: {error_text(e)}")
-            return []
+        self.logger.info(f"Loaded {len(products)} existing products from {json_file}")
+        return products
 
     def _merge_with_existing(
         self,
@@ -563,7 +586,12 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             return None
 
     def load(self, data: list[GumroadProduct]) -> None:
-        """Load the transformed products into JSON and CSV files, merging with existing data."""
+        """Load the transformed products into JSON and CSV files, merging with existing data.
+
+        Raises:
+            ETLError: The file of the run before could not be read whole. Nothing is written then: the file is rewritten only when
+                the one before was read whole (T-493).
+        """
         if not data:
             self.logger.warning("No products to load")
             return

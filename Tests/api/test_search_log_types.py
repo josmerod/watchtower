@@ -20,12 +20,14 @@ from fastapi.testclient import TestClient
 
 import src.api.search as search_api
 from src.api.main import app
+from src.services import content_search
 from src.services.content_search import ContentSearchIndex
 
 client = TestClient(app)
 
-LOGGER = "src.api.search"
-INDEX_LOGGER = "src.services.content_search"
+# Both read off their module (T-491): every use below follows a rename of either logger
+LOGGER = search_api.logger.name
+INDEX_LOGGER = content_search.logger.name
 
 # Made up: the host and the key.
 HOST = "example.invalid"

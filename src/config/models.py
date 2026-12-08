@@ -100,7 +100,6 @@ class APIConfig(BaseModel):
 class ETLConfig(BaseModel):
     """ETL pipeline configuration."""
 
-    batch_size: int = Field(default=1000, ge=10, le=10000, description="Default batch size for processing")
     max_workers: int = Field(default=4, ge=1, le=32, description="Maximum worker threads")
     checkpoint_enabled: bool = Field(default=True, description="Enable ETL checkpointing")
     cleanup_old_data_days: int = Field(default=90, ge=1, le=730, description="Days to keep old data")

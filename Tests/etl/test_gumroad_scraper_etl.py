@@ -1,9 +1,14 @@
-"""The search of Gumroad: what the reading does when the end of the search cannot be read from a page (T-480).
+"""The search of Gumroad: what the reading does when the end of the search cannot be read from a page (T-480), and what the load does
+when the file of the run before cannot be read whole (T-493).
 
 After every offset the scraper asks the page in front of it whether the search goes on. A page that is not the JSON of the search,
 a read that raises, and an answer that names no total ended the search there without a word at WARNING: the run saved what it had
 read and ended well, and the offsets behind were never read. They count now as an offset that could not be read: it is asked again,
 three times, as for any page that fails (T-414), and the third failed ask ends the reading with an error.
+
+A file of the run before that is there and cannot be read whole, or that holds a record the model refuses, ends the run with an error
+before anything is written: until 2026-12-08 the load went on with what it could take of the file, and wrote the JSON and the CSV
+with that, and the products it left out were lost.
 
 Nothing here opens a browser. The loop of the ETL over the offsets is driven with the browser doubled on its module, over pages of
 the search made up for this file. Every address a test gives is made up (the base is ``https://example.invalid/``, made up) and
@@ -30,7 +35,6 @@ from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from Tests.conftest import run_coroutine
 
-LOGGER = "ETL.gumroad_scraper"  # the name the base class gives the logger of the ETL
 FILE = Path("data") / "gumroad_scraper" / "output" / "gumroad_free_products.json"  # where the load writes, under the root of the settings
 KEPT_PAGE = Path("data") / "gumroad_scraper" / "output" / "debug_page_content.html"  # the evidence of a page that could not be read (T-449)
 THE_ADDRESS = "https://example.invalid/products/search?key=NOT-A-REAL-KEY"  # made up, the key too: what the call log of the browser repeats
@@ -173,9 +177,9 @@ def the_kept_page() -> Path:
     return Path(get_settings().project_root) / KEPT_PAGE
 
 
-def loud(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
-    """``(level, message)`` of each line at WARNING or above that the logger of the ETL wrote, in order."""
-    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == LOGGER and record.levelno >= logging.WARNING]
+def loud(etl: module.GumroadScraperETL, caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    """``(level, message)`` of each line at WARNING or above that the logger of ``etl`` wrote, in order (its name is read off the instance, T-491)."""
+    return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelno >= logging.WARNING]
 
 
 def says_no_address(caplog: pytest.LogCaptureFixture) -> None:
@@ -252,13 +256,15 @@ def test_an_offset_whose_end_cannot_be_read_is_asked_three_times_and_the_reading
     """T-480. The end of the search cannot be read at offset 2: the offset is asked for again, with a pause before each new ask, as for a page that fails (T-414), and the third failed ask ends the reading with an ``ETLError`` that names the offset and what was read until then. Its HTML is kept as evidence once, when the reading gives the offset up (T-449)."""
     browser = a_browser_over(monkeypatch, unread.pages, unread.refuses)
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
+    etl = a_scraper_with_a_previous_file()
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         with pytest.raises(ETLError) as caught:
-            a_scraper_with_a_previous_file().extract()
+            etl.extract()
 
     assert browser.asked == [0, 2, 2, 2]  # asked three times, and the reading ends there
     assert error_text(caught.value) == f"ETLError: {unread.line}" and caught.value.context == {"etl_name": "gumroad_scraper", "phase": "extract"}
-    assert loud(caplog) == [*unread.said * 3, ("ERROR", unread.line), ("WARNING", EVIDENCE)]
+    assert loud(etl, caplog) == [*unread.said * 3, ("ERROR", unread.line), ("WARNING", EVIDENCE)]
     assert the_kept_page().read_text(encoding="utf-8") == unread.held  # the page of the last ask, as the browser held it
     says_no_address(caplog)
 
@@ -271,7 +277,7 @@ def test_through_the_base_class_the_run_fails_and_the_file_of_the_run_before_sta
     attempts = etl.max_retries + 1
     ended = None
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         try:
             etl.run()
         except ETLError as error:  # the way the run ends when its reading fails
@@ -281,7 +287,7 @@ def test_through_the_base_class_the_run_fails_and_the_file_of_the_run_before_sta
     assert ended is not None and error_text(ended) == f"ETLError: ETL process 'gumroad_scraper' failed: ETLError: {unread.line}"
     assert browser.asked == [0, 2, 2, 2] * attempts  # three asks of the offset per attempt of the base class, and no more
     assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
-    assert loud(caplog).count(("ERROR", unread.line)) == attempts
+    assert loud(etl, caplog).count(("ERROR", unread.line)) == attempts
     assert "All results processed" not in caplog.text  # the search was never said to be over
     assert KEY not in caplog.text
 
@@ -291,12 +297,14 @@ def test_a_read_of_the_end_that_raises_once_and_answers_next_is_one_warning_and_
     pages = {offset: a_page_of(offset, 2, total=6) for offset in (0, 2, 4)}
     browser = a_browser_over(monkeypatch, pages, lambda offset, ask, read: THE_PAGE_IS_GONE if (offset, ask, read) == (2, 1, THE_READ_OF_THE_END) else None)  # the end of the search at offset 2, on its first ask alone
 
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
-        products = a_scraper_with_a_previous_file().extract()
+    etl = a_scraper_with_a_previous_file()
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        products = etl.extract()
 
     assert [product.product_id for product in products] == ["0-1", "0-2", "2-1", "2-2", "4-1", "4-2"]  # every offset is read, once
     assert browser.asked == [0, 2, 2, 4]  # the offset is asked again, and the search goes on
-    assert loud(caplog) == [("ERROR", "Error at offset 2: Error"), ("WARNING", "The end of the search could not be read at offset 2 on 1 ask before this one: it is read now")]
+    assert loud(etl, caplog) == [("ERROR", "Error at offset 2: Error"), ("WARNING", "The end of the search could not be read at offset 2 on 1 ask before this one: it is read now")]
     assert not the_kept_page().exists()  # an ask that fails and is followed by a good one keeps nothing (T-449)
     says_no_address(caplog)
 
@@ -306,14 +314,14 @@ def test_the_end_of_the_search_reached_ends_the_run_well_with_every_offset_read(
     browser = a_browser_over(monkeypatch, {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)})
     etl = a_scraper_with_a_previous_file()
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
         etl.run()
 
     assert etl.metrics.is_successful and etl.metrics.records_loaded == 4
     assert browser.asked == [0, 2]  # each offset once
     assert [product["product_id"] for product in json.loads(the_file().read_text(encoding="utf-8"))] == ["0-1", "0-2", "2-1", "2-2", "kept"]  # what it read first, then the run before
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("All results processed")] == ["All results processed: 4/4"]
-    assert loud(caplog) == [] and not the_kept_page().exists()  # the search that is over is no failure
+    assert loud(etl, caplog) == [] and not the_kept_page().exists()  # the search that is over is no failure
 
 
 # The limit of a run (T-480): what ``max_items`` means when the command line gives none
@@ -332,3 +340,73 @@ def test_a_run_that_is_given_no_limit_takes_the_default_of_its_kind_and_one_that
 
     assert parameter.annotation == int | None and parameter.default is None
     assert module.GumroadScraperETL(first_run=first_run, max_items=given).max_items == limit
+
+
+# The file of the run before (T-493): three ways it cannot be read whole. The first two are a file a run left cut where it died,
+# and JSON that is no list of products: nothing of either is taken. The third is one record the model refuses among the rest; until
+# 2026-12-08 it was left out with a warning, and went out of the file in the writing that followed.
+CUT = b'[{"product_id": "kept", "name": "Kept from the run bef'  # cut where a run died while writing: not JSON
+NOT_A_LIST = b'{"products": []}'  # JSON, and no list of products: not the file of this ETL
+WITHOUT_A_NAME = json.dumps([{key: value for key, value in KEPT.items() if key != "name"}]).encode()  # one record, with no name
+ENDS_HERE = "the run ends here and leaves the file as it is"
+NOT_READ_WHOLE = [
+    pytest.param(CUT, f"The file of the run before could not be read whole (JSONDecodeError: {what_the_decoder_says(CUT.decode())}): {ENDS_HERE}", id="a-file-that-was-cut"),
+    pytest.param(NOT_A_LIST, f"The file of the run before could not be read whole (ValueError: the file holds no list of products): {ENDS_HERE}", id="a-file-that-holds-no-list"),
+    pytest.param(WITHOUT_A_NAME, f"Record 1 of the file of the run before is not a product the model takes (name: missing): {ENDS_HERE}", id="a-record-the-model-refuses"),
+]
+A_SEARCH_READ_TO_ITS_END = {0: a_page_of(0, 2, total=4), 2: a_page_of(2, 2, total=4)}  # two offsets, and the end: the search is fine, the file is not
+
+
+@pytest.mark.parametrize(("held", "reason"), NOT_READ_WHOLE)
+def test_a_file_of_the_run_before_that_cannot_be_read_whole_ends_its_reading_with_an_error(caplog: pytest.LogCaptureFixture, held: bytes, reason: str) -> None:
+    """T-493. The file of the run before is there and cannot be read whole: one line at ERROR says which file and how, and ``ETLError`` comes out of the reading of the file. Nothing is written over it."""
+    etl = a_scraper_with_a_previous_file()
+    the_file().write_bytes(held)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        with pytest.raises(ETLError) as caught:
+            etl._load_existing_data()
+
+    assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {"etl_name": "gumroad_scraper", "phase": "load"}
+    assert loud(etl, caplog) == [("ERROR", reason)]
+    assert the_file().read_bytes() == held  # nothing was written over it
+
+
+@pytest.mark.parametrize(("held", "reason"), NOT_READ_WHOLE)
+def test_through_the_base_class_a_run_whose_file_of_the_run_before_cannot_be_read_ends_with_error_and_writes_nothing(monkeypatch, caplog: pytest.LogCaptureFixture, held: bytes, reason: str) -> None:
+    """T-493. The search is read to its end, and then the load reads the file of the run before, which cannot be read whole. The base class asks the load again three times, and each ask fails the same way. The run ends with ``ETLError``: the file stays byte for byte, no CSV is written, and the search was read once."""
+    browser = a_browser_over(monkeypatch, A_SEARCH_READ_TO_ITS_END)
+    etl = a_scraper_with_a_previous_file()
+    the_file().write_bytes(held)
+    attempts = etl.max_retries + 1
+    ended = None
+
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        try:
+            etl.run()
+        except ETLError as error:  # the way the run ends when its load fails
+            ended = error
+
+    assert the_file().read_bytes() == held  # the file of the run before, byte for byte: not what the run read alone
+    assert not the_file().with_suffix(".csv").exists()
+    assert ended is not None and error_text(ended) == f"ETLError: ETL process 'gumroad_scraper' failed: ETLError: {reason}"
+    assert browser.asked == [0, 2]  # the search was read once: the base class asks the load again, not the search
+    assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
+    asking_again = [line for attempt in range(1, attempts) for line in (("ERROR", reason), ("WARNING", f"load failed (attempt {attempt}/{attempts}): ETLError: {reason}. Retrying in {etl.retry_delay * 2 ** (attempt - 1)}s..."))]
+    assert loud(etl, caplog) == [*asking_again, ("ERROR", reason), ("ERROR", f"load failed after {attempts} attempts: ETLError: {reason}")]
+    says_no_address(caplog)
+
+
+def test_with_no_file_of_a_run_before_the_run_writes_what_it_read(monkeypatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-493. The file of the run before is missing, as before the first run that loads: that is no error, and the file holds what the run read."""
+    browser = a_browser_over(monkeypatch, A_SEARCH_READ_TO_ITS_END)
+    etl = module.GumroadScraperETL()
+    etl.base_url = "https://example.invalid/products/search"  # a made-up address: no site is asked
+    assert not the_file().exists()
+
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        etl.run()
+
+    assert etl.metrics.is_successful and browser.asked == [0, 2]
+    assert [product["product_id"] for product in json.loads(the_file().read_text(encoding="utf-8"))] == ["0-1", "0-2", "2-1", "2-2"]  # what it read, and nothing else
+    assert loud(etl, caplog) == []
